@@ -1,5 +1,4 @@
-/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载
-   （外壳三段结构与 Delete rule footer 在面板层，Issue #122），静态流式布局
+/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载，静态流式布局
    铺满所在面板容器，可见性由画布连线选中状态驱动（点线 = 改规则）。
    字段行用共享 Field；表单文字走 body 字体（Issue #121 决策 2）。 */
 
@@ -149,9 +148,78 @@
 
 /* continue 次要标记（命中后继续评估后续段落） */
 .branchContinue {
+  margin-left: auto;
   font-family: var(--font-body);
   font-size: 9px;
   color: var(--text-dim);
+}
+
+.branchActions {
+  position: relative;
+  flex: none;
+}
+
+.branchActionsButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.branchActionsButton:hover,
+.branchActionsButton[aria-expanded="true"] {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.branchActionsButton svg {
+  transform: rotate(90deg);
+}
+
+.branchActionsButton:focus-visible,
+.branchDelete:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.branchActionsMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 134px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 20px #000000aa;
+}
+
+.branchDelete {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--err);
+  font-family: var(--font-body);
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.branchDelete:hover {
+  background: var(--err-soft);
 }
 
 .addRow {

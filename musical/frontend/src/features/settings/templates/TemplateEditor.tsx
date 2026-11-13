@@ -1513,9 +1513,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onAddBranch={(beforeIndex) => addBranchAt(selectedBranch.step.id, beforeIndex)}
             onAddElse={() => addElseAt(selectedBranch.step.id)}
             onSetMode={(always) => setTableMode(selectedBranch.step.id, selectedBranch.branch.id, always)}
-            onRemoveSelected={() => {
-              removeBranch(selectedBranch.step.id, selectedBranch.branch.id);
-              setSelectedEdgeId(null);
+            onRemoveBranch={(branchId) => {
+              removeBranch(selectedBranch.step.id, branchId);
+              if (branchId === selectedBranch.branch.id) setSelectedEdgeId(null);
             }}
           />
         ) : selected ? (

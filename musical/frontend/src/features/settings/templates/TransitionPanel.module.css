@@ -1,7 +1,0 @@
-/* 转移规则面板（右栏第三态）：面板外壳收敛到 PanelShell（Issue #122），
-   本文件只保留 footer 内删除按钮的几何样式。 */
-
-.deleteRule {
-  width: 100%;
-  justify-content: center;
-}

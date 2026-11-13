@@ -133,13 +133,15 @@
 
 ### 面板骨架（Panel Shell）— 296 宽
 
-右栏三个面板（Template level / Step Info / Transition）共用同一外壳，三段结构：标题（固定）+ 内容区（随内容变化、可滚动）+ footer（固定）。标题为句式写法（body 11 600，text-secondary），面板底色 bg-panel + 左缘 border-subtle 分隔线，侧边距统一 20。footer 只放删除类操作（步骤面板 Delete step、转移面板 Delete rule，满宽 danger 按钮）；无删除操作的面板不渲染 footer。副头插槽放页签行（步骤面板 Basic / I/O / Advanced），与标题、footer 一样固定不随内容滚动。
+右栏三个面板（Template level / Step Info / Transition）共用同一外壳，标题固定、内容区可滚动。标题为句式写法（body 11 600，text-secondary），面板底色 bg-panel + 左缘 border-subtle 分隔线，侧边距统一 20。Step Info 的 footer 放 Delete step；Transition 的删除操作属于单个分支，放在对应分支框的右上角菜单里，不显示删除 footer。副头插槽放页签行（步骤面板 Basic / I/O / Advanced），与标题一样固定不随内容滚动。
 
 ### 协议 v4 的 Transition 面板与 I/O 页签（2026-11-12，GitLab #151）
 
 Transition 面板 = 选中步骤的**规则表**（保留与画布连线双向联动）：规则按声明序平铺为 if / else if / … / else 段（else = otherwise 规则，唯一、居末）；每条规则的条件区是 routingCondition 行列表——每行 = 条目选择器（只列本步骤声明的非 object 条目；detector 步骤只列内置布尔条目 loop，值用 true/false 二选一）+ 操作符（按条目类型定死：enum → match/in；number/boolean/string → match/in；list → contains/contains_any）+ 取值控件（enum 用枚举域 chips、清单操作符用清单编辑器、boolean 用二选一）+ 行删除；「+ 加条件」追加行 = AND 合取，多条同目标且不带 continue 的规则给「仅首条可达」提示。无条件规则（when: true）= 整表仅此一条（Always 模式），不渲染运算符与取值控件；切换到 Conditional 时首条规则条件置空待填。条件行宽度口径（2026-11-13，Issue #175）：条目选择器与取值控件弹性等分剩余宽度，操作符下拉取最短固定宽度（48px，只容单符号 + 下拉箭头；操作符折叠态只显示符号 = ∈ ∋ ∩，Issue #157）。
 
 I/O 页签 Outputs 区首行显示 StepResponse 与 builtin 标识，名称、string 格式及 overwrite 固定，不可删除；其下 Consume 字段使用共享 Field / Segmented，always / once 二选一，默认 always。自定义输出配置保持独立。detector 只有 Basic 页签，在 Limit 后显示 StepResponse consume 字段，不新增 I/O 页签，loop 布尔条目不可配置。Inputs 与 Final response 选择器继续使用 StepResponse 显示名。Format 下拉不含 origin，human 自定义输出只允许 enum，无 via 控件，模板设置无 Deliverables 区。
+
+Outputs 区的 StepResponse 标题行与 Consume 字段放进同一个外框，外框与自定义输出条目一致。Transition 的每个分支框右上角显示更多操作按钮，点击后打开菜单；当前菜单只有 Delete branch，删除按钮只删除所在分支。点击框的其他位置仍选中该分支。
 
 ### 标题与字段规范
 

@@ -343,12 +343,14 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
 
       <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
-      {/* 内置条目的名称和格式固定，只允许配置读取行为。 */}
-      <div className={styles.builtinEntry} aria-label="builtin output entry">
-        <span className={styles.builtinName}>StepResponse</span>
-        <span className={styles.builtinLock}>builtin</span>
+      {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}
+      <div className={styles.outputEntry} aria-label="builtin output entry">
+        <div className={styles.builtinEntry}>
+          <span className={styles.builtinName}>StepResponse</span>
+          <span className={styles.builtinLock}>builtin</span>
+        </div>
+        <StepResponseConsume step={step} onPatchStep={onPatchStep} />
       </div>
-      <StepResponseConsume step={step} onPatchStep={onPatchStep} />
       {step.outputs.map((entry, index) => (
         <OutputEntryEditor
           key={index}

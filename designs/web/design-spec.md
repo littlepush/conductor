@@ -168,7 +168,8 @@ Markdown 文件 = PREVIEW / SOURCE 切换（preview 用界面字体渲染，代�
 ## StepResponse Consume（Issue #183）
 
 agent / human 的 Step Inspector → I/O → Outputs，在 StepResponse builtin 行下
-新增 Consume 字段；detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
+新增 Consume 字段；StepResponse 行与 Consume 放在同一个外框，外框样式与自定义输出一致。
+detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 均使用现有 Field 和 Segmented，取值 always / once，默认 always；只配置内置
 原文的读取行为，名称、格式、删除不开放。颜色、字体、间距及尺寸沿用现有
 设计变量与表单控件，不新增取值。移动端复用同一 StepInspector。

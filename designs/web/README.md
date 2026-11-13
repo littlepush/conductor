@@ -93,6 +93,7 @@
 ## StepResponse Consume 补充（Issue #183）
 
 S3.3.1 / S3.3.2 的 Outputs 内置 StepResponse 行下增加 Consume（always / once）；
+StepResponse 行与 Consume 共用一个外框，和自定义输出条目保持一致。
 detector Basic 的 Limit 后增加 StepResponse consume。复用既有表单控件，
 准确字段位置见 components.md。对应旧定稿图尚未包含此配置，新增行及其后内容
 下移为本次明确的设计偏差；不修改其他区域和现有像素阈值，验收须实际打开页面。

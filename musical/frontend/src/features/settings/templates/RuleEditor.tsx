@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+
 import { Chip } from "../../../components/Chip";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
@@ -35,6 +37,8 @@ export interface RuleEditorProps {
   onPatchBranch: (branchId: string, patch: Partial<BranchDraft>) => void;
   /** 段落选中（反向联动：面板 → 画布选中线）。 */
   onSelectBranch: (branchId: string) => void;
+  /** 删除指定分支，与当前选中的画布连线无关。 */
+  onRemoveBranch: (branchId: string) => void;
   /** 在指定下标前插入一条空条件规则。 */
   onAddBranch: (beforeIndex: number) => void;
   /** 追加一条 otherwise 默认规则（每表至多一条、居末）。 */
@@ -48,6 +52,66 @@ const ALWAYS_DISABLED_HINT = "when=true must be the only rule — delete the oth
 
 /** 原子行删除按钮的可访问名（行内无文本标签）。 */
 const REMOVE_ROW_LABEL = "remove condition";
+
+function BranchActions({ branchId, index, onRemove }: { branchId: string; index: number; onRemove: (branchId: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    itemRef.current?.focus();
+    const closeOnOutside = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutside);
+    return () => document.removeEventListener("pointerdown", closeOnOutside);
+  }, [open]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={styles.branchActions}
+      onClick={(event) => event.stopPropagation()}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        className={styles.branchActionsButton}
+        aria-label={`Actions for branch ${index + 1}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <Icon name="ellipsis" size={13} />
+      </button>
+      {open && (
+        <div className={styles.branchActionsMenu} role="menu" aria-label={`Branch ${index + 1} actions`}>
+          <button
+            ref={itemRef}
+            type="button"
+            role="menuitem"
+            className={styles.branchDelete}
+            onClick={() => onRemove(branchId)}
+          >
+            <Icon name="trash-2" size={11} /> Delete branch
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function patchWhen(branch: BranchDraft, when: BranchWhen): Partial<BranchDraft> {
   // otherwise 不得声明 continue；continue 规则的 to 不得为 end（§9）
@@ -215,7 +279,7 @@ function AtomRow({
   );
 }
 
-export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedStepIds, onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
+export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedStepIds, onPatchBranch, onSelectBranch, onRemoveBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
   const signals = signalEntries(step);
 
   // 表模式：Always = 整表恰一条 when:true 规则；Conditional = 其余全部形态。
@@ -324,6 +388,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
             <div className={styles.branchStageRow}>
               <span className={styles.branchStage}>{stage}</span>
               {branch.continue === true && <span className={styles.branchContinue}>→ next</span>}
+              <BranchActions branchId={branch.id} index={index} onRemove={onRemoveBranch} />
             </div>
             {conditions !== null ? (
               <div className={styles.condition}>

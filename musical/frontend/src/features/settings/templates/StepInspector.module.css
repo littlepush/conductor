@@ -91,15 +91,12 @@
   flex: none;
 }
 
-/* 内置条目只读行（v4）：引擎写入的 step_response 产物，禁止改名 / 删除 /
-   编辑——只展示友好名（执行输出 / 提交文本），不出现数据层键名。 */
+/* 内置条目的卡片标题行：外框由 outputEntry 提供，Consume 与名称属于同一条目。 */
 .builtinEntry {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px;
-  border: 1px dashed var(--border-subtle);
-  border-radius: 4px;
+  min-height: var(--row-height);
   color: var(--text-secondary);
 }
 

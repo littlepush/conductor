@@ -62,7 +62,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     const onAddBranch = vi.fn();
     const onAddElse = vi.fn();
     const onSetMode = vi.fn();
-    const onRemoveSelected = vi.fn();
+    const onRemoveBranch = vi.fn();
     render(
       <TransitionPanel
         fromStep={overrides?.step ?? stepDraft("a")}
@@ -75,10 +75,10 @@ describe("TransitionPanel（步骤规则表面板）", () => {
         onAddBranch={onAddBranch}
         onAddElse={onAddElse}
         onSetMode={onSetMode}
-        onRemoveSelected={onRemoveSelected}
+        onRemoveBranch={onRemoveBranch}
       />,
     );
-    return { onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode, onRemoveSelected };
+    return { onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode, onRemoveBranch };
   }
 
   it("段落序 = 表声明序（if / else if / else 段标），外壳标题句式不变", () => {
@@ -137,7 +137,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
         onAddBranch={noop}
         onAddElse={noop}
         onSetMode={onSetMode}
-        onRemoveSelected={noop}
+        onRemoveBranch={noop}
       />,
     );
     fireEvent.click(screen.getByRole("radio", { name: "Conditional" }));
@@ -244,25 +244,28 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(screen.getByText("目标 b 有多条不带 continue 的规则，仅首条可达（排序即优先级）")).toBeTruthy();
   });
 
-  it("footer 的 Delete branch 触发 onRemoveSelected", () => {
-    const onRemoveSelected = vi.fn();
-    render(
-      <TransitionPanel
-        fromStep={stepDraft("a")}
-        branches={[branchDraft("t1")]}
-        selectedBranchId="t1"
-        stepIds={["a", "b"]}
-        watchedStepIds={[]}
-        onPatchBranch={noop}
-        onSelectBranch={noop}
-        onAddBranch={noop}
-        onAddElse={noop}
-        onSetMode={noop}
-        onRemoveSelected={onRemoveSelected}
-      />,
+  it("分支菜单删除所在分支，不改变当前选中的分支", () => {
+    const { onRemoveBranch, onSelectBranch } = renderPanel(
+      [branchDraft("t1"), branchDraft("t2")],
+      { selectedBranchId: "t1" },
     );
-    fireEvent.click(screen.getByText("Delete branch"));
-    expect(onRemoveSelected).toHaveBeenCalled();
+    expect(screen.queryByText("Delete branch")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for branch 2" }));
+    expect(screen.getByRole("menu", { name: "Branch 2 actions" })).toBeTruthy();
+    expect(onSelectBranch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete branch" }));
+    expect(onRemoveBranch).toHaveBeenCalledWith("t2");
+    expect(onSelectBranch).not.toHaveBeenCalled();
+  });
+
+  it("分支菜单支持 Escape 关闭", () => {
+    renderPanel([branchDraft("t1")]);
+    const trigger = screen.getByRole("button", { name: "Actions for branch 1" });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menuitem", { name: "Delete branch" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Delete branch" }), { key: "Escape" });
+    expect(screen.queryByRole("menuitem", { name: "Delete branch" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   // ---- reset 开关（Issue #158：进入被探测步骤的规则宣告新一轮循环） ----

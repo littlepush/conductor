@@ -132,7 +132,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
 | 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED 三个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
-| 转移规则连线（画布） | 状态：点击选中 → 右栏切到转移规则面板（Rule · 步骤名，编辑 When / To / Max loops / Continue / Message，Delete rule 在面板底部危险区，多目标规则的面板头标注连线数）；拖线建规则后自动选中并弹面板（2026-11-09 Issue #95）；Delete 键删选中连线 = 删规则；拖动线段手柄时仅沿垂直方向移动，连接点固定在节点上，所需转折点自动增加或合并；拖动节点或连接点时实时显示最终路线；双击按当前连接点对恢复默认路线。该步骤的出边规则一览 = 画布上从该节点引出的连线（连线自带条件标签），不设清单页签（2026-11-10 Issue #110） |
+| 转移规则连线（画布） | 状态：点击选中 → 右栏切到 Transition 面板，显示该步骤的有序分支列表；每个分支框右上角菜单中的 Delete branch 只删除所在分支，面板底部没有删除按钮；拖线建规则后自动选中并弹面板（2026-11-09 Issue #95）；Delete 键删选中连线 = 删规则；拖动线段手柄时仅沿垂直方向移动，连接点固定在节点上，所需转折点自动增加或合并；拖动节点或连接点时实时显示最终路线；双击按当前连接点对恢复默认路线。该步骤的出边规则一览 = 画布上从该节点引出的连线（连线自带条件标签），不设清单页签（2026-11-10 Issue #110） |
 | 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（缺 otherwise、不可达、超限 16/64；2026-11-09 Issue #89 定稿移除环提示——返工环是编排模板的正常形态，常驻提示没有行动价值反而挤掉可行动提示，终止性由运行期循环预算保证）；不显示 token 用量；没有常驻 warnings 位 |
 
 ## S3.5 Storage
@@ -204,7 +204,8 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 ## StepResponse Consume（Issue #183）
 
 agent / human 的 Step Inspector → I/O → Outputs，在 StepResponse builtin 行下
-新增 Consume 字段；detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
+新增 Consume 字段；StepResponse 与 Consume 共用一个外框，和自定义输出条目一致。
+detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 均使用现有 Field 和 Segmented，取值 always / once，默认 always；只配置内置
 原文的读取行为，名称、格式、删除不开放。颜色、字体、间距及尺寸沿用现有
 设计变量与表单控件，不新增取值。移动端复用同一 StepInspector。

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 
@@ -265,6 +265,11 @@ describe("StepResponse consume control", () => {
     const patch = vi.fn();
     const props = { draft: draftWith([step]), step, tab: type === "loop_count_detector" ? "basic" as const : "io" as const, metadata: null, onPatchStep: patch, onTabChange: vi.fn(), onRemoveStep: vi.fn() };
     render(<StepInspector {...props} />);
+    if (type !== "loop_count_detector") {
+      const entry = screen.getByLabelText("builtin output entry");
+      expect(within(entry).getByText("StepResponse")).toBeTruthy();
+      expect(within(entry).getByRole("radiogroup", { name: "StepResponse consume mode" })).toBeTruthy();
+    }
     const group = screen.getByRole("radiogroup", { name: "StepResponse consume mode" });
     expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe("once");
     fireEvent.click(group.querySelectorAll("button")[0]);
