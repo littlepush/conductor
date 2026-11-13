@@ -98,6 +98,16 @@ def test_for_each_requires_list_and_return_path() -> None:
     body["steps"]["plan"]["outputs"].pop()
     body["steps"]["plan"]["outputs"].append({"name": "each.snapshot", "format": {"type": "string"}})
     expect_invalid(body, "内部产物 'each.snapshot' 与声明的 outputs 重名")
+    body["steps"]["plan"]["outputs"].pop()
+    body["steps"]["finish"] = {"config": "汇总", "provider": "fake"}
+    body["steps"]["each"]["routing"][1]["to"] = "finish"
+    validate_template(body)
+    body["steps"]["finish"]["routing"] = [{"when": True, "to": "end"}]
+    validate_template(body)
+    body["steps"]["finish"]["routing"] = [{"when": True, "to": "each"}]
+    expect_invalid(body, "列表结束后的路径不能返回 for_each", "列表结束后的路径必须到达 end")
+    body["steps"]["finish"]["routing"] = [{"when": True, "to": "finish"}]
+    expect_invalid(body, "列表结束后的路径必须到达 end")
 
 
 def test_v2_top_level_transitions_rejected() -> None:

@@ -266,13 +266,16 @@ def jobs_of(store: Store, turn_id: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("items", [[], ["one"], ["one", "two", "three"]])
-async def test_for_each_runs_each_item_once(store, items) -> None:
-    """The plan runs once, each item reaches the body, and the final check ends the turn."""
+@pytest.mark.parametrize("finish_after_loop", [False, True])
+async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> None:
+    """The plan runs once and a step after the list runs once, including for an empty list."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.submit_value = {"plan": items}
     runner.script("step", "plan", (["tasks"], "completed"))
+    if finish_after_loop:
+        runner.script("step", "finish", (["finished"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
     template = {
@@ -292,7 +295,10 @@ async def test_for_each_runs_each_item_once(store, items) -> None:
                 "items": "todos",
                 "routing": [
                     {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "code"},
-                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                    {
+                        "when": [{"output": "has_item", "op": "match", "value": False}],
+                        "to": "finish" if finish_after_loop else "end",
+                    },
                 ],
             },
             "code": {
@@ -314,6 +320,12 @@ async def test_for_each_runs_each_item_once(store, items) -> None:
             },
         },
     }
+    if finish_after_loop:
+        template["steps"]["finish"] = {
+            "provider": "fake",
+            "config": "汇总处理结果",
+            "routing": [{"when": True, "to": "end"}],
+        }
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_e",
@@ -326,7 +338,10 @@ async def test_for_each_runs_each_item_once(store, items) -> None:
     assert turn["status"] == "completed", (turn.get("error_code"), turn.get("error_message"))
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [job["step_id"] for job in jobs if job["kind"] == "step"] == (
-        ["plan"] + [part for _ in items for part in ("each", "code", "review", "mr")] + ["each"]
+        ["plan"]
+        + [part for _ in items for part in ("each", "code", "review", "mr")]
+        + ["each"]
+        + (["finish"] if finish_after_loop else [])
     )
     prompts = [
         entry["prompt"]
