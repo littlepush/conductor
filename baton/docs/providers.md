@@ -844,6 +844,23 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
   旧版 codex 拒该字段时降级梯子去掉重试（新线程同为全放开不受影响），
   降级原因以 `sandbox_apply_failed` error 事件上报（与
   thought_level / model 降级同语义，session_started 前上行）；
+- **强制阻塞式提问（Issue #193，spawn 参数注入）**：codex 的提问有两套
+  机制——阻塞式 `request_user_input` 工具（原生只在 Plan 模式可用，走
+  `item/tool/requestUserInput` 反向请求，本 provider 已实现整条链路）与
+  执行模式默认注入的异步工具 `request_user_input_async`（立即返回
+  `{"accepted":true}`、不产生任何 item 或反向请求，答复以后续新用户消息
+  形式到达——编排链路完全感知不到，提问在 codex 自有界面上凭空消失，
+  2026-11-13 真机实证：会话 cs_01m7a9j19n4nxt6w51b8q8jbq0 的提问整条
+  丢失）。baton spawn 时恒定在子命令前注入
+  `-c features.default_mode_request_user_input=true`（进程级覆盖，不写
+  用户 config.toml），把阻塞式工具带进默认执行模式。真机实证
+  （0.169.0-alpha.11.1）：开关打开后执行模式提问走
+  `item/tool/requestUserInput` 反向请求（载荷形态与归一层一致）；持有
+  330 秒不应答 codex 全程零动作（无自动作答、无重发、turn 不收尾，
+  `autoResolutionMs: null`）——等待时长由服务端治理，无新增超时机制。
+  旧版本遇到不认识的 feature 键静默忽略（真机验证不拒启），无须版本
+  判定；已知边界：打开后两套工具并存，模型仍可能自选异步工具
+  （异步形态的归一上报待另行处理）；
 - 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
   options[{label, description}]}，itemId 归一为 tool_call_id（未决去重走标识
   键），应答 `{answers: {问题id: {answers: [文字数组]}}}`（数组形态天然多选，
@@ -1341,6 +1358,28 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
   `cost` 不出键；
 - build_turn_usage 键表已认 codex 真机键名（`cachedInputTokens` /
   `cacheWriteInputTokens` / `reasoningOutputTokens`）。
+
+### codex 0.169.0-alpha.11.1（macOS，ChatGPT.app 内嵌版，2026-11-13 实测）
+
+提问通路专项探测（Issue #193 排障与修复验证，直连 app-server 三轮）：
+
+- `codex features list`（215 项）存在 `default_mode_request_user_input`
+  （under development，缺省 false）——打开后执行模式可用阻塞式
+  `request_user_input`（工具描述原生写明"only available in Plan mode"）；
+  没有能单独移除 `request_user_input_async` 的开关，打开后两套工具并存；
+- `-c features.default_mode_request_user_input=true` 进程级覆盖有效
+  （`features list` 翻转）；**未知 feature 键静默忽略**（伪造键 + features
+  list / app-server initialize 握手均正常，不拒启）——恒定传参无须版本判定；
+- 开关打开 + 执行模式提问：`item/tool/requestUserInput` 反向请求到达
+  客户端，questions[] 形态同 0.167.0 记录（id / header / question /
+  options[].label）；应答后 turn 约 3 秒正常收尾；
+- **长持有 330 秒不应答**：反向请求到达后 codex 全程零动作——无自动作答、
+  无重发、`turn/completed` 不出现（`autoResolutionMs: null`、载荷
+  `isBlocking: false` 但 turn 实际停在请求上等应答）——无内置超时，
+  等待时长由服务端治理；
+- 异步工具 `request_user_input_async` 的调用不产生任何 item 事件与反向
+  请求（对照：sleep 工具调用有 Extension item），问题原文只出现在
+  rawResponseItem 形态里（baton 翻译层未建模，安静忽略）。
 
 ### baton 取数映射汇总
 
