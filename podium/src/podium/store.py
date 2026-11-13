@@ -1958,6 +1958,20 @@ class Store:
             for row in rows
         ]
 
+    async def invalidate_metadata_snapshots(self, provider: str) -> None:
+        """Drop the snapshot rows for one provider (provider_monitor detects availability change, Issue #178).
+
+        Delete the per-provider row + the full-volume row (the full-volume row's payload contains this
+        provider's old entry; keeping it would let the next all-volume request hit stale data). After deletion,
+        the next collect (all-volume or single-provider) will necessarily miss and trigger a re-collection
+        (collect spawns and writes back per §7.3).
+        """
+        await self._conn.execute(
+            "DELETE FROM metadata_snapshots WHERE cache_key = ? OR cache_key = ''",
+            (provider,),
+        )
+        await self._commit()
+
     # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 
     async def insert_template(

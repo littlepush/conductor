@@ -99,6 +99,7 @@ from podium.logging_setup import (
     print_stopping_info,
 )
 from podium.metadata_service import MetadataService
+from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
 from podium.store import Store
 from podium.turn_manager import TurnManager
@@ -270,11 +271,20 @@ async def _lifecycle(app: web.Application) -> None:
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
+    # Provider 可用性定期探测（Issue #178）：后装 provider 界面即时可选——
+    # 有变化时广播 providers_changed 并失效 metadata 快照（测试环境关闭，
+    # cancelled and awaited below on shutdown）
+    monitor: ProviderMonitor | None = None
+    if config.provider_monitor_enabled:
+        monitor = ProviderMonitor(store=store, bus=bus, baton_exec=config.baton_exec)
+        monitor.start()
     yield
     # Shutdown order (§6.7): reap baton children first (SIGTERM + reap within 10s), then close the database
     cleanup_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await cleanup_task
+    if monitor is not None:
+        await monitor.stop()
     await turn_manager.shutdown_gracefully()
     await db.close()
 

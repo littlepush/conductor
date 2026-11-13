@@ -4,7 +4,9 @@
 // - opened_sessions_changed(registered)：按服务器刷新清单镜像 + 失效列表
 //   （新条目的侧栏渲染需要会话元数据）；
 // - 断线重连恢复：onReconnected 触发一次失效 + 清单刷新（补齐断线期间的遗漏）；
-// - 服务器从清单删除：退订并断开其连接。
+// - 服务器从清单删除：退订并断开其连接；
+// - providers_changed：2s 节流失效该服务器的 metadata 查询（Issue #178，
+//   provider 可用性变化 → provider / model 下拉自动重拉）。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -149,6 +151,27 @@ describe("serverEventSync 接线", () => {
     expect(useOpenedSessionsStore.getState().items).toEqual([]);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it("providers_changed：metadata 查询 2s 节流失效（Issue #178 后装 provider 即时可选）", async () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
+    const ws = install();
+    ws.receive({
+      frame: "providers_changed",
+      providers: [{ name: "codex", available: true }],
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    // 前缀匹配 [serverId, "metadata"]：全部 workdir 变体一起重拉
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [SERVER.id, "metadata"] });
+    // 第二帧落在新的节流窗口：再失效一次（同窗口内的多帧才合并，与 sessions
+    // 失效的节流相互独立，互不挤占）
+    ws.receive({
+      frame: "providers_changed",
+      providers: [{ name: "codex", available: false }],
+    });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(invalidateSpy).toHaveBeenCalledTimes(2);
   });
 
   it("断线重连恢复：onReconnected 触发失效与清单刷新（补齐断线期间的遗漏）", async () => {

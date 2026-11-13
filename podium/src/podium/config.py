@@ -121,6 +121,11 @@ class Config:
     baton_exec: str
     webroot: Path | None = None
     cors_origin: str | None = None
+    # Provider availability polling (Issue #178): on in production; tests turn
+    # it off because the background spawn pollutes metadata-collection spawn
+    # counting and cache assertions. Monitor behavior is covered by
+    # test_provider_monitor.
+    provider_monitor_enabled: bool = True
 
     @property
     def effective_webroot(self) -> Path:

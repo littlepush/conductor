@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 
 
 class FakeCodexApp:
@@ -203,8 +204,13 @@ class FakeCodexApp:
         request_id = self._req_seq
         capture = op.get("capture")
         # 先发请求（baton 侧挂起上报），随后推旁路事件（演练挂起中的旁路
-        # 处理，如 agent 自动作答导致 item 到达终态），最后等应答
+        # 处理，如 agent 自动作答导致 item 到达终态），最后等应答。
+        # 请求与旁路事件之间留一个调度窗口：baton 的反向请求经 create_task
+        # 异步挂起，旁路事件若在其登记完成前被 prompt 循环消费，防护判定会
+        # 错过挂起项（真机时序里 agent 自动作答发生在提问挂起之后，这里
+        # 对齐该顺序）
         self._emit({"id": request_id, "method": method, "params": params, "jsonrpc": "2.0"})
+        time.sleep(0.05)
         for event in op.get("concurrent_events") or []:
             event_params = dict(event.get("params") or {})
             event_params.setdefault("turnId", turn_id)

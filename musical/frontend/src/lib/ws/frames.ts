@@ -121,6 +121,18 @@ export interface OpenedSessionsChangedFrame {
   opened_at?: string;
 }
 
+/**
+ * S→C providers_changed 帧：provider 可用性变化通知（服务器作用域，
+ * 2026-11-13，Issue #178，api.md §7）。podium 后台定期探测（providers list
+ * 纯本地探测），任一 provider 的 available 翻转时发一帧；帧不带能力清单
+ * 快照——客户端失效重拉 GET /api/metadata（重拉幂等，乱序安全），provider
+ * 与 model 下拉随之更新（用户后装 provider 无需刷新页面）。
+ */
+export interface ProvidersChangedFrame {
+  frame: "providers_changed";
+  providers: { name: string; available: boolean }[];
+}
+
 /** S→C error 帧：protocol_error（连接保持）/ slow_consumer（随后断开）。 */
 export interface ErrorFrame {
   frame: "error";
@@ -146,6 +158,7 @@ export type ServerFrame =
   | SessionsChangedFrame
   | OpenedSessionsChangedFrame
   | CustomSkinsChangedFrame
+  | ProvidersChangedFrame
   | ErrorFrame
   | PongFrame;
 
@@ -173,7 +186,11 @@ export interface CustomSkinsChangedFrame {
  * 服务器作用域通知帧（app/serverEventSync.ts 消费）：与 ClientFrame 分离——
  * 它们不进会话时间线，也没有 session 订阅路由。
  */
-export type ServerListFrame = SessionsChangedFrame | OpenedSessionsChangedFrame | CustomSkinsChangedFrame;
+export type ServerListFrame =
+  | SessionsChangedFrame
+  | OpenedSessionsChangedFrame
+  | CustomSkinsChangedFrame
+  | ProvidersChangedFrame;
 
 /** C→S subscribe 帧（session_id / turn_id / scope 三选一；scope 只支持 "server"）。 */
 export interface SubscribeFrame {

@@ -16,7 +16,7 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import aiohttp
@@ -75,7 +75,10 @@ def podium_config(tmp_path, monkeypatch) -> Config:
     # which under pytest points at the pytest binary — an unrelated directory the tests
     # must never probe.
     monkeypatch.setattr(sys, "argv", ["podium"])
-    return load_config(cli_home=str(tmp_path / "podium"))
+    config = load_config(cli_home=str(tmp_path / "podium"))
+    # provider 可用性探测循环关闭（Issue #178）：后台 spawn 会污染 metadata
+    # 采集测试的 spawn 计数与缓存断言；monitor 行为由 test_provider_monitor 专测
+    return replace(config, provider_monitor_enabled=False)
 
 
 @dataclass

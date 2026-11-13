@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import signal
@@ -836,13 +837,33 @@ def doctor_entry(args: argparse.Namespace) -> int:
     return EXIT_OK if failures == 0 else 1
 
 
-def providers_list_entry() -> int:
+def providers_list_entry(as_json: bool = False) -> int:
     """providers list：内置 catalog 与本机可用状态（列出的是全部可用 provider）。
 
     可用性按 mode 感知探测：zcode 列出解析出的 node / 入口 / provider 表路径，
     不可用时列出整条候选链，排障一眼可见缺了哪一环。
+
+    --json 输出机器可读快照（Issue #178，podium 定期探测消费）：
+    {"providers": [{"name", "mode", "command", "available", "source", "path"}]}。
+    探测是纯本地操作（四层解析 + 登录态探测，毫秒级，不 spawn agent）。
     """
     entries = sorted(CATALOG.values(), key=lambda e: e.name)
+    if as_json:
+        rows = []
+        for entry in entries:
+            probe = probe_install(entry)
+            rows.append(
+                {
+                    "name": entry.name,
+                    "mode": entry.mode,
+                    "command": entry.command,
+                    "available": probe.ok,
+                    "source": probe.binary.source if probe.binary else "",
+                    "path": (probe.binary.path if probe.binary else "") or probe.detail,
+                }
+            )
+        print(json.dumps({"providers": rows}, ensure_ascii=False))
+        return EXIT_OK
     width = max([len(e.name) for e in entries] + [4])
     print(f"{'NAME'.ljust(width)}  MODE  COMMAND     AVAILABLE")
     for entry in entries:

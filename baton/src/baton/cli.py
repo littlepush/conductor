@@ -202,6 +202,11 @@ def build_parser() -> argparse.ArgumentParser:
                 choices=["list"],
                 help="目前只支持 list",
             )
+            sub.add_argument(
+                "--json",
+                action="store_true",
+                help="机器可读快照（providers[]；podium 定期探测用，Issue #178）",
+            )
             sub.set_defaults(func=_cmd_providers_list)
         elif name == "metadata":
             sub = subparsers.add_parser(name, help=help_text)
@@ -265,7 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _cmd_providers_list(args: argparse.Namespace) -> int:
     """providers list：内置 catalog 与本机可用状态。"""
-    return providers_list_entry()
+    return providers_list_entry(as_json=bool(getattr(args, "json", False)))
 
 
 def main(argv: list[str] | None = None) -> int:

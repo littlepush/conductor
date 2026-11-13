@@ -57,6 +57,23 @@ export function installServerEventSync(): () => void {
     throttleTimers.delete(serverId);
   };
 
+  /** metadata 查询的节流失效（providers_changed；前缀匹配覆盖全部 workdir 变体）。 */
+  const invalidateMetadataSoon = (serverId: string): void => {
+    const key = `metadata:${serverId}`;
+    if (throttleTimers.get(key) !== undefined && throttleTimers.get(key) !== null) {
+      return;
+    }
+    throttleTimers.set(
+      key,
+      window.setTimeout(() => {
+        throttleTimers.set(key, null);
+        // queryKeys.metadata = [serverId, "metadata", workdir]；前缀匹配让
+        // 全部 workdir 变体一起重拉（provider 探测与 workdir 无关，Issue #47）
+        void queryClient.invalidateQueries({ queryKey: [serverId, "metadata"] });
+      }, INVALIDATE_THROTTLE_MS),
+    );
+  };
+
   const handleEvent = (serverId: string, frame: ServerListFrame): void => {
     if (frame.frame === "sessions_changed") {
       if (frame.action === "deleted") {
@@ -70,6 +87,13 @@ export function installServerEventSync(): () => void {
       // custom_skins_changed：按服务器重拉自定义皮肤清单（api.md §4.8；
       // 选中核对与运行时变量注入在 stores/customSkins 里联动）
       void refreshCustomSkinsFor(serverId);
+      return;
+    }
+    if (frame.frame === "providers_changed") {
+      // providers_changed：provider 可用性变化（Issue #178，podium 后台定期
+      // 探测）——失效 metadata 查询，provider / model 下拉自动重拉更新；
+      // podium 侧已同时失效能力快照，重拉拿到的是重采后的新鲜清单
+      invalidateMetadataSoon(serverId);
       return;
     }
     // opened_sessions_changed：登记 / 移除都按服务器刷新清单镜像；
@@ -93,6 +117,7 @@ export function installServerEventSync(): () => void {
       () => {
         // 断线恢复（首连不触发）：一次失效补齐断线期间错过的全部变化
         invalidateSessionsSoon(serverId);
+        invalidateMetadataSoon(serverId);
         void refreshOpenedSessionsFor(serverId);
         void refreshCustomSkinsFor(serverId);
       },
@@ -111,6 +136,7 @@ export function installServerEventSync(): () => void {
         unsubscribe();
         unsubscribes.delete(serverId);
         clearThrottle(serverId);
+        clearThrottle(`metadata:${serverId}`);
       }
     }
   };
@@ -122,6 +148,7 @@ export function installServerEventSync(): () => void {
     for (const [serverId, unsubscribe] of [...unsubscribes]) {
       unsubscribe();
       clearThrottle(serverId);
+      clearThrottle(`metadata:${serverId}`);
     }
     unsubscribes.clear();
   };
