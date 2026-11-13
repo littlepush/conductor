@@ -429,7 +429,7 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         # 结构违例统一 400 canvas_invalid
         for bad_canvas in (
             {**VALID_CANVAS, "version": 1},
-            {**VALID_CANVAS, "version": 3},
+            {**VALID_CANVAS, "version": 4},
             {**VALID_CANVAS, "nodes": {"a": {"x": "56", "y": 56}}},
             {**VALID_CANVAS, "nodes": "nope"},
             {
@@ -472,6 +472,40 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
             status, err = await request_json("PUT", f"{base}/demo/canvas", json=bad_canvas)
             assert status == 400, bad_canvas
             assert err["error"]["code"] == "canvas_invalid"
+        # 新版记录不限制单条连线的转折点数量，且旧客户端不能覆盖新版记录。
+        point_canvas = {
+            **VALID_CANVAS,
+            "version": 3,
+            "edges": {
+                "a->$end#0": {
+                    "sourceHandle": "out-right",
+                    "targetHandle": "in-left",
+                    "turningPoints": [{"x": i * 10, "y": 60} for i in range(12)],
+                }
+            },
+        }
+        status, saved_points = await request_json("PUT", f"{base}/demo/canvas", json=point_canvas)
+        assert status == 200
+        assert saved_points["canvas"] == point_canvas
+        status, err = await request_json("PUT", f"{base}/demo/canvas", json=VALID_CANVAS)
+        assert status == 409
+        assert err["error"]["code"] == "canvas_version_conflict"
+        status, err = await request_json(
+            "PUT",
+            f"{base}/demo/canvas",
+            json={
+                **point_canvas,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "turningPoints": [{"x": "bad", "y": 0}],
+                    }
+                },
+            },
+        )
+        assert status == 400
+        assert err["error"]["code"] == "canvas_invalid"
         # 请求体不是对象
         status, err = await request_json("PUT", f"{base}/demo/canvas", data="not json")
         assert status == 400

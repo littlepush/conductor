@@ -2055,15 +2055,18 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
-    async def upsert_template_canvas(self, *, name: str, canvas_json: str, updated_at: str) -> None:
-        """Write (overwrite) the canvas record of a template; created_at keeps its first value."""
-        await self._conn.execute(
+    async def upsert_template_canvas(self, *, name: str, canvas_json: str, updated_at: str) -> bool:
+        """Write a canvas without letting version 2 replace version 3; return whether it was saved."""
+        cursor = await self._conn.execute(
             "INSERT INTO template_canvas(name, canvas_json, created_at, updated_at)"
             " VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(name) DO UPDATE SET canvas_json = excluded.canvas_json, updated_at = excluded.updated_at",
+            " ON CONFLICT(name) DO UPDATE SET canvas_json = excluded.canvas_json, updated_at = excluded.updated_at"
+            " WHERE json_extract(template_canvas.canvas_json, '$.version') != 3"
+            " OR json_extract(excluded.canvas_json, '$.version') = 3",
             (name, canvas_json, updated_at, updated_at),
         )
         await self._commit()
+        return bool(cursor.rowcount)
 
     # ---- binding ----
 

@@ -18,6 +18,7 @@ template_invalid (the message is the concatenation of all violation notes).
 from __future__ import annotations
 
 import json
+import math
 
 import aiosqlite
 from aiohttp import web
@@ -200,7 +201,7 @@ CANVAS_OFFSET_LIMIT = 500
 
 def _is_number(value: object) -> bool:
     """数值判定：int / float 都算（bool 是 int 子类，显式排除）。"""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _validate_canvas(canvas: dict) -> list[str]:
@@ -216,8 +217,9 @@ def _validate_canvas(canvas: dict) -> list[str]:
     # edges.waypoints（musical Issue #116 段级拖拽）：可选扩展字段，段级自定义
     # 折点（中间折点绝对坐标，≤ 6 个）。存在时 musical 按 waypoints 渲染、
     # offset 忽略（此时 offset 可省略）；缺省 = 五段模型 offset 语义，向后兼容。
-    if canvas.get("version") != 2:
-        errors.append("version 必须是 2")
+    version = canvas.get("version")
+    if version not in (2, 3):
+        errors.append("version 必须是 2 或 3")
     nodes = canvas.get("nodes")
     if not isinstance(nodes, dict):
         errors.append("nodes 必须是对象")
@@ -240,26 +242,42 @@ def _validate_canvas(canvas: dict) -> list[str]:
             for key in ("sourceHandle", "targetHandle"):
                 if not isinstance(edge.get(key), str):
                     errors.append(f"edges[{edge_id!r}].{key} 必须是字符串")
-            offset = edge.get("offset")
-            waypoints = edge.get("waypoints")
-            if waypoints is not None:
-                # waypoints 存在：offset 可省略（musical 按 waypoints 渲染）
-                if not isinstance(waypoints, list) or len(waypoints) > 6:
-                    errors.append(f"edges[{edge_id!r}].waypoints 必须是不超过 6 个折点的数组")
-                else:
-                    for index, corner in enumerate(waypoints):
+            if version == 3:
+                if "offset" in edge or "waypoints" in edge:
+                    errors.append(f"edges[{edge_id!r}] 新版记录不能包含 offset 或 waypoints")
+                corners = edge.get("turningPoints")
+                if corners is not None and not isinstance(corners, list):
+                    errors.append(f"edges[{edge_id!r}].turningPoints 必须是数组")
+                elif isinstance(corners, list):
+                    for index, corner in enumerate(corners):
                         if (
                             not isinstance(corner, dict)
                             or not _is_number(corner.get("x"))
                             or not _is_number(corner.get("y"))
                         ):
                             errors.append(
-                                f"edges[{edge_id!r}].waypoints[{index}] 必须包含数值 x / y"
+                                f"edges[{edge_id!r}].turningPoints[{index}] 必须包含有限数值 x / y"
                             )
-            elif not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
-                errors.append(
-                    f"edges[{edge_id!r}].offset 必须是数值（幅值不超过 {CANVAS_OFFSET_LIMIT}）"
-                )
+            elif version == 2:
+                offset = edge.get("offset")
+                waypoints = edge.get("waypoints")
+                if waypoints is not None:
+                    if not isinstance(waypoints, list) or len(waypoints) > 6:
+                        errors.append(f"edges[{edge_id!r}].waypoints 必须是不超过 6 个折点的数组")
+                    else:
+                        for index, corner in enumerate(waypoints):
+                            if (
+                                not isinstance(corner, dict)
+                                or not _is_number(corner.get("x"))
+                                or not _is_number(corner.get("y"))
+                            ):
+                                errors.append(
+                                    f"edges[{edge_id!r}].waypoints[{index}] 必须包含数值 x / y"
+                                )
+                elif not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
+                    errors.append(
+                        f"edges[{edge_id!r}].offset 必须是数值（幅值不超过 {CANVAS_OFFSET_LIMIT}）"
+                    )
     viewport = canvas.get("viewport")
     if viewport is not None and (
         not isinstance(viewport, dict)
@@ -306,9 +324,11 @@ async def update_template_canvas(request: web.Request) -> web.Response:
     if errors:
         return error_response(400, "canvas_invalid", "；".join(errors))
     ts = now_ts()
-    await store.upsert_template_canvas(
+    saved = await store.upsert_template_canvas(
         name=name, canvas_json=json.dumps(canvas, ensure_ascii=False), updated_at=ts
     )
+    if not saved:
+        return error_response(409, "canvas_version_conflict", "旧版画布不能覆盖新版画布")
     return web.json_response(_serialize_canvas(await store.get_template_canvas(name)))
 
 
