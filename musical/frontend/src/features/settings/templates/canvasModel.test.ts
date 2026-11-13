@@ -10,6 +10,7 @@ import {
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
   isDefaultViewport,
+  moveEdgesForNodes,
   NODE_ALIGNMENT_TOLERANCE,
   parseCanvas,
   parseEdgeKey,
@@ -69,9 +70,14 @@ describe("parseCanvas / serializeCanvas", () => {
     // 保存时 zoom 恒写 1（平移 x/y 照旧持久化）
     const saved = serializeCanvas(canvas, { x: 5, y: 6, zoom: 1.25 });
     expect(saved.viewport).toEqual({ x: 5, y: 6, zoom: 1 });
+    expect(saved.version).toBe(3);
+    expect((saved.edges as Record<string, Record<string, unknown>>)["a->b#0"].turningPoints).toBeDefined();
     // 读取忽略已存 zoom（存量兼容），恒按 100% 起步
     const parsed = parseCanvas(JSON.parse(JSON.stringify(saved)));
-    expect(parsed).toEqual({ ...canvas, viewport: { x: 5, y: 6, zoom: 1 } });
+    expect(parsed?.nodes).toEqual(canvas.nodes);
+    expect(parsed?.viewport).toEqual({ x: 5, y: 6, zoom: 1 });
+    expect(parsed?.edges["a->b#0"]?.offset).toBe(0);
+    expect(parsed?.edges["a->b#0"]?.waypoints).toEqual((saved.edges as Record<string, Record<string, unknown>>)["a->b#0"].turningPoints);
   });
 
   it("waypoints（段级折点）往返一致，坐标非法时丢弃该字段（Issue #116）", () => {
@@ -97,7 +103,7 @@ describe("parseCanvas / serializeCanvas", () => {
   it("坏数据容错：version 不符返回 null，坏条目丢弃，offset 超限收敛", () => {
     // version 2 起为折线五段模型；v1（曲率弧线语义）整体视为无记录返回 null
     expect(parseCanvas({ version: 1 })).toBeNull();
-    expect(parseCanvas({ version: 3 })).toBeNull();
+    expect(parseCanvas({ version: 4 })).toBeNull();
     expect(parseCanvas("nope")).toBeNull();
     const parsed = parseCanvas({
       version: 2,
@@ -114,10 +120,41 @@ describe("parseCanvas / serializeCanvas", () => {
     expect(parsed).toEqual({ nodes: {}, edges: {}, viewport: { x: 0, y: 0, zoom: 1 } });
   });
 
+  it("version 3 保存超过六个转折点并保留空数组所表达的直线", () => {
+    const corners = Array.from({ length: 8 }, (_, index) => ({ x: index * 10, y: index % 2 === 0 ? 0 : 20 }));
+    const canvas: CanvasDraft = {
+      nodes: { a: { x: 0, y: 0 }, b: { x: 200, y: 0 } },
+      edges: {
+        "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 0, waypoints: corners },
+        "a->b#1": { sourceHandle: "out-right", targetHandle: "in-left", offset: 0, waypoints: [] },
+      },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const parsed = parseCanvas(serializeCanvas(canvas));
+    expect(parsed?.edges["a->b#0"]?.waypoints).toEqual(corners);
+    expect(parsed?.edges["a->b#1"]?.waypoints).toEqual([]);
+  });
+
   it("脏状态对比不含视口：平移画布不产生差异", () => {
     const base: CanvasDraft = { nodes: { a: { x: 0, y: 0 } }, edges: {}, viewport: { x: 0, y: 0, zoom: 1 } };
     const panned: CanvasDraft = { ...base, viewport: { x: 99, y: 99, zoom: 0.5 } };
     expect(serializeCanvasForCompare(base)).toBe(serializeCanvasForCompare(panned));
+  });
+});
+
+describe("moveEdgesForNodes", () => {
+  it("updates a moved connection through turning points without diagonal segments", () => {
+    const canvas: CanvasDraft = {
+      nodes: { a: { x: 0, y: 0 }, b: { x: 300, y: 0 } },
+      edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 0 } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const nodes = { ...canvas.nodes, a: { x: 0, y: 40 } };
+    const moved = moveEdgesForNodes(canvas, nodes, new Set(["a"]));
+    expect(moved["a->b#0"].waypoints).toHaveLength(2);
+    expect(moved["a->b#0"].offset).toBe(0);
+    const saved = serializeCanvas({ ...canvas, nodes, edges: moved });
+    expect((saved.edges as Record<string, Record<string, unknown>>)["a->b#0"].turningPoints).toEqual(moved["a->b#0"].waypoints);
   });
 });
 

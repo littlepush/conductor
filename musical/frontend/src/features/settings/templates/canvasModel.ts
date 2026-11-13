@@ -1,15 +1,15 @@
 // 画布形态（画布 DSL）的编辑模型：与 podium 画布资源（api.md §11.5）之间的
 // 解析 / 序列化 / 键生成 / 缺失补齐 / 旧数据迁移。画布是纯视觉信息（节点位置、
-// 视口、连线连接点与主干偏移），与模板规则体分开存储、互相独立更新：
+// 视口、连线连接点与转折点），与模板规则体分开存储、互相独立更新：
 // - 规则体零改动，画布记录允许引用模板体之外的条目（读取时忽略）；
 // - 终态节点（$end / $failed）是否显示由画布 nodes 键的有无决定，规则体里
 //   没有「终态节点存在」的概念（指向终态的转移照旧用 to null / to "failed"）。
-// 序列化请求体 = { version: 2, nodes, edges, viewport }，结构与 api.md §11.5 对齐。
-// version 2（折线五段模型）：连线只有折线形态，offset 语义为「主干相对默认
-// 最佳路线位置的偏移」（默认 0 = 最佳路线）；v1 记录（曲率弧线语义）读取时
-// 整体视为无连线记录，全部按最佳路线重新推导。
+// 保存时使用 version 3，转折点按起点到终点的顺序存入 turningPoints。
+// version 2 的 offset / waypoints 仍可读取；version 1 的曲线记录不再读取。
 
+import { buildRoute, outwardNormal } from "./edgeGeometry";
 import { autoLayout, END_NODE_ID, type NodeLayout, type TemplateDraft } from "./model";
+import { moveConnectionPoint, visiblePoints } from "./pointRoute";
 
 /** 画布坐标点（节点左上角）。 */
 export interface CanvasPoint {
@@ -24,16 +24,11 @@ export interface CanvasViewport {
   zoom: number;
 }
 
-/** 连线走向偏移的幅值上限（画布坐标像素），与服务端 canvas_invalid 校验一致。 */
+/** 旧版连线偏移的幅值上限，与服务端 version 2 校验一致。 */
 export const CANVAS_OFFSET_LIMIT = 500;
 
-/** 单条连线的形态：连接点选择 + 主干偏移（折线五段模型：主干相对默认最佳
- *  路线位置的偏移，像素，±500，缺省 0 = 默认路线）。
- *  waypoints（Issue #116 段级拖拽）：五段模型的中间折点（画布绝对坐标，
- *  0~6 个）。存在时渲染按折点走、offset 忽略；缺省 = 按默认最佳路线 + offset。
- *  节点拖动时折点随节点平移，端角投影对齐未移动端锚点（alignWaypointEndCorners，
- *  Issue #127）；换连接点 / 双击复位时清空回默认路线（双击还会按方位重选
- *  连接点对，Issue #131）。 */
+/** 连线的连接点和转折点。内部保留 offset 字段以读取旧画布记录；
+ *  waypoints 是内部转折点数组，保存为 version 3 的 turningPoints。 */
 export interface CanvasEdgeSpec {
   sourceHandle: string;
   targetHandle: string;
@@ -41,7 +36,7 @@ export interface CanvasEdgeSpec {
   waypoints?: CanvasPoint[];
 }
 
-/** 折点数量上限（段级自由度封顶：4 段可拖 + 吸附合并退化；飞书参照约 7 段）。 */
+/** 仅用于读取 version 2 记录的旧数量限制；version 3 不限制转折点数量。 */
 export const MAX_EDGE_WAYPOINTS = 6;
 
 /** 节点拖动的对齐吸附容差（画布坐标像素；Issue #119 问题 3）。 */
@@ -117,6 +112,39 @@ export interface CanvasDraft {
   viewport: CanvasViewport;
 }
 
+/** The point on a node border selected by an edge connection. */
+export function canvasAnchor(nodes: Record<string, CanvasPoint>, nodeId: string, handleId: string): CanvasPoint {
+  const position = nodes[nodeId] ?? { x: 0, y: 0 };
+  const size = isTerminalId(nodeId) ? (TERMINAL_SIZES[nodeId] ?? TERMINAL_SIZES[END_NODE_ID]) : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT };
+  const side = handleSide(handleId);
+  if (side === "left") return { x: position.x, y: position.y + size.height / 2 };
+  if (side === "right") return { x: position.x + size.width, y: position.y + size.height / 2 };
+  if (side === "top") return { x: position.x + size.width / 2, y: position.y };
+  return { x: position.x + size.width / 2, y: position.y + size.height };
+}
+
+/** Update only the turns required by moved connections, using the same path for preview and save. */
+export function moveEdgesForNodes(canvas: CanvasDraft, nextNodes: Record<string, CanvasPoint>, movedIds: ReadonlySet<string>): Record<string, CanvasEdgeSpec> {
+  const edges: Record<string, CanvasEdgeSpec> = { ...canvas.edges };
+  for (const [key, spec] of Object.entries(canvas.edges)) {
+    const parsed = parseEdgeKey(key);
+    if (!parsed || (!movedIds.has(parsed.from) && !movedIds.has(parsed.to))) continue;
+    const source = canvasAnchor(canvas.nodes, parsed.from, spec.sourceHandle);
+    const target = canvasAnchor(canvas.nodes, parsed.to, spec.targetHandle);
+    let points = spec.waypoints
+      ? [source, ...spec.waypoints, target]
+      : buildRoute({ source, target, sourceNormal: outwardNormal(spec.sourceHandle), targetNormal: outwardNormal(spec.targetHandle), offset: spec.offset }).points;
+    if (movedIds.has(parsed.from)) {
+      points = moveConnectionPoint(points, "source", canvasAnchor(nextNodes, parsed.from, spec.sourceHandle), handleSide(spec.sourceHandle));
+    }
+    if (movedIds.has(parsed.to)) {
+      points = moveConnectionPoint(points, "target", canvasAnchor(nextNodes, parsed.to, spec.targetHandle), handleSide(spec.targetHandle));
+    }
+    edges[key] = { ...spec, offset: 0, waypoints: visiblePoints(points).slice(1, -1) };
+  }
+  return edges;
+}
+
 export const DEFAULT_VIEWPORT: CanvasViewport = { x: 0, y: 0, zoom: 1 };
 
 /** 视口是否等于缺省值（0,0,1）：缺省视口没有「上次位置」可还原，打开画布时
@@ -125,9 +153,8 @@ export function isDefaultViewport(viewport: CanvasViewport): boolean {
   return viewport.x === DEFAULT_VIEWPORT.x && viewport.y === DEFAULT_VIEWPORT.y && viewport.zoom === DEFAULT_VIEWPORT.zoom;
 }
 
-/** 画布 DSL 结构版本（服务端 canvas_invalid 校验同口径）。version 2：连线形态
- *  换折线五段模型；v1（曲率弧线语义）与新语义不兼容，读取时视为无连线记录。 */
-export const CANVAS_DSL_VERSION = 2;
+/** 画布结构版本。version 3 保存转折点数组；version 2 仍可读取。 */
+export const CANVAS_DSL_VERSION = 3;
 
 // ---------- 键生成与解析 ----------
 
@@ -166,9 +193,19 @@ function asPoint(value: unknown): CanvasPoint | null {
   return isNumber(record.x) && isNumber(record.y) ? { x: record.x, y: record.y } : null;
 }
 
-function asSpec(value: unknown): CanvasEdgeSpec | null {
+function asSpec(value: unknown, version: number): CanvasEdgeSpec | null {
   const record = asRecord(value);
   if (typeof record.sourceHandle !== "string" || typeof record.targetHandle !== "string") return null;
+  if (version === 3) {
+    const spec: CanvasEdgeSpec = { sourceHandle: record.sourceHandle, targetHandle: record.targetHandle, offset: 0 };
+    if (record.turningPoints !== undefined) {
+      if (!Array.isArray(record.turningPoints)) return null;
+      const corners = record.turningPoints.map(asPoint);
+      if (corners.some((point) => point === null)) return null;
+      spec.waypoints = corners as CanvasPoint[];
+    }
+    return spec;
+  }
   const offset = record.offset;
   const number = isNumber(offset) ? offset : 0;
   const spec: CanvasEdgeSpec = {
@@ -192,10 +229,10 @@ function asSpec(value: unknown): CanvasEdgeSpec | null {
   return spec;
 }
 
-/** 服务端画布 JSON → 草稿；整体形态不对（非对象 / version 非 1）返回 null。 */
+/** 服务端画布 JSON → 草稿；无法识别的结构版本返回 null。 */
 export function parseCanvas(raw: unknown): CanvasDraft | null {
   const record = asRecord(raw);
-  if (record.version !== CANVAS_DSL_VERSION) return null;
+  if (record.version !== 2 && record.version !== CANVAS_DSL_VERSION) return null;
   const nodes: Record<string, CanvasPoint> = {};
   for (const [id, value] of Object.entries(asRecord(record.nodes))) {
     const point = asPoint(value);
@@ -203,7 +240,7 @@ export function parseCanvas(raw: unknown): CanvasDraft | null {
   }
   const edges: Record<string, CanvasEdgeSpec> = {};
   for (const [key, value] of Object.entries(asRecord(record.edges))) {
-    const spec = asSpec(value);
+    const spec = asSpec(value, record.version);
     if (spec) edges[key] = spec;
   }
   const viewportRecord = asRecord(record.viewport);
@@ -222,10 +259,26 @@ export function parseCanvas(raw: unknown): CanvasDraft | null {
  *  打开还原 100%；布局、连线方式等画布内容（含视口平移 x/y）照旧持久化。 */
 export function serializeCanvas(draft: CanvasDraft, viewportOverride?: CanvasViewport): Record<string, unknown> {
   const viewport = viewportOverride ?? draft.viewport;
+  const edges = Object.fromEntries(Object.entries(draft.edges).map(([key, spec]) => {
+    let corners = spec.waypoints;
+    if (!corners && spec.offset !== 0) {
+      const parsed = parseEdgeKey(key);
+      if (parsed) {
+        const source = canvasAnchor(draft.nodes, parsed.from, spec.sourceHandle);
+        const target = canvasAnchor(draft.nodes, parsed.to, spec.targetHandle);
+        corners = buildRoute({ source, target, sourceNormal: outwardNormal(spec.sourceHandle), targetNormal: outwardNormal(spec.targetHandle), offset: spec.offset }).points.slice(1, -1);
+      }
+    }
+    return [key, {
+      sourceHandle: spec.sourceHandle,
+      targetHandle: spec.targetHandle,
+      ...(corners !== undefined ? { turningPoints: corners.map((point) => ({ ...point })) } : {}),
+    }];
+  }));
   return {
     version: CANVAS_DSL_VERSION,
     nodes: Object.fromEntries(Object.entries(draft.nodes).map(([id, point]) => [id, { ...point }])),
-    edges: Object.fromEntries(Object.entries(draft.edges).map(([key, spec]) => [key, { ...spec }])),
+    edges,
     viewport: { x: viewport.x, y: viewport.y, zoom: 1 },
   };
 }

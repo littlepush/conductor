@@ -6,6 +6,7 @@ import { StepNode } from "./StepNode";
 import { buildCanvasEdges, buildCanvasNodes, dragCursorFor, type StepNodeData } from "./canvasNodes";
 import { ensureEdgeSpecs, initialCanvasFromTemplate, TERMINAL_SIZES, type CanvasDraft } from "./canvasModel";
 import type { Pt, Vec } from "./edgeGeometry";
+import type { SegmentDrag } from "./pointRoute";
 import type { BranchDraft, TemplateDraft } from "./model";
 import { END_NODE_ID } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
@@ -163,20 +164,13 @@ describe("buildCanvasEdges", () => {
     expect(offsetEdges[0].data).toMatchObject({ offset: 120 });
   });
 
-  it("拖拽 / 复位 / 拖拽启动回调注入连线 data（松手一次写回画布记录的通道，Issue #111）", () => {
-    const onOffsetCommit = (edgeId: string, offset: number) => void [edgeId, offset];
+  it("点拖动 / 复位 / 连接点拖动回调注入连线 data", () => {
     const onOffsetReset = (edgeId: string) => void edgeId;
-    const onTrunkDragStart = (edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => void [edgeId, startClient, perp, startOffset];
-    const onSegmentDragStart = (edgeId: string, corners: Pt[], pair: [number, number], normal: Vec, startClient: Pt, snapTargets: number[]) => void [edgeId, corners, pair, normal, startClient, snapTargets];
+    const onPointDragStart = (edgeId: string, drag: SegmentDrag, startClient: Pt, gripIndices: number[]) => void [edgeId, drag, startClient, gripIndices];
     const onEndpointDragStart = (edgeId: string, which: "source" | "target", startClient: Pt) => void [edgeId, which, startClient];
-    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onSegmentDragStart, onEndpointDragStart });
-    expect((edges[0].data as { onOffsetCommit?: unknown }).onOffsetCommit).toBe(onOffsetCommit);
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { onOffsetReset, onPointDragStart, onEndpointDragStart });
     expect((edges[0].data as { onOffsetReset?: unknown }).onOffsetReset).toBe(onOffsetReset);
-    // Issue #111 回归：这些回调漏写进 data 时，线段手柄 / 端点手柄 / 线体
-    // 的按下全部静默无效（不报错、无监听、无状态更新）
-    expect((edges[0].data as { onTrunkDragStart?: unknown }).onTrunkDragStart).toBe(onTrunkDragStart);
-    // Issue #116：段级拖拽回调同样必须进 data（漏写 = 段级拖拽按下无反应）
-    expect((edges[0].data as { onSegmentDragStart?: unknown }).onSegmentDragStart).toBe(onSegmentDragStart);
+    expect((edges[0].data as { onPointDragStart?: unknown }).onPointDragStart).toBe(onPointDragStart);
     expect((edges[0].data as { onEndpointDragStart?: unknown }).onEndpointDragStart).toBe(onEndpointDragStart);
   });
 

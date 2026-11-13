@@ -29,12 +29,12 @@ import { createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } 
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
-import { clampOffset, nearestEdgeOfRect, pruneCorners, SEGMENT_SNAP_TOLERANCE, snapValue, type Pt, type Vec } from "./edgeGeometry";
+import { buildRoute, nearestEdgeOfRect, outwardNormal, type Pt } from "./edgeGeometry";
+import { moveConnectionPoint, moveSegment, segmentSnapTargets, snapSegmentPosition, visiblePoints, type SegmentDrag } from "./pointRoute";
 import {
   TERMINAL_SIZES,
   alignCanvasToDraft,
-  alignWaypointEndCorners,
-  CANVAS_OFFSET_LIMIT,
+  canvasAnchor,
   canvasFromLegacy,
   DEFAULT_VIEWPORT,
   edgeKey,
@@ -42,12 +42,12 @@ import {
   handleSide,
   initialCanvasFromTemplate,
   isDefaultViewport,
+  moveEdgesForNodes,
   NODE_ALIGNMENT_TOLERANCE,
   parseCanvas,
   serializeCanvas,
   serializeCanvasForCompare,
   snapNodePosition,
-  translateWaypointsForNode,
   STEP_NODE_HEIGHT,
   STEP_NODE_WIDTH,
   type CanvasDraft,
@@ -83,6 +83,7 @@ import {
   specKeyForBranch,
   type CanvasColors,
   mix,
+  type EdgeInteraction,
 } from "./canvasNodes";
 import styles from "./TemplateEditor.module.css";
 
@@ -403,14 +404,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   /** 连线拖拽预览（编辑器级状态）：拖拽中的实时偏移 / 端点位置。放在编辑器级
    *  的原因：选中抬升会重挂连线组件，组件内拖拽状态被清零（点击手柄即回退
    *  自动路线、拖拽失效——Issue #109 后续反馈），编辑器级状态重挂安全。 */
-  const [edgeDragPreview, setEdgeDragPreview] = useState<{
-    edgeId: string;
-    offset?: number;
-    waypoints?: Pt[];
-    endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec };
-  } | null>(null);
-  const edgeDragPreviewRef = useRef<{ edgeId: string; offset?: number; waypoints?: Pt[]; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec } } | null>(null);
-  const handleEndpointChangeRef = useRef<((edgeId: string, which: "source" | "target", handleId: string) => void) | null>(null);
+  const [edgeDragPreview, setEdgeDragPreview] = useState<NonNullable<EdgeInteraction["edgeDragPreview"]> | null>(null);
+  const edgeDragPreviewRef = useRef<NonNullable<EdgeInteraction["edgeDragPreview"]> | null>(null);
+  const handleEndpointChangeRef = useRef<((edgeId: string, which: "source" | "target", handleId: string, points: Pt[]) => void) | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -556,7 +552,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   function onConnectionPointGrab(nodeId: string, side: "left" | "right" | "top" | "bottom") {
     const target = connectionPointTarget(nodeId, side);
     if (!target) return;
-    beginEdgeEndpointDrag(target.edgeId, target.which);
+    const parsed = parseEdgeId(target.edgeId);
+    const owner = parsed ? findBranch(draftRef.current, parsed.branchId) : null;
+    const key = parsed ? specKeyForBranch(draftRef.current, parsed.branchId, parsed.target) : null;
+    const spec = key ? canvasDraft.edges[key] : null;
+    if (!parsed || !owner || !spec) return;
+    const source = canvasAnchor(canvasDraft.nodes, owner.step.id, spec.sourceHandle);
+    const destination = canvasAnchor(canvasDraft.nodes, parsed.target, spec.targetHandle);
+    const points = spec.waypoints
+      ? [source, ...spec.waypoints, destination]
+      : buildRoute({ source, target: destination, sourceNormal: outwardNormal(spec.sourceHandle), targetNormal: outwardNormal(spec.targetHandle), offset: spec.offset }).points;
+    beginEdgeEndpointDrag(target.edgeId, target.which, { x: 0, y: 0 }, points);
   }
   // ref 每次渲染更新（保持最新引用给 useMemo deps 用）
   onConnectionPointGrabRef.current = onConnectionPointGrab;
@@ -594,24 +600,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     return next;
   }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview, endpointDragAnchorNodeId, draggingNodeId, lineEnds]);
 
-  /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
-   *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
-   *  会触发 React Flow 内部对被拖节点的连接点重测，相邻连线隔帧卸载（拖拽
-   *  闪烁，Issue #98 帧级定位）。 */
-  const handleOffsetCommit = useCallback((edgeId: string, offset: number) => {
-    const parsed = parseEdgeId(edgeId);
-    if (!parsed) return;
-    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
-    if (!key) return;
-    const clamped = Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, offset));
-    setCanvasDraft((current) => {
-      const spec = current.edges[key];
-      if (!spec) return current;
-      if (clamped === spec.offset) return current;
-      return { ...current, edges: { ...current.edges, [key]: { ...spec, offset: clamped } } };
-    });
-  }, []);
-
   /** 双击连线：恢复当前连接点对下的默认形态（清段级折点 + 主干偏移归零，
    *  连接点对保留——Issue #141 回退 !324 的重选行为）。连接点是用户数据
    *  （换边 / 拖端点写入），双击只清形态不该动它；原始 #131 的钩形观感
@@ -629,104 +617,67 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     });
   }, []);
 
-  /** 端点换边提交（松手一次性调用）：把被拖端的连接点 id 写回画布记录。 */
-  const handleEndpointChange = useCallback((edgeId: string, which: "source" | "target", handleId: string) => {
+  /** Save the exact route that the user saw on the last drag frame. */
+  const commitPointRoute = useCallback((edgeId: string, points: Pt[], endpoint?: { which: "source" | "target"; handleId: string }) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
     const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
+    const corners = visiblePoints(points).slice(1, -1);
     setCanvasDraft((current) => {
       const spec = current.edges[key];
       if (!spec) return current;
-      const sourceHandle = which === "source" ? handleId : spec.sourceHandle;
-      const targetHandle = which === "target" ? handleId : spec.targetHandle;
-      if (spec.sourceHandle === sourceHandle && spec.targetHandle === targetHandle) return current;
-      // 换边后旧折点相对新锚点不再正交（端段出斜线，Issue #127 实测），段级
-      // 形态无法保留：清折点回到新连接点组合下的默认路线；主干偏移保留
-      // （L 形组合没有可移主干，渲染自动忽略）。完全恢复默认（含重选连接点）
-      // 的入口是双击（Issue #131）。
-      return { ...current, edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: spec.offset } } };
+      const sourceHandle = endpoint?.which === "source" ? endpoint.handleId : spec.sourceHandle;
+      const targetHandle = endpoint?.which === "target" ? endpoint.handleId : spec.targetHandle;
+      return { ...current, edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: 0, waypoints: corners } } };
     });
   }, []);
+  const handleEndpointChange = useCallback((edgeId: string, which: "source" | "target", handleId: string, points: Pt[]) => {
+    commitPointRoute(edgeId, points, { which, handleId });
+  }, [commitPointRoute]);
   useEffect(() => {
     handleEndpointChangeRef.current = handleEndpointChange;
   }, [handleEndpointChange]);
 
-  /** 连线拖拽生命周期（编辑器级，重挂安全）：指针移动只更新预览状态，
-   *  松手一次性提交画布记录。组件重挂（选中抬升等）不会丢拖拽状态。 */
-  const beginEdgeTrunkDrag = useCallback((edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => {
+  /** Edit the two points of the grabbed segment; preview retains point identity until release. */
+  const beginPointDrag = useCallback((edgeId: string, drag: SegmentDrag, startClient: Pt, gripIndices: number[]) => {
     const zoom = reactFlow.getViewport().zoom || 1;
-    const move = (moveEvent: PointerEvent) => {
-      const dx = (moveEvent.clientX - startClient.x) / zoom;
-      const dy = (moveEvent.clientY - startClient.y) / zoom;
-      const next = { edgeId, offset: clampOffset(startOffset + dx * perp.x + dy * perp.y) };
+    const targets = segmentSnapTargets(drag);
+    let activeSnap: number | null = null;
+    let movedAway = false;
+    const move = (event: PointerEvent) => {
+      const delta = (drag.normal === "x" ? event.clientX - startClient.x : event.clientY - startClient.y) / zoom;
+      const raw = drag.start + delta;
+      if (Math.abs(delta * zoom) > 12) movedAway = true;
+      const snapped = snapSegmentPosition(raw, targets, zoom, activeSnap, drag.start, movedAway);
+      activeSnap = snapped.active;
+      const activeHandlePoint = drag.normal === "x"
+        ? { x: snapped.position, y: drag.handleAlong }
+        : { x: drag.handleAlong, y: snapped.position };
+      const next = { edgeId, points: moveSegment(drag, snapped.position), activeSegmentIndex: drag.segmentIndex, activeHandlePoint, gripIndices };
       edgeDragPreviewRef.current = next;
       setEdgeDragPreview(next);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
       const final = edgeDragPreviewRef.current;
-      setEdgeDragPreview(null);
+      if (final?.edgeId === edgeId && final.points) commitPointRoute(edgeId, final.points);
       edgeDragPreviewRef.current = null;
-      if (final?.offset !== undefined) handleOffsetCommit(edgeId, final.offset);
+      setEdgeDragPreview(null);
     };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  }, [handleOffsetCommit, reactFlow]);
-
-  /** 段级拖拽提交（松手一次性调用）：折点剪除退化（吸附合并后的共线 / 重合）
-   *  后写回画布记录 waypoints（waypoints 存在时 offset 被忽略）；全部退化时
-   *  回默认路线（清 waypoints + offset 归零，Issue #116）。 */
-  const handleSegmentCommit = useCallback((edgeId: string, waypoints: Pt[]) => {
-    const parsed = parseEdgeId(edgeId);
-    if (!parsed) return;
-    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
-    if (!key) return;
-    const corners = pruneCorners(waypoints);
-    setCanvasDraft((current) => {
-      const spec = current.edges[key];
-      if (!spec) return current;
-      if (corners.length < 2) {
-        if (!spec.waypoints && spec.offset === 0) return current;
-        return { ...current, edges: { ...current.edges, [key]: { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle, offset: 0 } } };
-      }
-      if (spec.waypoints && JSON.stringify(spec.waypoints) === JSON.stringify(corners)) return current;
-      // waypoints 存在时渲染忽略 offset（保留字段满足类型，语义由 waypoints 接管）
-      return { ...current, edges: { ...current.edges, [key]: { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle, offset: spec.offset, waypoints: corners } } };
-    });
-  }, []);
-
-  /** 段级拖拽生命周期（编辑器级，重挂安全）：被抓段（折点对）沿该段法向 1:1
-   *  平移（zoom 折算），进入磁吸基准容差带时吸附（吸附合并，Issue #116）；
-   *  松手一次性提交 waypoints。 */
-  const beginEdgeSegmentDrag = useCallback((edgeId: string, corners: Pt[], pair: [number, number], normal: Vec, startClient: Pt, snapTargets: number[]) => {
-    const zoom = reactFlow.getViewport().zoom || 1;
-    const project = (point: Pt) => point.x * normal.x + point.y * normal.y;
-    const base = project(corners[pair[0]]);
-    const original = corners.map((corner) => ({ ...corner }));
-    const move = (moveEvent: PointerEvent) => {
-      const delta = ((moveEvent.clientX - startClient.x) * normal.x + (moveEvent.clientY - startClient.y) * normal.y) / zoom;
-      const position = snapValue(base + delta, snapTargets, SEGMENT_SNAP_TOLERANCE);
-      const shift = position - base;
-      const waypoints = original.map((corner, index) => (index === pair[0] || index === pair[1])
-        ? { x: corner.x + normal.x * shift, y: corner.y + normal.y * shift }
-        : { ...corner });
-      const next = { edgeId, waypoints };
-      edgeDragPreviewRef.current = next;
-      setEdgeDragPreview(next);
-    };
-    const up = () => {
+    const cancel = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      const final = edgeDragPreviewRef.current;
-      setEdgeDragPreview(null);
+      window.removeEventListener("pointercancel", cancel);
       edgeDragPreviewRef.current = null;
-      if (final?.waypoints) handleSegmentCommit(edgeId, final.waypoints);
+      setEdgeDragPreview(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-  }, [handleSegmentCommit, reactFlow]);
+    window.addEventListener("pointercancel", cancel);
+  }, [commitPointRoute, reactFlow]);
 
   /** 端点拖拽生命周期（编辑器级）：线端自由跟随指针（流坐标），候选边由
    *  指针相对锚点节点中心的主轴方向决定；松手按最近边写回连接点 id。 */
@@ -734,50 +685,50 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
    *  （endpointDragAnchorNodeId → 节点四点全亮）；松手按「指针相对锚点节点
    *  矩形的就近边」吸附落点（替换主轴方向推断，落点可预期），矩形取不到时
    *  回退主轴推断。 */
-  const beginEdgeEndpointDrag = useCallback((edgeId: string, which: "source" | "target") => {
+  const beginEdgeEndpointDrag = useCallback((edgeId: string, which: "source" | "target", _startClient: Pt, points: Pt[]) => {
     const parsed = parseEdgeId(edgeId);
     const branchOwner = parsed ? findBranch(draftRef.current, parsed.branchId) : null;
-    const anchorNode = which === "source" ? (branchOwner?.step.id ?? "") : (parsed?.target ?? "");
-    setEndpointDragAnchorNodeId(anchorNode || null);
-    let lastRect: { left: number; top: number; right: number; bottom: number } | null = null;
-    let lastClient: Pt = { x: 0, y: 0 };
-    const move = (moveEvent: PointerEvent) => {
-      lastClient = { x: moveEvent.clientX, y: moveEvent.clientY };
-      const pos = reactFlow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY });
-      const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
-      let normal: Vec = { x: 0, y: -1 };
-      // 落点预演（Issue #142）：拖动中就用与松手相同的就近边判定，让将黏贴
-      // 的连接点高亮——预演与释放同一套规则，高亮不会说谎
-      let pendingSide: "left" | "right" | "top" | "bottom" | null = null;
-      if (nodeEl) {
-        const r = nodeEl.getBoundingClientRect();
-        lastRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        pendingSide = nearestEdgeOfRect(lastRect, lastClient);
-        const dx = moveEvent.clientX - (r.x + r.width / 2), dy = moveEvent.clientY - (r.y + r.height / 2);
-        normal = Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
-      }
-      const next = { edgeId, endpoint: { which, handleId: "", pos, normal, pendingSide } };
+    const nodeId = which === "source" ? (branchOwner?.step.id ?? "") : (parsed?.target ?? "");
+    setEndpointDragAnchorNodeId(nodeId || null);
+    const move = (event: PointerEvent) => {
+      const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((node) => node.getAttribute("data-id") === nodeId);
+      if (!nodeEl) return;
+      const rect = nodeEl.getBoundingClientRect();
+      const side = nearestEdgeOfRect({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, { x: event.clientX, y: event.clientY });
+      const screenPoint = side === "left" ? { x: rect.left, y: rect.top + rect.height / 2 }
+        : side === "right" ? { x: rect.right, y: rect.top + rect.height / 2 }
+        : side === "top" ? { x: rect.left + rect.width / 2, y: rect.top }
+        : { x: rect.left + rect.width / 2, y: rect.bottom };
+      const anchor = reactFlow.screenToFlowPosition(screenPoint);
+      const handleId = (which === "source" ? "out-" : "in-") + side;
+      const next = { edgeId, points: moveConnectionPoint(points, which, anchor, side), endpoint: { which, handleId, pos: anchor, normal: outwardNormal(handleId), pendingSide: side } };
       edgeDragPreviewRef.current = next;
       setEdgeDragPreview(next);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
       setEndpointDragAnchorNodeId(null);
-      const final = edgeDragPreviewRef.current?.endpoint;
-      setEdgeDragPreview(null);
-      edgeDragPreviewRef.current = null;
-      if (final) {
-        // 就近边吸附：指针到四条边界的距离取最小者（Issue #119 问题 1）
-        const side = lastRect
-          ? nearestEdgeOfRect(lastRect, lastClient)
-          : final.normal.x > 0 ? "right" : final.normal.x < 0 ? "left" : final.normal.y > 0 ? "bottom" : "top";
-        handleEndpointChangeRef.current?.(edgeId, which, `${which === "source" ? "out" : "in"}-${side}`);
+      const final = edgeDragPreviewRef.current;
+      if (final?.edgeId === edgeId && final.endpoint && final.points) {
+        handleEndpointChangeRef.current?.(edgeId, which, final.endpoint.handleId, final.points);
       }
+      edgeDragPreviewRef.current = null;
+      setEdgeDragPreview(null);
+    };
+    const cancel = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      setEndpointDragAnchorNodeId(null);
+      edgeDragPreviewRef.current = null;
+      setEdgeDragPreview(null);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-  }, [handleEndpointChangeRef, reactFlow]);
+    window.addEventListener("pointercancel", cancel);
+  }, [reactFlow]);
 
 
   // 不用 useCallback：这个函数引用了后面定义的 beginEdgeEndpointDrag（普通函数
@@ -812,11 +763,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       {
         selectedEdgeIds,
         draggingNodeId,
-        onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
-        onEndpointChange: handleEndpointChange,
-        onTrunkDragStart: beginEdgeTrunkDrag,
-        onSegmentDragStart: beginEdgeSegmentDrag,
+        onPointDragStart: beginPointDrag,
         onEndpointDragStart: beginEdgeEndpointDrag,
         edgeDragPreview,
       },
@@ -824,7 +772,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeIds, draggingNodeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeSegmentDrag, beginEdgeEndpointDrag, edgeDragPreview]);
+  }, [draft, canvasDraft, colors, selectedEdgeIds, draggingNodeId, handleOffsetReset, beginPointDrag, beginEdgeEndpointDrag, edgeDragPreview]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
@@ -872,16 +820,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       moved[nodeId] = snapped.position;
       setAlignmentGuides(snapped.guides);
       setCanvasDraft((current) => {
-        const previous = current.nodes[nodeId];
-        let edges = current.edges;
-        if (previous) {
-          const dx = snapped.position.x - previous.x;
-          const dy = snapped.position.y - previous.y;
-          if (dx !== 0 || dy !== 0) edges = translateWaypointsForNode(edges, nodeId, dx, dy);
-        }
-        // 平移后把未移动端的折点端角投影回锚点中线（端段不出斜线，Issue #127）
-        edges = alignWaypointEndCorners(edges, new Set([nodeId]), current.nodes);
-        return { ...current, nodes: { ...current.nodes, ...moved }, edges };
+        const nodes = { ...current.nodes, ...moved };
+        return { ...current, nodes, edges: moveEdgesForNodes(current, nodes, new Set([nodeId])) };
       });
       return;
     }
@@ -889,19 +829,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       setAlignmentGuides(null);
       setCanvasDraft((current) => {
         const nodes = { ...current.nodes, ...moved };
-        let edges = current.edges;
-        for (const [nodeId, position] of Object.entries(moved)) {
-          const previous = current.nodes[nodeId];
-          if (!previous) continue;
-          const dx = position.x - previous.x;
-          const dy = position.y - previous.y;
-          if (dx === 0 && dy === 0) continue;
-          // 段级自定义折点随节点平移（形态跟随节点，连线不脱节，Issue #116）
-          edges = translateWaypointsForNode(edges, nodeId, dx, dy);
-        }
-        // 平移后把未移动端的折点端角投影回锚点中线（端段不出斜线，Issue #127）
-        edges = alignWaypointEndCorners(edges, new Set(Object.keys(moved)), current.nodes);
-        return { ...current, nodes, edges };
+        return { ...current, nodes, edges: moveEdgesForNodes(current, nodes, new Set(Object.keys(moved))) };
       });
     }
   }, [canvasDraft]);
