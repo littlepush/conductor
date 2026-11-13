@@ -61,7 +61,7 @@ conductor/
 - 开发环境必须通过 `uv` 管理：`uv sync` 装依赖，`uv run` 执行命令。禁止直接使用 `python` 或 `python3`。
 - 临时文件（调试日志、测试数据、中间产物等）只能写入 `$HOME/.agents/tmp/`，禁止写入 `/tmp` 或项目其他位置。每次运行必须使用独立子目录，避免并发任务互相影响。
 - 每个功能模块必须有对应的测试，放在 `tests/` 下与源码目录对应的位置。
-- **涉及 Web UI 的变更**：动手前必须先阅读 `designs/web/` 下的文档（`README.md`、`design-tokens.md`、`design-spec.md`、`navigation.md`、`components.md`），并按 `designs/web/screens/`、`designs/web/components/` 里的定稿设计图实现；颜色、字体、圆角、间距必须取自 `design-tokens.md`，不允许凭感觉取新值。
+- **涉及 Web UI 的变更**：动手前必须先阅读 `designs/web/` 下的文档（`README.md`、`design-tokens.md`、`design-spec.md`、`navigation.md`、`components.md`）。页面结构或控件形态变化，先改 Penpot 画板并导出受影响的定稿图，再实现代码；旧图不适用时不得通过提高像素偏差阈值替代改稿。颜色、字体、圆角、常用间距必须使用 `design-tokens.md` 对应的 CSS 变量；仅设计图明确标出的尺寸或位置可使用数值，并在样式附近说明来源。所有滚动容器按 `design-spec.md` 使用统一滚动组件，禁止出现原生滚动条。
 
 ---
 
@@ -104,7 +104,7 @@ conductor/
 
 1. **涉及服务端 / 底层逻辑的功能开发**：必须执行打包，并完成本地安装验证（安装后实际运行确认功能正常）。
 2. **当前任务由运行中的服务托管**：只执行打包即可，本地安装这一步交给用户来执行，不要替用户安装。
-3. **只涉及 musical 前端的变更**：执行 `npm run lint` / `npm run test` / `npm run check` / `npm run build` 确认构建通过（产物生成到 `musical/src/conductor/musical/`，不入库、不提交），无需做全功能打包。页面类里程碑必须 `npm run visual` 像素对比通过（或偏差清单确认，见 musical/README「视觉对比」一节）；最终验证必须实际打开页面做浏览器视觉走查。
+3. **只涉及 musical 前端的变更**：执行 `npm run lint` / `npm run test` / `npm run check` / `npm run build` 确认构建通过（产物生成到 `musical/src/conductor/musical/`，不入库、不提交），无需做全功能打包。页面类里程碑必须先更新 Penpot 定稿图，再运行 `npm run visual` 像素对比；偏差清单只用于已确认的渲染差异，不得代替缺失的定稿图（见 musical/README「视觉对比」一节）。最终验证必须实际打开页面做浏览器视觉走查。
 4. **涉及前端的最终功能验证**：必须做视觉验证（实际打开页面确认显示和交互正常），不能只靠代码检查和单元测试。
 5. **stand（macOS 菜单栏应用）变更**：`cd stand && swift test` 通过；涉及 `.app` 组装 / DMG 打包时实际执行 `stand/scripts/build-app.sh` 确认产物正常；界面与进程行为按 stand/README「遗留项」清单人工走查。
 

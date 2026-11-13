@@ -43,6 +43,13 @@ const TOKEN_TYPES = [
   { key: "reasoning_output", label: "Reasoning" },
 ] as const;
 
+function formatStatTokens(value: number): string {
+  if (Math.abs(value) >= 1_000_000_000) {
+    return `${Number((value / 1_000_000_000).toFixed(2))}B`;
+  }
+  return formatTokenCount(value);
+}
+
 export function StatisticsPage() {
   const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
@@ -158,10 +165,10 @@ export function ServerStats({
       <div className={styles.cards}>
         <div className={styles.statCard}>
           <span className={styles.statLabel}>TOKENS · {dailyDays}d</span>
-          <span className={styles.statValue}>{stats.tokens.available ? cards.tokens.total : "—"}</span>
+          <span className={styles.statValue}>{stats.tokens.available ? formatStatTokens(stats.tokens.total) : "—"}</span>
           <span className={styles.statSub}>{stats.coverage ? `${stats.coverage.reported_turns} / ${stats.coverage.turns} turns reported` : "token reporting unavailable"}</span>
         </div>
-        <div className={styles.statCard}><span className={styles.statLabel}>DAILY AVERAGE</span><span className={styles.statValue}>{stats.tokens.available ? formatTokenCount(stats.tokens.total / Number(dailyDays)) : "—"}</span><span className={styles.statSub}>tokens per UTC day</span></div>
+        <div className={styles.statCard}><span className={styles.statLabel}>DAILY AVERAGE</span><span className={styles.statValue}>{stats.tokens.available ? formatStatTokens(stats.tokens.total / Number(dailyDays)) : "—"}</span><span className={styles.statSub}>tokens per UTC day</span></div>
         <div className={styles.statCard}>
           <span className={styles.statLabel}>TURNS · {dailyDays}d</span>
           <span className={styles.statValue}>{cards.turns.count}</span>
@@ -191,10 +198,10 @@ export function ServerStats({
                   return <circle key={share.name} cx="60" cy="60" r="46" fill="none" stroke={CHART_COLORS[index]} strokeWidth="16" strokeDasharray={`${length} 289.027`} strokeDashoffset={-offset} transform="rotate(-90 60 60)"><title>{share.name}: {roundedPcts[index]}% · {share.tokens.toLocaleString()} tokens</title></circle>;
                 })}
               </svg>
-              <div className={styles.donutCenter}><strong>{formatTokenCount(shareTotal)}</strong><span>tokens</span></div>
+              <div className={styles.donutCenter}><strong>{formatStatTokens(shareTotal)}</strong><span>tokens</span></div>
             </div>
             <div className={styles.donutList}>
-              {topShares.map((share, index) => <div className={styles.donutRow} key={share.name}><span className={styles.legendDot} style={{ background: CHART_COLORS[index] }} /><span>{share.name}</span><span>{formatTokenCount(share.tokens)}</span><strong>{roundedPcts[index]}%</strong></div>)}
+              {topShares.map((share, index) => <div className={styles.donutRow} key={share.name}><span className={styles.legendDot} style={{ background: CHART_COLORS[index] }} /><span>{share.name}</span><span>{formatStatTokens(share.tokens)}</span><strong>{roundedPcts[index]}%</strong></div>)}
               {shares.length > 4 && <details><summary>Show providers in Other</summary>{shares.slice(4).map((item) => <div key={item.provider}>{item.provider} · {item.tokens.toLocaleString()}</div>)}</details>}
             </div>
           </div>}
@@ -202,8 +209,8 @@ export function ServerStats({
         <section className={styles.panel} aria-label="Token categories by provider">
           <div className={styles.panelHead}><span className={styles.panelLabel}>TOKEN TYPES BY PROVIDER</span><span className={styles.spacer} /><label className={styles.controlLabel}><input type="checkbox" checked={nonzeroOnly} onChange={(event) => setNonzeroOnly(event.target.checked)} /> Nonzero only</label></div>
           {providers.length === 0 ? <p className={styles.empty}>No provider token breakdown</p> : <div className={styles.providerGroups}>{providers.map((provider) => <div className={styles.providerGroup} key={provider.provider}>
-            <div className={styles.providerHead}><strong>{provider.provider}</strong><span>{formatTokenCount(provider.total)} tokens</span></div>
-            {TOKEN_TYPES.filter((type) => !nonzeroOnly || provider[type.key] > 0).map((type, index) => <div className={styles.typeRow} key={type.key} tabIndex={0} title={`${provider.provider} · ${type.label}: ${provider[type.key].toLocaleString()} tokens`}><span>{type.label}</span><span className={styles.typeTrack}><span style={{ width: `${maxType ? provider[type.key] / maxType * 100 : 0}%`, background: CHART_COLORS[index] }} /></span><strong>{formatTokenCount(provider[type.key])}</strong></div>)}
+            <div className={styles.providerHead}><strong>{provider.provider}</strong><span>{formatStatTokens(provider.total)} tokens</span></div>
+            {TOKEN_TYPES.filter((type) => !nonzeroOnly || provider[type.key] > 0).map((type, index) => <div className={styles.typeRow} key={type.key} tabIndex={0} title={`${provider.provider} · ${type.label}: ${provider[type.key].toLocaleString()} tokens`}><span>{type.label}</span><span className={styles.typeTrack}><span style={{ width: `${maxType ? provider[type.key] / maxType * 100 : 0}%`, background: CHART_COLORS[index] }} /></span><strong>{formatStatTokens(provider[type.key])}</strong></div>)}
           </div>)}</div>}
         </section>
       </div>
@@ -217,7 +224,7 @@ export function ServerStats({
           const reported = trendProvider === "all" ? day.reported_turns : day.providers.find((item) => item.provider === trendProvider)?.reported_turns ?? 0;
           const unavailable = reported === 0 && !rolling;
           return <div className={styles.trendColumn} key={day.date} tabIndex={0} title={`${day.date}: ${unavailable ? "not reported" : `${trendValues[index].toLocaleString()} tokens`}`} aria-label={`${day.date}: ${unavailable ? "not reported" : `${trendValues[index].toLocaleString()} tokens`}`}>
-          <span className={styles.trendValue}>{dailyDays === "7" || index % 5 === 0 ? unavailable ? "—" : formatTokenCount(trendValues[index]) : ""}</span>
+          <span className={styles.trendValue}>{dailyDays === "7" || index % 5 === 0 ? unavailable ? "—" : formatStatTokens(trendValues[index]) : ""}</span>
           <span className={`${styles.trendBar} ${unavailable ? styles.noReport : ""}`} style={{ height: `${trendMax ? Math.max(2, trendValues[index] / trendMax * 110) : 2}px` }} />
           <span className={styles.trendDate}>{dailyDays === "7" || index % 5 === 0 || index === dailyTokens.length - 1 ? day.date.slice(5) : ""}</span>
         </div>; })}</div><div className={styles.trendNote}>UTC calendar days{stats.range?.end === new Date().toISOString().slice(0, 10) ? " · today is still in progress" : ""} · — means no token data reported</div></>}

@@ -201,12 +201,22 @@
   --radius-card: 16px;
   --radius-ctl: 10px;
   --radius-pill: 99px;
+  --radius-row: 3px;
+  --radius-panel: 4px;
+  --radius-page: 8px;
+  --radius-chip: 14px;
 
   /* 间距 */
+  --space-6: 6px;
   --space-xs: 8px;
+  --space-10: 10px;
   --space-sm: 12px;
+  --space-14: 14px;
   --space-md: 16px;
+  --space-20: 20px;
   --space-lg: 24px;
+  --space-32: 32px;
+  --space-44: 44px;
 }
 
 /* ---------- 布局尺寸 ----------

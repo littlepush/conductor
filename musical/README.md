@@ -245,7 +245,7 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 | `npm run build` | 构建到 `src/conductor/musical/`（postbuild 恢复 `__init__.py`） |
 | `npm run check` | TypeScript 类型检查（`tsc --noEmit`） |
 | `npm run lint` | ESLint（typescript-eslint + react-hooks 核心规则，保持零错误） |
-| `npm run test` | vitest（jsdom 环境，跑 `src/**/*.test.*`） |
+| `npm run test` | 字体与 CSS 规范检查、vitest（jsdom 环境，跑 `src/**/*.test.*`） |
 | `npm run visual` | 像素对比：对设计稿定稿图（`designs/web/` 的 PNG） |
 | `npm run visual:self` | 像素对比：对自身历史基线（三皮肤，零漂移回归）；`-- --update` 更新基线 |
 | `npm run visual:layout` | S2 布局尺寸断言（playwright 实测：侧栏 264/52、右面板 296、内容列 800、四布局状态 A/B/C/D） |
@@ -301,6 +301,8 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 ## 视觉对比
 
 像素级视觉对比是每里程碑的强制验证（方案 §4.7-4）。工程在 `frontend/visual/`，只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
+
+页面结构或控件形态改变时，必须先更新 Penpot 画板并导出相应 PNG，再调整前端和视觉测试。旧图与新实现不一致时，不能提高 `deviation` 或 `bboxTolerance` 使测试通过；偏差清单只记录已核对过的字体渲染等差异。统计页的颜色、字体、圆角、常用间距和滚动容器由 `designs/web/` 的规则约束，`npm run test` 中的 `check:design-css` 检查本次涉及的样式文件；其他旧 CSS 文件需在相关页面改动时逐步纳入检查。
 
 - **工具链**：playwright（脚本式驱动，程序化起 vite dev server）+ pixelmatch（逐像素判定）+ pngjs（PNG 解码 / 裁剪 / 叠层）；
 - **对比对象**：`designs/web/screens/` 的 24 张页面状态图 + `designs/web/components/` 的 14 张组件图，按里程碑分配（清单在 `visual/manifest.mjs`）；

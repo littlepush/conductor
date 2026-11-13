@@ -56,8 +56,13 @@ export function ScrollViewport({ children, className }: ScrollViewportProps) {
     syncThumb();
     const observer = new ResizeObserver(syncThumb);
     observer.observe(scroller);
+    const contentObserver = new MutationObserver(syncThumb);
+    contentObserver.observe(scroller, { childList: true, subtree: true, characterData: true });
     document.fonts?.ready.then(syncThumb).catch(() => undefined);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      contentObserver.disconnect();
+    };
   }, [syncThumb]);
 
   const handleScroll = () => {

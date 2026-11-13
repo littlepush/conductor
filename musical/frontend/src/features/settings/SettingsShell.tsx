@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-route
 import { AppTopBar } from "../../components/AppTopBar";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
+import { ScrollViewport } from "../../components/ScrollViewport";
 import { useFixture } from "../../lib/fixture";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { useServersHealth } from "./hooks";
@@ -122,7 +123,9 @@ function SettingsShellBody({ servers, activeServerId, fixtureHealth, pathname, o
           ))}
         </nav>
         <main className={styles.content}>
-          <Outlet />
+          <ScrollViewport>
+            <Outlet />
+          </ScrollViewport>
         </main>
       </div>
     </div>

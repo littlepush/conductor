@@ -15,11 +15,11 @@
 .crumb {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-6);
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
-  border-radius: 3px;
-  padding: 4px 10px;
+  border-radius: var(--radius-row);
+  padding: 4px var(--space-10);
   color: var(--text-dim);
 }
 
@@ -54,7 +54,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 16px 10px;
+  padding: var(--space-md) var(--space-10);
 }
 
 .navLabel {
@@ -69,8 +69,8 @@
 }
 
 .navItem {
-  border-radius: 3px;
-  padding: 9px 10px;
+  border-radius: var(--radius-row);
+  padding: 9px var(--space-10);
   font-family: var(--font-body), var(--font);
   font-size: 12.5px;
   line-height: 15px;
@@ -82,7 +82,7 @@
 .navItemInner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-xs);
 }
 
 .navItem:hover {
@@ -97,7 +97,8 @@
 .content {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 全屏覆盖层（2026-11-03 用户反馈：进出设置不再卸载会话实例）：settings 子

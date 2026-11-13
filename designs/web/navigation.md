@@ -143,7 +143,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 ## S3.7 Statistics
 
-服务器选择限定统计来源；7d / 30d 统一切换所有窗口指标。摘要显示 token 总量、每日平均、turn 数和当前会话数。环形图显示 provider token 占比，列表列出数量与百分比；按 provider 的横向柱图展示 input、output、cache read、cache write、reasoning 五类 token。趋势图按 UTC 自然日显示每日用量，可选单个 provider；30d 的全部 provider 视图可切换最近 7 天合计。每日 turn 数、turn 结果和 job 数放在次要区域。未上报 token 的日期显示“—”，与真实零值区分。S3.7 旧定稿图尚未包含这些图表，视觉差异见 `musical/frontend/visual/calibration/statistics-charts/README.md`。
+服务器选择限定统计来源；7d / 30d 统一切换所有窗口指标。摘要显示 token 总量、每日平均、turn 数和当前会话数。环形图显示 provider token 占比，列表列出数量与百分比；按 provider 的横向柱图展示 input、output、cache read、cache write、reasoning 五类 token。趋势图按 UTC 自然日显示每日用量，可选单个 provider；30d 的全部 provider 视图可切换最近 7 天合计。每日 turn 数、turn 结果和 job 数放在次要区域。未上报 token 的日期显示“—”，与真实零值区分。S3.7 定稿图展示四个 provider 和较大 token 数值；超出可见区域时只由设置内容区滚动，图表内部不产生滚动条。
 
 | 控件 | 去向 · 结果 |
 | --- | --- |

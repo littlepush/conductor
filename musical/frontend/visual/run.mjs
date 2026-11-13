@@ -384,6 +384,7 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   const shotPath = path.join(reportDir, `${target.name}${skin ? `.${skin}` : ""}.actual.png`);
   if (target.kind === "page") {
     await page.screenshot({ path: shotPath });
+    if (target.name === "S3.7" && !skin) await verifyStatisticsPage(page);
   } else {
     // 组件容器尺寸 = 基准图尺寸（走查批 G 起基准为 1x 逻辑像素，即 CSS 尺寸）。
     // 容器按该 CSS 尺寸布局，dsf=2 整视口截图后按物理像素精确裁剪（基准 ×2）：
@@ -407,6 +408,65 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   }
   await context.close();
   return { benchmarkPath, shotPath };
+}
+
+async function verifyStatisticsPage(page) {
+  const layout = await page.evaluate(() => {
+    const groups = document.querySelector('[aria-label="Token categories by provider"] [class*="providerGroups"]');
+    const main = groups?.closest("main");
+    const scrollers = main?.querySelectorAll(".overlay-scroll");
+    const scroller = scrollers?.[0];
+    if (!scroller || !groups) return null;
+    return {
+      scrollContainers: scrollers.length,
+      outerScrollable: scroller.scrollHeight > scroller.clientHeight,
+      nativeScrollbar: getComputedStyle(scroller).scrollbarWidth,
+      innerOverflow: getComputedStyle(groups).overflowY,
+      horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  if (!layout || layout.scrollContainers !== 1 || !layout.outerScrollable || layout.nativeScrollbar !== "none" || layout.innerOverflow === "auto" || layout.horizontalOverflow) {
+    throw new Error(`S3.7: invalid scroll layout ${JSON.stringify(layout)}`);
+  }
+  if (await page.locator('[aria-label="Token categories by provider"] [class*="providerHead"]').count() !== 4) {
+    throw new Error("S3.7: four providers were not rendered");
+  }
+  const numericValuesFit = await page.locator('[aria-label="Token categories by provider"] [class*="typeRow"] strong').evaluateAll((values) =>
+    values.every((value) => value.scrollWidth <= value.clientWidth),
+  );
+  if (!numericValuesFit) throw new Error("S3.7: a provider token value is clipped");
+  const scroller = page.locator('[aria-label="Token categories by provider"]').locator('xpath=ancestor::main').locator('.overlay-scroll');
+  const widthBefore = await scroller.evaluate((element) => element.clientWidth);
+  const thumb = scroller.locator('xpath=following-sibling::*[1]');
+  const scrollerBox = await scroller.boundingBox();
+  if (!scrollerBox) throw new Error("S3.7: settings scroll area is missing");
+  await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2);
+  const thumbBox = await thumb.boundingBox();
+  if (!thumbBox || await thumb.evaluate((element) => getComputedStyle(element).opacity) === "0") {
+    throw new Error("S3.7: overlay thumb is not visible on hover");
+  }
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2 + 80, { steps: 5 });
+  await page.mouse.up();
+  const drag = await scroller.evaluate((element) => ({ top: element.scrollTop, width: element.clientWidth }));
+  if (drag.top <= 0 || drag.width !== widthBefore) throw new Error(`S3.7: overlay thumb drag failed ${JSON.stringify(drag)}`);
+  await page.getByRole("tab", { name: "30d" }).click();
+  if (await page.getByText("20.9B").count() === 0 || await page.locator('[class*="trendColumn"]').count() !== 30) {
+    throw new Error("S3.7: the 30-day data did not render");
+  }
+  await page.getByLabel("Trend grouping").selectOption("rolling");
+  await page.setViewportSize({ width: 820, height: 900 });
+  const narrow = await page.evaluate(() => {
+    const grid = document.querySelector('[class*="chartGrid"]');
+    return { columns: grid ? getComputedStyle(grid).gridTemplateColumns.split(" ").length : 0, horizontalOverflow: document.documentElement.scrollWidth > innerWidth };
+  });
+  if (narrow.columns !== 1 || narrow.horizontalOverflow) throw new Error(`S3.7: invalid narrow layout ${JSON.stringify(narrow)}`);
+  await page.evaluate(() => localStorage.setItem("conductor.skin", "paper"));
+  await page.reload({ waitUntil: "networkidle" });
+  await waitStable(page);
+  const paperBg = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg-base").trim());
+  if (paperBg.toLowerCase() !== "#f2f0e9") throw new Error(`S3.7: paper skin did not render (${paperBg})`);
 }
 
 async function main() {

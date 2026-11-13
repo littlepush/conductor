@@ -61,21 +61,11 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.7-设置-Statistics.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（2026-11-03，s37-mixed-window）：定稿图自身是混合窗口矛盾态
-    //（TOKENS / PROVIDER SHARE / TURN OUTCOMES 标 30d，DAILY TURNS 却是 7d
-    // + 7 根柱），任何一致实现都无法逐像素对齐；实测 4.734%，冻结偏差线
-    // 4.5% → 4.9%。证据与逐区块对照见 visual/calibration/s37-mixed-window/README.md。
-    // 出路 = Penpot 定稿图回流（统一窗口后重导出），届时本清单作废重定标。
-    // 2026-11-06 重冻（usage 五分类改造，有意布局变更）：tokens 卡子行三段
-    //（in · out · cache r）扩为五段（+ cache w · reasoning），子行折两行、
-    // 卡行高 +25px，下方三个面板整排下移（包围盒底边漂移 25px，bboxTolerance
-    // 14 → 32）；测试数据数值随五分类口径重算。实测 6.704%，冻结偏差线 7.2%。
-    // 定稿图回流重导出后与 s37-mixed-window 一并重定标，届时两清单重评。
-    // Issue #192：新增环形图、分类柱图和每日 token 趋势；旧定稿图尚无这些区块。
-    // 2026-11-13 实测差异 8.569%、bottom 漂移 351px。偏差清单见
-    // visual/calibration/statistics-charts/README.md；Penpot 需登录后改稿重导出。
-    deviation: 0.09,
-    bboxTolerance: 380,
+    // Issue #196：Penpot S3.7 已更新并重导出。四个 provider、大数值、五类
+    // token 和趋势图均在新图中。实测差异 4.548%，差异线 5.0%；
+    // 包围盒容差 8px。记录见 visual/calibration/statistics-charts/README.md。
+    deviation: 0.05,
+    bboxTolerance: 8,
   },
   {
     name: "S3.6",

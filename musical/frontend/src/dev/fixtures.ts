@@ -340,7 +340,7 @@ const FIXTURE_S1_SESSIONS: Record<string, import("../lib/api/types").SessionItem
 function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_turns"] {
   // 窗口按 UTC 日期升序填满；7 天窗口用设计稿示例值，30 天窗口头部同 7 天，
   // 其余日期补确定性小数值（复现 7d/30d 切换的形态差异）
-  const start = Date.UTC(2026, 9, 27 - days); // 2026-10 月末往回推（月份 9 = 十月）
+  const start = Date.UTC(2026, 10, 14 - days); // 7 天窗口为 11-07 至 11-13，避免截图受当天 UTC 日期影响
   return Array.from({ length: days }, (_, index) => {
     const date = new Date(start + index * 86_400_000).toISOString().slice(0, 10);
     const count = index < counts7.length ? (counts7[index] ?? 0) : (index * 7) % 28;
@@ -351,11 +351,11 @@ function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_tur
 // sessions 是当前时点快照，不随窗口切换；turns / jobs 跟随窗口
 const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | "jobs">> = {
   "7": {
-    turns: { count: 128, prev_count: 108, delta_pct: 18.5 },
+    turns: { count: 406, prev_count: 344, delta_pct: 18.0 },
     jobs: { count: 436, formatter_count: 41 },
   },
   "30": {
-    turns: { count: 432, prev_count: 391, delta_pct: 10.5 },
+    turns: { count: 1640, prev_count: 1480, delta_pct: 10.8 },
     jobs: { count: 1521, formatter_count: 133 },
   },
 };
@@ -365,18 +365,19 @@ const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | 
 const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">> = {
   "7": {
     tokens: {
-      input: 189000,
-      output: 141000,
-      cache_read: 960000,
-      cache_write: 80000,
-      reasoning_output: 40000,
-      total: 1410000,
+      input: 1500000000,
+      output: 1100000000,
+      cache_read: 1800000000,
+      cache_write: 350000000,
+      reasoning_output: 150000000,
+      total: 4900000000,
       available: true,
     },
     provider_share: [
-      { provider: "opencode", tokens: 817800, pct: 58 },
-      { provider: "claude", tokens: 380700, pct: 27 },
-      { provider: "kimi", tokens: 211500, pct: 15 },
+      { provider: "openai", tokens: 2058000000, pct: 42 },
+      { provider: "anthropic", tokens: 1519000000, pct: 31 },
+      { provider: "google", tokens: 882000000, pct: 18 },
+      { provider: "other", tokens: 441000000, pct: 9 },
     ],
     outcomes: [
       { status: "completed", count: 96, pct: 90 },
@@ -386,18 +387,19 @@ const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provide
   },
   "30": {
     tokens: {
-      input: 812000,
-      output: 608000,
-      cache_read: 3560000,
-      cache_write: 240000,
-      reasoning_output: 120000,
-      total: 5340000,
+      input: 6400000000,
+      output: 4700000000,
+      cache_read: 7700000000,
+      cache_write: 1500000000,
+      reasoning_output: 600000000,
+      total: 20900000000,
       available: true,
     },
     provider_share: [
-      { provider: "opencode", tokens: 3097200, pct: 58 },
-      { provider: "claude", tokens: 1441800, pct: 27 },
-      { provider: "kimi", tokens: 801000, pct: 15 },
+      { provider: "openai", tokens: 8778000000, pct: 42 },
+      { provider: "anthropic", tokens: 6479000000, pct: 31 },
+      { provider: "google", tokens: 3762000000, pct: 18 },
+      { provider: "other", tokens: 1881000000, pct: 9 },
     ],
     outcomes: [
       { status: "completed", count: 389, pct: 90 },
@@ -407,7 +409,7 @@ const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provide
   },
 };
 
-const DESIGN_DAILY_COUNTS = [18, 24, 12, 30, 26, 33, 21];
+const DESIGN_DAILY_COUNTS = [42, 58, 70, 47, 61, 69, 59];
 
 // sessions 是当前时点快照（api.md §14），两版共用
 const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {

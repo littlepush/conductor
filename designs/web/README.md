@@ -2,7 +2,7 @@
 
 这个目录存放 Conductor Web 界面的定稿设计图和设计规范。所有 Web 页面的视觉样式、控件状态、颜色变量、布局规则，都以这个目录为准。
 
-设计图源文件在 Penpot 上：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，项目 **conductor**，文件 **conductor-web**（用浏览器登录后打开即可编辑）。改动设计时，先在 Penpot 里改画板，再从 Penpot 导出图片替换本目录同名文件，不要直接改图片。
+设计图源文件在 Penpot 上：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，项目 **conductor**，文件 **conductor-web**（用浏览器登录后打开即可编辑）。改动设计时，先在 Penpot 里改画板，再从 Penpot 导出图片替换本目录同名文件，不要直接改图片。页面结构或控件形态发生变化时，更新画板和定稿图是写页面代码的前提；不能拿旧图提高视觉测试阈值来代替。
 
 `designs/conductor-web.pen`（pen.dev 格式）已于 2026-11-01 删除：pencil 工具停止服务后，定稿已全部迁到 Penpot 并按走查批次 G 完成改稿，以 Penpot 文件为唯一源。
 
@@ -55,7 +55,7 @@
 | `S3.4-设置-Providers.png` | 设置：模型服务商列表 |
 | `S3.5-设置-Storage.png` | 设置：存储 |
 | `S3.6-设置-About.png` | 设置：关于（版本信息 + 居中大 Logo） |
-| `S3.7-设置-Statistics.png` | 设置：统计页旧定稿图；新增 provider 占比、五类 token 与趋势图的设计差异见 `musical/frontend/visual/calibration/statistics-charts/README.md`，待 Penpot 改稿导出 |
+| `S3.7-设置-Statistics.png` | 设置：统计页 7 天窗口、四个 provider、较大 token 数值的定稿图；占比图、五类 token 柱图与趋势图同屏展示，更多内容通过设置页统一滚动 |
 | `S3.8-设置-扩展配置.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
 | `S3.8.1-设置-扩展配置-MCP编辑抽屉.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 
@@ -85,9 +85,9 @@
 ## 使用规则
 
 1. 实现 Web 页面时，先按上面的清单找到对应定稿图，按图实现布局和内容。
-2. 颜色、字体、圆角、间距不允许凭感觉取新值，必须取自 `design-tokens.md`。
+2. 颜色、字体、圆角、常用间距必须取自 `design-tokens.md` 对应的 CSS 变量；画板明确标出的尺寸与位置可按该文件的数值规则写入 CSS。
 3. 控件的默认态和交互状态必须遵守 `design-spec.md` 里的控件规范。
-4. 新增页面或控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。
+4. 新增或改动页面、控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。滚动区域必须按 `design-spec.md` 的统一组件实现。
 
 
 ## StepResponse Consume 补充（Issue #183）

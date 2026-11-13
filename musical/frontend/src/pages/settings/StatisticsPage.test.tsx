@@ -47,4 +47,38 @@ describe("StatisticsPage charts", () => {
     expect(screen.getByTitle("2026-11-12: 16 tokens")).toBeTruthy();
     expect(screen.getByTitle("2026-11-13: 35 tokens")).toBeTruthy();
   });
+
+  it("shows billion-scale totals and keeps additional providers accessible", () => {
+    const shares = [
+      ["openai", 2_058_000_000],
+      ["anthropic", 1_519_000_000],
+      ["google", 882_000_000],
+      ["mistral", 245_000_000],
+      ["qwen", 147_000_000],
+      ["kimi", 49_000_000],
+    ] as const;
+    const largeStats: StatsResponse = {
+      ...stats,
+      tokens: { ...stats.tokens, input: 4_900_000_000, total: 4_900_000_000 },
+      provider_share: shares.map(([provider, tokens]) => ({ provider, tokens, pct: tokens / 49_000_000 })),
+      provider_tokens: shares.map(([provider, tokens]) => ({ provider, ...usage(tokens) })),
+    };
+    render(<ServerStats stats={largeStats} dailyDays="7" onDailyDays={() => {}} />);
+    expect(screen.getAllByText("4.9B").length).toBeGreaterThan(0);
+    expect(screen.getByText("Show providers in Other")).toBeTruthy();
+    expect(screen.getAllByText("kimi").length).toBeGreaterThan(0);
+  });
+
+  it("shows the empty state when token reporting is unavailable", () => {
+    const emptyStats: StatsResponse = {
+      ...stats,
+      tokens: { ...stats.tokens, total: 0, available: false },
+      provider_share: [],
+      provider_tokens: [],
+      daily_tokens: [],
+    };
+    render(<ServerStats stats={emptyStats} dailyDays="7" onDailyDays={() => {}} />);
+    expect(screen.getAllByText("No token data reported").length).toBe(2);
+    expect(screen.getByText("No provider token breakdown")).toBeTruthy();
+  });
 });

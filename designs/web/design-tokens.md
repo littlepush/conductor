@@ -262,9 +262,15 @@
 | `radius-card` | 16 |
 | `radius-ctl` | 10 |
 | `radius-pill` | 99（胶囊，全圆角） |
+| `radius-row` | 3（行、小块） |
+| `radius-panel` | 4（按钮、面板） |
+| `radius-page` | 8（页面卡） |
+| `radius-chip` | 14（chip） |
 | `radius-icon` | 边长的 22.5%（仅 favicon 这类静态图标按边长百分比取圆角，页面内控件不用） |
 
 控件规范里的圆角档位：
+
+新页面按用途使用 `radius-row`、`radius-panel`、`radius-page`、`radius-chip`。已有的 `radius-card`、`radius-ctl`、`radius-pill` 保留给使用旧规格的控件；不能把 `radius-card` 的 16 当作 r8，也不能把 `radius-ctl` 的 10 当作 r4。
 
 | 档位 | 用途 |
 | --- | --- |
@@ -283,8 +289,16 @@
 | `space-sm` | 12 |
 | `space-md` | 16 |
 | `space-lg` | 24 |
+| `space-6` | 6 |
+| `space-10` | 10 |
+| `space-14` | 14 |
+| `space-20` | 20 |
+| `space-32` | 32 |
+| `space-44` | 44 |
 
-布局常用间距（来自皮肤构成规范）：6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 32 / 44。
+布局常用间距（来自皮肤构成规范）：6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 32 / 44。已有的 `space-xs`、`space-sm`、`space-md`、`space-lg` 分别对应 8、12、16、24；其余用同名数字变量。
+
+CSS 写法：颜色和字体只使用本文件的变量；圆角按用途使用 `--radius-*`；上述常用间距使用 `--space-*`。画板明确标出的控件尺寸、页面内边距、图表几何尺寸等，可直接写 `px`，但必须在相邻注释中写明画板及其数值来源。仅为凑近旧截图而新增的数值不属于设计值，须先修改 Penpot 画板。圆形图例的 `50%` 圆角和零值不需要变量。
 
 布局基准值：
 
