@@ -30,6 +30,14 @@ speaks codex app-server 方言（行分隔 JSON-RPC 2.0，应答与通知省略 
                                     concurrent_events 给定时在发出请求后、
                                     等应答前先推这些事件
     {"op":"crash"}                  模拟进程崩溃（立即退出码 1）
+    {"op":"turn_script", "turns":[...]}
+                                    多轮场景（Issue #194 异步提问接续）：
+                                    turns[] 每项是一个 turn 的脚本，turn/start
+                                    按序消费一项；条目键 events（通知帧列表，
+                                    播完自动补 turn/completed）/ wait_interrupt
+                                    （等 interrupt，interrupt_events 为打断后
+                                    推送的事件）。出现该 op 时单段的
+                                    events / wait_interrupt op 不再生效
 
 行为：initialize 应答 {"userAgent": "fake/0.167.0-test (Fake OS; arm64)"}；
 initialized 通知忽略；thread/start 发 thread id 并推 thread/started；
@@ -63,6 +71,11 @@ class FakeCodexApp:
         self._wait_interrupt = cancel_op is not None
         self._interrupt_events = (cancel_op or {}).get("events") or []
         self._server_requests = [o for o in ops if o.get("op") == "server_request"]
+        # 多轮场景（Issue #194 异步提问接续测试）：turns[] 每项是一个 turn
+        # 的脚本（events / wait_interrupt / interrupt_events），turn/start
+        # 按序消费；没有该 op 时沿用单段行为（全部 events 逐 turn 重放）
+        self._turn_script = next((o for o in ops if o.get("op") == "turn_script"), None)
+        self._turn_script_index = 0
         self._crash = any(o.get("op") == "crash" for o in ops)
         self._thread_seq = 0
         self._turn_seq = 0
@@ -159,6 +172,28 @@ class FakeCodexApp:
                 "turn/started",
                 {"threadId": params.get("threadId"), "turn": {"id": turn_id}},
             )
+            if self._turn_script is not None:
+                turns = self._turn_script.get("turns") or []
+                entry = (
+                    turns[self._turn_script_index] if self._turn_script_index < len(turns) else {}
+                )
+                self._turn_script_index += 1
+                # 输入文本记进 marker（接续轮断言应答内容确实送达）
+                inputs = params.get("input") or []
+                text = inputs[0].get("text", "") if isinstance(inputs, list) and inputs else ""
+                if text:
+                    self._mark(f"turn_input:{turn_id}:{text}")
+                if entry.get("wait_interrupt"):
+                    # 先播本条目事件（提问 item 等），不补终态帧——轮还开着，
+                    # interrupt 事件与终态由 interrupt 分支推
+                    self._play_inline_events(
+                        entry.get("events") or [], turn_id, auto_complete=False
+                    )
+                    self._interrupt_events = entry.get("interrupt_events") or []
+                    self._wait_interrupt = True
+                    return
+                self._play_inline_events(entry.get("events") or [], turn_id)
+                return
             if self._wait_interrupt:
                 return  # 等 interrupt；事件由 interrupt 分支推
             self._play_events(turn_id)
@@ -176,6 +211,20 @@ class FakeCodexApp:
             return
         # 其余方法：方法不存在（与真实行为一致）
         self._respond_error(request_id, -32601, f"method not found: {method}")
+
+    def _play_inline_events(
+        self, events: list[dict], turn_id: str, auto_complete: bool = True
+    ) -> None:
+        """turn_script 条目的事件播放：帧里 turnId 缺省补本 turn 的 id，
+        播完自动补 turn/completed（条目没自带且 auto_complete 时）。"""
+        played_methods = []
+        for event in events:
+            params = dict(event.get("params") or {})
+            params.setdefault("turnId", turn_id)
+            self._notify(event.get("method", ""), params)
+            played_methods.append(event.get("method"))
+        if auto_complete and "turn/completed" not in played_methods:
+            self._notify("turn/completed", {"turn": {"id": turn_id, "status": "completed"}})
 
     def _play_events(self, turn_id: str) -> None:
         """按脚本推送事件帧；帧里的 turnId 缺省补成本 turn 的 id。

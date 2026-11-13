@@ -948,6 +948,47 @@ def normalize_codex_user_input(params: dict, request_id: str) -> HumanRequest:
     )
 
 
+def normalize_codex_async_questions(items: list[dict], request_id: str) -> HumanRequest:
+    """codex 异步提问 item（delivery=async 的 agentMessage）→ 归一形态（提问类）。
+
+    Issue #194：模型调用 request_user_input_async 工具时 codex 产生一个
+    agentMessage item（delivery=async + questions[]，item id 是提问调用的
+    call_id），没有反向请求——会话层打断当前轮后把收集到的全部提问合成
+    一次 human_request 上报。异步形态的 questions[] 条目是
+    {title, options: [字符串]}：没有独立的问题正文字段，title 即问题全文
+    （0.167 / 0.169 真机一致）；没有逐项说明与多选信号。应答不走
+    raw_options 回选（送达是接续文本，不是对反向请求的应答）。
+    """
+    grouped: list[RequestQuestion] = []
+    for item in items:
+        questions = item.get("questions")
+        for question in questions if isinstance(questions, list) else []:
+            if not isinstance(question, dict):
+                continue
+            title = str(question.get("title") or "")
+            if not title:
+                # 正文为空的条目进不了 questions（应答没有可对齐的键），跳过
+                continue
+            options = question.get("options")
+            labels = tuple(
+                str(option)
+                for option in (options if isinstance(options, list) else [])
+                if str(option)
+            )
+            grouped.append(RequestQuestion(header=title[:24], question=title, options=labels))
+    first = grouped[0] if grouped else None
+    first_item_id = items[0].get("item_id") if items else None
+    return HumanRequest(
+        request_id=request_id,
+        kind=KIND_QUESTION,
+        title=(first.header if first else "codex 提问"),
+        description="\n\n".join(q.question for q in grouped),
+        options=tuple(label for q in grouped for label in q.options),
+        tool_call_id=first_item_id if isinstance(first_item_id, str) and first_item_id else None,
+        questions=tuple(grouped),
+    )
+
+
 def normalize_codex_permission(method: str, params: dict, request_id: str) -> HumanRequest:
     """codex 授权类请求（命令执行 / 文件修改）→ 归一形态。
 

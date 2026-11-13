@@ -1,0 +1,2 @@
+{"op": "marker", "filename": "codex_markers.txt"}
+{"op": "turn_script", "turns": [{"events": [{"method": "item/started", "params": {"item": {"type": "agentMessage", "id": "call_nq1", "text": "继续吗？", "phase": "final_answer", "delivery": "async", "questions": [{"title": "继续吗？", "options": ["继续", "停止"]}]}}}]}, {"events": [{"method": "item/agentMessage/delta", "params": {"itemId": "m_ack2", "delta": "自然收尾后接续"}}]}]}

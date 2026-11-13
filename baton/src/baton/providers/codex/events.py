@@ -87,11 +87,37 @@ class TranslationOutcome:
     updates: list[dict] = field(default_factory=list)
     turn: TurnOutcome | None = None
     completed_item_ids: list[str] = field(default_factory=list)
+    # 异步提问的原始载荷（Issue #194）：delivery=async 的 agentMessage item，
+    # 每条 {item_id, questions, text}。会话层收集后打断当前轮、合成一次
+    # human_request 上报（不进普通消息翻译——问题经提问卡片呈现，正文
+    # 重复没有意义）
+    async_questions: list[dict] = field(default_factory=list)
 
 
 def _text_content(text: str) -> list[dict]:
     """把一段文本包成 ACP tool_call 的 content 形态。"""
     return [{"type": "content", "content": {"type": "text", "text": text}}]
+
+
+def _is_async_question_item(item: dict) -> bool:
+    """异步提问 item 的判定（Issue #194，0.167 / 0.169 真机一致）：
+    agentMessage 且 delivery=async 且 questions 非空——request_user_input_async
+    工具调用的产物，问题原文与结构化条目都在 item 上，没有反向请求。"""
+    return (
+        str(item.get("delivery")) == "async"
+        and isinstance(item.get("questions"), list)
+        and bool(item["questions"])
+    )
+
+
+def _async_question_payload(item: dict) -> dict:
+    """异步提问 item → 会话层收集用的原始载荷（item id / questions / 原文）。"""
+    item_id = item.get("id")
+    return {
+        "item_id": item_id if isinstance(item_id, str) and item_id else "",
+        "questions": item["questions"],
+        "text": item.get("text"),
+    }
 
 
 def _subagent_label(agent_path: str, agent_thread_id: str) -> str:
@@ -309,6 +335,10 @@ class CodexEventTranslator:
                     }
                 return TranslationOutcome(updates=[update] if update else [])
             return TranslationOutcome()
+        if itype == "agentMessage" and _is_async_question_item(item):
+            # 异步提问 item（delivery=async + questions，Issue #194）：交给
+            # 会话层合成人工请求，不出消息也不出工具卡
+            return TranslationOutcome(async_questions=[_async_question_payload(item)])
         if itype in ("userMessage", "agentMessage", "reasoning", "plan", "hookPrompt"):
             # 正文 / 思考走流式；plan 是纯文本不出事件；userMessage 回显忽略
             return TranslationOutcome()
@@ -329,6 +359,12 @@ class CodexEventTranslator:
         outcome = TranslationOutcome(completed_item_ids=[call_id] if call_id else [])
 
         if itype == "agentMessage":
+            if _is_async_question_item(item):
+                # 异步提问的完成帧：不出消息（started 已交会话层），也不进
+                # completed_item_ids——它的 call 形态 id 不对应任何挂起中的
+                # 反向请求，进去了只会空跑一次终态防护
+                outcome.completed_item_ids = []
+                return outcome
             outcome.updates = self._agent_message_close(item)
             return outcome
         if itype == "reasoning":

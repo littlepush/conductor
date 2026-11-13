@@ -26,7 +26,11 @@ from baton.events import (
 from baton.metadata.codex_rpc import CodexRpcCollector
 from baton.providers.base import Binding, TurnContext
 from baton.providers.codex.session import CodexProvider
-from baton.providers.human_request import KIND_QUESTION
+from baton.providers.human_request import (
+    DECLINE_TEXT,
+    KIND_QUESTION,
+    normalize_codex_async_questions,
+)
 
 TESTS_DIR = Path(__file__).parent
 FAKE_APP = TESTS_DIR / "fake_agent" / "codex_app.py"
@@ -420,6 +424,198 @@ async def test_spawn_args_force_blocking_question(workdir: str, codex_shim: Path
     flag_index = argv.index("features.default_mode_request_user_input=true")
     assert argv[flag_index - 1] == "-c"
     assert flag_index < argv.index("--script")
+
+
+# ---- 异步提问接续（Issue #194，协议 §7.1.7 的 codex 版） ----
+
+
+async def _drive_prompt_with_resolve(
+    session: object,
+    turn: TurnContext,
+    action: str,
+    choice: str = "",
+    text: str = "",
+    answers: list | None = None,
+) -> list:
+    """跑完整个 prompt，期间出现挂起中的提问即按给定参数下发决定。"""
+    import asyncio
+
+    async def decide_soon() -> None:
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            pending = session._human_gate.pending_questions()  # noqa: SLF001 - 测试钩子
+            if pending:
+                resolved = session.resolve_human_request(
+                    pending[0].request_id, action, choice, text, answers
+                )
+                assert resolved
+                return
+        pytest.fail("10 秒内没有出现挂起中的提问")
+
+    task = asyncio.create_task(decide_soon())
+    events = [event async for event in session.prompt(turn, PROMPT)]
+    await task
+    return events
+
+
+def _chunk_texts(events: list, role: str) -> list[str]:
+    return [
+        e.data["content"]["text"]
+        for e in events
+        if e.event == EVENT_MESSAGE_CHUNK
+        and e.data["role"] == role
+        and isinstance(e.data.get("content"), dict)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_async_question_answer_roundtrip(workdir: str, codex_shim: Path) -> None:
+    """主路径：检测 → 打断 → human_request → 应答接续（role=user + 同线程
+    续发）→ 接续轮回复 → 单一合并 turn_finished（usage 两轮相加）。"""
+    provider = make_provider("codex_async_question.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    events = await _drive_prompt_with_resolve(
+        session, TurnContext(session_id="cs_1", provider="codex"), "answer", "A"
+    )
+    await session.close()
+
+    requests = [e for e in events if e.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    payload = requests[0].data
+    assert payload["kind"] == KIND_QUESTION
+    assert payload["tool_call_id"] == "call_aq1"
+    assert payload["questions"][0]["question"] == "选 A 还是 B？"
+    assert payload["questions"][0]["options"] == ["A", "B"]
+    # 问题不走普通消息（正文与提问卡片不重复呈现）
+    assert not any("选 A 还是 B" in t for t in _chunk_texts(events, "assistant"))
+    # 打断 + 两轮 + 应答作为第二轮输入
+    markers = read_markers(workdir)
+    assert "turn/interrupt" in markers
+    assert len([m for m in markers if m.startswith("turn/start:")]) == 2
+    assert any(m.startswith("turn_input:turn_fake_2:A") for m in markers)
+    # 接续原文：恰好一条 role=user 的消息 chunk，内容为答案
+    assert _chunk_texts(events, "user") == ["A"]
+    finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert len(finishes) == 1
+    assert finishes[0].data["stop_reason"] == "end_turn"
+    # 接续轮的回复照常流出
+    assert "已按回答继续" in "".join(_chunk_texts(events, "assistant"))
+    # usage 合并：两轮原生增量相加（input 100+50 / output 10+5）
+    usage = finishes[0].data["usage"]
+    assert usage["input_tokens"] == 150
+    assert usage["output_tokens"] == 15
+
+
+@pytest.mark.asyncio
+async def test_async_question_decline_uses_fixed_text(workdir: str, codex_shim: Path) -> None:
+    """decline 决定 → DECLINE_TEXT 文本应答走接续（Issue #102 语义）。"""
+    provider = make_provider("codex_async_question.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    events = await _drive_prompt_with_resolve(
+        session, TurnContext(session_id="cs_1", provider="codex"), "decline"
+    )
+    await session.close()
+
+    assert _chunk_texts(events, "user") == [DECLINE_TEXT]
+    assert any(
+        m.startswith(f"turn_input:turn_fake_2:{DECLINE_TEXT}") for m in read_markers(workdir)
+    )
+    finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert finishes[0].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_async_question_terminates_as_cancelled(workdir: str, codex_shim: Path) -> None:
+    """terminate 决定：无反向请求可回 -32001，按取消语义收尾、不续发。"""
+    provider = make_provider("codex_async_question.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    events = await _drive_prompt_with_resolve(
+        session, TurnContext(session_id="cs_1", provider="codex"), "terminate"
+    )
+    await session.close()
+
+    assert _chunk_texts(events, "user") == []
+    markers = read_markers(workdir)
+    assert len([m for m in markers if m.startswith("turn/start:")]) == 1
+    assert not any(m.startswith("turn_input:turn_fake_2") for m in markers)
+    finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert len(finishes) == 1
+    assert finishes[0].data["stop_reason"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_async_question_natural_completion_skips_interrupt(
+    workdir: str, codex_shim: Path
+) -> None:
+    """竞态路径：提问 item 后轮自然收尾（模型没等回答就干完了）→ 检测后
+    的 interrupt 可能已在途（对已收尾的轮无害），轮边界照常成立：挂起
+    上报、等决定、同线程续发；旧轮的迟到终态帧不污染下一轮。"""
+    provider = make_provider("codex_async_question_natural.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    events = await _drive_prompt_with_resolve(
+        session, TurnContext(session_id="cs_1", provider="codex"), "answer", "继续"
+    )
+    await session.close()
+
+    markers = read_markers(workdir)
+    assert len([m for m in markers if m.startswith("turn/start:")]) == 2
+    assert _chunk_texts(events, "user") == ["继续"]
+    finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert len(finishes) == 1
+    assert finishes[0].data["stop_reason"] == "end_turn"
+    assert "自然收尾后接续" in "".join(_chunk_texts(events, "assistant"))
+
+
+@pytest.mark.asyncio
+async def test_async_question_double_items_merge(workdir: str, codex_shim: Path) -> None:
+    """双提问窗口：同一窗口内两个异步提问 item 合并成一次 human_request，
+    逐问应答拼成一段接续文本。"""
+    provider = make_provider("codex_async_question_double.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    events = await _drive_prompt_with_resolve(
+        session,
+        TurnContext(session_id="cs_1", provider="codex"),
+        "answer",
+        answers=[{"choice": "甲"}, {"choice": "不要"}],
+    )
+    await session.close()
+
+    requests = [e for e in events if e.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    questions = requests[0].data["questions"]
+    assert [q["question"] for q in questions] == ["第一问：先做哪个？", "第二问：要不要存档？"]
+    assert _chunk_texts(events, "user") == ["第一问：先做哪个？：甲\n第二问：要不要存档？：不要"]
+    finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert finishes[0].data["stop_reason"] == "end_turn"
+    assert "两个问题都收到答案" in "".join(_chunk_texts(events, "assistant"))
+
+
+def test_normalize_async_questions_edges() -> None:
+    """归一边界：空 title 条目跳过、选项过滤空串、无 questions 时兜住形态。"""
+    request = normalize_codex_async_questions(
+        [
+            {
+                "item_id": "call_x",
+                "questions": [
+                    {"title": "", "options": ["有标题才有效"]},
+                    {"title": "有效问题", "options": ["甲", "", "乙"]},
+                ],
+            }
+        ],
+        "hr_1",
+    )
+    assert [q.question for q in request.questions] == ["有效问题"]
+    assert request.questions[0].options == ("甲", "乙")
+    assert request.title == "有效问题"
+    assert request.tool_call_id == "call_x"
+    empty = normalize_codex_async_questions([], "hr_2")
+    assert empty.questions == ()
+    assert empty.title == "codex 提问"
 
 
 # ---- metadata 采集（CodexRpcCollector 解析纯函数 + fake 端到端） ----

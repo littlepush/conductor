@@ -72,15 +72,18 @@ from baton.providers.codex.events import CodexEventTranslator, TurnOutcome
 from baton.providers.codex.patch import CodexPatch
 from baton.providers.human_request import (
     DECISION_CLOSED,
+    DECLINE_TEXT,
     AnswerTranslator,
     DeclineTranslator,
     HumanRequest,
     HumanRequestAnswerInvalid,
+    HumanRequestDecision,
     HumanRequestGate,
     HumanRequestTerminated,
     decline_answer_decision,
     decline_codex_permission,
     decline_codex_user_input,
+    normalize_codex_async_questions,
     normalize_codex_permission,
     normalize_codex_user_input,
     translate_codex_permission_answer,
@@ -271,6 +274,11 @@ class CodexSession:
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
+        # 异步提问挂起态（Issue #194）：当前轮已打断、正在等 server 的决定
+        # 命令。cancel() 凭它走取消分支（无轮可打断，置位 _hold_cancel 让
+        # prompt 的等待循环醒来、按 cancelled 语义收尾）
+        self._holding_async = False
+        self._hold_cancel = asyncio.Event()
         # 档位 / 模型 / 沙箱降级原因（设计 D4 / Issue #21 语义；沙箱见 #187）
         self.thought_level_apply_error: str | None = None
         self.model_apply_error: str | None = None
@@ -439,6 +447,15 @@ class CodexSession:
         事件顺序：turn_started → message_chunk / tool_call / usage… → turn_finished。
         终态判据是事件流的 turn/completed（turn/start 应答只是受理确认）；
         agent 崩溃或 turn/start 被拒时：error + 合成 turn_finished(error)。
+
+        异步提问的接续（Issue #194，协议 §7.1.7 的 codex 版）：模型调用
+        request_user_input_async 时 codex 不发反向请求（提问只是 item 流里
+        一个 delivery=async 的 agentMessage）。检测到后打断当前轮（或沿用
+        自然收尾的轮边界），把窗口内收集到的全部提问合成一次 human_request
+        上报并挂起等 server 决定；决定到达后以 role=user 接续原文上报、
+        同线程 turn/start 续发，最终只上报一个 turn_finished（stop_reason
+        取末轮、usage 各轮合并、duration 贯穿计算）。轮边界不上报，上层
+        （podium）只见一个 turn。
         """
         normalizer = Normalizer(
             ctx_session_id=turn.session_id,
@@ -474,70 +491,91 @@ class CodexSession:
         started = time.monotonic()
         stop_reason: str | None = None
         failure: Exception | None = None
-        turn_usage: dict | None = None
-        terminal: TurnOutcome | None = None
+        merged_usage: dict | None = None
         self._turn_active = True
-        self._codex_turn_id = None
         try:
-            # turn/start 带降级梯子（原样 → 去 effort → 去 model）：被拒时
-            # 逐层去掉重试；全部候选被拒或连接丢失走 send 被拒的既有路径
-            # （error + 合成 turn_finished），不向调用方传播异常
-            params = await self._turn_start_params(content)
-            try:
-                result = await self._rpc.request("turn/start", params)
-            except RpcError as exc:
-                try:
-                    result, degraded = await self._retry_turn_start(params, exc)
-                    self._record_degradations(degraded)
-                except RpcError as retry_error:
-                    failure = retry_error
-                    result = {}
-            except ConnectionError as conn_error:
-                # 进程在 turn/start 在途时崩溃：连接失败由 transport 读循环
-                # 注入 future，这里转成 failure 走连接丢失收尾
-                failure = conn_error
-                result = {}
-            turn_obj = result.get("turn") if isinstance(result, dict) else None
-            turn_id = turn_obj.get("id") if isinstance(turn_obj, dict) else None
-            self._codex_turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
-
-            while failure is None:
-                # 人工请求通知优先（挂起中的 agent 在等这个决定）
+            while True:
+                round_outcome: dict = {}
+                async for event in self._run_round(
+                    translator, normalizer, turn, content, round_outcome
+                ):
+                    yield event
+                merged_usage = _merge_round_usage(merged_usage, round_outcome.get("usage"))
+                failure = round_outcome.get("failure")
+                if failure is not None:
+                    break
+                async_items = round_outcome.get("async_questions") or []
+                if not async_items:
+                    stop_reason = round_outcome.get("stop_reason")
+                    failed_message = round_outcome.get("failed_message")
+                    if failed_message:
+                        yield self._error_event(
+                            turn,
+                            code="agent_turn_failed",
+                            message=failed_message,
+                            recoverable=False,
+                        )
+                    break
+                # —— 异步提问：轮边界已到（_run_round 内已打断或自然收尾），
+                # 合成一次 human_request 上报并挂起等 server 的决定命令
+                request = normalize_codex_async_questions(
+                    async_items, self._human_gate.next_request_id()
+                )
+                self._holding_async = True
+                self._hold_cancel.clear()
+                future = self._human_gate.register(request)
+                # register 排队的那条通知立刻取回变成事件（挂起在事件之后）
                 notice = self._human_gate.take_notice()
                 if notice is not None:
                     yield self._human_request_event(notice, turn)
-                    continue
-                # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
-                # 取到的帧必须处理——丢弃会让事件流缺帧
-                if self._queue.empty():
-                    # 退出判据：终态事件已到；或连接已断（进程死后终态永远
-                    # 不会来，必须按连接丢失收尾而不是空等）
-                    if terminal is not None:
-                        break
-                    if self._rpc.closed:
-                        failure = ConnectionError("agent 连接已断开，未收到 turn 终态事件")
-                        break
-                    try:
-                        frame = await asyncio.wait_for(self._queue.get(), timeout=0.05)
-                    except TimeoutError:
-                        continue
-                else:
-                    frame = self._queue.get_nowait()
-                method, params = frame
-                outcome = translator.handle(method, params)
-                for update in outcome.updates:
-                    for event in normalizer.handle_update(update, turn):
-                        yield event
-                # 提问被 agent 自行结束的防护（requestUserInput 带历史性的
-                # autoResolutionMs 自动作答参数，isBlocking 之外的行为待真机
-                # 复核）：item 到达终态而提问仍挂起 → 关闭全部挂起提问并上报
-                # human_request_closed，server 撤掉等待态（协议 §7.1.5）
-                if outcome.completed_item_ids:
-                    closed_batch = self._close_self_resolved_questions(outcome.completed_item_ids)
-                    if closed_batch:
-                        yield self._human_request_closed_event(closed_batch[0], turn)
-                if outcome.turn is not None and outcome.turn.done:
-                    terminal = outcome.turn
+                decision: HumanRequestDecision | None = None
+                cancelled = False
+                try:
+                    wait_task = asyncio.ensure_future(future)
+                    while True:
+                        done, _ = await asyncio.wait({wait_task}, timeout=0.2)
+                        if done:
+                            decision = wait_task.result()
+                            break
+                        if self._hold_cancel.is_set():
+                            # 用户取消（cancel() 的挂起分支）：接续文本作废，
+                            # 按 cancelled 语义收尾（Issue #120 的取消语义）
+                            wait_task.cancel()
+                            cancelled = True
+                            break
+                        if self._rpc.closed:
+                            # 连接断开（进程退出 / cancel 的关连接路径）：
+                            # 决定永远不会来，按连接丢失收尾
+                            wait_task.cancel()
+                            failure = ConnectionError("等待人工决定期间连接已断开")
+                            break
+                finally:
+                    self._human_gate.unregister(request.request_id)
+                    self._holding_async = False
+                if failure is not None or cancelled:
+                    if cancelled:
+                        stop_reason = "cancelled"
+                    break
+                if decision is None or decision.action in ("terminate", DECISION_CLOSED):
+                    # terminate：本环境不允许等待人工——轮已被我们打断、没有
+                    # 反向请求可回 -32001，按取消语义收尾；closed：等待期被
+                    # 整体释放（进程收尾路径），同路
+                    stop_reason = "cancelled"
+                    break
+                if decision.action == "decline":
+                    # 用户拒绝做选择（Issue #102）：合成 DECLINE_TEXT 文本应答
+                    decision = decline_answer_decision(request)
+                if decision.action != "answer":
+                    # 未知动作（resolve 层不产生）：防御性按取消收尾
+                    stop_reason = "cancelled"
+                    break
+                text = _continuation_text(request, decision)
+                # 末轮消息闭合（下一 chunk 开新消息），接续原文走 role=user
+                # 的消息 chunk 通道（human_input 标记，server 标 origin=human）
+                normalizer.end_turn()
+                for event in normalizer.synthetic_user_chunk(text, turn):
+                    yield event
+                content = text
         finally:
             self._turn_active = False
             # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
@@ -546,16 +584,6 @@ class CodexSession:
         duration_ms = int((time.monotonic() - started) * 1000)
         normalizer.end_turn()
 
-        if terminal is not None:
-            stop_reason = terminal.stop_reason or "end_turn"
-            turn_usage = terminal.usage
-            if terminal.failed:
-                yield self._error_event(
-                    turn,
-                    code="agent_turn_failed",
-                    message=terminal.error_message or "codex turn 失败",
-                    recoverable=False,
-                )
         if failure is not None:
             recoverable = isinstance(failure, ConnectionError)
             yield self._error_event(
@@ -569,9 +597,10 @@ class CodexSession:
         data = {
             "stop_reason": stop_reason or "error",
             # 协议键形：五分类取 tokenUsage.last 的 turn 内累计（codex 0.167.x
-            # 实测 inputTokens 不含缓存读取，直接映射不做减法）；used / size
-            # 取会话期间最后一条 usage_update；cost 无数据不出键
-            "usage": build_turn_usage(turn_usage, normalizer.last_usage_update()),
+            # 实测 inputTokens 不含缓存读取，直接映射不做减法）；异步接续时
+            # 各轮原生用量逐键相加（used / size 仍取末轮 usage_update）；
+            # used / size 取会话期间最后一条 usage_update；cost 无数据不出键
+            "usage": build_turn_usage(merged_usage, normalizer.last_usage_update()),
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }
@@ -583,6 +612,136 @@ class CodexSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
         )
+
+    async def _run_round(
+        self,
+        translator: CodexEventTranslator,
+        normalizer: Normalizer,
+        turn: TurnContext,
+        content: str,
+        outcome: dict,
+    ):
+        """单个 codex 轮：turn/start（带降级梯子）→ 帧循环直到轮终态。
+
+        结果写进 outcome（异步生成器无法返回值）：
+        - "stop_reason" / "usage" / "failed_message"：轮终态（turn/completed）
+          的归档——异步提问的打断轮只当轮边界用，调用方优先看
+          "async_questions"；
+        - "failure"：turn/start 被拒（全部降级候选耗尽）或连接丢失；
+        - "async_questions"：轮内检测到的异步提问原始载荷（检测即打断：
+          真机实测 interrupt 约 0.1 秒内让轮以 interrupted 收尾，窗口内后续
+          异步提问继续收集、合并一次上报）。
+        """
+        failure: Exception | None = None
+        terminal: TurnOutcome | None = None
+        async_items: list[dict] = []
+        interrupt_sent = False
+        self._codex_turn_id = None
+        # turn/start 带降级梯子（原样 → 去 effort → 去 model）：被拒时
+        # 逐层去掉重试；全部候选被拒或连接丢失走 send 被拒的既有路径
+        # （error + 合成 turn_finished），不向调用方传播异常
+        params = await self._turn_start_params(content)
+        try:
+            result = await self._rpc.request("turn/start", params)
+        except RpcError as exc:
+            try:
+                result, degraded = await self._retry_turn_start(params, exc)
+                self._record_degradations(degraded)
+            except RpcError as retry_error:
+                failure = retry_error
+                result = {}
+        except ConnectionError as conn_error:
+            # 进程在 turn/start 在途时崩溃：连接失败由 transport 读循环
+            # 注入 future，这里转成 failure 走连接丢失收尾
+            failure = conn_error
+            result = {}
+        turn_obj = result.get("turn") if isinstance(result, dict) else None
+        turn_id = turn_obj.get("id") if isinstance(turn_obj, dict) else None
+        self._codex_turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
+
+        while failure is None:
+            # 人工请求通知优先（挂起中的 agent 在等这个决定）
+            notice = self._human_gate.take_notice()
+            if notice is not None:
+                yield self._human_request_event(notice, turn)
+                continue
+            # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
+            # 取到的帧必须处理——丢弃会让事件流缺帧
+            if self._queue.empty():
+                # 退出判据：终态事件已到；或连接已断（进程死后终态永远
+                # 不会来，必须按连接丢失收尾而不是空等）
+                if terminal is not None:
+                    break
+                if self._rpc.closed:
+                    failure = ConnectionError("agent 连接已断开，未收到 turn 终态事件")
+                    break
+                try:
+                    frame = await asyncio.wait_for(self._queue.get(), timeout=0.05)
+                except TimeoutError:
+                    continue
+            else:
+                frame = self._queue.get_nowait()
+            method, frame_params = frame
+            translated = translator.handle(method, frame_params)
+            for update in translated.updates:
+                for event in normalizer.handle_update(update, turn):
+                    yield event
+            # 异步提问（Issue #194）：检测到即打断当前轮。已有挂起中的
+            # 阻塞式提问时让位（打断会把等待中的反向请求一起埋掉），只记
+            # 日志——阻塞式为主路径，该组合属极端场景
+            if translated.async_questions:
+                if self._human_gate.pending_questions():
+                    logger.warning(
+                        "异步提问 item 到达时已有挂起中的阻塞式提问，忽略（item=%s）",
+                        translated.async_questions[0].get("item_id"),
+                    )
+                else:
+                    async_items.extend(translated.async_questions)
+                    if terminal is None and not interrupt_sent:
+                        interrupt_sent = True
+                        await self._interrupt_round()
+            # 提问被 agent 自行结束的防护（requestUserInput 带历史性的
+            # autoResolutionMs 自动作答参数，isBlocking 之外的行为待真机
+            # 复核）：item 到达终态而提问仍挂起 → 关闭全部挂起提问并上报
+            # human_request_closed，server 撤掉等待态（协议 §7.1.5）
+            if translated.completed_item_ids:
+                closed_batch = self._close_self_resolved_questions(translated.completed_item_ids)
+                if closed_batch:
+                    yield self._human_request_closed_event(closed_batch[0], turn)
+            if translated.turn is not None and translated.turn.done:
+                terminal = translated.turn
+        # 轮边界清队：打断在途时对端可能补发旧轮的迟到帧（如对已收尾轮的
+        # interrupt 又回一帧 turn/completed）——下一轮 turn/start 之前队列里
+        # 不会再有合法帧，清掉防止旧终态污染下一轮的退出判据
+        while True:
+            try:
+                self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        outcome["stop_reason"] = terminal.stop_reason if terminal else None
+        outcome["usage"] = terminal.usage if terminal else None
+        outcome["failed_message"] = (
+            terminal.error_message if terminal is not None and terminal.failed else None
+        )
+        outcome["failure"] = failure
+        outcome["async_questions"] = async_items
+
+    async def _interrupt_round(self) -> None:
+        """异步提问路径的轮边界打断：turn/interrupt 当前轮。
+
+        真机实测（0.169.0-alpha.11.1，Issue #194）：约 0.1 秒内以
+        turn/completed(interrupted) 收尾，模型在途的 sleep 等待立即中止。
+        被拒不重试——轮可能已自然收尾，帧循环按轮边界继续即可。
+        """
+        if not self._codex_turn_id:
+            return
+        try:
+            await self._rpc.request(
+                "turn/interrupt",
+                {"threadId": self.agent_session_id, "turnId": self._codex_turn_id},
+            )
+        except (RpcError, ConnectionError):
+            logger.warning("异步提问的 turn/interrupt 未被接受（轮可能已收尾）")
 
     async def _turn_start_params(self, content: str) -> dict:
         """turn/start 参数：input 文本块 + 显式 model / effort（有则带）+ 沙箱策略。
@@ -656,8 +815,15 @@ class CodexSession:
         codex 的 interrupt 需要 turnId：取 turn/start 应答里的值；还没拿到
         （启动极早期取消）时降级为关闭连接（进程随连接退出，turn 由连接
         丢失路径收尾）。
+
+        异步提问挂起期间（Issue #194）：当前轮早已以 interrupted 收尾，无轮
+        可打断——置位取消标记让 prompt 的等待循环醒来，按 cancelled 语义
+        收尾（接续文本作废）。
         """
         if self._closed:
+            return
+        if self._holding_async:
+            self._hold_cancel.set()
             return
         if not self._codex_turn_id:
             await self.close()
@@ -743,6 +909,43 @@ class CodexSession:
 
 
 # ---- 拒绝形态与输入块映射（decline_* 翻译在 human_request.py） ----
+
+
+def _merge_round_usage(total: dict | None, add: dict | None) -> dict | None:
+    """异步接续轮的原生用量并进累计值（Issue #194）。
+
+    codex 轮终态的 usage 是 TokenUsageBreakdown 原生键形的轮内增量，
+    全部键都是可加的 token 计数，逐键相加即可；used / size / cost 不在这
+    层——build_turn_usage 在末尾从最后一条 usage_update 取（会话累计值
+    取末轮，与协议 §7.1.7 的合并口径一致）。
+    """
+    if total is None:
+        return add
+    if add is None:
+        return total
+    merged = dict(total)
+    for key, value in add.items():
+        merged[key] = merged.get(key, 0) + value
+    return merged
+
+
+def _continuation_text(request: HumanRequest, decision: HumanRequestDecision) -> str:
+    """异步提问的决定 → 接续文本（发给 codex 的下一轮用户输入）。
+
+    多问题（answers 与 questions 对上）逐问一行「标题：答案」（选项与
+    自由输入按 QuestionAnswer.display 的既有拼法合并）；单问题沿用
+    choice / text。codex 把它当普通用户消息，模型按上下文对回自己的提问
+    （真机实测收到「用户回答：选 A」后回复「收到，选 A。」）。
+    """
+    if decision.answers and request.questions:
+        lines = []
+        for question, answer in zip(request.questions, decision.answers, strict=False):
+            lines.append(f"{question.header}：{answer.display()}")
+        if lines:
+            return "\n".join(lines)
+    if decision.choice and decision.text:
+        return f"{decision.choice}\n{decision.text}"
+    return decision.choice or decision.text or DECLINE_TEXT
 
 
 def _input_from_blocks(blocks: list[dict]) -> tuple[str, list[str]]:
