@@ -848,10 +848,11 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
   机制——阻塞式 `request_user_input` 工具（原生只在 Plan 模式可用，走
   `item/tool/requestUserInput` 反向请求，本 provider 已实现整条链路）与
   执行模式默认注入的异步工具 `request_user_input_async`（立即返回
-  `{"accepted":true}`、不产生任何 item 或反向请求，答复以后续新用户消息
-  形式到达——编排链路完全感知不到，提问在 codex 自有界面上凭空消失，
-  2026-11-13 真机实证：会话 cs_01m7a9j19n4nxt6w51b8q8jbq0 的提问整条
-  丢失）。baton spawn 时恒定在子命令前注入
+  `{"accepted":true}`、不产生反向请求，答复以后续新用户消息形式到达；
+  异步提问在 item 流里只留下一个 delivery=async 的 agentMessage，
+  此前未建模——2026-11-13 真机实证：会话 cs_01m7a9j19n4nxt6w51b8q8jbq0
+  的提问在编排链路上无提问卡片、无法应答，模型 sleep 轮询约 1.5 分钟后
+  按假设继续）。baton spawn 时恒定在子命令前注入
   `-c features.default_mode_request_user_input=true`（进程级覆盖，不写
   用户 config.toml），把阻塞式工具带进默认执行模式。真机实证
   （0.169.0-alpha.11.1）：开关打开后执行模式提问走
@@ -859,8 +860,29 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
   330 秒不应答 codex 全程零动作（无自动作答、无重发、turn 不收尾，
   `autoResolutionMs: null`）——等待时长由服务端治理，无新增超时机制。
   旧版本遇到不认识的 feature 键静默忽略（真机验证不拒启），无须版本
-  判定；已知边界：打开后两套工具并存，模型仍可能自选异步工具
-  （异步形态的归一上报待另行处理）；
+  判定；打开后两套工具并存，模型仍可能自选异步工具——异步形态的完整
+  处理见下一条；
+- **异步提问转阻塞上报（Issue #194，同线程接续）**：打开 feature 后模型
+  仍可能调用 `request_user_input_async`。异步提问 item（agentMessage 且
+  `delivery=async` 且 questions 非空，item id 是提问调用的 call_id；
+  0.167 / 0.169 真机一致，questions[] 条目是 `{title, options}`——title
+  即问题全文，没有独立正文 / id / 逐项说明）不再走普通消息翻译（问题经
+  提问卡片呈现，正文重复没有意义），翻译层产出专门的信号交给会话层：
+  检测到即 `turn/interrupt` 打断当前轮（真机实测约 0.1 秒内以
+  turn/completed(interrupted) 收尾、在途 sleep 立即中止；轮已自然收尾的
+  竞态下 interrupt 在途无害），打断后的轮边界清空队列（旧轮迟到帧不
+  污染下一轮），窗口内收集到的全部异步提问合并成一次 `human_request`
+  上报（kind=question、questions[] 逐问、tool_call_id 取 item id）并挂起
+  等 server 决定。决定分支：answer / decline（DECLINE_TEXT，Issue #102）→
+  接续文本（多问题逐问一行「标题：答案」，单问题 choice/text）以
+  role=user 消息 chunk（human_input 标记）上报后，同线程 `turn/start`
+  续发（thread 持久，无须结束或重建会话——真机实测模型带着完整历史
+  回复「收到，选 A。」）；terminate 与等待期取消 → 合成
+  turn_finished(cancelled) 收尾（无反向请求可回 -32001）。轮边界不上报
+  turn_finished，上层只见一个 turn（协议 §7.1.7 的 codex 版）；usage
+  各轮原生增量逐键相加（used / size 取末轮 usage_update）。已知边界：
+  挂起中的阻塞式提问与异步提问同时到达的极端组合，异步侧让位（记
+  日志忽略）——阻塞式为主路径；
 - 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
   options[{label, description}]}，itemId 归一为 tool_call_id（未决去重走标识
   键），应答 `{answers: {问题id: {answers: [文字数组]}}}`（数组形态天然多选，
@@ -1377,9 +1399,15 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
   无重发、`turn/completed` 不出现（`autoResolutionMs: null`、载荷
   `isBlocking: false` 但 turn 实际停在请求上等应答）——无内置超时，
   等待时长由服务端治理；
-- 异步工具 `request_user_input_async` 的调用不产生任何 item 事件与反向
-  请求（对照：sleep 工具调用有 Extension item），问题原文只出现在
-  rawResponseItem 形态里（baton 翻译层未建模，安静忽略）。
+- 异步工具 `request_user_input_async` 的调用不产生反向请求，问题以一个
+  agentMessage item 呈现（`delivery=async` + 结构化 `questions[]`，item id
+  是提问调用的 call_id；无 delta 流，started/completed 各一帧；0.167 与
+  0.169 形态一致——初测曾误记为「不产生任何 item」，rollout 复核更正，
+  见 Issue #193 的更正记录）；模型提问后进入 sleep 轮询等待（实测单次
+  60 秒、连续多次）。Issue #194 起由异步接续路径处理（打断 → 合成
+  human_request → 同线程续发）；`turn/interrupt` 对等待中的轮约 0.1 秒
+  内以 interrupted 收尾，打断后同线程 `turn/start` 续发应答文本，模型
+  带完整历史确认收到（「收到，选 A。」）。
 
 ### baton 取数映射汇总
 
