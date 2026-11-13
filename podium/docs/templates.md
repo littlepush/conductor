@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4） |
+| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4） |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -425,7 +425,16 @@ step 的产出 = **内置条目 + `outputs` 条目列表**。每条声明条目�
 | `string` | `{"type":"string"}` | `max_length` ∈ [1, 65536] |
 | `list` | `{"type":"list","items":{…}}` | `items` 必填，元素只允许 number / boolean / enum / string 四种标量（不允许嵌套 list） |
 
-`format.instruction`（可选字符串）：模板作者写给 formatter 的补充指令。
+`format.instruction`（可选字符串）：模板作者写给 formatter 的**提取意图说明**。
+schema 只表达「结果长什么样」（结构约束），instruction 补上「提取什么」——
+formatter 拿到的只有步骤执行输出原文与格式化要求，看不到产出步骤的 config，
+提取意图歧义大的条目（string / list 摘取）应在此说明。写法要点：
+
+- **写**：要提取的内容与粒度、要忽略的内容。例如 list 条目：
+  `"instruction": "提取待办清单的每个条目，每条只保留一句话说明，忽略开头总结与结尾展望"`；
+- **不写**：输出形态约束（类型、枚举域、长度上限由 format 声明负责，重复写没有收益）；
+- **注入位置**：两条 formatter 通道（§6.3 ①/②）统一以「补充说明：」行注入
+  格式化要求处（结构描述 / JSON Schema 之后，§6.4）；声明为空或纯空白时整行省略。
 
 ### 6.3 语义格式化（semantic formatter，通道引擎自动选择）
 
@@ -436,7 +445,8 @@ step 的产出 = **内置条目 + `outputs` 条目列表**。每条声明条目�
 ① llm endpoint 已配置（llm.json，读取方式与 LLM 标题生成一致）
    → podium 直连 OpenAI 兼容 endpoint：强制 tool_call（submit_formatted_result），
      参数按 format 生成的 JSON Schema 由服务端校验；不支持强制 tool_choice
-     时降级 auto 再取围栏块
+     时降级 auto 再取围栏块；format.instruction 以「补充说明」行注入用户消息
+     （Schema 之后，与通道②同形态）
 ② 未配置 → 退化起 agent job（普通 baton job，槽位 <step_id>__formatter，
    计入并发合计）：结构化提示词（§6.4）要求 agent 用自带工具把结果 POST 到
    podium 接收端点；podium 按 format schema 校验
@@ -478,14 +488,18 @@ Content-Type: application/json
 
 格式化要求为：
 <format 声明转写的自然语言描述>
+补充说明：<format.instruction——声明为空时整行省略>
 
 * 不要在你的回复正文里输出提取结果，只通过 HTTP 提交
-* <format.instruction——声明为空时整行省略>
 ```
 
 提交令牌为 job 级一次性随机串（提示词组装时嵌入）；接收端点是内部端点（认证中间件
 双重保护），按令牌关联等待中的 formatter job 并按 format schema 校验，校验不过会把
 具体错误回给 agent 当场修正。
+
+通道①（llm endpoint 直连）的用户消息以同一形态注入：`[任务已有输出]` +
+`[你的任务]`（任务句 + JSON Schema）之后追加同一「补充说明」行（§6.2 的
+instruction 使用要点对两条通道一致）。
 
 ### 6.5 失败语义（统一，按通道分野）
 
