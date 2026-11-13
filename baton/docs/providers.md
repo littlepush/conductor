@@ -808,7 +808,7 @@ codex 有两条可用通道，按 cursor 接入的三条标准（实时反馈、
 | prompt | `session/prompt {prompt: blocks}`（应答带 stopReason） | `turn/start {threadId, input[], model?, effort?}`（应答只是受理确认带 turn id；**turn 终态看事件**，zcode 同构） |
 | 终态 | 应答到达即终态 | `turn/completed` 通知，status ∈ completed / interrupted / failed / inProgress |
 | 取消 | `session/cancel` 通知 | `turn/interrupt {threadId, turnId}` 请求 |
-| 模型 / 档位 | configOptions + set_config_option | `turn/start` 的 `model` / `effort` 字段（turn 级覆盖且持久；被拒走降级梯子：原样 → 去 effort → 去 model，降级原因按既有语义上报） |
+| 模型 / 档位 | configOptions + set_config_option | `turn/start` 的 `model` / `effort` 字段（turn 级覆盖且持久；`--model` 是目录 id（provider_id/model_id 形态），下发前还原成 codex 原生裸名——codex 的 model/list 返回裸 id、只认裸名，带前缀会被拒 modelNotFound，Issue #179；被拒走降级梯子：原样 → 去 effort → 去 model，降级原因按既有语义上报） |
 | 事件 | `session/update` + `update.sessionUpdate` | 独立通知集合：`item/started` / `item/completed` / `item/agentMessage/delta` / `item/reasoning/*Delta` / `thread/tokenUsage/updated` / `thread/name/updated` / `turn/started` / `turn/completed` / `thread/status/changed` / `account/*` / `mcpServer/*` 等（通知自带 `emittedAtMs`） |
 
 事件归一化完全复用 acp/normalizer：providers/codex/events.py 把 codex 通知翻
