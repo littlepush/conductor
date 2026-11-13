@@ -11,8 +11,11 @@ speaks codex app-server 方言（行分隔 JSON-RPC 2.0，应答与通知省略 
 脚本格式（JSONL，每行一个 op 对象）：
     {"op":"thread", "id":"thread_x", "model":"gpt-x", "reasoningEffort":"low"}
                                     thread/start 应答附带 thread 信息（缺省 id=thread_fake_1）
-    {"op":"reject", "method":"turn/start", "code":-32602, "message":"..."}
-                                    对指定方法回错误应答（降级梯子演练用）
+    {"op":"reject", "method":"turn/start", "code":-32602, "message":"...",
+     "contains":"sandboxPolicy", "once":true}
+                                    对指定方法回错误应答（降级梯子演练用）；
+                                    contains 给定时只拒参数里含该键的请求；
+                                    once=true 只拒第一次
     {"op":"marker", "filename":"m.txt"}
                                     把收到的关键动作追加写进该文件（断言用）
     {"op":"events", "events":[{"method":..., "params":...}, ...]}
@@ -112,15 +115,19 @@ class FakeCodexApp:
             return
         reject = self._rejects.get(method)
         if reject is not None and method not in self._reject_once_fired:
-            # once=True 只拒第一次（降级梯子演练：原样被拒后重试放行）
-            if method in self._reject_once:
-                self._reject_once_fired.add(method)
-            self._respond_error(
-                request_id,
-                int(reject.get("code", -32602)),
-                str(reject.get("message", "rejected")),
-            )
-            return
+            # contains 给定时只拒「参数里含该键」的请求（按字段拒绝：降级梯子
+            # 演练用，如旧版 codex 拒掉 sandboxPolicy、去掉后被放行）
+            contains_key = reject.get("contains")
+            if contains_key is None or contains_key in params:
+                # once=True 只拒第一次（降级梯子演练：原样被拒后重试放行）
+                if method in self._reject_once:
+                    self._reject_once_fired.add(method)
+                self._respond_error(
+                    request_id,
+                    int(reject.get("code", -32602)),
+                    str(reject.get("message", "rejected")),
+                )
+                return
         if method == "thread/start":
             self._thread_seq += 1
             thread_id = str((self._thread_op or {}).get("id") or f"thread_fake_{self._thread_seq}")
@@ -144,7 +151,8 @@ class FakeCodexApp:
             turn_id = f"turn_fake_{self._turn_seq}"
             model = params.get("model")
             effort = params.get("effort")
-            self._mark(f"turn/start:{turn_id}:model={model}:effort={effort}")
+            sandbox = "sandboxPolicy" in params
+            self._mark(f"turn/start:{turn_id}:model={model}:effort={effort}:sandbox={sandbox}")
             self._respond(request_id, {"turn": {"id": turn_id, "status": "inProgress"}})
             self._notify(
                 "turn/started",

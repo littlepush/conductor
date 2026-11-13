@@ -805,10 +805,10 @@ codex 有两条可用通道，按 cursor 接入的三条标准（实时反馈、
 | 握手 | initialize（含 agentInfo / capabilities） | `initialize {clientInfo}`（应答 `userAgent` / `codexHome`，无 capabilities 协商）+ `initialized` 通知 |
 | 建会话 | `session/new {cwd, mcpServers}` | `thread/start {cwd, approvalPolicy, sandbox}`，id 在 `result.thread.id`（UUIDv7） |
 | 恢复 | resume / load（吞 replay） | `thread/resume {threadId}`（另有 history / path 两种方式，本期不用） |
-| prompt | `session/prompt {prompt: blocks}`（应答带 stopReason） | `turn/start {threadId, input[], model?, effort?}`（应答只是受理确认带 turn id；**turn 终态看事件**，zcode 同构） |
+| prompt | `session/prompt {prompt: blocks}`（应答带 stopReason） | `turn/start {threadId, input[], model?, effort?, sandboxPolicy}`（应答只是受理确认带 turn id；**turn 终态看事件**，zcode 同构；sandboxPolicy 见下方「审批策略与人工请求」） |
 | 终态 | 应答到达即终态 | `turn/completed` 通知，status ∈ completed / interrupted / failed / inProgress |
 | 取消 | `session/cancel` 通知 | `turn/interrupt {threadId, turnId}` 请求 |
-| 模型 / 档位 | configOptions + set_config_option | `turn/start` 的 `model` / `effort` 字段（turn 级覆盖且持久；`--model` 是目录 id（provider_id/model_id 形态），下发前还原成 codex 原生裸名——codex 的 model/list 返回裸 id、只认裸名，带前缀会被拒 modelNotFound，Issue #179；被拒走降级梯子：原样 → 去 effort → 去 model，降级原因按既有语义上报） |
+| 模型 / 档位 | configOptions + set_config_option | `turn/start` 的 `model` / `effort` 字段（turn 级覆盖且持久；`--model` 是目录 id（provider_id/model_id 形态），下发前还原成 codex 原生裸名——codex 的 model/list 返回裸 id、只认裸名，带前缀会被拒 modelNotFound，Issue #179；被拒走降级梯子：原样 → 去 effort → 去 model → 去 sandboxPolicy，降级原因按既有语义上报） |
 | 事件 | `session/update` + `update.sessionUpdate` | 独立通知集合：`item/started` / `item/completed` / `item/agentMessage/delta` / `item/reasoning/*Delta` / `thread/tokenUsage/updated` / `thread/name/updated` / `turn/started` / `turn/completed` / `thread/status/changed` / `account/*` / `mcpServer/*` 等（通知自带 `emittedAtMs`） |
 
 事件归一化完全复用 acp/normalizer：providers/codex/events.py 把 codex 通知翻
@@ -833,6 +833,15 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
 - 会话固定 `approvalPolicy=never + sandbox=workspace-write`（与 kimi
   default_mode=yolo、cursor `-f`、zcode 默认 yolo 同一原则：编排场景无人值守
   优先）；实测该组合下命令与文件写入全程无审批往返；
+- **沙箱网络与可写根（Issue #182）**：workspace-write 默认禁网（实测连 DNS
+  都拦）且只可写工作区——glab 等网络命令与技能临时文档（`$HOME/.agents`）
+  全挂，codex 成了唯一被限制的 provider。每轮 `turn/start` 固定带
+  `sandboxPolicy {workspaceWrite, networkAccess=true, writableRoots=[~/.agents]}`
+  （thread/start 的 `sandbox` 只有枚举形态，网络与可写根只能走 turn/start 的
+  sandboxPolicy，0.169.0-alpha.11.1 官方 schema + 真机实测）；文件写入边界
+  保持（其余路径仍不可写）。旧版 codex 拒该字段时降级梯子去掉重试（回退
+  默认禁网），降级原因以 `sandbox_apply_failed` error 事件上报（与
+  thought_level / model 降级同语义，session_started 前上行）；
 - 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
   options[{label, description}]}，itemId 归一为 tool_call_id（未决去重走标识
   键），应答 `{answers: {问题id: {answers: [文字数组]}}}`（数组形态天然多选，

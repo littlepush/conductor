@@ -15,12 +15,15 @@ targets 绝对化零重复实现。
 model / effort（--model / --thought-level）都是 turn/start 的 turn 级参数且
 持久生效；model 下发前把目录 id（provider_id/model_id 形态）还原成 codex
 原生裸名（_native_model_id，codex 只认裸名）；被拒时走降级梯子
-（原样 → 去 effort → 去 model），降级原因记入 model_apply_error /
-thought_level_apply_error（既有语义：error 事件上报，turn 不阻断；全部候选
-被拒时以 send 被拒的既有路径收尾）。
+（原样 → 去 effort → 去 model → 去 sandboxPolicy），降级原因记入
+model_apply_error / thought_level_apply_error / sandbox_apply_error
+（既有语义：error 事件上报，turn 不阻断；全部候选被拒时以 send 被拒的
+既有路径收尾）。
 
 审批策略：approvalPolicy=never（与 kimi default_mode=yolo、cursor -f、zcode
-默认 yolo 同一原则——编排场景无人值守优先）；命令 / 文件修改 / 权限三类授权
+默认 yolo 同一原则——编排场景无人值守优先）；沙箱在 thread/start 的
+workspace-write 基础上由 turn/start 的 sandboxPolicy 开网络并放开 ~/.agents
+可写（Issue #182，详见 _turn_start_params）；命令 / 文件修改 / 权限三类授权
 反向请求在 never 下不触发，链路仍按协议实现（策略变化时自然生效）。
 提问类反向请求（item/tool/requestUserInput）在 never 下照常出现，挂起上报等
 server 决定；载荷的 itemId 用作 tool_call_id（未决去重的标识键），item 到达
@@ -39,6 +42,7 @@ import logging
 import re
 import time
 from dataclasses import replace
+from pathlib import Path
 
 from baton.catalog import (
     ProviderEntry,
@@ -88,6 +92,11 @@ _SUMMARY_MAX = 50
 # initialize 应答的 userAgent 里 CLI 版本的形态（真机实测：
 # "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
 _USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
+
+# 沙箱追加可写根（Issue #182）：全部技能约定的临时文档目录（$HOME/.agents/
+# research 等）。workspace-write 默认只允许写工作区，不放开这里的话 codex 是
+# 全部 provider 里唯一写不了技能临时文档的一个
+SKILL_DOC_WRITABLE_ROOT = str(Path.home() / ".agents")
 
 
 def _native_model_id(model: str) -> str:
@@ -247,9 +256,10 @@ class CodexSession:
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
-        # 档位 / 模型降级原因（设计 D4 / Issue #21 语义）
+        # 档位 / 模型 / 沙箱降级原因（设计 D4 / Issue #21 语义；沙箱见 #182）
         self.thought_level_apply_error: str | None = None
         self.model_apply_error: str | None = None
+        self.sandbox_apply_error: str | None = None
         self._agent_info = CodexAgentInfo()
         rpc._baton_session = self  # noqa: SLF001 - 通知回路的反向接线
 
@@ -560,10 +570,25 @@ class CodexSession:
         )
 
     async def _turn_start_params(self, content: str) -> dict:
-        """turn/start 参数：input 文本块 + 显式 model / effort（有则带）。"""
+        """turn/start 参数：input 文本块 + 显式 model / effort（有则带）+ 沙箱策略。
+
+        沙箱策略（Issue #182）：thread/start 的 workspace-write 默认禁网（实测
+        连 DNS 都拦）且只允许写工作区——glab 等网络命令与技能临时文档
+        （$HOME/.agents）全部失败，codex 成了唯一被限制的 provider（kimi
+        yolo / zcode yolo / cursor -f / opencode 均无沙箱）。turn 级覆盖：
+        开网络 + 把 $HOME/.agents 加进可写根；文件写入边界保持（其余路径
+        仍不可写）。协议依据：thread/start 的 sandbox 只有枚举形态，
+        networkAccess / writableRoots 只能放 turn/start 的 sandboxPolicy
+        （0.169.0-alpha.11.1 官方 JSON Schema）。
+        """
         params: dict = {
             "threadId": self.agent_session_id,
             "input": [{"type": "text", "text": content}],
+            "sandboxPolicy": {
+                "type": "workspaceWrite",
+                "networkAccess": True,
+                "writableRoots": [SKILL_DOC_WRITABLE_ROOT],
+            },
         }
         if self._model:
             params["model"] = _native_model_id(self._model)
@@ -574,14 +599,16 @@ class CodexSession:
     async def _retry_turn_start(
         self, failed_params: dict, first_error: RpcError
     ) -> tuple[dict, dict[str, Exception]]:
-        """turn/start 降级梯子：原样被拒后去掉 effort、再去掉 model 重试。
+        """turn/start 降级梯子：原样被拒后去掉 effort、再去掉 model、最后去
+        sandboxPolicy 重试（旧版 codex 不认该字段时回退默认禁网，模型与档位
+        优先于网络保住）。
 
         返回（首个成功的应答, 降级记录 {键名: 拒绝异常}）；全部被拒时把最后
         一个异常抛回调用方（走 send 被拒的既有 error 收尾路径）。
         """
         degraded: dict[str, Exception] = {}
         last_error = first_error
-        for key in ("effort", "model"):
+        for key in ("effort", "model", "sandboxPolicy"):
             if key not in failed_params:
                 continue
             params = {k: v for k, v in failed_params.items() if k != key}
@@ -604,6 +631,11 @@ class CodexSession:
         if "model" in degraded:
             self.model_apply_error = (
                 f"model_apply_failed: 模型 {self._model} 设置被拒（{degraded['model']}）"
+            )
+        if "sandboxPolicy" in degraded:
+            self.sandbox_apply_error = (
+                "sandbox_apply_failed: 沙箱策略（开网络 + ~/.agents 可写）设置被拒"
+                f"（{degraded['sandboxPolicy']}）（未生效——回退 workspace-write 默认禁网）"
             )
 
     async def cancel(self) -> None:

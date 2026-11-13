@@ -194,6 +194,13 @@ async def probe_main(
     )
     if model_event is not None:
         renderer.render(model_event)
+    # 沙箱降级行（codex，Issue #182）：同位——旧版 codex 拒 sandboxPolicy 时
+    # 用户要能看到「网络未放开」，而不是静默回退
+    sandbox_event = sandbox_error_event(
+        session, session_id, provider_name, session.baton_instance, session.agent_session_id
+    )
+    if sandbox_event is not None:
+        renderer.render(sandbox_event)
     dm_event = default_mode_error_event(
         session, session_id, provider_name, session.baton_instance, session.agent_session_id
     )
@@ -286,6 +293,33 @@ def model_error_event(
     return make_event(
         EVENT_ERROR,
         {"code": "model_apply_failed", "message": reason, "recoverable": True},
+        ctx_session_id=session_id,
+        provider=provider,
+        baton_instance=baton_instance,
+        agent_session_id=agent_session_id,
+    )
+
+
+def sandbox_error_event(
+    session: Any,
+    session_id: str,
+    provider: str,
+    baton_instance: str,
+    agent_session_id: str,
+) -> BatonEvent | None:
+    """构造沙箱降级 error 事件（run / probe 共用，Issue #182）。
+
+    session.sandbox_apply_error 非空 → 返回 error 事件（code=
+    sandbox_apply_failed，recoverable=true，message = 降级原因）；为空
+    （当前 codex 版本接受 sandboxPolicy）→ None。与 model_error_event
+    同构，两个入口共用本函数保证 run 事件流与 probe console 的消息一致。
+    """
+    reason = getattr(session, "sandbox_apply_error", None)
+    if not reason:
+        return None
+    return make_event(
+        EVENT_ERROR,
+        {"code": "sandbox_apply_failed", "message": reason, "recoverable": True},
         ctx_session_id=session_id,
         provider=provider,
         baton_instance=baton_instance,
@@ -615,6 +649,17 @@ async def run_main(
         )
         if model_event is not None:
             yield model_event
+        # 沙箱降级 error 先于 session_started 上行（codex，Issue #182；同硬指标位：
+        # 旧版 codex 拒 sandboxPolicy 时回退默认禁网要可见，不静默）
+        sandbox_event = sandbox_error_event(
+            session,
+            session_id,
+            provider_name,
+            baton_instance,
+            session.agent_session_id,
+        )
+        if sandbox_event is not None:
+            yield sandbox_event
         dm_event = default_mode_error_event(
             session,
             session_id,
