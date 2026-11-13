@@ -59,6 +59,13 @@ export interface RouteSegment {
   b: Pt;
 }
 
+/** waypoint 路线的端腿（Issue #177）：锚点 → 首末折点的绘制段，side 标明挂在
+ *  哪一端（按下插点时决定折点插在数组头还是尾）。 */
+export interface WaypointLeg {
+  segment: RouteSegment;
+  side: "source" | "target";
+}
+
 export interface Route {
   /** 绘制折点（共线合并后，≥2 个）。 */
   points: Pt[];
@@ -73,6 +80,9 @@ export interface Route {
   /** 段级拖拽的折点对（仅 waypoint 路线有值）：可拖段两端在调用方折点数组里
    *  的下标对，按数组顺序排列（跳过零长度退化段）。canonical 路线无此字段。 */
   cornerPairs?: Array<[number, number]>;
+  /** 端腿（仅 waypoint 路线有值）：锚点 → 首末折点的两端绘制段，按微段规则
+   *  过滤后可能缺一侧或为空数组。canonical 路线无此字段。 */
+  legs?: WaypointLeg[];
 }
 
 /** 计算折线路线。输入的两端坐标是「边框上的锚点」（悬浮连接点的位置已由
@@ -172,6 +182,23 @@ export function buildWaypointRoute(source: Pt, target: Pt, corners: Pt[]): Route
     }
   }
   const dragSegments = cornerPairs.map(([i, j]) => ({ a: corners[i], b: corners[j] }));
+  // 端腿（Issue #177）：锚点 → 首末折点的两端绘制段。此前端腿不进 dragSegments
+  // （cornerPairs 只认相邻折点对），端腿再长也无手柄、不可交互；现在按段级手柄
+  // 同样的微段过滤规则暴露给交互层——渲染手柄、按下即插点转段级拖拽。两点退化
+  // （折点全部共线合并成直线）时没有端腿。
+  const legCandidates: WaypointLeg[] =
+    segments.length >= 3
+      ? [
+          { segment: segments[0], side: "source" },
+          { segment: segments[segments.length - 1], side: "target" },
+        ]
+      : segments.length === 2
+        ? [
+            { segment: segments[0], side: "source" },
+            { segment: segments[1], side: "target" },
+          ]
+        : [];
+  const legs = legCandidates.filter((leg) => segLength(leg.segment) >= MIN_DRAG_SEGMENT_LENGTH);
   let longest = segments[0];
   for (const segment of segments) {
     if (segLength(segment) > segLength(longest)) longest = segment;
@@ -179,7 +206,34 @@ export function buildWaypointRoute(source: Pt, target: Pt, corners: Pt[]): Route
   const labelPoint = { x: (longest.a.x + longest.b.x) / 2, y: (longest.a.y + longest.b.y) / 2 };
   const length = Math.max(segLength(longest), 0.01);
   const trunkAxis = { x: (longest.b.x - longest.a.x) / length, y: (longest.b.y - longest.a.y) / length };
-  return { points, segments, dragSegments, labelPoint, trunkAxis, cornerPairs };
+  return { points, segments, dragSegments, labelPoint, trunkAxis, cornerPairs, legs };
+}
+
+/** 按下端腿插点转段级（Issue #177）：端腿贴着锚点法线、不能整体平移（会破坏
+ *  正交与连通），折弯语义要求插入**两个**折点——P1 固定在按下投影点（保持
+ *  锚点 → P1 沿法线正交），P2 与 P1 同位插入、作为可拖折点；被抓折点对 =
+ *  [P2, 原端侧折点]，拖动它们沿端腿法向平移时：锚点 → P1 竖直不变、P1 → P2
+ *  水平段拉伸、P2 → 端侧折点保持竖直、后续段不受影响——全程正交，连线不出
+ *  斜线（Issue #127 口径）。指针位置投影到端腿所在直线并夹在段内。corners 为
+ *  空（退化存储）时以对侧锚点补位，保证返回的折点对下标恒有效。 */
+export function expandWaypointLeg(
+  corners: Pt[],
+  side: "source" | "target",
+  point: Pt,
+  anchor: Pt,
+  oppositeAnchor: Pt,
+): { corners: Pt[]; pair: [number, number] } {
+  const base = corners.length > 0 ? corners : [oppositeAnchor];
+  const legEnd = side === "source" ? base[0] : base[base.length - 1];
+  const dx = legEnd.x - anchor.x;
+  const dy = legEnd.y - anchor.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t =
+    lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - anchor.x) * dx + (point.y - anchor.y) * dy) / lengthSquared));
+  const inserted = { x: anchor.x + t * dx, y: anchor.y + t * dy };
+  const next = side === "source" ? [inserted, { ...inserted }, ...base] : [...base, { ...inserted }, inserted];
+  const pair: [number, number] = side === "source" ? [1, 2] : [next.length - 3, next.length - 2];
+  return { corners: next, pair };
 }
 
 /** 提交前剪除退化折点：相邻重复点、共线中间点（叉积相对段长归一后近似为 0）。

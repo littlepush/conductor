@@ -13,6 +13,7 @@ import {
 import {
   buildRoute,
   buildWaypointRoute,
+  expandWaypointLeg,
   outwardNormal,
   pointToSegmentDistance,
   roundedPath,
@@ -284,6 +285,18 @@ export function dragCursorFor(trunkAxis: Vec, draggable: boolean): string {
   return Math.abs(trunkAxis.x) >= Math.abs(trunkAxis.y) ? "ns-resize" : "ew-resize";
 }
 
+/** 手柄落点（Issue #177）：默认挂段中点；标签固定渲染在最长段中点，手柄所在
+ *  段恰是标签段时两个元素同点重叠（手柄被标签盖住 / 叠在文字上）——该段的
+ *  手柄改挂段 30% 处避让，沿段向偏出标签覆盖范围；段很短时仍可能挨着标签，
+ *  视觉可接受。 */
+function gripAnchor(segment: RouteSegment, labelPoint: Pt): Pt {
+  const mid = segmentMidpoint(segment);
+  if (Math.abs(mid.x - labelPoint.x) < 1 && Math.abs(mid.y - labelPoint.y) < 1) {
+    return { x: segment.a.x + (segment.b.x - segment.a.x) * 0.3, y: segment.a.y + (segment.b.y - segment.a.y) * 0.3 };
+  }
+  return mid;
+}
+
 /** 节点边框上的锚点：按 React Flow 实测的节点矩形 + 连接点所在边直接计算。
  *  不用连接点的 DOM 测量位——悬浮连接点的实测位置在边框外（EDGE_ANCHOR_FLOAT_PX），
  *  直接采用会把线端画进悬浮间隙；节点矩形不受连接点样式影响，拖拽期间实时更新。 */
@@ -426,21 +439,40 @@ function TemplateEdgeBase({
   // 段级手柄 / 线体按下（waypoint 路线）：把折点对平移生命周期交给编辑器——
   // 沿被抓段法向 1:1 平移两端折点，磁吸基准 = 两端锚点 + 相邻折点（吸附合并，
   // Issue #116）。光标按被抓段朝向显示（横段 ↕ / 竖段 ↔，飞书参照口径）。
+  // cornersOverride（Issue #177）：端腿按下时先插点再拖拽，编辑器的工作集是
+  // 插点后的折点数组，不能读组件里的存量 corners。
   const beginCornerPairDrag = useCallback(
-    (event: React.PointerEvent, pair: [number, number]) => {
+    (event: React.PointerEvent, pair: [number, number], cornersOverride?: Pt[]) => {
       if (event.button !== 0 || !corners) return;
       event.stopPropagation();
-      const a = corners[pair[0]];
-      const b = corners[pair[1]];
+      const list = cornersOverride ?? corners;
+      const a = list[pair[0]];
+      const b = list[pair[1]];
       const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
       const normal: Vec = horizontal ? { x: 0, y: 1 } : { x: 1, y: 0 };
       const project = (point: Pt) => point.x * normal.x + point.y * normal.y;
       const snapTargets: number[] = [project(sourceAnchor), project(targetAnchor)];
-      if (pair[0] > 0) snapTargets.push(project(corners[pair[0] - 1]));
-      if (pair[1] < corners.length - 1) snapTargets.push(project(corners[pair[1] + 1]));
-      onSegmentDragStart?.(id, corners, pair, normal, { x: event.clientX, y: event.clientY }, snapTargets);
+      if (pair[0] > 0) snapTargets.push(project(list[pair[0] - 1]));
+      if (pair[1] < list.length - 1) snapTargets.push(project(list[pair[1] + 1]));
+      onSegmentDragStart?.(id, list, pair, normal, { x: event.clientX, y: event.clientY }, snapTargets);
     },
     [corners, id, onSegmentDragStart, sourceAnchor, targetAnchor],
+  );
+
+  // 端腿按下（Issue #177）：端腿贴着锚点法线，不能整体平移（会破坏正交与
+  // 连通），语义与 canonical 的「按下展开段级」同口径——在端腿上按指针位置
+  // 插入折点，端腿变成新的可拖折点对，拖动 = 折弯。
+  const beginLegDrag = useCallback(
+    (event: React.PointerEvent, side: "source" | "target") => {
+      if (event.button !== 0 || !corners) return;
+      const flowPoint = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      const expanded =
+        side === "source"
+          ? expandWaypointLeg(corners, side, flowPoint, sourceAnchor, targetAnchor)
+          : expandWaypointLeg(corners, side, flowPoint, targetAnchor, sourceAnchor);
+      beginCornerPairDrag(event, expanded.pair, expanded.corners);
+    },
+    [beginCornerPairDrag, corners, reactFlow, sourceAnchor, targetAnchor],
   );
 
   // canonical 按下（Issue #116 段级口径）：非直线（中间折点 ≥ 4 可展开）按下
@@ -484,30 +516,48 @@ function TemplateEdgeBase({
     [id, offset, onSegmentDragStart, onTrunkDragStart, reactFlow, route, sourceAnchor, targetAnchor],
   );
 
-  // 线体命中：waypoint 路线 = 平移指针最近的可拖段；canonical 路线走上面的
-  // 段级展开 / offset 拖拽分派。
+  // 线体命中：waypoint 路线 = 平移指针最近的候选段（折点对可拖段 + 两端端腿，
+  // Issue #177：此前候选只有折点对段，按下端腿会错误地拖动最近的中段）；按下
+  // 端腿 = 插点转段级拖拽。折点对与端腿都为空（折点全部共线的退化路线）时，
+  // 按线体同样插点展开，让退化路线恢复可塑性。canonical 路线走上面的段级
+  // 展开 / offset 拖拽分派。
   const beginDrag = useCallback(
     (event: React.PointerEvent) => {
       if (event.button !== 0) return;
       event.stopPropagation();
       if (corners !== null) {
         const flowPoint = reactFlow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-        let bestIndex = -1;
         let bestDistance = Number.POSITIVE_INFINITY;
+        let bestPair: [number, number] | null = null;
+        let bestLegSide: "source" | "target" | null = null;
         route.dragSegments.forEach((segment, index) => {
           const distance = pointToSegmentDistance(flowPoint, segment);
           if (distance < bestDistance) {
             bestDistance = distance;
-            bestIndex = index;
+            bestPair = route.cornerPairs?.[index] ?? null;
+            bestLegSide = null;
           }
         });
-        const pair = bestIndex >= 0 ? route.cornerPairs?.[bestIndex] : undefined;
-        if (pair) beginCornerPairDrag(event, pair);
+        (route.legs ?? []).forEach((leg) => {
+          const distance = pointToSegmentDistance(flowPoint, leg.segment);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            bestPair = null;
+            bestLegSide = leg.side;
+          }
+        });
+        if (bestPair) {
+          beginCornerPairDrag(event, bestPair);
+        } else if (bestLegSide) {
+          beginLegDrag(event, bestLegSide);
+        } else {
+          beginLegDrag(event, "target");
+        }
         return;
       }
       beginCanonicalDrag(event);
     },
-    [beginCanonicalDrag, beginCornerPairDrag, corners, reactFlow, route],
+    [beginCanonicalDrag, beginCornerPairDrag, beginLegDrag, corners, reactFlow, route],
   );
 
   // 端点手柄按下：把端点拖拽生命周期交给编辑器（同上，重挂安全）。
@@ -530,8 +580,9 @@ function TemplateEdgeBase({
   // 层之上，手柄必然可点）。hover 态不再显示——未选中的连线层低于节点层，
   // 手柄会被节点 / 徽章遮挡，点不中的问题源于此。
   // 手柄光标按「被抓段」的朝向显示位移轴（横段 ↕ / 竖段 ↔）：waypoint 路线
-  // 每段独立平移（Issue #116 段级语义）；canonical 非直线手柄按下即转段级，
-  // 直线单手柄走 offset 拖拽（轴与线垂直，公式一致）。
+  // 每段独立平移（Issue #116 段级语义），端腿同款手柄、按下插点转段级
+  // （Issue #177）；canonical 非直线手柄按下即转段级，直线单手柄走 offset
+  // 拖拽（轴与线垂直，公式一致）。手柄与标签同段时挂 30% 处避让（gripAnchor）。
   // 段级手柄只在选中时出现；线端圆点在选中或端点节点被拖动时出现
   // （Issue #145 状态 4：拖动节点时连线端点圆保持显示，形态跟随）
   const showGrips = selected;
@@ -577,30 +628,54 @@ function TemplateEdgeBase({
       {showGrips && (
         <>
           {corners !== null
-            ? route.dragSegments.map((segment: RouteSegment, index: number) => {
-                const pair = route.cornerPairs?.[index];
-                if (!pair) return null;
-                const mid = segmentMidpoint(segment);
-                const horizontal = segmentIsHorizontal(segment);
-                const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
-                const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;
-                return (
-                  <rect
-                    key={`c${index}`}
-                    className={styles.edgeGrip}
-                    style={{ cursor: horizontal ? "ns-resize" : "ew-resize" }}
-                    x={mid.x - width / 2}
-                    y={mid.y - height / 2}
-                    width={width}
-                    height={height}
-                    rx={GRIP_THICKNESS / 2}
-                    onPointerDown={(e) => beginCornerPairDrag(e, pair)}
-                    onDoubleClick={resetOffset}
-                  />
-                );
-              })
+            ? [
+                ...route.dragSegments.map((segment: RouteSegment, index: number) => {
+                  const pair = route.cornerPairs?.[index];
+                  if (!pair) return null;
+                  const mid = gripAnchor(segment, route.labelPoint);
+                  const horizontal = segmentIsHorizontal(segment);
+                  const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
+                  const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;
+                  return (
+                    <rect
+                      key={`c${index}`}
+                      className={styles.edgeGrip}
+                      style={{ cursor: horizontal ? "ns-resize" : "ew-resize" }}
+                      x={mid.x - width / 2}
+                      y={mid.y - height / 2}
+                      width={width}
+                      height={height}
+                      rx={GRIP_THICKNESS / 2}
+                      onPointerDown={(e) => beginCornerPairDrag(e, pair)}
+                      onDoubleClick={resetOffset}
+                    />
+                  );
+                }),
+                // 端腿手柄（Issue #177）：端腿与折点对段同为可交互段——同款手柄，
+                // 按下 = 在按下位置插点转段级拖拽（折弯语义，见 beginLegDrag）
+                ...(route.legs ?? []).map((leg) => {
+                  const mid = gripAnchor(leg.segment, route.labelPoint);
+                  const horizontal = segmentIsHorizontal(leg.segment);
+                  const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
+                  const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;
+                  return (
+                    <rect
+                      key={`leg-${leg.side}`}
+                      className={styles.edgeGrip}
+                      style={{ cursor: horizontal ? "ns-resize" : "ew-resize" }}
+                      x={mid.x - width / 2}
+                      y={mid.y - height / 2}
+                      width={width}
+                      height={height}
+                      rx={GRIP_THICKNESS / 2}
+                      onPointerDown={(e) => beginLegDrag(e, leg.side)}
+                      onDoubleClick={resetOffset}
+                    />
+                  );
+                }),
+              ]
             : route.dragSegments.map((segment: RouteSegment, index: number) => {
-                const mid = segmentMidpoint(segment);
+                const mid = gripAnchor(segment, route.labelPoint);
                 const horizontal = segmentIsHorizontal(segment);
                 const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
                 const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;

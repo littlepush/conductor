@@ -5,6 +5,7 @@ import {
   buildWaypointRoute,
   clampOffset,
   CORNER_RADIUS,
+  expandWaypointLeg,
   handleTravel,
   nearestEdgeOfRect,
   outwardNormal,
@@ -340,6 +341,90 @@ describe("buildWaypointRoute / pruneCorners / snapValue（Issue #116 段级拖�
     ]);
     expect(reopened.dragSegments).toHaveLength(2);
     expect(route.dragSegments).toHaveLength(2);
+  });
+
+  it("端腿（Issue #177）：锚点 → 首末折点的两端绘制段进 legs，按微段规则过滤", () => {
+    // waypoint Z：三段绘制，首末段是两端端腿，中段是折点对可拖段
+    const zRoute = buildWaypointRoute({ x: 0, y: 0 }, { x: 400, y: 200 }, [
+      { x: 0, y: 100 },
+      { x: 400, y: 100 },
+    ]);
+    expect(zRoute.segments).toHaveLength(3);
+    expect(zRoute.legs).toEqual([
+      { segment: { a: { x: 0, y: 0 }, b: { x: 0, y: 100 } }, side: "source" },
+      { segment: { a: { x: 400, y: 100 }, b: { x: 400, y: 200 } }, side: "target" },
+    ]);
+    expect(zRoute.dragSegments).toEqual([{ a: { x: 0, y: 100 }, b: { x: 400, y: 100 } }]);
+  });
+
+  it("端腿（Issue #177）：单折点 L 形两段全是端腿，折点对可拖段为空", () => {
+    const lRoute = buildWaypointRoute({ x: 0, y: 0 }, { x: 400, y: 200 }, [{ x: 400, y: 0 }]);
+    expect(lRoute.segments).toHaveLength(2);
+    expect(lRoute.dragSegments).toEqual([]);
+    expect(lRoute.legs).toEqual([
+      { segment: { a: { x: 0, y: 0 }, b: { x: 400, y: 0 } }, side: "source" },
+      { segment: { a: { x: 400, y: 0 }, b: { x: 400, y: 200 } }, side: "target" },
+    ]);
+  });
+
+  it("端腿（Issue #177）：折点全部共线退化成直线时没有端腿；不足 4px 的微段端腿被过滤", () => {
+    const straight = buildWaypointRoute({ x: 0, y: 0 }, { x: 0, y: 200 }, [
+      { x: 0, y: 100 },
+      { x: 0, y: 150 },
+    ]);
+    expect(straight.segments).toHaveLength(1);
+    expect(straight.legs).toEqual([]);
+
+    // 源端腿 3px（< MIN_DRAG_SEGMENT_LENGTH）被过滤，只剩目标端腿
+    const microSource = buildWaypointRoute({ x: 0, y: 0 }, { x: 400, y: 200 }, [
+      { x: 3, y: 0 },
+      { x: 3, y: 200 },
+    ]);
+    expect(microSource.legs).toEqual([{ segment: { a: { x: 3, y: 200 }, b: { x: 400, y: 200 } }, side: "target" }]);
+  });
+
+  it("expandWaypointLeg（Issue #177）：源端腿按下插点——固定短桩折点 P1 + 可拖折点 P2，被抓对 [P2, 原端折点]；指针出界夹到段内", () => {
+    const corners = [
+      { x: 0, y: 100 },
+      { x: 400, y: 100 },
+    ];
+    const expanded = expandWaypointLeg(corners, "source", { x: 0, y: 40 }, { x: 0, y: 0 }, { x: 400, y: 200 });
+    expect(expanded.corners).toEqual([
+      { x: 0, y: 40 },
+      { x: 0, y: 40 },
+      { x: 0, y: 100 },
+      { x: 400, y: 100 },
+    ]);
+    // 被抓对 = [P2, 原端侧折点]：拖动时 P1 不动，锚点 → P1 保持沿法线正交
+    expect(expanded.pair).toEqual([1, 2]);
+    // 指针越过两端时夹在段内：负向夹到锚点、越过端侧折点夹到折点
+    expect(expandWaypointLeg(corners, "source", { x: 0, y: -50 }, { x: 0, y: 0 }, { x: 400, y: 200 }).corners[0]).toEqual({ x: 0, y: 0 });
+    expect(expandWaypointLeg(corners, "source", { x: 0, y: 150 }, { x: 0, y: 0 }, { x: 400, y: 200 }).corners[0]).toEqual({ x: 0, y: 100 });
+  });
+
+  it("expandWaypointLeg（Issue #177）：目标端腿按下插点——P1 贴目标锚点侧，被抓对 [原端折点, P2]", () => {
+    const corners = [
+      { x: 0, y: 100 },
+      { x: 400, y: 100 },
+    ];
+    const expanded = expandWaypointLeg(corners, "target", { x: 420, y: 180 }, { x: 400, y: 200 }, { x: 0, y: 0 });
+    expect(expanded.corners).toEqual([
+      { x: 0, y: 100 },
+      { x: 400, y: 100 },
+      { x: 400, y: 180 },
+      { x: 400, y: 180 },
+    ]);
+    expect(expanded.pair).toEqual([1, 2]);
+  });
+
+  it("expandWaypointLeg（Issue #177）：corners 为空的退化存储以对侧锚点补位，折点对下标恒有效", () => {
+    const expanded = expandWaypointLeg([], "source", { x: 100, y: 50 }, { x: 0, y: 0 }, { x: 400, y: 200 });
+    expect(expanded.corners).toEqual([
+      { x: 100, y: 50 },
+      { x: 100, y: 50 },
+      { x: 400, y: 200 },
+    ]);
+    expect(expanded.pair).toEqual([1, 2]);
   });
 
   it("pruneCorners：重复点与共线中间点剪除，拐点保留", () => {
