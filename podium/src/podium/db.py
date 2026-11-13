@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -112,7 +112,8 @@ CREATE TABLE IF NOT EXISTS turns (
     -- schema v4: the previous link turn identifier on the continuation chain (NULL = not a continuation turn)
     resumed_from      TEXT,
     -- schema v7: the resolved model of a single turn (NULL = unspecified; orchestration turns always NULL, Issue #21)
-    model             TEXT
+    model             TEXT,
+    auto_choose_enabled INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
@@ -250,7 +251,8 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     template_json     TEXT,
     created_at      TEXT NOT NULL,      -- the FIFO sort key
     -- schema v7: the resolved model (single tasks; NULL for orchestration tasks, Issue #21)
-    model           TEXT
+    model           TEXT,
+    auto_choose_enabled INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
 
@@ -817,6 +819,13 @@ class Database:
             await self._add_column_if_missing("artifacts", "version", "TEXT NOT NULL DEFAULT ''")
             await conn.execute(
                 "UPDATE artifacts SET version = lower(hex(randomblob(16))) WHERE version = ''"
+            )
+        if version is not None and version < 21:
+            await self._add_column_if_missing(
+                "turns", "auto_choose_enabled", "INTEGER NOT NULL DEFAULT 0"
+            )
+            await self._add_column_if_missing(
+                "queued_tasks", "auto_choose_enabled", "INTEGER NOT NULL DEFAULT 0"
             )
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"

@@ -731,6 +731,7 @@ class Store:
         model: str | None = None,
         template_name: str | None = None,
         template_json: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> None:
         """Insert a queued-task row (before dequeue it is not a turn and produces no messages).
 
@@ -742,8 +743,8 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
-            " model, workdir, prompt_json, template_name, template_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, workdir, prompt_json, template_name, template_json, created_at, auto_choose_enabled)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 queue_id,
                 session_id,
@@ -756,6 +757,7 @@ class Store:
                 template_name,
                 template_json,
                 created_at,
+                int(auto_choose_enabled),
             ),
         )
         await self._commit()
@@ -827,6 +829,7 @@ class Store:
         agent: str | None = None,
         thought_level: str | None = None,
         model: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> None:
         """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
@@ -853,8 +856,8 @@ class Store:
             try:
                 await conn.execute(
                     "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level,"
-                    " model, workdir, prompt_json, status, error_code, error_message, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " model, workdir, prompt_json, status, error_code, error_message, created_at, auto_choose_enabled)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         turn_id,
                         session_id,
@@ -868,6 +871,7 @@ class Store:
                         error_code,
                         error_message,
                         created_at,
+                        int(auto_choose_enabled),
                     ),
                 )
                 # A terminal-state turn is established directly: refresh the session per the "most recent task activity" reading
@@ -915,6 +919,7 @@ class Store:
         template_name: str | None = None,
         template_json: str | None = None,
         resumed_from: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> None:
         """Insert the turn row (starting at pending; the prompt block list is stored as JSON verbatim).
 
@@ -929,7 +934,7 @@ class Store:
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model, workdir,"
             " prompt_json, prompt_summary, status, created_at, mode, template_name,"
-            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " template_json, resumed_from, auto_choose_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -946,6 +951,7 @@ class Store:
                 template_name,
                 template_json,
                 resumed_from,
+                int(auto_choose_enabled),
             ),
         )
         await self._commit()
@@ -1291,7 +1297,12 @@ class Store:
         if messages:
             return messages[-1]["content_text"]
         human_messages = await self.list_job_messages(turn_id, job_id, role="user", origin="human")
-        return human_messages[-1]["content_text"] if human_messages else None
+        if human_messages:
+            return human_messages[-1]["content_text"]
+        automatic_messages = await self.list_job_messages(
+            turn_id, job_id, role="system", origin="auto_choose"
+        )
+        return automatic_messages[-1]["content_text"] if automatic_messages else None
 
     # ---- artifacts (row key (turn, name), §4.4 / §7) ----
 

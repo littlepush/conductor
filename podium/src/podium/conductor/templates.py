@@ -1592,6 +1592,8 @@ def validate_template(
             for field in ("provider", "agent", "thought_level", "model"):
                 if step.get(field) is not None:
                     errors.append(f"{where}: human 步骤不允许声明 {field}")
+            if step.get("timeout_seconds") is not None:
+                errors.append(f"{where}: human 步骤不允许声明 timeout_seconds")
             outputs = step.get("outputs")
             if outputs is not None:
                 if not isinstance(outputs, list):
@@ -1609,6 +1611,19 @@ def validate_template(
                             )
                         if human_entry.get("via") is not None:
                             errors.append(f"{where}: human 步骤的 outputs 条目不允许声明 via")
+            default_value = step.get("default_value")
+            if default_value is not None:
+                enum_values: list[str] = []
+                for human_output_entry in outputs if isinstance(outputs, list) else []:
+                    if not isinstance(human_output_entry, dict):
+                        continue
+                    fmt = human_output_entry.get("format")
+                    if isinstance(fmt, dict) and fmt.get("type") == "enum":
+                        values = fmt.get("values")
+                        if isinstance(values, list):
+                            enum_values.extend(value for value in values if isinstance(value, str))
+                if not isinstance(default_value, str) or default_value not in enum_values:
+                    errors.append(f"{where}: default_value 必须是 human enum 的一个取值")
         elif step_type == "agent":
             # The agent step provider is required (write time is the only validation point, Issue #201):
             # publishing and the engine no longer fall back to the session default for step providers.
@@ -1630,6 +1645,8 @@ def validate_template(
                     errors.append(f"{where}: 每项新对话需要恰好一个 for_each.item 输入")
         elif step.get("conversation_scope") is not None:
             errors.append(f"{where}: conversation_scope 只适用于 agent 步骤")
+        if step_type != "human" and step.get("default_value") is not None:
+            errors.append(f"{where}: default_value 只适用于 human 步骤")
         # Form checks of the remaining optional fields (agent / human steps)
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):

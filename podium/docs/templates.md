@@ -59,7 +59,8 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
-| `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
+| `timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持；到点终止进程。human 步骤不能设置此字段，等待时间没有上限 |
+| `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
@@ -196,7 +197,7 @@ otherwise 或整体不命中——「提交失败 → 转人工」路径由作�
    end）。
 
 情形 1/2 之后的下一次输入由模板级 `on_abnormal_exit` 决定（restart / resume，
-§8.5）。步骤级超时（`timeout_seconds`）到点 job 收口 cancelled，同样按机制
+§8.5）。agent 步骤级超时（`timeout_seconds`）到点后 job 的状态变为 cancelled，同样按机制
 失败收场，不再有 status 路由。
 
 分流轮调度（一次评估产生多个目标时）不变：全部激活目标按激活顺序（表内分
@@ -583,9 +584,9 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 
 ### 7.1 运行期行为（已交付）
 
-- **状态机**：`pending → waiting_human → completed`，不经过 running；turn 保持
-  `running`、会话保持占用（D13：等待期间该会话无法发起新 turn——已知限制，
-  应为 human 步骤配置 `timeout_seconds` 或改用 turn 边界模式）；
+- **状态机**：没有默认值或本 turn 未开启自动选择时，job 进入 `waiting_human`；
+  turn 保持 `running`，会话保持占用。设置默认值且本 turn 开启自动选择时，
+  服务端立即写入该值并完成 job；
 - **提交协议**：`POST /api/sessions/{sid}/turns/{tid}/human-input`，body
   `{"text": "<意见全文>", "verdict": "<结论>"}`。`text` 必填非空；声明了
   声明了 enum 条目的步骤 `verdict` 必填且必须 ∈ 枚举（否则 400）；未声明 enum 条目的
@@ -601,10 +602,8 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   各 key 的当前值快照写进横幅数据（客户端在标题下逐 key 渲染，人工不翻
   消息流即可看到待确认内容）；该读取是消费式的（once 值给人工看过即视为
   已投递），快照后重渲染不重读产物；
-- **超时与取消**：步骤级 `timeout_seconds` 到点无人提交 → job cancelled，
-  转移条件按 `status=cancelled` 路由（如自动终止或转降级分支）；turn 级
-  `timeout_seconds` 对等待状态照常生效（模板总时长需覆盖预期的人工等待
-  时长）；取消 API → 当前 job 与 turn 均 cancelled；
+- **超时与取消**：human 步骤没有超时限制；所有正在执行的分支都在等待
+  human 步骤时，模板总时长计时暂停。取消 API 仍可取消等待；
 - **启动恢复例外**：waiting_human 的 job 重启后保持等待（不置 incomplete），
   含该 job 的 turn 保持 running、会话不进入 409；人工提交后引擎从该 job
   接续推进（转移评估起，不重放已执行步骤）。

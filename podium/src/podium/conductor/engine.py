@@ -52,6 +52,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from typing import Any
 
 from podium.bus import Bus
@@ -417,6 +418,8 @@ class Engine:
         resume_plan: ResumePlan | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
+        turn_row = await self._store.get_turn(turn_id)
+        auto_choose_enabled = bool(turn_row and turn_row.get("auto_choose_enabled"))
         # The v4 routing tables (protocol of Issue #151): one ordered rule
         # table per step (step.routing; conditions self-describe their signal
         # entry) — the plural reader wraps it for the graph helpers
@@ -716,15 +719,50 @@ class Engine:
                     live_ctxs.append(jctx)
                     if self._manager is not None:
                         self._manager.adopt_job_context(jctx)
+                    default_value = step.get("default_value") if auto_choose_enabled else None
+                    if default_value is not None:
+                        enum_entry = next(
+                            entry
+                            for entry in step["outputs"]
+                            if entry["format"]["type"] == "enum"
+                            and default_value in entry["format"]["values"]
+                        )
+                        await artifacts_mod.write_artifact(
+                            self._store,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            name=enum_entry["name"],
+                            job_id=job_id,
+                            content=json.dumps(default_value, ensure_ascii=False),
+                            formatted=True,
+                            format_spec=enum_entry["format"],
+                            update_mode="overwrite",
+                            consume=enum_entry.get("consume") or "always",
+                            created_at=now_ts(),
+                            chain_turn_ids=[turn_id],
+                        )
+                        await self._store.complete_human_job(job_id, finished_at=now_ts())
+                        await self._store.insert_message(
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            message_id=f"ac_{job_id}",
+                            role="system",
+                            origin="auto_choose",
+                            content_blocks=[{"type": "text", "text": default_value}],
+                            content_text=default_value,
+                            started_at=now_ts(),
+                            ended_at=now_ts(),
+                            job_id=job_id,
+                        )
                     await self._publish_job_frame(job_id)
                     # Entry backfill mark (the job row exists by now, entry failure can no longer happen)
                     await _mark_entered(item, merged_ids)
-                    # Wait for a human submit (the step-level timeout_seconds ->
-                    # job cancelled, transitions may route on status=cancelled; the
-                    # turn-level timeout is handled by the outer deadline and wakes
-                    # the wait with None to close per the flag)
-                    payload = await self._wait_human_submit(
-                        handle, turn_id, job_id, step.get("timeout_seconds")
+                    # A configured default is applied immediately; otherwise the human
+                    # step waits until a submit or an explicit turn cancellation.
+                    payload = (
+                        {"text": default_value, "verdict": default_value}
+                        if default_value is not None
+                        else await self._wait_human_submit(handle, turn_id, job_id)
                     )
                     if payload is None:
                         # The wait was terminated (cancel API / wave cancellation /
@@ -1795,17 +1833,27 @@ class Engine:
         if not turn_timeout:
             await drive_task
             return
-        # Turn-level timeout (§4.8): wait for the total-duration cap; on timeout
-        # set the flag and terminate all in-flight baton processes (T3 multicast:
-        # every step and formatter process in the running set, §4.3.3), and the
-        # engine stops advancing once the current job reconciliations complete —
-        # the engine coroutine itself is not cancelled (cancelling run_job would
-        # lose the reconciliation writes).
-        # Human waits are also woken with None (§4.10.3: the turn-level timeout
-        # applies to waiting_human as usual).
-        done, _ = await asyncio.wait({drive_task}, timeout=turn_timeout)
-        if drive_task in done:
-            return
+        # A declared human wait may last days. Pause the template duration cap
+        # while every active branch is waiting at such a step.
+        remaining = float(turn_timeout)
+        while remaining > 0:
+            active_jobs = []
+            for jctx in live_ctxs:
+                if jctx.job_id is not None:
+                    row = await self._store.get_job(jctx.job_id)
+                    if row and row["status"] in ("pending", "running", "waiting_human"):
+                        active_jobs.append(row)
+            paused = bool(active_jobs) and all(
+                row["status"] == "waiting_human" and row["wait_kind"] == WAIT_KIND_DECLARED
+                for row in active_jobs
+            )
+            start = time.monotonic()
+            interval = 1 if paused or active_jobs else 0.05
+            done, _ = await asyncio.wait({drive_task}, timeout=min(interval, remaining))
+            if drive_task in done:
+                return
+            if not paused:
+                remaining -= time.monotonic() - start
         handle.deadline_exceeded = True
         self.abandon_human_waiters(turn_id)
         for jctx in list(live_ctxs):
@@ -1816,33 +1864,17 @@ class Engine:
 
     # ---- human-input waits (C5) ----
 
-    async def _wait_human_submit(
-        self, handle, turn_id: str, job_id: str, timeout_seconds
-    ) -> dict | None:
+    async def _wait_human_submit(self, handle, turn_id: str, job_id: str) -> dict | None:
         """Wait for the human submit of a human step.
 
         Returns the submit payload ({"text", "verdict"}); None = the wait was
-        terminated (step-level timeout -> the job is already landed as cancelled;
-        cancel / wave cancellation / turn-level timeout -> the caller closes per
+        terminated (cancel / wave cancellation / turn-level timeout -> the caller closes per
         the handle flags). T3: waiters are stored per job.
         """
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
         self._human_waiters[job_id] = (turn_id, future)
         try:
-            if timeout_seconds:
-                try:
-                    # shield: when the timeout race is lost (a submit already landed) the result is still retrievable via the future
-                    return await asyncio.wait_for(asyncio.shield(future), timeout=timeout_seconds)
-                except TimeoutError:
-                    applied = await self._store.cancel_waiting_human_job(
-                        job_id, finished_at=now_ts()
-                    )
-                    if applied:
-                        await self._publish_job_frame(job_id)
-                        return None  # timeout close (the job is already cancelled)
-                    # Not applied: a submit landed concurrently -> ignore the timeout and continue with the submit result
-                    return await future
             return await future
         finally:
             self._human_waiters.pop(job_id, None)

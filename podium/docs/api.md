@@ -115,6 +115,10 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     （标识 `__single__:<provider>`，对外行为与既有 single 对话逐字等价）。
     跨编排切换（编排标识变化）时入口 prompt 经**桥接段**获得上一轮交付——
     触发规则与格式见 templates.md「编排切换桥接」。
+  - `auto_choose_enabled` 可选布尔值，默认 `false`。仅编排 turn 使用：开启后，
+    human 步骤有 `default_value` 时立即选该值；agent 普通提问按每题第一个选项
+    自动回答。未设置默认值的 human 步骤仍等待人工；授权请求始终等待人工。
+    该值随排队任务和 turn 一起保存，不改变模板。
 - 响应 `202`：
 
 ```json
@@ -202,8 +206,8 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
   条目 `<step_id>.step_response`，下游条目读取与 final_response 统一从该记
   录取值；
 - 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级
-  `timeout_seconds` 到点 → job cancelled（机制失败收场，不进路由）；turn 级
-  模板超时照常生效 → failed(turn_timeout)；
+  human 步骤没有超时限制；所有执行中的分支都在等待 human 步骤时，
+  模板总时长计时暂停；
 - 启动恢复例外：等待类型为 `declared` 的 waiting_human job 与其 turn 不置
   incomplete（没有进程，可跨重启保持），提交后引擎从该 job 接续推进（resume
   路径）；等待类型为 `agent_question` 的等待置 incomplete（§4.2f）。
@@ -319,8 +323,7 @@ turn 收尾后的形态：
   继续」，不是取消提问（提问面板的 DECLINE 按钮承载；提问跑偏要终止整轮
   用取消接口，见下）。拒绝后 agent 继续按自己的路径走，job 同样回
   `running`；重复 / 迟到提交同 409；
-- 等待期间：会话被占用（发起新 turn 返回 409）；步骤级 `timeout_seconds` 到点
-  → 终止进程、job 结束；turn 级模板超时照常生效 → failed(turn_timeout)；
+- 等待期间：会话被占用；agent 步骤的超时及模板总时长继续计时；
   取消接口照常；
 - 提问不设次数上限（`max_human_requests` 已废除）：每一条 agent 提问都等待
   人工应答；断线重连后重发的同一条请求不重复进等待；

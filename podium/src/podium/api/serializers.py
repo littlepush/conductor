@@ -82,6 +82,9 @@ def extract_turn_params(
     thought_level = body.get("thought_level")
     model = body.get("model")
     conductor_template = body.get("conductor_template")
+    auto_choose_enabled = body.get("auto_choose_enabled", False)
+    if not isinstance(auto_choose_enabled, bool):
+        return fail("auto_choose_enabled 必须是布尔值")
     text = body.get("text")
     prompt = body.get("prompt")
 
@@ -132,6 +135,7 @@ def extract_turn_params(
         "thought_level": thought_level,
         "model": model,
         "conductor_template": conductor_template,
+        "auto_choose_enabled": auto_choose_enabled,
         "blocks": blocks,
     }, None
 

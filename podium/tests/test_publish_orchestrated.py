@@ -236,12 +236,14 @@ async def test_publish_orchestrated_turn_ignores_model(podium_config, tmp_path) 
                 "workdir": str(tmp_path),
                 "text": "用户输入",
                 "model": "acme/big-one",
+                "auto_choose_enabled": True,
             },
         )
         assert status == 202
         session_id, turn_id = body["session_id"], body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
+        assert row["auto_choose_enabled"] == 1
         # The orchestration turn does not consume the publish model
         assert row["model"] is None
         # The session default still records it (same reading as provider / workdir)

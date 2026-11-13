@@ -86,6 +86,7 @@ class QueueManager:
         thought_level: str | None = None,
         model: str | None = None,
         template_row: dict | None = None,
+        auto_choose_enabled: bool = False,
     ) -> str:
         """Write one publish request as a queued row (the caller must already hold the session lock); returns queue_id.
 
@@ -106,6 +107,7 @@ class QueueManager:
             created_at=now_ts(),
             template_name=template_row["name"] if template_row else None,
             template_json=template_row["body_json"] if template_row else None,
+            auto_choose_enabled=auto_choose_enabled,
         )
         row = await self._store.get_queued_task(queue_id)
         assert row is not None
@@ -219,6 +221,7 @@ class QueueManager:
                 template_row=template_row,
                 default_provider=item["provider"],
                 turn_id=turn_id,
+                auto_choose_enabled=bool(item["auto_choose_enabled"]),
             )
         ctx = await self._manager._open_turn_locked(
             session_id=session_id,
@@ -255,6 +258,7 @@ class QueueManager:
             error_code="dequeue_failed",
             error_message=reason,
             created_at=now_ts(),
+            auto_choose_enabled=bool(item["auto_choose_enabled"]),
         )
         row = await self._store.get_turn(turn_id)
         if row is not None:

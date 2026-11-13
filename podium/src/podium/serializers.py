@@ -55,6 +55,8 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
             result["open_tool_calls"] = json.loads(value) if value else None
         elif key == "response_text":
             result["response"] = value
+        elif key == "auto_choose_enabled":
+            result[key] = bool(value)
         else:
             result[key] = value
     steps_total = _steps_total_from_template(row.get("template_json"))
@@ -196,4 +198,5 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "conductor_template": (
             {"name": row["template_name"]} if row["template_name"] is not None else None
         ),
+        "auto_choose_enabled": bool(row["auto_choose_enabled"]),
     }

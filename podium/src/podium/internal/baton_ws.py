@@ -44,6 +44,7 @@ from podium.appkeys import (
     REQUEST_TURN_CTX,
 )
 from podium.conductor.human_request import (
+    ACTION_ANSWER,
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
@@ -54,7 +55,7 @@ from podium.conductor.human_request import (
 )
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
-from podium.serializers import job_to_api
+from podium.serializers import job_to_api, message_to_api
 from podium.turn_manager import ActiveTurn
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
@@ -458,6 +459,93 @@ async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
         )
 
 
+async def _auto_answer_question(
+    app: web.Application,
+    ctx: ActiveTurn,
+    *,
+    request_id: str,
+    title: str,
+    description: str,
+    options: list[str],
+    questions: list[dict] | None,
+) -> bool:
+    """Answer an ordinary question with its first option when this turn enables auto choice."""
+    store = app[KEY_STORE]
+    turn = await store.get_turn(ctx.turn_id)
+    if not turn or turn["mode"] != "orchestrated" or not turn["auto_choose_enabled"]:
+        return False
+    if questions:
+        if any(not question["options"] for question in questions):
+            return False
+        answers = (
+            [
+                {
+                    "choice": [question["options"][0]]
+                    if question.get("multiSelect")
+                    else question["options"][0]
+                }
+                for question in questions
+            ]
+            if len(questions) > 1
+            else None
+        )
+        choice = questions[0]["options"][0] if len(questions) == 1 else ""
+        labels = [
+            f"{question.get('header') or question['question']}：{question['options'][0]}"
+            for question in questions
+        ]
+    elif options:
+        answers = None
+        choice = options[0]
+        labels = [f"{title or description or '提问'}：{choice}"]
+    else:
+        return False
+    text = "自动选择默认值：" + "；".join(labels)
+    ctx.human_request = {
+        "request_id": request_id,
+        "kind": "question",
+        "title": title,
+        "description": description,
+        "action": ON_HUMAN_REQUEST_PAUSE,
+        "delivered": False,
+    }
+    ctx.human_answer = {
+        "request_id": request_id,
+        "action": ACTION_ANSWER,
+        "choice": choice,
+        "text": "",
+        "answers": answers,
+        "delivered": False,
+    }
+    now = now_ts()
+    row_id = await store.insert_message(
+        turn_id=ctx.turn_id,
+        session_id=ctx.session_id,
+        message_id=f"ac_{ctx.job_id}_{request_id}",
+        role="system",
+        origin="auto_choose",
+        content_blocks=[{"type": "text", "text": text}],
+        content_text=text,
+        started_at=now,
+        ended_at=now,
+        job_id=ctx.job_id,
+    )
+    row = await store.get_message(row_id)
+    if row is not None:
+        app[KEY_BUS].publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={"frame": "message", "turn_id": ctx.turn_id, "message": message_to_api(row)},
+        )
+    ctx.human_answer_recorded = True
+    delivered = await app[KEY_TURN_MANAGER].deliver_human_answer(
+        ctx, request_id=request_id, choice=choice, text="", answers=answers
+    )
+    ctx.human_answer["delivered"] = delivered
+    ctx.human_request["delivered"] = delivered
+    return True
+
+
 async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
     """A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1).
 
@@ -500,6 +588,16 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
             # enter the wait again. If the answer has not been delivered yet, resend it here (answers submitted while the
             # WS was down must not be lost).
             await turn_manager.flush_pending_answer(ctx)
+            return
+        if kind == "question" and await _auto_answer_question(
+            app,
+            ctx,
+            request_id=request_id,
+            title=title,
+            description=description,
+            options=options,
+            questions=questions,
+        ):
             return
         await _enter_human_wait(
             app,

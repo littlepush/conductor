@@ -660,6 +660,7 @@ class TurnManager:
         prompt_blocks: list[dict],
         template_row: dict,
         default_provider: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> ActiveTurn:
         """Publish an orchestration turn (§4.5 / §6.1, the conductor_template publish body).
 
@@ -690,6 +691,7 @@ class TurnManager:
                 prompt_blocks=prompt_blocks,
                 template_row=template_row,
                 default_provider=default_provider,
+                auto_choose_enabled=auto_choose_enabled,
             )
 
     async def _publish_orchestrated_locked(
@@ -701,6 +703,7 @@ class TurnManager:
         template_row: dict,
         default_provider: str | None = None,
         turn_id: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> ActiveTurn:
         """The lock-free kernel of publish_orchestrated_turn (the caller must already hold the session's publish lock, D13).
 
@@ -762,6 +765,7 @@ class TurnManager:
             template_json=json.dumps(body, ensure_ascii=False),
             # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
+            auto_choose_enabled=auto_choose_enabled,
         )
         # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
@@ -848,6 +852,7 @@ class TurnManager:
         model: str | None = None,
         template_row: dict | None = None,
         default_provider: str | None = None,
+        auto_choose_enabled: bool = False,
     ) -> PublishStarted | PublishEnqueued:
         """The unified publish entry (design §4.3): run directly when idle; enqueue when busy or the queue is non-empty.
 
@@ -883,6 +888,7 @@ class TurnManager:
                         prompt_blocks=prompt_blocks,
                         template_row=template_row,
                         default_provider=default_provider,
+                        auto_choose_enabled=auto_choose_enabled,
                     )
                 else:
                     ctx = await self._open_turn_locked(
@@ -918,6 +924,7 @@ class TurnManager:
                 thought_level=thought_level,
                 model=model,
                 template_row=template_row,
+                auto_choose_enabled=auto_choose_enabled,
             )
             if active is None:
                 # The race branch of idle-but-queue-non-empty (§4.3): the head starts immediately, the FIFO invariant holds

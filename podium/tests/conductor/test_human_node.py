@@ -54,7 +54,9 @@ def gate_template(**overrides) -> dict:
     return template
 
 
-async def make_turn(store: Store, turn_id: str, *, status: str = "running") -> None:
+async def make_turn(
+    store: Store, turn_id: str, *, status: str = "running", auto_choose_enabled: bool = False
+) -> None:
     await store.insert_session(session_id="cs_h", created_at=now_ts())
     await store.insert_turn(
         turn_id=turn_id,
@@ -66,6 +68,7 @@ async def make_turn(store: Store, turn_id: str, *, status: str = "running") -> N
         status=status,
         created_at=now_ts(),
         mode="orchestrated",
+        auto_choose_enabled=auto_choose_enabled,
     )
 
 
@@ -364,50 +367,44 @@ async def test_human_free_text_then_judge_step(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_human_step_timeout_closes_mechanically(store) -> None:
-    """Step timeout with no submission -> job cancelled -> the turn closes failed mechanically
-    (v3: job-level failures never route; a declared routing table must not rescue it)."""
+async def test_human_step_chooses_configured_default(store) -> None:
+    """An enabled turn writes the configured enum value and continues without waiting."""
     turn_id = new_turn_id()
-    await make_turn(store, turn_id)
-    template = gate_template(
-        steps={
-            "gate": {
-                "type": "human",
-                "config": "等待人工确认",
-                "timeout_seconds": 0.1,
-                "outputs": [
-                    {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "驳回"]},
-                        # A declared routing table must not rescue a cancelled job
-                        "routing": [{"when": "通过", "to": "end"}],
-                    }
-                ],
-            }
-        },
-    )
+    await make_turn(store, turn_id, auto_choose_enabled=True)
+    template = gate_template()
+    template["steps"]["gate"]["default_value"] = "通过"
     task, _ = await run_engine(store, template, turn_id)
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "step_cancelled"
+    assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["status"] == "cancelled"
+    assert jobs[0]["status"] == "completed"
+    artifact = await store.get_artifact(turn_id, "verdict")
+    assert json.loads(artifact["content"]) == "通过"
+    messages = await store.list_job_messages(turn_id, jobs[0]["job_id"])
+    assert any(m["role"] == "system" and m["origin"] == "auto_choose" for m in messages)
 
 
 @pytest.mark.asyncio
-async def test_turn_deadline_covers_human_wait(store) -> None:
-    """The turn-level deadline applies during waiting_human as usual: failed(turn_timeout) (§4.10.3)."""
+async def test_turn_deadline_pauses_during_human_wait(store) -> None:
+    """A human wait can outlast the template duration cap and still complete."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(timeout_seconds=0.2)
-    task, _ = await run_engine(store, template, turn_id)
+    task, engine = await run_engine(store, template, turn_id)
+    await wait_for_waiting(store, turn_id)
+    await asyncio.sleep(0.4)
+    assert (await store.get_turn(turn_id))["status"] == "running"
+    job_id = await materialize_submission(
+        store,
+        turn_id,
+        text="通过",
+        verdict="通过",
+        contract=template["steps"]["gate"]["outputs"][0],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "通过", "verdict": "通过"}, job_id=job_id)
     await asyncio.wait_for(task, timeout=5)
-    row = await wait_terminal(store, turn_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "turn_timeout"
-    jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["status"] == "cancelled"
+    assert (await store.get_turn(turn_id))["status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -474,64 +471,27 @@ async def test_cancel_during_human_wait(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_submit_wins_race_over_timeout(store) -> None:
-    """The timeout vs submission race: when the submission has already settled (completed), the guarded
-    cancel does not take effect — the job stays completed and the engine continues per the submission
-    (ignoring the timeout flag)."""
+async def test_missing_default_still_waits_when_auto_choose_enabled(store) -> None:
+    """An enabled turn does not block publication when a human step has no default."""
     turn_id = new_turn_id()
-    await make_turn(store, turn_id)
-    template = gate_template(
-        steps={
-            "gate": {
-                "type": "human",
-                "config": "等待人工确认",
-                "timeout_seconds": 0.15,
-                "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
-                ],
-            }
-        },
-        transitions=[{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
-    )
+    await make_turn(store, turn_id, auto_choose_enabled=True)
+    template = gate_template()
     task, engine = await run_engine(store, template, turn_id)
     job = await wait_for_waiting(store, turn_id)
-    # The submission settles first (complete); resolve is deliberately delayed until after the timeout fires —
-    # replicating "timeout racing submission": the guarded cancel in the timeout branch must not take effect
-    await write_artifact(
+    assert not task.done()
+    await materialize_submission(
         store,
         turn_id=turn_id,
-        session_id="cs_h",
-        name="verdict",
-        job_id=job["job_id"],
-        content=json.dumps("通过", ensure_ascii=False),
-        formatted=True,
-        format_spec={"type": "enum", "values": ["通过", "驳回"]},
-        update_mode="overwrite",
-        created_at=now_ts(),
-        chain_turn_ids=[turn_id],
+        text="同意发布",
+        verdict="通过",
+        contract=template["steps"]["gate"]["outputs"][0],
     )
-    await store.complete_human_job(job["job_id"], finished_at=now_ts())
-    await asyncio.sleep(0.3)  # pass the 0.15s timeout point
-    await store.insert_message(
-        turn_id=turn_id,
-        session_id="cs_h",
-        message_id=f"hu_{job['job_id']}",
-        role="user",
-        origin="human",
-        content_blocks=[{"type": "text", "text": "同意发布"}],
-        content_text="同意发布",
-        started_at=now_ts(),
-        ended_at=now_ts(),
-        job_id=job["job_id"],
+    assert engine.resolve_human_input(
+        turn_id, {"text": "同意发布", "verdict": "通过"}, job_id=job["job_id"]
     )
-    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
     assert row["status"] == "completed"
-    jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["status"] == "completed"  # not overwritten back to cancelled by the timeout
-    artifact = await store.get_artifact(turn_id, "verdict")
-    assert json.loads(artifact["content"]) == "通过"
 
 
 @pytest.mark.asyncio

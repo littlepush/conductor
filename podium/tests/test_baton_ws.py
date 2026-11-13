@@ -245,7 +245,9 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         assert await pod.store.get_binding(session_id, "fake") == "sess_provider_1"
 
 
-async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_id: str = "a"):
+async def open_orchestrated_job_turn(
+    pod, session_id: str, template: dict, step_id: str = "a", auto_choose_enabled: bool = False
+):
     """Register an in-flight job context of an orchestrated turn (for WS channel tests).
 
     An orchestrated turn's job context is created by the engine (the engine
@@ -269,6 +271,7 @@ async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_
         status="running",
         created_at=now,
         mode="orchestrated",
+        auto_choose_enabled=auto_choose_enabled,
         template_name=template.get("name", "t"),
         template_json=json.dumps(template, ensure_ascii=False),
     )
@@ -888,6 +891,65 @@ async def test_human_request_template_step_defaults_pause(podium_config) -> None
         assert ctx.human_request["action"] == "pause"
         assert ctx.human_request["title"] == "请确认数据库类型"
         assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
+
+
+@pytest.mark.asyncio
+async def test_auto_choose_answers_question_but_not_permission(podium_config) -> None:
+    """A turn with automatic choice answers questions and leaves authorization to a person."""
+    template = {"entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template, auto_choose_enabled=True)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            await attach(ws, ctx, instance="baton@test/aaaaaa")
+            await send_event(ws, human_request_event(session_id, "ev_auto_q"))
+            answer = await receive_command(ws, "human_request_resolve")
+            assert answer["action"] == "answer"
+            assert answer["choice"] == "PostgreSQL"
+            assert (await pod.store.get_job(ctx.job_id))["status"] == "running"
+            messages = await pod.store.list_job_messages(ctx.turn_id, ctx.job_id)
+            assert any(m["role"] == "system" and m["origin"] == "auto_choose" for m in messages)
+
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id, "ev_auto_p", request_id="hr_permission", kind="permission"
+                ),
+            )
+            await assert_no_command(ws, 0.2)
+            assert (await pod.store.get_job(ctx.job_id))["status"] == "waiting_human"
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_auto_choose_answers_each_question(podium_config) -> None:
+    """A multi-question request selects the first option of each question."""
+    template = {"entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template, auto_choose_enabled=True)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            await attach(ws, ctx, instance="baton@test/aaaaaa")
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_auto_multi",
+                    questions=[
+                        {"question": "A?", "options": ["a1", "a2"]},
+                        {"question": "B?", "options": ["b1", "b2"], "multiSelect": True},
+                    ],
+                ),
+            )
+            answer = await receive_command(ws, "human_request_resolve")
+            assert answer["answers"] == [{"choice": "a1"}, {"choice": ["b1"]}]
+        finally:
+            await close_ws(ws_session)
 
 
 @pytest.mark.asyncio

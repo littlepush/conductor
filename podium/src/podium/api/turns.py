@@ -107,6 +107,7 @@ async def append_turn(request: web.Request) -> web.Response:
             model=model if not params["conductor_template"] else None,
             template_row=template_row if params["conductor_template"] else None,
             default_provider=provider,
+            auto_choose_enabled=params["auto_choose_enabled"],
         )
     except (
         InvalidPromptBlock,

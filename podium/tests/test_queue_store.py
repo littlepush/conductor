@@ -67,6 +67,31 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_queued_task_preserves_auto_choose_setting(tmp_path: Path) -> None:
+    """The turn setting remains available when a queued task is published later."""
+    db = Database(tmp_path / "queue-choice.db")
+    await db.connect()
+    await db.init_schema()
+    store = Store(db.connection)
+    session_id = new_session_id()
+    await store.insert_session(session_id=session_id, created_at="t0")
+    await store.insert_queued_task(
+        queue_id="qu_choice",
+        session_id=session_id,
+        workdir="/w",
+        prompt_blocks=[{"type": "text", "text": "run"}],
+        created_at="t1",
+        template_name="approval",
+        template_json="{}",
+        auto_choose_enabled=True,
+    )
+    row = await store.get_queued_task("qu_choice")
+    assert row["auto_choose_enabled"] == 1
+    assert queued_task_to_api(row)["auto_choose_enabled"] is True
+    await db.close()
+
+
+@pytest.mark.asyncio
 async def test_queued_task_fifo_orders_by_created_at_first(tmp_path: Path) -> None:
     """A row with an earlier created_at sorts first (rowid is only the order basis within the same millisecond)."""
     db = Database(tmp_path / "t.db")
@@ -179,6 +204,7 @@ def test_queued_task_to_api() -> None:
         "prompt_json": '[{"type": "text", "text": "再补充一个常见问题章节"}]',
         "template_name": "demo",
         "template_json": "{}",
+        "auto_choose_enabled": True,
         "created_at": "2026-10-25T08:30:12.345Z",
     }
     item = queued_task_to_api(orchestration_row)
@@ -193,6 +219,7 @@ def test_queued_task_to_api() -> None:
         "workdir": "/w",
         "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
         "conductor_template": {"name": "demo"},
+        "auto_choose_enabled": True,
     }
     simple_row = dict(orchestration_row, template_name=None)
     assert queued_task_to_api(simple_row)["conductor_template"] is None

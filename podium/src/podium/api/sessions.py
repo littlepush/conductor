@@ -72,6 +72,7 @@ async def create_session(request: web.Request) -> web.Response:
                 prompt_blocks=blocks,
                 template_row=template_row,
                 default_provider=params["provider"],
+                auto_choose_enabled=params["auto_choose_enabled"],
             )
         else:
             ctx = await turn_manager.publish_turn(

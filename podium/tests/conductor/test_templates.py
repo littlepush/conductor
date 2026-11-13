@@ -614,6 +614,20 @@ def test_human_step_constraints() -> None:
     )
 
 
+def test_human_default_must_match_enum_and_has_no_step_timeout() -> None:
+    """A human default is an enum value; its wait has no duration limit."""
+    step = {
+        "type": "human",
+        "provider": None,
+        "config": "请确认",
+        "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+        "default_value": "通过",
+    }
+    validate_template(make_body(step_a=step))
+    expect_invalid(make_body(step_a={**step, "default_value": "其他"}), "default_value")
+    expect_invalid(make_body(step_a={**step, "timeout_seconds": 30}), "timeout_seconds")
+
+
 # ---- loop-count detector steps (v4 §4.4; Issue #137 rename + Issue #151 loop signals) ----
 
 
