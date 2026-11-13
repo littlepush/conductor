@@ -141,6 +141,29 @@ def _extract_value(payload: Any) -> Any:
     raise ValueError("响应中既没有 tool_calls 也没有正文内容")
 
 
+def build_extract_user_message(response_text: str, format_spec: dict[str, Any]) -> str:
+    """The user message of one extraction call: the raw response + the task + the schema.
+
+    The format declaration's optional instruction rides inside the task part as a
+    「补充说明」line after the schema JSON — the same form the formatter-job channel
+    uses (renderer.render_formatter_prompt), so both channels carry the author's
+    extraction-intent note identically. A missing / blank instruction omits the line.
+    """
+    schema = format_spec_to_json_schema(format_spec)
+    message = (
+        "[任务已有输出]\n"
+        + response_text
+        + "\n\n[你的任务]\n按以下格式化要求提取结果，并调用 "
+        + _TOOL_NAME
+        + " 工具提交（工具的 value 参数就是提取结果）：\n"
+        + json.dumps(schema, ensure_ascii=False)
+    )
+    instruction = (format_spec.get("instruction") or "").strip()
+    if instruction:
+        message += f"\n补充说明：{instruction}"
+    return message
+
+
 async def extract_via_tool_call(
     config: LlmTitleConfig, format_spec: dict[str, Any], response_text: str
 ) -> ExtractOutcome:
@@ -156,15 +179,7 @@ async def extract_via_tool_call(
         "model": config.model,
         "messages": [
             {"role": "system", "content": _SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": "[任务已有输出]\n"
-                + response_text
-                + "\n\n[你的任务]\n按以下格式化要求提取结果，并调用 "
-                + _TOOL_NAME
-                + " 工具提交（工具的 value 参数就是提取结果）：\n"
-                + json.dumps(schema, ensure_ascii=False),
-            },
+            {"role": "user", "content": build_extract_user_message(response_text, format_spec)},
         ],
         "temperature": 0.2,
         "tools": [

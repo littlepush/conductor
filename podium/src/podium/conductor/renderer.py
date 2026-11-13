@@ -234,13 +234,14 @@ def render_formatter_prompt(
 
     - response_text: the full response of that step execution;
     - format_spec: the entry's format declaration (the optional instruction in it is
-      supplementary instructions from the template author; when declared empty
-      / missing, the line is omitted);
+      the template author's extraction-intent note, appended inside the 格式化要求
+      section as a「补充说明」line after the structure description — the same form
+      the llm_endpoint channel uses, so both channels carry it identically; when
+      declared empty / missing, the line is omitted);
     - submit_url / submit_token: the receiving endpoint and the one-shot token
       embedded by the engine (the agent issues the POST with its own tool).
     Over 1 MiB raises PromptAssemblyError.
     """
-    instruction = format_spec.get("instruction") or ""
     task_lines = [
         "针对「任务已有输出」的文本，按「格式化要求」进行格式化信息提取，"
         "并将结果通过 http post，返回给上游服务。提交成功后再给出你的最终回复。",
@@ -253,14 +254,16 @@ def render_formatter_prompt(
         "请求体必须是如下形态的 JSON（value 为你提取的结果，只提交结果本身）：",
         '{"value": <结果>}',
     ]
+    requirement = "格式化要求为：\n" + describe_format_schema(format_spec)
+    instruction = (format_spec.get("instruction") or "").strip()
+    if instruction:
+        requirement += f"\n补充说明：{instruction}"
     closing_lines = ["* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交"]
-    if instruction.strip():
-        closing_lines.append(f"* {instruction.strip()}")
     sections = [
         ("任务已有输出", f"[任务已有输出]\n{response_text}"),
         ("你的任务", "[你的任务]\n" + "\n".join(task_lines)),
         ("http api", "<http api>\n" + "\n".join(api_lines)),
-        ("格式化要求", "格式化要求为：\n" + describe_format_schema(format_spec)),
+        ("格式化要求", requirement),
         ("其他要求", "\n".join(closing_lines)),
     ]
     return _check_size(sections)

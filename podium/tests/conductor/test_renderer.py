@@ -116,7 +116,7 @@ RESPONSE = "这是步骤的原始输出全文。"
 
 
 def test_formatter_prompt_verbatim_with_instruction() -> None:
-    """The authoritative formatter prompt text asserted verbatim (including the instruction line)."""
+    """The authoritative formatter prompt text asserted verbatim (the instruction rides inside the 格式化要求 section)."""
     spec = {
         "type": "enum",
         "values": ["通过", "需修改"],
@@ -142,20 +142,21 @@ def test_formatter_prompt_verbatim_with_instruction() -> None:
         "\n"
         "格式化要求为：\n"
         "以下枚举值之一：通过、需修改\n"
+        "补充说明：先调用 CI 接口查询状态，再结合原始内容输出结论。\n"
         "\n"
-        "* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交\n"
-        "* 先调用 CI 接口查询状态，再结合原始内容输出结论。"
+        "* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交"
     )
 
 
 def test_formatter_prompt_omits_instruction_line() -> None:
-    """instruction missing / blank: the whole line is omitted."""
+    """instruction missing / blank: the whole 补充说明 line is omitted."""
     for spec in ({"type": "boolean"}, {"type": "string", "instruction": "  "}):
         prompt = render_formatter_prompt(
             response_text=RESPONSE, format_spec=spec, submit_url=SUBMIT_URL, submit_token=TOKEN
         )
         assert "针对「任务已有输出」的文本" in prompt
         assert "instruction" not in prompt
+        assert "补充说明" not in prompt
 
 
 def test_structure_description_five_types() -> None:
