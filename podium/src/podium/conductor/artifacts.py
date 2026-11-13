@@ -247,12 +247,6 @@ def check_format_value(format_spec: dict[str, Any], value: Any) -> str | None:
         if not isinstance(value, list):
             return "结果不是 JSON 数组"
         items = format_spec.get("items", {})
-        low = format_spec.get("min_items")
-        high = format_spec.get("max_items")
-        if low is not None and len(value) < low:
-            return f"数组项数 {len(value)} 少于下界 {low}"
-        if high is not None and len(value) > high:
-            return f"数组项数 {len(value)} 超过上界 {high}"
         for index, item in enumerate(value):
             error = _check_scalar(items, item, f"第 {index} 项")
             if error is not None:

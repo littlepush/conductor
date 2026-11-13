@@ -456,8 +456,6 @@ def test_artifact_name_unique_and_update_mode() -> None:
         {"type": "list"},
         {"type": "list", "items": {"type": "list"}},
         {"type": "list", "items": {"type": "map"}},
-        {"type": "list", "items": {"type": "string"}, "min_items": 5, "max_items": 2},
-        {"type": "list", "items": {"type": "string"}, "min_items": "x"},
         {"type": "number", "min": "low"},
         {"instruction": 3},
     ],
@@ -485,7 +483,7 @@ def test_format_schema_illegal_shapes(format_spec: dict) -> None:
         {"type": "string"},
         {"type": "string", "max_length": 100},
         {"type": "list", "items": {"type": "string"}},
-        {"type": "list", "items": {"type": "enum", "values": ["a"]}, "min_items": 1},
+        {"type": "list", "items": {"type": "enum", "values": ["a"]}},
     ],
 )
 def test_format_schema_legal_shapes(format_spec: dict) -> None:

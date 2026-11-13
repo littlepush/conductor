@@ -208,13 +208,7 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
         return "一个字符串"
     if ftype == "list":
         items = format_spec.get("items", {})
-        text = f"一个 JSON 数组，元素为 {describe_format_schema(items)}"
-        bounds = []
-        if format_spec.get("min_items") is not None:
-            bounds.append(f"≥ {format_spec['min_items']} 项")
-        if format_spec.get("max_items") is not None:
-            bounds.append(f"≤ {format_spec['max_items']} 项")
-        return f"{text}（{' / '.join(bounds)}）" if bounds else text
+        return f"一个 JSON 数组，元素为 {describe_format_schema(items)}"
     if ftype == "object":
         fields = format_spec.get("fields", [])
         parts = []

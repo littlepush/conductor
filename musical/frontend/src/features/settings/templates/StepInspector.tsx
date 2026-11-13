@@ -457,7 +457,7 @@ function OutputEntryEditor({
   );
 }
 
-/** 按 format 类型的约束控件（enum→values · object→fields · number→min/max · string→max_length · list→items+min/max_items）。 */
+/** 按 format 类型的约束控件（enum→values · object→fields · number→min/max · string→max_length · list→items）。 */
 function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
   if (format.type === "enum") {
     return (
@@ -547,24 +547,6 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
             ariaLabel="list item enum values"
           />
         )}
-        <Field label="Min / max items">
-          <div className={styles.pair}>
-            <Input
-              className={styles.box}
-              value={format.minItems?.toString() ?? ""}
-              onChange={(text) => onPatch({ minItems: parseOptionalInt(text) })}
-              placeholder="min"
-              ariaLabel="list min items"
-            />
-            <Input
-              className={styles.box}
-              value={format.maxItems?.toString() ?? ""}
-              onChange={(text) => onPatch({ maxItems: parseOptionalInt(text) })}
-              placeholder="max"
-              ariaLabel="list max items"
-            />
-          </div>
-        </Field>
       </>
     );
   }

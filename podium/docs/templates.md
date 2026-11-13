@@ -378,7 +378,7 @@ step 的产出 = **内置条目 + `outputs` 条目列表**。每条声明条目�
 | `number` | `{"type":"number"}` | `min` / `max`（min ≤ max） |
 | `boolean` | `{"type":"boolean"}` | 无 |
 | `string` | `{"type":"string"}` | `max_length` ∈ [1, 65536] |
-| `list` | `{"type":"list","items":{…}}` | `min_items` / `max_items`；`items` 必填，元素只允许 number / boolean / enum / string 四种标量（不允许嵌套 list） |
+| `list` | `{"type":"list","items":{…}}` | `items` 必填，元素只允许 number / boolean / enum / string 四种标量（不允许嵌套 list） |
 
 `format.instruction`（可选字符串）：模板作者写给 formatter 的补充指令。
 
@@ -852,8 +852,8 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 指令 | `config` 必填且非空（纯空白视为空） |
 | 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |
-| outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾（保留给内置条目）；format 必须是合法结构声明对象（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量、min_items ≤ max_items）；条目级 `via` / `routing` 拒收（v4 已废除，指引见 §6.3 / §4.1）；`origin` 字符串格式拒收（v4 已废除——原文由内置条目承载） |
-| format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
+| outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾（保留给内置条目）；format 必须是合法结构声明对象（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量）；条目级 `via` / `routing` 拒收（v4 已废除，指引见 §6.3 / §4.1）；`origin` 字符串格式拒收（v4 已废除——原文由内置条目承载） |
+| format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
 | human | 不得声明 provider / agent / thought_level / model；outputs 条目只允许 enum |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |

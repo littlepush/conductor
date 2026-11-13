@@ -272,13 +272,6 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
                     f"{where}: list.items.type 只允许 {'/'.join(FORMAT_SCALAR_TYPES)}"
                     "（不允许嵌套 list），实际是 {items_type!r}".format(items_type=items_type)
                 )
-        low = format_spec.get("min_items")
-        high = format_spec.get("max_items")
-        for label, value in (("min_items", low), ("max_items", high)):
-            if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
-                errors.append(f"{where}: list.{label} 必须是整数")
-        if isinstance(low, int) and isinstance(high, int) and low > high:
-            errors.append(f"{where}: list.min_items 不允许大于 list.max_items")
     instruction = format_spec.get("instruction")
     if instruction is not None and not isinstance(instruction, str):
         errors.append(f"{where}: format.instruction 必须是字符串")

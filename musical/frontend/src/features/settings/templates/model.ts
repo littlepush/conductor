@@ -42,8 +42,6 @@ export interface FormatSchema {
   maxLength?: number | null;
   /** list 的元素 schema（只允许四种标量，不允许嵌套 list）。 */
   items?: FormatSchema | null;
-  minItems?: number | null;
-  maxItems?: number | null;
   instruction?: string;
 }
 
@@ -339,8 +337,6 @@ function parseFormat(raw: unknown): FormatSchema | null {
   if ("min" in record) schema.min = asNumberOrNull(record.min);
   if ("max" in record) schema.max = asNumberOrNull(record.max);
   if ("max_length" in record) schema.maxLength = asNumberOrNull(record.max_length);
-  if ("min_items" in record) schema.minItems = asNumberOrNull(record.min_items);
-  if ("max_items" in record) schema.maxItems = asNumberOrNull(record.max_items);
   if (typeof record.instruction === "string") schema.instruction = record.instruction;
   if (record.items !== undefined) {
     const items = parseFormat(record.items);
@@ -485,8 +481,6 @@ function serializeFormat(schema: FormatSchema): Record<string, unknown> {
   if (schema.max !== undefined && schema.max !== null) record.max = schema.max;
   if (schema.maxLength !== undefined && schema.maxLength !== null) record.max_length = schema.maxLength;
   if (schema.items !== undefined && schema.items !== null) record.items = serializeFormat(schema.items);
-  if (schema.minItems !== undefined && schema.minItems !== null) record.min_items = schema.minItems;
-  if (schema.maxItems !== undefined && schema.maxItems !== null) record.max_items = schema.maxItems;
   if (schema.instruction !== undefined && schema.instruction !== "") record.instruction = schema.instruction;
   return record;
 }

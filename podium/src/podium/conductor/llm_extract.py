@@ -70,12 +70,10 @@ def _schema_for(spec: dict[str, Any]) -> dict[str, Any]:
             schema["maxLength"] = spec["max_length"]
         return schema
     if ftype == "list":
-        schema = {"type": "array", "items": _schema_for(spec.get("items") or {"type": "string"})}
-        if spec.get("min_items") is not None:
-            schema["minItems"] = spec["min_items"]
-        if spec.get("max_items") is not None:
-            schema["maxItems"] = spec["max_items"]
-        return schema
+        return {
+            "type": "array",
+            "items": _schema_for(spec.get("items") or {"type": "string"}),
+        }
     if ftype == "object":
         fields = spec.get("fields") or []
         properties: dict[str, Any] = {}

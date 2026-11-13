@@ -181,15 +181,8 @@ def test_structure_description_five_types() -> None:
         == "一个 JSON 数组，元素为 一个字符串"
     )
     assert (
-        describe_format_schema(
-            {
-                "type": "list",
-                "items": {"type": "enum", "values": ["高", "低"]},
-                "min_items": 1,
-                "max_items": 3,
-            }
-        )
-        == "一个 JSON 数组，元素为 以下枚举值之一：高、低（≥ 1 项 / ≤ 3 项）"
+        describe_format_schema({"type": "list", "items": {"type": "enum", "values": ["高", "低"]}})
+        == "一个 JSON 数组，元素为 以下枚举值之一：高、低"
     )
 
 
