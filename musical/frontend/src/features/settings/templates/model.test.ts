@@ -257,6 +257,28 @@ describe("serializeTemplateDraft", () => {
     expect(steps.b.provider).toBe("opencode");
   });
 
+  it("human / detector 步骤不发送 provider/agent/thought_level/model（Issue #176：切类型残留不进模板体）", () => {
+    // 模拟「agent 步骤切成 human」后的残留形态：草稿里 provider 仍是建步时的默认值
+    const draft = newTemplateDraft();
+    const humanStep = newStepDraft("confirm", "agent", "opencode");
+    Object.assign(humanStep, { type: "human" as const, agent: "stale", thoughtLevel: "high", model: "stale-model" });
+    const detectorStep = newStepDraft("count", "agent", "opencode");
+    Object.assign(detectorStep, { type: "loop_count_detector" as const, detector: { watch: "confirm", limit: 3 } });
+    draft.name = "typed";
+    draft.entry = "confirm";
+    draft.steps = [humanStep, detectorStep, newStepDraft("plain", "agent", "opencode")];
+    const body = serializeTemplateDraft(draft);
+    const steps = body.steps as Record<string, Record<string, unknown>>;
+    for (const key of ["provider", "agent", "thought_level", "model"]) {
+      expect(key in steps.confirm).toBe(false);
+      expect(key in steps.count).toBe(false);
+    }
+    expect(steps.confirm.type).toBe("human");
+    expect(steps.count.type).toBe("loop_count_detector");
+    // agent 步骤不受影响：provider 正常落盘
+    expect(steps.plain.provider).toBe("opencode");
+  });
+
   it("条件操作数按条目类型落成 JSON 类型值（boolean / number）", () => {
     const body = {
       name: "typed",

@@ -178,3 +178,82 @@ function onPatchStage(spy: ReturnType<typeof vi.fn>): { outputs: OutputEntry[] }
   const call = spy.mock.calls[spy.mock.calls.length - 1];
   return call[0] as { outputs: OutputEntry[] };
 }
+
+// Issue #176：Type 下拉切换是唯一改类型的入口（#167/#168）。切换必须同时清理
+// agent 专属字段（provider/agent/thought_level/model），否则 agent 建步时自动填的
+// 默认 provider 会残留进草稿，服务端对 human / detector 禁止声明这些键，
+// 保存与校验会报出用户从未填写过的字段。
+describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
+  /** 渲染步骤的 Basic 页签，点击 Type 下拉里 label 对应的选项。 */
+  function pickType(step: StepDraft, optionLabel: string, onPatchStep: (patch: Partial<StepDraft>) => void) {
+    render(
+      <StepInspector
+        draft={draftWith([step])}
+        step={step}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+    // Basic 页签里 Type 是第一个下拉（agent 步骤后面还有 Provider / Agent）
+    const typeTrigger = screen.getAllByRole("combobox")[0];
+    fireEvent.click(typeTrigger);
+    fireEvent.click(screen.getByRole("option", { name: optionLabel }));
+  }
+
+  it("agent 步骤切成 human：provider 归 undefined，agent/thoughtLevel/model 归 null", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...stepDraft("a"), agent: "clara", thoughtLevel: "high", model: "m" };
+    pickType(step, "human", onPatchStep);
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "human",
+      provider: undefined,
+      agent: null,
+      thoughtLevel: null,
+      model: null,
+      detector: undefined,
+    });
+  });
+
+  it("human 步骤切回 agent：provider 归空串（省略 = 运行期用默认 provider）", () => {
+    const onPatchStep = vi.fn();
+    pickType(humanDraft("h"), "agent", onPatchStep);
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "agent",
+      provider: "",
+      agent: null,
+      thoughtLevel: null,
+      model: null,
+      detector: undefined,
+    });
+  });
+
+  it("agent 步骤切成 loop detector：同样清理，detector 初始化 watch/limit", () => {
+    const onPatchStep = vi.fn();
+    pickType(stepDraft("a"), "loop detector", onPatchStep);
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "loop_count_detector",
+      provider: undefined,
+      agent: null,
+      thoughtLevel: null,
+      model: null,
+      detector: { watch: "", limit: 3 },
+    });
+  });
+
+  it("detector 切成 human：detector 保留（序列化只对 detector 写 watch/limit，切回不丢填写值）", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...stepDraft("a"), type: "loop_count_detector" as const, provider: undefined, detector: { watch: "review", limit: 5 } };
+    pickType(step, "human", onPatchStep);
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "human",
+      provider: undefined,
+      agent: null,
+      thoughtLevel: null,
+      model: null,
+      detector: { watch: "review", limit: 5 },
+    });
+  });
+});

@@ -480,11 +480,15 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   const record: Record<string, unknown> = { ...step.extra };
   if (step.type !== "agent") record.type = step.type;
   // 空 provider 省略不发送（协议允许省略 = 运行期回退 turn 的 default provider；
-  // 发空串会被服务端校验拒收——无 provider 元数据的新服务端上新建步骤即此形态）
-  if (typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
-  if (step.agent !== undefined && step.agent !== null) record.agent = step.agent;
-  if (step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
-  if (step.model !== undefined && step.model !== null) record.model = step.model;
+  // 发空串会被服务端校验拒收——无 provider 元数据的新服务端上新建步骤即此形态）。
+  // provider/agent/thought_level/model 只对 agent 步骤发送（Issue #176）：服务端
+  // 对 human / loop_count_detector 禁止声明这四个键；类型切换时 Inspector 已清理
+  // 字段，序列化再按类型过滤一次，防止其他编辑路径带入的残留导致服务端拒收。
+  const agentOnly = step.type === "agent";
+  if (agentOnly && typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
+  if (agentOnly && step.agent !== undefined && step.agent !== null) record.agent = step.agent;
+  if (agentOnly && step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
+  if (agentOnly && step.model !== undefined && step.model !== null) record.model = step.model;
   if (step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   if (step.type === "loop_count_detector" && step.detector) {

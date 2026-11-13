@@ -194,7 +194,25 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
             { value: "human", label: "human" },
             { value: "loop_count_detector", label: "loop detector" },
           ]}
-          onChange={(key) => onPatchStep({ type: key as StepDraft["type"] })}
+          onChange={(key) => {
+            // 切类型清理 agent 专属字段（Issue #176）：新建步骤默认 agent 且带默认
+            // provider，切成 human / detector 后字段若残留，序列化会带进模板体，
+            // 服务端对这两类步骤禁止声明 provider/agent/thought_level/model，
+            // 会报出用户从未填写过的字段。清理值对齐 newStepDraft 里各类型的初始形态：
+            // human / detector 这四个字段归 undefined / null；切回 agent 时 provider
+            // 归空串（省略 = 运行期用默认 provider，Provider 框显示 required 待选）。
+            const nextType = key as StepDraft["type"];
+            onPatchStep({
+              type: nextType,
+              provider: nextType === "agent" ? (step.provider ?? "") : undefined,
+              agent: null,
+              thoughtLevel: null,
+              model: null,
+              // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
+              // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
+              detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
+            });
+          }}
         />
       </Field>
       {step.type === "loop_count_detector" ? (
