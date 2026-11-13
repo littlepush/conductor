@@ -126,6 +126,11 @@ class Config:
     # counting and cache assertions. Monitor behavior is covered by
     # test_provider_monitor.
     provider_monitor_enabled: bool = True
+    # Metadata refresher patrol (Issue #184): on in production; tests turn the
+    # patrol loop off (same spawn-pollution reason) while the request channel
+    # (refresh=true queuing) stays alive. Refresher behavior is covered by
+    # test_metadata_refresher.
+    metadata_refresher_enabled: bool = True
 
     @property
     def effective_webroot(self) -> Path:

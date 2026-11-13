@@ -92,7 +92,15 @@ export function installServerEventSync(): () => void {
     if (frame.frame === "providers_changed") {
       // providers_changed：provider 可用性变化（Issue #178，podium 后台定期
       // 探测）——失效 metadata 查询，provider / model 下拉自动重拉更新；
-      // podium 侧已同时失效能力快照，重拉拿到的是重采后的新鲜清单
+      // 翻转的 provider 由 podium 调度器单点重采，重采完成的补齐走
+      // metadata_updated 帧（Issue #184）
+      invalidateMetadataSoon(serverId);
+      return;
+    }
+    if (frame.frame === "metadata_updated") {
+      // metadata_updated：单个 provider 能力清单重采完成（Issue #184，podium
+      // 后台逐 provider 采集落库即发）——失效 metadata 查询，重拉必然拼装
+      // 命中（毫秒级），下拉与 ProvidersPage 逐 provider 更新
       invalidateMetadataSoon(serverId);
       return;
     }

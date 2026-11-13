@@ -48,7 +48,9 @@ podium/
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_/qu_ 前缀
 │   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
-│   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
+│   ├── metadata_service.py   # provider metadata 采集编排（单 provider 采集原语 + 拼装读取 + collect_full 并发全量；Issue #184）
+│   ├── metadata_refresher.py # metadata 后台增量调度（Issue #184）：预热 / 1h 巡检兜底 / 可用性翻转单点重采 / 手动强刷排队 + 失败退避（60→120→240→600s）+ collecting 名单；workers 恒起，巡检受 config 开关控制
+│   ├── provider_monitor.py   # provider 可用性定期探测（Issue #178）：30s 一轮本地探测，翻转广播 providers_changed 帧；每轮把最新快照喂给 metadata 调度器（翻转单点重采，不再删行，Issue #184）
 │   ├── llm_title.py          # 会话标题 LLM 生成（2026-11-06）：llm.json 每次创建会话时重新读取 + OpenAI 兼容 /chat/completions 客户端 + 创建期后台任务；title_source='llm' 只覆盖截断派生标题，provider 标题或用户改名先到则丢弃（api.md §4.1/§4.3）
 │   ├── extensions.py         # 扩展配置的文件存储（api.md §19）：skills 包解包校验 / 全量替换 / 读取；staging 暂存目录生命周期与启动清理
 │   ├── provisioning.py       # 扩展配置同步编排（api.md §21）：取布局（metadata config_layout）→ manifest 计算（拼接 / 覆盖机制 / ledger 差集 / 清理指令）→ 暂存材料 → spawn baton sync → 结果入库 → ledger 按 (provider, kind) 记账；互斥 + 待重跑合并
@@ -285,7 +287,7 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
 | turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |
-| metadata_snapshots | 采集成功后（全量行 + 逐条目行） | TTL 300s，refresh 跳读 |
+| metadata_snapshots | 单 provider 采集成功后（逐条目行 + baton 版本行 `__version__`；旧全量行已退役，启动清理） | 软 TTL 3600s（stale-while-revalidate：过期仍可读，后台调度器保鲜，Issue #184）；refresh=true 异步强刷 |
 | queued_tasks | 发布请求在会话忙（或队列非空）时写入（锁内同步，202 返回前完成）；出队与撤销都是删行 | 排队行的存在性即等待状态（行在 = 在等）：存已解析的发布参数 + 用户原始输入的 prompt 块 + 入队时冻结的模板快照；会话级联删除时一并清掉 |
 | turns（failed，出队失败） | 排队任务出队后发布失败时由排空逻辑经 `store.create_failed_turn` 显式构造（与 user 消息同一事务） | `error_code=dequeue_failed`；不经发布路径，让失败可见于历史而不是无声消失 |
 
@@ -317,6 +319,7 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 | S5 | **新增 `metadata_service.py`**（设计树把采集放在 api/providers） | 采集编排（缓存 / 合并 / 子进程 / 兜底）与路由拆分：采集可独立单测，路由只做 HTTP 语义 |
 | S5 | 缓存行双轨 | 全量形态写「全量行（payload=完整信封）+ 逐条目行」；单 provider 形态只写条目行——防止全量请求命中单条目残缺信封（实现中被测试捕获的语义缺陷，已修） |
 | S5 | `metadata_unavailable` / `metadata_failed` 边界精确化 | 设计 §6.6 字面把「子命令执行失败」归 unavailable；实现为：**无法启动子进程** → unavailable，**启动了但无合法输出** → failed（同 502，错误码粒度对排障更有用，实现优于设计字面，api.md 已按实现表述） |
+| #184 | **metadata 异步增量采集（缓存先行）** | 全量接口改为逐条目行拼装（stale-while-revalidate，永不现场 spawn），单 provider 采集是唯一 spawn 形态（退役串行全量子进程，实测 ~20s）；新增 `metadata_refresher` 后台调度（启动预热 / 1h 巡检 / 翻转单点重采 / 手动强刷四层 + 失败退避 + 并发 3），落库即广播 `metadata_updated` 帧；providers_changed 翻转不再删行（改单点重采）；provisioning 改走 `collect_full()`（并发单点 + 拼装，名单探测失败才 failed）；软 TTL 与巡检对齐 3600s；baton 零变更 |
 | S6 | 打包 `podium.spec` | 与 baton.spec 同款形态（入口 `__main__`，pathex=src）；onedir 目录产物 `dist/podium/`（可执行文件 `dist/podium/podium`）本地安装验证通过 |
 | C0 | **新增 `podium/src/podium/conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
 | C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `podium/src/podium/conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |

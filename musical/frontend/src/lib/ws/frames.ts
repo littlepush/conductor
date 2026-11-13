@@ -133,6 +133,20 @@ export interface ProvidersChangedFrame {
   providers: { name: string; available: boolean }[];
 }
 
+/**
+ * S→C metadata_updated 帧：单个 provider 能力清单重采完成（服务器作用域，
+ * Issue #184，api.md §7）。podium 后台每采完一个 provider 落库即发一帧
+ * （预热 / 巡检 / 翻转触发 / 手动强刷共用）；帧不携带能力清单——客户端
+ * 失效重拉 GET /api/providers/metadata（重拉必然拼装命中，毫秒级），页面
+ * 逐 provider 更新（collecting 名单随响应收敛）。
+ */
+export interface MetadataUpdatedFrame {
+  frame: "metadata_updated";
+  provider: string;
+  ok: boolean;
+  collected_at: string;
+}
+
 /** S→C error 帧：protocol_error（连接保持）/ slow_consumer（随后断开）。 */
 export interface ErrorFrame {
   frame: "error";
@@ -159,6 +173,7 @@ export type ServerFrame =
   | OpenedSessionsChangedFrame
   | CustomSkinsChangedFrame
   | ProvidersChangedFrame
+  | MetadataUpdatedFrame
   | ErrorFrame
   | PongFrame;
 
@@ -190,7 +205,8 @@ export type ServerListFrame =
   | SessionsChangedFrame
   | OpenedSessionsChangedFrame
   | CustomSkinsChangedFrame
-  | ProvidersChangedFrame;
+  | ProvidersChangedFrame
+  | MetadataUpdatedFrame;
 
 /** C→S subscribe 帧（session_id / turn_id / scope 三选一；scope 只支持 "server"）。 */
 export interface SubscribeFrame {

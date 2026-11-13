@@ -29,6 +29,11 @@ from podium.textutil import prompt_summary, text_content
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
 
+# The cache_key of the baton version row in metadata_snapshots (Issue #184): every
+# single-provider collection upserts the envelope's baton_version here, so the
+# assembled full-volume read can restore it without the retired full-volume row.
+VERSION_CACHE_KEY = "__version__"
+
 # The updatable column whitelist of the turn table (the hard constraint of update_turn, ruling out unknown columns from dynamic column composition)
 TURN_UPDATABLE_COLUMNS = frozenset(
     {
@@ -1921,7 +1926,7 @@ class Store:
         return json.loads(row[0])
 
     async def upsert_metadata_snapshots(self, rows: list[dict[str, Any]]) -> None:
-        """Batch overwrite the cache rows (the full-volume row + the per-entry rows, §7.3)."""
+        """Batch overwrite the cache rows (per-entry rows + the baton version row, §7.3)."""
         for row in rows:
             await self._conn.execute(
                 "INSERT INTO metadata_snapshots(cache_key, provider, workdir, payload_json,"
@@ -1937,6 +1942,46 @@ class Store:
                     row["collected_at"],
                 ),
             )
+        await self._commit()
+
+    async def latest_metadata_entries(self) -> list[tuple[str, dict[str, Any], str]]:
+        """The latest row of every provider (name, parsed payload, collected_at), sorted by name.
+
+        The assembled full-volume read (Issue #184): unlike get_fresh_metadata_snapshot there is
+        no TTL filter — stale rows are returned too (stale-while-revalidate; the refresher keeps
+        them fresh in the background). The full-volume row (cache_key='') and the baton version
+        row (provider='') are both excluded by the provider != '' filter.
+        """
+        async with self._conn.execute(
+            "SELECT provider, payload_json, collected_at FROM metadata_snapshots"
+            " WHERE provider != ''"
+            " AND collected_at = (SELECT MAX(collected_at) FROM metadata_snapshots s2"
+            "     WHERE s2.provider = metadata_snapshots.provider)"
+            " ORDER BY provider"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [(row[0], json.loads(row[1]), row[2]) for row in rows]
+
+    async def get_metadata_baton_version(self) -> str | None:
+        """The baton version recorded by the latest collection (None when never collected)."""
+        async with self._conn.execute(
+            "SELECT payload_json FROM metadata_snapshots WHERE cache_key = ?",
+            (VERSION_CACHE_KEY,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        version = json.loads(row[0]).get("baton_version")
+        return version if isinstance(version, str) else None
+
+    async def delete_full_metadata_row(self) -> None:
+        """Drop the legacy full-volume row (cache_key='').
+
+        The assembled read (Issue #184) builds the envelope from the per-provider rows, so the
+        full-volume row is retired; its payload would go stale in place. Called once at startup
+        (idempotent). The baton version row and the per-provider rows are untouched.
+        """
+        await self._conn.execute("DELETE FROM metadata_snapshots WHERE cache_key = ''")
         await self._commit()
 
     async def list_provider_summaries(self) -> list[dict[str, Any]]:
@@ -1957,20 +2002,6 @@ class Store:
             }
             for row in rows
         ]
-
-    async def invalidate_metadata_snapshots(self, provider: str) -> None:
-        """Drop the snapshot rows for one provider (provider_monitor detects availability change, Issue #178).
-
-        Delete the per-provider row + the full-volume row (the full-volume row's payload contains this
-        provider's old entry; keeping it would let the next all-volume request hit stale data). After deletion,
-        the next collect (all-volume or single-provider) will necessarily miss and trigger a re-collection
-        (collect spawns and writes back per §7.3).
-        """
-        await self._conn.execute(
-            "DELETE FROM metadata_snapshots WHERE cache_key = ? OR cache_key = ''",
-            (provider,),
-        )
-        await self._commit()
 
     # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 

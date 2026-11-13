@@ -291,9 +291,10 @@ class ProvisioningService:
             )
             self._extensions.drop_staging_dir(run_id)
 
-        # 1) 取布局（metadata 采集整体失败 → 本轮 failed）
+        # 1) 取布局（metadata 名单探测失败 → 本轮 failed；collect_full 并发单点
+        # 采集全部 provider，失败的 provider 落 ok=false 条目不中断本轮）
         try:
-            collected = await self._metadata.collect()
+            collected = await self._metadata.collect_full()
         except MetadataCollectError as exc:
             await _fail(exc.code, f"无法确定分发布局（metadata 采集失败）：{exc.message}")
             return

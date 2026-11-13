@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../../components/Button";
@@ -8,7 +7,6 @@ import { ServerChips } from "../../features/settings/ServerChips";
 import { useServersHealth } from "../../features/settings/hooks";
 import { collectCollectedAt, mapProviderRows } from "../../features/settings/mappers";
 import { fetchMetadata, listProviders } from "../../lib/api/providers";
-import type { MetadataResult } from "../../lib/api/providers";
 import type { MetadataEnvelope, ProviderSummary } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { formatGeneratedAt } from "../../lib/format";
@@ -18,14 +16,16 @@ import styles from "./ProvidersPage.module.css";
 
 // S3.4 设置 - Providers（designs/web/screens/S3.4-设置-Providers.png）：
 // 数据 = GET /api/providers（清单，collected_at 做状态点提示）+
-// GET /api/providers/metadata（全量能力信封：baton_version / generated_at /
-// 每 provider 的 agent 与五类计数，api.md §6）。REFRESH 带 refresh=true 强制重采；
-// 缓存头 X-Podium-Cache（hit/miss）与 TTL 300s 展示在信息行。
+// GET /api/providers/metadata（全量能力信封拼装：baton_version / generated_at /
+// 每 provider 的 agent 与五类计数 + collecting 名单，api.md §6，Issue #184）。
+// 查询键与 Composer 同用 queryKeys.metadata——serverEventSync 收到
+// metadata_updated 帧失效前缀后本页自动重拉，逐 provider 更新。
+// REFRESH 带 refresh=true 触发 podium 后台强制重采：请求立即返回旧值 +
+// collecting 名单，按钮进入采集中状态，帧驱动收敛后恢复（异步强刷）。
 
 interface ProvidersFixture {
   health: Record<string, import("../../features/settings/hooks").FixtureHealth>;
   metadata: MetadataEnvelope;
-  cache: "hit" | "miss" | null;
   providersList: { items: ProviderSummary[] };
 }
 
@@ -67,15 +67,16 @@ function ProvidersBody({
   const activeHealth = activeIndex >= 0 ? health[activeIndex] : null;
   const activeOnline = activeHealth?.kind === "ok";
 
-  // refreshGeneration 进 queryKey：REFRESH 换新键重采，queryFn 从第二代起带 refresh=true
-  const [refreshGeneration, setRefreshGeneration] = useState(0);
+  // 与 Composer 同键（queryKeys.metadata）：metadata_updated 帧的前缀失效
+  // 同时覆盖两处，本页随帧自动重拉（Issue #184）
   const metadataQuery = useQuery({
-    queryKey: [activeServerId ?? "", "providers-metadata", refreshGeneration],
+    queryKey: queryKeys.metadata(activeServerId ?? "", undefined),
     enabled: activeServer !== null && activeOnline && fixtureData === null,
+    staleTime: 60_000,
     retry: 0,
-    queryFn: async (): Promise<MetadataResult<MetadataEnvelope>> => {
+    queryFn: async (): Promise<MetadataEnvelope> => {
       if (!activeServer) throw new Error("server not found");
-      return fetchMetadata(activeServer, undefined, refreshGeneration > 0);
+      return (await fetchMetadata(activeServer)).data;
     },
   });
 
@@ -89,7 +90,10 @@ function ProvidersBody({
     },
   });
 
-  const envelope = fixtureData?.metadata ?? (metadataQuery.isSuccess ? metadataQuery.data.data : null);
+  const envelope = fixtureData?.metadata ?? (metadataQuery.isSuccess ? metadataQuery.data : null);
+  // 后台正在排队重采的 provider 名单（拼装响应恒携带，Issue #184）：驱动
+  // REFRESH 按钮的采集中状态与空表占位；帧到达 → 重拉 → 名单随收敛变空
+  const collecting = envelope?.collecting ?? [];
   const collectedAt = fixtureData
     ? collectCollectedAt(fixtureData.providersList.items)
     : listQuery.isSuccess
@@ -97,10 +101,18 @@ function ProvidersBody({
       : {};
 
   const handleRefresh = () => {
-    setRefreshGeneration((generation) => generation + 1);
-    if (activeServerId) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.providers(activeServerId) });
-    }
+    if (!activeServer || activeServerId === null || collecting.length > 0) return;
+    // 异步强刷（Issue #184）：请求立即返回当前拼装数据（setQueryData 先行
+    // 回填 collecting 名单让按钮进入采集中），后台逐 provider 采集经
+    // metadata_updated 帧驱动重拉收敛
+    void fetchMetadata(activeServer, undefined, true)
+      .then((result) => {
+        queryClient.setQueryData(queryKeys.metadata(activeServerId, undefined), result.data);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.providers(activeServerId) });
+      })
+      .catch(() => {
+        // 强刷请求失败（离线等）：不动现有数据，等恢复后重试
+      });
   };
 
   const handleRetry = () => {
@@ -112,9 +124,15 @@ function ProvidersBody({
       <div className={styles.titleRow}>
         <div className={styles.title}>PROVIDERS</div>
         <span className={styles.spacer} />
-        <Button variant="primary" className={styles.refreshButton} onClick={handleRefresh}>
+        <Button
+          variant="primary"
+          className={styles.refreshButton}
+          onClick={handleRefresh}
+          disabled={collecting.length > 0}
+        >
           <Icon name="refresh-cw" size={12} />
-          {"\u00a0"}REFRESH
+          {"\u00a0"}
+          {collecting.length > 0 ? "COLLECTING…" : "REFRESH"}
         </Button>
       </div>
 
@@ -124,7 +142,7 @@ function ProvidersBody({
 
       {activeServer && !activeOnline && fixtureData === null ? (
         <OfflineNotice serverName={activeServer.name} onRetry={handleRetry} />
-      ) : envelope ? (
+      ) : envelope && (envelope.providers.length > 0 || collecting.length === 0) ? (
         <>
           <div className={styles.table} role="table" aria-label="Providers">
             <div className={styles.head} role="row">
@@ -141,23 +159,23 @@ function ProvidersBody({
               // 悬停提示里的采集时间同样按本地时区显示（2026-11-07 时区修复）
               const collected = collectedAt[row.provider];
               return (
-              <div
-                className={`${styles.row} ${row.statusOk ? "" : styles.rowFailed}`}
-                role="row"
-                key={row.provider}
-              >
-                <span>{row.provider}</span>
-                <span title={collected ? `collected at ${formatGeneratedAt(collected)}` : undefined}>
-                  <span className={`${styles.statusDot} ${row.statusOk ? styles.dotOk : styles.dotErr}`} />
-                  <span className={row.statusOk ? styles.statusOk : styles.statusErr}>{row.status}</span>
-                </span>
-                <span className={row.agent ? styles.cellAgent : styles.cellDim}>{row.agent ?? "–"}</span>
-                <span>{row.models ?? "–"}</span>
-                <span>{row.agents ?? "–"}</span>
-                <span>{row.skills ?? "–"}</span>
-                <span>{row.commands ?? "–"}</span>
-                <span>{row.thought ?? "–"}</span>
-              </div>
+                <div
+                  className={`${styles.row} ${row.statusOk ? "" : styles.rowFailed}`}
+                  role="row"
+                  key={row.provider}
+                >
+                  <span>{row.provider}</span>
+                  <span title={collected ? `collected at ${formatGeneratedAt(collected)}` : undefined}>
+                    <span className={`${styles.statusDot} ${row.statusOk ? styles.dotOk : styles.dotErr}`} />
+                    <span className={row.statusOk ? styles.statusOk : styles.statusErr}>{row.status}</span>
+                  </span>
+                  <span className={row.agent ? styles.cellAgent : styles.cellDim}>{row.agent ?? "–"}</span>
+                  <span>{row.models ?? "–"}</span>
+                  <span>{row.agents ?? "–"}</span>
+                  <span>{row.skills ?? "–"}</span>
+                  <span>{row.commands ?? "–"}</span>
+                  <span>{row.thought ?? "–"}</span>
+                </div>
               );
             })}
           </div>
@@ -165,6 +183,7 @@ function ProvidersBody({
       ) : metadataQuery.isError ? (
         <div className={styles.loading}>metadata unavailable · {(metadataQuery.error as { code?: string }).code ?? "unknown"}</div>
       ) : (
+        // 查询进行中与首装空表（providers 空 + 后台在采）共用同一占位文案
         <div className={styles.loading}>collecting provider metadata…</div>
       )}
     </div>

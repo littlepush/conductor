@@ -1,18 +1,22 @@
-"""The provider metadata endpoints (design doc §8.3 providers three endpoints / §6.6 collection and caching).
+"""The provider metadata endpoints (design doc §8.3 providers three endpoints / §6.6; Issue #184).
 
 - GET /api/providers: the provider list (lightweight, summarized from cache snapshots, no collection triggered);
-- GET /api/providers/metadata: the full capability collection (?workdir=&refresh=);
-- GET /api/providers/{name}/metadata: the single provider capability collection (404 when no entry).
+- GET /api/providers/metadata: the assembled full-volume envelope (?workdir=&refresh=).
+  Never spawns (stale-while-revalidate): built from the per-provider rows, the
+  X-Podium-Cache header reads hit / stale / empty, and the body carries a
+  `collecting` array (the providers currently queued for re-collection).
+  ?refresh=true queues a forced re-collection of every provider via the
+  refresher and still returns the current assembled data immediately;
+- GET /api/providers/{name}/metadata: the single provider collection (synchronous
+  shape kept: cache first, miss collects in place with a 15s timeout, 404 when
+  the envelope carries no entry for the name — the explicit point-query channel;
+  the everyday UI path goes through the assembled endpoint + frames).
 
 The optional ?workdir= is validation-only (GitLab Issue #47): the catalogs do
 not depend on a workdir, so a given workdir must exist (400 bad_request
 otherwise) but never changes what is collected nor the cache key — one global
 result is shared by everyone. A per-workdir skills / commands differentiation
 is left for a future dedicated parameter.
-
-The X-Podium-Cache response header: hit / miss (§6.6 timing); a collection
-failure answers 502 (metadata_failed / metadata_timeout /
-metadata_unavailable, §8.1).
 """
 
 from __future__ import annotations
@@ -22,8 +26,8 @@ import os
 from aiohttp import web
 
 from podium.api.errors import error_response, not_found
-from podium.appkeys import KEY_METADATA, KEY_STORE
-from podium.metadata_service import MetadataCollectError
+from podium.appkeys import KEY_METADATA, KEY_METADATA_REFRESHER, KEY_STORE
+from podium.metadata_service import MetadataCollectError, MetadataEntryNotFoundError
 
 
 def _validated_workdir(request: web.Request) -> web.Response | None:
@@ -56,20 +60,27 @@ async def list_providers(request: web.Request) -> web.Response:
 
 
 async def collect_all_metadata(request: web.Request) -> web.Response:
-    """GET /api/providers/metadata: the full capability collection (the envelope returned as-is)."""
+    """GET /api/providers/metadata: the assembled envelope (never spawns, Issue #184).
+
+    refresh=true queues a forced re-collection of every provider (the refresher
+    resets their backoff too) and the response still returns the current
+    assembled data immediately — the client watches the collecting array drain
+    via the metadata_updated frames.
+    """
     invalid = _validated_workdir(request)  # existence check only, never reaches the spawn
     if invalid is not None:
         return invalid
     service = request.app[KEY_METADATA]
-    try:
-        result = await service.collect(refresh=_query_param_refresh(request))
-    except MetadataCollectError as exc:
-        return error_response(502, exc.code, exc.message)
-    return web.json_response(result.envelope, headers={"X-Podium-Cache": result.cache_status})
+    refresher = request.app[KEY_METADATA_REFRESHER]
+    if _query_param_refresh(request):
+        await refresher.request_all(force=True)
+    assembled = await service.assemble()
+    body = {**assembled.envelope, "collecting": refresher.collecting()}
+    return web.json_response(body, headers={"X-Podium-Cache": assembled.status})
 
 
 async def collect_provider_metadata(request: web.Request) -> web.Response:
-    """GET /api/providers/{name}/metadata: the single provider collection (take that entry; 404 when no entry)."""
+    """GET /api/providers/{name}/metadata: the single provider collection (cache first, miss collects in place; 404 when no entry)."""
     name = request.match_info["name"]
     invalid = _validated_workdir(request)  # existence check only, never reaches the spawn
     if invalid is not None:
@@ -77,23 +88,11 @@ async def collect_provider_metadata(request: web.Request) -> web.Response:
     service = request.app[KEY_METADATA]
     try:
         result = await service.collect(provider=name, refresh=_query_param_refresh(request))
+    except MetadataEntryNotFoundError as exc:
+        return not_found(exc.message)
     except MetadataCollectError as exc:
         return error_response(502, exc.code, exc.message)
-    envelope = result.envelope
-    if "providers" in envelope:
-        # The collection path: envelope -> take the entry of that provider
-        entries = [
-            entry
-            for entry in envelope.get("providers", [])
-            if isinstance(entry, dict) and entry.get("provider") == name
-        ]
-        if not entries:
-            return not_found(f"metadata 信封中无此 provider 条目：{name}")
-        body = entries[0]
-    else:
-        # The cache hit path: the payload of the entry row is the entry itself
-        body = envelope
-    return web.json_response(body, headers={"X-Podium-Cache": result.cache_status})
+    return web.json_response(result.envelope, headers={"X-Podium-Cache": result.cache_status})
 
 
 def register_routes(app: web.Application) -> None:

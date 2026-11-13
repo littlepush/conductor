@@ -362,11 +362,14 @@ export interface MetadataProviderEntry {
   error?: { code: string; message: string };
 }
 
-/** metadata 全量信封（api.md §6：baton metadata 信封原样）。 */
+/** metadata 全量信封（api.md §6：podium 从逐 provider 缓存行拼装，Issue #184）。
+ *  baton_version 在版本行尚无值时省略（老库升级首启的极短空窗）；
+ *  collecting 是当前后台排队重采的 provider 名单（恒返回，可为空数组）。 */
 export interface MetadataEnvelope {
-  baton_version: string;
+  baton_version?: string;
   generated_at: string;
   providers: MetadataProviderEntry[];
+  collecting?: string[];
 }
 
 /** 模板响应（api.md §11：创建 / 读取 / 更新同构；body 为模板 DSL 全文）。 */

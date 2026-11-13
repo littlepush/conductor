@@ -174,6 +174,22 @@ describe("serverEventSync 接线", () => {
     expect(invalidateSpy).toHaveBeenCalledTimes(2);
   });
 
+  it("metadata_updated：metadata 查询 2s 节流失效（Issue #184 逐 provider 重采完成即时更新）", async () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
+    const ws = install();
+    ws.receive({
+      frame: "metadata_updated",
+      provider: "codex",
+      ok: true,
+      collected_at: "2026-11-13T00:00:00.000Z",
+    });
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2_000);
+    // 与 providers_changed 同一节流通道：前缀匹配 [serverId, "metadata"]，
+    // ProvidersPage（同键）与 Composer 下拉一起重拉，拼装命中毫秒级返回
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [SERVER.id, "metadata"] });
+  });
+
   it("断线重连恢复：onReconnected 触发失效与清单刷新（补齐断线期间的遗漏）", async () => {
     vi.mocked(listOpenedSessions).mockResolvedValue({ items: [], total: 0 });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);

@@ -11,6 +11,10 @@ Environment variables:
     FAKE_SLEEP       seconds to sleep first (simulates an in-flight turn, default 0)
     FAKE_STDERR      text written to stderr before exiting (used by the exit-2 error_message assertion)
     FAKE_STDOUT      text written to stdout before exiting (used by the metadata-envelope injection)
+    FAKE_STDOUT_BY_PROVIDER  JSON {provider: stdout} picked by the `metadata <provider>`
+                      argument (Issue #184: the refresher collects providers in
+                      parallel subprocesses, each needing its own envelope);
+                      falls back to FAKE_STDOUT when the name is absent
     FAKE_OBSERVE_FILE observation file path (overwrites {"argv": [...], "thought_level": ..., "env": {...}})
     FAKE_APPEND_OBSERVE_FILE append-style observation file (appends one JSONL line per execution, spawn counting)
 """
@@ -21,6 +25,29 @@ import json
 import os
 import sys
 import time
+
+
+def provider_stdout(argv: list[str]) -> str | None:
+    """The `metadata <provider> --json` form picks FAKE_STDOUT_BY_PROVIDER[provider].
+
+    Returns None for every other shape (or an unset / unknown name) so the
+    existing FAKE_STDOUT behavior is untouched.
+    """
+    if len(argv) < 3 or argv[1] != "metadata":
+        return None
+    by_provider = os.environ.get("FAKE_STDOUT_BY_PROVIDER")
+    if not by_provider:
+        return None
+    try:
+        table = json.loads(by_provider)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(table, dict):
+        return None
+    stdout = table.get(argv[2])
+    if isinstance(stdout, dict):
+        return json.dumps(stdout)  # 容忍 dict 值：注入侧少一层 json.dumps 更自然
+    return stdout if isinstance(stdout, str) else None
 
 
 def parse_thought_level(argv: list[str]) -> str | None:
@@ -68,7 +95,7 @@ def main() -> int:
     sleep_seconds = float(os.environ.get("FAKE_SLEEP", "0"))
     if sleep_seconds > 0:
         time.sleep(sleep_seconds)
-    stdout_text = os.environ.get("FAKE_STDOUT", "")
+    stdout_text = provider_stdout(sys.argv) or os.environ.get("FAKE_STDOUT", "")
     if stdout_text:
         sys.stdout.write(stdout_text)
         sys.stdout.flush()

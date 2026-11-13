@@ -39,9 +39,19 @@ FAKE_VARS = (
     "FAKE_SLEEP",
     "FAKE_STDERR",
     "FAKE_STDOUT",
+    "FAKE_STDOUT_BY_PROVIDER",
     "FAKE_OBSERVE_FILE",
     "FAKE_APPEND_OBSERVE_FILE",
 )
+
+
+def single_envelope(provider: str) -> dict:
+    """单 provider 采集信封（fake_baton metadata <provider> --json 的输出形态）。"""
+    return {
+        "baton_version": "1.0.0",
+        "generated_at": "2026-10-16T08:30:00.000Z",
+        "providers": [{"provider": provider, "ok": True, "models": [{"id": "m", "name": "m"}]}],
+    }
 
 
 def fake_config(podium_config):
@@ -209,6 +219,85 @@ async def test_baton_unavailable_502(podium_config) -> None:
         status, error, _headers = await get_json(f"{pod.base_url}/api/providers/opencode/metadata")
         assert status == 502
         assert error["error"]["code"] == "metadata_unavailable"
+
+
+# ---- assembled full-volume endpoint (Issue #184: never spawns, stale-while-revalidate) ----
+
+
+@pytest.mark.asyncio
+async def test_full_endpoint_empty_then_stale(podium_config, monkeypatch, tmp_path) -> None:
+    """空库 → empty + 空信封 + collecting 空数组；条目落库后 → 有数据；行过期 → stale 仍返回旧数据。"""
+    for name in FAKE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FAKE_STDOUT_BY_PROVIDER", json.dumps({"codex": single_envelope("codex")}))
+    async with running_podium(fake_config(podium_config)) as pod:
+        url = f"{pod.base_url}/api/providers/metadata"
+        # 空库：立即返回（不 spawn、不 502）
+        status, body, headers = await get_json(url)
+        assert status == 200
+        assert headers["X-Podium-Cache"] == "empty"
+        assert body["providers"] == []
+        assert body["collecting"] == []
+        # 经单 provider 接口落一条 → 拼装命中
+        status, entry, _h = await get_json(f"{pod.base_url}/api/providers/codex/metadata")
+        assert status == 200, entry
+        status, body, headers = await get_json(url)
+        assert headers["X-Podium-Cache"] == "hit"
+        assert [entry["provider"] for entry in body["providers"]] == ["codex"]
+        assert body["baton_version"] == "1.0.0"
+        assert "generated_at" in body
+        # 缩短 ttl 让行过期 → stale 仍返回旧数据（软过期，不现场采集）
+        from podium.appkeys import KEY_METADATA
+
+        pod.app[KEY_METADATA].ttl = 0
+        status, body, headers = await get_json(url)
+        assert headers["X-Podium-Cache"] == "stale"
+        assert [entry["provider"] for entry in body["providers"]] == ["codex"]
+
+
+@pytest.mark.asyncio
+async def test_full_endpoint_refresh_returns_immediately_and_queues(
+    podium_config, monkeypatch, tmp_path
+) -> None:
+    """refresh=true：立即返回当前拼装结果（不阻塞等采集），后台排队重采。"""
+    for name in FAKE_VARS:
+        monkeypatch.delenv(name, raising=False)
+    observe = tmp_path / "observe.jsonl"
+    monkeypatch.setenv("FAKE_STDOUT_BY_PROVIDER", json.dumps({"codex": single_envelope("codex")}))
+    monkeypatch.setenv("FAKE_APPEND_OBSERVE_FILE", str(observe))
+    async with running_podium(fake_config(podium_config)) as pod:
+        from podium.appkeys import KEY_METADATA_REFRESHER
+
+        url = f"{pod.base_url}/api/providers/metadata"
+        # 预置一条新鲜行（直接落库，不占 spawn 计数）
+        await pod.store.upsert_metadata_snapshots(
+            [
+                {
+                    "cache_key": "codex",
+                    "provider": "codex",
+                    "workdir": None,
+                    "payload": {"provider": "codex", "ok": True},
+                    "collected_at": now_ts(),
+                }
+            ]
+        )
+        refresher = pod.app[KEY_METADATA_REFRESHER]
+        # 名单来源：库里已有条目行（不需要 providers list 兜底）
+        status, body, headers = await get_json(url, params={"refresh": "true"})
+        assert status == 200
+        assert headers["X-Podium-Cache"] == "hit"  # 立即返回当前数据
+        assert [entry["provider"] for entry in body["providers"]] == ["codex"]
+        assert body["collecting"] == ["codex"]  # 后台已排队
+        # 排队的重采随后完成（worker 后台执行）
+        deadline = asyncio.get_running_loop().time() + 5.0
+        while asyncio.get_running_loop().time() < deadline:
+            if refresher.collecting() == []:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("排队重采未在 5 秒内完成")
+        status, body, headers = await get_json(url)
+        assert body["collecting"] == []
 
 
 # ---- list / 404 / cache_key normalization ----

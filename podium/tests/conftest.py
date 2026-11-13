@@ -78,7 +78,9 @@ def podium_config(tmp_path, monkeypatch) -> Config:
     config = load_config(cli_home=str(tmp_path / "podium"))
     # provider 可用性探测循环关闭（Issue #178）：后台 spawn 会污染 metadata
     # 采集测试的 spawn 计数与缓存断言；monitor 行为由 test_provider_monitor 专测
-    return replace(config, provider_monitor_enabled=False)
+    # metadata 巡检循环同理关闭（Issue #184）：预热 / 巡检会主动 spawn 采集；
+    # request 通道（refresh=true 排队）保持可用，行为由 test_metadata_refresher 专测
+    return replace(config, provider_monitor_enabled=False, metadata_refresher_enabled=False)
 
 
 @dataclass

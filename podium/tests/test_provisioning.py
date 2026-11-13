@@ -77,14 +77,14 @@ LAYOUTS = {
 
 
 def make_metadata_stub(layouts: dict | None = None, error: Exception | None = None):
-    """MetadataService 替身：collect() 返回固定信封（含 config_layout）。"""
+    """MetadataService 替身：collect_full() 返回固定信封（含 config_layout）。"""
     use_layouts = layouts if layouts is not None else LAYOUTS
 
     class StubMetadata:
         def __init__(self):
             self.calls = 0
 
-        async def collect(self, *, provider=None, refresh=False):
+        async def collect_full(self):
             self.calls += 1
             if error is not None:
                 raise error

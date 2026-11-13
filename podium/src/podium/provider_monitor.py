@@ -1,16 +1,16 @@
-"""Provider 可用性定期探测与变化推送（Issue #178）。
+"""Provider 可用性定期探测与变化推送（Issue #178；Issue #184 调整联动方式）。
 
 用户先装 Conductor、后装其他 provider 是常态：可用性不能「启动时采一次就
 固化」。本模块起一个后台循环，每轮 spawn `<baton_exec> providers list --json`
 （baton 侧纯本地探测：可执行文件四层解析 + 登录态探测，毫秒级，不 spawn
 agent），与上一轮结果比较：
 
-- 有变化（任一 provider 的 available 翻转）：
-  ① 广播 server 作用域帧 `providers_changed {providers: [{name, available}]}`
-     （客户端 serverEventSync 收到后失效 metadata 查询，provider 下拉自动
-     重拉更新）；
-  ② 失效该 metadata 快照（删除受影响 provider 的快照行 + 全量行），下一次
-     fetchMetadata 强制重采能力清单；
+- 每轮探测成功都把最新快照喂给 on_snapshot 回调（Issue #184：MetadataRefresher
+  据此维护 provider 名单，翻转的 provider 由它单点重采——快照行不再删除，
+  重采成功后 metadata_updated 帧自然补上能力清单）；
+- 有变化（任一 provider 的 available 翻转）：广播 server 作用域帧
+  `providers_changed {providers: [{name, available}]}`（客户端 serverEventSync
+  收到后失效 metadata 查询，provider 下拉自动重拉更新）；
 - 无变化：什么都不做（不推帧不打扰前端）；
 - 首轮只建基线不推帧（podium 启动时前端各查询本来就会拉一次）；
 - baton 不可用（spawn 失败 / 输出无合法信封）：安静跳过本轮，记 warning。
@@ -26,9 +26,9 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Callable
 
 from podium.bus import Bus
-from podium.store import Store
 
 logger = logging.getLogger("podium.provider_monitor")
 
@@ -55,20 +55,20 @@ def parse_providers_snapshot(stdout: bytes) -> dict[str, bool] | None:
 
 
 class ProviderMonitor:
-    """provider 可用性探测循环：spawn → diff → publish + invalidate。"""
+    """provider 可用性探测循环：spawn → diff → publish + 喂快照。"""
 
     def __init__(
         self,
         *,
-        store: Store,
         bus: Bus,
         baton_exec: str,
         interval: float = PROVIDER_MONITOR_INTERVAL_SECONDS,
+        on_snapshot: Callable[[dict[str, bool]], None] | None = None,
     ) -> None:
-        self._store = store
         self._bus = bus
         self._baton_exec = baton_exec
         self._interval = interval
+        self._on_snapshot = on_snapshot
         self._task: asyncio.Task | None = None
         # 上一轮的可用性快照（name → available）；None = 还没建基线
         self._previous: dict[str, bool] | None = None
@@ -98,13 +98,16 @@ class ProviderMonitor:
             await asyncio.sleep(self._interval)
 
     async def probe_once(self) -> bool:
-        """跑一轮探测；有变化时推帧并失效快照。返回本轮是否发现了变化。"""
+        """跑一轮探测；有变化时推帧。返回本轮是否发现了变化。"""
         snapshot = await self._probe()
         if snapshot is None:
             logger.warning("provider 探测无合法输出（baton 不可用或输出异常），跳过本轮")
             return False
         previous = self._previous
         self._previous = snapshot
+        # 每轮都喂最新快照（Issue #184）：MetadataRefresher 维护名单 + 自行判断翻转
+        if self._on_snapshot is not None:
+            self._on_snapshot(snapshot)
         if previous is None:
             # 首轮：只建基线（podium 启动时前端各查询本来就会拉一次）
             return False
@@ -116,9 +119,6 @@ class ProviderMonitor:
             for name, available in snapshot.items()
             if previous.get(name) != available
         }
-        # 失效受影响 provider 的 metadata 快照（能力清单重采才会带上新状态）
-        for name in changed:
-            await self._store.invalidate_metadata_snapshots(name)
         self._bus.publish_server(
             frame={
                 "frame": "providers_changed",
@@ -129,7 +129,7 @@ class ProviderMonitor:
             }
         )
         logger.info(
-            "provider 可用性变化：%s（已广播 providers_changed 并失效 metadata 快照）",
+            "provider 可用性变化：%s（已广播 providers_changed，metadata 单点重采由调度器跟进）",
             ", ".join(
                 f"{name}={'可用' if available else '不可用'}"
                 for name, available in sorted(changed.items())

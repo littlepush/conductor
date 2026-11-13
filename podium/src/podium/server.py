@@ -74,6 +74,7 @@ from podium.appkeys import (
     KEY_DB,
     KEY_EXTENSIONS,
     KEY_METADATA,
+    KEY_METADATA_REFRESHER,
     KEY_PROVISIONING,
     KEY_QUEUE_MANAGER,
     KEY_SPAWN_ENV,
@@ -98,6 +99,7 @@ from podium.logging_setup import (
     print_startup_info,
     print_stopping_info,
 )
+from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
 from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
@@ -218,7 +220,7 @@ async def _lifecycle(app: web.Application) -> None:
     await db.init_schema()
     store = Store(db.connection)
     bus = Bus()
-    metadata_service = MetadataService(store=store, baton_exec=config.baton_exec)
+    metadata_service = MetadataService(store=store, baton_exec=config.baton_exec, bus=bus)
     extensions = ExtensionStore(config.home)
     extensions.ensure_dirs()
     # 启动清理 staging 残留（崩溃 / 被杀留下的孤儿材料——manifest 含令牌明文，
@@ -245,6 +247,14 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_STORE] = store
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
+    # metadata 后台增量调度（Issue #184）：workers 恒起（refresh=true 的排队通道），
+    # 巡检循环受 config 开关控制（测试关闭，行为由 test_metadata_refresher 专测）
+    metadata_refresher = MetadataRefresher(
+        service=metadata_service,
+        store=store,
+        patrol_enabled=config.metadata_refresher_enabled,
+    )
+    app[KEY_METADATA_REFRESHER] = metadata_refresher
     app[KEY_TITLE_TASKS] = set()
     app[KEY_EXTENSIONS] = extensions
     app[KEY_PROVISIONING] = provisioning
@@ -272,12 +282,17 @@ async def _lifecycle(app: web.Application) -> None:
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
     # Provider 可用性定期探测（Issue #178）：后装 provider 界面即时可选——
-    # 有变化时广播 providers_changed 并失效 metadata 快照（测试环境关闭，
-    # cancelled and awaited below on shutdown）
+    # 有变化时广播 providers_changed 并把快照喂给 metadata 调度（翻转的 provider
+    # 单点重采，Issue #184；测试环境关闭，cancelled and awaited below on shutdown）
     monitor: ProviderMonitor | None = None
     if config.provider_monitor_enabled:
-        monitor = ProviderMonitor(store=store, bus=bus, baton_exec=config.baton_exec)
+        monitor = ProviderMonitor(
+            baton_exec=config.baton_exec, bus=bus, on_snapshot=metadata_refresher.observe_snapshot
+        )
+        metadata_refresher.start()
         monitor.start()
+    else:
+        metadata_refresher.start()
     yield
     # Shutdown order (§6.7): reap baton children first (SIGTERM + reap within 10s), then close the database
     cleanup_task.cancel()
@@ -285,6 +300,7 @@ async def _lifecycle(app: web.Application) -> None:
         await cleanup_task
     if monitor is not None:
         await monitor.stop()
+    await metadata_refresher.stop()
     await turn_manager.shutdown_gracefully()
     await db.close()
 
