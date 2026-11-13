@@ -259,6 +259,38 @@ async def test_turn_start_ladder_degrades_effort(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_turn_start_strips_provider_prefix_from_model(workdir: str) -> None:
+    """目录 id 形态的 --model（openai/gpt-5.6-sol）下发前还原成 codex 原生裸名。
+
+    codex 的 model/list 返回裸 id，目录里的 provider 前缀是采集层拼的；
+    带前缀原样下发会被 codex 拒（modelNotFound，GitLab Issue #179）。
+    """
+    provider = make_provider("codex_basic_turn.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), model="openai/gpt-5.6-sol")
+    turn = TurnContext(session_id="cs_1", provider="codex")
+    events = [event async for event in session.prompt(turn, PROMPT)]
+    await session.close()
+
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] != "error"
+    attempts = [line for line in read_markers(workdir) if line.startswith("turn/start:")]
+    assert len(attempts) == 1
+    # 下发的是裸名：目录前缀 openai/ 已拆掉
+    assert "model=gpt-5.6-sol" in attempts[0]
+
+
+def test_native_model_id_variants() -> None:
+    """_native_model_id：目录 id 拆裸名、裸名原样放行、多段前缀取最后一段。"""
+    from baton.providers.codex.session import _native_model_id
+
+    assert _native_model_id("openai/gpt-5.6-sol") == "gpt-5.6-sol"
+    assert _native_model_id("gpt-5.6-sol") == "gpt-5.6-sol"
+    # rpartition 语义：provider 段自身含 / 也取最后一段（对齐 zcode 拆法）
+    assert _native_model_id("account:plan/gpt-x") == "gpt-x"
+
+
+@pytest.mark.asyncio
 async def test_turn_start_all_rejected_errors_out(workdir: str) -> None:
     """全部候选被拒 → error 收尾（合成 turn_finished），不悬挂。"""
     provider = make_provider("codex_reject_turn_start.jsonl")

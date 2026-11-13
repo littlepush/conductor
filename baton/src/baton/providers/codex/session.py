@@ -13,9 +13,11 @@ accepted、终态看事件」同构）。事件经 providers/codex/events.py 翻
 targets 绝对化零重复实现。
 
 model / effort（--model / --thought-level）都是 turn/start 的 turn 级参数且
-持久生效；被拒时走降级梯子（原样 → 去 effort → 去 model），降级原因记入
-model_apply_error / thought_level_apply_error（既有语义：error 事件上报，
-turn 不阻断；全部候选被拒时以 send 被拒的既有路径收尾）。
+持久生效；model 下发前把目录 id（provider_id/model_id 形态）还原成 codex
+原生裸名（_native_model_id，codex 只认裸名）；被拒时走降级梯子
+（原样 → 去 effort → 去 model），降级原因记入 model_apply_error /
+thought_level_apply_error（既有语义：error 事件上报，turn 不阻断；全部候选
+被拒时以 send 被拒的既有路径收尾）。
 
 审批策略：approvalPolicy=never（与 kimi default_mode=yolo、cursor -f、zcode
 默认 yolo 同一原则——编排场景无人值守优先）；命令 / 文件修改 / 权限三类授权
@@ -86,6 +88,19 @@ _SUMMARY_MAX = 50
 # initialize 应答的 userAgent 里 CLI 版本的形态（真机实测：
 # "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
 _USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
+
+
+def _native_model_id(model: str) -> str:
+    """metadata 目录 id（provider_id/model_id 形态）→ codex 原生裸名。
+
+    codex 的模型条目没有 provider 维度，目录里的 `openai/` 前缀是采集层按
+    ModelEntry 契约拼的固定值（metadata/codex_rpc.py），codex 自身只认裸名
+    ——带前缀下发 turn/start 会被拒（modelNotFound，GitLab Issue #179）。
+    取最后一个 `/` 之后的段（zcode 同款拆法）；无 `/` 的裸名原样放行（codex
+    原生形态，直接传也合法）。
+    """
+    _, sep, model_id = model.rpartition("/")
+    return model_id if sep else model
 
 
 class CodexAgentInfo:
@@ -551,7 +566,7 @@ class CodexSession:
             "input": [{"type": "text", "text": content}],
         }
         if self._model:
-            params["model"] = self._model
+            params["model"] = _native_model_id(self._model)
         if self._thought_level:
             params["effort"] = self._thought_level
         return params
