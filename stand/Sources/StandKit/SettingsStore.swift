@@ -22,6 +22,12 @@ public struct StandSettings: Codable, Equatable {
     public var llmApiKey: String?
     /// 自建 LLM 端点使用的模型名
     public var llmModel: String?
+    /// 用户在系统设置里移除登录项后置位（应用检测到「上次生效这次消失」时写入），
+    /// 此后应用不再注册开机自启，尊重用户选择
+    public var loginItemUserDisabled: Bool
+    /// 上次启动结束时登录项是否生效中（nil = 无记忆，老配置升级时无法判断）。
+    /// 与 loginItemUserDisabled 一起支撑登录项同步决策，见 LoginItemSync
+    public var loginItemWasEnabled: Bool?
 
     public init(
         host: String = "127.0.0.1",
@@ -33,7 +39,9 @@ public struct StandSettings: Codable, Equatable {
         notifyWaitingHuman: Bool = true,
         llmBaseUrl: String? = nil,
         llmApiKey: String? = nil,
-        llmModel: String? = nil
+        llmModel: String? = nil,
+        loginItemUserDisabled: Bool = false,
+        loginItemWasEnabled: Bool? = nil
     ) {
         self.host = host
         self.port = port
@@ -45,6 +53,8 @@ public struct StandSettings: Codable, Equatable {
         self.llmBaseUrl = llmBaseUrl
         self.llmApiKey = llmApiKey
         self.llmModel = llmModel
+        self.loginItemUserDisabled = loginItemUserDisabled
+        self.loginItemWasEnabled = loginItemWasEnabled
     }
 
     enum CodingKeys: String, CodingKey {
@@ -57,6 +67,8 @@ public struct StandSettings: Codable, Equatable {
         case llmBaseUrl = "llm_base_url"
         case llmApiKey = "llm_api_key"
         case llmModel = "llm_model"
+        case loginItemUserDisabled = "login_item_user_disabled"
+        case loginItemWasEnabled = "login_item_was_enabled"
     }
 
     /// 手工编辑的文件可能缺字段：缺了的键用默认值补上，整体损坏才交给上层处理
@@ -73,6 +85,8 @@ public struct StandSettings: Codable, Equatable {
         llmBaseUrl = try container.decodeIfPresent(String.self, forKey: .llmBaseUrl)
         llmApiKey = try container.decodeIfPresent(String.self, forKey: .llmApiKey)
         llmModel = try container.decodeIfPresent(String.self, forKey: .llmModel)
+        loginItemUserDisabled = try container.decodeIfPresent(Bool.self, forKey: .loginItemUserDisabled) ?? defaults.loginItemUserDisabled
+        loginItemWasEnabled = try container.decodeIfPresent(Bool.self, forKey: .loginItemWasEnabled)
     }
 
     /// 端口合法范围 1–65535，host 不能为空

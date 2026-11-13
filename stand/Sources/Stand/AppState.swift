@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import Foundation
-import ServiceManagement
 import StandKit
 
 /// stand 的运行状态。菜单栏图标与菜单状态行都从这里取。
@@ -173,17 +172,6 @@ final class StandAppState: ObservableObject {
     /// 打开设置窗口（菜单「Settings…」入口）
     func openSettings() {
         settingsWindowController.show()
-    }
-
-    /// 首次启动一次性注册开机自启（§3.3）：只在 stand.json 首次创建的那次启动调用。
-    /// 之后任何启动都不再注册——用户在系统设置里移除登录项后，应用尊重选择、不反复注册。
-    /// 注册失败不打断启动，只发一条系统通知提示用户手动添加。
-    func registerLaunchAtLoginOnFirstLaunch() {
-        do {
-            try SMAppService.mainApp.register()
-        } catch {
-            notifier.notifyLaunchAtLoginRegistrationFailed()
-        }
     }
 
     /// 查询当前在途会话数（设置窗口应用前的中断确认用，§4.13）。

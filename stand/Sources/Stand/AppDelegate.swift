@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ServiceManagement
 import StandKit
 
 /// 应用委托：开机后按配置自动拉起 podium；单实例检查；把「退出」和外部信号收进同一条清理链。
@@ -35,19 +36,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         installSignalHandlers()
-        // 首次启动生成默认配置文件（人可读写，之后可手工编辑）。
-        // 这一次启动同时把登录项注册进系统（§3.3 一次性注册）：
-        // 之后任何启动都不再注册——用户在系统设置里移除登录项后，应用尊重选择。
+        // 首次启动生成默认配置文件（人可读写，之后可手工编辑）
         let firstLaunch = !appState.settingsStore.exists
         if firstLaunch {
             try? appState.settingsStore.save(.default)
-            appState.registerLaunchAtLoginOnFirstLaunch()
         }
+        // 登录项同步（Issue #181）：开发构建不碰登录项；正式安装幂等重注册自愈
+        // 被污染的记录；用户在系统设置里移除后尊重选择不再注册。决策规则见 LoginItemSync
+        syncLaunchAtLogin(firstLaunch: firstLaunch)
         // 通知授权与统计 / 在途任务轮询：podium 不在线时错误静默，起来后自动有数据
         appState.notifier.prepare()
         appState.poller.start()
         if appState.supervisor.settingsProvider().autoStartPodium {
             appState.supervisor.start()
+        }
+    }
+
+    /// 登录项同步（Issue #181）：每次启动按 LoginItemSync 的决策对系统登录项做一次
+    /// 对齐。注册失败不打断启动，只发一条系统通知提示用户手动添加；决策产生的
+    /// 记忆变化（wasEnabled 快照 / userDisabled 置位）写回 stand.json。
+    private func syncLaunchAtLogin(firstLaunch: Bool) {
+        guard let appState else { return }
+        var settings = (try? appState.settingsStore.load()) ?? .default
+        let context = LoginItemSync.Context(
+            bundleURL: Bundle.main.bundleURL,
+            systemStatus: SMAppService.mainApp.status,
+            isFirstLaunch: firstLaunch,
+            userDisabled: settings.loginItemUserDisabled,
+            wasEnabledLastLaunch: settings.loginItemWasEnabled
+        )
+        let decision = LoginItemSync.decide(context)
+        switch decision.action {
+        case .register:
+            do {
+                try SMAppService.mainApp.register()
+            } catch {
+                appState.notifier.notifyLaunchAtLoginRegistrationFailed()
+            }
+        case .markUserDisabled:
+            settings.loginItemUserDisabled = true
+        case .none:
+            break
+        }
+        // wasEnabled 只有决策给出新快照（非 nil）或 userDisabled 刚置位时才落盘，
+        // 避免「保守不动作」的场合把无记忆写成 false、丢失「无法判断」语义
+        if decision.action == LoginItemSync.Action.markUserDisabled || decision.wasEnabled != nil {
+            settings.loginItemWasEnabled = decision.wasEnabled
+            try? appState.settingsStore.save(settings)
         }
     }
 
