@@ -292,11 +292,12 @@ def test_native_model_id_variants() -> None:
 
 @pytest.mark.asyncio
 async def test_turn_start_sends_sandbox_policy(workdir: str) -> None:
-    """turn/start 带沙箱策略（Issue #182）：开网络 + ~/.agents 进可写根。
+    """turn/start 带沙箱策略（Issue #187）：dangerFullAccess 全放开。
 
-    workspace-write 默认禁网（实测连 DNS 都拦）且只可写工作区——glab 等
-    网络命令与技能临时文档全挂；沙箱策略只能在 turn/start 的 sandboxPolicy
-    里给（thread/start 的 sandbox 只有枚举形态，0.169.0-alpha.11.1 schema）。
+    受限沙箱（#182 的 workspace-write）实测把 Chrome（子进程继承 seatbelt
+    档案启动即死）、swift test（嵌套沙箱被拒）、git worktree（.git 只读）
+    全拦下；编排场景与 kimi / zcode / cursor 的无沙箱形态对齐。turn 级
+    覆盖还负责把旧版本 binding 恢复的线程抬到全放开。
     """
     provider = make_provider("codex_basic_turn.jsonl")
     await provider.start()
@@ -309,7 +310,7 @@ async def test_turn_start_sends_sandbox_policy(workdir: str) -> None:
     assert session.sandbox_apply_error is None  # 当前 fake（模拟新版）接受
     attempts = [line for line in read_markers(workdir) if line.startswith("turn/start:")]
     assert len(attempts) == 1
-    assert "sandbox=True" in attempts[0]
+    assert "sandbox=dangerFullAccess" in attempts[0]
 
 
 @pytest.mark.asyncio
@@ -317,8 +318,9 @@ async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str) -> None:
     """sandboxPolicy 被拒（旧版 codex）→ 梯子去掉后成功：降级原因记录。
 
     梯子顺序：原样 → 去 effort → 去 model → 去 sandboxPolicy——model 与
-    effort 优先于网络保住（成功的那次两者都还在）；沙箱回退默认禁网，
-    sandbox_apply_error 上报可见，thought_level / model 不降级。
+    effort 优先保住（成功的那次两者都还在）；沙箱回退线程建线程时的值
+    （新线程同为全放开），sandbox_apply_error 上报可见，thought_level /
+    model 不降级。
     """
     provider = make_provider("codex_reject_sandbox.jsonl")
     await provider.start()
@@ -338,7 +340,7 @@ async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str) -> None:
     # marker；成功的那次不带 sandboxPolicy 但带 model 与 effort
     attempts = [line for line in read_markers(workdir) if line.startswith("turn/start:")]
     assert len(attempts) == 1
-    assert "sandbox=False" in attempts[0]
+    assert "sandbox=absent" in attempts[0]
     assert "model=gpt-6.1-sol" in attempts[0]
     assert "effort=ultra" in attempts[0]
 

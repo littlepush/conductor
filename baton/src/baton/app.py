@@ -194,8 +194,8 @@ async def probe_main(
     )
     if model_event is not None:
         renderer.render(model_event)
-    # 沙箱降级行（codex，Issue #182）：同位——旧版 codex 拒 sandboxPolicy 时
-    # 用户要能看到「网络未放开」，而不是静默回退
+    # 沙箱降级行（codex，Issue #187）：同位——旧版 codex 拒 sandboxPolicy 时
+    # 用户要能看到「沙箱未放开」，而不是静默回退
     sandbox_event = sandbox_error_event(
         session, session_id, provider_name, session.baton_instance, session.agent_session_id
     )
@@ -307,7 +307,7 @@ def sandbox_error_event(
     baton_instance: str,
     agent_session_id: str,
 ) -> BatonEvent | None:
-    """构造沙箱降级 error 事件（run / probe 共用，Issue #182）。
+    """构造沙箱降级 error 事件（run / probe 共用，Issue #187）。
 
     session.sandbox_apply_error 非空 → 返回 error 事件（code=
     sandbox_apply_failed，recoverable=true，message = 降级原因）；为空
@@ -649,8 +649,8 @@ async def run_main(
         )
         if model_event is not None:
             yield model_event
-        # 沙箱降级 error 先于 session_started 上行（codex，Issue #182；同硬指标位：
-        # 旧版 codex 拒 sandboxPolicy 时回退默认禁网要可见，不静默）
+        # 沙箱降级 error 先于 session_started 上行（codex，Issue #187；同硬指标位：
+        # 旧版 codex 拒 sandboxPolicy 时回退线程沙箱要可见，不静默）
         sandbox_event = sandbox_error_event(
             session,
             session_id,

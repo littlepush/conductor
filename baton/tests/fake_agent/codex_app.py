@@ -151,7 +151,8 @@ class FakeCodexApp:
             turn_id = f"turn_fake_{self._turn_seq}"
             model = params.get("model")
             effort = params.get("effort")
-            sandbox = "sandboxPolicy" in params
+            policy = params.get("sandboxPolicy")
+            sandbox = str(policy.get("type")) if isinstance(policy, dict) else "absent"
             self._mark(f"turn/start:{turn_id}:model={model}:effort={effort}:sandbox={sandbox}")
             self._respond(request_id, {"turn": {"id": turn_id, "status": "inProgress"}})
             self._notify(

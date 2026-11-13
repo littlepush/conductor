@@ -830,17 +830,19 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
 
 ### 审批策略与人工请求
 
-- 会话固定 `approvalPolicy=never + sandbox=workspace-write`（与 kimi
+- 会话固定 `approvalPolicy=never + sandbox=danger-full-access`（与 kimi
   default_mode=yolo、cursor `-f`、zcode 默认 yolo 同一原则：编排场景无人值守
-  优先）；实测该组合下命令与文件写入全程无审批往返；
-- **沙箱网络与可写根（Issue #182）**：workspace-write 默认禁网（实测连 DNS
-  都拦）且只可写工作区——glab 等网络命令与技能临时文档（`$HOME/.agents`）
-  全挂，codex 成了唯一被限制的 provider。每轮 `turn/start` 固定带
-  `sandboxPolicy {workspaceWrite, networkAccess=true, writableRoots=[~/.agents]}`
-  （thread/start 的 `sandbox` 只有枚举形态，网络与可写根只能走 turn/start 的
-  sandboxPolicy，0.169.0-alpha.11.1 官方 schema + 真机实测）；文件写入边界
-  保持（其余路径仍不可写）。旧版 codex 拒该字段时降级梯子去掉重试（回退
-  默认禁网），降级原因以 `sandbox_apply_failed` error 事件上报（与
+  优先，无沙箱形态对齐）；实测该组合下命令与文件写入全程无审批往返；
+- **沙箱全放开（Issue #187，取代 #182 的 workspace-write + 开网络）**：
+  受限沙箱实测拦下太多正常操作——Chrome 子进程继承 seatbelt 档案启动即死
+  （playwright / computer use 全挂）、`swift test` 嵌套沙箱被拒
+  （`sandbox_apply: Operation not permitted`）、`.git` 只读导致
+  `git worktree` 不可用；加可写根救不了 Chrome（要写的位置遍布
+  `~/Library`），只能不套沙箱。thread/start 固定 `danger-full-access`，
+  每轮 `turn/start` 再带 `sandboxPolicy {dangerFullAccess}`（把旧版本
+  binding 恢复的线程也抬到全放开——thread/resume 沿用建线程时的沙箱）。
+  旧版 codex 拒该字段时降级梯子去掉重试（新线程同为全放开不受影响），
+  降级原因以 `sandbox_apply_failed` error 事件上报（与
   thought_level / model 降级同语义，session_started 前上行）；
 - 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
   options[{label, description}]}，itemId 归一为 tool_call_id（未决去重走标识

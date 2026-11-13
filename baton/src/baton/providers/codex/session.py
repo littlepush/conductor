@@ -4,7 +4,7 @@
 spawn（三层解析出的 codex 路径 + `app-server`）→ initialize 握手（clientInfo，
 应答带 userAgent / codexHome，随后主动推 account/updated 等通知）→ initialized
 通知 → binding 为空走 thread/start（approvalPolicy=never + sandbox=
-workspace-write）、命中 binding 走 thread/resume（threadId 方式）。
+danger-full-access）、命中 binding 走 thread/resume（threadId 方式）。
 
 prompt() 与 ACP 的最大结构差异：turn/start 的应答只是受理确认（result.turn
 带 turn id），turn 终态完全靠事件流的 turn/completed 通知判（zcode「应答只有
@@ -21,9 +21,11 @@ model_apply_error / thought_level_apply_error / sandbox_apply_error
 既有路径收尾）。
 
 审批策略：approvalPolicy=never（与 kimi default_mode=yolo、cursor -f、zcode
-默认 yolo 同一原则——编排场景无人值守优先）；沙箱在 thread/start 的
-workspace-write 基础上由 turn/start 的 sandboxPolicy 开网络并放开 ~/.agents
-可写（Issue #182，详见 _turn_start_params）；命令 / 文件修改 / 权限三类授权
+默认 yolo 同一原则——编排场景无人值守优先）；沙箱 thread/start 固定
+danger-full-access（Issue #187：受限沙箱下 Chrome 子进程继承 seatbelt 档案
+启动即死、swift test 嵌套沙箱被拒，与 kimi / zcode / cursor 的无沙箱形态对齐），
+turn/start 再带同值 sandboxPolicy 覆盖旧 binding 恢复的线程（详见
+_turn_start_params）；命令 / 文件修改 / 权限三类授权
 反向请求在 never 下不触发，链路仍按协议实现（策略变化时自然生效）。
 提问类反向请求（item/tool/requestUserInput）在 never 下照常出现，挂起上报等
 server 决定；载荷的 itemId 用作 tool_call_id（未决去重的标识键），item 到达
@@ -42,7 +44,6 @@ import logging
 import re
 import time
 from dataclasses import replace
-from pathlib import Path
 
 from baton.catalog import (
     ProviderEntry,
@@ -92,11 +93,6 @@ _SUMMARY_MAX = 50
 # initialize 应答的 userAgent 里 CLI 版本的形态（真机实测：
 # "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
 _USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
-
-# 沙箱追加可写根（Issue #182）：全部技能约定的临时文档目录（$HOME/.agents/
-# research 等）。workspace-write 默认只允许写工作区，不放开这里的话 codex 是
-# 全部 provider 里唯一写不了技能临时文档的一个
-SKILL_DOC_WRITABLE_ROOT = str(Path.home() / ".agents")
 
 
 def _native_model_id(model: str) -> str:
@@ -256,7 +252,7 @@ class CodexSession:
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
-        # 档位 / 模型 / 沙箱降级原因（设计 D4 / Issue #21 语义；沙箱见 #182）
+        # 档位 / 模型 / 沙箱降级原因（设计 D4 / Issue #21 语义；沙箱见 #187）
         self.thought_level_apply_error: str | None = None
         self.model_apply_error: str | None = None
         self.sandbox_apply_error: str | None = None
@@ -369,7 +365,7 @@ class CodexSession:
                 {
                     "cwd": self._workdir,
                     "approvalPolicy": "never",
-                    "sandbox": "workspace-write",
+                    "sandbox": "danger-full-access",
                 },
             )
             self.resumed = "new"
@@ -572,23 +568,19 @@ class CodexSession:
     async def _turn_start_params(self, content: str) -> dict:
         """turn/start 参数：input 文本块 + 显式 model / effort（有则带）+ 沙箱策略。
 
-        沙箱策略（Issue #182）：thread/start 的 workspace-write 默认禁网（实测
-        连 DNS 都拦）且只允许写工作区——glab 等网络命令与技能临时文档
-        （$HOME/.agents）全部失败，codex 成了唯一被限制的 provider（kimi
-        yolo / zcode yolo / cursor -f / opencode 均无沙箱）。turn 级覆盖：
-        开网络 + 把 $HOME/.agents 加进可写根；文件写入边界保持（其余路径
-        仍不可写）。协议依据：thread/start 的 sandbox 只有枚举形态，
-        networkAccess / writableRoots 只能放 turn/start 的 sandboxPolicy
-        （0.169.0-alpha.11.1 官方 JSON Schema）。
+        沙箱策略（Issue #187）：danger-full-access——受限沙箱（#182 的
+        workspace-write）实测把 Chrome、swift test、git worktree 全拦下：子进程
+        继承 seatbelt 档案启动即死，加可写根救不了 Chrome（要写的位置遍布
+        ~/Library）。编排场景无人值守 + 固定工作目录，与 kimi yolo / zcode
+        yolo / cursor -f / opencode 的无沙箱形态对齐。thread/start 已固定
+        同值，turn 级再带一次 sandboxPolicy {dangerFullAccess}：把旧版本
+        binding 恢复的线程（thread/resume 沿用建线程时的沙箱）也抬到全放
+        开；旧版 codex 拒该字段时降级梯子去掉重试（新线程不受影响）。
         """
         params: dict = {
             "threadId": self.agent_session_id,
             "input": [{"type": "text", "text": content}],
-            "sandboxPolicy": {
-                "type": "workspaceWrite",
-                "networkAccess": True,
-                "writableRoots": [SKILL_DOC_WRITABLE_ROOT],
-            },
+            "sandboxPolicy": {"type": "dangerFullAccess"},
         }
         if self._model:
             params["model"] = _native_model_id(self._model)
@@ -600,8 +592,8 @@ class CodexSession:
         self, failed_params: dict, first_error: RpcError
     ) -> tuple[dict, dict[str, Exception]]:
         """turn/start 降级梯子：原样被拒后去掉 effort、再去掉 model、最后去
-        sandboxPolicy 重试（旧版 codex 不认该字段时回退默认禁网，模型与档位
-        优先于网络保住）。
+        sandboxPolicy 重试（旧版 codex 不认该字段时回退 thread 级沙箱——新
+        线程同为全放开不受影响，模型与档位优先保住）。
 
         返回（首个成功的应答, 降级记录 {键名: 拒绝异常}）；全部被拒时把最后
         一个异常抛回调用方（走 send 被拒的既有 error 收尾路径）。
@@ -634,8 +626,9 @@ class CodexSession:
             )
         if "sandboxPolicy" in degraded:
             self.sandbox_apply_error = (
-                "sandbox_apply_failed: 沙箱策略（开网络 + ~/.agents 可写）设置被拒"
-                f"（{degraded['sandboxPolicy']}）（未生效——回退 workspace-write 默认禁网）"
+                "sandbox_apply_failed: 沙箱策略（danger-full-access）设置被拒"
+                f"（{degraded['sandboxPolicy']}）"
+                "（本 turn 未生效——回退线程建线程时的沙箱，新线程同为全放开）"
             )
 
     async def cancel(self) -> None:
