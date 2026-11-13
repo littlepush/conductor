@@ -659,6 +659,72 @@ def test_detector_routing_open_domain_warns() -> None:
     assert any("loop_check" in w and "loop" in w and "开放取值" in w for w in warnings)
 
 
+# ---- 规则级 reset 声明（Issue #158：进入 watch 的转移宣告新一轮循环） ----
+
+
+def make_loop_body_with_scrap() -> dict:
+    """make_loop_body 附加一个作废步骤 scrap（otherwise 回 a 并声明 reset）。"""
+    body = make_loop_body()
+    body["steps"]["scrap"] = {
+        "provider": "fake",
+        "config": "作废重来",
+        "routing": [{"when": "otherwise", "to": "a", "reset": True}],
+    }
+    return body
+
+
+def test_reset_rule_valid_target_passes() -> None:
+    """reset 合法形态：单目标、目标是 detector 的 watch、布尔值。"""
+    validate_template(make_loop_body_with_scrap())
+
+
+def test_reset_rule_rejects_non_bool() -> None:
+    body = make_loop_body_with_scrap()
+    body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "a", "reset": "yes"}]
+    expect_invalid(body, "reset 必须是布尔值")
+
+
+def test_reset_rule_rejects_target_list() -> None:
+    body = make_loop_body_with_scrap()
+    body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": ["a", "scrap"], "reset": True}]
+    expect_invalid(body, "reset 只允许单目标规则")
+
+
+def test_reset_rule_rejects_end_target() -> None:
+    body = make_loop_body_with_scrap()
+    body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "end", "reset": True}]
+    expect_invalid(body, 'reset 不允许指向 "end"')
+
+
+def test_reset_rule_rejects_continue_combo() -> None:
+    body = make_loop_body_with_scrap()
+    body["steps"]["scrap"]["routing"] = [
+        {"when": "otherwise", "to": "a", "reset": True, "continue": True}
+    ]
+    expect_invalid(body, "reset 不允许与 continue 组合")
+
+
+def test_reset_rule_rejects_non_watch_target() -> None:
+    """reset 的目标不是任何 detector 的 watch：声明无效果，拒收。"""
+    body = make_loop_body_with_scrap()
+    body["steps"]["plain"] = {"provider": "fake", "config": "无关步骤"}
+    body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "plain", "reset": True}]
+    expect_invalid(body, "不是任何 loop_count_detector 的 watch")
+
+
+def test_detector_self_reset_on_false_warns() -> None:
+    """detector 判 false 回 watch 的转移声明 reset 且 limit ≥ 2：轮内计数每轮归零、
+    恒判 false（作者显式制造无限循环）——不拒收，warning 提示确认。"""
+    body = make_loop_body()
+    body["steps"]["loop_check"]["routing"] = [
+        {"when": [{"output": "loop", "op": "match", "value": False}], "to": "a", "reset": True},
+        {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"},
+    ]
+    validate_template(body)  # 结构合法（保存放行）
+    warnings = compute_warnings(body)
+    assert any("loop_check" in w and "reset" in w and "恒判 false" in w for w in warnings)
+
+
 def test_detector_migration_from_early_v3_condition() -> None:
     """迁移（Issue #137 + #151）：旧 type=condition（嵌套声明 + 两值 enum 条目）拍平为新形态，
     路由字面量从旧枚举值改写为内置布尔条目 loop 上的 match 原子。"""

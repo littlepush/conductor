@@ -24,6 +24,7 @@ from podium.conductor.jobs import JobOutcome
 from podium.conductor.resume import (
     chain_turn_ids,
     decide_resume,
+    rebuild_bases,
     rebuild_iterations,
     resolve_max_resume_depth,
     resolve_on_abnormal_exit,
@@ -248,6 +249,63 @@ async def test_rebuild_iterations_takes_max_per_step(store) -> None:
         created_at=now_ts(),
     )
     assert await rebuild_iterations(store, ["t2", "t1"]) == {"a": 3}
+
+
+@pytest.mark.asyncio
+async def test_rebuild_bases_replays_recorded_resets(store) -> None:
+    """detector 的轮基准从转移审计行回放（Issue #158）：链上旧 turn 先处理、
+    同一 turn 内按审计行 id 序（求值顺序），同一 detector 的最后一次重置生效。"""
+    await make_session(store)
+    await make_turn(store, "t1")
+    await make_turn(store, "t2", resumed_from="t1")
+    for detail in (
+        '{"job_status": "completed", "rules": [], "resets": [{"detector": "loop_check", "watch": "review", "base": 2, "kind": "auto"}]}',
+        '{"job_status": "completed", "rules": [], "resets": [{"detector": "loop_check", "watch": "review", "base": 4, "kind": "auto"}, {"detector": "other_check", "watch": "x", "base": 1, "kind": "explicit"}]}',
+    ):
+        await store.insert_job_transition(
+            turn_id="t1",
+            from_job_id="j1",
+            step_id="loop_check",
+            matched=1,
+            detail_json=detail,
+            next_step_id="manual",
+            created_at=now_ts(),
+        )
+    await store.insert_job_transition(
+        turn_id="t2",
+        from_job_id="j2",
+        step_id="loop_check",
+        matched=1,
+        detail_json=(
+            '{"job_status": "completed", "rules": [], "resets": '
+            '[{"detector": "loop_check", "watch": "review", "base": 6, "kind": "auto"}]}'
+        ),
+        next_step_id="manual",
+        created_at=now_ts(),
+    )
+    # 链上最后一条重置生效（t2 的 base=6 覆盖 t1 的 2、4）；other_check 取 t1 的 1
+    assert await rebuild_bases(store, ["t2", "t1"]) == {"loop_check": 6, "other_check": 1}
+    # 无重置记录的 turn：空（轮基准默认 0，行为与旧协议一致）
+    await make_turn(store, "t3", resumed_from="t2")
+    assert await rebuild_bases(store, ["t3"]) == {}
+
+
+@pytest.mark.asyncio
+async def test_rebuild_bases_skips_damaged_detail_rows(store) -> None:
+    """审计行 detail_json 损坏（非 JSON / 缺 resets）：跳过不抛错。"""
+    await make_session(store)
+    await make_turn(store, "t1")
+    for detail in ("not-json", '{"job_status": "completed"}', ""):
+        await store.insert_job_transition(
+            turn_id="t1",
+            from_job_id="j1",
+            step_id="loop_check",
+            matched=None,
+            detail_json=detail,
+            next_step_id=None,
+            created_at=now_ts(),
+        )
+    assert await rebuild_bases(store, ["t1"]) == {}
 
 
 # ---- Resume decision ----

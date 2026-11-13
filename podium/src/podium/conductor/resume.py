@@ -134,6 +134,37 @@ async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
     return iterations
 
 
+async def rebuild_bases(store, chain: list[str]) -> dict[str, int]:
+    """The round base of each loop-count detector (Issue #158).
+
+    The reset events are read back from the transition audit rows: the engine
+    records what it applied into detail_json.resets (detector / watch / base /
+    kind) at the moment of the reset, so the rebuild replays the recorded
+    values instead of deriving them from the job rows — under parallel waves
+    the recorded value is the authoritative one. Links replay oldest first and
+    rows in ascending id (the evaluation order); the last reset of a detector
+    wins.
+    """
+    bases: dict[str, int] = {}
+    for turn_id in reversed(chain):
+        for row in await store.list_job_transitions_by_turn(turn_id):
+            try:
+                detail = json.loads(str(row.get("detail_json") or "{}"))
+            except json.JSONDecodeError:
+                continue
+            resets = detail.get("resets") if isinstance(detail, dict) else None
+            if not isinstance(resets, list):
+                continue
+            for item in resets:
+                if not isinstance(item, dict):
+                    continue
+                detector = item.get("detector")
+                base = item.get("base")
+                if isinstance(detector, str) and isinstance(base, int):
+                    bases[detector] = base
+    return bases
+
+
 def has_outgoing_transition(template: dict, step_id: str) -> bool:
     """Whether the step still has a follow-up path (at least one branch of its routing tables entering a step).
 

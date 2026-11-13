@@ -76,6 +76,7 @@ from podium.conductor.renderer import (
 )
 from podium.conductor.resume import ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
+from podium.conductor.resume import rebuild_bases as resume_rebuild_bases
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
 from podium.conductor.templates import (
     BUILTIN_RESPONSE_KEY_SUFFIX,
@@ -427,6 +428,9 @@ class Engine:
         user_text = blocks_to_user_text(prompt_blocks)
         seq_box = {"value": 0}
         iterations: dict[str, int] = {}
+        # detector 的轮基准（Issue #158）：求值 = 本轮执行次数（累计数 − 轮基准）≥
+        # limit；重置 = 把当前累计数写入基准。接续 turn 从 transition 审计行重建。
+        bases: dict[str, int] = {}
         # Activation registration counters: wave_seq is the wave number (T2
         # semantics: waves are only created by fan-out evaluations; a
         # single-target arrival belongs to the wave of its source job; the
@@ -754,7 +758,10 @@ class Engine:
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     watch = str(step.get("watch"))
                     limit = int(step.get("limit", 1))
-                    reached = iterations.get(watch, 0) >= limit
+                    # 本轮执行次数 = 累计数 − 轮基准（轮基准由重置事件推进，见
+                    # _evaluate_transition；未重置时为 0，行为与旧协议一致）
+                    round_count = iterations.get(watch, 0) - bases.get(current_step, 0)
+                    reached = round_count >= limit
                     value = "true" if reached else "false"
                     job_id = new_job_id()
                     now = now_ts()
@@ -776,7 +783,8 @@ class Engine:
                             [
                                 {
                                     "type": "text",
-                                    "text": f"{watch} 执行 {iterations.get(watch, 0)} 次，上限 {limit}",
+                                    "text": f"{watch} 本轮执行 {round_count} 次"
+                                    f"（累计 {iterations.get(watch, 0)}），上限 {limit}",
                                 }
                             ],
                             ensure_ascii=False,
@@ -1065,6 +1073,8 @@ class Engine:
                     prev_output=prev_output,
                     iteration=iterations[current_step],
                     tables=tables_by_step.get(current_step, []),
+                    iterations=iterations,
+                    bases=bases,
                     source_wave=item["wave_seq"],
                     wave_box=wave_box,
                     activation_seq_box=activation_seq_box,
@@ -1253,6 +1263,9 @@ class Engine:
                 # Iteration counts are rebuilt along the continuation chain
                 # (accumulated over every link; the loop-check steps read them)
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
+                # detector 的轮基准沿接续链重建（读取转移审计行里记录的重置事件，
+                # Issue #158；判 true 跳出后中断再接续时，新一轮计数不丢失）
+                bases.update(await resume_rebuild_bases(self._store, chain))
                 # The activation registration counter is rebuilt from this turn's
                 # existing rows (subsequent transition hits of the continuation keep
                 # writing rows); targets of unconsumed pending activations of the old
@@ -1934,6 +1947,8 @@ class Engine:
         prev_output,
         iteration,
         tables,
+        iterations: dict[str, int],
+        bases: dict[str, int],
         source_wave,
         wave_box,
         activation_seq_box,
@@ -2095,6 +2110,9 @@ class Engine:
             extracted=extracted_output,
             response_text=prev_output,
             tables=tables,
+            steps=template.get("steps") or {},
+            iterations=iterations,
+            bases=bases,
             source_wave=source_wave,
             wave_box=wave_box,
             activation_seq_box=activation_seq_box,
@@ -2115,6 +2133,9 @@ class Engine:
         extracted,
         response_text,
         tables,
+        steps: dict,
+        iterations: dict[str, int],
+        bases: dict[str, int],
         source_wave: int,
         wave_box: dict,
         activation_seq_box: dict,
@@ -2146,7 +2167,11 @@ class Engine:
         transaction; the audit detail records matched per rule (a non-hit
         rule has matched=false, which can answer "why does the join not wait
         for a certain path"), and next_step_id records the first target in
-        activation order.
+        activation order. The audit detail also carries the loop-count reset
+        events applied by this transition (Issue #158: detail.resets — the
+        round base a detector starts counting from; the auto reset fires when
+        a detector judged true and every target leaves the watched step, the
+        explicit reset fires when a rule declaring reset:true hit).
         """
         detail_rules: list[dict] = []
         targets: list[str] = []  # activation targets (deduplicated, in activation order)
@@ -2190,6 +2215,60 @@ class Engine:
             if not rule.get("continue", False):
                 break  # a hit ends the evaluation (the default semantics)
 
+        # ---- 计数重置（Issue #158）：轮基准推进。重置事件随转移审计行落库
+        # （detail_json.resets：detector / watch / base / kind），接续重建
+        # （resume.rebuild_bases）按审计行 id 序读取、后者覆盖前者，不从 job
+        # 行推算——并行交错下「当时累计数」以引擎落库值为准。
+        resets: list[dict] = []
+        # 显式重置：命中规则声明 reset:true（静态校验保证单目标且目标是某
+        # detector 的 watch）——走这条边进入即宣告新一轮开始
+        for detail_rule in detail_rules:
+            if not detail_rule["matched"]:
+                continue
+            rule = rules[detail_rule["index"]]
+            if rule.get("reset") is not True:
+                continue
+            rule_targets = branch_step_targets(rule)
+            if len(rule_targets) != 1:
+                continue
+            for det_id, det in steps.items():
+                if (
+                    isinstance(det, dict)
+                    and det.get("type") == LOOP_COUNT_DETECTOR_TYPE
+                    and det.get("watch") == rule_targets[0]
+                ):
+                    watch = str(det.get("watch"))
+                    bases[det_id] = iterations.get(watch, 0)
+                    resets.append(
+                        {
+                            "detector": det_id,
+                            "watch": watch,
+                            "base": bases[det_id],
+                            "kind": "explicit",
+                        }
+                    )
+        # 自动重置：来源步骤是 detector、本轮判 true（达到上限）、全部转移目标
+        # 都不是 watch（跳出循环体，to:"end" 无目标视同跳出）——循环结束即
+        # 计数清零，下一轮重新计数；判 false 或目标含 watch 不清零
+        from_def = steps.get(from_step)
+        loop_value = (extracted or {}).get(DETECTOR_LOOP_ENTRY)
+        if (
+            isinstance(from_def, dict)
+            and from_def.get("type") == LOOP_COUNT_DETECTOR_TYPE
+            and loop_value is True
+            and all(t != from_def.get("watch") for t in targets)
+        ):
+            watch = str(from_def.get("watch"))
+            bases[from_step] = iterations.get(watch, 0)
+            resets.append(
+                {
+                    "detector": from_step,
+                    "watch": watch,
+                    "base": bases[from_step],
+                    "kind": "auto",
+                }
+            )
+
         if not tables:
             # A step without a routing table = a terminal step: completing is a
             # successful ending (handed to the wave completion decision)
@@ -2232,7 +2311,8 @@ class Engine:
             step_id=from_step,
             matched=matched_index,
             detail_json=json.dumps(
-                {"job_status": job_status, "rules": detail_rules}, ensure_ascii=False
+                {"job_status": job_status, "rules": detail_rules, "resets": resets},
+                ensure_ascii=False,
             ),
             next_step_id=targets[0] if targets else None,
             created_at=now_ts(),

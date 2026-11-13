@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6） |
+| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4） |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -223,8 +223,9 @@ formatter job 计入合计，同步骤重入排队）：
   `to: "end"`、终态步骤。覆盖检查（保存响应的 `warnings`，不阻断）：enum 条
   件的字面量 / in 并集必须覆盖取值域（缺的值点名提示）；开放取值条目
   （string / number / 清单）的表必须有默认规则或 `when: true`（独占）；多条
-  同目标且不带 continue 的规则仅首条可达（排序即优先级，提示）；从 entry 不
-  可达的步骤同样提示。
+  同目标且不带 continue 的规则仅首条可达（排序即优先级，提示）；detector
+  判 false 回 `watch` 的规则声明 `reset` 且 `limit` ≥ 2 时恒判 false 提示
+  （Issue #158）；从 entry 不可达的步骤同样提示。
 
 保留字：`"end"` / `"failed"` 不允许作为步骤名（failed 为兼容旧数据保留拒
 收）；`main` / `_main` 是对话槽位保留名；步骤名以 `__formatter` 结尾被拒。
@@ -255,10 +256,33 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
   值用 JSON 布尔——与普通条目的 routingCondition 完全同构，v3 的字符串字面
   量特设规则已删除。**不声明 outputs**（保存拒收）：内置条目是机制固有的，
   不是作者自由度；
-- 求值：本 turn 内 `watch` 步骤的执行次数 ≥ `limit` → `true`，否则
-  `false`；执行计数沿接续链继承（接续后循环上限仍生效）；
+- 求值：**本轮执行次数**（`watch` 步骤的累计执行次数 − 该 detector 的轮基
+  准）≥ `limit` → `true`，否则 `false`。计数的三个明确口径（Issue #158）：
+  (a) 计数挂在 `watch` 步骤的执行次数上，与 detector 自身被进入多少次无
+  关；(b) turn 内任何流转都不清零——判 false 转去其他步骤再回来、判 true
+  但转移目标含 `watch`，计数都延续；(c) 执行计数沿接续链继承（接续后循环
+  上限仍生效）；
+- **重置（新一轮循环开始，Issue #158）**：重置 = 把当前累计数定为该
+  detector 的新轮基准，此后从零计数。触发通道两个：
+  1. **跳出自动重置**（零声明）：detector 判 `true` 且本次转移的全部目标
+     都不是 `watch` 步骤（跳出循环体；`to: "end"` 无目标视同跳出）——循环
+     结束即计数清零，人工处理完回到循环体后新一轮从零计数，再次达到上限
+     仍正确拦截；
+  2. **规则级 `reset` 选项**：进入 `watch` 步骤的转移规则可声明
+     `"reset": true`——走这条边时，把 `watch` 等于该规则目标的全部
+     detector 轮内计数归零。覆盖绕过 detector 的循环重启路径（如「作废重
+     来」边直接回循环体）。校验：仅单目标规则可声明、不得与 continue 组
+     合、不得指向 `"end"`、目标必须是至少一个 detector 的 `watch`；detector
+     自身判 false 回 `watch` 的规则声明 `reset` 不拒收，但 `limit` ≥ 2 时
+     轮内计数每轮归零、恒判 false，warnings 提示确认；
+- 每次重置事件随转移审计行落库（detail_json 的 `resets` 字段：detector /
+  watch / base / kind=auto|explicit），接续 turn 从审计行重建轮基准，重置
+  状态跨接续不丢失；job 行 `iteration` 仍为全 turn 单调递增的执行事实，时
+  间线与审计口径不变；
 - 典型接线：审查判「需修改」→ loop_check；false → 回循环体，true → 人工
-  步骤；
+  步骤；人工处理完 → 回循环体（无需任何声明——判 true 跳出时已自动重置，
+  新一轮从零计数；若人工步骤经由绕过 detector 的路径重启循环，在该路径的
+  规则上声明 `reset: true`）；
 - 静态校验：detector 只读引擎内部固定状态（有限集、恒有值），全部非法声明
   （watch 不存在 / 指向自身、limit 越界、声明 outputs / 嵌套 condition /
   config / provider / extra_inputs 等）保存时直接拒绝；**不存在运行期求值错
@@ -794,7 +818,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | --- | --- |
 | 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 拒收（v3 已废除）；`deliverables` 拒收（v4 已废除）；从 entry 可达至少一个终态路径（终态步骤或 `to:"end"` 规则）；步骤数 ≤ 16、路由规则总数 ≤ 64；`"end"` / `"failed"` 为保留步骤名 |
 | 命名 | 步骤名匹配 `^[a-z][a-z0-9_]{0,31}$`，不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
-| 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列该步骤路由规则的最后一条、不得声明 `continue`；routingCondition 列表逐原子校验——`output` 必须是本步骤声明的非 object 条目（detector 为内置 `loop`）、op 按条目类型合法（enum → match/in 且值 ∈ 枚举域；number/boolean/string → match/in 且值类型一致；list → contains/contains_any）、`in` / `contains_any` 操作数非空、不重复、≤ 32 项、值列表不带多余键 |
+| 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列该步骤路由规则的最后一条、不得声明 `continue`；routingCondition 列表逐原子校验——`output` 必须是本步骤声明的非 object 条目（detector 为内置 `loop`）、op 按条目类型合法（enum → match/in 且值 ∈ 枚举域；number/boolean/string → match/in 且值类型一致；list → contains/contains_any）、`in` / `contains_any` 操作数非空、不重复、≤ 32 项、值列表不带多余键；规则级 `reset`（Issue #158）必须为布尔、声明 `true` 仅限单目标规则（不得为目标列表 / `"end"` / 与 continue 组合）、目标必须是至少一个 loop_count_detector 的 `watch` |
 | 指令 | `config` 必填且非空（纯空白视为空） |
 | 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |

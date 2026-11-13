@@ -476,10 +476,10 @@ def _validate_routing_table(
         if not isinstance(rule, dict):
             errors.append(f"{rule_where}: 规则必须是对象")
             continue
-        unknown = set(rule) - {"when", "to", "continue"}
+        unknown = set(rule) - {"when", "to", "continue", "reset"}
         if unknown:
             errors.append(
-                f"{rule_where}: 规则只允许 when / to / continue 键，多余键：{sorted(unknown)}"
+                f"{rule_where}: 规则只允许 when / to / continue / reset 键，多余键：{sorted(unknown)}"
             )
         when = rule.get("when", ...)
         if when is ...:
@@ -547,6 +547,32 @@ def _validate_routing_table(
             errors.append(
                 f'{rule_where}: to 只允许已声明步骤 id / 步骤 id 列表 / "end"，实际是 {target!r}'
             )
+        # reset 声明校验（Issue #158）：在进入被探测步骤的转移上宣告新一轮循环
+        # 开始（走这条边时把 watch 该目标的 detector 轮内计数归零）
+        reset_flag = rule.get("reset")
+        if reset_flag is not None and not isinstance(reset_flag, bool):
+            errors.append(f"{rule_where}: reset 必须是布尔值")
+        elif reset_flag is True:
+            if continue_flag is True:
+                errors.append(f"{rule_where}: reset 不允许与 continue 组合（重置只针对单目标进入）")
+            if isinstance(target, list):
+                errors.append(
+                    f"{rule_where}: reset 只允许单目标规则（to 为单个步骤 id），不允许目标列表"
+                )
+            elif target == END_LITERAL:
+                errors.append(f'{rule_where}: reset 不允许指向 "end"（收尾没有进入语义）')
+            elif isinstance(target, str) and target in steps:
+                watched = any(
+                    isinstance(s, dict)
+                    and s.get("type") == LOOP_COUNT_DETECTOR_TYPE
+                    and s.get("watch") == target
+                    for s in steps.values()
+                )
+                if not watched:
+                    errors.append(
+                        f"{rule_where}: reset 的目标 {target!r} 不是任何 loop_count_detector 的 "
+                        "watch（重置只在进入被探测步骤的转移上有意义）"
+                    )
     # The structural rules of the default rule
     if len(default_positions) > 1:
         errors.append(f"{where}: otherwise 规则至多一条，实际是 {len(default_positions)} 条")
@@ -689,6 +715,21 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
         has_default = any(r.get("when") == DEFAULT_BRANCH_WHEN for r in rules)
         has_true = any(r.get("when") is True for r in rules)
         signals = step_signal_map(step)
+        # detector 在判 false 回 watch 的转移上声明 reset：每次回循环体都重新
+        # 计数，limit ≥ 2 时轮内计数永远达不到上限，检测器恒判 false（作者
+        # 显式制造无限循环时提示确认，不拒收）
+        if step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
+            watch = step.get("watch")
+            limit = step.get("limit")
+            self_reset = any(
+                isinstance(r, dict) and r.get("reset") is True and watch in branch_step_targets(r)
+                for r in rules
+            )
+            if self_reset and isinstance(limit, int) and limit >= 2:
+                warnings.append(
+                    f"步骤 {step_id}: 判 false 回 {watch!r} 的规则声明了 reset"
+                    f"（limit={limit} 时轮内计数每次归零，检测器恒判 false，循环达不到上限）"
+                )
         # Per-signal coverage over the rules' atoms
         covered: dict[str, set[str]] = {}
         referenced: set[str] = set()

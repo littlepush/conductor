@@ -457,6 +457,333 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
     assert all(j["provider"] == "loop_count_detector" for j in checks)
 
 
+def verdict_review_step(targets_check: str = "loop_check") -> dict:
+    """审查步骤：enum 条目 verdict（需修改 → detector，otherwise → end）。"""
+    return {
+        "provider": "fake",
+        "config": "审查",
+        "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}],
+        "routing": [
+            {
+                "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                "to": targets_check,
+            },
+            {"when": "otherwise", "to": "end"},
+        ],
+    }
+
+
+def detector_step(watch: str, limit: int, false_to: str, true_to: Any) -> dict:
+    """loop_count_detector：false / true 双分支（true_to 可以是列表做 fan-out）。"""
+    return {
+        "type": "loop_count_detector",
+        "watch": watch,
+        "limit": limit,
+        "routing": [
+            {"when": [{"output": "loop", "op": "match", "value": False}], "to": false_to},
+            {"when": [{"output": "loop", "op": "match", "value": True}], "to": true_to},
+        ],
+    }
+
+
+def audit_resets(audits: list[dict]) -> list[dict]:
+    """按审计行 id 序收集全部重置事件（detail_json.resets）。"""
+    collected: list[dict] = []
+    for row in audits:
+        detail = json.loads(row["detail_json"])
+        collected.extend(detail.get("resets") or [])
+    return collected
+
+
+@pytest.mark.asyncio
+async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
+    """判 true 跳出即自动重置（Issue #158）：人工处理完回循环体后新一轮从零计数，
+    再次达到上限仍正确拦截；job 行 iteration 全 turn 单调递增（执行事实不改写）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "review", *([(["R"], "completed")] * 5))
+    runner.script("step", "manual", (["人工处理完"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "需修改", "需修改", "需修改", "通过"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "review", "manual"),
+            "manual": {
+                "provider": "fake",
+                "config": "人工处理",
+                "routing": [{"when": "otherwise", "to": "review"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 第 1 轮：review×2 → 判 true（N=2 ≥ 2）转 manual（自动重置 B:=2）；
+    # 第 2 轮：review(3) 本轮 1 次、review(4) 本轮 2 次 → 再次判 true（B:=4）→ manual → review(5) 通过收尾
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
+        ("review", 1),
+        ("loop_check", 1),
+        ("review", 2),
+        ("loop_check", 2),
+        ("manual", 1),
+        ("review", 3),
+        ("loop_check", 3),
+        ("review", 4),
+        ("loop_check", 4),
+        ("manual", 2),
+        ("review", 5),
+    ]
+    audits = await store.list_job_transitions_by_turn(turn_id)
+    assert audit_resets(audits) == [
+        {"detector": "loop_check", "watch": "review", "base": 2, "kind": "auto"},
+        {"detector": "loop_check", "watch": "review", "base": 4, "kind": "auto"},
+    ]
+    # 第 3 次求值的展示文本带轮内计数（累计 3 − 轮基准 2 = 本轮 1 次）
+    check_jobs = [j for j in jobs if j["step_id"] == "loop_check" and j["kind"] == "step"]
+    third_prompt = json.loads(check_jobs[2]["prompt_json"])[0]["text"]
+    assert "本轮执行 1 次" in third_prompt and "累计 3" in third_prompt
+
+
+@pytest.mark.asyncio
+async def test_loop_detector_false_detour_keeps_counting(store) -> None:
+    """判 false 转去其他步骤再回来不清零、计数延续（Issue #158 的疑问场景）：
+    两次求值之间隔着非 watch 步骤，第二次按累计数判 true 后去向 end 仍记录自动重置。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "review", (["R1"], "completed"), (["R2"], "completed"))
+    runner.script("step", "other", (["绕路"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "需修改"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "other", "end"),
+            "other": {
+                "provider": "fake",
+                "config": "绕路",
+                "routing": [{"when": "otherwise", "to": "review"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 计数跨绕路延续：第 2 次求值 N=2（含绕路前的第 1 次）判 true
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
+        ("review", 1),
+        ("loop_check", 1),
+        ("other", 1),
+        ("review", 2),
+        ("loop_check", 2),
+    ]
+    audits = await store.list_job_transitions_by_turn(turn_id)
+    # 判 false 的转移不重置；判 true 转 end（无目标视同跳出）记录自动重置
+    assert audit_resets(audits) == [
+        {"detector": "loop_check", "watch": "review", "base": 2, "kind": "auto"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_loop_detector_true_back_to_watch_no_reset(store) -> None:
+    """判 true 但转移目标就是 watch（作者显式回循环体）：不清零，计数继续增长。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script(
+        "step", "review", (["R1"], "completed"), (["R2"], "completed"), (["R3"], "completed")
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "需修改", "通过"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "review", "review"),
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 目标含 watch：两次求值都不重置，第 2 次判 true 后回到 review（第 3 次通过收尾）
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
+        ("review", 1),
+        ("loop_check", 1),
+        ("review", 2),
+        ("loop_check", 2),
+        ("review", 3),
+    ]
+    assert audit_resets(await store.list_job_transitions_by_turn(turn_id)) == []
+
+
+@pytest.mark.asyncio
+async def test_loop_detector_true_fanout_with_watch_no_reset(store) -> None:
+    """判 true 的 fan-out 目标含 watch（部分分支仍在循环中）：不清零。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script(
+        "step", "review", (["R1"], "completed"), (["R2"], "completed"), (["R3"], "completed")
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "需修改", "通过"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "review", ["split", "review"]),
+            "split": {"provider": "fake", "config": "分路"},
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 第 2 次求值 fan-out 目标 [split, review] 含 watch：不重置；review 第 3 次通过收尾
+    assert sorted((j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step") == sorted(
+        [
+            ("review", 1),
+            ("loop_check", 1),
+            ("review", 2),
+            ("loop_check", 2),
+            ("review", 3),
+            ("split", 1),
+        ]
+    )
+    assert audit_resets(await store.list_job_transitions_by_turn(turn_id)) == []
+
+
+@pytest.mark.asyncio
+async def test_explicit_reset_restarts_round(store) -> None:
+    """规则级 reset:true（绕过 detector 的重启路径）：走这条边进入 watch 即宣告
+    新一轮，轮基准落库进转移审计行（kind=explicit）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "review", *([(["R"], "completed")] * 4))
+    runner.script("step", "manual", (["收尾"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["作废", "需修改", "需修改", "需修改"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": {
+                "provider": "fake",
+                "config": "审查",
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["作废", "需修改", "通过"]},
+                    }
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "作废"}],
+                        "to": "scrap",
+                    },
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "to": "loop_check",
+                    },
+                    {"when": "otherwise", "to": "end"},
+                ],
+            },
+            "loop_check": detector_step("review", 3, "review", "manual"),
+            "scrap": {
+                "provider": "fake",
+                "config": "作废重来",
+                "routing": [{"when": "otherwise", "to": "review", "reset": True}],
+            },
+            "manual": {
+                "provider": "fake",
+                "config": "人工处理",
+                "routing": [{"when": "otherwise", "to": "end"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # scrap→review 的 reset 把轮基准定为当时累计数 1：第 1 次求值 N=2 本轮 1 次、
+    # 第 2 次 N=3 本轮 2 次（无 reset 时这里就已判 true）、第 3 次 N=4 本轮 3 次判 true
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
+        ("review", 1),
+        ("scrap", 1),
+        ("review", 2),
+        ("loop_check", 1),
+        ("review", 3),
+        ("loop_check", 2),
+        ("review", 4),
+        ("loop_check", 3),
+        ("manual", 1),
+    ]
+    audits = await store.list_job_transitions_by_turn(turn_id)
+    # scrap→review 记录显式重置（base=1，当时累计数）；lc#3 判 true 转 manual
+    # （非 watch）随后记录自动重置（base=4）
+    assert audit_resets(audits) == [
+        {"detector": "loop_check", "watch": "review", "base": 1, "kind": "explicit"},
+        {"detector": "loop_check", "watch": "review", "base": 4, "kind": "auto"},
+    ]
+
+
 @pytest.mark.asyncio
 async def test_no_transition_fails(store) -> None:
     """Nothing hits and there is no otherwise -> turn failed(no_transition)."""
