@@ -1,10 +1,31 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerEntry, Template } from "../../../lib/api/types";
+import { queryKeys } from "../../../lib/query";
+import { TemplateCanvasPage } from "../../../pages/settings/TemplateCanvasPage";
+import { useServersStore } from "../../../stores/servers";
 import { TemplateEditor, type CanvasFixtureState, type CanvasSource } from "./TemplateEditor";
+
+// 模板 API 打桩（Issue #202 用例驱动真实 save 流程：改名 → SAVE）。
+// 既有用例是 fixture 态（不发请求、不保存），不受此 mock 影响。
+const apiMocks = vi.hoisted(() => ({
+  validateTemplateBody: vi.fn(),
+  createTemplate: vi.fn(),
+  updateTemplate: vi.fn(),
+  deleteTemplate: vi.fn(),
+  updateTemplateCanvas: vi.fn(),
+  getTemplate: vi.fn(),
+  getTemplateCanvas: vi.fn(),
+  listTemplates: vi.fn(),
+}));
+vi.mock("../../../lib/api/templates", () => apiMocks);
+
+// 探活打桩（Issue #202 用例走 TemplateCanvasPage 页面级渲染：jsdom 不发真探活）
+const healthMocks = vi.hoisted(() => ({ useServersHealth: vi.fn() }));
+vi.mock("../hooks", () => healthMocks);
 
 // useReactFlow 打桩：视口初始化 effect 只经该 hook 拿实例。jsdom 里 d3 zoom
 // 通道（panZoom / 尺寸测量）不可用，直接断言初始化调用；真实还原与居中表现
@@ -121,5 +142,109 @@ describe("同路由来源刷新不重置视口（Issue #113：保存后视口跳
     expect(reactFlowSpy.setViewport).not.toHaveBeenCalledWith({ x: 99, y: 99, zoom: 2 });
     expect(reactFlowSpy.fitView).not.toHaveBeenCalled();
     view.unmount();
+  });
+});
+
+describe("改名保存不重置视口（Issue #202：改个字段点保存不是重新进入）", () => {
+  // 画布形态记录（GET /api/templates/{name}/canvas 的内层 canvas）
+  const canvasRecord = (viewport: { x: number; y: number; zoom: number }) => ({
+    version: 2,
+    nodes: { a: { x: 100, y: 100 } },
+    edges: {},
+    viewport,
+  });
+
+  // 改名保存后 createTemplate 的响应（新名字的模板详情，进缓存预写）
+  const created: Template = {
+    name: "renamed",
+    body: { steps: {} },
+    created_at: "2026-01-02T00:00:00Z",
+    updated_at: "2026-01-02T00:00:00Z",
+    warnings: [],
+  };
+
+  beforeEach(() => {
+    apiMocks.validateTemplateBody.mockReset();
+    apiMocks.createTemplate.mockReset();
+    apiMocks.updateTemplate.mockReset();
+    apiMocks.deleteTemplate.mockReset();
+    apiMocks.updateTemplateCanvas.mockReset();
+    apiMocks.getTemplate.mockReset();
+    apiMocks.getTemplateCanvas.mockReset();
+    apiMocks.listTemplates.mockReset();
+    apiMocks.validateTemplateBody.mockResolvedValue({ errors: [], warnings: [] });
+    apiMocks.createTemplate.mockResolvedValue(created);
+    apiMocks.updateTemplate.mockResolvedValue(created);
+    apiMocks.deleteTemplate.mockResolvedValue({ deleted: template.name });
+    apiMocks.updateTemplateCanvas.mockResolvedValue({
+      name: created.name,
+      canvas: canvasRecord({ x: 12, y: 34, zoom: 1 }),
+      created_at: created.created_at,
+      updated_at: created.updated_at,
+    });
+    // 读取按名字分派：旧名 → 初始模板；新名 → 保存后的响应（缓存失效重取用）
+    apiMocks.getTemplate.mockImplementation((_server: ServerEntry, name: string) =>
+      Promise.resolve(name === created.name ? created : template),
+    );
+    apiMocks.getTemplateCanvas.mockImplementation((_server: ServerEntry, name: string) =>
+      Promise.resolve({
+        name,
+        canvas: canvasRecord({ x: 12, y: 34, zoom: 2 }),
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      }),
+    );
+    healthMocks.useServersHealth.mockReturnValue([{ kind: "ok", info: null, latencyMs: 0 }] as never);
+    useServersStore.setState({ servers: [server], activeServerId: server.id });
+  });
+
+  it("页面级：改名保存后编辑器原地保留——不重置草稿、不重新应用视口", async () => {
+    reactFlowSpy.setViewport.mockClear();
+    reactFlowSpy.fitView.mockClear();
+    const queryClient = new QueryClient();
+
+    // 真实路由壳：save() 里的 navigate 改 URL 参数，页面按新名字重建查询——
+    // 种子缓存有数据就不渲染「载入中」，编辑器不卸载（与生产路径一致）
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/settings/templates/${template.name}?server=${server.id}`]}>
+          <Routes>
+            <Route path="/settings/templates/:name" element={<TemplateCanvasPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // 编辑器挂载（有画布记录 → 视口还原一次）
+    const nameInput = await screen.findByPlaceholderText("template name");
+    await waitFor(() => expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1));
+
+    // 右栏模板面板把名字改成新名（body.name 变化 → 草稿变脏）
+    fireEvent.change(nameInput, { target: { value: created.name } });
+    await waitFor(() => expect(screen.getByTitle("template settings").textContent).toContain(created.name));
+
+    // 点 SAVE：走改名分支（POST 新名 + DELETE 旧名 + PUT 画布 + navigate）
+    const saveButton = screen.getAllByRole("button").find((button) => button.textContent?.includes("SAVE"));
+    expect(saveButton).toBeTruthy();
+    fireEvent.click(saveButton!);
+    await waitFor(() => expect(apiMocks.createTemplate).toHaveBeenCalledTimes(1));
+    expect(apiMocks.deleteTemplate).toHaveBeenCalledWith(server, template.name);
+
+    // 修复 a：新名字的模板详情缓存已预写——navigate 后详情查询立即有数据，
+    // 页面不会先渲染「载入中」把编辑器卸掉再重挂（页面跳动的来源）
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.template(server.id, created.name))).toEqual(created));
+    expect(queryClient.getQueryData(queryKeys.templateCanvas(server.id, created.name))).not.toBeNull();
+
+    // navigate 已生效：路由到新名字。等失效重取与视口 effect（双 rAF）跑完
+    await waitFor(() => expect(screen.getByTitle("template settings").textContent).toContain(created.name));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+
+    // 修复 b：保存引起的路由切换不重新应用视口（按记录恢复会把恒写 1 的
+    // zoom 套回来，缩放被重置 100%——Issue #202 的根因）；草稿也原地保留
+    expect(screen.getByTitle("template settings").textContent).toContain(created.name);
+    expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1);
+    expect(reactFlowSpy.fitView).not.toHaveBeenCalled();
   });
 });

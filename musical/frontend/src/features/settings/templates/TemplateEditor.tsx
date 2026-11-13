@@ -429,6 +429,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       // 同源刷新：内容就是刚保存的本地草稿，保留编辑态（选中 / 视口），
       // 只对齐来源基线键
       setPrevSourceKey(sourceKey);
+    } else if (savedSourceKeyRef.current !== null && prevSourceKey === savedSourceKeyRef.current) {
+      // 保存的过渡帧（Issue #202）：save() 已把基线键推进到「即将出现的新名字」，
+      // 但 navigate 的路由更新经 startTransition 晚于这帧渲染——当前帧仍是
+      // 保存前的旧来源（基线键 ≠ 来源键）。这不是来源切换，什么都不做等来源
+      // 跟上；此时整体重置会把草稿打回保存前的内容。
     } else {
       setPrevSourceKey(sourceKey);
       const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
@@ -488,11 +493,18 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       if (cancelled || viewportAppliedRef.current === sourceKey) return;
       // 同一路由的来源刷新（保存 / 缓存回填）：保留用户当前视口，不回套草稿
       // 视口——草稿 viewport 不跟随实时缩放，回套会把挂载时的旧缩放套回来
-      // （保存后视口跳 200% 的另一条路径，Issue #113）。路由真正切换
-      // （换模板 / 新建 / 改名）才按草稿恢复视口。
+      // （保存后视口跳 200% 的另一条路径，Issue #113）。保存登记的来源键命中
+      // 时也一样（Issue #202）：改名 / 新建保存会 navigate 到新名字，路由变了，
+      // 但对用户这只是「改个字段点保存」，不是重新进入画布——按记录恢复会把
+      // 恒写 1 的 zoom 套回来（保存后缩放被重置 100%）。只有用户真正换模板 /
+      // 重新进入才按草稿恢复视口。
       const routeIdentity = `${server.id}:${routeName}`;
-      if (viewportAppliedRef.current !== null && viewportAppliedRouteRef.current === routeIdentity) {
+      if (
+        viewportAppliedRef.current !== null &&
+        (viewportAppliedRouteRef.current === routeIdentity || savedSourceKeyRef.current === sourceKey)
+      ) {
         viewportAppliedRef.current = sourceKey;
+        viewportAppliedRouteRef.current = routeIdentity;
         return;
       }
       viewportAppliedRef.current = sourceKey;
@@ -1254,6 +1266,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         const savedKey = `${server.id}:${created.name}:template:${created.name}@${created.updated_at}@1`;
         savedSourceKeyRef.current = savedKey;
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
+        // 新名字的模板详情缓存也要预写（Issue #202）：navigate 后新路由的详情
+        // 查询没有缓存就会先渲染「载入中」，编辑器整个卸载再重挂——页面跳动、
+        // 视口重置的来源。预写后路由切换瞬间就有数据，编辑器原地保留。
+        queryClient.setQueryData(queryKeys.template(server.id, created.name), created);
         queryClient.setQueryData(queryKeys.templateCanvas(server.id, created.name), {
           name: created.name,
           canvas: canvasBody,
