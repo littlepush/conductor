@@ -778,3 +778,33 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
     assert b1_start < b2_finish  # the two branches overlap in parallel
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "b1", "b2"]
+
+
+# ---- 多 provider 候选步骤被并行分支取消：不切换 ----
+
+
+@pytest.mark.asyncio
+async def test_provider_step_cancelled_by_fail_fast_does_not_switch(store) -> None:
+    """并行分支的 fail-fast 取消命中一个多候选步骤的在飞尝试：直接关闭，不切换到
+    下一家（取消优先于候选切换），该步骤只有一次尝试的 job 行。"""
+    runner = GatedRunner(store)
+    runner.gate("multi")  # multi 挂在飞；boom 失败触发 fail-fast 取消
+    runner.fail_steps = {"boom"}
+    body = dispatch_template(mode="parallel", targets=["boom", "multi"])
+    body["max_parallel"] = 2
+    body["steps"]["multi"] = {
+        "providers": [{"provider": "kimi"}, {"provider": "codex"}],
+        "config": "多候选步骤",
+        "routing": [{"when": True, "to": "join"}],
+    }
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "boom"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    multi_jobs = [j for j in jobs if j["step_id"] == "multi"]
+    # 取消后不切换：只有第一家的尝试行，状态 cancelled
+    assert len(multi_jobs) == 1
+    assert multi_jobs[0]["provider"] == "kimi"
+    assert multi_jobs[0]["status"] == "cancelled"
+    assert multi_jobs[0]["attempt_no"] == 1
+    assert multi_jobs[0]["previous_job_id"] is None

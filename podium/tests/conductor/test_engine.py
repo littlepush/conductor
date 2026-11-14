@@ -33,7 +33,7 @@ from podium.conductor.renderer import ASYNC_WORK_RULE, environment_hint_block
 from podium.conductor.resume import ResumePlan
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
-from podium.ids import new_turn_id, now_ts
+from podium.ids import new_job_id, new_turn_id, now_ts
 from podium.store import Store
 from podium.textutil import attachment_hint_blocks
 
@@ -3144,3 +3144,126 @@ async def test_provider_single_format_writes_attempt_fields(store) -> None:
     assert jobs[0]["provider"] == "fake"
     assert jobs[0]["attempt_no"] == 1
     assert jobs[0]["previous_job_id"] is None
+
+
+# ---- 接续说明（provider 切换后的下一家读 podium 记录）----
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_appends_continuation_note(store) -> None:
+    """第二家的提示词附独立英文接续说明块：前任 provider / job / 失败原因与
+    可直接查询的只读接口地址；原任务文本仍是第一个文本块；说明随 job 行保存。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["done by the second provider"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    first_prompt_blocks = json.loads(jobs[0]["prompt_json"])
+    second_prompt_blocks = json.loads(jobs[1]["prompt_json"])
+    # 第一次尝试无接续说明；原任务文本是第一个块
+    assert "# Continuation Note" not in first_prompt_blocks[0]["text"]
+    assert first_prompt_blocks[0]["text"].startswith("# User Input")
+    # 第二次尝试：接续说明是独立块，位于原任务之后、执行规则与环境信息之前
+    assert second_prompt_blocks[0]["text"].startswith("# User Input")
+    note_index = next(
+        index
+        for index, block in enumerate(second_prompt_blocks)
+        if block["text"].startswith("# Continuation Note")
+    )
+    assert 0 < note_index < len(second_prompt_blocks) - 2  # 末两块 = 执行规则 + 环境信息
+    note = second_prompt_blocks[note_index]["text"]
+    # 前任信息与失败原因
+    assert "The previous provider, kimi, stopped before completing this step (step a)" in note
+    assert "quota_exceeded" in note
+    assert f"Its job ID is {jobs[0]['job_id']}" in note
+    # 可直接查询的只读地址（turn 详情 / 前任 job / 消息 / 工具快照 / 事件顺序）
+    assert f"GET /api/sessions/cs_e/turns/{turn_id} " in f" {note}" or (
+        f"/api/sessions/cs_e/turns/{turn_id}" in note
+    )
+    assert f"/api/sessions/cs_e/turns/{turn_id}/jobs/{jobs[0]['job_id']}" in note
+    assert f"/api/sessions/cs_e/turns/{turn_id}/messages" in note
+    assert f"/api/sessions/cs_e/turns/{turn_id}/snapshot" in note
+    assert f"/api/sessions/cs_e/turns/{turn_id}/events?after_seq=0&limit=200" in note
+    # 401 处理与"不要凭前任文字断定完成"的要求在文内
+    assert "returns 401, do not retry it" in note
+    assert "do not repeat completed actions without checking" in note
+
+
+@pytest.mark.asyncio
+async def test_provider_continuation_note_counts_into_prompt_budget(store) -> None:
+    """接续说明计入 1 MiB 提示词上限：第一家失败后，第二家"原任务 + 接续说明 +
+    环境信息"超限时按 prompt_assembly_error 失败，不切换第三次、不截断。"""
+    from podium.conductor.renderer import render_continuation_note
+
+    turn_id = new_turn_id()
+    env_size = len(
+        environment_hint_block(
+            session_id="cs_e",
+            turn_id=turn_id,
+            provider="codex",
+            server_base_url="",
+            step_id="a",
+        )["text"].encode("utf-8")
+    )
+    note_size = len(
+        render_continuation_note(
+            previous_provider="kimi",
+            error_summary="quota_exceeded",
+            previous_job_id=new_job_id(),
+            session_id="cs_e",
+            turn_id=turn_id,
+            step_id="a",
+            server_base_url="",
+        )["text"].encode("utf-8")
+    )
+    # 预算留口：base + env 恰好不超限（余量 = 说明大小的一半 + 装配固定开销），
+    # 加上说明后必超限（实测三段装配的固定开销约 900 字节，留 1000 余量覆盖上下浮动）
+    config = "字" * ((1024 * 1024 - 1000 - env_size - note_size // 2) // 3)
+    template = make_providers_template(
+        [{"provider": "kimi"}, {"provider": "codex"}],
+        step_overrides={"config": config},
+    )
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["never runs"], "completed"),
+    )
+    turn_id = await run_providers_turn(store, runner, template)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "prompt_assembly_error"
+    # 说明块计入预算的失败发生在第二次装配（第一次尝试正常执行并失败）
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
+
+
+@pytest.mark.asyncio
+async def test_provider_summaries_kept_on_late_step_timeout(store) -> None:
+    """第一家失败、第二家被步骤超时关闭（cancelled、无取消标记）：turn 失败信息
+    仍然带上此前失败候选的 provider 与原因，不被超时吞掉。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["too slow"], "cancelled"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "step_cancelled"
+    message = row["error_message"] or ""
+    assert "after 1 provider attempt" in message
+    assert "kimi: quota_exceeded" in message

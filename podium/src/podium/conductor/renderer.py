@@ -135,6 +135,62 @@ def render_bridge_sections(*, prev_response: str | None, history_url: str) -> st
     return f"{HEADING_BRIDGE_NOTE}\n{note}"
 
 
+# The heading of the provider-switch continuation note (a separate text block of a
+# switched attempt's prompt; the original task text stays the first block)
+HEADING_CONTINUATION_NOTE = "# Continuation Note"
+
+
+def render_continuation_note(
+    *,
+    previous_provider: str,
+    error_summary: str,
+    previous_job_id: str,
+    session_id: str,
+    turn_id: str,
+    step_id: str,
+    server_base_url: str,
+) -> dict[str, str]:
+    """The continuation note of a switched attempt (a provider-list candidate taking over after a failed one).
+
+    An independent English text block appended by the caller after the original
+    task and the attachment section, before the generic execution rules and the
+    environment hint — baton's skill-token translation only reads the first
+    text block, so the original task must stay first. The note names the
+    previous provider / job / failure reason and the concrete read-only query
+    addresses, so the next provider inspects podium's records and the workdir
+    before continuing the original objective. Counted within the caller's
+    1 MiB prompt-size check.
+    """
+    base = server_base_url.rstrip("/")
+    text = "\n".join(
+        [
+            HEADING_CONTINUATION_NOTE,
+            (
+                f"The previous provider, {previous_provider}, stopped before completing this"
+                f" step (step {step_id}): {error_summary}. Its job ID is {previous_job_id}."
+                " Continue the original step objective above."
+            ),
+            (
+                f"Before taking action, inspect GET {base}/api/sessions/{session_id}/turns/{turn_id}"
+                f" and GET {base}/api/sessions/{session_id}/turns/{turn_id}/jobs/{previous_job_id}."
+                f" Read GET {base}/api/sessions/{session_id}/turns/{turn_id}/messages for earlier"
+                " messages. If tools were used, inspect"
+                f" GET {base}/api/sessions/{session_id}/turns/{turn_id}/snapshot for their latest"
+                " recorded state; use"
+                f" GET {base}/api/sessions/{session_id}/turns/{turn_id}/events?after_seq=0&limit=200"
+                " for event order when needed. Check the current workdir for partial changes."
+                " Confirm what is done and what remains; do not repeat completed actions"
+                " without checking."
+            ),
+            (
+                "If an API request returns 401, do not retry it. Inspect the workdir and use"
+                " the available task input; state any uncertainty about earlier actions."
+            ),
+        ]
+    )
+    return {"type": "text", "text": text}
+
+
 def render_sugared_single_prompt(
     *, user_input: str, prev_response: str | None, history_url: str
 ) -> str:

@@ -73,6 +73,7 @@ from podium.conductor.renderer import (
     append_environment_hint,
     ensure_prompt_size,
     render_bridge_sections,
+    render_continuation_note,
     render_formatter_prompt,
     render_step_prompt,
 )
@@ -1172,21 +1173,46 @@ class Engine:
                         else None
                     )
                     previous_job_id: str | None = None
+                    previous_provider: str | None = None
+                    previous_reason: str | None = None
                     for attempt_no, candidate in enumerate(candidates, start=1):
                         provider = candidate["provider"]
                         agent_value = candidate.get("agent")
                         thought_value = candidate.get("thought_level")
                         model_value = candidate.get("model")
+                        # Continuation note (a switched attempt only): an independent English
+                        # text block appended after the original task and the attachments,
+                        # before the generic execution rules and the environment hint — the
+                        # original task stays the first block (baton's skill-token
+                        # translation). It names the previous provider / job / failure
+                        # reason and the concrete read-only query addresses, so this
+                        # candidate inspects podium's records and the workdir before
+                        # continuing; podium does not copy the previous attempt's history
+                        # into the prompt.
+                        attempt_blocks = base_prompt_blocks
+                        if previous_job_id is not None:
+                            attempt_blocks = [
+                                *base_prompt_blocks,
+                                render_continuation_note(
+                                    previous_provider=previous_provider or "",
+                                    error_summary=previous_reason or "",
+                                    previous_job_id=previous_job_id,
+                                    session_id=session_id,
+                                    turn_id=turn_id,
+                                    step_id=current_step,
+                                    server_base_url=getattr(self._runner, "server_base_url", ""),
+                                ),
+                            ]
                         # Execution environment hint (implicit injection): appended to
                         # the end (after the attachment section), carrying the step line
                         # so the agent can locate its own job; injected before the length
-                        # check so the cap covers the full delivered content, and before
-                        # the job row insert so prompt_json keeps the "job row =
-                        # delivered full text" reading. The provider here is this
-                        # attempt's candidate (an orchestration step may differ from the
-                        # turn-level provider).
+                        # check so the cap covers the full delivered content (the
+                        # continuation note included), and before the job row insert so
+                        # prompt_json keeps the "job row = delivered full text" reading.
+                        # The provider here is this attempt's candidate (an orchestration
+                        # step may differ from the turn-level provider).
                         job_prompt_blocks = append_environment_hint(
-                            base_prompt_blocks,
+                            attempt_blocks,
                             session_id=session_id,
                             turn_id=turn_id,
                             provider=provider,
@@ -1312,6 +1338,8 @@ class Engine:
                         )
                         attempt_summaries.append(f"{provider}: {reason_text}")
                         previous_job_id = job_id
+                        previous_provider = provider
+                        previous_reason = reason_text
 
                 # ---- close-out decision after the job terminal state ----
                 if info["ctl"]["cancelled"]:
