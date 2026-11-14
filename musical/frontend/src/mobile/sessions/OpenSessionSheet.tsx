@@ -116,7 +116,7 @@ function BlankTab() {
   };
 
   return (
-    <div className={styles.tabBody}>
+    <div className={`${styles.tabBody} overlay-scroll`}>
       <div className={styles.fieldLabel}>SERVER · HOST OF THE WORKDIR</div>
       <div className={styles.chipRow}>
         {servers.map((s) => {
@@ -233,7 +233,7 @@ function HistoryTab() {
   });
 
   return (
-    <div className={styles.tabBody}>
+    <div className={`${styles.tabBody} overlay-scroll`}>
       <div className={styles.fieldLabel}>SERVER</div>
       <div className={styles.chipRow}>
         <button

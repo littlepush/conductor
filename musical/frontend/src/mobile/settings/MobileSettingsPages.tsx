@@ -36,7 +36,7 @@ export function MobileSettingsRoot() {
         </button>
         <span className={styles.rootTitle}>SETTINGS</span>
       </header>
-      <div className={styles.rootList}>
+      <div className={`${styles.rootList} overlay-scroll`}>
         {ROWS.map((row) => (
           <Link key={row.key} to={`/m/settings/${row.key}`} className={styles.rootRow}>
             {row.label}
@@ -90,7 +90,7 @@ export function MobileSettingsDetail() {
         </button>
         <span className={styles.detailTitle}>{titles[page ?? ""] ?? ""}</span>
       </header>
-      <div className={styles.detailBody}>{body}</div>
+      <div className={`${styles.detailBody} overlay-scroll`}>{body}</div>
     </div>
   );
 }

@@ -90,7 +90,7 @@ export function SessionDrawer({
         <button type="button" className={styles.drawerNewBtn} onClick={onNewSession}>
           + NEW SESSION ⏎
         </button>
-        <div className={styles.drawerList}>
+        <div className={`${styles.drawerList} overlay-scroll`}>
           {groups.map((group) => (
             <DrawerGroup
               key={group.server.id}

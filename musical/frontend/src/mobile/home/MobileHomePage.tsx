@@ -193,7 +193,7 @@ export function MobileHomePage() {
           </span>
         </div>
       ) : (
-        <div className={styles.list}>
+        <div className={`${styles.list} overlay-scroll`}>
           {groups.map((group) => (
             <GroupBlock key={group.server.id} group={group} activeSid={activeSid} />
           ))}

@@ -261,7 +261,7 @@ export function MobileComposer({
 
   return (
     <div className={styles.composer}>
-      <div className={styles.chipRow}>
+      <div className={`${styles.chipRow} overlay-scroll`}>
         {chipDefs.map((chip) => (
           <button
             key={chip.key}
@@ -301,7 +301,7 @@ export function MobileComposer({
       </div>
 
       {draft.attachments.length > 0 ? (
-        <div className={styles.attachRow}>
+        <div className={`${styles.attachRow} overlay-scroll`}>
           {draft.attachments.map((att) => (
             <span key={att.uri} className={styles.attachChip}>
               📎 {att.name} · {Math.max(1, Math.round(att.size / 1024))} KB
@@ -419,7 +419,7 @@ function ChipOptionsFlyout({
             : draft.model ?? SELECT_NONE_OPTION;
 
   return (
-    <div className={styles.chipFlyout}>
+    <div className={`${styles.chipFlyout} overlay-scroll`}>
       {options.length === 0 ? <div className={styles.chipFlyoutEmpty}>no options</div> : null}
       {options.map((option) => (
         <button

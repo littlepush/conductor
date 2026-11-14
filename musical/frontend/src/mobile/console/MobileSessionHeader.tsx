@@ -70,7 +70,7 @@ export function MobileSessionHeader({
           ⋯
         </button>
       </div>
-      <div className={styles.headerRow2}>
+      <div className={`${styles.headerRow2} overlay-scroll`}>
         <span className={styles.ctxChip}>{} {workdir ? workdirName(workdir) : "—"}</span>
         <span className={styles.ctxChip}>● {server.name}</span>
         {templateChip ? <span className={styles.ctxChipTemplate}>🔧 {templateChip}</span> : null}
