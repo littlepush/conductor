@@ -38,7 +38,7 @@ from conftest import make_session, running_podium
 from e2e.test_c6_bridge import read_prompt, write_scripts_local
 from e2e.test_orchestration_e2e import create_template, get_jobs, orch_config
 from podium.conductor.engine import SUBMIT_MISSING_HINT
-from podium.conductor.renderer import environment_hint_block
+from podium.conductor.renderer import async_work_rule_block, environment_hint_block
 from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 
 NOTES_URI = "file:///abs/path/to/notes.txt"
@@ -150,6 +150,7 @@ async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
         assert dispatched == [
             *ORIGINAL_BLOCKS,
             EXPECTED_HINT_BLOCK,
+            async_work_rule_block(),
             env_hint(pod, session_id, turn_id),
         ]
         # The job-row prompt_json = the full delivered text
@@ -178,6 +179,7 @@ async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) 
         await wait_turn(pod.store, body["turn_id"])
         assert read_prompt(prompt_dir, "main") == [
             {"type": "text", "text": "纯文本输入"},
+            async_work_rule_block(),
             env_hint(pod, session_id, body["turn_id"]),
         ]
 
@@ -218,9 +220,10 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         dispatched = read_prompt(prompt_dir, "main")
         # The bridged text block comes first; the appended section and the environment
         # hint are independent text blocks (not merged into the bridged text)
-        assert len(dispatched) == 3
+        assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
-        assert dispatched[2] == env_hint(pod, session_id, turn_id, provider="fake2")
+        assert dispatched[2] == async_work_rule_block()
+        assert dispatched[3] == env_hint(pod, session_id, turn_id, provider="fake2")
         bridge_text = dispatched[0]["text"]
         assert bridge_text.startswith("# 用户输入\n读取附件并复述第一行")
         assert "# 上一轮任务的结果\nA 的工作结果" in bridge_text
@@ -267,9 +270,10 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         dispatched = read_prompt(prompt_dir, "a")
         # The initial block = a single text block (the four-section form); the appended
         # section and the environment hint (carrying the step line) follow as independent text blocks
-        assert len(dispatched) == 3
+        assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
-        assert dispatched[2] == env_hint(pod, session_id, turn_id, step_id="a")
+        assert dispatched[2] == async_work_rule_block()
+        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a")
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
@@ -342,6 +346,7 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         last_prompt = read_prompt(prompt_dir, "a__formatter")
         assert last_prompt == [
             {"type": "text", "text": SUBMIT_MISSING_HINT},
+            async_work_rule_block(),
             env_hint(pod, session_id, turn_id, step_id="a"),
         ]
         assert ATTACHMENT_HINT_HEADER not in SUBMIT_MISSING_HINT
@@ -401,10 +406,11 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         # The dequeued delivery contains the appended section: B is bridged (fake->fake2) =
         # the bridged text block + the appended section + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
-        assert len(dispatched) == 3
+        assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         assert "# 上一轮任务的结果\nA 的工作结果" in dispatched[0]["text"]
-        assert dispatched[2] == env_hint(pod, session_id, row_b["turn_id"], provider="fake2")
+        assert dispatched[2] == async_work_rule_block()
+        assert dispatched[3] == env_hint(pod, session_id, row_b["turn_id"], provider="fake2")
         # The job row = the full delivered text; the history = the user's original blocks
         jobs = await get_jobs(pod, session_id, row_b["turn_id"])
         job_row = await pod.store.get_job(jobs[0]["job_id"])

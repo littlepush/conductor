@@ -30,6 +30,7 @@ from conftest import make_session, running_podium
 from e2e.test_attachment_hint import http_json, wait_for, wait_turn
 from e2e.test_c6_bridge import env_hint, read_prompt, write_scripts_local
 from e2e.test_orchestration_e2e import create_template, get_jobs, orch_config
+from podium.conductor.renderer import async_work_rule_block
 from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 from podium.uploads import UploadStore
 
@@ -144,7 +145,12 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
             f"\n- {final_notes}\n- {final_spec}",
         }
         dispatched = read_prompt(prompt_dir, "main")
-        assert dispatched == [*rewritten, hint, env_hint(pod, session_id, turn_id)]
+        assert dispatched == [
+            *rewritten,
+            hint,
+            async_work_rule_block(),
+            env_hint(pod, session_id, turn_id),
+        ]
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
@@ -193,13 +199,14 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         # The step delivery = the four-section initial text block + the appended section (referencing the final path)
         # + the environment hint (step line); the user-input section is rendered with the rewritten uri
         dispatched = read_prompt(prompt_dir, "a")
-        assert len(dispatched) == 3
+        assert len(dispatched) == 4
         assert dispatched[0]["text"].startswith(f"# 用户输入\n{final_uri}\n按模板推进")
         assert dispatched[1] == {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
         }
-        assert dispatched[2] == env_hint(pod, session_id, turn_id, step_id="a")
+        assert dispatched[2] == async_work_rule_block()
+        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a")
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
@@ -308,14 +315,15 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         # Delivery: B is bridged (fake->fake2) = the bridged text block + the appended section
         # (referencing the final path) + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
-        assert len(dispatched) == 3
+        assert len(dispatched) == 4
         assert dispatched[0]["text"].startswith("# 用户输入\n任务B")
         assert "# 上一轮任务的结果\nA 的工作结果" in dispatched[0]["text"]
         assert dispatched[1] == {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
         }
-        assert dispatched[2] == env_hint(pod, session_id, turn_b["turn_id"], provider="fake2")
+        assert dispatched[2] == async_work_rule_block()
+        assert dispatched[3] == env_hint(pod, session_id, turn_b["turn_id"], provider="fake2")
         # Three-place consistency
         jobs = await get_jobs(pod, session_id, turn_b["turn_id"])
         job_row = await pod.store.get_job(jobs[0]["job_id"])

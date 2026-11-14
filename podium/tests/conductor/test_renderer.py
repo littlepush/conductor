@@ -262,8 +262,10 @@ def test_step_prompt_bridge_inserted_after_user_input() -> None:
 # ---- Execution environment hint block ----
 
 from podium.conductor.renderer import (  # noqa: E402
+    ASYNC_WORK_RULE,
     CONDUCTOR_VERSION,
     append_environment_hint,
+    async_work_rule_block,
     environment_hint_block,
 )
 
@@ -319,6 +321,9 @@ def test_append_environment_hint_appends_last_without_mutation() -> None:
     original = [{"type": "text", "text": "用户输入"}]
     result = append_environment_hint(original, **ENV_KWARGS, step_id="draft")
     assert original == [{"type": "text", "text": "用户输入"}]
-    assert len(result) == 2
+    assert len(result) == 3
     assert result[0] == {"type": "text", "text": "用户输入"}
+    assert result[-2] == async_work_rule_block()
+    assert result[-2]["text"] == ASYNC_WORK_RULE
+    assert result[-2]["text"].isascii()
     assert result[-1] == environment_hint_block(**ENV_KWARGS, step_id="draft")

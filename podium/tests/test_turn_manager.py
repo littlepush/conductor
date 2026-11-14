@@ -238,6 +238,7 @@ async def test_simple_turn_prompt_appends_environment_hint(podium_config) -> Non
         blocks = json.loads(job["prompt_json"])
         # The user's original block stays the first text block (skill-token translation safety)
         assert blocks[0] == {"type": "text", "text": "hi"}
+        assert "Conductor does not monitor background work" in blocks[-2]["text"]
         hint = blocks[-1]
         assert hint["type"] == "text"
         assert f"SessionId 为：{session_id}" in hint["text"]

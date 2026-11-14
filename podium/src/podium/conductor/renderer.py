@@ -273,6 +273,25 @@ def render_formatter_prompt(
 # wording as the attachment hint header, textutil.ATTACHMENT_HINT_HEADER)
 ENV_HINT_HEADER = "（系统附加说明，不改变你的任何指令）"
 
+ASYNC_WORK_RULE = (
+    "Conductor runs this agent for one turn at a time. When you finish this turn, "
+    "Conductor closes the agent process. Conductor does not monitor background work "
+    "after you finish, resume you when it completes, or notify the user on your behalf. "
+    "Any child agents, commands, or other asynchronous work that you start must be "
+    "completed within this turn. Use the available tools to wait for each task, inspect "
+    "its result, and finish the user's request before sending a final response. You may "
+    "report progress while waiting, but do not imply that unfinished work will continue "
+    "after you exit. If you cannot wait or obtain a result, clearly state what remains "
+    "unfinished and why. Follow the user's instructions if they explicitly ask you to "
+    "pause, cancel, or stop early. Continue to use the language requested by the user "
+    "for your response."
+)
+
+
+def async_work_rule_block() -> dict:
+    """Return the English execution rule for work started in this turn."""
+    return {"type": "text", "text": ASYNC_WORK_RULE}
+
 
 def environment_hint_block(
     *,
@@ -344,6 +363,7 @@ def append_environment_hint(
     """
     return [
         *blocks,
+        async_work_rule_block(),
         environment_hint_block(
             session_id=session_id,
             turn_id=turn_id,
