@@ -294,15 +294,19 @@ def declared_followup_input_request(
 def waiting_request_view(payload: dict | None) -> dict | None:
     """The external presentation form of a waiting human request (the client renders the question UI from it).
 
-    The four fields kind / title / description / options, the optional declared-wait
+    The fields kind / title / description / options, the optional declared-wait
     input snapshot inputs (one {name, content} per key), and the optional
     per-question list questions (multi-question requests; the client renders the
-    grouped form from it); the internal request_id is not exposed.
+    grouped form from it). request_id is exposed so the client can bind the
+    pending wait to the matching human_request record (Issue #226: an
+    agent_question record only counts as waiting while the current wait carries
+    its id); a declared wait has no baton-side id and the field is "".
     """
     if not isinstance(payload, dict):
         return None
     options = payload.get("options")
     view = {
+        "request_id": str(payload.get("request_id") or ""),
         "kind": str(payload.get("kind") or ""),
         "title": str(payload.get("title") or ""),
         "description": str(payload.get("description") or ""),

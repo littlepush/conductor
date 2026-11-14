@@ -108,6 +108,7 @@ def test_waiting_request_view_keeps_content_fields() -> None:
         options=["PostgreSQL", "MySQL"],
     )
     assert waiting_request_view(payload) == {
+        "request_id": "hr_1",
         "kind": "question",
         "title": "请确认数据库类型",
         "description": "PostgreSQL 还是 MySQL",

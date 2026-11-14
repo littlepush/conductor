@@ -116,15 +116,17 @@ async def test_legacy_waiting_job_without_wait_kind_keeps_waiting(podium_config)
 @pytest.mark.asyncio
 async def test_job_to_api_maps_waiting_request(podium_config) -> None:
     """The parsing mapping at the serialization layer: waiting_request_json in the database is exposed
-    externally as the waiting_request object (kind / title / description / options)."""
+    externally as the waiting_request object (request_id / kind / title / description / options)."""
     async with running_podium(podium_config) as pod:
         store = pod.store
         session_id = await make_session(store)
         _, job_id = await _insert_waiting_job(store, session_id, WAIT_KIND_AGENT_QUESTION)
         row = await store.get_job(job_id)
         api = job_to_api(row)
-        # externally an object, not a JSON text; the internal request_id is not exposed
+        # externally an object, not a JSON text; request_id rides along so the
+        # client can bind the wait to its human_request record (Issue #226)
         assert api["waiting_request"] == {
+            "request_id": "hr_1",
             "kind": "question",
             "title": "请确认数据库类型",
             "description": "PostgreSQL 还是 MySQL",

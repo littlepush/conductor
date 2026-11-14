@@ -191,6 +191,7 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
 
     api = job_to_api(job)
     assert api["waiting_request"] == {
+        "request_id": "",  # a declared wait has no baton-side request id (Issue #226)
         "kind": "verdict",
         "title": "等待人工确认",
         "description": "",

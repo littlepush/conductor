@@ -212,8 +212,10 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         job = await wait_job_status(pod, session_id, turn_id, "waiting_human")
         assert job["step_id"] == "ask"
         assert job["wait_kind"] == "agent_question"
-        # The question text and options are complete (the client renders the asking UI from them)
+        # The question text and options are complete (the client renders the asking UI from them);
+        # request_id rides along so the client can bind the wait to its record (Issue #226)
         assert job["waiting_request"] == {
+            "request_id": "hr_1",
             "kind": "question",
             "title": "请确认数据库类型",
             "description": "PostgreSQL 还是 MySQL",
