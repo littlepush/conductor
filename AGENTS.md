@@ -100,11 +100,14 @@ conductor/
 
 - **校验必须且只能在写入时做。** 一切校验（格式、语义、业务规则）只允许存在于数据的写入入口（创建 / 更新资源的接口），且只写一份。读取路径、使用路径（发布、发送、查询、调度）一律不得再实现任何校验逻辑，只消费已通过写入校验的数据。
 - 使用路径中依赖运行环境才能确定的行为（例如步骤的 provider 能否确定）不是校验，是执行行为——由执行层按协议定义好的结果处理（成功、失败、错误码），任何一层不得以此为理由在执行前另做拦截。
+- 模板声明和新收到的输出结果是不同资源：声明在模板写入时检查，新输出在接收为产物前检查；读取和调度不重复检查已保存声明。依赖本机 metadata 的 agent 可用性只返回 warning，实际失败由执行结果表达。
 - 同一资源的校验逻辑只允许有一个实现，归属该资源的语义模块；校验接口（如 `POST /api/templates/validate`）与写入接口共享同一实现，不另写一份。
 - 写入时无法判定合法性、依赖运行环境的项，以 warning 提示，不作为 error 拒绝。
 - 使用路径对已写入数据只做「引用存在性」处理（如模板不存在 → 404），不做规则校验。
 
 ### 5. 语言与文案规范
+
+- Code identifiers, comments, docstrings, and repository-owned file names must use English. System-generated text must use English. Preserve user input, agent output, and externally defined data verbatim; document narrowly scoped exceptions. Markdown prose may use Chinese; file names and project code examples follow the English rule.
 
 - **非用户输入与 agent 产出的内容一律英文。** 错误文案、日志、CLI 输出、内置提示词模板、帮助文本等系统生成文本全部用英文；用户输入与 agent 输出内容按原样保留，不做翻译。守卫测试 `podium/tests/test_runtime_language.py` 以 AST 扫描 podium / baton / conductor 运行时源码的字符串字面量，出现中日韩字符即测试失败；如确需中文数据字面量，先在守卫中登记白名单并写明理由。
 - 文案禁用自造词与黑话（如「机制失败收场」「词表」「无人值守组合」），用直白英文短句表达。

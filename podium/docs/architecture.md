@@ -43,7 +43,8 @@ podium/
 │   │   ├── human_request.py  # agent 人工请求：步骤属性取值 + 问题原文合成 + pause 等待规则（提问次数上限 / 应答校验）
 │   │   ├── turn_exit.py      # turn 终态分类：异常收尾的判定与种类（含 to:"failed" 的排除）
 │   │   ├── resume.py         # 异常收尾后的接续：模板属性取值 + 断开步骤推导 + 接续链读取（产物 / 转移审计）+ 接续判定
-│   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB，接续链内累积）与 format 运行期校验（WBS C3）
+│   │   ├── formats.py        # Format declarations, result checks, JSON Schema, English descriptions
+│   │   └── artifacts.py      # Accepted artifact storage (overwrite / append / 2 MiB)
 │   ├── store.py              # 仓储层（唯一碰 SQL）：业务表 + meta 元信息表读写（含 queued_tasks 排队表与 create_failed_turn 收尾）
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_/qu_ 前缀
@@ -112,6 +113,22 @@ podium/
 ```
 
 职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`conductor.jobs.JobRunner` 是唯一 spawn 与对账的地方（turn_manager 委派执行并管 turn 生命周期）；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
+
+### 格式接收、重试与停止请求
+
+`formats.py` 是六种格式的语义实现。模板创建、更新和 validate 经 templates
+调用声明检查；HTTP output-submit 和 LLM 响应经 Engine 调用结果检查。结果
+合法后才交给 artifacts 存储，读取和调度路径不重复检查模板规则。
+
+Engine 持有 formatter 是否重试及预算的判断；JobRunner 执行请求的重跑，保持
+job_id 与首次 started_at，并保存 format_retry_count。JobRunner 不再另设隐含
+重试上限，每次执行结果都交给 Engine 判断。
+
+Engine 为每次步骤进入设置候选共享的单调时钟截止时间。JobRunner 的
+stop_requested 在 spawn 前和登记进程后都生效；终止入口先发终止信号，
+5 秒未退出则强制终止并等待回收。步骤超时、分支取消和 turn 超时经同一入口
+停止任务；用户取消仍保留原有命令及信号升级流程，同时记录停止请求，
+保证取消发生在 spawn 期间也不会遗漏进程。停止请求会阻止 formatter 重跑。
 
 ## 3. 组件协作（发布全链路）
 
