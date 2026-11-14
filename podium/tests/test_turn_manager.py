@@ -31,7 +31,9 @@ import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
-from podium.ids import now_ts
+from podium.conductor.engine import OrchestrationHandle
+from podium.conductor.jobs import ActiveTurn
+from podium.ids import new_job_id, new_turn_id, now_ts
 from podium.turn_manager import (
     SessionBusy,
     reconcile_exit,
@@ -739,3 +741,279 @@ async def test_simple_turn_human_request_pauses_then_answer_completes(
         assert row["stop_reason"] == "end_turn"
         assert row["error_code"] is None
         assert row["response_text"] == "拿到答案了"
+
+
+# ---- shutdown vs declared human waits + startup auto-continue (Issue #225) ----
+
+
+def _orchestration_ctx(turn_id: str, session_id: str) -> ActiveTurn:
+    """A hand-registered orchestration job context (no engine run behind it)."""
+    return ActiveTurn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[],
+        token=f"tok-{turn_id}",
+        created_at=now_ts(),
+        orchestration=OrchestrationHandle(),
+    )
+
+
+async def _insert_declared_waiting_turn(store, session_id: str) -> tuple[str, str]:
+    """A turn parked on a declared human-step wait (waiting_human job, no process)."""
+    turn_id = new_turn_id()
+    job_id = new_job_id()
+    now = now_ts()
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        status="running",
+        created_at=now,
+        mode="orchestrated",
+    )
+    await store.insert_job(
+        job_id=job_id,
+        turn_id=turn_id,
+        session_id=session_id,
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="gate",
+        prompt_json="[]",
+        status="waiting_human",
+        created_at=now,
+        wait_kind="declared",
+        waiting_request_json=json.dumps(
+            {
+                "request_id": "",
+                "kind": "verdict",
+                "title": "gate",
+                "description": "",
+                "options": ["ok"],
+            }
+        ),
+    )
+    return turn_id, job_id
+
+
+@pytest.mark.asyncio
+async def test_shutdown_preserves_declared_human_wait(podium_config) -> None:
+    """Issue #225: graceful shutdown leaves a pure declared-wait turn untouched —
+    the job stays waiting_human, the turn stays running, the waiter stays parked
+    and the cancel flag is not set, so the documented restart-survival (§4.10.3)
+    also holds for a normal (graceful) restart."""
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        session_id = await make_session(store)
+        turn_id, job_id = await _insert_declared_waiting_turn(store, session_id)
+        ctx = _orchestration_ctx(turn_id, session_id)
+        pod.turn_manager.adopt_job_context(ctx)
+        # a parked waiter, exactly as the engine registers it while waiting
+        future = asyncio.get_running_loop().create_future()
+        pod.turn_manager._engine._human_waiters[job_id] = (turn_id, future)
+        try:
+            await pod.turn_manager.shutdown_gracefully(timeout=0.5)
+            job_row = await store.get_job(job_id)
+            assert job_row["status"] == "waiting_human"
+            turn_row = await store.get_turn(turn_id)
+            assert turn_row["status"] == "running"
+            assert ctx.orchestration.user_cancel_requested is False
+            assert not future.done(), "the declared wait must stay parked across shutdown"
+        finally:
+            pod.turn_manager._engine._human_waiters.pop(job_id, None)
+
+
+@pytest.mark.asyncio
+async def test_shutdown_still_cancels_turns_with_processes_or_agent_questions(
+    podium_config,
+) -> None:
+    """Issue #225 keeps only the declared-wait exception: a turn with a running
+    job (live process shape), and a mixed turn (declared wait + running job),
+    still get the cancel flag so the engine closes them as before."""
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        session_plain = await make_session(store)
+        plain_turn = new_turn_id()
+        await store.insert_turn(
+            turn_id=plain_turn,
+            session_id=session_plain,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "x"}],
+            status="running",
+            created_at=now_ts(),
+        )
+        await store.insert_job(
+            job_id=new_job_id(),
+            turn_id=plain_turn,
+            session_id=session_plain,
+            kind="step",
+            step_id="work",
+            iteration=1,
+            seq=1,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            conversation="work",
+            prompt_json="[]",
+            status="running",
+            created_at=now_ts(),
+        )
+        session_mixed = await make_session(store)
+        mixed_turn, _ = await _insert_declared_waiting_turn(store, session_mixed)
+        await store.insert_job(
+            job_id=new_job_id(),
+            turn_id=mixed_turn,
+            session_id=session_mixed,
+            kind="step",
+            step_id="agent_branch",
+            iteration=1,
+            seq=2,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            conversation="agent_branch",
+            prompt_json="[]",
+            status="running",
+            created_at=now_ts(),
+        )
+        plain_ctx = _orchestration_ctx(plain_turn, session_plain)
+        mixed_ctx = _orchestration_ctx(mixed_turn, session_mixed)
+        pod.turn_manager.adopt_job_context(plain_ctx)
+        pod.turn_manager.adopt_job_context(mixed_ctx)
+        await pod.turn_manager.shutdown_gracefully(timeout=0.5)
+        assert plain_ctx.orchestration.user_cancel_requested is True
+        assert mixed_ctx.orchestration.user_cancel_requested is True
+
+
+AUTO_CONTINUE_TEMPLATE = {
+    "name": "auto-continue-pipeline",
+    "entry": "design",
+    "on_abnormal_exit": "resume",
+    "steps": {
+        "design": {
+            "provider": "fake",
+            "config": "do the work",
+            "routing": [{"when": True, "to": "review"}],
+        },
+        "review": {"provider": "fake", "config": "review it"},
+    },
+}
+
+
+@pytest.mark.asyncio
+async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_path) -> None:
+    """Issue #225: after the recovery marks interrupted turns incomplete, the
+    startup auto-continue republishes each session with one explicit "continue"
+    turn — a template session with an unchanged snapshot resumes from the broken
+    step (resumed_from set); sessions with a queue row or a deleted template are
+    skipped."""
+    from podium.db import Database
+
+    config = replace(podium_config, baton_exec="/nonexistent-baton-for-test")
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Database_store_wrapper(db)
+    simple_session = await make_session(store)
+    tmpl_session = await make_session(store)
+    ghost_session = await make_session(store)
+    queued_session = await make_session(store)
+    now = now_ts()
+    await store.insert_template(
+        name="auto-continue-pipeline",
+        body_json=json.dumps(AUTO_CONTINUE_TEMPLATE, ensure_ascii=False),
+        created_at=now,
+        updated_at=now,
+    )
+    simple_turn = new_turn_id()
+    await store.insert_turn(
+        turn_id=simple_turn,
+        session_id=simple_session,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "do work"}],
+        status="running",
+        created_at=now,
+    )
+    tmpl_turn = new_turn_id()
+    await store.insert_turn(
+        turn_id=tmpl_turn,
+        session_id=tmpl_session,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "do work"}],
+        status="running",
+        created_at=now,
+        mode="orchestrated",
+        template_name="auto-continue-pipeline",
+        template_json=json.dumps(AUTO_CONTINUE_TEMPLATE, ensure_ascii=False),
+    )
+    await store.insert_job(
+        job_id=new_job_id(),
+        turn_id=tmpl_turn,
+        session_id=tmpl_session,
+        kind="step",
+        step_id="design",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="design",
+        prompt_json="[]",
+        status="running",
+        created_at=now,
+    )
+    ghost_turn = new_turn_id()
+    await store.insert_turn(
+        turn_id=ghost_turn,
+        session_id=ghost_session,
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "do work"}],
+        status="running",
+        created_at=now,
+        mode="orchestrated",
+        template_name="deleted-template",
+        template_json="{}",
+    )
+    await db.close()
+
+    async with running_podium(config) as pod:
+        # a queue row on queued_session: the auto-continue must leave it alone
+        # (the queued input already continues that session)
+        await pod.turn_manager.queue_manager.enqueue(
+            session_id=queued_session,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "user typed this"}],
+        )
+        started = await pod.turn_manager.auto_continue_restarted()
+        assert started == 2  # simple + template; ghost and queued skipped
+        simple_row = await pod.store.get_last_turn(simple_session)
+        assert simple_row["turn_id"] != simple_turn
+        assert "continue" in simple_row["prompt_json"]
+        tmpl_row = await pod.store.get_last_turn(tmpl_session)
+        assert tmpl_row["turn_id"] != tmpl_turn
+        assert tmpl_row["template_name"] == "auto-continue-pipeline"
+        assert "continue" in tmpl_row["prompt_json"]
+        # the snapshot is unchanged -> the continuation resumes from the broken step
+        assert tmpl_row["resumed_from"] == tmpl_turn
+        ghost_row = await pod.store.get_last_turn(ghost_session)
+        assert ghost_row["turn_id"] == ghost_turn, "a deleted template must not be auto-continued"

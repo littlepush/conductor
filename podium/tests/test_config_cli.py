@@ -496,3 +496,18 @@ def test_cli_config_error_exit_code(clean_env, monkeypatch):
     from podium.cli import main
 
     assert main(["serve"]) == 2
+
+
+def test_config_auto_continue_env_switch(clean_env, monkeypatch, tmp_path):
+    """Issue #225: the startup auto-continue is on by default; PODIUM_AUTO_CONTINUE
+    in {0, false, no, off} (case-insensitive) turns it off, any other non-empty
+    value keeps it on."""
+    config = load_config()
+    assert config.auto_continue_restarted is True
+    for off_value in ("0", "false", "NO", "Off"):
+        monkeypatch.setenv("PODIUM_AUTO_CONTINUE", off_value)
+        assert load_config().auto_continue_restarted is False, off_value
+    monkeypatch.setenv("PODIUM_AUTO_CONTINUE", "1")
+    assert load_config().auto_continue_restarted is True
+    monkeypatch.delenv("PODIUM_AUTO_CONTINUE")
+    assert load_config().auto_continue_restarted is True

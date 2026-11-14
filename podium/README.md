@@ -67,6 +67,7 @@ podium v0.1.0 started
 | `--baton-exec` | `PODIUM_BATON_EXEC` | 先找 podium 同目录的 `baton`，再 PATH 查找 | baton 可执行文件路径（显式参数 > 环境变量 > 同目录 > PATH） |
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
+| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续：启动恢复后对每个被重启中断的会话自动发布一条 `continue` 输入；`0` / `false` / `no` / `off` 关闭 |
 
 > musical 与 podium 是两个独立发布、独立安装的产物：podium 的 PyInstaller
 > 二进制不内嵌 musical（`podium.spec` 无内嵌逻辑）。裸二进制直接

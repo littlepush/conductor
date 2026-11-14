@@ -1043,6 +1043,24 @@ class Store:
         await self._commit()
         return cursor.rowcount or 0
 
+    async def select_interrupted_turns(self) -> list[dict[str, Any]]:
+        """Read the non-terminal turns a restart interrupted, before the batch mark.
+
+        Same predicate as mark_nonterminal_incomplete (declared-waiting turns
+        excluded — they stay running and are continued by a human submit, not by
+        a new input). The startup auto-continue (Issue #225) republishes these
+        sessions with an explicit "continue" input.
+        """
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE status IN (?, ?)"
+            " AND turn_id NOT IN"
+            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
+            "  AND (wait_kind IS NULL OR wait_kind = ?))",
+            (*NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
     # ---- job (step execution row; simple turns also have an implicit _main job since C1) ----
 
     async def insert_job(

@@ -35,6 +35,8 @@ ENV_API_TOKEN = "PODIUM_API_TOKEN"
 ENV_BATON_EXEC = "PODIUM_BATON_EXEC"
 ENV_WEBROOT = "PODIUM_WEBROOT"
 ENV_CORS_ORIGIN = "PODIUM_CORS_ORIGIN"
+# Startup auto-continue switch (Issue #225): "0" / "false" / "no" / "off" turns it off
+ENV_AUTO_CONTINUE = "PODIUM_AUTO_CONTINUE"
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 4099
@@ -131,6 +133,12 @@ class Config:
     # (refresh=true queuing) stays alive. Refresher behavior is covered by
     # test_metadata_refresher.
     metadata_refresher_enabled: bool = True
+    # Startup auto-continue (Issue #225): on in production — after the startup
+    # recovery, every session the restart interrupted gets one explicit
+    # "continue" turn. Tests keep it off (the auto-published turn would surprise
+    # the recovery-path assertions); the behavior is covered by
+    # test_turn_manager.
+    auto_continue_restarted: bool = True
 
     @property
     def effective_webroot(self) -> Path:
@@ -244,6 +252,16 @@ def load_config(
     webroot = Path(webroot_raw).expanduser() if webroot_raw else None
     cors_origin = cli_cors_origin or _env(ENV_CORS_ORIGIN)
 
+    auto_continue_restarted = True
+    env_auto_continue = _env(ENV_AUTO_CONTINUE)
+    if env_auto_continue is not None and env_auto_continue.strip().lower() in (
+        "0",
+        "false",
+        "no",
+        "off",
+    ):
+        auto_continue_restarted = False
+
     return Config(
         host=host,
         port=port,
@@ -254,4 +272,5 @@ def load_config(
         baton_exec=baton_exec,
         webroot=webroot,
         cors_origin=cors_origin,
+        auto_continue_restarted=auto_continue_restarted,
     )

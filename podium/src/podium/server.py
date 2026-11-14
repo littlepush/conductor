@@ -602,6 +602,12 @@ async def serve(config: Config) -> None:
     # Runs after server_base_url is ready — a dequeued turn publishes through
     # the normal path, and the bridge payload needs it.
     await turn_manager.drain_startup_queues()
+    # Startup auto-continue (Issue #225): every session the restart interrupted
+    # gets one explicit "continue" turn. Runs after the startup drain so the
+    # skip decision (busy session / queue rows) sees the drained state; the
+    # PODIUM_AUTO_CONTINUE environment variable turns it off.
+    if config.auto_continue_restarted:
+        await turn_manager.auto_continue_restarted()
     # 启动同步（D7 三触发点之一：升级 / 重启后保证一致）；清单全空时编排层
     # 产出零目标 manifest，baton 不写任何文件。放在监听就绪之后作为后台任务，
     # 不阻塞就绪；serve() 是生产入口，in-process 测试助手不经过这里，
