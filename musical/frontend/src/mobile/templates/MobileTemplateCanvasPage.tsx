@@ -146,7 +146,7 @@ export function MobileTemplateCanvasPage() {
             setInspectorStepId(id);
           }}
         >
-          ＋ STEP
+          + STEP
         </button>
         <button type="button" className={styles.saveBtn} disabled={!dirty || hasErrors} onClick={saveNow}>
           SAVE
@@ -225,7 +225,7 @@ export function MobileTemplateCanvasPage() {
         {hasErrors ? (
           <span className={styles.invalid}>✕ {report!.errors[0]}</span>
         ) : unavailable ? (
-          <span className={styles.invalid}>⚠ 校验服务暂不可用（可直接保存，由服务端最终校验）</span>
+          <span className={styles.invalid}>⚠ Validation service unavailable (you can still save; the server does the final check)</span>
         ) : report !== null && report.warnings.length > 0 ? (
           <span className={styles.invalid}>⚠ {report.warnings[0]}</span>
         ) : (

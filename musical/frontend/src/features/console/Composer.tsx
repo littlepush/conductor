@@ -578,7 +578,7 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
         )}
         {draft.template && draft.autoChooseEnabled && humanStepsWithoutDefault.length > 0 && (
           <div className={styles.inlineWarning} role="status">
-            {humanStepsWithoutDefault.join(", ")} 未设置默认值，运行到这些步骤时仍会等待人工输入。
+            {`${humanStepsWithoutDefault.join(", ")} have no default value set; the run will still wait for human input at these steps.`}
           </div>
         )}
 

@@ -149,15 +149,15 @@ export function MobileHomePage() {
           ))}
         </span>
         <div className={styles.skinMenuAnchor} ref={skinAnchorRef}>
-          <button type="button" className={styles.iconBtn} aria-label="皮肤" onClick={() => setSkinOpen((v) => !v)}>
+          <button type="button" className={styles.iconBtn} aria-label="skin" onClick={() => setSkinOpen((v) => !v)}>
             <Icon name="palette" size={15} />
           </button>
           {skinOpen ? <SkinMenu onClose={() => setSkinOpen(false)} /> : null}
         </div>
-        <button type="button" className={styles.iconBtn} aria-label="刷新会话列表" onClick={refresh}>
+        <button type="button" className={styles.iconBtn} aria-label="refresh session list" onClick={refresh}>
           <Icon name="refresh-cw" size={14} />
         </button>
-        <button type="button" className={styles.iconBtn} aria-label="设置" onClick={() => navigate("/m/settings")}>
+        <button type="button" className={styles.iconBtn} aria-label="settings" onClick={() => navigate("/m/settings")}>
           <Icon name="settings" size={15} />
         </button>
       </header>
@@ -187,9 +187,9 @@ export function MobileHomePage() {
           <Icon name="activity" size={40} />
           <span className={styles.emptyTitle}>NO SESSIONS</span>
           <span className={styles.emptyDesc}>
-            {"还没有任何会话"}
+            {"No sessions yet"}
             <br />
-            {"先新建一个空白会话开始"}
+            {"Create a blank session to get started"}
           </span>
         </div>
       ) : (

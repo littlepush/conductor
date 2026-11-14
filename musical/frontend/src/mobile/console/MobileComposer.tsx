@@ -308,7 +308,7 @@ export function MobileComposer({
               <button
                 type="button"
                 className={styles.attachRemove}
-                aria-label={`移除附件 ${att.name}`}
+                aria-label={`Remove attachment ${att.name}`}
                 onClick={() => patchDraft({ attachments: draft.attachments.filter((a) => a.uri !== att.uri) })}
               >
                 ×
@@ -331,10 +331,10 @@ export function MobileComposer({
             event.target.value = "";
           }}
         />
-        <button type="button" className={styles.iconBtn} aria-label="附件" onClick={() => fileInputRef.current?.click()}>
+        <button type="button" className={styles.iconBtn} aria-label="attachment" onClick={() => fileInputRef.current?.click()}>
           <Icon name="paperclip" size={14} />
         </button>
-        <button type="button" className={styles.iconBtn} aria-label="语音（M7 实装）" disabled title="M7 实装">
+        <button type="button" className={styles.iconBtn} aria-label="voice (coming in M7)" disabled title="coming in M7">
           <Icon name="mic" size={14} />
         </button>
         <textarea
@@ -420,7 +420,7 @@ function ChipOptionsFlyout({
 
   return (
     <div className={styles.chipFlyout}>
-      {options.length === 0 ? <div className={styles.chipFlyoutEmpty}>（无选项）</div> : null}
+      {options.length === 0 ? <div className={styles.chipFlyoutEmpty}>no options</div> : null}
       {options.map((option) => (
         <button
           key={option.value}

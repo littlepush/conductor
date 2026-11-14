@@ -305,7 +305,7 @@ describe("HumanBanner 多问题应答（逐问 {choice, text}，Issue #102）", 
 
   it("multiSelect 问题可多选：提交的 choice 是数组，小标题带「多选」注记", async () => {
     renderBanner(multiselectRequest);
-    expect(screen.getByText("改哪些 · 多选")).toBeTruthy();
+    expect(screen.getByText("改哪些 · multi-select")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "a.py" }));
     fireEvent.click(screen.getByRole("button", { name: "b.py" }));
     fireEvent.click(screen.getByRole("button", { name: "跑" }));
@@ -354,7 +354,7 @@ describe("HumanBanner 多问题应答（逐问 {choice, text}，Issue #102）", 
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     // 旧选中不残留：新两问都没答，SUBMIT 禁用
     expect(submit.disabled).toBe(true);
-    expect(screen.getByText("改哪些 · 多选")).toBeTruthy();
+    expect(screen.getByText("改哪些 · multi-select")).toBeTruthy();
   });
 });
 
@@ -422,7 +422,7 @@ describe("HumanBanner declared · input 形态（Issue #204：只读信息条，
       "declared",
     );
     expect(screen.getByText("请写下下一步指示")).toBeTruthy();
-    expect(screen.getByText("请在下方输入区提交应答")).toBeTruthy();
+    expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
     expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
@@ -431,7 +431,7 @@ describe("HumanBanner declared · input 形态（Issue #204：只读信息条，
 
   it("老服务端缺请求原文（request=null、wait_kind=declared）同样只读", () => {
     renderBanner(null, "declared");
-    expect(screen.getByText("请在下方输入区提交应答")).toBeTruthy();
+    expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
   });
 

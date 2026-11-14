@@ -11,7 +11,7 @@ import type { HealthInfo, ServerEntry } from "../../../lib/api/types";
 import { buildWsUrl } from "../../../lib/ws/frames";
 
 /** Basic 型 WS 行的定稿提示（方案 §3.3-④，逐字）。 */
-export const BASIC_WS_HINT = "浏览器实时订阅不支持 Basic 鉴权，建议使用 Token";
+export const BASIC_WS_HINT = "Live subscriptions in the browser do not support Basic auth; use a Token instead";
 
 /** 单行探测结果：line 是完整显示文案（含 ✓ / ✕ 前缀）。 */
 export interface ProbeLine {

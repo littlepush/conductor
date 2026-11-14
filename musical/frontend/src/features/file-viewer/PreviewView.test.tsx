@@ -52,7 +52,7 @@ describe("MarkdownPreview 抽屉 PREVIEW", () => {
     const text = "```mermaid\nflowchart TD\n  A --> B\n```";
     const { container } = render(<MarkdownPreview text={text} />);
     await vi.waitFor(() => {
-      expect(container.textContent).toContain("mermaid 图解析失败");
+      expect(container.textContent).toContain("Failed to parse the mermaid diagram");
     });
     expect(container.textContent).toContain("flowchart TD");
     // 不渲染成普通高亮代码块（分流正确）

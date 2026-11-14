@@ -150,26 +150,26 @@ export function S333AnatomyPage() {
   useFixture();
   return (
     <div className={styles.sheetStates}>
-      <div className={styles.sheetTitle}>LIST EDITOR · 状态解剖</div>
-      <div className={styles.sheetNote}>复用点：format enum values · object fields · 路由条件 in/contains_any 操作数（自由值）· 产物以外的清单值</div>
+      <div className={styles.sheetTitle}>LIST EDITOR · state anatomy</div>
+      <div className={styles.sheetNote}>Reused by: format enum values · object fields · routing condition in/contains_any operands (free values) · list values other than artifacts</div>
 
-      <StateSection top={111} label="DEFAULT" note="× 默认 dim · grip dim · 行 bg-inset">
+      <StateSection top={111} label="DEFAULT" note="× default dim · grip dim · row bg-inset">
         <ListEditor values={PATTERN} onChange={NOOP} hideAddRow />
       </StateSection>
 
-      <StateSection top={249} label="HOVER" note="行底 accent-soft · × 变 err 色 · 点击 × = 立即删除该行（无确认 · 值若被转移条件引用，保存校验会报 400 提示）">
+      <StateSection top={249} label="HOVER" note="row bg accent-soft · × turns err color · click × = delete the row immediately (no confirm · if the value is referenced by a transition condition, save validation returns a 400)">
         <ListEditor values={PATTERN} onChange={NOOP} forceHoverIndex={1} hideAddRow />
       </StateSection>
 
-      <StateSection top={394} label="EDITING · click value to edit" note="行变输入框 · accent 描边 · ⏎/失焦提交 · esc 取消 · 重名校验拒绝">
+      <StateSection top={394} label="EDITING · click value to edit" note="row becomes an input · accent border · ⏎/blur commits · esc cancels · duplicate names rejected">
         <ListEditor values={PATTERN} onChange={NOOP} forceEditingIndex={1} forceEditingValue="需修" hideAddRow />
       </StateSection>
 
-      <StateSection top={530} label="ADD · bottom input row · only entry when empty" note="点击输入行激活（accent 描边）· ⏎ 提交为新行并继续等待下一个 · 初始状态 = 只有这一行（空列表）">
+      <StateSection top={530} label="ADD · bottom input row · only entry when empty" note="click the input row to activate it (accent border) · ⏎ submits it as a new row and waits for the next one · initial state = this row only (empty list)">
         <ListEditor values={[]} onChange={NOOP} forceAddFocus forceAddText="需复核" />
       </StateSection>
 
-      <StateSection top={616} label="REORDER · drag to sort" note="拖 grip 行浮起 · 顺序影响注入顺序（extra_inputs） / 枚举展示顺序">
+      <StateSection top={616} label="REORDER · drag to sort" note="drag the grip and the row floats · order drives injection order (extra_inputs) / enum display order">
         <ListEditor values={["需修改", "通过", "需人工确认"]} onChange={NOOP} forceDragIndex={0} hideAddRow />
       </StateSection>
     </div>

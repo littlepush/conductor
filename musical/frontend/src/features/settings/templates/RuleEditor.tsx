@@ -535,7 +535,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
         <div className="text-note" role="note">
           {shadowedTargets.map((target) => (
             <div key={target}>
-              目标 {target} 有多条不带 continue 的规则，仅首条可达（排序即优先级）
+              {`Target ${target} has multiple rules without continue; only the first is reachable (order is priority)`}
             </div>
           ))}
         </div>

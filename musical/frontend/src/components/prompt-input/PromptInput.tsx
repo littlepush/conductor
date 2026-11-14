@@ -241,9 +241,9 @@ export const PromptInput = forwardRef<PromptInputHandle, PromptInputProps>(
             groups={skillGroups}
             activeIndex={active}
             total={filteredSkillItems.length}
-            note={`${filteredSkillItems.length} 个技能 · ↑↓ 选择 · ⏎ 确认 · esc 关闭`}
+            note={`${filteredSkillItems.length} skills · ↑↓ to choose · ⏎ to confirm · esc to close`}
             emptyMessage={
-              skillItems.length === 0 ? "当前服务商没有可用技能" : "无匹配技能"
+              skillItems.length === 0 ? "No skills available from the current provider" : "No matching skills"
             }
             onPick={pickSkill}
           />

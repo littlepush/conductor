@@ -39,7 +39,7 @@ export function OpenSessionSheet() {
         <div className={styles.grabber} />
         <div className={styles.head}>
           <span className={styles.title}>OPEN SESSION</span>
-          <button type="button" className={styles.closeBtn} aria-label="关闭" onClick={closeModal}>
+          <button type="button" className={styles.closeBtn} aria-label="close" onClick={closeModal}>
             ×
           </button>
         </div>
@@ -156,7 +156,7 @@ function BlankTab() {
           type="button"
           className={styles.browseBtn}
           onClick={() => setDismissed(false)}
-          aria-label="浏览目录候选"
+          aria-label="browse directory candidates"
         >
           BROWSE
         </button>
@@ -187,12 +187,12 @@ function BlankTab() {
             </>
           ) : null}
           {recents.length === 0 && dirCandidates.length === 0 ? (
-            <div className={styles.completionEmpty}>输入路径前缀出目录候选</div>
+            <div className={styles.completionEmpty}>Type a path prefix to get directory candidates</div>
           ) : null}
         </div>
       ) : null}
       <div className={styles.sheetNote}>
-        CREATE 在输入行内：补全浮层在输入下方，行内按钮永远盖不住（web 2026-11-03 入口批改）
+        CREATE sits inside the input row: the completion popover opens below the input, so it can never cover the inline button
       </div>
     </div>
   );
@@ -257,7 +257,7 @@ function HistoryTab() {
       <input
         className={styles.searchInput}
         value={q}
-        placeholder="search all sessions… · ?q= 防抖 250ms"
+        placeholder="search all sessions… · ?q= debounced 250ms"
         spellCheck={false}
         onChange={(event) => setQ(event.target.value)}
       />
@@ -286,14 +286,14 @@ function HistoryTab() {
                 <button
                   type="button"
                   className={styles.historyDelete}
-                  aria-label={`删除 ${item.title}`}
+                  aria-label={`Delete ${item.title}`}
                   onClick={() => setConfirmingDelete(confirmingDelete === item.session_id ? null : item.session_id)}
                 >
                   ✕
                 </button>
                 {confirmingDelete === item.session_id ? (
                   <div className={styles.historyConfirm}>
-                    服务端物理删除？
+                    Delete permanently on the server?
                     <button
                       type="button"
                       className={styles.historyConfirmYes}
@@ -302,7 +302,7 @@ function HistoryTab() {
                       DELETE
                     </button>
                     <button type="button" className={styles.historyConfirmNo} onClick={() => setConfirmingDelete(null)}>
-                      取消
+                      cancel
                     </button>
                   </div>
                 ) : null}
@@ -322,7 +322,7 @@ function HistoryTab() {
       >
         OPEN SELECTED ⏎
       </button>
-      <div className={styles.sheetNote}>✕ = 服务端物理删除（在途 turn 409）· 已打开的会话不再列出</div>
+      <div className={styles.sheetNote}>✕ deletes permanently on the server (409 if a turn is running) · sessions already open are not listed</div>
     </div>
   );
 }

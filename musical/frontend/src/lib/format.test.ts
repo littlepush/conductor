@@ -109,12 +109,12 @@ describe("formatRelativeDay", () => {
   });
 
   it("日历昨天 → 昨天", () => {
-    expect(formatRelativeDay(new Date(2026, 9, 27, 12, 0, 0).toISOString(), now)).toBe("昨天");
+    expect(formatRelativeDay(new Date(2026, 9, 27, 12, 0, 0).toISOString(), now)).toBe("Yesterday");
   });
 
   it("更早 → 周N", () => {
     // 2026-10-26 是周一
-    expect(formatRelativeDay(new Date(2026, 9, 26, 12, 0, 0).toISOString(), now)).toBe("周一");
+    expect(formatRelativeDay(new Date(2026, 9, 26, 12, 0, 0).toISOString(), now)).toBe("Mon");
   });
 
   it("坏数据返回空串", () => {

@@ -17,13 +17,13 @@ import styles from "./MobileSettings.module.css";
 // 模板画布（/m/settings/templates/:name）在 M6 以纵向流水线实装后挂入。
 
 const ROWS: { key: string; label: string; desc: string }[] = [
-  { key: "appearance", label: "APPEARANCE", desc: "皮肤" },
-  { key: "servers", label: "SERVERS", desc: "清单 · 探活" },
-  { key: "templates", label: "TEMPLATES", desc: "编排模板" },
-  { key: "providers", label: "PROVIDERS", desc: "模型服务商" },
-  { key: "storage", label: "STORAGE", desc: "存储指标" },
-  { key: "statistics", label: "STATISTICS", desc: "服务器侧指标" },
-  { key: "about", label: "ABOUT", desc: "版本" },
+  { key: "appearance", label: "APPEARANCE", desc: "skin" },
+  { key: "servers", label: "SERVERS", desc: "servers · health check" },
+  { key: "templates", label: "TEMPLATES", desc: "orchestration templates" },
+  { key: "providers", label: "PROVIDERS", desc: "model providers" },
+  { key: "storage", label: "STORAGE", desc: "storage metrics" },
+  { key: "statistics", label: "STATISTICS", desc: "server-side metrics" },
+  { key: "about", label: "ABOUT", desc: "version" },
 ];
 
 export function MobileSettingsRoot() {
@@ -31,7 +31,7 @@ export function MobileSettingsRoot() {
   return (
     <div className={styles.root}>
       <header className={styles.rootHead}>
-        <button type="button" className={styles.backBtn} aria-label="返回 HOME" onClick={() => navigate("/m/home")}>
+        <button type="button" className={styles.backBtn} aria-label="back to HOME" onClick={() => navigate("/m/home")}>
           ‹ HOME
         </button>
         <span className={styles.rootTitle}>SETTINGS</span>
@@ -78,13 +78,13 @@ export function MobileSettingsDetail() {
       case "about":
         return <AboutPage />;
       default:
-        return <div style={{ padding: 24, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>未知设置页</div>;
+        return <div style={{ padding: 24, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>Unknown settings page</div>;
     }
   })();
   return (
     <div className={styles.detail}>
       <header className={styles.detailHead}>
-        <button type="button" className={styles.backBtn} aria-label="返回设置根列表" onClick={() => navigate("/m/settings")}>
+        <button type="button" className={styles.backBtn} aria-label="back to settings root list" onClick={() => navigate("/m/settings")}>
           <Icon name="arrow-left" size={12} />
           SETTINGS
         </button>

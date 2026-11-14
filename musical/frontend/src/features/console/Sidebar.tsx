@@ -311,7 +311,7 @@ export function Sidebar({
           <Icon name="folder-open" size={28} className={styles.emptyIcon} />
           <div className={styles.emptyTitle}>NO OPEN SESSIONS</div>
           <div className={styles.emptyNote}>
-            侧栏只列已打开的会话（服务端保留 · 刷新 / 换电脑不丢）· 点 × 从列表移除 · 服务端全部会话到 OPEN HISTORY 查看
+            The sidebar lists only open sessions (kept on the server · survive refresh or switching devices) · click × to remove one from the list · see OPEN HISTORY for all sessions on the server
           </div>
         </div>
       ) : (

@@ -55,7 +55,7 @@ export function TurnFilesSheet({
               FILES
             </button>
           </div>
-          <button type="button" className={styles.iconBtn} aria-label="关闭" onClick={onClose}>
+          <button type="button" className={styles.iconBtn} aria-label="close" onClick={onClose}>
             ×
           </button>
         </div>
@@ -66,7 +66,7 @@ export function TurnFilesSheet({
             <FilesList timeline={timeline} serverId={serverId} sessionId={sessionId} />
           )}
         </div>
-        <div className={styles.turnFilesFoot}>点击 turn 行 = 在时间线定位并高亮（不能直接编辑）· FILES = 整个会话的文件变更汇总</div>
+        <div className={styles.turnFilesFoot}>Tap a turn row to locate and highlight it in the timeline (read-only) · FILES = file changes across the whole session</div>
       </div>
     </div>
   );
@@ -84,7 +84,7 @@ export function MobileFileViewer() {
         <span className={styles.fileViewerTitle}>
           {target.kind === "path" ? target.path : target.name}
         </span>
-        <button type="button" className={styles.iconBtn} aria-label="关闭文件查看" onClick={close}>
+        <button type="button" className={styles.iconBtn} aria-label="close file viewer" onClick={close}>
           ×
         </button>
       </div>

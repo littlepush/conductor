@@ -353,7 +353,7 @@ function HumanBannerInner({
               {question.header && (
                 <div className={styles.questionHeader}>
                   {question.header}
-                  {question.multiSelect ? " · 多选" : ""}
+                  {question.multiSelect ? " · multi-select" : ""}
                 </div>
               )}
               <div className={styles.questionText}>{question.question}</div>
@@ -562,7 +562,7 @@ function HumanBannerInner({
             // declared · input（默认步骤，C-Human_Banner-Declared_Input 定稿）：
             // 只读信息条——应答提交入口在主输入区（Composer 接管多行输入 +
             // SUBMIT，Issue #204）；老服务端缺请求原文同此形态（接管退化壳）
-            <div className={styles.hintRow}>请在下方输入区提交应答</div>
+            <div className={styles.hintRow}>Submit your reply in the input area below</div>
           )}
         </>
       )}

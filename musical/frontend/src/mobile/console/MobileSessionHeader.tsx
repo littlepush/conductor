@@ -45,7 +45,7 @@ export function MobileSessionHeader({
   return (
     <header className={styles.header}>
       <div className={styles.headerRow1}>
-        <button type="button" className={styles.iconBtn} aria-label="会话抽屉" onClick={onDrawer}>
+        <button type="button" className={styles.iconBtn} aria-label="session drawer" onClick={onDrawer}>
           ≡
         </button>
         <div className={styles.headerTitle}>
@@ -60,13 +60,13 @@ export function MobileSessionHeader({
         <button
           type="button"
           className={styles.iconBtn}
-          aria-label="终端"
+          aria-label="terminal"
           onClick={onTerminal}
           style={terminalActive ? { color: "var(--accent)" } : undefined}
         >
           &gt;_
         </button>
-        <button type="button" className={styles.iconBtn} aria-label="会话菜单" onClick={onMenu}>
+        <button type="button" className={styles.iconBtn} aria-label="session menu" onClick={onMenu}>
           ⋯
         </button>
       </div>

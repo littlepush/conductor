@@ -26,7 +26,7 @@ const PROVIDER_OPTIONS: SelectOption[] = [
   { value: "opencode", label: "opencode" },
   { value: "claude", label: "claude" },
   { value: "kimi", label: "kimi" },
-  { value: "codex", label: "codex（未安装）", disabled: true },
+  { value: "codex", label: "codex (not installed)", disabled: true },
 ];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -73,40 +73,40 @@ export function ControlsPage() {
 
   return (
     <div className={styles.page}>
-      <Section title="SKIN 皮肤（切换即时生效）">
+      <Section title="SKIN (switch applies immediately)">
         <SkinBar />
       </Section>
 
-      <Section title="BUTTON 按钮">
+      <Section title="BUTTON">
         <div className={styles.row}>
-          <Cell caption="primary · default（悬浮看 hover）">
+          <Cell caption="primary · default (hover to see the hover state)">
             <Button variant="primary">SEND</Button>
           </Cell>
-          <Cell caption="primary · disabled（无 hover）">
+          <Cell caption="primary · disabled (no hover)">
             <Button variant="primary" disabled>
               SEND
             </Button>
           </Cell>
           <Cell caption="ghost · default">
-            <Button variant="ghost">取消</Button>
+            <Button variant="ghost">Cancel</Button>
           </Cell>
           <Cell caption="ghost · disabled">
             <Button variant="ghost" disabled>
-              取消
+              Cancel
             </Button>
           </Cell>
           <Cell caption="danger · default">
-            <Button variant="danger">删除</Button>
+            <Button variant="danger">Delete</Button>
           </Cell>
           <Cell caption="danger · hover">
-            <Button variant="danger">删除</Button>
+            <Button variant="danger">Delete</Button>
           </Cell>
         </div>
       </Section>
 
-      <Section title="SELECT 下拉选择器">
+      <Section title="SELECT">
         <div className={styles.row}>
-          <Cell caption="closed / focus 打开中 / disabled">
+          <Cell caption="closed / focus opens it / disabled">
             <Select
               value={selectValue}
               options={PROVIDER_OPTIONS}
@@ -121,7 +121,7 @@ export function ControlsPage() {
               style={{ width: 200 }}
             />
           </Cell>
-          <Cell caption="面板：default / hover / selected / disabled（点开看条目态）">
+          <Cell caption="panel: default / hover / selected / disabled (open it to see item states)">
             <Select
               value={selectValue}
               options={PROVIDER_OPTIONS}
@@ -132,19 +132,19 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="INPUT 输入框">
+      <Section title="INPUT">
         <div className={styles.row}>
           <Cell caption="default · placeholder">
-            <Input value="" onChange={() => undefined} placeholder="输入…" style={{ width: 200 }} />
+            <Input value="" onChange={() => undefined} placeholder="Type here…" style={{ width: 200 }} />
           </Cell>
           <Cell caption="filled / focus">
-            <Input value={inputValue} onChange={setInputValue} placeholder="输入…" style={{ width: 200 }} />
+            <Input value={inputValue} onChange={setInputValue} placeholder="Type here…" style={{ width: 200 }} />
           </Cell>
           <Cell caption="error · bad_request">
             <Input
               value="/nonexist"
               onChange={() => undefined}
-              error="workdir 不存在"
+              error="workdir does not exist"
               style={{ width: 200 }}
             />
           </Cell>
@@ -154,47 +154,47 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="LABEL / TEXT 文字">
+      <Section title="LABEL / TEXT">
         <div className={styles.row}>
-          <Cell caption="字段标签 · mono 9.5 dim ls1">
+          <Cell caption="field label · mono 9.5 dim ls1">
             <span className="text-field-label">PROVIDER</span>
           </Cell>
-          <Cell caption="区块标题 · mono 10 700 secondary ls2">
+          <Cell caption="section title · mono 10 700 secondary ls2">
             <span className="text-section-title">TURN</span>
           </Cell>
-          <Cell caption="正文 · Inter 13 primary lh1.6">
-            <span className="text-body">消息正文示例文本</span>
+          <Cell caption="body · Inter 13 primary lh1.6">
+            <span className="text-body">Sample message body text</span>
           </Cell>
-          <Cell caption="辅助/来源注 · mono 9 dim">
-            <span className="text-note">items 为引用，存于 podium 服务器</span>
+          <Cell caption="note / source annotation · mono 9 dim">
+            <span className="text-note">items are references, stored on the podium server</span>
           </Cell>
-          <Cell caption="数据值 · mono 11 primary">
+          <Cell caption="data value · mono 11 primary">
             <span className="text-data">sess-8F3K2A</span>
           </Cell>
         </div>
       </Section>
 
-      <Section title="BORDER & RADIUS 边框与圆角">
+      <Section title="BORDER & RADIUS">
         <div className={styles.row}>
-          <Cell caption="面板分隔 · 输入默认">
+          <Cell caption="panel divider · input default">
             <div className={styles.sampleBox} />
           </Cell>
-          <Cell caption="浮层 · 强调">
+          <Cell caption="overlay · emphasis">
             <div className={`${styles.sampleBox} ${styles.strong}`} />
           </Cell>
-          <Cell caption="focus · 选中">
+          <Cell caption="focus · selected">
             <div className={`${styles.sampleBox} ${styles.focus}`} />
           </Cell>
-          <Cell caption="错误">
+          <Cell caption="error">
             <div className={`${styles.sampleBox} ${styles.error}`} />
           </Cell>
-          <Cell caption="r3 · 行/小块">
+          <Cell caption="r3 · rows / small blocks">
             <div className={`${styles.sampleBox} ${styles.r3}`} />
           </Cell>
-          <Cell caption="r8 · 页面卡">
+          <Cell caption="r8 · page cards">
             <div className={`${styles.sampleBox} ${styles.r8}`} />
           </Cell>
-          <Cell caption="r14 · 胶囊 chip">
+          <Cell caption="r14 · pill chips">
             <div className={`${styles.sampleBox} ${styles.r14}`} />
           </Cell>
         </div>
@@ -205,8 +205,8 @@ export function ControlsPage() {
           <Cell caption="tab · active | inactive">
             <Tabs
               tabs={[
-                { key: "blank", label: "新建空白" },
-                { key: "history", label: "打开历史" },
+                { key: "blank", label: "NEW BLANK" },
+                { key: "history", label: "OPEN HISTORY" },
               ]}
               active={tab}
               onChange={setTab}
@@ -222,7 +222,7 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="ICON BUTTON 图标按钮">
+      <Section title="ICON BUTTON">
         <div className={styles.row}>
           <Cell caption="default · dim">
             <IconButton icon="mic" label="Voice input" />
@@ -236,18 +236,18 @@ export function ControlsPage() {
           <Cell caption="disabled · 40%">
             <IconButton icon="mic" label="Voice input" disabled />
           </Cell>
-          <Cell caption="危险确认 · ConfirmModal 弹窗">
+          <Cell caption="danger confirm · ConfirmModal popup">
             <IconButton icon="trash-2" danger label="Delete" onClick={() => setConfirmOpen(true)} />
           </Cell>
         </div>
       </Section>
 
-      <Section title="LINK 链接">
+      <Section title="LINK">
         <div className={styles.row}>
           <Cell caption="default · accent / hover · underline">
-            <Link>查看全部模板 →</Link>
+            <Link>view all templates →</Link>
           </Cell>
-          <Cell caption="链接行 · 列表行 hover 提亮">
+          <Cell caption="link row · list row hover highlight">
             <span className={styles.wide} style={{ background: "var(--accent-soft)", borderRadius: 3, padding: "7px 10px", display: "inline-flex", alignItems: "center", gap: 8 }}>
               <Link>dev-pipeline</Link>
               <span style={{ color: "var(--accent)", display: "inline-flex" }}>
@@ -258,9 +258,9 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="SCROLLBAR 滚动条（滚动或悬停时淡入，停止约 1s 淡出）">
+      <Section title="SCROLLBAR (fades in while scrolling or hovering, fades out about 1s after it stops)">
         <div className={styles.row}>
-          <Cell caption="ScrollViewport：滚动 / 悬停 / 拖拽拇指">
+          <Cell caption="ScrollViewport: scroll / hover / drag the thumb">
             <div className={styles.scrollDemo}>
               <ScrollViewport>
                 {[240, 290, 200, 260, 150, 230, 280, 210, 160, 250].map((w, i) => (
@@ -274,16 +274,16 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="OVERLAY 浮层">
+      <Section title="OVERLAY">
         <div className={styles.row}>
-          <Cell caption="Modal（scrim 遮罩）">
+          <Cell caption="Modal (scrim)">
             <Button variant="ghost" onClick={() => setModalOpen(true)}>
-              打开弹窗
+              Open modal
             </Button>
           </Cell>
-          <Cell caption="Drawer（scrim-soft 背板）">
+          <Cell caption="Drawer (scrim-soft backdrop)">
             <Button variant="ghost" onClick={() => setDrawerOpen(true)}>
-              打开抽屉
+              Open drawer
             </Button>
           </Cell>
           <Cell caption="Tooltip">
@@ -294,7 +294,7 @@ export function ControlsPage() {
         </div>
       </Section>
 
-      <Section title="SYNTAX 语法高亮（颜色全部复用皮肤变量）">
+      <Section title="SYNTAX (all colors reuse skin variables)">
         <div className={styles.syntaxRow}>
           <span className={styles.syntaxKeyword}>import</span>
           <span className={styles.syntaxString}>"hono"</span>
@@ -313,7 +313,7 @@ export function ControlsPage() {
         footer={
           <>
             <Button variant="ghost" onClick={() => setModalOpen(false)}>
-              取消
+              Cancel
             </Button>
             <Button variant="primary" onClick={() => setModalOpen(false)}>
               CREATE
@@ -321,13 +321,13 @@ export function ControlsPage() {
           </>
         }
       >
-        <span className="text-body">弹窗内容区（Body）。</span>
+        <span className="text-body">Modal body area.</span>
       </Modal>
 
       <Drawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
         <div style={{ padding: 18 }}>
           <span className="text-section-title">FILE VIEWER</span>
-          <p className="text-body">抽屉内容区。</p>
+          <p className="text-body">Drawer body area.</p>
         </div>
       </Drawer>
 
@@ -337,7 +337,7 @@ export function ControlsPage() {
         title="DELETE ITEM"
         onConfirm={() => undefined}
       >
-        危险确认弹窗演示：Esc / 点遮罩 / Cancel 取消，Delete 确认执行。
+        Danger confirm modal demo: Esc / clicking the scrim / Cancel dismisses it; Delete confirms.
       </ConfirmModal>
     </div>
   );

@@ -1558,7 +1558,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           {draft.steps.length} STEPS · {countAllBranches(draft)} BRANCHES
         </span>
         {unavailable ? (
-          <span className={styles.statusWarn}>⚠ 校验服务暂不可用（可直接保存，由服务端最终校验）</span>
+          <span className={styles.statusWarn}>⚠ Validation service unavailable (you can still save; the server does the final check)</span>
         ) : hasErrors ? (
           <span className={styles.statusError}>✗ {blockingIssue}</span>
         ) : (

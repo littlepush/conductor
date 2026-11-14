@@ -554,7 +554,7 @@ export function ComponentPreviewPage() {
           fontSize: 11,
         }}
       >
-        unknown component: {name ?? "(empty)"} · 可选：
+        unknown component: {name ?? "(empty)"} · available:
         {Object.keys(COMPONENTS).join(", ")}
       </div>
     );

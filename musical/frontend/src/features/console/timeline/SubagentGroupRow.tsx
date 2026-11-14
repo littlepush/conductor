@@ -79,7 +79,7 @@ function SubagentGroupInner({ node, renderNode }: SubagentGroupProps) {
         <span className={styles.meta}>
           {toolCount} tools
           {span && <span> · {span}</span>}
-          {running && <span> · 进行中 </span>}
+          {running && <span> · running </span>}
         </span>
         {running && <span className={styles.dot}>●</span>}
         <span className={styles.chevron}>

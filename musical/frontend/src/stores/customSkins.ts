@@ -43,7 +43,7 @@ export const useCustomSkinsStore = create<CustomSkinsState>((_set, get) => ({
 
   create: async (serverId, payload) => {
     const server = findServer(serverId);
-    if (!server) throw new Error(`服务器不存在：${serverId}`);
+    if (!server) throw new Error(`Server not found: ${serverId}`);
     const skin = await apiCreate(server, payload);
     applyServerList(serverId, [...(get().byServer[serverId] ?? []), skin]);
     return skin;
@@ -51,7 +51,7 @@ export const useCustomSkinsStore = create<CustomSkinsState>((_set, get) => ({
 
   update: async (serverId, skinId, payload) => {
     const server = findServer(serverId);
-    if (!server) throw new Error(`服务器不存在：${serverId}`);
+    if (!server) throw new Error(`Server not found: ${serverId}`);
     const skin = await apiUpdate(server, skinId, payload);
     const list = (get().byServer[serverId] ?? []).map((item) => (item.id === skinId ? skin : item));
     applyServerList(serverId, list);
@@ -60,7 +60,7 @@ export const useCustomSkinsStore = create<CustomSkinsState>((_set, get) => ({
 
   remove: async (serverId, skinId) => {
     const server = findServer(serverId);
-    if (!server) throw new Error(`服务器不存在：${serverId}`);
+    if (!server) throw new Error(`Server not found: ${serverId}`);
     await apiRemove(server, skinId);
     applyServerList(serverId, (get().byServer[serverId] ?? []).filter((item) => item.id !== skinId));
   },

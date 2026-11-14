@@ -55,7 +55,7 @@ export function MobileConsolePage() {
       <div className={styles.notice} role="alert">
         unknown server · {serverId ?? "current"}
         <button type="button" className={styles.noticeBack} onClick={() => navigate("/m/home")}>
-          回 HOME
+          back to HOME
         </button>
       </div>
     );
@@ -248,11 +248,11 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
             {!sid ? (
               <>
                 <div className={styles.emptyReady}>READY</div>
-                <div className={styles.emptyHint}>首次发送时创建会话（POST /api/sessions）</div>
+                <div className={styles.emptyHint}>The session is created on first send (POST /api/sessions)</div>
                 <div className={styles.emptyWorkdir}>WORKDIR · {draft.workdir || "—"}</div>
               </>
             ) : (
-              <div className={styles.emptyHint}>offline · {server.name} 不可达</div>
+              <div className={styles.emptyHint}>offline · {server.name} unreachable</div>
             )}
           </div>
         </div>

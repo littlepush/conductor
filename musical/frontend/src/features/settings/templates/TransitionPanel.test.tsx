@@ -241,7 +241,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
       { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },
       { ...branchDraft("t3"), when: { kind: "otherwise" } },
     ]);
-    expect(screen.getByText("目标 b 有多条不带 continue 的规则，仅首条可达（排序即优先级）")).toBeTruthy();
+    expect(screen.getByText("Target b has multiple rules without continue; only the first is reachable (order is priority)")).toBeTruthy();
   });
 
   it("分支菜单删除所在分支，不改变当前选中的分支", () => {

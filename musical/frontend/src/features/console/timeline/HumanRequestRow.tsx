@@ -15,11 +15,11 @@ import type { HumanRequestOutcome } from "./model";
 import styles from "./HumanRequestRow.module.css";
 
 const OUTCOME_LABEL: Record<HumanRequestOutcome, string> = {
-  waiting: "等待应答",
-  answered: "已回答",
-  terminated: "已拒绝",
-  cancelled: "已取消",
-  closed: "agent 已自行继续",
+  waiting: "waiting for reply",
+  answered: "answered",
+  terminated: "declined",
+  cancelled: "cancelled",
+  closed: "agent continued on its own",
 };
 
 interface HumanRequestRowProps {
@@ -57,11 +57,11 @@ function HumanRequestRowInner({
       {title && <div className={styles.title}>{title}</div>}
       {description && <div className={styles.description}>{description}</div>}
       {options.length > 0 && (
-        <div className={styles.options}>选项 {options.join(" · ")}</div>
+        <div className={styles.options}>options {options.join(" · ")}</div>
       )}
       {answers.length > 0 && (
         <div className={styles.answers}>
-          <div className={styles.answersLabel}>你的回答</div>
+          <div className={styles.answersLabel}>your replies</div>
           {answers.map((answer) => (
             <div key={answer} className={styles.answerLine}>
               {answer}
@@ -69,7 +69,7 @@ function HumanRequestRowInner({
           ))}
         </div>
       )}
-      {waiting && <div className={styles.hint}>请在上方横幅中提交应答，此处仅做记录</div>}
+      {waiting && <div className={styles.hint}>Submit your reply in the banner above; this card is a record only</div>}
     </div>
   );
 }

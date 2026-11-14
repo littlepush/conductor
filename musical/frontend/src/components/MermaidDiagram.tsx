@@ -111,7 +111,7 @@ export function MermaidDiagram({ code }: { code: string }) {
   if (state.kind === "error") {
     return (
       <div className={styles.fallback}>
-        <div className={styles.error}>✕ mermaid 图解析失败：{state.message}</div>
+        <div className={styles.error}>✕ Failed to parse the mermaid diagram: {state.message}</div>
         <HorizontalScroll className={styles.code}>{code}</HorizontalScroll>
       </div>
     );

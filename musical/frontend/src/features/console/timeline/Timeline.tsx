@@ -190,7 +190,7 @@ const TurnItems = memo(function TurnItems({
       case "tool_call": {
         const note =
           !hasSubagent && (node.tool.name === "spawn_subagent" || node.tool.action === "spawn_subagent")
-            ? "此提供者不提供子代理内部过程，工具调用按到达顺序平铺"
+            ? "This provider does not expose subagent internals; tool calls are listed flat in arrival order"
             : null;
         return (
           <ToolCallRow

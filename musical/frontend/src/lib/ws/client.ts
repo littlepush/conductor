@@ -289,7 +289,7 @@ class ServerWsConnection {
       this.handleMessage(message.data);
     };
     ws.onerror = () => {
-      this.options.onError?.(new Error("WebSocket 连接出错"));
+      this.options.onError?.(new Error("WebSocket connection error"));
     };
     ws.onclose = () => {
       this.heartbeat.stop();

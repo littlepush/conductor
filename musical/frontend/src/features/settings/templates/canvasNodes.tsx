@@ -521,7 +521,7 @@ function TemplateEdgeBase({
         onDoubleClick={resetOffset}
       >
         {/* 双击 = 回默认最佳路线（唯一显式入口，Issue #119 问题 2）：hover 提示 */}
-        <title>双击恢复默认路线</title>
+        <title>Double-click to restore the default route</title>
       </path>
       {showGrips && (
         <>

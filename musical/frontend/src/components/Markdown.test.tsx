@@ -62,7 +62,7 @@ describe("Markdown 消息渲染", () => {
     const { container } = render(<Markdown text={text} />);
     // 回退是异步到达的（动态 import 之后）
     await vi.waitFor(() => {
-      expect(container.querySelector('[class*="error"]')?.textContent).toContain("mermaid 图解析失败");
+      expect(container.querySelector('[class*="error"]')?.textContent).toContain("Failed to parse the mermaid diagram");
     });
     expect(container.querySelector('[class*="fallback"] [class*="code"]')?.textContent).toContain("flowchart TD");
     // 不渲染成普通高亮代码块（分流正确）

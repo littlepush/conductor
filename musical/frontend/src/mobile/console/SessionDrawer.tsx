@@ -76,7 +76,7 @@ export function SessionDrawer({
       <div className={styles.drawer} onClick={(event) => event.stopPropagation()}>
         <div className={styles.drawerHead}>
           <span className={styles.drawerTitle}>SESSIONS · {openedCount}</span>
-          <button type="button" className={styles.iconBtn} aria-label="关闭抽屉" onClick={onClose}>
+          <button type="button" className={styles.iconBtn} aria-label="close drawer" onClick={onClose}>
             ×
           </button>
         </div>
@@ -114,7 +114,7 @@ export function SessionDrawer({
             />
           ))}
         </div>
-        <div className={styles.drawerFoot}>HOME 仅作为启动容器 · × 关闭 = 纯浏览器侧</div>
+        <div className={styles.drawerFoot}>HOME is only the launch container · × closes in the browser only</div>
       </div>
     </div>
   );
@@ -196,7 +196,7 @@ function DrawerGroup({
                   <button
                     type="button"
                     className={styles.drawerClose}
-                    aria-label={`关闭 ${item.title}`}
+                    aria-label={`Close ${item.title}`}
                     onClick={(event) => {
                       event.stopPropagation();
                       onCloseItem(group.server, item);

@@ -123,13 +123,13 @@ export function SessionMenu({
             />
             {confirmingDelete ? (
               <div className={styles.menuDeleteConfirm}>
-                delete → 行内二次确认
+                delete → tap again to confirm
                 <button type="button" className={styles.menuDeleteNo} onClick={() => setConfirmingDelete(false)}>
-                  取消
+                  cancel
                 </button>
               </div>
             ) : null}
-            <div className={styles.menuNote}>md 由已加载消息本地生成 · 无服务端接口</div>
+            <div className={styles.menuNote}>The .md transcript is built locally from loaded messages · no server endpoint involved</div>
             {menuError ? <div className={styles.menuError}>✕ {menuError}</div> : null}
           </>
         )}
