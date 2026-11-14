@@ -49,9 +49,11 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import signal
 import sys
 import uuid
+from pathlib import Path
 
 import aiohttp
 
@@ -491,6 +493,55 @@ async def wait_decision(
     return False
 
 
+async def run_continuation_check(
+    session: aiohttp.ClientSession,
+    prompt_frame: dict | None,
+    spec: dict,
+    args: argparse.Namespace,
+) -> None:
+    """接续说明核查（多 provider 候选 e2e 专用）：从提示词解析 `# Continuation Note`
+    块，按其中的只读地址回查 podium（turn 详情 + 前任 job 详情），把核查结果写入
+    工作目录的报告文件——模拟真实 provider「先查记录、再核对工作目录、后继续」的
+    行为。断言不在本脚本里做：报告文件由测试读取断言。"""
+    text = _prompt_text(prompt_frame)
+    note_start = text.find("# Continuation Note")
+    note = text[note_start:] if note_start >= 0 else ""
+    next_heading = re.search(r"\n# ", note[1:])
+    if next_heading:
+        note = note[: next_heading.start() + 1]
+    report: dict = {
+        "found_note": "# Continuation Note" in text,
+        # 句尾标点不属于地址；server-url 可得时说明里是绝对地址，否则是相对路径
+        "urls": [raw.rstrip(".") for raw in re.findall(r"GET (\S+)", note)],
+    }
+    job_match = re.search(r"Its job ID is (jb_\S+?)\.", note)
+    report["previous_job_id"] = job_match.group(1) if job_match else None
+    base = (args.server_url or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {os.environ.get('BATON_AUTH_TOKEN', '')}"}
+    checked = []
+    for raw_url in report["urls"][:2]:
+        target = raw_url if raw_url.startswith("http") else base + raw_url
+        try:
+            async with session.get(target, headers=headers) as resp:
+                entry = {"path": raw_url, "http_status": resp.status}
+                if resp.status == 200 and "/jobs/" in raw_url:
+                    payload = await resp.json()
+                    job = payload.get("job", payload)
+                    entry["provider"] = job.get("provider")
+                    entry["job_status"] = job.get("status")
+                    entry["error_code"] = job.get("error_code")
+                    entry["attempt_no"] = job.get("attempt_no")
+                checked.append(entry)
+        except Exception as exc:  # noqa: BLE001
+            checked.append({"path": raw_url, "error": repr(exc)})
+    report["checks"] = checked
+    # 工作目录核对：前任的半成品文件应当还在（只观察，不清理）
+    workdir = Path(args.workdir)
+    report["workdir_files"] = sorted(item.name for item in workdir.iterdir() if item.is_file())
+    report_path = workdir / spec.get("report_file", "continuation-report.json")
+    report_path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+
+
 async def run(args: argparse.Namespace) -> int:
     global _SESSION_BASE
     _SESSION_BASE = (args.server_url or "").rstrip("/")
@@ -499,6 +550,13 @@ async def run(args: argparse.Namespace) -> int:
     round_spec = load_round(conversation, script_dir)
 
     if round_spec.get("exit_code") is not None:
+        write_file = round_spec.get("write_file")
+        if write_file:
+            # 模拟「前任留下部分工作」：按退出码退场前往工作目录写半成品文件
+            target = Path(args.workdir) / write_file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(round_spec.get("file_text", ""), encoding="utf-8")
+        sys.stdout.write(round_spec.get("stdout", ""))
         sys.stderr.write(round_spec.get("stderr", ""))
         return int(round_spec["exit_code"])
 
@@ -523,6 +581,10 @@ async def run(args: argparse.Namespace) -> int:
             if not ok:
                 return 0
             cache_submit_token(prompt_frame, conversation)
+            verify = round_spec.get("verify_continuation")
+            if verify:
+                # 接续说明核查：先查 podium 记录、再看工作目录，然后按 texts 继续
+                await run_continuation_check(session, prompt_frame, verify, args)
             with contextlib.suppress(CancelledByServer):
                 await sleep_or_cancel(
                     ws, float(round_spec.get("sleep", 0)), args, instance, cancelled
