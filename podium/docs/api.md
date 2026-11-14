@@ -997,10 +997,11 @@ Content-Type: application/json
 前获取校验结果——校验规则只在服务端实现一份，前端不自行实现（模板校验
 单点化，musical Issue #92）。
 
-- 200 → `{"errors": ["…"], "warnings": ["…"]}`：校验失败不是 HTTP 错误。
+- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"message": "…", "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
   errors 非空表示该内容会在保存时被 `400 template_invalid` 拒收（errors 以
   「；」拼接后与保存接口的 message 逐字一致）；warnings 与模板 CRUD 响应的
   `warnings` 同源（同一段检查代码）。
+  `issues` 与 `errors` 顺序相同，保留原始 `message`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0 开始的 `rule_index`。无法确定位置的错误只返回 `message`。这些位置来自同一次校验结果，不增加校验规则。旧客户端仍可使用 `errors`。
 - 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
 
 边界：不做重名检查（`409 template_exists` 与保存动作绑定，仍由创建 / 更新

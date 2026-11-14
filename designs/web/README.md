@@ -112,3 +112,7 @@ StepResponse 行与 Consume 共用一个外框，和自定义输出条目保持�
 detector Basic 的 Limit 后增加 StepResponse consume。复用既有表单控件，
 准确字段位置见 components.md。对应旧定稿图尚未包含此配置，新增行及其后内容
 下移为本次明确的设计偏差；不修改其他区域和现有像素阈值，验收须实际打开页面。
+
+### S3.3.4 — Template validation errors
+
+Penpot board `a5f27f67-90b3-8038-8008-f233682c29d3`, exported as [S3.3.4-template-validation.png](screens/S3.3.4-template-validation.png), specifies the red error border and footer navigation. This state variant uses the existing S3.3 board; the previously documented full inspector redesign remains separate.

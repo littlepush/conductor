@@ -215,3 +215,7 @@ detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 均使用现有 Field 和 Segmented，取值 always / once，默认 always；只配置内置
 原文的读取行为，名称、格式、删除不开放。颜色、字体、间距及尺寸沿用现有
 设计变量与表单控件，不新增取值。移动端复用同一 StepInspector。
+
+### Template validation navigation (Issue #227)
+
+Clicking a validation message or Locate selects the affected step and brings it into view. Input/output errors open I/O; routing errors open the relevant Transition panel. Final-response errors open template settings. Next cycles through errors and locates the next one. Errors without a known location remain readable in the footer. Editing the draft clears stale error highlights until a matching validation report arrives.

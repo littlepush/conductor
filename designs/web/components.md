@@ -241,3 +241,7 @@ MCP 列表行的 stdio / http 类型标识：`bg-elevated` 底、`border-subtle`
 | Basic 型不可用 | err | 完整提示（浏览器 WS 带不了 Basic 认证） | 禁用 |
 
 链路失效与建连失败形态联动探活（GET /api/health，15 秒可见时轮询）显示服务端真实状态：`server online` 取 ok 色、`server offline` 取 err 色——终端断线不代表服务端不可达（2026-11-07 用户口径）。终端不自动重连（api.md §16.2：重连即新终端），重启只能通过 new session 显式触发。
+
+### Template validation error state (Issue #227)
+
+S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error borders take precedence over the selected accent border. The footer retains its existing typography and displays the error index/count, clickable message, Locate, and Next. Long messages truncate with the full text available on hover.

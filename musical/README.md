@@ -477,3 +477,9 @@ must specify a provider; an omitted provider does not inherit a session default.
 Human-step follow-up controls use the same field tracking: editing or clearing
 `input_values` / `input_config` replaces only that field. Switching away from the
 human type explicitly removes both fields, including malformed original values.
+
+### Template rename and validation errors (Issue #227)
+
+Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.
+
+Validation errors mark the affected nodes and transitions in red, including selected nodes. The footer shows the current error and its count. Click the message or Locate to open the affected step or transition; Next cycles through errors. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
