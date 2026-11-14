@@ -1,5 +1,5 @@
 {
-  "benchmark": "designs/web/screens/S3.1-设置-服务器管理.png",
+  "benchmark": "designs/web/screens/S3.1-settings-servers.png",
   "ratio": 0.01919,
   "diffCount": 99482,
   "budget": 0.01,

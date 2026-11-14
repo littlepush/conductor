@@ -7,7 +7,7 @@ S3.8 扩展配置页实测像素差异 **3.606%**，冻结偏差线 **3.9%**（�
 ## 依据
 
 本次偏差是**有意变更**，不是渲染噪声。Issue #65 页面返工，基准图
-（`designs/web/screens/S3.8-设置-扩展配置.png`，五区中文版）尚未更新，
+（`designs/web/screens/S3.8-settings-extensions.png`，五区中文版）尚未更新，
 Penpot 定稿图回流重出后按新基准重定。返工内容：
 
 1. CUSTOM AGENTS 区整体移除（五区 → 四区），页面下方整块缺席；

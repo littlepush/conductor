@@ -23,42 +23,42 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `S0-导航地图与控件清单.png` | 全部页面的导航地图和控件去向总览 |
-| `S0.1-皮肤与令牌.png` | 三套皮肤预览、字体展示、terminal 皮肤颜色变量 |
-| `S0.2-布局状态说明.png` | 四种布局状态（默认、侧栏收起、双栏收起、超宽屏）和发送按钮四态 |
-| `S0.3-控件规范Library.png` | 全部控件的默认态和交互状态样式（按钮、下拉、输入框、文字、边框圆角、标签页、图标按钮、链接、滚动条、语法高亮） |
-| `S0.4-Appearance_Spec皮肤构成规范.png` | 一套皮肤由哪些颜色变量组成、固定不变的项目、皮肤从哪来、密度规范 |
-| `S1-打开会话-新建空白.png` | 新建会话弹窗（空白页签） |
-| `S1.1-打开会话-打开历史.png` | 新建会话弹窗（打开历史页签，按服务器筛选） |
-| `S1.2-打开会话-workdir补全态.png` | workdir 输入时的补全浮层（本地最近记录置顶 + 服务器目录候选） |
-| `S1.3-打开会话-OPENHISTORY空态.png` | 打开历史页签的空状态（服务器还没有任何会话） |
-| `S2-任务执行台-基准-waiting_human.png` | 任务执行台主界面基准稿：等待人工输入状态 |
-| `S2.1-任务执行台-running流式.png` | 任务执行台：执行中流式输出状态（直接对话轮次，事件平铺、无 job 分段头） |
-| `S2.2-任务执行台-completed.png` | 任务执行台：执行完成状态 |
-| `S2.3-任务执行台-failed.png` | 任务执行台：执行失败状态 |
-| `S2.4-任务执行台-空白draft.png` | 任务执行台：空白会话（首次发送前） |
-| `S2.4.1-任务执行台-MODELS下拉分组态.png` | 输入区 MODELS 下拉的分组展示（同名模型按账户/套餐归组） |
-| `S2.4.2-任务执行台-已选模板与自动选择.png` | 已选模板时输入区只显示 TEMPLATE 与 AUTO CHOOSE |
-| `S2.5-任务执行台-折叠态.png` | 任务执行台：侧栏收起、历史 turn 折叠 |
-| `S2.6-任务执行台-File_Viewer.png` | 任务执行台：文件查看抽屉（代码文件） |
-| `S2.7-任务执行台-Terminal_dock.png` | 任务执行台：底部终端面板（高 280） |
-| `S2.8-任务执行台-File_Viewer-Markdown预览.png` | 任务执行台：文件查看抽屉（Markdown 预览） |
-| `S2.9-任务执行台-侧栏空态.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
-| `S3-设置中心.png` | 设置中心：外观（皮肤卡、密度） |
-| `S3.1-设置-服务器管理.png` | 设置：服务器管理列表 |
-| `S3.1.1-设置-服务器-ADD展开态.png` | 设置：新增服务器面板（展开态） |
-| `S3.1.2-设置-服务器-EDIT态.png` | 设置：编辑服务器面板 |
-| `S3.2-设置-模板列表.png` | 设置：编排模板列表 |
-| `S3.3-设置-编排画布-模板编辑器.png` | 设置：编排画布（模板编辑器） |
-| `S3.3.1-Step_Inspector解剖-agent步骤.png` | 步骤检查面板：agent 步骤的全部字段（BASIC / I/O / ROUTES 三个页签） |
-| `S3.3.2-Step_Inspector解剖-human步骤.png` | 步骤检查面板：human 步骤的字段差异 |
-| `S3.3.3-List_Editor控件状态.png` | 列表编辑器的五种状态（静态、行悬浮、编辑、新增、拖拽排序） |
-| `S3.4-设置-Providers.png` | 设置：模型服务商列表 |
-| `S3.5-设置-Storage.png` | 设置：存储 |
-| `S3.6-设置-About.png` | 设置：关于（版本信息 + 居中大 Logo） |
-| `S3.7-设置-Statistics.png` | 设置：统计页 7 天窗口、四个 provider、较大 token 数值的定稿图；占比图、五类 token 柱图与趋势图同屏展示，更多内容通过设置页统一滚动 |
-| `S3.8-设置-扩展配置.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
-| `S3.8.1-设置-扩展配置-MCP编辑抽屉.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
+| `S0-navigation-and-controls.png` | 全部页面的导航地图和控件去向总览 |
+| `S0.1-skins-and-tokens.png` | 三套皮肤预览、字体展示、terminal 皮肤颜色变量 |
+| `S0.2-layout-states.png` | 四种布局状态（默认、侧栏收起、双栏收起、超宽屏）和发送按钮四态 |
+| `S0.3-control-library.png` | 全部控件的默认态和交互状态样式（按钮、下拉、输入框、文字、边框圆角、标签页、图标按钮、链接、滚动条、语法高亮） |
+| `S0.4-appearance-spec.png` | 一套皮肤由哪些颜色变量组成、固定不变的项目、皮肤从哪来、密度规范 |
+| `S1-open-session-new.png` | 新建会话弹窗（空白页签） |
+| `S1.1-open-session-history.png` | 新建会话弹窗（打开历史页签，按服务器筛选） |
+| `S1.2-open-session-workdir.png` | workdir 输入时的补全浮层（本地最近记录置顶 + 服务器目录候选） |
+| `S1.3-open-session-history-empty.png` | 打开历史页签的空状态（服务器还没有任何会话） |
+| `S2-console-waiting-human.png` | 任务执行台主界面基准稿：等待人工输入状态 |
+| `S2.1-console-running.png` | 任务执行台：执行中流式输出状态（直接对话轮次，事件平铺、无 job 分段头） |
+| `S2.2-console-completed.png` | 任务执行台：执行完成状态 |
+| `S2.3-console-failed.png` | 任务执行台：执行失败状态 |
+| `S2.4-console-draft.png` | 任务执行台：空白会话（首次发送前） |
+| `S2.4.1-console-model-groups.png` | 输入区 MODELS 下拉的分组展示（同名模型按账户/套餐归组） |
+| `S2.4.2-console-template-auto-choose.png` | 已选模板时输入区只显示 TEMPLATE 与 AUTO CHOOSE |
+| `S2.5-console-collapsed.png` | 任务执行台：侧栏收起、历史 turn 折叠 |
+| `S2.6-console-file-viewer.png` | 任务执行台：文件查看抽屉（代码文件） |
+| `S2.7-console-terminal.png` | 任务执行台：底部终端面板（高 280） |
+| `S2.8-console-markdown-preview.png` | 任务执行台：文件查看抽屉（Markdown 预览） |
+| `S2.9-console-sidebar-empty.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
+| `S3-settings.png` | 设置中心：外观（皮肤卡、密度） |
+| `S3.1-settings-servers.png` | 设置：服务器管理列表 |
+| `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |
+| `S3.1.2-settings-server-edit.png` | 设置：编辑服务器面板 |
+| `S3.2-settings-templates.png` | 设置：编排模板列表 |
+| `S3.3-template-editor.png` | 设置：编排画布（模板编辑器） |
+| `S3.3.1-step-inspector-agent.png` | 步骤检查面板：agent 步骤的全部字段（BASIC / I/O / ROUTES 三个页签） |
+| `S3.3.2-step-inspector-human.png` | 步骤检查面板：human 步骤的字段差异 |
+| `S3.3.3-list-editor-states.png` | 列表编辑器的五种状态（静态、行悬浮、编辑、新增、拖拽排序） |
+| `S3.4-settings-providers.png` | 设置：模型服务商列表 |
+| `S3.5-settings-storage.png` | 设置：存储 |
+| `S3.6-settings-about.png` | 设置：关于（版本信息 + 居中大 Logo） |
+| `S3.7-settings-statistics.png` | 设置：统计页 7 天窗口、四个 provider、较大 token 数值的定稿图；占比图、五类 token 柱图与趋势图同屏展示，更多内容通过设置页统一滚动 |
+| `S3.8-settings-extensions.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
+| `S3.8.1-settings-mcp-editor.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 
 ## 组件定稿图清单（components/）
 

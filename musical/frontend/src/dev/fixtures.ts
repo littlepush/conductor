@@ -1108,7 +1108,7 @@ const M_HOME_SESSIONS: Record<
   ],
 };
 
-// ---------- S3.8 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）----------
+// ---------- S3.8 扩展配置（designs/web/screens/S3.8-settings-extensions.png）----------
 // 四区示例数据（penpot / kimi-cu / runner 三条 MCP，glab-cli / jargon-blocklist
 // 两个技能包）；2026-11-07 Issue #65 返工后定稿图待 Penpot 回流重出。
 

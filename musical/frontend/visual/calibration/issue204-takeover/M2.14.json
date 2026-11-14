@@ -1,5 +1,5 @@
 {
-  "benchmark": "musical/frontend/visual/mobile-benchmarks/M2.14-会话列表页-HOME.png",
+  "benchmark": "musical/frontend/visual/mobile-benchmarks/M2.14-session-list.png",
   "ratio": 0.15655,
   "diffCount": 45181,
   "budget": 0.01,

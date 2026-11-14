@@ -14,7 +14,7 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./ProvidersPage.module.css";
 
-// S3.4 设置 - Providers（designs/web/screens/S3.4-设置-Providers.png）：
+// S3.4 设置 - Providers（designs/web/screens/S3.4-settings-providers.png）：
 // 数据 = GET /api/providers（清单，collected_at 做状态点提示）+
 // GET /api/providers/metadata（全量能力信封拼装：baton_version / generated_at /
 // 每 provider 的 agent 与五类计数 + collecting 名单，api.md §6，Issue #184）。

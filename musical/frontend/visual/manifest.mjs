@@ -12,7 +12,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/appearance",
     fixture: "appearance",
-    benchmark: "designs/web/screens/S3-设置中心.png",
+    benchmark: "designs/web/screens/S3-settings.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（2026-11-11，issue124-baseline-reexport）：基准双重过期——
@@ -31,7 +31,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/providers",
     fixture: "providers",
-    benchmark: "designs/web/screens/S3.4-设置-Providers.png",
+    benchmark: "designs/web/screens/S3.4-settings-providers.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     deviation: 0.015,
@@ -42,7 +42,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/storage",
     fixture: "storage",
-    benchmark: "designs/web/screens/S3.5-设置-Storage.png",
+    benchmark: "designs/web/screens/S3.5-settings-storage.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U3）：实测 2.485%，冻结偏差线 2.7%（实测 + 约 0.3pp 余量）。
@@ -58,7 +58,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/statistics",
     fixture: "storage",
-    benchmark: "designs/web/screens/S3.7-设置-Statistics.png",
+    benchmark: "designs/web/screens/S3.7-settings-statistics.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // Issue #196：Penpot S3.7 已更新并重导出。四个 provider、大数值、五类
@@ -72,7 +72,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/about",
     fixture: "about",
-    benchmark: "designs/web/screens/S3.6-设置-About.png",
+    benchmark: "designs/web/screens/S3.6-settings-about.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 走查批 G 基线重定：hero Logo 底缘墨迹差（Penpot 渲染 vs Chromium 抗锯齿）
@@ -84,7 +84,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/extensions",
     fixture: "extensions",
-    benchmark: "designs/web/screens/S3.8-设置-扩展配置.png",
+    benchmark: "designs/web/screens/S3.8-settings-extensions.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（2026-11-11，issue124-baseline-reexport）：Penpot 定稿图已按
@@ -104,7 +104,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/",
     fixture: "s1",
-    benchmark: "designs/web/screens/S1-打开会话-新建空白.png",
+    benchmark: "designs/web/screens/S1-open-session-new.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.155%，冻结偏差线 1.5%。
@@ -125,7 +125,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/",
     fixture: "s1-1",
-    benchmark: "designs/web/screens/S1.1-打开会话-打开历史.png",
+    benchmark: "designs/web/screens/S1.1-open-session-history.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.021%，冻结偏差线 1.3%。证据同上。
@@ -143,7 +143,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/",
     fixture: "s1-2",
-    benchmark: "designs/web/screens/S1.2-打开会话-workdir补全态.png",
+    benchmark: "designs/web/screens/S1.2-open-session-workdir.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.182%，冻结偏差线 1.5%。证据同上。
@@ -158,7 +158,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/servers",
     fixture: "s3-1",
-    benchmark: "designs/web/screens/S3.1-设置-服务器管理.png",
+    benchmark: "designs/web/screens/S3.1-settings-servers.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：列位按 PNG 实测整改后复测 2.089%，
@@ -175,7 +175,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/servers",
     fixture: "s3-1-1",
-    benchmark: "designs/web/screens/S3.1.1-设置-服务器-ADD展开态.png",
+    benchmark: "designs/web/screens/S3.1.1-settings-server-add.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.805%，冻结偏差线 2.1%。证据同上。
@@ -189,7 +189,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/servers",
     fixture: "s3-1-2",
-    benchmark: "designs/web/screens/S3.1.2-设置-服务器-EDIT态.png",
+    benchmark: "designs/web/screens/S3.1.2-settings-server-edit.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4；U9 基准重导出后复测更新）：U4 实测
@@ -245,7 +245,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/",
     fixture: "s2-4",
-    benchmark: "designs/web/screens/S2.4-任务执行台-空白draft.png",
+    benchmark: "designs/web/screens/S2.4-console-draft.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 检查带（逻辑 y 区间，x 可选；2026-10-28 审阅整改后登记）：
@@ -311,7 +311,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2",
-    benchmark: "designs/web/screens/S2-任务执行台-基准-waiting_human.png",
+    benchmark: "designs/web/screens/S2-console-waiting-human.png",
     // bands 不声明：bandClusters 在文字密行上的噪声底实测 9~48 逻辑 px（字形度量
     // 偏差导致带内 cluster 切分/重心抖动，与容差同量级，见 calibration/u6/README 证据）。
     // 几何由包围盒（bboxTolerance 覆盖跨导出锚抖动）+ 人工视觉走查锁定。
@@ -341,7 +341,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-1",
-    benchmark: "designs/web/screens/S2.1-任务执行台-running流式.png",
+    benchmark: "designs/web/screens/S2.1-console-running.png",
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.776%，
     // 冻结偏差线 5.1%（U6 实测 4.983% 随改版下降）。证据见 visual/calibration/u10/README.md；
@@ -366,7 +366,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-2",
-    benchmark: "designs/web/screens/S2.2-任务执行台-completed.png",
+    benchmark: "designs/web/screens/S2.2-console-completed.png",
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.775%，
     // 冻结偏差线 5.1%（U6 实测 4.929% 随改版下降）。证据见 visual/calibration/u10/README.md；
@@ -393,7 +393,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-3",
-    benchmark: "designs/web/screens/S2.3-任务执行台-failed.png",
+    benchmark: "designs/web/screens/S2.3-console-failed.png",
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.643%，
     // 冻结偏差线 4.9%（U6 实测 4.812% 随改版下降）。证据见 visual/calibration/u10/README.md；
@@ -415,7 +415,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-5",
-    benchmark: "designs/web/screens/S2.5-任务执行台-折叠态.png",
+    benchmark: "designs/web/screens/S2.5-console-collapsed.png",
     bands: [
       [160, 185, 300, 1100], // TURN #1 折叠行
     ],
@@ -576,7 +576,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-6",
-    benchmark: "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
+    benchmark: "designs/web/screens/S2.6-console-file-viewer.png",
     // 偏差清单追加（2026-11-03，composer-3rows）：输入框默认三行（用户决策）
     // 使底部区域（排队区 + 输入区）整体上移 36–39px，包围盒 bottom 漂移超容
     // 差——抽屉自身几何由检查带锁定，放宽包围盒容差到 40 仅吸收底缘位移。
@@ -601,7 +601,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-7",
-    benchmark: "designs/web/screens/S2.7-任务执行台-Terminal_dock.png",
+    benchmark: "designs/web/screens/S2.7-console-terminal.png",
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.815%，
     // 冻结偏差线 4.1%（U7 实测 4.074% 随改版下降）。证据见 visual/calibration/u10/README.md；
@@ -625,7 +625,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-8",
-    benchmark: "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
+    benchmark: "designs/web/screens/S2.8-console-markdown-preview.png",
     // 偏差清单追加（2026-11-03，composer-3rows）：同 S2.6——输入框默认三行
     // 使底部区域整体上移 36–39px，放宽包围盒容差到 40；出路 = 定稿图回流。
     budget: 0.01,
@@ -648,7 +648,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/templates",
     fixture: "s3-2",
-    benchmark: "designs/web/screens/S3.2-设置-模板列表.png",
+    benchmark: "designs/web/screens/S3.2-settings-templates.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 1.239%，冻结偏差线 1.5%。
@@ -661,7 +661,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/templates/dev-pipeline?server=srv_local",
     fixture: "s3-3",
-    benchmark: "designs/web/screens/S3.3-设置-编排画布-模板编辑器.png",
+    benchmark: "designs/web/screens/S3.3-template-editor.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 3.791%（回边弧整改后复测，初测
@@ -679,7 +679,7 @@ export const TARGETS = [
     hash: "/_dev/page/s3-3-1",
     fixture: "s3-3-1",
     viewport: { width: 1428, height: 947 },
-    benchmark: "designs/web/screens/S3.3.1-Step_Inspector解剖-agent步骤.png",
+    benchmark: "designs/web/screens/S3.3.1-step-inspector-agent.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 9.303%，冻结偏差线 9.6%。
@@ -701,7 +701,7 @@ export const TARGETS = [
     hash: "/_dev/page/s3-3-2",
     fixture: "s3-3-2",
     viewport: { width: 1080, height: 483 },
-    benchmark: "designs/web/screens/S3.3.2-Step_Inspector解剖-human步骤.png",
+    benchmark: "designs/web/screens/S3.3.2-step-inspector-human.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 8.168%，冻结偏差线 8.5%。
@@ -720,7 +720,7 @@ export const TARGETS = [
     hash: "/_dev/page/s3-3-3",
     fixture: "s3-3-3",
     viewport: { width: 384, height: 741 },
-    benchmark: "designs/web/screens/S3.3.3-List_Editor控件状态.png",
+    benchmark: "designs/web/screens/S3.3.3-list-editor-states.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 10.231%，冻结偏差线 10.5%。
@@ -762,7 +762,7 @@ export const TARGETS = [
     hash: "/m/home",
     fixture: "m-home",
     viewport: { width: 390, height: 740 },
-    benchmark: "musical/frontend/visual/mobile-benchmarks/M2.14-会话列表页-HOME.png",
+    benchmark: "musical/frontend/visual/mobile-benchmarks/M2.14-session-list.png",
     budget: 0.01,
     // 偏差清单（M1 首轮定标，2026-11-05）：实测 15.36%，冻结偏差线 15.9%（+0.5pp 余量）。
     // 构成：① 条目字号口径——定稿图条目标题/副行视觉度量约 14/11px，实现取字阶表
@@ -779,7 +779,7 @@ export const TARGETS = [
     hash: "/m/settings/templates/dev-pipeline",
     fixture: "s3-3",
     viewport: { width: 390, height: 740 },
-    benchmark: "musical/frontend/visual/mobile-benchmarks/M3.4-设置-编排画布-纵向流水线.png",
+    benchmark: "musical/frontend/visual/mobile-benchmarks/M3.4-template-editor.png",
     budget: 0.01,
     // 偏差清单（M7 首轮定标，2026-11-05）：实测 5.695%，冻结偏差线 6.2%
     //（+0.5pp 余量）。纵向流水线为 mobile 专属实现（拓扑序渲染 + 条件

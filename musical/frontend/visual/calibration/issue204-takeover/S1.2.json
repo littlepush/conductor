@@ -1,5 +1,5 @@
 {
-  "benchmark": "designs/web/screens/S1.2-打开会话-workdir补全态.png",
+  "benchmark": "designs/web/screens/S1.2-open-session-workdir.png",
   "ratio": 0.02634,
   "diffCount": 34135,
   "budget": 0.01,

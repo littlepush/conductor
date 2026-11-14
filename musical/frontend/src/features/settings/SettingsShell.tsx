@@ -11,7 +11,7 @@ import { useServersHealth } from "./hooks";
 import { settingsReturnPath } from "./returnPath";
 import styles from "./SettingsShell.module.css";
 
-// S3 设置中心外壳（designs/web/screens/S3-设置中心.png）：
+// S3 设置中心外壳（designs/web/screens/S3-settings.png）：
 // 左导航常驻全系列（APPEARANCE / SERVERS / TEMPLATES / PROVIDERS / STORAGE /
 // STATISTICS / ABOUT，走查批 G13 每项配图标、G18 新增 STATISTICS 项），
 // 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。

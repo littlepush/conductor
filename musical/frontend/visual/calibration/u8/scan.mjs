@@ -15,7 +15,7 @@ const { PNG } = pngpkg;
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 // 仓库根：calibration 在 musical/frontend/visual/calibration/u8/ 下，向上四级
 const ROOT = path.resolve(REPO_ROOT, "../..");
-const PNG_PATH = path.join(ROOT, "designs/web/screens/S3.3-设置-编排画布-模板编辑器.png");
+const PNG_PATH = path.join(ROOT, "designs/web/screens/S3.3-template-editor.png");
 
 function closeTo(r, g, b, target, tolerance = 24) {
   return (

@@ -31,7 +31,7 @@ import { formatGeneratedAt } from "../../lib/format";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./ExtensionsPage.module.css";
 
-// S3.8 设置 - 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）：
+// S3.8 设置 - 扩展配置（designs/web/screens/S3.8-settings-extensions.png）：
 // 四个区自上而下：同步状态条 → AGENTS.md → MCP SERVERS → SKILLS。
 // 数据写成功后 podium 自动触发同步（异步），本页轮询 GET /api/sync 展示结果
 // （10s 间隔，页面不可见时停）；「SYNC NOW」是手动触发入口（POST /api/sync）。

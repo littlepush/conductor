@@ -1,5 +1,5 @@
 {
-  "benchmark": "designs/web/screens/S2-任务执行台-基准-waiting_human.png",
+  "benchmark": "designs/web/screens/S2-console-waiting-human.png",
   "ratio": 0.07245,
   "diffCount": 93892,
   "budget": 0.01,

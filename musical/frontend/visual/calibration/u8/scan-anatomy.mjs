@@ -12,9 +12,9 @@ const { PNG } = pngpkg;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..", "../..");
 
 const FILES = {
-  "s3-3-1": "designs/web/screens/S3.3.1-Step_Inspector解剖-agent步骤.png",
-  "s3-3-2": "designs/web/screens/S3.3.2-Step_Inspector解剖-human步骤.png",
-  "s3-3-3": "designs/web/screens/S3.3.3-List_Editor控件状态.png",
+  "s3-3-1": "designs/web/screens/S3.3.1-step-inspector-agent.png",
+  "s3-3-2": "designs/web/screens/S3.3.2-step-inspector-human.png",
+  "s3-3-3": "designs/web/screens/S3.3.3-list-editor-states.png",
 };
 
 const which = process.argv[2] ?? "s3-3-1";

@@ -16,7 +16,7 @@ import styles from "./AppearancePage.module.css";
 // 无限重渲染（React #185），缺省值必须用模块级常量保持引用稳定。
 const EMPTY_SKINS: CustomSkin[] = [];
 
-// S3 设置 - 外观（designs/web/screens/S3-设置中心.png；musical Issue #123）：
+// S3 设置 - 外观（designs/web/screens/S3-settings.png；musical Issue #123）：
 // 八套内置皮肤卡（实时预览各自配色）+ 本服务器自定义皮肤卡（预览经运行时
 // 变量注入，悬浮出现编辑铅笔）+ 两张虚线功能卡（New custom skin 进编辑器
 // 新建；Import skin file 选 .skin.json 解析，成功后暂存草稿进编辑器预填，

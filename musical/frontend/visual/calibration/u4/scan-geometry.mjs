@@ -14,7 +14,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 // createRequire 基准用 frontend/package.json（依赖 pngjs 解析自 frontend/node_modules）
 const req = createRequire(path.join(REPO, "musical/frontend/package.json"));
 const { PNG } = req("pngjs");
-const PNG_PATH = path.join(REPO, "designs/web/screens/S3.1-设置-服务器管理.png");
+const PNG_PATH = path.join(REPO, "designs/web/screens/S3.1-settings-servers.png");
 const PANEL = [0x0e, 0x14, 0x0e];
 const INSET = [0x07, 0x0a, 0x07];
 

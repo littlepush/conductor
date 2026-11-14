@@ -83,7 +83,7 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
 
 // ---------- S2 基准 ----------
 {
-  const png = load("S2-任务执行台-基准-waiting_human.png");
+  const png = load("S2-console-waiting-human.png");
   console.log("== S2 ==");
   // 三栏分隔线（各栏区域分别扫描，y 90..130 逻辑 → 180..260 物理）
   const side = dividerRows(png, 4, 524, 80, 140, C.borderSubtle);
@@ -110,7 +110,7 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
 
 // ---------- S2.4 空白 draft（右栏定标页） ----------
 {
-  const png = load("S2.4-任务执行台-空白draft.png");
+  const png = load("S2.4-console-draft.png");
   console.log("== S2.4 ==");
   const underline = colorRows(png, 2292, 2600, 170, 200, C.accent, 8);
   if (underline.length) console.log("TURN 页签下划线 rows:", L(underline[0].y), "..", L(underline[underline.length - 1].y), "maxW=", L(Math.max(...underline.map(r => r.count))));
@@ -125,7 +125,7 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
 
 // ---------- S2.5 折叠态 ----------
 {
-  const png = load("S2.5-任务执行台-折叠态.png");
+  const png = load("S2.5-console-collapsed.png");
   console.log("== S2.5 ==");
   const rail = dividerRows(png, 4, 100, 60, 130, C.borderSubtle);
   const sess = dividerRows(png, 112, 2288, 60, 130, C.borderSubtle);
@@ -137,7 +137,7 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
 
 // ---------- S3 设置中心（顶栏右缘 / Logo 组对照） ----------
 {
-  const png = load("S3-设置中心.png");
+  const png = load("S3-settings.png");
   console.log("== S3 ==");
   const logo = inkBBox(png, 0, 800, 0, 100, C.bgPanel);
   console.log("顶栏 Logo 墨迹:", box(logo));

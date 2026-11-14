@@ -12,7 +12,7 @@ import { initUiPrefs, useUiStore } from "../../stores/ui";
 import { useFixture } from "../../lib/fixture";
 import styles from "./StoragePage.module.css";
 
-// S3.5 设置 - Storage（designs/web/screens/S3.5-设置-Storage.png，走查批 G18 改版）：
+// S3.5 设置 - Storage（designs/web/screens/S3.5-settings-storage.png，走查批 G18 改版）：
 // 只保留 BROWSER · LOCALSTORAGE 半区：浏览器本地各键位分区清理（服务器清单 /
 // 外观偏好 / 面板折叠状态 / 最近 workdir），数据全部读真实 localStorage，CLEAR
 // 单独清该分区。服务器侧统计自本批拆到 STATISTICS 页（S3.7）。

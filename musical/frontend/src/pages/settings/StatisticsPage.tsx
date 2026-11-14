@@ -18,7 +18,7 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./StatisticsPage.module.css";
 
-// S3.7 设置 - Statistics（designs/web/screens/S3.7-设置-Statistics.png，走查批 G18）：
+// S3.7 设置 - Statistics（designs/web/screens/S3.7-settings-statistics.png，走查批 G18）：
 // 自 STORAGE 页拆出的服务器侧统计（浏览器本地数据留在 STORAGE 页）。
 // 当前服务器 GET /api/stats 各组指标（api.md §14，daily_days 决定窗口：
 // turns / jobs / daily_turns / tokens / provider_share / outcomes 跟随 7d/30d 切换），

@@ -9,7 +9,7 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./AboutPage.module.css";
 
-// S3.6 设置 - 关于（designs/web/screens/S3.6-设置-About.png，走查批 G19 改版）：
+// S3.6 设置 - 关于（designs/web/screens/S3.6-settings-about.png，走查批 G19 改版）：
 // 版本卡的 version / protocol 来自 GET /api/health（api.md §3，永不鉴权），
 // 对当前服务器探活；探活失败显示离线提示与重试（不展示过期数据，§4.4）。
 // 旧版的 FROM README 两段简介已按批 G19 移除，改为页面中部居中大 Logo
