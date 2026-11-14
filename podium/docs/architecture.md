@@ -356,6 +356,12 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 
 ## 8. 与 baton 的依赖边界
 
+`append_environment_hint` 在每次下发前统一追加英文异步工作执行规则，随后追加
+执行环境信息块。简单 turn、编排步骤、formatter 和修复重跑共用这一函数；
+baton 原样转发文本块。用户输入保持第一块，job 的 `prompt_json` 保存完整下发
+内容，turn 的原始输入不变。执行规则要求主 agent 在当前 turn 内等待自己启动的
+异步工作，不改变 baton 的进程生命周期（见 api.md §10.5）。
+
 podium **不 import** baton 包（测试亦不 import——聚合对齐用同源用例数据而非跨包引用）；只 spawn `baton` 可执行文件（`--baton-exec` / `PODIUM_BATON_EXEC` / PATH 查找），交互全部经冻结协议：WS attach / 命令 / 事件 + binding HTTP。baton 侧要求：含 D16 令牌支持（S1 前置合入）、`--agent` 参数（决策 11）与 `--thought-level` 参数（W5；podium 以 `--thought-level=<value>` 等号形式拼接透传发布请求的 `thought_level`，无法生效由 baton 降级 error 事件）。
 
 ## 9. 实测记录规范

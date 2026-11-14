@@ -6,6 +6,7 @@ baton 是 conductor 的 **agent wrapper**：对接各种 agent（每个 agent �
 
 - baton 是 **server 的内部子进程**：用户只接触 server / web ui / 移动端，永远不直接使用 baton。它没有用户界面，也不对最终用户负责，一切从简。
 - **每个 turn 一个独立进程**：server 为每个 turn spawn 一个 baton 进程，必传启动参数只有 `chat_session_id + provider`，进程完成该 turn 后退出，不存在常驻进程。
+- agent 必须在当前 turn 内等待自己启动的子 agent、后台命令和其他异步工作，并处理结果后再结束；baton 退出后不会继续监控或自动恢复这些工作。podium 会在下发 prompt 时附加英文执行规则，详见 `podium/docs/api.md` §10.5。
 - **baton 不存储任何内容**：正式模式（run）不落任何本地状态。跨 turn 的上下文延续靠 server 侧持久化的 **binding**（`chat_session_id + provider → provider_session_id`）与 agent 自身的会话持久化。
 
 ## 安装

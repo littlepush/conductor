@@ -819,6 +819,20 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 
 ### 10.5 执行环境信息块（所有下发 prompt 的隐式追加）
 
+每次下发还会在执行环境信息块之前追加一段独立的英文执行规则。块顺序为用户输入、
+附件说明（如有）、执行规则、执行环境信息。用户输入保持第一块，便于 baton 识别
+`/技能名`。规则适用于简单 turn、编排 step job、formatter job 与 output-submit
+修复重跑。它是普通 prompt 文本块，不具有底层 provider 的 system 消息优先级；
+agent 回复仍使用用户指定的语言。规则全文如下：
+
+```text
+Conductor runs this agent for one turn at a time. When you finish this turn, Conductor closes the agent process. Conductor does not monitor background work after you finish, resume you when it completes, or notify the user on your behalf. Any child agents, commands, or other asynchronous work that you start must be completed within this turn. Use the available tools to wait for each task, inspect its result, and finish the user's request before sending a final response. You may report progress while waiting, but do not imply that unfinished work will continue after you exit. If you cannot wait or obtain a result, clearly state what remains unfinished and why. Follow the user's instructions if they explicitly ask you to pause, cancel, or stop early. Continue to use the language requested by the user for your response.
+```
+
+执行规则与环境信息均计入编排路径的 1 MiB 长度限制。turn 行与用户消息仍保留原始
+输入；job 行保存实际下发的全部文本块。该规则要求 agent 自己等待异步工作，不改变
+baton 的退出机制，也不保证模型一定遵守。
+
 所有下发给底层 agent 的 prompt（简单 turn、编排 step job、formatter job、
 output-submit 修复重跑）末尾统一追加一个执行环境信息块（独立文本块，位于
 附件段之后；无开关、不可关闭）。目的：让底层 agent 知道自己运行在 Conductor
