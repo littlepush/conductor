@@ -16,16 +16,9 @@ import json
 from aiohttp import web
 
 from podium.api.errors import bad_request, not_found, parse_paging
+from podium.api.ownership import owned_turn
 from podium.appkeys import KEY_STORE
 from podium.serializers import message_to_api
-
-
-async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
-    """The ownership check: the turn exists and belongs to the session (the path is the ownership assertion; a mismatch -> None -> 404)."""
-    row = await store.get_turn(turn_id)
-    if row is None or row["session_id"] != session_id:
-        return None
-    return row
 
 
 async def get_turn_messages(request: web.Request) -> web.Response:
@@ -33,7 +26,7 @@ async def get_turn_messages(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, offset = parse_paging(request)
     rows, total = await store.list_messages_by_turn(turn_id, limit, offset)
@@ -65,7 +58,7 @@ async def get_turn_events(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, _offset = parse_paging(request)
     try:
@@ -112,7 +105,7 @@ async def get_turn_snapshot(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     rows = await store.turn_snapshot_rows(turn_id)
     return web.json_response(_snapshot_from_rows(rows))

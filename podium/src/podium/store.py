@@ -1235,6 +1235,10 @@ class Store:
         landed as completed by complete_human_job). Returns False when the job
         is no longer waiting (a duplicate submit / already cancelled).
         """
+        return await self._clear_waiting_agent_job(job_id)
+
+    async def _clear_waiting_agent_job(self, job_id: str) -> bool:
+        """Clear a pending agent question only while its job is waiting."""
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'running', wait_kind = NULL,"
             " waiting_request_json = NULL"
@@ -1268,14 +1272,7 @@ class Store:
         question wait). Returns False when the job is no longer waiting
         (the agent has already closed by itself).
         """
-        cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'running', wait_kind = NULL,"
-            " waiting_request_json = NULL"
-            " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
-            (job_id, WAIT_KIND_AGENT_QUESTION),
-        )
-        await self._commit()
-        return bool(cursor.rowcount)
+        return await self._clear_waiting_agent_job(job_id)
 
     async def list_job_messages(
         self, turn_id: str, job_id: str, *, role: str | None = None, origin: str | None = None

@@ -172,18 +172,32 @@ async def test_session_mismatch_rejected() -> None:
     assert codes == ["session_mismatch"]
 
 
+@pytest.mark.parametrize("payload", [None, [], "text", {"type": "text"}])
 @pytest.mark.asyncio
-async def test_bad_prompt_blocks_rejected() -> None:
-    """prompt[] 含约定外块类型（image）→ bad_params 快速失败，继续等待。"""
+async def test_bad_prompt_frame_rejected(payload: object) -> None:
+    """Missing or malformed command payloads remain transport errors."""
     runner, channel = await _drive_to_established()
-    bad = [{"type": "image", "data": "x", "mimeType": "image/png"}]
-    runner.handle_command(_prompt("cb", blocks=bad))
+    bad = _prompt("cb")
+    bad["prompt"] = payload
+    runner.handle_command(bad)
     runner.handle_command(_prompt("c1"))
     cmd_id, _ = await runner.wait_prompt()
     assert cmd_id == "c1"
     await asyncio.sleep(0.05)
     codes = [f["data"]["code"] for f in channel.sent if f["event"] == "error"]
     assert codes == ["bad_params"]
+
+
+@pytest.mark.asyncio
+async def test_prompt_receiver_does_not_repeat_resource_allowlist() -> None:
+    """The producer owns block validation; run preserves its accepted data."""
+    runner, channel = await _drive_to_established()
+    blocks = [{"type": "producer_extension", "data": "unchanged"}]
+    runner.handle_command(_prompt("c1", blocks=blocks))
+    cmd_id, received = await runner.wait_prompt()
+    assert cmd_id == "c1"
+    assert received is blocks
+    assert not [frame for frame in channel.sent if frame["event"] == "error"]
 
 
 @pytest.mark.asyncio

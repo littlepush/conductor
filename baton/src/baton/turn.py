@@ -37,9 +37,6 @@ from baton.providers.base import TurnContext
 from baton.upstream.buffer import BufferOverflow
 from baton.upstream.ws import WsChannel
 
-# prompt[] 允许的块类型（决策 15：只含 text 与 resource_link，出现其他块即 server 违约）
-_ALLOWED_PROMPT_BLOCKS = {"text", "resource_link"}
-
 # 父进程死亡检测参数（§2.11：间隔 1s，开销可忽略）
 PARENT_POLL_INTERVAL = 1.0
 _PR_SET_PDEATHSIG = 1  # Linux prctl 选项
@@ -136,9 +133,10 @@ class TurnRunner:
         self.state = TurnState.ESTABLISHED
 
     async def wait_prompt(self) -> tuple[str | None, list[dict]]:
-        """WAIT_PROMPT：等待 prompt 命令，校验后返回 (cmd_id, blocks)。
+        """Receive accepted prompt blocks after checking command identity and shape.
 
-        校验失败（session 不符 / 块类型违约）回 error 并继续等待下一条。
+        The producer owns prompt resource validation. This receiver checks the
+        session, command state, and required frame fields without another block allowlist.
         """
         if self.state is not TurnState.ESTABLISHED:
             raise RuntimeError(
@@ -157,19 +155,6 @@ class TurnRunner:
             if not isinstance(blocks, list) or not blocks:
                 self._send_error_nowait(
                     "bad_params", "prompt is missing or is not a list of blocks", cmd_id
-                )
-                continue
-            bad = [
-                b.get("type")
-                for b in blocks
-                if isinstance(b, dict) and b.get("type") not in _ALLOWED_PROMPT_BLOCKS
-            ]
-            if bad:
-                self._send_error_nowait(
-                    "bad_params",
-                    f"prompt contains block types outside the contract: "
-                    f"{sorted(set(bad))} (only text / resource_link are allowed)",
-                    cmd_id,
                 )
                 continue
             self._valid_prompt_received = True

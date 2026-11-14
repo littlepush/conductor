@@ -73,6 +73,7 @@ from baton.metadata.model import (
     make_failure,
 )
 from baton.metadata.render import render_human, render_json
+from baton.protocol.prompt import validate_prompt_blocks
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
@@ -139,6 +140,8 @@ async def probe_main(
     --model 同义同错（§6.3：--agent 失败走启动自检退出码 2；--thought-level /
     --model 失败降级继续）。
     """
+    blocks = [{"type": "text", "text": prompt}]
+    validate_prompt_blocks(blocks)
     configure_logging()
     try:
         entry = prepare_entry(provider_name)
@@ -210,7 +213,6 @@ async def probe_main(
         renderer.render(dm_event)
 
     turn = TurnContext(session_id=session_id, provider=provider_name)
-    blocks = [{"type": "text", "text": prompt}]
     stop_reason: str | None = None
     started = time.monotonic()
 

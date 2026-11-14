@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from baton.protocol.prompt import InvalidPromptBlock, validate_prompt_blocks
 from podium.bus import Bus
 from podium.conductor.engine import Engine, OrchestrationHandle
 from podium.conductor.human_request import (
@@ -64,12 +65,6 @@ from podium.uploads import StagingFileMissing, UploadStore
 
 logger = logging.getLogger("podium.turn")
 
-# Protocol §3: prompt[] only allows text / resource_link blocks.
-# resource_link may carry a name field (the original file name of the attachment): the web
-# client fills it in when assembling blocks; the whitelist here only checks the block type and
-# does not require name (old clients without name are still accepted — baton falls back to
-# deriving the name from the uri before sending to ACP agents).
-ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
 # 取消动作的升级窗口（§6.5）：取消命令与 SIGTERM 都可能被无声忽略——命令写入
 # socket 即算成功（agent 可以完全不理）；baton 对 SIGTERM 的处理也是优雅路径
@@ -110,10 +105,6 @@ class SessionNotFound(Exception):
     """The session does not exist (validated inside the publish lock; the API layer turns it into 404, sealing the interleaving race with deletion)."""
 
 
-class InvalidPromptBlock(ValueError):
-    """The prompt block type is not in the whitelist (protocol §3 only allows text / resource_link)."""
-
-
 class ProviderMissing(ValueError):
     """The provider is missing and the session has no default (fail-fast on enqueue, can be turned into 400; design §4.2)."""
 
@@ -142,24 +133,6 @@ class PublishEnqueued:
     """The result of publish_or_enqueue: the session is busy (or the queue is non-empty) and the request has been enqueued."""
 
     queue_id: str
-
-
-def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
-    """The prompt block whitelist validation: a non-empty list + every block is a dict with type ∈ {text, resource_link}.
-
-    The check covers the block type only, not inner fields: resource_link's
-    name (the original file name) is optional — the web client fills it in
-    since the source-fill fix, while older clients without it are still
-    accepted (baton derives the name from the uri before sending to ACP
-    agents).
-    """
-    if not isinstance(prompt_blocks, list) or not prompt_blocks:
-        raise InvalidPromptBlock("prompt must not be empty (at least one block is required)")
-    for block in prompt_blocks:
-        if not isinstance(block, dict) or block.get("type") not in ALLOWED_PROMPT_BLOCK_TYPES:
-            raise InvalidPromptBlock(
-                f"the prompt block type is not on the allowlist (only {sorted(ALLOWED_PROMPT_BLOCK_TYPES)} are allowed)"
-            )
 
 
 class TurnManager:

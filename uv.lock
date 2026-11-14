@@ -830,12 +830,14 @@ source = { editable = "podium" }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiosqlite" },
+    { name = "baton" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.5" },
     { name = "aiosqlite", specifier = ">=0.20.0" },
+    { name = "baton", editable = "baton" },
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ from aiohttp import web
 
 from podium.api import history
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
+from podium.api.ownership import owned_turn
 from podium.api.serializers import (
     extract_turn_params,
     resolve_workdir,
@@ -50,14 +51,6 @@ from podium.turn_manager import (
 from podium.uploads import UploadNameConflict
 
 logger = logging.getLogger("podium.api.turns")
-
-
-async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
-    """The ownership check: the turn exists and belongs to the session (the path is the ownership assertion; a mismatch -> None -> 404)."""
-    row = await store.get_turn(turn_id)
-    if row is None or row["session_id"] != session_id:
-        return None
-    return row
 
 
 async def append_turn(request: web.Request) -> web.Response:
@@ -159,7 +152,7 @@ async def get_turn(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    row = await _owned_turn(store, session_id, turn_id)
+    row = await owned_turn(store, session_id, turn_id)
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     detail = turn_to_api(row)
@@ -181,7 +174,7 @@ async def cancel_turn(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
-    row = await _owned_turn(store, session_id, turn_id)
+    row = await owned_turn(store, session_id, turn_id)
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     ctx = turn_manager.active_turn_by_id(turn_id)
@@ -200,7 +193,7 @@ async def list_jobs(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     jobs = await store.list_jobs_by_turn(turn_id)
     return web.json_response({"items": [job_to_api(job) for job in jobs], "total": len(jobs)})
@@ -216,7 +209,7 @@ async def get_job(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     job_id = request.match_info["job_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     job = await store.get_job(job_id)
     if job is None or job["turn_id"] != turn_id:
@@ -230,7 +223,7 @@ async def list_artifacts(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     rows = await store.list_artifacts(turn_id)
     return web.json_response({"items": [artifact_to_api(row) for row in rows], "total": len(rows)})
@@ -242,7 +235,7 @@ async def get_artifact(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     name = request.match_info["name"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     row = await store.get_artifact(turn_id, name)
     if row is None:
@@ -263,7 +256,7 @@ async def list_transitions(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
+    if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, offset = parse_paging(request)
     rows, total = await store.list_job_transitions_page(turn_id, limit, offset)
@@ -302,7 +295,7 @@ async def submit_human_input(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
-    row = await _owned_turn(store, session_id, turn_id)
+    row = await owned_turn(store, session_id, turn_id)
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     body = await parse_json_body(request)
