@@ -35,6 +35,7 @@
 import { memo, useRef, useState } from "react";
 
 import { Icon } from "../../../components/icons";
+import { ScrollViewport } from "../../../components/ScrollViewport";
 import { showToast } from "../../../components/toastStore";
 import { cancelTurn, submitHumanInput } from "../../../lib/api/turns";
 import type { HumanAnswer } from "../../../lib/api/turns";
@@ -341,11 +342,14 @@ function HumanBannerInner({
       </div>
       {request?.title && <div className={styles.title}>{request.title}</div>}
       {/* 声明等待的输入快照：进入等待时读到的 key 与值（如待确认的审查意见），
-          人工不用翻消息流就能看到要确认的内容 */}
+          人工不用翻消息流就能看到要确认的内容。内容超高时由共用滚动视口
+          承接（浮动拇指、原生滚动条隐藏，design-spec §三，Issue #222） */}
       {request?.inputs?.map((input) => (
         <div key={input.name} className={styles.inputBlock}>
           <div className={styles.inputName}>{input.name}</div>
-          <div className={styles.inputContent}>{input.content}</div>
+          <ScrollViewport maxHeight={180}>
+            <div className={styles.inputContent}>{input.content}</div>
+          </ScrollViewport>
         </div>
       ))}
 

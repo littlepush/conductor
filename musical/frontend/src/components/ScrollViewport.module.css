@@ -14,6 +14,18 @@
   overflow: auto;
 }
 
+/* max-height mode (maxHeight prop): the viewport grows with its content up to
+   a pixel cap instead of filling the parent; the scroller inherits the same
+   cap so overflow starts exactly at the cap. */
+.autoHeight {
+  height: auto;
+}
+
+.cappedScroller {
+  max-height: inherit;
+  height: auto;
+}
+
 .thumb {
   position: absolute;
   right: 2px;

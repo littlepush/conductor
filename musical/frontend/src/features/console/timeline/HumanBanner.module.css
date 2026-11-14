@@ -257,13 +257,13 @@
   margin-bottom: 4px;
 }
 
+/* 内容超 180px 时由 TSX 里包裹的 ScrollViewport（maxHeight=180）承接滚动：
+   原生滚动条隐藏、浮动拇指，design-spec §三（Issue #222） */
 .inputContent {
   font-size: 12.5px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 180px;
-  overflow-y: auto;
 }
 
 /* declared · input 形态的只读提示行（C-Human_Banner-Declared_Input 定稿：
