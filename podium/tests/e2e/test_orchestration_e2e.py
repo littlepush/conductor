@@ -24,11 +24,13 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
+from podium.config import Config
 
 E2E_DIR = Path(__file__).parent
 FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
@@ -308,8 +310,14 @@ async def test_verify_business_termination_completes(podium_config, tmp_path) ->
 # ---- Cancel propagation ----
 
 
+@pytest.mark.parametrize("force_sigterm", [False, True])
 @pytest.mark.asyncio
-async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
+async def test_cancel_orchestrated_turn_e2e(
+    podium_config,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    force_sigterm: bool,
+) -> None:
     """The cancel API hits an in-flight orchestrated turn: the current job is cancelled, and the turn's terminal state is cancelled."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
@@ -321,7 +329,10 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         },
     )
     podium_config = orch_config(podium_config)
-    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+    spawn_env = {"ORCH_SCRIPT_DIR": str(script_dir)}
+    if force_sigterm:
+        spawn_env["ORCH_RAW_SIGNALS"] = "1"
+    async with running_podium(podium_config, spawn_env=spawn_env) as pod:
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
@@ -336,6 +347,8 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
                 f"archer 的 job 未进入 running（last={jobs}）"
             )
             await asyncio.sleep(0.1)
+        if force_sigterm:
+            monkeypatch.setattr(pod.turn_manager, "cancel_turn", AsyncMock(return_value=False))
         status, body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
@@ -346,15 +359,45 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         # The current job (archer) is the last one; no later steps (asserted via the jobs endpoint)
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["archer"]
-        # 取消送达时 baton 的 WS 连接未必已建立（CI 容器里 attach 比 spawn 慢），
-        # 两条取消路径都是设计的正常行为（§6.5 命令优先 / SIGTERM 兜底），终态判定
-        # 以 turn 为准（上面已断言 cancelled），job 终态按对账矩阵各归各：
-        # - command 路径：baton 自己以 turn_finished(cancelled) 收尾退出 0 → cancelled；
-        # - sigterm 兜底：进程被信号终止 → 对账矩阵记 incomplete（130）。
-        if body["cancel_via"] == "command":
+        # A delivered command ends with a cancelled event. A raw signal leaves
+        # the result incomplete; a handled signal may report cancellation first.
+        if force_sigterm:
+            assert body["cancel_via"] == "sigterm"
+            assert jobs[0]["status"] == "incomplete"
+        elif body["cancel_via"] == "command":
             assert jobs[0]["status"] == "cancelled"
         else:
-            assert jobs[0]["status"] == "incomplete"
+            assert jobs[0]["status"] in {"cancelled", "incomplete"}
+
+
+@pytest.mark.asyncio
+async def test_step_timeout_cancels_job_without_trying_next_provider(
+    podium_config: Config, tmp_path: Path
+) -> None:
+    """A step deadline cancels a real subprocess and does not switch providers."""
+    script_dir = tmp_path / "step-timeout-scripts"
+    write_scripts(script_dir, {"archer": [{"texts": ["working"], "sleep": 30}]})
+    template = {
+        "name": "step-timeout",
+        "entry": "archer",
+        "steps": {
+            "archer": {
+                "providers": [{"provider": "fake"}, {"provider": "second"}],
+                "config": "Run until stopped",
+                "timeout_seconds": 0.2,
+            }
+        },
+    }
+    async with running_podium(
+        orch_config(podium_config), spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}
+    ) as pod:
+        await create_template(pod, template)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "step-timeout")
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "failed"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [(job["provider"], job["status"]) for job in jobs] == [("fake", "cancelled")]
 
 
 # ---- Turn-level timeout ----

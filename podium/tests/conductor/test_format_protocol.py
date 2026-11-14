@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sys
 from types import SimpleNamespace
 from typing import Any
@@ -208,9 +209,13 @@ async def test_real_process_is_reaped_when_stop_arrives_during_spawn(
         assert child.returncode is not None
     finally:
         release.set()
-        if child is not None and child.returncode is None:
-            child.kill()
-            await child.wait()
+        if child is not None:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+            child.stdin.close()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                await child.stdin.wait_closed()
         await task
 
 

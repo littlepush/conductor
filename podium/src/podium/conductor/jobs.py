@@ -116,6 +116,7 @@ class ActiveTurn:
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
+    stop_cause: str | None = None
     stop_reason: str | None = None  # the turn_finished event sets the state first
     task: asyncio.Task | None = field(default=None, repr=False)
     # The active WS connection (hung by baton_ws after a /ws/baton attach)
@@ -422,7 +423,7 @@ class JobRunner:
         status, error_code, error_message = reconcile_exit(
             exit_code, ctx.stop_reason, stderr_tail, stdout_tail
         )
-        if getattr(ctx, "stop_requested", False):
+        if getattr(ctx, "stop_cause", None) == "step_timeout":
             status, error_code, error_message = "cancelled", None, None
         logger.info(
             "job %s process exited: exit=%s -> %s (stop_reason=%s)",

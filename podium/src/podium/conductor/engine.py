@@ -584,7 +584,7 @@ class Engine:
             info["ctl"]["cancelled"] = True
             jctx = info.get("jctx")
             if jctx is not None:
-                await self._stop_job(jctx)
+                await self._stop_job(jctx, cause="branch_cancel")
                 if jctx.job_id is not None:
                     entry = self._human_waiters.get(jctx.job_id)
                     if entry is not None and not entry[1].done():
@@ -1993,7 +1993,9 @@ class Engine:
                 remaining -= time.monotonic() - start
         handle.deadline_exceeded = True
         self.abandon_human_waiters(turn_id)
-        await asyncio.gather(*(self._stop_job(jctx) for jctx in list(live_ctxs)))
+        await asyncio.gather(
+            *(self._stop_job(jctx, cause="turn_timeout") for jctx in list(live_ctxs))
+        )
         await drive_task
 
     # ---- human-input waits (C5) ----
@@ -2058,12 +2060,13 @@ class Engine:
         if task in done:
             return task.result()
         # Timeout: terminate the current baton process (graceful SIGTERM cancel) and let the reconciliation close naturally
-        await self._stop_job(jctx)
+        await self._stop_job(jctx, cause="step_timeout")
         return await task
 
-    async def _stop_job(self, jctx: ActiveTurn) -> None:
+    async def _stop_job(self, jctx: ActiveTurn, *, cause: str) -> None:
         """Remember a stop request before or after subprocess registration."""
         jctx.stop_requested = True
+        jctx.stop_cause = cause
         if hasattr(self._runner, "terminate_job"):
             await self._runner.terminate_job(jctx)
         elif jctx.process is not None and jctx.process.returncode is None:

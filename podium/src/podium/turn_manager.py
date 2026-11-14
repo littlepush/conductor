@@ -350,6 +350,7 @@ class TurnManager:
         used_sigterm = False
         for target in self.active_contexts_by_turn(ctx.turn_id):
             target.stop_requested = True
+            target.stop_cause = "user_cancel"
             if target.connection is not None and await self.cancel_turn(target):
                 used_command = True
                 continue

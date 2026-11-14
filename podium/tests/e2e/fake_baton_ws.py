@@ -565,10 +565,11 @@ async def run(args: argparse.Namespace) -> int:
     # real baton handles it: turn it into a cancel notification, wrap up with turn_finished(cancelled), and exit normally
     cancelled = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        # Some platforms do not support signal handling (NotImplementedError) — does not affect the main flow
-        with contextlib.suppress(NotImplementedError, RuntimeError):
-            loop.add_signal_handler(sig, cancelled.set)
+    # Raw signals let tests cover termination before the normal handlers are installed.
+    if os.environ.get("ORCH_RAW_SIGNALS") != "1":
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.add_signal_handler(sig, cancelled.set)
     async with aiohttp.ClientSession() as session:
         try:
             ws = await open_session(session, args, instance, conversation)
