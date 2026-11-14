@@ -91,6 +91,17 @@
 4. 新增或改动页面、控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。滚动区域必须按 `design-spec.md` 的统一组件实现。
 
 
+## Providers 候选区补充（多 provider 顺序切换，2026-11-14）
+
+agent 步骤新增 `providers` 候选列表（交互与写法规格见 [components.md](components.md)
+「Providers 候选区」与「C / Step Node」「C / Job Section Header」的 2026-11-14 增补）：
+Basic 页签旧单候选格式四个平铺字段 + Add provider 入口，加第二行起切候选卡片
+（grip 拖拽排序、首行 default 标记、行删除、每行独立四项选择）；画布节点与移动端
+节点执行者行显示第一家与候选总数 ×N；时间线 job 芯片对切换后的尝试追加 a{n} 标记。
+**S3.3 / S3.3.1 / C-Step_Node 画板更新与定稿图重导出待 Penpot 改板后补**
+（2026-11-14 登记，musical/README 偏差表同条目）；新增形态不触既有基准图——旧
+格式界面除 Add provider 按钮外零变化，不修改其他区域和现有像素阈值。
+
 ## StepResponse Consume 补充（Issue #183）
 
 S3.3.1 / S3.3.2 的 Outputs 内置 StepResponse 行下增加 Consume（always / once）；

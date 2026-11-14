@@ -54,8 +54,9 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `type` | 字符串 | 否 | `agent`（缺省，action 绑定 baton 执行体）/ `human`（human_executor：无限等待用户提交，§7）/ `loop_count_detector`（表达式执行体的封装实例，§4.4——引擎同步求值，内置布尔条目 `loop` 参与路由） |
-| `provider` | 字符串 | agent 步骤必填 | agent 后端（human / loop_count_detector / for_each 步骤不得声明）。保存时硬校验：缺失或空字符串拒绝写入（Issue #201，校验只在写入时做）；发布与运行期不回退会话缺省值 |
-| `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent。值必须与 provider metadata agents 清单中的 id 完全一致（区分大小写，显示名不是合法值）；保存时服务端校验（该 provider 的 metadata 快照可得时），失配返回 400 |
+| `provider` | 字符串 | agent 步骤必填（与 `providers` 二选一） | agent 后端（human / loop_count_detector / for_each 步骤不得声明）。保存时硬校验：缺失或空字符串拒绝写入（Issue #201，校验只在写入时做）；发布与运行期不回退会话缺省值。声明了 `providers` 列表的步骤不得再声明本字段与 `agent` / `thought_level` / `model`（§2.3，两种写法互斥） |
+| `providers` | 候选对象列表 | 否（与 `provider` 二选一） | agent 步骤的**多 provider 候选列表**（多 provider 顺序切换，§2.3）：按数组顺序声明多个候选，运行期第一家失败按序切下一家。每项为对象：`provider` 必填非空字符串；`agent` / `model` / `thought_level` 可选覆盖（缺省用该 provider 自身的默认行为）。human / loop_count_detector / for_each 步骤不得声明 |
+| `agent` | 字符串 / null | 否（列表写法下不得声明） | 目标主 agent id；缺省用 provider 默认 agent。值必须与 provider metadata agents 清单中的 id 完全一致（区分大小写，显示名不是合法值）；保存时服务端校验（该 provider 的 metadata 快照可得时），失配返回 400 |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
@@ -70,6 +71,42 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
 | `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤路由评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
 | `routing` | 规则列表 | 否 | 该步骤唯一的出向规则表（§4.1）：有序规则列表，每条 `{"when": true / "otherwise" / [routingCondition, …], "to": …, "continue": bool?}`，routingCondition 按名引用本步骤声明的类型化条目（合取）；无路由表 = 终态步骤 |
+
+### 2.3 agent 步骤的 providers 候选列表（多 provider 顺序切换；已交付）
+
+`providers` 让一个 agent 步骤按顺序声明多个候选 provider，目标是单家的额度不足等运行问题不再中断整个模板流程：
+
+```json
+{
+  "type": "agent",
+  "providers": [
+    {"provider": "opencode", "agent": "reviewer"},
+    {"provider": "codex"}
+  ],
+  "config": "Review the change."
+}
+```
+
+**写法与兼容**：
+
+- 列表写法与旧单候选写法（`provider` + 可选 `agent` / `thought_level` / `model`）互斥，保存校验拒绝混用；缺省（null）的 `providers` 按未声明处理，走旧写法。
+- 每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键；`provider` 必填非空字符串，可选覆盖必须是字符串或 null，缺省 = 该 provider 自身的默认行为。
+- 同一步骤内候选 provider 不得重复（声明顺序即执行顺序）。已保存模板无需迁移；模板快照保留保存时的写法原样。
+- 逐候选的 `agent` 值校验沿用步骤级规则（metadata 快照可得且清单非空时校验，缺失即跳过——前向引用合法）。
+
+**运行语义**：
+
+- 一次步骤进入按声明顺序**每项至多尝试一次**；第一家默认执行，其 job 结束后按「先看执行原因、再看 job 状态」决定是否切换：
+  - **不切换**：用户取消、turn 总超时、并行分支被取消（join=any / fail-fast）、human-request terminate；步骤级超时（job 记为 cancelled 且无上述标记）也不切换——`timeout_seconds` 是整个进入的截止时间，切换不重置。
+  - **切换**：job 状态 `failed`（启动失败等）/ `error`（agent 运行错误，额度不足归此类）/ `incomplete`（进程意外退出；服务重启产生的 incomplete 在启动对账时统一处理，接续 turn 从断开步骤重新进入、按 §2.3 的重入规则从第一家开始，不经此路径）。
+  - 正常完成（含 `stop_reason=max_tokens` 记 completed 的口径）不切换；提示词组装错误（`prompt_assembly_error`）不切换，直接按步骤失败处理。
+- 每次尝试写独立 job 行（同一 `step_id` / `iteration` / 激活记录），jobs 表新增 `attempt_no`（本次进入内 1 起计）与 `previous_job_id`（本次尝试所接替的失败 job）两列；时间线上每次尝试是独立分段，provider 显示该次尝试的实际执行者。
+- **只有成功 job 的正文**写入 `<step_id>.step_response`、自定义产物与路由；失败尝试的正文不进产物。
+- 模板级 formatter 未声明 provider 时，使用**实际成功的那一家**（切过家后不再是第一个候选）。
+- 最后一个候选也失败时，turn 失败信息列出每次尝试的 provider 与失败原因（`step <id> failed (<code>) after N provider attempt(s) (...)`）。
+- **步骤重入**（路由回到该步骤）与 `on_abnormal_exit: resume` 的接续 turn（§8.5）都从**第一家重新开始**，不继承上次进行到第几家；同一 provider 的对话槽位仍按现有 binding 规则接续原生会话。
+- **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 1 MiB 提示词上限，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
+- **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
 ## 3. 三段式提示词拼接（固定格式，作者只写第三段）
 
@@ -838,6 +875,8 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
 进入边界取最近一轮的到达，历史到达不重复渲染）。
 
 #### 8.5.3 接续怎么跑
+接续 turn 从断开步骤重新进入时，步骤的 providers 候选从第一家重新开始（§2.3），不继承上一 turn 已尝试到第几家；候选的原生会话仍按现有 binding 规则查找。
+
 
 - 用户新输入产生**新 turn 对象**，turn 行记 `resumed_from = <上一环 turn id>`，
   形成一条显式的接续链（两条 turn 记录都在，关联可查）；
@@ -917,7 +956,8 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾（保留给内置条目）；format 必须是合法结构声明对象（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量）；条目级 `via` / `routing` 拒收（v4 已废除，指引见 §6.3 / §4.1）；`origin` 字符串格式拒收（v4 已废除——原文由内置条目承载） |
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
-| human | 不得声明 provider / agent / thought_level / model；outputs 条目只允许 enum |
+| human | 不得声明 provider / providers / agent / thought_level / model；outputs 条目只允许 enum |
+| providers | agent 步骤专属（human / loop_count_detector / for_each 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选校验 agent id（metadata 快照可得时，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
