@@ -32,6 +32,7 @@ import remarkGfm from "remark-gfm";
 
 import { renderCodeElement } from "../../components/Markdown";
 import { Drawer } from "../../components/Drawer";
+import { HorizontalScroll } from "../../components/HorizontalScroll";
 import { Icon } from "../../components/icons";
 import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
@@ -277,8 +278,10 @@ function Notice({ children }: { children: React.ReactNode }) {
 
 /** md PREVIEW 的渲染体（export 供测试直接断言渲染形态）：remark-gfm 解析
     GFM 扩展（表格 / 删除线 / 任务列表 / 自动链接）；代码围栏走消息区同一套
-    分流（renderCodeElement）；pre 不替换容器，块级排版由 .markdown 的 pre /
-    pre code 规则接管（S2.8 基线口径，排版零改动）。 */
+    分流（renderCodeElement）；pre / table 不替换容器，只在外面包一层
+    HorizontalScroll 承接横向滚动（覆盖式滑块、原生滚动条隐藏，Issue #222），
+    块级排版仍由 .markdown 的 pre / pre code / table 规则接管（S2.8 基线
+    口径，排版零改动）。 */
 export function MarkdownPreview({ text }: { text: string }) {
   return (
     <ReactMarkdown
@@ -286,6 +289,12 @@ export function MarkdownPreview({ text }: { text: string }) {
       components={{
         code({ className, children }) {
           return renderCodeElement(className, children);
+        },
+        pre({ children }) {
+          return <HorizontalScroll><pre>{children}</pre></HorizontalScroll>;
+        },
+        table({ children }) {
+          return <HorizontalScroll><table>{children}</table></HorizontalScroll>;
         },
       }}
     >

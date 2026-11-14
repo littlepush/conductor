@@ -5,6 +5,7 @@ import { Button } from "../../components/Button";
 import { Drawer } from "../../components/Drawer";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
+import { ScrollViewport } from "../../components/ScrollViewport";
 import { Segmented } from "../../components/Segmented";
 import {
   createMcpServer,
@@ -616,6 +617,8 @@ function McpDrawer({
         <span className={styles.drawerTitle}>{server ? "EDIT MCP SERVER" : "ADD MCP SERVER"}</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
+      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <label className={styles.fieldLabel}>name</label>
         <input
@@ -712,6 +715,7 @@ function McpDrawer({
             ))}
         </div>
       </div>
+      </ScrollViewport>
       <div className={styles.drawerFoot}>
         {server && confirmDelete ? (
           <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => void onDelete(server)}>
@@ -814,6 +818,8 @@ function NewSkillDrawer({
         <span className={styles.drawerTitle}>NEW SKILL</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
+      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <label className={styles.fieldLabel}>name (distribution directory name, fixed after creation)</label>
         <input
@@ -833,6 +839,7 @@ function NewSkillDrawer({
           aria-label="SKILL.md content"
         />
       </div>
+      </ScrollViewport>
       <div className={styles.drawerFoot}>
         <Button variant="primary" disabled={!canSave} onClick={() => void onSave(name, content)} className={styles.saveBtn}>
           SAVE
@@ -884,6 +891,8 @@ function SkillDetailDrawer({
         <span className={styles.drawerTitle}>SKILL · {skill.name}</span>
         <IconButton icon="x" size={13} label="Close" onClick={onClose} />
       </div>
+      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，Issue #222） */}
+      <ScrollViewport className={styles.drawerScroll}>
       <div className={styles.drawerForm}>
         <div className={styles.fieldHint}>{skill.description || "–"}</div>
         <div className={styles.fieldLabel}>files</div>
@@ -917,6 +926,7 @@ function SkillDetailDrawer({
           </Button>
         </label>
       </div>
+      </ScrollViewport>
       <div className={styles.drawerFoot}>
         {confirmDelete ? (
           <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => void onDelete()}>

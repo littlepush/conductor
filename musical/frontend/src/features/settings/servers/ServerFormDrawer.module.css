@@ -5,7 +5,14 @@
 .drawerPanel {
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
-  overflow-y: auto;
+  /* 表单滚动由内层 ScrollViewport 承接（Issue #222：原生滚动条不得出现） */
+  overflow: hidden;
+}
+
+/* 表单滚动视口：占满标题行以下的剩余高度（design-spec §三 滚动条规范） */
+.bodyScroll {
+  flex: 1 1 0%;
+  min-height: 0;
 }
 
 /* 设计稿 S3.1.1 / S3.1.2：抽屉从顶栏（50px）下方开始，不盖顶栏——

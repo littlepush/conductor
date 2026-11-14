@@ -5,6 +5,7 @@ import { Drawer } from "../../../components/Drawer";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import { Input } from "../../../components/Input";
+import { ScrollViewport } from "../../../components/ScrollViewport";
 import { Tabs } from "../../../components/Tabs";
 import type { AuthConfig, ServerEntry } from "../../../lib/api/types";
 import type { ProbeResult } from "./testConnection";
@@ -139,6 +140,9 @@ export function ServerFormDrawer({
         <span className={styles.title}>{editing ? "EDIT SERVER" : "ADD SERVER"}</span>
         <IconButton icon="x" size={15} label="Close panel" onClick={onClose} />
       </div>
+      {/* 表单区滚动交给共用滚动视口（浮动拇指、原生滚动条隐藏，design-spec
+          §三，Issue #222），标题行保持固定；.body 的布局与间距原样保留在内层 */}
+      <ScrollViewport className={styles.bodyScroll}>
       <div className={styles.body}>
         <div className={styles.label}>name</div>
         <Input
@@ -206,6 +210,7 @@ export function ServerFormDrawer({
           SAVE SERVER
         </Button>
       </div>
+      </ScrollViewport>
     </Drawer>
   );
 }

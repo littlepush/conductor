@@ -500,13 +500,11 @@
 /* GFM 扩展元素（2026-11-06 PREVIEW 接入 remark-gfm 后补齐；取值与消息区
    Markdown.module.css 同一套皮肤变量口径，间距沿用抽屉的 8px 块距体系） */
 
-/* 表格：内容区窄（抽屉 720 减树 220），宽表横向滚动不撑破版面 */
+/* 表格：内容区窄（抽屉 720 减树 220），宽表横向滚动不撑破版面——滚动由
+   TSX 里包在外面的 HorizontalScroll 承接（覆盖式滑块、原生滚动条隐藏，
+   Issue #222），table 按内容自然撑宽 */
 .markdown table {
-  display: block;
-  width: max-content;
-  max-width: 100%;
   margin: 8px 0;
-  overflow-x: auto;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -563,9 +561,12 @@
   line-height: 19px;
 }
 
+/* pre 同上：横向滚动由外层 HorizontalScroll 承接；max-content 让 pre 随
+   内容撑宽（短内容时仍占满整行，与旧表现一致） */
 .markdown pre {
   margin: 10px 0;
-  overflow-x: auto;
+  width: max-content;
+  min-width: 100%;
 }
 
 .markdown pre code {

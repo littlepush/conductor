@@ -415,12 +415,18 @@
   color: var(--text-secondary);
 }
 
+/* 表单滚动视口：占满标题行以下的剩余高度（Issue #222：原生滚动条不得
+   出现，滚动由 ScrollViewport 的浮动拇指承接） */
+.drawerScroll {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
 .drawerForm {
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-y: auto;
 }
 
 .drawerFoot {
