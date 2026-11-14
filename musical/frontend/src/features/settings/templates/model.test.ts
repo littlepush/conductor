@@ -980,3 +980,25 @@ describe("original template data", () => {
     expect(readStep(draft)).toEqual({ config: "x", type: "human" });
   });
 });
+
+describe("human follow-up field edits", () => {
+  it("clears malformed original fields when empty display values are explicitly submitted", () => {
+    const draft = parseTemplateBody({ name: "raw-human", entry: "a", steps: {
+      a: { type: "human", config: "Confirm", input_values: null, input_config: 42, extension: "keep" },
+    } });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { inputValues: [], inputConfig: "" });
+    const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
+    expect(step).toEqual({ type: "human", config: "Confirm", extension: "keep" });
+  });
+
+  it("removes original follow-up fields when the type control explicitly clears them", () => {
+    const draft = parseTemplateBody({ name: "raw-human", entry: "a", steps: {
+      a: { type: "human", config: "Confirm", input_values: null, input_config: 42 },
+    } });
+    draft.steps[0] = patchStepDraft(draft.steps[0], {
+      type: "agent", provider: "codex", inputValues: undefined, inputConfig: undefined,
+    });
+    const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
+    expect(step).toEqual({ provider: "codex", config: "Confirm" });
+  });
+});

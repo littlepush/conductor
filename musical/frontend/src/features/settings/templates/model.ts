@@ -391,6 +391,7 @@ function preserveSource(source: SourceState | undefined, current: Record<string,
 const WIRE_FIELDS: Record<string, string[]> = {
   thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"],
   timeoutSeconds: ["timeout_seconds"], defaultValue: ["default_value"],
+  inputValues: ["input_values"], inputConfig: ["input_config"],
   conversationScope: ["conversation_scope"], formatRetries: ["format_retries"],
   onHumanRequest: ["on_human_request"], stepResponseConsume: ["step_response"],
   detector: ["watch", "limit"],

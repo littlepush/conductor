@@ -474,3 +474,6 @@ visible until the corresponding field is explicitly edited. Editing a candidate
 preserves its other fields; reordering moves the original data with that row.
 Switching provider syntax explicitly writes the selected form. New agent steps
 must specify a provider; an omitted provider does not inherit a session default.
+Human-step follow-up controls use the same field tracking: editing or clearing
+`input_values` / `input_config` replaces only that field. Switching away from the
+human type explicitly removes both fields, including malformed original values.
