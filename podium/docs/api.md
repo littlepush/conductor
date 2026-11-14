@@ -913,15 +913,16 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 违例说明，以「；」分隔）。不做版本切换 / 历史变更记录，模板对象不含 `version`
 （2026-11-09 删除，musical Issue #82）。
 
-创建 / 更新 / 读取模板的响应带 `warnings` 列表（T2 分流交付）：提示级检查的
-结果，**不阻断**创建 / 更新。当前覆盖三类，前两类针对分流目标的可达子图，
-第三类为全量（entry 可达范围），避免运行期 `no_transition` 使整轮失败：
+创建 / 更新 / 读取模板的响应带 `warnings` 列表，提示不阻断保存。
+当前路由提示与 [模板协议](templates.md) 一致，由 `compute_warnings` 产生：
 
-1. 分流子图中"声明了输出契约条件规则但无 otherwise"的步骤；
-2. 分流子图中"仅有 status 条件规则、未覆盖全部四种终态且无 otherwise"的步骤；
-3. entry 可达范围内"有出向规则但没有 otherwise / always 规则"的步骤，以及从
-   entry 不可达的步骤（运行期不会执行）；已拿到前两类专项提示的步骤不再重复
-   给出本类通用提示（2026-11-09 扩展，补齐与原模板编辑器本地提示对齐的能力）。
+1. enum / boolean 条件未覆盖全部可能值，且没有 otherwise 或 when=true；
+2. string / number / list 条件没有 otherwise 或 when=true；
+3. 多条规则指向同一目标且不带 continue 时，提示规则顺序的影响；
+4. 从 entry 不可达的步骤；
+5. detector 返回 watch 的规则声明 reset，且 limit ≥ 2，导致每次返回都重新计数。
+
+这些提示按当前的步骤路由与输出条目计算，不再使用旧版 status 条件或分流子图分类。
 
 创建、更新和 validate 还会根据新鲜 metadata 快照提示未知 agent id（包括
 providers 候选和 formatter.agent），只返回 warning、不阻止保存；GET 不重新检查
