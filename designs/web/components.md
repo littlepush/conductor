@@ -165,6 +165,15 @@ Outputs 区的 StepResponse 标题行与 Consume 字段放进同一个外框，�
 
 选中态 chip 的行尾可选 ×（12 圆形热区，行负边距贴近文字；点 × 只移除，阻止冒泡不触发主体切换；主体点击行为保持原样）。用于步骤面板 Inputs 已选产物、转移面板 To 已选目标。× 不改变 chip 三态规范（S0.3），仅在 selected 且可移除时渲染。
 
+### Follow-up input 区（human 步骤 Basic 页签，2026-11-15，Issue #219）
+
+human 步骤的两段式补充输入声明区（选择后按需收文本）。显示条件：步骤类型 human 且第一个 enum 输出条目存在（纯文本单段步骤没有可标记的值，整区不渲染）。位于 Default value 字段之后，两个字段行：
+
+- **Follow-up input**（勾选区）：enum 取值 chips 平铺（与转移面板 ValueChips 同款：flex wrap gap 4、点击切换 selected 态），值域 = 第一个 enum 条目的 values；勾选值写入 `input_values`，全不勾 = 单段模式（序列化不写键）；
+- **Follow-up prompt**（输入框）：通栏 Input（34 高，占位 "required when a value is marked"），写入 `input_config`；与 input_values 成对由服务端保存校验把关（缺省 / 空串不写键）。
+
+**画板定稿图待改板重导出**（S3.3.2 基准图本轮未更新——Penpot 连接后把画板加高补画本区再重出；现基准 483 高装不下新区，fixture 维持单段形态对齐基准，本区由单元测试覆盖，不触既有基准图）。
+
 ### To 目标选择器（下拉添加 + 已选 chips）
 
 转移规则的目标选择：Select 下拉列出全部候选（未选中的步骤 + END / FAILED 终态，占位文案 "add target…"），选中即添加；已选目标以 chips 呈现（带 × 移除）。步骤目标可多选（协议 to.ids 为列表）；END / FAILED 是排他终态目标，进同一下拉、选中后不再出现，切换目标类型直接在下拉里另选。替代原「全量步骤 chips 平铺多选」形态——复杂模板下平铺不可扩展（Issue #121 第 13 条）。

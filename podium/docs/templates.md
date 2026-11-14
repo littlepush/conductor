@@ -2,9 +2,9 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
+| 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1） |
+| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1）；2026-11-15 更新（Issue #219）：human 步骤两段式补充输入（`input_values` / `input_config`，选择后按需收文本，§7.5） |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -62,6 +62,8 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
 | `timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持；到点终止进程。human 步骤不能设置此字段，等待时间没有上限 |
 | `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
+| `input_values` | 字符串列表 | 否 | 仅 human 步骤支持：属于**第一个 enum 输出条目**取值域的值（至少一项、不重复）；人工选中其中任一值时，同一 job 的等待切换为补充文本段（两段式，§7.5）。不声明 = 单段模式（现状行为） |
+| `input_config` | 字符串 | 否 | 仅 human 步骤支持：补充文本段的提示文案（第二段等待的横幅标题）；声明 `input_values` 时必填非空，未声明时不得出现 |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
@@ -639,7 +641,8 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   步骤双必填」是实现偏离）：声明了 enum 条目的步骤只交
   `{"verdict": "<结论>"}`（必填且 ∈ 枚举，带非空 text → 400）；未声明
   enum 条目的步骤只交 `{"text": "<意见全文>"}`（必填非空，不允许 verdict）；
-  无等待中的人工确认（重复 / 迟到提交）→ 409；
+  无等待中的人工确认（重复 / 迟到提交）→ 409；声明了 `input_values` 的
+  两段式步骤按等待阶段各收一种（§7.5）；
 - **契约值直接取自 verdict**：无文本提取、无格式修复重跑（§4.3 human 例外）；
   自由文本意见需语义路由时，组合「判断步骤」承载（human 无契约输出 → 判断
   步骤的 enum 条目 → 分支）；
@@ -718,6 +721,75 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 **槽位与等价性**：糖化 single 不桥接时 prompt 与既有 single 对话**逐字等
 价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
 现状一致。
+
+### 7.5 两段式补充输入（input_values / input_config，已交付）
+
+human 步骤声明 `input_values` 后是**两段式**：把「先让人工选一个值、选到
+某些值时还要人工补充一段文本」的既有两步组合（选择步骤 → 条件转入的自由
+文本步骤）收敛为一个步骤、一个 job、一次路由评估。不声明 = 单段模式，
+行为与现状完全一致（提交体、横幅、产物、路由全部不变）。
+
+```json
+"human_confirm": {
+  "type": "human",
+  "config": "请针对本轮审查过程中提出的意见进行人工确认",
+  "default_value": "同意，使用推荐方案",
+  "input_values": ["不同意，我接下来会再补充"],
+  "input_config": "请输入你的意见",
+  "extra_inputs": ["review.step_response"],
+  "outputs": [{"name": "confirm_result",
+               "format": {"type": "enum", "values": ["同意，使用推荐方案", "不同意，我接下来会再补充"]}}],
+  "routing": [
+    {"when": [{"output": "confirm_result", "op": "match", "value": "不同意，我接下来会再补充"}], "to": "design", "reset": true},
+    {"when": [{"output": "confirm_result", "op": "match", "value": "同意，使用推荐方案"}], "to": "design"}
+  ]
+}
+```
+
+**声明规则**（写入时校验，§9）：
+
+- `input_values`：非空字符串数组、无重复、逐项 ∈ **第一个 enum 输出条目**
+  的取值域（与横幅 options、提交写入、default_value 定位的是同一条目）；
+  步骤没有 enum 条目时拒绝（纯文本单段步骤没有可标记的值）；
+- `input_config`：与 `input_values` 成对——声明 `input_values` 时必填非空
+  （纯空白视为空），未声明时不得出现；
+- `default_value` 不得 ∈ `input_values`：自动选择路径无法代替人工打字；
+- 两个字段只允许出现在 `type: human` 步骤上。
+
+**运行语义**（同一个 job 内两次等待）：
+
+- **选择段**：job 进入 `waiting_human`，横幅形态 = declared·verdict（现状），
+  等待载荷多一个 `phase: "choice"` 标记（单段步骤不带该字段，客户端按
+  缺失处理为单段）；
+- **提交 verdict ∈ input_values**：按现行逻辑写 enum 条目产物、物化所选值
+  消息（origin=human，归属本 job）；**job 不完成、引擎不被唤醒**，等待载荷
+  切换为补充文本段（`kind="input"`、`options=[]`、`title=input_config`、
+  `phase="input"`，inputs = 第一段快照条目（原顺序）+ 所选值条目（name =
+  enum 条目名，content = 所选值）——不重读产物，第一段快照的读取是消费式
+  的）；接口应答 `202 {"status": "waiting_input"}`，job 状态保持
+  `waiting_human`，turn 保持 `running`；
+- **提交 verdict ∉ input_values**：现行单段完成路径（完成 job + 唤醒），
+  行为不变；
+- **补充文本段**：横幅自动变为 declared·input（主输入区接管，Issue #204
+  的现有形态），只收 `{"text": "<全文>"}`（必填非空，交 verdict → 400）；
+  提交后物化文本消息（hu_ 消息 id）、完成 job、唤醒引擎（重启后无等待者时
+  走既有恢复路径）；
+- **完成后的产物与路由**：`<step_id>.step_response` = 本 job 最后一条
+  human 消息（走了文本段的取文本全文，没走的取所选值——沿用 job 响应文本
+  的取值规则）；enum 条目产物 = 所选值（选择段提交时已写入，中途取消也
+  留存供排查）；路由评估一次，条件引用 enum 条目（与单段步骤相同，引擎
+  的等待创建与唤醒逻辑零改动）；文本段收尾后 `reset` 等规则声明照常生效；
+- **自动选择（default_value）**：default ∉ input_values，现行自动选择路径
+  原样可用（不等待、立即完成）；
+- **取消 / 重启 / 接续**：两段中都可取消（waiting_human 的现行处理）；第二
+  段期间重启，等待载荷已是文本段形态，直接续等文本；`on_abnormal_exit:
+  resume` 时断开步骤是本步骤的，重跑从选择段开始（与旧两步写法的「只重跑
+  文本步骤」相比重跑范围变大，人工重点一次即可，属已知差异）。
+
+**与旧两步写法的等价性**：下游读所选值请读 enum 条目名，读补充文本请读
+`<step_id>.step_response`；`outputs[].consume` / `step_response.consume`
+按需设 once 即可复刻旧写法的消费行为。自由文本要驱动路由时仍按 §7.3 组合
+判断步骤（本节的路由恒按所选值评估）。
 
 ## 8. agent 发起的人工请求与异常收尾后的接续（已交付）
 
@@ -966,7 +1038,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾（保留给内置条目）；format 必须是合法结构声明对象（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量）；条目级 `via` / `routing` 拒收（v4 已废除，指引见 §6.3 / §4.1）；`origin` 字符串格式拒收（v4 已废除——原文由内置条目承载） |
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
-| human | 不得声明 provider / providers / agent / thought_level / model；outputs 条目只允许 enum |
+| human | 不得声明 provider / providers / agent / thought_level / model；outputs 条目只允许 enum；两段式字段（Issue #219，§7.5）：`input_values` 必须是非空、无重复的字符串数组且逐项 ∈ 第一个 enum 条目的取值域（无 enum 条目拒绝），`input_config` 与 `input_values` 成对（声明时必填非空、未声明时不得出现），`default_value` ∉ `input_values`，两个字段不得出现在其他步骤类型上 |
 | providers | agent 步骤专属（human / loop_count_detector / for_each 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
