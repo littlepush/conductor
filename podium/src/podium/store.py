@@ -1018,7 +1018,7 @@ class Store:
             return
         unknown = set(fields) - TURN_UPDATABLE_COLUMNS
         if unknown:
-            raise ValueError(f"turn 不允许更新这些列：{sorted(unknown)}")
+            raise ValueError(f"these columns cannot be updated on a turn: {sorted(unknown)}")
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), turn_id]
         await self._conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
@@ -1130,7 +1130,7 @@ class Store:
             return
         unknown = set(fields) - JOB_UPDATABLE_COLUMNS
         if unknown:
-            raise ValueError(f"job 不允许更新这些列：{sorted(unknown)}")
+            raise ValueError(f"these columns cannot be updated on a job: {sorted(unknown)}")
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), job_id]
         await self._conn.execute(f"UPDATE jobs SET {columns} WHERE job_id = ?", values)

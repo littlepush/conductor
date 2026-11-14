@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS turns (
     open_tool_calls_json TEXT,
     mode              TEXT NOT NULL DEFAULT 'single',
     template_name     TEXT,
-    -- schema v17: template_version 已废弃（Issue #82）——列保留为占位，不再读写
+    -- schema v17: template_version is deprecated (Issue #82); the column stays as a placeholder, never read or written
     template_version  INTEGER,
     template_json     TEXT,
     response_text     TEXT,
@@ -124,8 +124,9 @@ CREATE TABLE IF NOT EXISTS templates (
     updated_at  TEXT NOT NULL
 );
 
--- 模板编辑器的画布形态资源（节点位置 / 视口 / 连线连接点与走向偏移），与模板
--- 规则体（templates.body_json）分开存储：画布是纯视觉信息，规则体零改动。
+-- Canvas-form resources of the template editor (node positions / viewport / line
+-- endpoints and direction offsets), stored apart from the template rule body
+-- (templates.body_json): the canvas is purely visual, the rule body stays untouched.
 CREATE TABLE IF NOT EXISTS template_canvas (
     name        TEXT PRIMARY KEY,
     canvas_json TEXT NOT NULL,
@@ -133,9 +134,10 @@ CREATE TABLE IF NOT EXISTS template_canvas (
     updated_at  TEXT NOT NULL
 );
 
--- 自定义皮肤（api.md §4.8，2026-11-11：外观页的自定义皮肤跟服务端走，任何
--- 浏览器连到本 podium 看到同一份皮肤库）。colors 存 16 个颜色变量的 JSON
--- 文本，键名与 musical 的 design-tokens.md 变量名一致（kebab-case）。
+-- Custom skins (api.md §4.8, 2026-11-11: the appearance page's custom skins follow
+-- the server, so any browser connecting to this podium sees the same skin library).
+-- colors stores the JSON text of 16 color variables; the key names match musical's
+-- design-tokens.md variable names (kebab-case).
 CREATE TABLE IF NOT EXISTS custom_skins (
     id         TEXT PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE,
@@ -246,7 +248,7 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     prompt_json     TEXT NOT NULL,      -- the user's original input prompt blocks (content unprocessed)
     -- the orchestration template snapshot (frozen at enqueue; all columns NULL for simple tasks)
     template_name     TEXT,
-    -- schema v17: template_version 已废弃（Issue #82）——列保留为占位，不再读写
+    -- schema v17: template_version is deprecated (Issue #82); the column stays as a placeholder, never read or written
     template_version  INTEGER,
     template_json     TEXT,
     created_at      TEXT NOT NULL,      -- the FIFO sort key
@@ -610,7 +612,7 @@ class Database:
     def connection(self) -> aiosqlite.Connection:
         """The underlying connection (used by the business repository layer; raises RuntimeError when not connected)."""
         if self._conn is None:
-            raise RuntimeError("数据库尚未连接（先调用 connect()）")
+            raise RuntimeError("the database is not connected yet (call connect() first)")
         return self._conn
 
     async def connect(self) -> None:

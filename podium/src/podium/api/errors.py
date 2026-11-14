@@ -18,7 +18,7 @@ def error_response(status: int, code: str, message: str) -> web.Response:
     return web.json_response({"error": {"code": code, "message": message}}, status=status)
 
 
-def not_found(message: str = "资源不存在") -> web.Response:
+def not_found(message: str = "resource not found") -> web.Response:
     return error_response(404, "not_found", message)
 
 

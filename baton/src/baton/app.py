@@ -111,7 +111,9 @@ def prepare_entry(provider_name: str) -> ProviderEntry:
     if not probe.ok:
         if probe.binary is not None and not probe.binary.path:
             raise StartupCheckError(provider_binary_error(entry, probe.binary))
-        raise StartupCheckError(f"provider {provider_name} 未安装或不可用：{probe.detail}")
+        raise StartupCheckError(
+            f"provider {provider_name} is not installed or not usable: {probe.detail}"
+        )
     if probe.binary is not None and probe.binary.path:
         entry = replace(entry, command=probe.binary.path)
     return entry
@@ -141,7 +143,7 @@ async def probe_main(
     try:
         entry = prepare_entry(provider_name)
     except StartupCheckError as exc:
-        print(f"启动自检失败：{exc}", file=out or sys.stdout, flush=True)
+        print(f"startup check failed: {exc}", file=out or sys.stdout, flush=True)
         return exc.exit_code
 
     cache = DebugCache()
@@ -163,12 +165,12 @@ async def probe_main(
             human_request_wait=False,
         )
     except StartupCheckError as exc:
-        print(f"启动自检失败：{exc}", file=out or sys.stdout, flush=True)
+        print(f"startup check failed: {exc}", file=out or sys.stdout, flush=True)
         return exc.exit_code
     except (RpcError, ConnectionError) as exc:
         # agent 起不来 / initialize 握手失败 / stdio 立断：人类可读错误 + 退出码 4（§2.11）
         _log_session_failure(provider, exc)
-        print(f"agent 会话建立失败：{exc}", file=out or sys.stdout, flush=True)
+        print(f"agent session setup failed: {exc}", file=out or sys.stdout, flush=True)
         return EXIT_TURN_ERROR
 
     stream = out if out is not None else sys.stdout
@@ -219,16 +221,16 @@ async def probe_main(
                 stop_reason = str(event.data.get("stop_reason"))
     except (RpcError, ConnectionError) as exc:
         # turn 进行中通信断裂：人类可读错误 + 退出码 4（§2.11，对账兜底交给调用方）
-        renderer.line(f"agent 通信失败：{exc}")
+        renderer.line(f"agent communication failed: {exc}")
         return EXIT_TURN_ERROR
     except Exception as exc:  # noqa: BLE001 - 调试工具兜底：给人类可读错误，不给裸 traceback
-        renderer.line(f"probe 运行异常：{type(exc).__name__}: {exc}")
+        renderer.line(f"probe run error: {type(exc).__name__}: {exc}")
         return EXIT_TURN_ERROR
     finally:
         await session.close()
 
     if stop_reason == "error":
-        renderer.line(f"turn 以 error 收尾，用时 {time.monotonic() - started:.1f}s")
+        renderer.line(f"turn ended with error, took {time.monotonic() - started:.1f}s")
         return EXIT_TURN_ERROR
 
     cache.store(session_id, provider_name, session.agent_session_id)
@@ -238,11 +240,13 @@ async def probe_main(
 def _binding_line(session_id: str, provider: str, resumed: str, agent_session_id: str) -> str:
     """binding 解析行：命中/未命中、动作、agent session id 一眼可见（§3.4）。"""
     if resumed == "new":
-        return f"[会话] {session_id}：查无 binding → new（agent session: {agent_session_id}）"
-    action_label = "resume" if resumed == "resume" else "load（吞 replay）"
+        return (
+            f"[session] {session_id}: no binding found -> new (agent session: {agent_session_id})"
+        )
+    action_label = "resume" if resumed == "resume" else "load (replay suppressed)"
     return (
-        f"[会话] {session_id}：debug 缓存命中 → {action_label}"
-        f"（agent session: {agent_session_id}，与上轮相同）"
+        f"[session] {session_id}: debug cache hit -> {action_label}"
+        f" (agent session: {agent_session_id}, same as the previous turn)"
     )
 
 
@@ -378,25 +382,29 @@ class _Renderer:
         data = event.data
 
         if name == EVENT_TURN_STARTED:
-            self.line(f"[turn] 开始（保真度 {self._fidelity}，能力：{self._capabilities}）")
+            self.line(
+                f"[turn] start (fidelity {self._fidelity}, capabilities: {self._capabilities})"
+            )
         elif name == EVENT_MESSAGE_CHUNK:
             self._render_chunk(event)
         elif name == EVENT_TOOL_CALL:
             self._render_tool_call(data)
         elif name == EVENT_PLAN:
             entries = data.get("entries") or []
-            self.line(f"[plan] {len(entries)} 项")
+            self.line(f"[plan] {len(entries)} items")
         elif name == EVENT_HUMAN_REQUEST:
-            kind_label = "授权" if data.get("kind") == "permission" else "提问"
-            self.line(f"[human_request] {kind_label}：{data.get('title')}")
+            kind_label = "permission" if data.get("kind") == "permission" else "question"
+            self.line(f"[human_request] {kind_label}: {data.get('title')}")
         elif name == EVENT_ERROR:
             self.line(f"[error] {data.get('code')}: {data.get('message')}")
         elif name == EVENT_TURN_FINISHED:
             duration = data.get("duration_ms")
             seconds = f"{duration / 1000:.1f}s" if isinstance(duration, (int, float)) else "?"
             open_calls = data.get("open_tool_calls") or []
-            suffix = f"（未完结工具：{len(open_calls)}）" if open_calls else ""
-            self.line(f"[turn] 结束 stop_reason={data.get('stop_reason')} 用时 {seconds}{suffix}")
+            suffix = f" (open tool calls: {len(open_calls)})" if open_calls else ""
+            self.line(
+                f"[turn] finished stop_reason={data.get('stop_reason')} took {seconds}{suffix}"
+            )
         # 其余事件（usage / notice 等）：安静忽略
 
     def _render_chunk(self, event: BatonEvent) -> None:
@@ -413,8 +421,8 @@ class _Renderer:
         if isinstance(content, dict) and content.get("type") == "text":
             self._piece(str(content.get("text", "")))
         else:
-            block_type = content.get("type") if isinstance(content, dict) else "未知"
-            self._piece(f"[非文本块：{block_type}]\n")
+            block_type = content.get("type") if isinstance(content, dict) else "unknown"
+            self._piece(f"[non-text block: {block_type}]\n")
 
     def _render_tool_call(self, data: dict) -> None:
         """工具调用渲染：title + action + targets + 状态。
@@ -435,18 +443,18 @@ class _Renderer:
         else:
             self._tool_seen.add(tool_call_id)
         targets = ", ".join(data.get("targets") or [])
-        head = f"[tool_call] {data.get('title')}（action={data.get('action')}"
+        head = f"[tool_call] {data.get('title')} (action={data.get('action')}"
         if targets:
-            head += f" → {targets}"
-        head += "）"
+            head += f" -> {targets}"
+        head += ")"
         if status == TOOL_STATUS_COMPLETED:
-            self.line(f"{head}…… 完成")
+            self.line(f"{head}... completed")
         elif status == TOOL_STATUS_FAILED:
-            self.line(f"{head}…… 失败")
+            self.line(f"{head}... failed")
         elif status == TOOL_STATUS_CANCELLED:
-            self.line(f"{head}…… 取消")
+            self.line(f"{head}... cancelled")
         else:
-            self.line(f"{head}开始")
+            self.line(f"{head} started")
 
     def _piece(self, text: str) -> None:
         print(text, file=self._stream, end="", flush=True)
@@ -498,18 +506,21 @@ async def run_main(
 
     configure_logging()
     logging.getLogger("baton.app").info(
-        "run 启动：provider=%s session=%s workdir=%s", provider_name, session_id, workdir
+        "run starting: provider=%s session=%s workdir=%s", provider_name, session_id, workdir
     )
 
     # 1. 启动自检（退出码 2）
     try:
         entry = prepare_entry(provider_name)
     except StartupCheckError as exc:
-        out_print(f"启动自检失败：{exc}")
+        out_print(f"startup check failed: {exc}")
         return exc.exit_code
     server_url = config_server_url(server_url_cli)
     if not server_url:
-        out_print("启动自检失败：缺少 server 地址（--server-url 或环境变量 BATON_SERVER_URL）")
+        out_print(
+            "startup check failed: server address missing "
+            "(--server-url or the BATON_SERVER_URL environment variable)"
+        )
         return EXIT_STARTUP_CHECK
     # 传输层鉴权（协议 v1「传输层鉴权」节）：spawn 注入的 turn 级令牌，WS 与 binding 共用
     auth_token = config_auth_token()
@@ -518,7 +529,7 @@ async def run_main(
     try:
         await provider.start()
     except StartupCheckError as exc:
-        out_print(f"启动自检失败：{exc}")
+        out_print(f"startup check failed: {exc}")
         return exc.exit_code
 
     baton_instance = new_baton_instance()
@@ -540,7 +551,9 @@ async def run_main(
     parent_gone = asyncio.Event()
 
     def _on_sigterm() -> None:
-        logging.getLogger("baton.app").info("收到 SIGTERM：优雅取消在途 turn")
+        logging.getLogger("baton.app").info(
+            "SIGTERM received: cancelling the running turn gracefully"
+        )
         runner.request_cancel()
 
     install_sigterm(_on_sigterm, loop)
@@ -550,7 +563,7 @@ async def run_main(
         # 注意：这里是同步回调，close/cancel 等 async 清理无法执行——
         # 必须走同步 kill_child 立即终止 agent（PDEATHSIG 作内核级兜底），
         # 随后 os._exit，不留孤儿。
-        logging.getLogger("baton.app").critical("父进程（server）死亡，baton 随即退出")
+        logging.getLogger("baton.app").critical("parent process (server) died, baton exits now")
         session = holder.get("session")
         if session is not None:
             kill_child_sync(session)
@@ -564,7 +577,7 @@ async def run_main(
     try:
         await runner.attach()
     except AttachRejected as exc:
-        out_print(f"attach 被拒：{exc}")
+        out_print(f"attach rejected: {exc}")
         await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
 
@@ -615,7 +628,7 @@ async def run_main(
                     EVENT_ERROR,
                     {
                         "code": "binding_write_failed",
-                        "message": "binding 写回失败（已重试）",
+                        "message": "binding write-back failed (already retried)",
                         "recoverable": True,
                     },
                     ctx_session_id=session_id,
@@ -704,19 +717,19 @@ async def run_main(
         await runner.establish(establish())
     except AttachRejected as exc:
         # 中 turn 重连被拒（版本 / session 失效）：终态，退出码 3
-        out_print(f"attach 被拒：{exc}")
+        out_print(f"attach rejected: {exc}")
         await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except StartupCheckError as exc:
         # agent 切换失败（未知 agent / provider 无 mode 能力 / exec 带 --agent）：
         # 启动自检语义，退出码 2（评审决策 11）
-        out_print(f"启动自检失败：{exc}")
+        out_print(f"startup check failed: {exc}")
         await _shutdown(runner, holder)
         await _stop_parent_watch(parent_watch)
         return EXIT_STARTUP_CHECK
     except (RpcError, ConnectionError) as exc:
         _log_session_failure(provider, exc)
-        out_print(f"agent 会话建立失败：{exc}")
+        out_print(f"agent session setup failed: {exc}")
         await _shutdown(runner, holder)
         await _stop_parent_watch(parent_watch)
         return EXIT_TURN_ERROR
@@ -736,13 +749,13 @@ async def run_main(
             holder["session"], blocks, output_mode=entry.output_mode
         )
     except AttachRejected as exc:
-        out_print(f"attach 被拒：{exc}")
+        out_print(f"attach rejected: {exc}")
         await runner.finish()
         await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except BufferOverflow:
         # 暂存超上限：尽力上报后放弃（退出码 4，对账兜底；§2.11）
-        logging.getLogger("baton.app").error("事件暂存超上限，放弃本 turn")
+        logging.getLogger("baton.app").error("event buffer over the limit, giving up this turn")
         await runner.abort_overflow()
         stop_reason = "error"
     finally:
@@ -763,7 +776,7 @@ async def run_main(
                 session_id, provider_name, session.agent_session_id, conversation
             )
 
-    logging.getLogger("baton.app").info("turn 结束：stop_reason=%s", stop_reason)
+    logging.getLogger("baton.app").info("turn finished: stop_reason=%s", stop_reason)
     return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
 
 
@@ -775,8 +788,8 @@ def _log_session_failure(provider: object, exc: Exception) -> None:
     阶段名取值固定为英文小写三种，便于日志过滤：
     initialize / session/load / agent_mode（provider 未跟踪阶段时为"未知阶段"）。
     """
-    phase = getattr(provider, "current_phase", None) or "未知阶段"
-    logging.getLogger("baton.app").error("agent 会话建立失败（阶段：%s）：%s", phase, exc)
+    phase = getattr(provider, "current_phase", None) or "unknown phase"
+    logging.getLogger("baton.app").error("agent session setup failed (phase: %s): %s", phase, exc)
 
 
 async def _shutdown(runner: TurnRunner, holder: dict) -> None:
@@ -833,36 +846,39 @@ def doctor_entry(args: argparse.Namespace) -> int:
     退出码：0 = 无硬性故障；1 = 存在故障（server 已配置但不可达 / 日志目录不可写）。
     """
     failures = 0
-    print("== provider 可用状态 ==")
+    print("== provider availability ==")
     for entry in sorted(CATALOG.values(), key=lambda e: e.name):
         probe = probe_install(entry)
         mark = "OK  " if probe.ok else "INFO"
         resolution = probe.binary
         if resolution is not None and resolution.path:
             # 命中哪一层、解析出的绝对路径——部署检查一眼可见（设计决定 D-7）
-            where = f"{resolution.source} → {resolution.path}"
+            where = f"{resolution.source} -> {resolution.path}"
         elif resolution is not None:
-            where = f"找不到可执行文件（command：{entry.command}）"
+            where = f"executable not found (command: {entry.command})"
         elif probe.ok:
             where = probe.detail
         else:
-            where = "不可用（run 该 provider 会以退出码 2 失败）"
-        print(f"[{mark}] {entry.name}（{entry.mode}）：{where}")
+            where = "unavailable (run with this provider fails with exit code 2)"
+        print(f"[{mark}] {entry.name} ({entry.mode}): {where}")
         if resolution is not None and not resolution.path:
             # 找不到时把修复办法一并列出：doctor 要能直接给出下一步动作
             for line in provider_binary_error(entry, resolution).splitlines():
                 print(f"        {line}")
 
-    print("== 日志目录可写性 ==")
+    print("== log directory writability ==")
     ok, detail = log_dir_writable()
     print(f"[{'OK  ' if ok else 'FAIL'}] {detail}")
     if not ok:
         failures += 1
 
-    print("== server 可达性 ==")
+    print("== server reachability ==")
     server_url = config_server_url(getattr(args, "server_url", None))
     if not server_url:
-        print("[SKIP] 未配置 server 地址（--server-url / BATON_SERVER_URL）——run 模式需要")
+        print(
+            "[SKIP] server address not configured (--server-url / BATON_SERVER_URL) "
+            "-- required by run mode"
+        )
     else:
         try:
             resp = httpx.get(
@@ -874,11 +890,11 @@ def doctor_entry(args: argparse.Namespace) -> int:
         except httpx.HTTPError as exc:
             reachable = False
             detail = str(exc)
-        print(f"[{'OK  ' if reachable else 'FAIL'}] {server_url}（{detail}）")
+        print(f"[{'OK  ' if reachable else 'FAIL'}] {server_url} ({detail})")
         if not reachable:
             failures += 1
 
-    print(f"== 结果：{'全部通过' if failures == 0 else f'{failures} 项故障'} ==")
+    print(f"== result: {'all passed' if failures == 0 else f'{failures} failed'} ==")
     return EXIT_OK if failures == 0 else 1
 
 
@@ -913,7 +929,11 @@ def providers_list_entry(as_json: bool = False) -> int:
     print(f"{'NAME'.ljust(width)}  MODE  COMMAND     AVAILABLE")
     for entry in entries:
         probe = probe_install(entry)
-        where = probe.detail if probe.ok else f"不可用（{probe.detail}；自检失败，退出码 2）"
+        where = (
+            probe.detail
+            if probe.ok
+            else f"unavailable ({probe.detail}; startup check failed, exit code 2)"
+        )
         print(f"{entry.name.ljust(width)}  {entry.mode:<5}  {entry.command:<10}  {where}")
     return EXIT_OK
 
@@ -969,7 +989,8 @@ async def _collect_provider(
         return make_failure(
             name,
             "deadline_exceeded",
-            f"主通道 {primary.channel} 超过总截止（{deadline_seconds}s），采集中止",
+            f"primary channel {primary.channel} passed the total deadline "
+            f"({deadline_seconds}s), collection stopped",
         )
     except MetadataCollectError as exc:
         return make_failure(name, exc.code, exc.message)
@@ -979,17 +1000,21 @@ async def _collect_provider(
     for supplement in supplements:
         if deadline_at - time.monotonic() <= 0:
             degraded_warnings.append(
-                f"补充通道 {supplement.channel} 超过总截止（{deadline_seconds}s），已降级跳过"
+                f"supplement channel {supplement.channel} passed the total deadline "
+                f"({deadline_seconds}s), skipped"
             )
             continue
         try:
             supplement_results.append(await _run(supplement))
         except TimeoutError:
             degraded_warnings.append(
-                f"补充通道 {supplement.channel} 超过总截止（{deadline_seconds}s），已降级跳过"
+                f"supplement channel {supplement.channel} passed the total deadline "
+                f"({deadline_seconds}s), skipped"
             )
         except MetadataCollectError as exc:
-            degraded_warnings.append(f"补充通道 {supplement.channel} 不可用，已降级：{exc.message}")
+            degraded_warnings.append(
+                f"supplement channel {supplement.channel} not usable, degraded: {exc.message}"
+            )
 
     merged = merge_results(
         name,
@@ -1053,7 +1078,7 @@ async def metadata_main(
                         [make_failure(name, "startup_check_failed", str(exc))], True, stream
                     )
                 else:
-                    print(f"启动自检失败：{exc}", file=stream, flush=True)
+                    print(f"startup check failed: {exc}", file=stream, flush=True)
                 return EXIT_STARTUP_CHECK
             results.append(make_failure(name, "startup_check_failed", str(exc)))
             continue
@@ -1062,13 +1087,13 @@ async def metadata_main(
             failure = make_failure(
                 name,
                 "metadata_not_supported",
-                f"provider {name} 未声明 metadata 采集通道（不支持 metadata）",
+                f"provider {name} declares no metadata collection channel (metadata not supported)",
             )
             if provider_name is not None:
                 if as_json:
                     _emit_metadata_output([failure], True, stream)
                 else:
-                    print(f"启动自检失败：{failure.error_message}", file=stream, flush=True)
+                    print(f"startup check failed: {failure.error_message}", file=stream, flush=True)
                 return EXIT_STARTUP_CHECK
             results.append(failure)
             continue
@@ -1120,7 +1145,7 @@ def sync_entry(args: argparse.Namespace) -> int:
             home=args.home,
         )
     except SyncError as exc:
-        print(f"manifest 无效：{exc}", file=sys.stderr, flush=True)
+        print(f"invalid manifest: {exc}", file=sys.stderr, flush=True)
         return EXIT_STARTUP_CHECK
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2), file=stream, flush=True)

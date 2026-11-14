@@ -268,7 +268,9 @@ class TerminalSession:
             except (json.JSONDecodeError, TypeError):
                 frame = None
             if not isinstance(frame, dict) or not isinstance(frame.get("frame"), str):
-                await self._send_error("protocol_error", "帧缺少 frame 字段或不是 JSON 对象")
+                await self._send_error(
+                    "protocol_error", "frame is missing the frame field or is not a JSON object"
+                )
                 continue
             action = frame["frame"]
             if action == "ping":
@@ -278,7 +280,7 @@ class TerminalSession:
             elif action == "resize":
                 self._handle_resize(frame)
             else:
-                await self._send_error("protocol_error", f"未知帧：{action}")
+                await self._send_error("protocol_error", f"unknown frame: {action}")
 
     async def close(self) -> None:
         """The unified close-out (idempotent): reap the subprocess, detach callbacks, stop tasks.
@@ -320,7 +322,9 @@ class TerminalSession:
         data = frame.get("data")
         if not isinstance(data, str):
             asyncio.ensure_future(
-                self._send_error("protocol_error", "input 帧的 data 必须是字符串")
+                self._send_error(
+                    "protocol_error", "the data field of an input frame must be a string"
+                )
             )
             return
         if not data:
@@ -373,7 +377,9 @@ class TerminalSession:
         )
         if not valid:
             asyncio.ensure_future(
-                self._send_error("protocol_error", "resize 帧的 cols / rows 必须是 1–999 的整数")
+                self._send_error(
+                    "protocol_error", "cols / rows of a resize frame must be integers in 1-999"
+                )
             )
             return
         if self.master_fd is None or fcntl is None:
@@ -432,10 +438,10 @@ class TerminalSession:
             if RING_BUFFER_BYTES >= 1024 * 1024:
                 limit_desc = f"{RING_BUFFER_BYTES // (1024 * 1024)} MiB"
             else:
-                limit_desc = f"{RING_BUFFER_BYTES} 字节"
+                limit_desc = f"{RING_BUFFER_BYTES} bytes"
             notice = (
-                f"[podium] 终端输出缓冲超过 {limit_desc}，"
-                f"已丢弃最早的 {self._dropped_bytes} 字节输出"
+                f"[podium] terminal output buffer exceeded {limit_desc}, "
+                f"dropped the oldest {self._dropped_bytes} bytes of output"
             )
             notice_text = json.dumps({"frame": "output", "data": notice}, ensure_ascii=False)
             self._outbound.append(notice_text)
@@ -558,7 +564,7 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
             {
                 "error": {
                     "code": "not_implemented",
-                    "message": "终端通道仅支持 POSIX 平台（macOS / Linux）",
+                    "message": "the terminal channel supports POSIX platforms only (macOS / Linux)",
                 }
             },
             status=501,
@@ -569,7 +575,7 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
             {
                 "error": {
                     "code": "terminal_limit",
-                    "message": f"并发终端连接已达上限（{manager.max_terminals}），请关闭其他终端后重试",
+                    "message": f"concurrent terminal connections reached the limit ({manager.max_terminals}), close other terminals and try again",
                 }
             },
             status=503,
@@ -581,7 +587,12 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
             manager.release(session)
             logger.exception("failed to create the terminal subprocess")
             return web.json_response(
-                {"error": {"code": "internal_error", "message": "终端子进程创建失败"}},
+                {
+                    "error": {
+                        "code": "internal_error",
+                        "message": "failed to create the terminal subprocess",
+                    }
+                },
                 status=500,
             )
         ws = session.ws

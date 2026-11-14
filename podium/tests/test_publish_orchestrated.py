@@ -217,7 +217,7 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
         }
         status, body = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
         assert status == 400
-        assert "human 步骤不允许声明 model" in body["error"]["message"]
+        assert "a human step must not declare model" in body["error"]["message"]
 
 
 @pytest.mark.asyncio

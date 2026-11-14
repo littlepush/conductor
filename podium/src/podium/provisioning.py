@@ -133,7 +133,7 @@ def compute_manifest(
         for provider_name in overrides:
             if provider_name not in layouts:
                 warnings.append(
-                    f"条目 {server['name']} 的覆盖 provider 名未识别已忽略：{provider_name}"
+                    f"entry {server['name']}: unknown override provider name ignored: {provider_name}"
                 )
         if base is not None:
             # 有 base → 分发给全部支持 MCP 的 provider；未覆盖的家用 base
@@ -142,7 +142,9 @@ def compute_manifest(
             # 无 base → 只分发给 overrides 列名的 provider（未知名字已忽略）
             scope = [name for name in overrides if name in mcp_support]
         if not scope:
-            warnings.append(f"条目 {server['name']} 有效范围为空，本轮不产出任何目标")
+            warnings.append(
+                f"entry {server['name']} has an empty effective scope, no targets produced this run"
+            )
             continue
         for provider in scope:
             value = overrides.get(provider) or base
@@ -269,7 +271,9 @@ class ProvisioningService:
                 await self._run_once(run_id, trigger, providers)
             except Exception as exc:  # 后台任务不能被异常击穿；状态已落库
                 self.last_error = str(exc)
-                logger.exception("同步轮次异常终止（run_id=%s）", self._current_run_id)
+                logger.exception(
+                    "sync run terminated by an exception (run_id=%s)", self._current_run_id
+                )
             rerun = self._rerun
             self._rerun = False
             if not rerun:
@@ -285,7 +289,7 @@ class ProvisioningService:
 
         async def _fail(code: str, message: str) -> None:
             self.last_error = message
-            logger.warning("同步失败（run_id=%s）：%s：%s", run_id, code, message)
+            logger.warning("sync failed (run_id=%s): %s: %s", run_id, code, message)
             await self._store.finish_sync_run(
                 run_id, status="failed", finished_at=now_ts(), result_json=None
             )
@@ -296,7 +300,10 @@ class ProvisioningService:
         try:
             collected = await self._metadata.collect_full()
         except MetadataCollectError as exc:
-            await _fail(exc.code, f"无法确定分发布局（metadata 采集失败）：{exc.message}")
+            await _fail(
+                exc.code,
+                f"cannot determine the distribution layout (metadata collection failed): {exc.message}",
+            )
             return
         layouts = _layouts_from_envelope(collected.envelope)
 
@@ -319,7 +326,7 @@ class ProvisioningService:
             ledger=await self._store.list_provision_ledger(),
         )
         for warning in warnings:
-            logger.info("manifest 计算警告（run_id=%s）：%s", run_id, warning)
+            logger.info("manifest computation warning (run_id=%s): %s", run_id, warning)
 
         # 3) 生成暂存材料（manifest + skills 包；用完即删）
         staging = self._extensions.new_staging_dir(run_id)
@@ -340,13 +347,19 @@ class ProvisioningService:
         try:
             envelope, exit_code, ok = await self._spawn_sync(manifest_path, providers)
         except TimeoutError:
-            await _fail("sync_timeout", f"baton sync 超时（{self._timeout:.0f} 秒），子进程已硬杀")
+            await _fail(
+                "sync_timeout",
+                f"baton sync timed out ({self._timeout:.0f} seconds), child process killed",
+            )
             return
         except OSError as exc:
-            await _fail("sync_unavailable", f"baton 不可用（无法启动 sync 子进程）：{exc}")
+            await _fail(
+                "sync_unavailable",
+                f"baton unavailable (cannot start the sync child process): {exc}",
+            )
             return
         if not ok:
-            await _fail("sync_failed", f"baton sync 执行失败（exit={exit_code}）")
+            await _fail("sync_failed", f"baton sync failed (exit={exit_code})")
             return
 
         # 5) ledger 记账 + 结果入库 + 清理暂存
@@ -358,7 +371,7 @@ class ProvisioningService:
             result_json=json.dumps(envelope, ensure_ascii=False),
         )
         self._extensions.drop_staging_dir(run_id)
-        logger.info("同步轮次完成（run_id=%s，status=%s）", run_id, status)
+        logger.info("sync run finished (run_id=%s, status=%s)", run_id, status)
 
     async def _spawn_sync(
         self, manifest_path: Path, providers: list[str] | None
@@ -390,7 +403,9 @@ class ProvisioningService:
             envelope = None
         if envelope is None:
             tail = stderr.decode("utf-8", errors="replace").strip()[-2000:]
-            logger.warning("baton sync 输出无合法结果（exit=%s）：%s", proc.returncode, tail)
+            logger.warning(
+                "baton sync output has no valid result (exit=%s): %s", proc.returncode, tail
+            )
             return {}, proc.returncode, False
         return envelope, proc.returncode, True
 

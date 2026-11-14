@@ -416,17 +416,17 @@ def test_probe_install_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(
         account_mod,
         "probe_credential_availability",
-        lambda path, home: (False, "没有可用的模型凭据"),
+        lambda path, home: (False, "no usable model credentials"),
     )
     probe = probe_install(ProviderEntry(name="zcode", mode="zcode", command="zcode"))
     assert probe.ok is False
-    assert "没有可用的模型凭据" in probe.detail
+    assert "no usable model credentials" in probe.detail
 
     monkeypatch.setenv("ZCODE_BIN", "/nonexistent/zcode.cjs")
     monkeypatch.setattr(zr, "candidate_nodes", lambda *a, **k: [])
     probe = probe_install(ProviderEntry(name="zcode", mode="zcode", command="zcode"))
     assert probe.ok is False
-    assert "node:sqlite" in probe.detail or "入口" in probe.detail
+    assert "node:sqlite" in probe.detail or "entry" in probe.detail
 
     # acp 模式沿用 PATH 可达性
     probe = probe_install(

@@ -202,7 +202,7 @@ async def test_mode_switch_auto_declined_by_default(tmp_path: Path) -> None:
     notices = [event for event in events if event.event == EVENT_NOTICE]
     assert len(notices) == 1
     assert notices[0].data["severity"] == "info"
-    assert "模式切换" in str(notices[0].data["title"])
+    assert "mode-switch" in str(notices[0].data["title"])
     # agent 收到的应答是拒绝形态（不是专用错误码，不是选项应答）
     records = _read_capture(capture)
     assert len(records) == 1

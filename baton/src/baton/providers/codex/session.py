@@ -180,8 +180,9 @@ class CodexProvider:
         """
         if agent:
             raise StartupCheckError(
-                f"agent 未被接受：{agent}（codex 无 --agent 词表：执行形态由"
-                "审批策略与沙箱决定，baton 固定为无人值守组合）"
+                'agent is not supported here: provider "codex" has no agent selection '
+                "(its execution shape is fixed by the unattended preset); clear the "
+                "step's agent field or use a provider that supports agents"
             )
         command = self._entry.command
         transport = AgentTransport(
@@ -361,7 +362,7 @@ class CodexSession:
         if decision.action == "decline":
             decision = decline_answer_decision(request)
         if decision.action != "answer":
-            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
         return translate(request, decision)
 
     # ---- 会话建立 ----
@@ -411,7 +412,9 @@ class CodexSession:
                 if thread.get(key) is not None
             }
         if not self.agent_session_id:
-            raise ConnectionError("codex 会话建立失败：thread/start 应答没有 thread id")
+            raise ConnectionError(
+                "codex session setup failed: the thread/start response has no thread id"
+            )
 
     def _baton_version(self) -> str:
         """baton 自身版本（initialize 的 clientInfo）。"""
@@ -471,7 +474,7 @@ class CodexSession:
         content, dropped = _input_from_blocks(blocks)
         for block_type in dropped:
             self._rpc.transport.stderr_tail.append(
-                f"[baton:dropped-block] codex 暂不支持 {block_type} 块，已跳过"
+                f"[baton:dropped-block] codex does not support {block_type} blocks yet; skipped"
             )
         # 技能分词翻译在 app 层完成（translate_prompt_blocks）；codex 的会话内
         # 技能调用语法未确认，TRANSLATIONS 未登记 → 原样透传
@@ -547,7 +550,9 @@ class CodexSession:
                             # 连接断开（进程退出 / cancel 的关连接路径）：
                             # 决定永远不会来，按连接丢失收尾
                             wait_task.cancel()
-                            failure = ConnectionError("等待人工决定期间连接已断开")
+                            failure = ConnectionError(
+                                "the connection dropped while waiting for the human decision"
+                            )
                             break
                 finally:
                     self._human_gate.unregister(request.request_id)
@@ -673,7 +678,9 @@ class CodexSession:
                 if terminal is not None:
                     break
                 if self._rpc.closed:
-                    failure = ConnectionError("agent 连接已断开，未收到 turn 终态事件")
+                    failure = ConnectionError(
+                        "the agent connection closed before the turn terminal event arrived"
+                    )
                     break
                 try:
                     frame = await asyncio.wait_for(self._queue.get(), timeout=0.05)
@@ -692,7 +699,8 @@ class CodexSession:
             if translated.async_questions:
                 if self._human_gate.pending_questions():
                     logger.warning(
-                        "异步提问 item 到达时已有挂起中的阻塞式提问，忽略（item=%s）",
+                        "an async question item arrived while a blocking question is "
+                        "already pending; ignoring it (item=%s)",
                         translated.async_questions[0].get("item_id"),
                     )
                 else:
@@ -741,7 +749,9 @@ class CodexSession:
                 {"threadId": self.agent_session_id, "turnId": self._codex_turn_id},
             )
         except (RpcError, ConnectionError):
-            logger.warning("异步提问的 turn/interrupt 未被接受（轮可能已收尾）")
+            logger.warning(
+                "the async-question turn/interrupt was not accepted (the turn may already be finished)"
+            )
 
     async def _turn_start_params(self, content: str) -> dict:
         """turn/start 参数：input 文本块 + 显式 model / effort（有则带）+ 沙箱策略。
@@ -795,18 +805,19 @@ class CodexSession:
         """梯子降级原因的结构化记录（app 层以 error 事件上报，turn 不阻断）。"""
         if "effort" in degraded:
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 档位 {self._thought_level} 未被接受"
-                f"（{degraded['effort']}）（未生效）"
+                f"thought_level_apply_failed: the level {self._thought_level} was not "
+                f"accepted ({degraded['effort']}) (not applied)"
             )
         if "model" in degraded:
             self.model_apply_error = (
-                f"model_apply_failed: 模型 {self._model} 设置被拒（{degraded['model']}）"
+                f"model_apply_failed: model {self._model} was rejected ({degraded['model']})"
             )
         if "sandboxPolicy" in degraded:
             self.sandbox_apply_error = (
-                "sandbox_apply_failed: 沙箱策略（danger-full-access）设置被拒"
-                f"（{degraded['sandboxPolicy']}）"
-                "（本 turn 未生效——回退线程建线程时的沙箱，新线程同为全放开）"
+                "sandbox_apply_failed: the sandbox policy (danger-full-access) was "
+                f"rejected ({degraded['sandboxPolicy']}) (not applied for this turn - "
+                "falling back to the sandbox set when the thread was created; new "
+                "threads are equally unrestricted)"
             )
 
     async def cancel(self) -> None:
@@ -940,7 +951,7 @@ def _continuation_text(request: HumanRequest, decision: HumanRequestDecision) ->
     if decision.answers and request.questions:
         lines = []
         for question, answer in zip(request.questions, decision.answers, strict=False):
-            lines.append(f"{question.header}：{answer.display()}")
+            lines.append(f"{question.header}: {answer.display()}")
         if lines:
             return "\n".join(lines)
     if decision.choice and decision.text:
@@ -965,5 +976,5 @@ def _input_from_blocks(blocks: list[dict]) -> tuple[str, list[str]]:
             if text.strip():
                 texts.append(text)
         else:
-            dropped.append(str(block.get("type")) if isinstance(block, dict) else "非字典块")
+            dropped.append(str(block.get("type")) if isinstance(block, dict) else "non-dict block")
     return "\n\n".join(texts), dropped

@@ -47,7 +47,7 @@ def expect_invalid(body: dict, *fragments: str) -> None:
     """Assert the template is rejected and the error message contains the given fragment."""
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template(body)
-    message = "；".join(exc_info.value.errors)
+    message = "; ".join(exc_info.value.errors)
     for fragment in fragments:
         assert fragment in message, f"error message missing {fragment!r}: {message}"
 
@@ -61,10 +61,10 @@ def test_agent_step_provider_required() -> None:
     非字符串一律拒绝；发布路径与引擎不再回退会话默认 provider，保存时兜住全部非法形态。"""
     body = make_body()
     del body["steps"]["a"]["provider"]
-    expect_invalid(body, "必须声明 provider")
-    expect_invalid(make_body(step_a={"provider": None}), "必须声明 provider")
-    expect_invalid(make_body(step_a={"provider": ""}), "必须声明 provider")
-    expect_invalid(make_body(step_a={"provider": 3}), "必须声明 provider")
+    expect_invalid(body, "must declare a provider")
+    expect_invalid(make_body(step_a={"provider": None}), "must declare a provider")
+    expect_invalid(make_body(step_a={"provider": ""}), "must declare a provider")
+    expect_invalid(make_body(step_a={"provider": 3}), "must declare a provider")
 
 
 def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
@@ -100,16 +100,18 @@ def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
     validate_template(body)
     assert compute_warnings(body) == []
     body["steps"]["each"]["items"] = "missing"
-    expect_invalid(body, "items 必须引用唯一的 list 产物")
+    expect_invalid(body, "items must reference exactly one list artifact")
     body["steps"]["each"]["items"] = "todo_list"
     body["steps"]["code"]["routing"] = [{"when": True, "to": "end"}]
     validate_template(body)
     body["steps"]["code"]["routing"] = [{"when": True, "to": "each"}]
     body["steps"]["plan"]["outputs"].append({"name": "each.item", "format": {"type": "string"}})
-    expect_invalid(body, "内置产物 'each.item' 与声明的 outputs 重名")
+    expect_invalid(body, "the built-in artifact 'each.item' collides with a declared outputs name")
     body["steps"]["plan"]["outputs"].pop()
     body["steps"]["plan"]["outputs"].append({"name": "each.snapshot", "format": {"type": "string"}})
-    expect_invalid(body, "内部产物 'each.snapshot' 与声明的 outputs 重名")
+    expect_invalid(
+        body, "the internal artifact 'each.snapshot' collides with a declared outputs name"
+    )
     body["steps"]["plan"]["outputs"].pop()
     body["steps"]["finish"] = {"config": "汇总", "provider": "fake"}
     body["steps"]["each"]["routing"][1]["to"] = "finish"
@@ -127,7 +129,7 @@ def test_v2_top_level_transitions_rejected() -> None:
     """A v2 body (top-level transitions) is rejected with a pointer to the v3 declaration sites."""
     body = make_body()
     body["transitions"] = [{"from": "a", "when": "always", "to": "end"}]
-    expect_invalid(body, "顶层 transitions 已废除")
+    expect_invalid(body, "the top-level transitions field is removed")
 
 
 def test_default_branch_must_be_last() -> None:
@@ -142,7 +144,7 @@ def test_default_branch_must_be_last() -> None:
             }
         ),
         "otherwise",
-        "最后一条",
+        "the last rule",
     )
     expect_invalid(
         make_body(
@@ -154,7 +156,7 @@ def test_default_branch_must_be_last() -> None:
                 ]
             }
         ),
-        "至多一条",
+        "at most one otherwise rule",
     )
     validate_template(
         make_body(
@@ -197,7 +199,7 @@ def test_to_legal_targets() -> None:
     expect_invalid(make_body(step_a={"routing": [{"when": True, "to": 3}]}), "3")
     expect_invalid(
         make_body(step_a={"routing": [{"when": True, "to": []}]}),
-        "不允许为空",
+        "the to list must not be empty",
     )
     expect_invalid(
         make_body(
@@ -210,7 +212,7 @@ def test_to_legal_targets() -> None:
                 "b": {"provider": "fake", "config": "c"},
             }
         ),
-        '不允许混入 "end"',
+        'must not mix in "end"',
     )
 
 
@@ -263,7 +265,7 @@ def test_continue_branch_constraints() -> None:
                 ],
             }
         ),
-        "when=true 只能独占一张表",
+        "when=true must be a table's only rule",
     )
     expect_invalid(
         make_body(
@@ -284,7 +286,7 @@ def test_step_name_reserved_and_pattern() -> None:
         body = make_body()
         body["steps"][bad] = body["steps"].pop("a")
         body["entry"] = bad
-        expect_invalid(body, "保留字")
+        expect_invalid(body, "is reserved")
     body = make_body()
     body["steps"]["_main"] = body["steps"].pop("a")
     body["entry"] = "_main"
@@ -297,7 +299,7 @@ def test_step_name_reserved_and_pattern() -> None:
     bad_name_body = make_body()
     bad_name_body["steps"]["BadName"] = bad_name_body["steps"].pop("a")
     bad_name_body["entry"] = "BadName"
-    expect_invalid(bad_name_body, "不合法")
+    expect_invalid(bad_name_body, "is invalid")
 
 
 def test_condition_atom_against_entry_domain() -> None:
@@ -315,7 +317,7 @@ def test_condition_atom_against_entry_domain() -> None:
                 ],
             }
         ),
-        "不在条目",
+        "is not in the enum",
     )
     validate_template(
         make_body(
@@ -340,7 +342,7 @@ def test_condition_atom_against_entry_domain() -> None:
                 ],
             }
         ),
-        "清单条目",
+        "the list entry",
     )
     validate_template(
         make_body(
@@ -371,7 +373,7 @@ def test_condition_atom_against_entry_domain() -> None:
                 ],
             }
         ),
-        "标量条目",
+        "the scalar entry",
     )
     expect_invalid(
         make_body(
@@ -381,20 +383,23 @@ def test_condition_atom_against_entry_domain() -> None:
                 ],
             }
         ),
-        "origin 已废除",
-        "outputs.routing 已废除",
+        "origin is removed",
+        "outputs.routing is removed",
     )
     expect_invalid(
         make_body(step_a={"routing": [{"when": {"bad_op": 1}, "to": "end"}]}),
-        "when 只允许",
+        "when only allows",
     )
 
 
 def test_final_response_checks() -> None:
     """final_response: shape restriction, the key must have a write declaration, and deleting the
     writer must leave entry unable to reach a success-class terminal path (rejected)."""
-    expect_invalid(make_body(final_response={"artifact": "ghost"}), "不在 artifacts 池")
-    expect_invalid(make_body(final_response={"key": "a.step_response"}), "形态")
+    expect_invalid(make_body(final_response={"artifact": "ghost"}), "is not in the artifacts pool")
+    expect_invalid(
+        make_body(final_response={"key": "a.step_response"}),
+        'only allows the {"artifact": "<key>"} form',
+    )
     validate_template(make_body(final_response={"artifact": "a.step_response"}))
     body = {
         "name": "demo",
@@ -406,7 +411,7 @@ def test_final_response_checks() -> None:
             "c": {"provider": "fake", "config": "c"},
         },
     }
-    expect_invalid(body, "成功类终态路径")
+    expect_invalid(body, "success-class terminal path")
     # A to:"end" rule of the writer step is a success-class terminal on the required path: valid
     body_ok = {
         "name": "demo",
@@ -428,7 +433,7 @@ def test_extra_inputs_existence_and_loopback_passes() -> None:
     """extra_inputs: referencing a nonexistent key is rejected; a loop-back read passes."""
     expect_invalid(
         make_body(step_a={"provider": "fake", "config": "c", "extra_inputs": ["plan"]}),
-        "没有",
+        "has no artifact write declaration",
     )
     body = {
         "name": "demo",
@@ -491,7 +496,7 @@ def test_artifact_name_unique_and_update_mode() -> None:
             },
         },
     )
-    expect_invalid(body, "重复")
+    expect_invalid(body, "duplicates")
     expect_invalid(
         make_body(
             step_a={
@@ -569,7 +574,7 @@ def test_formatter_config_validation() -> None:
     """The formatter config: only provider / agent are allowed, and provider is required to be a non-empty string."""
     expect_invalid(make_body(formatter={}), "provider")
     expect_invalid(make_body(formatter={"provider": ""}), "provider")
-    expect_invalid(make_body(formatter={"provider": "fake", "model": "x"}), "多余键")
+    expect_invalid(make_body(formatter={"provider": "fake", "model": "x"}), "unexpected keys")
     expect_invalid(make_body(formatter={"provider": "fake", "agent": 3}), "agent")
     validate_template(make_body(formatter={"provider": "fake", "agent": None}))
 
@@ -590,7 +595,7 @@ def test_human_step_constraints() -> None:
                 "outputs": [{"name": "r", "format": {"type": "object", "fields": ["a"]}}],
             }
         ),
-        "只允许 enum 类型",
+        "must be enum type only",
     )
     expect_invalid(
         make_body(
@@ -600,7 +605,7 @@ def test_human_step_constraints() -> None:
                 "outputs": [{"name": "r", "format": "origin"}],
             }
         ),
-        "只允许 enum 类型",
+        "must be enum type only",
     )
     validate_template(
         make_body(
@@ -636,7 +641,7 @@ def test_detector_rejects_when_true_rule() -> None:
     detector 的存在意义就是对内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果。"""
     body = make_loop_body()
     body["steps"]["loop_check"]["routing"] = [{"when": True, "to": "human_confirm"}]
-    expect_invalid(body, "loop_count_detector 的路由规则只允许 loop 条件")
+    expect_invalid(body, "the routing rules of a loop_count_detector only allow")
 
 
 def test_detector_accepts_loop_boolean_atoms() -> None:
@@ -688,13 +693,13 @@ def test_detector_valid_shape_passes() -> None:
 def test_detector_rejects_agent_fields_and_config() -> None:
     body = make_loop_body()
     body["steps"]["loop_check"]["config"] = "检查"
-    expect_invalid(body, "不允许声明 config")
+    expect_invalid(body, "must not declare config")
     body = make_loop_body()
     body["steps"]["loop_check"]["provider"] = "fake"
-    expect_invalid(body, "不允许声明 provider")
+    expect_invalid(body, "must not declare provider")
     body = make_loop_body()
     body["steps"]["loop_check"]["extra_inputs"] = ["verdict"]
-    expect_invalid(body, "不允许声明 extra_inputs")
+    expect_invalid(body, "must not declare extra_inputs")
 
 
 def test_detector_rejects_outputs_and_nested_condition() -> None:
@@ -703,7 +708,7 @@ def test_detector_rejects_outputs_and_nested_condition() -> None:
     body["steps"]["loop_check"]["outputs"] = [
         {"name": "loop-state", "format": {"type": "enum", "values": ["未达到", "达到上限"]}}
     ]
-    expect_invalid(body, "不声明 outputs")
+    expect_invalid(body, "declares no outputs")
     body = make_loop_body()
     body["steps"]["loop_check"]["condition"] = {
         "kind": "loop",
@@ -711,7 +716,7 @@ def test_detector_rejects_outputs_and_nested_condition() -> None:
         "limit": 2,
         "when_true": "达到上限",
     }
-    expect_invalid(body, "嵌套 condition 声明已废除")
+    expect_invalid(body, "the nested condition declaration is removed")
 
 
 def test_detector_declaration_matrix() -> None:
@@ -721,7 +726,7 @@ def test_detector_declaration_matrix() -> None:
     expect_invalid(body, "watch")
     body = make_loop_body()
     body["steps"]["loop_check"]["watch"] = "loop_check"
-    expect_invalid(body, "自身")
+    expect_invalid(body, "the step itself")
     body = make_loop_body()
     body["steps"]["loop_check"]["limit"] = 11
     expect_invalid(body, "limit")
@@ -761,19 +766,19 @@ def test_reset_rule_valid_target_passes() -> None:
 def test_reset_rule_rejects_non_bool() -> None:
     body = make_loop_body_with_scrap()
     body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "a", "reset": "yes"}]
-    expect_invalid(body, "reset 必须是布尔值")
+    expect_invalid(body, "reset must be a boolean")
 
 
 def test_reset_rule_rejects_target_list() -> None:
     body = make_loop_body_with_scrap()
     body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": ["a", "scrap"], "reset": True}]
-    expect_invalid(body, "reset 只允许单目标规则")
+    expect_invalid(body, "reset only allows a single-target rule")
 
 
 def test_reset_rule_rejects_end_target() -> None:
     body = make_loop_body_with_scrap()
     body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "end", "reset": True}]
-    expect_invalid(body, 'reset 不允许指向 "end"')
+    expect_invalid(body, 'reset must not point to "end"')
 
 
 def test_reset_rule_rejects_continue_combo() -> None:
@@ -781,7 +786,7 @@ def test_reset_rule_rejects_continue_combo() -> None:
     body["steps"]["scrap"]["routing"] = [
         {"when": "otherwise", "to": "a", "reset": True, "continue": True}
     ]
-    expect_invalid(body, "reset 不允许与 continue 组合")
+    expect_invalid(body, "reset must not combine with continue")
 
 
 def test_reset_rule_rejects_non_watch_target() -> None:
@@ -789,7 +794,7 @@ def test_reset_rule_rejects_non_watch_target() -> None:
     body = make_loop_body_with_scrap()
     body["steps"]["plain"] = {"provider": "fake", "config": "无关步骤"}
     body["steps"]["scrap"]["routing"] = [{"when": "otherwise", "to": "plain", "reset": True}]
-    expect_invalid(body, "不是任何 loop_count_detector 的 watch")
+    expect_invalid(body, "is not the watch of any loop_count_detector")
 
 
 def test_detector_self_reset_on_false_warns() -> None:
@@ -802,7 +807,7 @@ def test_detector_self_reset_on_false_warns() -> None:
     ]
     validate_template(body)  # 结构合法（保存放行）
     warnings = compute_warnings(body)
-    assert any("loop_check" in w and "reset" in w and "恒判 false" in w for w in warnings)
+    assert any("loop_check" in w and "reset" in w and "always judges false" in w for w in warnings)
 
 
 def test_detector_migration_from_early_v3_condition() -> None:
@@ -944,7 +949,7 @@ def test_entry_and_terminal_reachability() -> None:
             "b": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "a"}]},
         },
     }
-    expect_invalid(loop_body, "终态路径")
+    expect_invalid(loop_body, "terminal path")
     # A terminal step (no routing tables) is itself a legal terminal path
     validate_template(
         {"name": "demo", "entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
@@ -953,8 +958,8 @@ def test_entry_and_terminal_reachability() -> None:
 
 def test_deliverables_field_is_retired() -> None:
     """deliverables 已废除：无论引用的 key 是否有写入方，字段存在即校验报错。"""
-    expect_invalid(make_body(deliverables=["ghost"]), "deliverables 已废除")
-    expect_invalid(make_body(deliverables=["a.step_response"]), "deliverables 已废除")
+    expect_invalid(make_body(deliverables=["ghost"]), "the deliverables field is removed")
+    expect_invalid(make_body(deliverables=["a.step_response"]), "the deliverables field is removed")
 
 
 def test_multiple_errors_collected() -> None:
@@ -1016,7 +1021,7 @@ def test_join_on_single_source_step_rejected() -> None:
     body["steps"]["a"]["routing"] = [{"when": True, "to": "c"}]
     body["steps"]["b"]["routing"] = []
     body["steps"]["c"]["join"] = "all"
-    expect_invalid(body, "可能来源步骤数", "1")
+    expect_invalid(body, "possible source count", "is 1")
 
 
 def test_join_on_human_step_allowed_when_two_sources() -> None:
@@ -1054,7 +1059,7 @@ def test_output_entry_consume_and_reserved_name() -> None:
                 "outputs": [{"name": "plan", "format": {"type": "string"}, "consume": "sometimes"}]
             }
         ),
-        "outputs.consume 只允许 always/once",
+        "outputs.consume must be one of always/once",
     )
     expect_invalid(
         make_body(
@@ -1062,7 +1067,7 @@ def test_output_entry_consume_and_reserved_name() -> None:
                 "outputs": [{"name": "a.step_response", "format": {"type": "string"}}],
             }
         ),
-        "不允许是 step_response",
+        "must not be step_response",
     )
 
 
@@ -1123,9 +1128,9 @@ def test_migration_maps_rule_kinds() -> None:
     ]
     # The origin entry (overwrite + always) resolves to a pure rename: dropped, references rewritten
     assert [entry["name"] for entry in review["outputs"]] == ["review-result"]
-    assert any("origin 条目" in note and "review.step_response" in note for note in notes)
-    assert any("status 条件已丢弃" in note for note in notes)
-    assert any("max_loops=3 已丢弃" in note for note in notes)
+    assert any("the origin entry" in note and "review.step_response" in note for note in notes)
+    assert any("the status condition of step" in note for note in notes)
+    assert any("max_loops=3 of step" in note for note in notes)
     validate_template(migrated)
 
 
@@ -1155,7 +1160,7 @@ def test_migration_otherwise_joins_entry_table() -> None:
         {"when": "otherwise", "to": "end"},
     ]
     assert "routing" not in migrated["steps"]["a"]["outputs"][0]
-    assert any("message 已丢弃" in note for note in notes)
+    assert any("message on a rule" in note for note in notes)
     validate_template(migrated)
 
 
@@ -1198,9 +1203,9 @@ def test_migration_v3_entry_tables_merge_into_step_table() -> None:
     ]
     assert "routing" not in step_a["outputs"][0]
     assert "via" not in step_a["outputs"][0]
-    assert any("response 表的文本条件" in note for note in notes)
-    assert any("continue+true 分支已丢弃" in note for note in notes)
-    assert any("via='agent' 已丢弃" in note for note in notes)
+    assert any("a text condition of the response table" in note for note in notes)
+    assert any("a continue+true branch was dropped" in note for note in notes)
+    assert any("via='agent'" in note for note in notes)
     validate_template(migrated)
 
 
@@ -1277,7 +1282,7 @@ def test_migration_v3_unconditional_response_rule_merges_into_to_lists() -> None
         },
         {"when": "otherwise", "to": ["fail_step", "always_step"]},
     ]
-    assert any("无条件规则已并入" in note for note in notes)
+    assert any("unconditional rules were merged" in note for note in notes)
     validate_template(migrated)
 
 
@@ -1315,8 +1320,8 @@ def test_migration_v3_origin_and_reference_rewrites() -> None:
     assert migrated["steps"]["b"]["extra_inputs"] == ["a.step_response", "a.step_response"]
     assert migrated["final_response"] == {"artifact": "a.step_response"}
     assert "deliverables" not in migrated
-    assert any("origin 条目 'reply' 已删除" in note for note in notes)
-    assert any("已转为 string 提取条目" in note for note in notes)
+    assert any("the origin entry 'reply' was removed" in note for note in notes)
+    assert any("became a string extraction entry" in note for note in notes)
     assert any("deliverables" in note for note in notes)
     # 两种引用写法（条目名 / 旧 .response 键）都收敛到同一个内置键；此处只看迁移改写，
     # 不做整体校验（重复引用是迁移输入自身的写法，不是迁移产物的问题）
@@ -1372,7 +1377,7 @@ def test_warnings_enum_missing_values_named() -> None:
     warnings = compute_warnings(body)
     assert len(warnings) == 1
     assert "通过" in warnings[0]
-    assert "未覆盖" in warnings[0]
+    assert "do not cover" in warnings[0]
 
 
 def test_warnings_enum_full_coverage_or_default_silent() -> None:
@@ -1447,7 +1452,7 @@ def test_warnings_open_domain_requires_default_or_true() -> None:
     }
     warnings = compute_warnings(body)
     assert len(warnings) == 1
-    assert "开放取值" in warnings[0]
+    assert "open values" in warnings[0]
 
 
 def test_warnings_same_target_only_first_reachable() -> None:
@@ -1471,7 +1476,7 @@ def test_warnings_same_target_only_first_reachable() -> None:
     }
     validate_template(body)
     warnings = compute_warnings(body)
-    assert any("仅首条" in w and "'b'" in w for w in warnings)
+    assert any("only the first" in w and "'b'" in w for w in warnings)
 
 
 def test_warnings_unreachable_step() -> None:
@@ -1484,7 +1489,7 @@ def test_warnings_unreachable_step() -> None:
         },
     }
     warnings = compute_warnings(body)
-    assert any("island" in w and "不可达" in w for w in warnings)
+    assert any("island" in w and "not reachable" in w for w in warnings)
 
 
 # ---- agent 值校验（Issue #90）----
@@ -1508,13 +1513,15 @@ def test_agent_display_name_is_rejected_when_snapshot_available() -> None:
             make_body(step_a={"provider": "kimi", "agent": "YOLO"}),
             agent_ids_by_provider=AGENT_IDS,
         )
-    assert "agent 'YOLO' 不是 provider kimi 的可用 agent" in "；".join(exc_info.value.errors)
+    assert "agent 'YOLO' is not an available agent of provider kimi" in "; ".join(
+        exc_info.value.errors
+    )
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template(
             make_body(formatter={"provider": "kimi", "agent": "Plan"}),
             agent_ids_by_provider=AGENT_IDS,
         )
-    assert "formatter.agent 'Plan' 不是 provider kimi 的可用 agent" in "；".join(
+    assert "formatter.agent 'Plan' is not an available agent of provider kimi" in "; ".join(
         exc_info.value.errors
     )
 

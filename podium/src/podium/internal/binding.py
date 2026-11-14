@@ -48,7 +48,7 @@ async def get_binding(request: web.Request) -> web.Response:
     agent_session_id = await store.get_binding(session_id, provider)
     if agent_session_id is None:
         return web.json_response(
-            {"error": {"code": "not_found", "message": "binding 不存在"}}, status=404
+            {"error": {"code": "not_found", "message": "binding not found"}}, status=404
         )
     return web.json_response({"agent_session_id": agent_session_id})
 
@@ -59,12 +59,13 @@ async def put_binding(request: web.Request) -> web.Response:
         payload = await request.json()
     except Exception:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "请求体不是合法 JSON"}}, status=400
+            {"error": {"code": "bad_request", "message": "request body is not valid JSON"}},
+            status=400,
         )
     agent_session_id = payload.get("agent_session_id") if isinstance(payload, dict) else None
     if not isinstance(agent_session_id, str) or not agent_session_id:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "缺少 agent_session_id"}}, status=400
+            {"error": {"code": "bad_request", "message": "missing agent_session_id"}}, status=400
         )
     store = request.app[KEY_STORE]
     await store.put_binding(
@@ -81,7 +82,8 @@ async def get_slot_binding(request: web.Request) -> web.Response:
     conversation = _validate_conversation(request)
     if conversation is None:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "对话槽位名不合法"}}, status=400
+            {"error": {"code": "bad_request", "message": "invalid conversation slot name"}},
+            status=400,
         )
     store = request.app[KEY_STORE]
     agent_session_id = await store.get_binding(
@@ -89,7 +91,7 @@ async def get_slot_binding(request: web.Request) -> web.Response:
     )
     if agent_session_id is None:
         return web.json_response(
-            {"error": {"code": "not_found", "message": "binding 不存在"}}, status=404
+            {"error": {"code": "not_found", "message": "binding not found"}}, status=404
         )
     return web.json_response({"agent_session_id": agent_session_id})
 
@@ -99,18 +101,20 @@ async def put_slot_binding(request: web.Request) -> web.Response:
     conversation = _validate_conversation(request)
     if conversation is None:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "对话槽位名不合法"}}, status=400
+            {"error": {"code": "bad_request", "message": "invalid conversation slot name"}},
+            status=400,
         )
     try:
         payload = await request.json()
     except Exception:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "请求体不是合法 JSON"}}, status=400
+            {"error": {"code": "bad_request", "message": "request body is not valid JSON"}},
+            status=400,
         )
     agent_session_id = payload.get("agent_session_id") if isinstance(payload, dict) else None
     if not isinstance(agent_session_id, str) or not agent_session_id:
         return web.json_response(
-            {"error": {"code": "bad_request", "message": "缺少 agent_session_id"}}, status=400
+            {"error": {"code": "bad_request", "message": "missing agent_session_id"}}, status=400
         )
     store = request.app[KEY_STORE]
     await store.put_binding(

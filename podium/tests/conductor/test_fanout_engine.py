@@ -165,7 +165,7 @@ async def test_continue_chain_full_hit(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "comp", "sum"]
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "# 输入信息" in sum_prompt
+    assert "# Input Data" in sum_prompt
     assert "## risk.step_response\nR" in sum_prompt and "## comp.step_response\nC" in sum_prompt
 
 
@@ -435,7 +435,7 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
         "judge",
     ]
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "# 输入信息" in judge_prompt
+    assert "# Input Data" in judge_prompt
     assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
     assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
     assert judge_prompt.index("## plan_a.step_response") < judge_prompt.index(
@@ -523,7 +523,7 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "research", "draft"]
     draft_prompt = step_execution(runner, "draft")["prompt"]
-    assert "# 输入信息" in draft_prompt
+    assert "# Input Data" in draft_prompt
     assert (
         "## brief.step_response\nB" in draft_prompt
         and "## research.step_response\nR" in draft_prompt
@@ -580,7 +580,7 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     verdict_submits = iter(["需修改", "通过"])
 
     def take_submit(step_id, prompt):
-        if "一个字符串" in prompt:
+        if "a string" in prompt:
             return next(log_submits)
         return next(verdict_submits)
 

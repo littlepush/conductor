@@ -117,7 +117,7 @@ async def test_no_thought_level_option_degrades(tmp_path) -> None:
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
     assert session.thought_level_apply_error is not None
-    assert "未声明 thought_level 选项" in session.thought_level_apply_error
+    assert "declares no thought_level option" in session.thought_level_apply_error
     assert marker_text(tmp_path) == ""
     assert events[-1].data["stop_reason"] == "end_turn"
 
@@ -147,7 +147,7 @@ async def test_exec_mode_degrades(tmp_path) -> None:
     await provider.start()
     session = await provider.open_session(tmp_path.as_posix(), None, thought_level="low")
     assert session.thought_level_apply_error is not None
-    assert "exec 模式" in session.thought_level_apply_error
+    assert "exec mode has no ACP session" in session.thought_level_apply_error
 
 
 # ---- 用例⑤：省略参数 → 无调用、无降级记录 ----
@@ -186,8 +186,8 @@ async def test_malformed_option_degrades_with_distinct_message(tmp_path) -> None
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "low")
     assert session.thought_level_apply_error is not None
-    assert "结构异常" in session.thought_level_apply_error
-    assert "未声明" not in session.thought_level_apply_error
+    assert "unexpected shape" in session.thought_level_apply_error
+    assert "declares no" not in session.thought_level_apply_error
     assert events[-1].data["stop_reason"] == "end_turn"
 
 
@@ -293,7 +293,7 @@ def test_probe_thought_level_degrades_to_error_line(monkeypatch, tmp_path) -> No
     assert code == 0
     assert "[error] thought_level_apply_failed:" in out
     assert "low, high, default" in out  # 可用值域为逗号拼接的自然语言形态
-    assert out.index("[会话]") < out.index("[error]") < out.index("[turn] 开始")
+    assert out.index("[session]") < out.index("[error]") < out.index("[turn] start")
     assert marker_text(tmp_path / "work") == ""
 
 
@@ -341,4 +341,4 @@ def test_probe_agent_unknown_startup_check_exit2(monkeypatch, tmp_path) -> None:
         agent_cli="nope",
     )
     assert code == 2
-    assert "启动自检失败" in out
+    assert "startup check failed" in out

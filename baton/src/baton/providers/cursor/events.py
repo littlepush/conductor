@@ -297,7 +297,8 @@ class CursorEventTranslator:
                 stop_reason="error",
                 failed=True,
                 error_message=str(
-                    event.get("result") or f"cursor turn 以 {subtype or '未知状态'} 收尾"
+                    event.get("result")
+                    or f"the cursor turn ended with {subtype or 'unknown status'}"
                 ),
             )
         self.last_outcome = outcome.turn

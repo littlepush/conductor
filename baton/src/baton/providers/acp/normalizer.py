@@ -239,7 +239,9 @@ class Normalizer:
         tool_call_id = update.get("toolCallId")
         if not isinstance(tool_call_id, str) or not tool_call_id:
             # 缺 id 无法归并，丢弃（P5 遗留项补上：排障记录进日志）
-            logger.warning("tool_call 缺 toolCallId，丢弃该帧：title=%s", update.get("title"))
+            logger.warning(
+                "the tool_call has no toolCallId; dropping the frame: title=%s", update.get("title")
+            )
             return []
         memory = self._tools.get(tool_call_id)
 

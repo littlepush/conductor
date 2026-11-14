@@ -589,7 +589,7 @@ async def test_async_question_double_items_merge(workdir: str, codex_shim: Path)
     assert len(requests) == 1
     questions = requests[0].data["questions"]
     assert [q["question"] for q in questions] == ["第一问：先做哪个？", "第二问：要不要存档？"]
-    assert _chunk_texts(events, "user") == ["第一问：先做哪个？：甲\n第二问：要不要存档？：不要"]
+    assert _chunk_texts(events, "user") == ["第一问：先做哪个？: 甲\n第二问：要不要存档？: 不要"]
     finishes = [e for e in events if e.event == EVENT_TURN_FINISHED]
     assert finishes[0].data["stop_reason"] == "end_turn"
     assert "两个问题都收到答案" in "".join(_chunk_texts(events, "assistant"))
@@ -615,7 +615,7 @@ def test_normalize_async_questions_edges() -> None:
     assert request.tool_call_id == "call_x"
     empty = normalize_codex_async_questions([], "hr_2")
     assert empty.questions == ()
-    assert empty.title == "codex 提问"
+    assert empty.title == "codex question"
 
 
 # ---- metadata 采集（CodexRpcCollector 解析纯函数 + fake 端到端） ----

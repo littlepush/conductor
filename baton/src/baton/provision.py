@@ -55,9 +55,9 @@ ALL_KINDS = (KIND_AGENTS_MD, KIND_MCP, KIND_SKILLS)
 
 # 写入方式的中文对照（provisioning.md / 人类可读输出用）
 WRITE_MODE_ZH = {
-    WRITE_WHOLE_FILE: "整文件重写",
-    WRITE_KEY_MERGE: "键级合并",
-    WRITE_DIR_OVERLAY: "目录对齐",
+    WRITE_WHOLE_FILE: "whole-file rewrite",
+    WRITE_KEY_MERGE: "key-level merge",
+    WRITE_DIR_OVERLAY: "directory align",
 }
 
 BACKUP_SUFFIX = ".conductor-bak"
@@ -174,65 +174,70 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
     """
     path = Path(manifest_path).expanduser()
     if not path.is_file():
-        raise SyncError(f"manifest 文件不存在：{manifest_path}")
+        raise SyncError(f"manifest file does not exist: {manifest_path}")
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SyncError(f"manifest 无法解析为 JSON：{exc}") from exc
+        raise SyncError(f"manifest is not valid JSON: {exc}") from exc
     if not isinstance(manifest, dict):
-        raise SyncError("manifest 顶层必须是 JSON 对象")
+        raise SyncError("manifest top level must be a JSON object")
     if manifest.get("manifest_version") != 1:
-        raise SyncError(f"manifest_version 只支持 1，得到：{manifest.get('manifest_version')!r}")
+        raise SyncError(
+            f"manifest_version only supports 1, got: {manifest.get('manifest_version')!r}"
+        )
     providers = manifest.get("providers")
     if not isinstance(providers, dict):
-        raise SyncError("manifest.providers 必须是对象")
+        raise SyncError("manifest.providers must be an object")
     base_dir = path.parent.resolve()
     for provider_name, spec in providers.items():
         if not isinstance(spec, dict):
-            raise SyncError(f"providers.{provider_name} 必须是对象")
+            raise SyncError(f"providers.{provider_name} must be an object")
         mcp = spec.get("mcp")
         if mcp is not None:
             if not isinstance(mcp, dict):
-                raise SyncError(f"providers.{provider_name}.mcp 必须是对象")
+                raise SyncError(f"providers.{provider_name}.mcp must be an object")
             entries = mcp.get("entries", [])
             remove = mcp.get("remove", [])
             if not isinstance(entries, list) or not isinstance(remove, list):
-                raise SyncError(f"providers.{provider_name}.mcp 的 entries / remove 必须是数组")
+                raise SyncError(f"providers.{provider_name}.mcp entries / remove must be arrays")
             if not entries and not remove:
                 raise SyncError(
-                    f"providers.{provider_name}.mcp 的 entries 与 remove 均空——"
-                    "该维度本轮无目标，请直接省略 mcp 键"
+                    f"providers.{provider_name}.mcp has empty entries and remove -- "
+                    "no targets for this dimension this round, omit the mcp key"
                 )
             for entry in entries:
                 if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
-                    raise SyncError(f"providers.{provider_name}.mcp.entries 条目必须带 name 字符串")
+                    raise SyncError(
+                        f"providers.{provider_name}.mcp.entries items must carry a name string"
+                    )
             if any(not isinstance(name, str) for name in remove):
-                raise SyncError(f"providers.{provider_name}.mcp.remove 必须是字符串数组")
+                raise SyncError(f"providers.{provider_name}.mcp.remove must be an array of strings")
         agents_md = spec.get("agents_md")
         if agents_md is not None:
             if not isinstance(agents_md, dict):
-                raise SyncError(f"providers.{provider_name}.agents_md 必须是对象")
+                raise SyncError(f"providers.{provider_name}.agents_md must be an object")
             content = agents_md.get("content")
             if "content" not in agents_md and agents_md.get("remove") is not True:
                 raise SyncError(
-                    f'providers.{provider_name}.agents_md 只支持 content 或 {{"remove": true}}'
+                    f"providers.{provider_name}.agents_md only supports content "
+                    f'or {{"remove": true}}'
                 )
             if "content" in agents_md and not isinstance(content, str):
-                raise SyncError(f"providers.{provider_name}.agents_md.content 必须是字符串")
+                raise SyncError(f"providers.{provider_name}.agents_md.content must be a string")
         for kind in (KIND_SKILLS,):
             section = spec.get(kind)
             if section is None:
                 continue
             if not isinstance(section, dict):
-                raise SyncError(f"providers.{provider_name}.{kind} 必须是对象")
+                raise SyncError(f"providers.{provider_name}.{kind} must be an object")
             items = section.get("items", [])
             remove = section.get("remove", [])
             if not isinstance(items, list) or not isinstance(remove, list):
-                raise SyncError(f"providers.{provider_name}.{kind} 的 items / remove 必须是数组")
+                raise SyncError(f"providers.{provider_name}.{kind} items / remove must be arrays")
             if not items and not remove:
                 raise SyncError(
-                    f"providers.{provider_name}.{kind} 的 items 与 remove 均空——"
-                    "该维度本轮无目标，请直接省略该键"
+                    f"providers.{provider_name}.{kind} has empty items and remove -- "
+                    "no targets for this dimension this round, omit the key"
                 )
             for item in items:
                 if (
@@ -241,16 +246,19 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
                     or not isinstance(item.get("source"), str)
                 ):
                     raise SyncError(
-                        f"providers.{provider_name}.{kind}.items 条目须带 name / source 字符串"
+                        f"providers.{provider_name}.{kind}.items entries must carry "
+                        "name / source strings"
                     )
                 source = item["source"]
                 if source.startswith("/") or ".." in Path(source).parts:
                     raise SyncError(
-                        f"providers.{provider_name}.{kind} 的 source 必须是 manifest 目录下的"
-                        f"相对路径：{source!r}"
+                        f"providers.{provider_name}.{kind} source must be a relative path "
+                        f"under the manifest directory: {source!r}"
                     )
             if any(not isinstance(name, str) for name in remove):
-                raise SyncError(f"providers.{provider_name}.{kind}.remove 必须是字符串数组")
+                raise SyncError(
+                    f"providers.{provider_name}.{kind}.remove must be an array of strings"
+                )
     return manifest, base_dir
 
 
@@ -274,7 +282,7 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
     if entry_type == "http":
         url = entry.get("url")
         if not isinstance(url, str) or not url:
-            raise TargetFailed("http 条目缺少 url")
+            raise TargetFailed("http entry is missing url")
         if fmt == FORMAT_OPENCODE:
             native: dict = {"type": "remote", "url": url, "enabled": True}
             if headers:
@@ -290,7 +298,7 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
             if headers:
                 native["headers"] = dict(headers)
             return native
-        raise TargetFailed(f"未知的 MCP 目标格式：{fmt}")
+        raise TargetFailed(f"unknown MCP target format: {fmt}")
     if entry_type == "stdio":
         command = entry.get("command")
         if (
@@ -298,7 +306,7 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
             or not command
             or any(not isinstance(a, str) for a in command)
         ):
-            raise TargetFailed("stdio 条目的 command 必须是非空字符串数组")
+            raise TargetFailed("stdio entry command must be a non-empty array of strings")
         if fmt == FORMAT_OPENCODE:
             native = {"type": "local", "command": list(command), "enabled": True}
             if env:
@@ -310,7 +318,7 @@ def translate_mcp_entry(fmt: str, entry: dict) -> dict:
         if env:
             native["env"] = dict(env)
         return native
-    raise TargetFailed(f"未知的 MCP 条目类型：{entry_type!r}")
+    raise TargetFailed(f"unknown MCP entry type: {entry_type!r}")
 
 
 # ---- JSONC 三段式解析（§4.3：直读 → 剥注释重读 → 记 failed 不写入）----
@@ -350,7 +358,7 @@ def strip_jsonc_comments(text: str) -> str:
         if char == "/" and i + 1 < n and text[i + 1] == "*":
             j = text.find("*/", i + 2)
             if j == -1:
-                raise ValueError("块注释没有结束标记")
+                raise ValueError("block comment has no end marker")
             i = j + 2
             continue
         out.append(char)
@@ -380,7 +388,7 @@ def _read_config_file(path: Path) -> _ConfigFile:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise TargetFailed(f"目标文件不可读：{exc}") from exc
+        raise TargetFailed(f"target file is not readable: {exc}") from exc
     try:
         return _ConfigFile(data=json.loads(text), existed=True)
     except ValueError:
@@ -390,7 +398,8 @@ def _read_config_file(path: Path) -> _ConfigFile:
         return _ConfigFile(data=json.loads(stripped), existed=True, had_comments=True)
     except ValueError as exc:
         raise TargetFailed(
-            f"目标文件无法解析为 JSON（已尝试剥注释）：{exc}；需人工处理，未写入任何内容"
+            f"target file is not valid JSON (comment stripping was tried): {exc}; "
+            "manual fix needed, nothing was written"
         ) from exc
 
 
@@ -501,24 +510,24 @@ def _execute_whole_file(
     """整文件重写（含 {"remove": true} 的删除动作）。返回 (action, detail)。"""
     if spec.get("remove") is True:
         if not path.is_file():
-            return "removed", "目标文件不存在，按已清理处理"
+            return "removed", "target file does not exist, treated as already cleaned"
         if dry_run:
-            return "planned", f"将备份并删除（备份名 {path.name + BACKUP_SUFFIX}）"
+            return "planned", f"will back up and delete (backup name {path.name + BACKUP_SUFFIX})"
         backup = _backup(path)
         path.unlink()
-        return "removed", f"备份 → {backup}"
+        return "removed", f"backup -> {backup}"
     content = spec.get("content", "")
     try:
         current = path.read_text(encoding="utf-8") if path.is_file() else None
     except OSError as exc:
-        raise TargetFailed(f"目标文件不可读：{exc}") from exc
+        raise TargetFailed(f"target file is not readable: {exc}") from exc
     if current == content:
         return "unchanged", ""
     if dry_run:
-        return "planned", "将整文件重写"
+        return "planned", "will rewrite the whole file"
     backup_detail = ""
     if path.is_file():
-        backup_detail = f"备份 → {_backup(path)}"
+        backup_detail = f"backup -> {_backup(path)}"
     _atomic_write_text(path, content, new_mode=MODE_SECRET_FILE)
     return "written", backup_detail
 
@@ -540,14 +549,19 @@ def _execute_key_merge(
             child = {}
             node[key] = child
         if not isinstance(child, dict):
-            raise TargetFailed(f"键 {'.'.join(key_path)} 的中间键 {key!r} 不是对象，无法合并")
+            raise TargetFailed(
+                f"intermediate key {key!r} under {'.'.join(key_path)} "
+                "is not an object, cannot merge"
+            )
         node = child
     leaf_key = key_path[-1]
     current = node.get(leaf_key)
     if current is None:
         current = {}
     if not isinstance(current, dict):
-        raise TargetFailed(f"键 {'.'.join(key_path)} 已存在且不是对象，无法合并")
+        raise TargetFailed(
+            f"key {'.'.join(key_path)} already exists and is not an object, cannot merge"
+        )
     managed_names = {entry["name"] for entry in entries} | set(remove)
     updated = {name: value for name, value in current.items() if name not in managed_names}
     for entry in entries:
@@ -555,16 +569,19 @@ def _execute_key_merge(
     if updated == current:
         return "unchanged", ""
     if dry_run:
-        return "planned", "将合并写回托管键"
+        return "planned", "will merge and write back the managed keys"
     node[leaf_key] = updated
     backup_detail = ""
     if config.existed:
-        backup_detail = f"备份 → {_backup(path)}"
+        backup_detail = f"backup -> {_backup(path)}"
     text = json.dumps(config.data, ensure_ascii=False, indent=2) + "\n"
     _atomic_write_text(path, text, new_mode=MODE_SECRET_FILE)
     if config.had_comments:
-        note = "原文件含注释，重写后注释丢失，备份可恢复"
-        backup_detail = f"{backup_detail}；{note}" if backup_detail else note
+        note = (
+            "the original file had comments, they are lost after rewrite, "
+            "the backup can restore them"
+        )
+        backup_detail = f"{backup_detail}; {note}" if backup_detail else note
     return "written", backup_detail
 
 
@@ -586,10 +603,10 @@ def _execute_dir_overlay(
         name = item["name"]
         source = (base_dir / item["source"]).resolve()
         if not source.exists():
-            raise TargetFailed(f"{name} 的 source 不存在：{item['source']}")
+            raise TargetFailed(f"source for {name} does not exist: {item['source']}")
         destination = target / name
         if not source.is_dir():
-            raise TargetFailed(f"{name} 的 source 必须是目录：{item['source']}")
+            raise TargetFailed(f"source for {name} must be a directory: {item['source']}")
         if _tree_equal(source, destination):
             continue
         if not dry_run:
@@ -616,11 +633,11 @@ def _execute_dir_overlay(
         foreign = sum(1 for child in target.iterdir() if child.name not in managed)
     detail_bits = []
     if written:
-        detail_bits.append(f"写入 {written} 个")
+        detail_bits.append(f"wrote {written}")
     if removed:
-        detail_bits.append(f"移除 {removed} 个")
-    detail_bits.append(f"保留非托管条目 {foreign} 个")
-    return action, "，".join(detail_bits)
+        detail_bits.append(f"removed {removed}")
+    detail_bits.append(f"kept {foreign} unmanaged entries")
+    return action, ", ".join(detail_bits)
 
 
 # ---- 同步主体 ----
@@ -661,7 +678,7 @@ def run_sync(
     if provider_filter:
         unknown = [name for name in provider_filter if name not in CONFIG_LAYOUTS]
         if unknown:
-            raise SyncError(f"--provider 未收录于布局表：{', '.join(unknown)}")
+            raise SyncError(f"--provider not in the layout table: {', '.join(unknown)}")
     expand = _make_expand(home)
 
     manifest_providers = manifest.get("providers", {})
@@ -726,7 +743,7 @@ def run_sync(
         except TargetFailed as exc:
             outcomes[key] = ("failed", exc.detail)
         except OSError as exc:
-            outcomes[key] = ("failed", f"写入失败：{exc}")
+            outcomes[key] = ("failed", f"write failed: {exc}")
 
     # 组装逐 provider 结果（每个 provider 恒报满四类目标）
     providers_result: list[dict] = []
@@ -739,7 +756,7 @@ def run_sync(
                     "provider": name,
                     "ok": False,
                     "targets": [],
-                    "error": "provider 未收录于 baton 布局表，无法同步",
+                    "error": "provider is not in the baton layout table, cannot sync",
                 }
             )
             any_failed = True
@@ -754,7 +771,7 @@ def run_sync(
                         "kind": kind,
                         "path": "",
                         "action": "skipped",
-                        "detail": "该 provider 不支持此维度",
+                        "detail": "this provider does not support this dimension",
                     }
                 )
                 continue
@@ -765,7 +782,7 @@ def run_sync(
                         "kind": kind,
                         "path": str(expand(declared.path)),
                         "action": "skipped",
-                        "detail": "manifest 本轮无该类内容",
+                        "detail": "manifest has no content of this kind this round",
                     }
                 )
                 continue
@@ -799,14 +816,14 @@ def render_sync_human(result: dict) -> str:
     """sync 结果的人类可读输出：逐 provider 逐目标一行（路径 + 动作 + 说明）。"""
     lines: list[str] = []
     if result["dry_run"]:
-        lines.append("（dry-run 预演，未写盘）")
+        lines.append("(dry-run preview, nothing written)")
     for provider in result["providers"]:
         head = f"== provider: {provider['provider']}"
         if not provider["ok"]:
-            lines.append(f"{head} == （失败）{provider['error']}")
+            lines.append(f"{head} == (failed) {provider['error']}")
             continue
         lines.append(f"{head} ==")
         for target in provider["targets"]:
-            suffix = f"（{target['detail']}）" if target["detail"] else ""
+            suffix = f" ({target['detail']})" if target["detail"] else ""
             lines.append(f"  {target['kind']:<10} {target['action']:<10} {target['path']}{suffix}")
     return "\n".join(lines)

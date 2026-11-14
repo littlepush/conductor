@@ -69,7 +69,8 @@ def build_metadata_collectors(entry: ProviderEntry) -> list[MetadataCollector]:
     channels = getattr(entry, "metadata_collectors", ())
     if not channels:
         raise StartupCheckError(
-            f"provider {entry.name} 未声明 metadata 采集通道（不支持 metadata）"
+            f"provider {entry.name} declares no metadata collection channel "
+            "(metadata not supported)"
         )
     return [_build_collector(entry, str(channel)) for channel in channels]
 
@@ -105,5 +106,6 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
 
         return CodexRpcCollector(entry)
     raise StartupCheckError(
-        f"provider {entry.name} 声明了未知或未实现的 metadata 采集通道：{channel}"
+        f"provider {entry.name} declares an unknown or unimplemented metadata "
+        f"collection channel: {channel}"
     )

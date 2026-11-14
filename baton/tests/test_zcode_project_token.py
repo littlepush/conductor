@@ -196,8 +196,8 @@ def test_mint_customer_info_500_is_transient_and_retried(
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "bigmodel") is None
     assert http.customer_info_calls == 2
-    assert any("瞬时失败" in message for message in caplog.messages)
-    assert any("退避" in message for message in caplog.messages)
+    assert any("transient" in message for message in caplog.messages)
+    assert any("backoff" in message for message in caplog.messages)
 
 
 def test_mint_transient_network_error_retried_then_succeeds(
@@ -252,7 +252,7 @@ def test_mint_permanent_4xx_not_retried(
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "bigmodel") is None
     assert http.access_token_calls == 1
-    assert not any("退避" in message for message in caplog.messages)
+    assert not any("backoff" in message for message in caplog.messages)
 
 
 def test_mint_shape_failure_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -277,7 +277,7 @@ def test_mint_no_retry_when_budget_exhausted(
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "bigmodel") is None
     assert http.access_token_calls == 1
-    assert any("超过重试预算" in message for message in caplog.messages)
+    assert any("retry budget" in message for message in caplog.messages)
 
 
 def test_mint_rebuilds_location_after_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -315,7 +315,10 @@ def test_mint_returns_none_without_oauth_token(
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "bigmodel") is None
     assert http.requests == []
-    assert any("加密凭据库无 OAuth 登录态" in message for message in caplog.messages)
+    assert any(
+        "the encrypted credential store has no OAuth login" in message
+        for message in caplog.messages
+    )
 
 
 def test_mint_returns_none_for_unknown_family(
@@ -329,7 +332,7 @@ def test_mint_returns_none_for_unknown_family(
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "unknown") is None
     assert http.requests == []
-    assert any("family 无对应站点" in message for message in caplog.messages)
+    assert any("the family has no site" in message for message in caplog.messages)
 
 
 # ---- oauth_token_fresh ----

@@ -49,13 +49,13 @@ MAX_PROMPT_BYTES = 1024 * 1024
 PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
 # The fixed section headings (§4.1 authoritative format; the original text is kept in templates.md)
-HEADING_USER_INPUT = "# 用户输入"
-HEADING_INPUTS = "# 输入信息"
-HEADING_TASK = "# 你要做的事情"
+HEADING_USER_INPUT = "# User Input"
+HEADING_INPUTS = "# Input Data"
+HEADING_TASK = "# What You Are To Do"
 
 # The fixed section headings and the fixed instruction lines of the formatter prompt (§4.4.3 authoritative original text)
-HEADING_RAW_CONTENT = "# 待格式化的原始内容"
-HEADING_FORMAT_REQUIREMENT = "# 格式化要求"
+HEADING_RAW_CONTENT = "# Raw Content To Format"
+HEADING_FORMAT_REQUIREMENT = "# Format Requirements"
 
 
 class PromptAssemblyError(Exception):
@@ -83,7 +83,7 @@ def ensure_prompt_size(prompt: str) -> None:
     size = len(prompt.encode("utf-8"))
     if size > MAX_PROMPT_BYTES:
         raise PromptAssemblyError(
-            f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节"
+            f"assembled prompt is too large: total {size} bytes, limit is {MAX_PROMPT_BYTES} bytes"
         )
 
 
@@ -104,21 +104,21 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     biggest_name, biggest_size = max(sizes, key=lambda item: item[1])
     oversize = [(name, size_) for name, size_ in sizes if size_ > MAX_PROMPT_BYTES]
     if oversize:
-        detail = "；".join(f"段「{name}」体积 {size_} 字节" for name, size_ in oversize)
+        detail = "; ".join(f"section '{name}' is {size_} bytes" for name, size_ in oversize)
     else:
-        detail = f"最大段为「{biggest_name}」（{biggest_size} 字节）"
+        detail = f"largest section is '{biggest_name}' ({biggest_size} bytes)"
     raise PromptAssemblyError(
-        f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节（{detail}）"
+        f"assembled prompt is too large: total {size} bytes, limit is {MAX_PROMPT_BYTES} bytes ({detail})"
     )
 
 
 # The authoritative original text of the turn-level bridge background note (§4.11.3, C6; {history_url} is the session history query endpoint)
 BRIDGE_NOTE_LINES = (
-    "本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。",
-    "如需了解本轮之前的完整对话历史，可调用 GET {history_url}（分页查询本会话的历史消息）。",
+    "The conversation before this turn ran under a different workflow; this turn follows the new arrangement.",
+    "To see the full conversation history before this turn, call GET {history_url} (paginated history messages of this session).",
 )
-HEADING_PREV_TURN_RESULT = "# 上一轮任务的结果"
-HEADING_BRIDGE_NOTE = "# 背景说明"
+HEADING_PREV_TURN_RESULT = "# Result Of The Previous Turn"
+HEADING_BRIDGE_NOTE = "# Background Note"
 
 
 def render_bridge_sections(*, prev_response: str | None, history_url: str) -> str:
@@ -172,13 +172,13 @@ def render_step_prompt(
       for better compliance).
     Over 1 MiB raises PromptAssemblyError.
     """
-    sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
+    sections: list[tuple[str, str]] = [("user input", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
-        sections.append(("编排切换桥接", bridge_text))
+        sections.append(("orchestration switch bridging", bridge_text))
     if extra_inputs:
         parts = [f"## {key}\n{content}" for key, content in extra_inputs]
-        sections.append(("输入信息", f"{HEADING_INPUTS}\n" + "\n\n".join(parts)))
-    sections.append(("你要做的事情", f"{HEADING_TASK}\n{config}"))
+        sections.append(("input data", f"{HEADING_INPUTS}\n" + "\n\n".join(parts)))
+    sections.append(("what you are to do", f"{HEADING_TASK}\n{config}"))
     return _check_size(sections)
 
 
@@ -190,37 +190,37 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
     """
     ftype = format_spec.get("type")
     if ftype == "number":
-        text = "一个数字"
+        text = "a number"
         bounds = []
         if format_spec.get("min") is not None:
-            bounds.append(f"≥ {format_spec['min']}")
+            bounds.append(f">= {format_spec['min']}")
         if format_spec.get("max") is not None:
-            bounds.append(f"≤ {format_spec['max']}")
-        return f"{text}（{' / '.join(bounds)}）" if bounds else text
+            bounds.append(f"<= {format_spec['max']}")
+        return f"{text} ({' / '.join(bounds)})" if bounds else text
     if ftype == "boolean":
-        return "一个布尔值：true 或 false"
+        return "a boolean: true or false"
     if ftype == "enum":
         values = format_spec.get("values", [])
-        return "以下枚举值之一：" + "、".join(str(v) for v in values)
+        return "one of the following enum values: " + ", ".join(str(v) for v in values)
     if ftype == "string":
         if format_spec.get("max_length") is not None:
-            return f"一个字符串（最长 {format_spec['max_length']} 个字符）"
-        return "一个字符串"
+            return f"a string (at most {format_spec['max_length']} characters)"
+        return "a string"
     if ftype == "list":
         items = format_spec.get("items", {})
-        return f"一个 JSON 数组，元素为 {describe_format_schema(items)}"
+        return f"a JSON array whose elements are {describe_format_schema(items)}"
     if ftype == "object":
         fields = format_spec.get("fields", [])
         parts = []
         for f in fields:
             text = str(f)
             if text.endswith("[]"):
-                parts.append(f"{text[:-2]}（清单字段，值为 JSON 数组）")
+                parts.append(f"{text[:-2]} (list field; the value is a JSON array)")
             else:
                 parts.append(text)
-        return "一个 JSON 对象，恰好含以下字段：" + "、".join(parts)
+        return "a JSON object with exactly these fields: " + ", ".join(parts)
     # A validated declaration never reaches here; as a safeguard return the type name, guaranteeing the function always returns a string
-    return f"类型 {ftype!r} 的结果"
+    return f"a value of type {ftype!r}"
 
 
 def render_formatter_prompt(
@@ -234,44 +234,47 @@ def render_formatter_prompt(
 
     - response_text: the full response of that step execution;
     - format_spec: the entry's format declaration (the optional instruction in it is
-      the template author's extraction-intent note, appended inside the 格式化要求
-      section as a「补充说明」line after the structure description — the same form
-      the llm_endpoint channel uses, so both channels carry it identically; when
-      declared empty / missing, the line is omitted);
+      the template author's extraction-intent note, appended inside the format
+      requirements section as an "Additional note:" line after the structure
+      description — the same form the llm_endpoint channel uses, so both channels
+      carry it identically; when declared empty / missing, the line is omitted);
     - submit_url / submit_token: the receiving endpoint and the one-shot token
       embedded by the engine (the agent issues the POST with its own tool).
     Over 1 MiB raises PromptAssemblyError.
     """
     task_lines = [
-        "针对「任务已有输出」的文本，按「格式化要求」进行格式化信息提取，"
-        "并将结果通过 http post，返回给上游服务。提交成功后再给出你的最终回复。",
+        "Extract the required information from the text under [Existing Task Output] "
+        "according to the format requirements, then submit the result to the upstream "
+        "service via http post. Give your final reply only after the submission succeeds.",
     ]
     api_lines = [
         f"POST {submit_url}",
         f"Authorization: Bearer {submit_token}",
         "Content-Type: application/json",
         "",
-        "请求体必须是如下形态的 JSON（value 为你提取的结果，只提交结果本身）：",
-        '{"value": <结果>}',
+        "The request body must be JSON in the following shape (value is the result you extracted; submit only the result itself):",
+        '{"value": <result>}',
     ]
-    requirement = "格式化要求为：\n" + describe_format_schema(format_spec)
+    requirement = "The format requirement is:\n" + describe_format_schema(format_spec)
     instruction = (format_spec.get("instruction") or "").strip()
     if instruction:
-        requirement += f"\n补充说明：{instruction}"
-    closing_lines = ["* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交"]
+        requirement += f"\nAdditional note: {instruction}"
+    closing_lines = [
+        "* Do not put the extracted result in your reply body; submit it only via HTTP"
+    ]
     sections = [
-        ("任务已有输出", f"[任务已有输出]\n{response_text}"),
-        ("你的任务", "[你的任务]\n" + "\n".join(task_lines)),
+        ("existing task output", f"[Existing Task Output]\n{response_text}"),
+        ("your task", "[Your Task]\n" + "\n".join(task_lines)),
         ("http api", "<http api>\n" + "\n".join(api_lines)),
-        ("格式化要求", requirement),
-        ("其他要求", "\n".join(closing_lines)),
+        ("format requirements", requirement),
+        ("other requirements", "\n".join(closing_lines)),
     ]
     return _check_size(sections)
 
 
 # The disclaiming first line of the execution environment hint (same anti-interference
 # wording as the attachment hint header, textutil.ATTACHMENT_HINT_HEADER)
-ENV_HINT_HEADER = "（系统附加说明，不改变你的任何指令）"
+ENV_HINT_HEADER = "(System note; it does not change any of your instructions)"
 
 ASYNC_WORK_RULE = (
     "Conductor runs this agent for one turn at a time. When you finish this turn, "
@@ -321,25 +324,25 @@ def environment_hint_block(
     """
     env_lines = [
         ENV_HINT_HEADER,
-        "## 额外执行环境信息",
-        f"* 当前正在使用 Conductor - {CONDUCTOR_VERSION} 管理的 {provider} 进行任务执行。",
-        f"* 当前的 SessionId 为：{session_id}",
-        f"* 本轮 TurnId 为：{turn_id}",
+        "## Extra Execution Environment Info",
+        f"* You are currently running as the {provider} agent managed by Conductor - {CONDUCTOR_VERSION}.",
+        f"* Current SessionId: {session_id}",
+        f"* TurnId for this turn: {turn_id}",
     ]
     if step_id:
-        env_lines.append(f"* 当前步骤：{step_id}")
-    env_lines.append("* 如需了解本次任务的完整上下文，可以查询 Conductor 的本地 HTTP 接口。")
+        env_lines.append(f"* Current step: {step_id}")
+    env_lines.append("* To get the full context of this task, query Conductor's local HTTP API.")
     api_lines = [
-        "## Conductor 信息查询接口说明",
-        f"* Server URL：{server_base_url}",
-        f"* 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）："
+        "## Conductor Info Query API",
+        f"* Server URL: {server_base_url}",
+        f"* Full conversation history of this session (messages across all turns, paginated): "
         f"GET {server_base_url}/api/sessions/{session_id}/messages",
-        f"* 查询本会话所有 Turn 的基础信息（分页返回）："
+        f"* Basic info of all turns in this session (paginated): "
         f"GET {server_base_url}/api/sessions/{session_id}/turns",
-        f"* 查询当前 Turn 的详情（含编排步骤与执行记录）："
+        f"* Details of the current turn (orchestration steps and execution records included): "
         f"GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}",
-        "* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取",
-        "* 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试",
+        "* Pagination convention for list endpoints: append ?limit=N (default 50, max 1000) and ?offset=N to page through results",
+        "* If a query returns 401, this deployment has access credentials configured and this query channel is unavailable; do not retry",
     ]
     return {"type": "text", "text": "\n".join(env_lines + [""] + api_lines)}
 

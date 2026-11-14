@@ -45,21 +45,21 @@ def _is_string_map(value: object) -> bool:
 def validate_mcp_value(value: object, label: str) -> None:
     """校验一份 MCP 条目值（MCP 应用层；不合法抛 ValueError，消息可直接展示）。"""
     if not isinstance(value, dict):
-        raise ValueError(f"{label} 必须是对象")
+        raise ValueError(f"{label} must be an object")
     entry_type = value.get("type")
     if entry_type not in VALUE_TYPES:
-        raise ValueError(f"{label} 的 type 必须是 stdio 或 http")
+        raise ValueError(f"{label} type must be stdio or http")
     unexpected = {"stdio": {"url", "headers"}, "http": {"command", "env"}}[entry_type]
     for key in unexpected:
         if key in value:
-            raise ValueError(f"{label}：type={entry_type} 不允许出现 {key} 字段")
+            raise ValueError(f"{label}: type={entry_type} does not allow the {key} field")
     if entry_type == "http":
         url = value.get("url")
         if not isinstance(url, str) or not url.strip():
-            raise ValueError(f"{label}：type=http 时 url 必填")
+            raise ValueError(f"{label}: type=http requires url")
         headers = value.get("headers")
         if headers is not None and not _is_string_map(headers):
-            raise ValueError(f"{label}：headers 必须是字符串到字符串的映射")
+            raise ValueError(f"{label}: headers must be a string-to-string map")
     else:
         command = value.get("command")
         if (
@@ -67,22 +67,24 @@ def validate_mcp_value(value: object, label: str) -> None:
             or not command
             or any(not isinstance(item, str) for item in command)
         ):
-            raise ValueError(f"{label}：type=stdio 时 command 必须是非空字符串数组")
+            raise ValueError(
+                f"{label}: type=stdio requires command as a non-empty array of strings"
+            )
         env = value.get("env")
         if env is not None and not _is_string_map(env):
-            raise ValueError(f"{label}：env 必须是字符串到字符串的映射")
+            raise ValueError(f"{label}: env must be a string-to-string map")
 
 
 def _validate_overrides(overrides: object) -> None:
     """overrides 键为 provider 名形态；每个覆盖值过 MCP 应用层校验。"""
     if not isinstance(overrides, dict):
-        raise ValueError("overrides 必须是对象")
+        raise ValueError("overrides must be an object")
     for key, value in overrides.items():
         if not isinstance(key, str) or not PROVIDER_KEY_PATTERN.match(key):
             raise ValueError(
-                f"overrides 的键必须是 provider 名形态（{PROVIDER_KEY_PATTERN.pattern}）：{key!r}"
+                f"overrides keys must be provider names ({PROVIDER_KEY_PATTERN.pattern}): {key!r}"
             )
-        validate_mcp_value(value, f"覆盖值 {key}")
+        validate_mcp_value(value, f"override value {key}")
 
 
 def _parse_value_columns(row: dict) -> dict:
@@ -107,7 +109,9 @@ def _check_value_types_consistent(base: object, overrides: dict) -> None:
         if isinstance(value, dict):
             types.add(value.get("type"))
     if len(types) > 1:
-        raise ValueError(f"同一服务器的全部值 type 必须一致，得到：{sorted(str(t) for t in types)}")
+        raise ValueError(
+            f"all values of one server must share the same type, got: {sorted(str(t) for t in types)}"
+        )
 
 
 def _validate_non_empty(base: object, overrides: dict) -> None:
@@ -116,8 +120,8 @@ def _validate_non_empty(base: object, overrides: dict) -> None:
     has_overrides = isinstance(overrides, dict) and len(overrides) > 0
     if not has_base and not has_overrides:
         raise ValueError(
-            "base 与 overrides 至少一个非空（全部范围退出不是合法保存形态；"
-            "暂停分发用 enabled=false，彻底移除用 DELETE）"
+            "base and overrides cannot both be empty (dropping every scope is not a valid saved form; "
+            "use enabled=false to pause distribution, DELETE to remove it entirely)"
         )
 
 
@@ -132,10 +136,10 @@ def _parse_payload(body: dict, *, for_create: bool) -> tuple:
     if for_create:
         if not isinstance(name, str) or not NAME_PATTERN.match(name):
             raise ValueError(
-                f"name 必填且须匹配 {NAME_PATTERN.pattern}（分发到各 provider 的条目名）"
+                f"name is required and must match {NAME_PATTERN.pattern} (the entry name distributed to each provider)"
             )
     elif name is not None and (not isinstance(name, str) or not NAME_PATTERN.match(name)):
-        raise ValueError(f"name 须匹配 {NAME_PATTERN.pattern}")
+        raise ValueError(f"name must match {NAME_PATTERN.pattern}")
     base = body.get("base") if "base" in body else None
     if base is not None:
         validate_mcp_value(base, "base")
@@ -144,7 +148,7 @@ def _parse_payload(body: dict, *, for_create: bool) -> tuple:
         _validate_overrides(overrides)
     enabled = body.get("enabled")
     if enabled is not None and not isinstance(enabled, bool):
-        raise ValueError("enabled 必须是布尔值")
+        raise ValueError("enabled must be a boolean")
     return name, base, overrides, enabled
 
 
@@ -160,7 +164,7 @@ async def create_mcp_server(request: web.Request) -> web.Response:
     """POST /api/mcp-servers：创建（201；两层校验；名字冲突 409）。"""
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     try:
         name, base, overrides, enabled = _parse_payload(body, for_create=True)
         _validate_non_empty(base, overrides or {})
@@ -169,7 +173,7 @@ async def create_mcp_server(request: web.Request) -> web.Response:
         return bad_request(str(exc))
     store = request.app[KEY_STORE]
     if await store.get_mcp_server_by_name(name) is not None:
-        return error_response(409, "mcp_name_taken", f"name 已存在：{name}")
+        return error_response(409, "mcp_name_taken", f"name already taken: {name}")
     ts = now_ts()
     try:
         await store.insert_mcp_server(
@@ -183,7 +187,7 @@ async def create_mcp_server(request: web.Request) -> web.Response:
     except Exception as exc:
         # 并发窗口内的同名插入（单进程内罕见）：SQLite 的 UNIQUE 冲突同样归 409
         if "UNIQUE constraint failed: mcp_servers.name" in str(exc):
-            return error_response(409, "mcp_name_taken", f"name 已存在：{name}")
+            return error_response(409, "mcp_name_taken", f"name already taken: {name}")
         raise
     row = await store.get_mcp_server_by_name(name)
     request.app[KEY_PROVISIONING].schedule("auto")
@@ -195,11 +199,11 @@ async def patch_mcp_server(request: web.Request) -> web.Response:
     server_id = request.match_info["id"]
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     store = request.app[KEY_STORE]
     existing = await store.get_mcp_server(server_id)
     if existing is None:
-        return not_found(f"mcp server 不存在：{server_id}")
+        return not_found(f"mcp server not found: {server_id}")
     try:
         name, base, overrides, enabled = _parse_payload(body, for_create=False)
     except ValueError as exc:
@@ -218,7 +222,7 @@ async def patch_mcp_server(request: web.Request) -> web.Response:
     if name is not None and name != current["name"]:
         clash = await store.get_mcp_server_by_name(name)
         if clash is not None and clash["id"] != server_id:
-            return error_response(409, "mcp_name_taken", f"name 已存在：{name}")
+            return error_response(409, "mcp_name_taken", f"name already taken: {name}")
     ts = now_ts()
     try:
         await store.update_mcp_server(
@@ -231,7 +235,7 @@ async def patch_mcp_server(request: web.Request) -> web.Response:
         )
     except Exception as exc:
         if "UNIQUE constraint failed: mcp_servers.name" in str(exc):
-            return error_response(409, "mcp_name_taken", f"name 已存在：{new_name}")
+            return error_response(409, "mcp_name_taken", f"name already taken: {new_name}")
         raise
     row = await store.get_mcp_server(server_id)
     # name 修改后同步以新名为准，旧名经 ledger 差集自动进入 remove 计算；
@@ -245,7 +249,7 @@ async def delete_mcp_server(request: web.Request) -> web.Response:
     server_id = request.match_info["id"]
     deleted = await request.app[KEY_STORE].delete_mcp_server(server_id)
     if not deleted:
-        return not_found(f"mcp server 不存在：{server_id}")
+        return not_found(f"mcp server not found: {server_id}")
     request.app[KEY_PROVISIONING].schedule("auto")
     return web.Response(status=204)
 

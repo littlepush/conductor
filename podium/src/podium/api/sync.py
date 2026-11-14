@@ -28,7 +28,7 @@ async def trigger_sync(request: web.Request) -> web.Response:
                 or not providers
                 or any(not isinstance(name, str) or not name for name in providers)
             ):
-                return bad_request("providers 必须是非空的 provider 名字符串数组")
+                return bad_request("providers must be a non-empty array of provider name strings")
             providers = list(dict.fromkeys(providers))
     service = request.app[KEY_PROVISIONING]
     run_id, status = service.schedule("manual", providers)

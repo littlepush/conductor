@@ -1,4 +1,4 @@
-"""程序入口，PyInstaller 打包时指向本模块。"""
+"""Program entry: the PyInstaller build points here."""
 
 from __future__ import annotations
 
@@ -8,10 +8,10 @@ from conductor import __version__
 
 
 def main() -> int:
-    """命令行入口，目前只提供版本号，后续功能按规划逐步加入。"""
+    """CLI entry: only the version for now; more commands arrive as planned."""
     parser = argparse.ArgumentParser(
         prog="conductor",
-        description="串联多 Agent 编排 workflow，完成用户交付的任务。",
+        description="Chain multiple agents into workflows that deliver the user's task.",
     )
     parser.add_argument(
         "--version",
@@ -20,7 +20,7 @@ def main() -> int:
     )
     parser.parse_args()
 
-    print("conductor 尚在开发中，请等待后续版本。")
+    print("conductor is still in development; wait for a later release.")
     return 0
 
 

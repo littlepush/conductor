@@ -94,14 +94,18 @@ class ProviderMonitor:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - 循环体不允许被单轮异常打断
-                logger.warning("provider 探测轮异常，跳过本轮", exc_info=True)
+                logger.warning(
+                    "provider probe round raised an exception, skipping this round", exc_info=True
+                )
             await asyncio.sleep(self._interval)
 
     async def probe_once(self) -> bool:
         """跑一轮探测；有变化时推帧。返回本轮是否发现了变化。"""
         snapshot = await self._probe()
         if snapshot is None:
-            logger.warning("provider 探测无合法输出（baton 不可用或输出异常），跳过本轮")
+            logger.warning(
+                "provider probe returned no valid output (baton unavailable or bad output), skipping this round"
+            )
             return False
         previous = self._previous
         self._previous = snapshot
@@ -129,9 +133,9 @@ class ProviderMonitor:
             }
         )
         logger.info(
-            "provider 可用性变化：%s（已广播 providers_changed，metadata 单点重采由调度器跟进）",
+            "provider availability changed: %s (providers_changed broadcast sent; the scheduler follows up with single-provider metadata re-collection)",
             ", ".join(
-                f"{name}={'可用' if available else '不可用'}"
+                f"{name}={'available' if available else 'unavailable'}"
                 for name, available in sorted(changed.items())
             ),
         )
@@ -149,13 +153,16 @@ class ProviderMonitor:
                 stderr=asyncio.subprocess.PIPE,
             )
         except OSError as exc:
-            logger.warning("provider 探测无法启动 baton 子进程：%s", exc)
+            logger.warning("provider probe cannot start the baton subprocess: %s", exc)
             return None
         try:
             stdout, _stderr = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT_SECONDS)
         except TimeoutError:
             proc.kill()
             await proc.wait()
-            logger.warning("provider 探测超时（%.0f 秒），子进程已硬杀", PROBE_TIMEOUT_SECONDS)
+            logger.warning(
+                "provider probe timed out (%.0f s); the subprocess was killed",
+                PROBE_TIMEOUT_SECONDS,
+            )
             return None
         return parse_providers_snapshot(stdout)

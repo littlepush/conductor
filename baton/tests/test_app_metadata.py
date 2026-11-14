@@ -194,7 +194,7 @@ def test_unknown_provider_single_human(tmp_path: Path, monkeypatch: pytest.Monke
     code = run_metadata("no-such", None, False, out=out)
     assert code == 2
     text = out.getvalue()
-    assert "启动自检失败" in text
+    assert "startup check failed" in text
     assert "no-such" in text
     assert not text.lstrip().startswith("{")
 
@@ -223,7 +223,7 @@ def test_entry_without_metadata_declaration(
     assert code == 2
     (block,) = json.loads(out.getvalue())["providers"]
     assert block["error"]["code"] == "metadata_not_supported"
-    assert "未声明" in block["error"]["message"]
+    assert "declares no metadata collection channel" in block["error"]["message"]
 
 
 # ---- 主通道失败（退出码 4）与补充通道降级（退出码 0）----
@@ -277,7 +277,7 @@ def test_supplement_failure_degrades_with_warning(
     assert code == 0
     (block,) = json.loads(out.getvalue())["providers"]
     assert block["ok"] is True
-    assert any("opencode-server" in w and "降级" in w for w in block["warnings"])
+    assert any("opencode-server" in w and "not usable" in w for w in block["warnings"])
     assert [m["id"] for m in block["models"]] == ["acme/one"]  # 只剩 ACP 基线
     assert block["skills"] == []  # skills 唯一来源缺失 → 空列表
 
@@ -349,8 +349,8 @@ def test_all_form_human_renders_each_provider(
     assert run_metadata(None, str(tmp_path), False, out=out) == 0
     text = out.getvalue()
     assert "== provider: a-fake ==" in text  # 失败条目：标题行只有名字
-    assert "== provider: b-fake（" in text  # 成功条目：标题行带 agent 信息
-    assert "(失败 agent_start_failed) boom" in text
+    assert "== provider: b-fake (" in text  # 成功条目：标题行带 agent 信息
+    assert "(failed agent_start_failed) boom" in text
 
 
 # ---- 总截止（§4.7.5，可注入）----
@@ -388,7 +388,7 @@ def test_deadline_supplement_degraded(tmp_path: Path, monkeypatch: pytest.Monkey
     assert code == 0
     (block,) = json.loads(out.getvalue())["providers"]
     assert block["ok"] is True
-    assert any("opencode-server" in w and "总截止" in w for w in block["warnings"])
+    assert any("opencode-server" in w and "total deadline" in w for w in block["warnings"])
     assert [m["id"] for m in block["models"]] == ["acme/one"]  # 主数据照常
     assert block["skills"] == []
 

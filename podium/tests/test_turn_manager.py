@@ -89,7 +89,10 @@ def test_reconcile_exit_startup_check_fixed_message_when_both_empty() -> None:
     """exit 2 两路皆空：不再落 null，写固定说明（与 exit 4 对齐，Issue #90）。"""
     _, error_code, message = reconcile_exit(2, None, "", "")
     assert error_code == "startup_check_failed"
-    assert message == "baton 退出码 2，未采集到错误输出（stdout / stderr 均为空）"
+    assert (
+        message
+        == "baton exited with code 2 and no error output was captured (both stdout and stderr are empty)"
+    )
 
 
 def test_reconcile_exit_turn_error_carries_stderr_tail() -> None:
@@ -111,18 +114,21 @@ def test_reconcile_exit_turn_error_prefers_stdout_tail() -> None:
 def test_reconcile_exit_turn_error_fallback_when_both_empty() -> None:
     """exit 4 且 stdout / stderr 均为空：落库一句固定兜底说明，不再是空（Issue #57）."""
     message = reconcile_exit(4, None, "  \n", "")[2]
-    assert message == "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
+    assert (
+        message
+        == "baton exited with code 4 and no error output was captured (both stdout and stderr are empty)"
+    )
 
 
 def test_validate_prompt_blocks() -> None:
     """Block whitelist: text / resource_link pass; empty lists / non-whitelist / non-blocks are rejected."""
     validate_prompt_blocks([{"type": "text", "text": "hi"}])
     validate_prompt_blocks([{"type": "resource_link", "uri": "file:///x"}])
-    with pytest.raises(Exception, match="不能为空"):
+    with pytest.raises(Exception, match="must not be empty"):
         validate_prompt_blocks([])
-    with pytest.raises(Exception, match="白名单"):
+    with pytest.raises(Exception, match="allowlist"):
         validate_prompt_blocks([{"type": "image"}])
-    with pytest.raises(Exception, match="白名单"):
+    with pytest.raises(Exception, match="allowlist"):
         validate_prompt_blocks(["text"])
 
 
@@ -241,9 +247,9 @@ async def test_simple_turn_prompt_appends_environment_hint(podium_config) -> Non
         assert "Conductor does not monitor background work" in blocks[-2]["text"]
         hint = blocks[-1]
         assert hint["type"] == "text"
-        assert f"SessionId 为：{session_id}" in hint["text"]
-        assert f"本轮 TurnId 为：{ctx.turn_id}" in hint["text"]
-        assert "当前步骤" not in hint["text"]
+        assert f"Current SessionId: {session_id}" in hint["text"]
+        assert f"TurnId for this turn: {ctx.turn_id}" in hint["text"]
+        assert "Current step" not in hint["text"]
         # The turn row keeps the user's original blocks (no hint, no processing)
         turn_row = await pod.store.get_turn(ctx.turn_id)
         assert json.loads(turn_row["prompt_json"]) == [{"type": "text", "text": "hi"}]
@@ -268,7 +274,10 @@ async def test_exit_4_no_output_fallback_note(podium_config) -> None:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 4)
         assert row["status"] == "error"
-        assert row["error_message"] == "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
+        assert (
+            row["error_message"]
+            == "baton exited with code 4 and no error output was captured (both stdout and stderr are empty)"
+        )
 
 
 @pytest.mark.asyncio

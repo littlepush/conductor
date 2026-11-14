@@ -39,15 +39,15 @@ async def post_opened_session(request: web.Request) -> web.Response:
     """POST /api/opened-sessions: register a session as opened ({"session_id": ...})."""
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     session_id = body.get("session_id")
     if not isinstance(session_id, str) or not session_id.strip():
-        return bad_request("session_id 必填且为非空字符串")
+        return bad_request("session_id is required and must be a non-empty string")
     session_id = session_id.strip()
     store = request.app[KEY_STORE]
     registered, inserted = await store.register_opened_session(session_id, now_ts())
     if not registered:
-        return not_found(f"会话不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     items = {item["session_id"]: item["opened_at"] for item in await store.list_opened_sessions()}
     opened_at = items[session_id]
     # 清单变更通知（api.md §7 服务器作用域）：仅新登记才发帧；重复登记
@@ -70,7 +70,7 @@ async def delete_opened_session(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     removed = await store.remove_opened_session(session_id)
     if not removed:
-        return not_found(f"会话未在已打开清单中：{session_id}")
+        return not_found(f"session is not in the opened list: {session_id}")
     # 清单变更通知（api.md §7 服务器作用域）：移除实际生效（204）才发帧
     request.app[KEY_BUS].publish_server(
         frame={"frame": "opened_sessions_changed", "action": "removed", "session_id": session_id}

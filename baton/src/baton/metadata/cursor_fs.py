@@ -83,7 +83,8 @@ class CursorFsCollector:
         existing = [path for path in sources if path.is_dir()]
         if not existing:
             warnings.append(
-                f"cursor 技能源目录均不存在，skills 未采集：{', '.join(str(p) for p in sources)}"
+                f"none of the cursor skill source directories exist, skills not "
+                f"collected: {', '.join(str(p) for p in sources)}"
             )
             return ChannelResult(channel=self.channel, skills=[], warnings=warnings)
         seen: set[str] = set()

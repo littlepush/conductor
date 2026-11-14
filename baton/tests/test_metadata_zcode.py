@@ -178,7 +178,9 @@ async def test_rpc_channel_push_rejected_is_best_effort(
     result = await collector.collect(str(tmp_path))
     assert result.models == []
     assert result.warnings == [
-        "模型清单为空：账号快照推送未生效或本机无可用模型（无登录套餐且无第三方 provider）"
+        "model list is empty: the account snapshot push did not take effect, "
+        "or this machine has no usable models (no logged-in plan and no "
+        "third-party provider)"
     ]
 
 

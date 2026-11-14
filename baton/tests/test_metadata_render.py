@@ -85,13 +85,13 @@ def test_human_readable_header_and_four_sections() -> None:
     lines = text.splitlines()
     assert (
         lines[0]
-        == "== provider: opencode（OpenCode 2.0.18）视角: global（未指定 workdir）用时 2.4s =="
+        == "== provider: opencode (OpenCode 2.0.18) scope: global (no workdir given) took 2.4s =="
     )
-    assert "[models] 3 个（默认 acme/one）" in text
-    assert "[agents] 4 个（主 agent 2 / 子代理 2）" in text
-    assert "[skills] 2 个" in text
-    assert "[commands] 3 个" in text
-    assert "[thought_levels] 3 个（默认 medium）" in text
+    assert "[models] 3 items (default acme/one)" in text
+    assert "[agents] 4 items (primary 2 / subagents 2)" in text
+    assert "[skills] 2 items" in text
+    assert "[commands] 3 items" in text
+    assert "[thought_levels] 3 items (default medium)" in text
     assert "(warning) 补充通道降级提示" in text
     positions = [
         text.index(marker)
@@ -124,8 +124,8 @@ def test_human_agents_grouping_primary_first_and_sorted_within_group() -> None:
     rows = section_rows(text, "agents")
     ids = [row.split()[0] for row in rows]
     assert ids == ["build", "plan", "archer", "clara"]  # JSON 里是 archer < build < clara < plan
-    assert "主" in rows[0]
-    assert all("子代理" in row for row in rows[2:])
+    assert "primary" in rows[0]
+    assert all("subagent" in row for row in rows[2:])
 
 
 def test_human_non_agent_sections_match_json_order() -> None:
@@ -204,8 +204,8 @@ def test_human_models_without_default() -> None:
     """没有默认模型时，节头不出现「默认」字样。"""
     meta = merge_results("opencode", channel(ACP, models=[model("acme/one")]), [])
     text = render_human(meta)
-    assert "[models] 1 个" in text
-    assert "默认" not in text
+    assert "[models] 1 items" in text
+    assert "default" not in text
 
 
 def test_human_empty_metadata_still_has_four_sections() -> None:
@@ -216,13 +216,13 @@ def test_human_empty_metadata_still_has_four_sections() -> None:
     text = render_human(meta)
     assert (
         text.splitlines()[0]
-        == "== provider: opencode（OpenCode 2.0.18）视角: global（未指定 workdir） =="
+        == "== provider: opencode (OpenCode 2.0.18) scope: global (no workdir given) =="
     )
-    assert "[models] 0 个" in text
-    assert "[agents] 0 个（主 agent 0 / 子代理 0）" in text
-    assert "[skills] 0 个" in text
-    assert "[commands] 0 个" in text
-    assert "[thought_levels] 0 个" in text
+    assert "[models] 0 items" in text
+    assert "[agents] 0 items (primary 0 / subagents 0)" in text
+    assert "[skills] 0 items" in text
+    assert "[commands] 0 items" in text
+    assert "[thought_levels] 0 items" in text
     assert "(warning)" not in text
 
 
@@ -235,7 +235,7 @@ def test_human_project_scope_header() -> None:
         scope=Scope(mode="project", workdir="/repo/demo"),
     )
     assert render_human(meta).splitlines()[0] == (
-        "== provider: opencode（OpenCode 2.0.18）视角: project（workdir: /repo/demo） =="
+        "== provider: opencode (OpenCode 2.0.18) scope: project (workdir: /repo/demo) =="
     )
 
 
@@ -244,7 +244,7 @@ def test_human_failure_entry() -> None:
     failed = make_failure("x", "agent_start_failed", "无法启动 agent", warnings=["补充通道降级"])
     lines = render_human(failed).splitlines()
     assert lines[0] == "== provider: x =="
-    assert lines[1] == "(失败 agent_start_failed) 无法启动 agent"
+    assert lines[1] == "(failed agent_start_failed) 无法启动 agent"
     assert lines[2] == "(warning) 补充通道降级"
 
 

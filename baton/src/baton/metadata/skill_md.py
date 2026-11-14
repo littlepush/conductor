@@ -164,19 +164,19 @@ class SkillCandidate:
     """
 
     path: Path
-    """SKILL.md（目录形态）或扁平 .md 文件的路径，供调用方做路径级规则。"""
+    """Path of the SKILL.md (directory form) or flat .md file, for path rules in the caller."""
 
     frontmatter: dict[str, str]
-    """解析出的键值对（单行值与块标量多行文本）；扁平形态无 frontmatter 时为空表。"""
+    """Parsed key-value pairs (single-line values and block scalar text); an empty dict when the flat form has no frontmatter."""
 
     fallback_name: str
-    """name 回退值：目录形态为目录名，扁平形态为文件名去 .md。"""
+    """Fallback for name: the directory name in directory form, the file name without .md in flat form."""
 
     flat: bool = False
-    """是否扁平形态（目录下直接放的单个 .md 文件）。"""
+    """Whether this is the flat form (a single .md file placed directly in the directory)."""
 
     body_first_line: str = ""
-    """正文首个非空行（仅扁平形态提供，原始文本未归一；作 description 回退素材）。"""
+    """First non-empty body line (flat form only, raw text; used as description fallback material)."""
 
     @property
     def name(self) -> str:

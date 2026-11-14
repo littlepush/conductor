@@ -40,7 +40,7 @@ def probe_login() -> tuple[bool, str]:
     try:
         exists = auth_file.is_file()
     except OSError as exc:
-        return False, f"登录探测失败（无法访问 {auth_file}：{exc}）"
+        return False, f"login probe failed (cannot access {auth_file}: {exc})"
     if exists:
-        return True, f"存在登录凭据文件：{auth_file}"
-    return False, f"未找到登录凭据文件 {auth_file}（CODEX_HOME={home}）"
+        return True, f"login credential file exists: {auth_file}"
+    return False, f"no login credential file found at {auth_file} (CODEX_HOME={home})"

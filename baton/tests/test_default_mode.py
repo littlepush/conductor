@@ -112,7 +112,7 @@ async def test_new_session_unknown_mode_raises(tmp_path) -> None:
     """new 会话 + default_mode 不在词表 → StartupCheckError（退出码 2 语义）。"""
     provider = make_provider("modes_set_mode.jsonl", default_mode="yolo")
     await provider.start()
-    with pytest.raises(StartupCheckError, match="未在可用列表中"):
+    with pytest.raises(StartupCheckError, match="not in the list of available modes"):
         await provider.open_session(tmp_path.as_posix(), Binding(None))
 
 
@@ -121,7 +121,7 @@ async def test_new_session_no_mode_capability_raises(tmp_path) -> None:
     """new 会话 + provider 无 mode 能力 → StartupCheckError。"""
     provider = make_provider("no_mode_capability.jsonl", default_mode="plan")
     await provider.start()
-    with pytest.raises(StartupCheckError, match="未声明 mode 能力"):
+    with pytest.raises(StartupCheckError, match="declares no mode capability"):
         await provider.open_session(tmp_path.as_posix(), Binding(None))
 
 
@@ -226,7 +226,7 @@ def test_resume_failure_probe_prints_error_line(monkeypatch, tmp_path) -> None:
     assert code == 0
     out = buffer.getvalue()
     assert "[error] default_mode_apply_failed:" in out
-    assert out.index("[会话]") < out.index("[error]") < out.index("[turn] 开始")
+    assert out.index("[session]") < out.index("[error]") < out.index("[turn] start")
     assert marker_text(workdir) == ""
 
 

@@ -127,7 +127,7 @@ class TemplateInvalid(Exception):
 
     def __init__(self, errors: list[str]) -> None:
         self.errors = errors
-        super().__init__("；".join(errors))
+        super().__init__("; ".join(errors))
 
 
 def _type_name(value: Any) -> str:
@@ -199,7 +199,7 @@ def step_routing_table(step_id: str, step: dict[str, Any]) -> dict[str, Any] | N
     """
     routing = step.get("routing")
     if isinstance(routing, list) and routing:
-        return {"rules": routing, "where": f"步骤 {step_id} routing"}
+        return {"rules": routing, "where": f"step {step_id} routing"}
     return None
 
 
@@ -227,102 +227,110 @@ def is_fanout_branch(branch: dict[str, Any]) -> bool:
 def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> None:
     """The format declaration validation: the six types and their constraint fields."""
     if not isinstance(format_spec, dict):
-        errors.append(f"{where}: format 必须是结构声明对象，实际是 {_type_name(format_spec)}")
+        errors.append(f"{where}: format must be a schema object, got {_type_name(format_spec)}")
         return
     ftype = format_spec.get("type")
     if ftype not in FORMAT_TYPES:
-        errors.append(f"{where}: format.type 只允许 {'/'.join(FORMAT_TYPES)}，实际是 {ftype!r}")
+        errors.append(
+            f"{where}: format.type must be one of {'/'.join(FORMAT_TYPES)}, got {ftype!r}"
+        )
         return
     if ftype == "enum":
         values = format_spec.get("values")
         if not isinstance(values, list) or not values:
-            errors.append(f"{where}: enum.values 必须是非空列表")
+            errors.append(f"{where}: enum.values must be a non-empty list")
         elif any(not isinstance(v, str) for v in values):
-            errors.append(f"{where}: enum.values 的每一项都必须是字符串")
+            errors.append(f"{where}: every item of enum.values must be a string")
         elif len(set(values)) != len(values):
-            errors.append(f"{where}: enum.values 不允许重复")
+            errors.append(f"{where}: enum.values must not contain duplicates")
     elif ftype == "object":
         fields = format_spec.get("fields")
         if not isinstance(fields, list) or not fields:
-            errors.append(f"{where}: object.fields 必须是非空列表")
+            errors.append(f"{where}: object.fields must be a non-empty list")
         elif any(not isinstance(f, str) or f == "" for f in fields):
-            errors.append(f"{where}: object.fields 的每一项都必须是非空字符串")
+            errors.append(f"{where}: every item of object.fields must be a non-empty string")
     elif ftype == "number":
         vmin = format_spec.get("min")
         vmax = format_spec.get("max")
         if vmin is not None and not isinstance(vmin, (int, float)):
-            errors.append(f"{where}: number.min 必须是数字")
+            errors.append(f"{where}: number.min must be a number")
         if vmax is not None and not isinstance(vmax, (int, float)):
-            errors.append(f"{where}: number.max 必须是数字")
+            errors.append(f"{where}: number.max must be a number")
         if isinstance(vmin, (int, float)) and isinstance(vmax, (int, float)) and vmin > vmax:
-            errors.append(f"{where}: number.min 不允许大于 number.max")
+            errors.append(f"{where}: number.min must not be greater than number.max")
     elif ftype == "string":
         max_length = format_spec.get("max_length")
         low, high = STRING_MAX_LENGTH_RANGE
         if max_length is not None and (
             not isinstance(max_length, int) or isinstance(max_length, bool)
         ):
-            errors.append(f"{where}: string.max_length 必须是整数")
+            errors.append(f"{where}: string.max_length must be an integer")
         elif max_length is not None and not low <= max_length <= high:
-            errors.append(f"{where}: string.max_length 必须在 [{low}, {high}] 内")
+            errors.append(f"{where}: string.max_length must be within [{low}, {high}]")
     elif ftype == "list":
         items = format_spec.get("items")
         if not isinstance(items, dict):
-            errors.append(f"{where}: list.items 必填（描述元素类型的对象）")
+            errors.append(f"{where}: list.items is required (an object describing the item type)")
         else:
             items_type = items.get("type")
             if items_type not in FORMAT_SCALAR_TYPES:
                 errors.append(
-                    f"{where}: list.items.type 只允许 {'/'.join(FORMAT_SCALAR_TYPES)}"
-                    "（不允许嵌套 list），实际是 {items_type!r}".format(items_type=items_type)
+                    f"{where}: list.items.type must be one of {'/'.join(FORMAT_SCALAR_TYPES)}"
+                    " (a nested list is not allowed),"
+                    " got {items_type!r}".format(items_type=items_type)
                 )
     instruction = format_spec.get("instruction")
     if instruction is not None and not isinstance(instruction, str):
-        errors.append(f"{where}: format.instruction 必须是字符串")
+        errors.append(f"{where}: format.instruction must be a string")
 
 
 def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | None:
     """The output entry validation (name / format / update_mode / consume). Returns the entry name; None when the declaration is invalid."""
     if not isinstance(entry, dict):
-        errors.append(f"{where}: outputs 的每一项必须是对象")
+        errors.append(f"{where}: every item of outputs must be an object")
         return None
     name = entry.get("name")
     if not isinstance(name, str) or name == "":
-        errors.append(f"{where}: outputs.name 必须是非空字符串")
+        errors.append(f"{where}: outputs.name must be a non-empty string")
     elif name == BUILTIN_RESPONSE_NAME or name.endswith(BUILTIN_RESPONSE_KEY_SUFFIX):
         errors.append(
-            f"{where}: outputs.name 不允许是 {BUILTIN_RESPONSE_NAME} 或以 {BUILTIN_RESPONSE_KEY_SUFFIX} 结尾"
-            f"（保留给步骤完成时自动写入的内置条目 <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX}）"
+            f"{where}: outputs.name must not be {BUILTIN_RESPONSE_NAME} or end with"
+            f" {BUILTIN_RESPONSE_KEY_SUFFIX} (reserved for the built-in entry"
+            f" <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX} the engine writes on step completion)"
         )
     fmt = entry.get("format")
     if fmt is None:
-        errors.append(f"{where}: outputs.format 必填（结构声明对象）")
+        errors.append(f"{where}: outputs.format is required (a schema object)")
     elif isinstance(fmt, dict):
         _validate_format_schema(fmt, errors, where)
         if entry.get("via") is not None:
             errors.append(
-                f"{where}: outputs.via 已废除（协议 v4）——formatter 通道由引擎自动选择"
-                "（llm endpoint 已配置则直连执行，未配置退化 agent job；模板级 formatter 可选指定退化执行体）"
+                f"{where}: outputs.via is removed (protocol v4) - the engine picks the formatter"
+                " channel (direct on the configured llm endpoint, agent-job fallback when none"
+                " is configured; the template-level formatter may pick the fallback executor)"
             )
     else:
         errors.append(
-            f"{where}: outputs.format 只允许结构声明对象（origin 已废除——原文由内置条目"
-            f" <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX} 承载），实际是 {fmt!r}"
+            f"{where}: outputs.format only allows a schema object (origin is removed - the raw"
+            f" text lives in the built-in entry <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX}),"
+            f" got {fmt!r}"
         )
     if entry.get("routing") is not None:
         errors.append(
-            f"{where}: outputs.routing 已废除（协议 v4）——路由表只挂步骤（step.routing），"
-            "分支条件用 routingCondition 的 output 字段按名引用条目"
+            f"{where}: outputs.routing is removed (protocol v4) - the routing table lives on"
+            " the step (step.routing); branch conditions reference entries by name via the"
+            " routingCondition output field"
         )
     update_mode = entry.get("update_mode", "overwrite")
     if update_mode not in UPDATE_MODES:
         errors.append(
-            f"{where}: outputs.update_mode 只允许 {'/'.join(UPDATE_MODES)}，实际是 {update_mode!r}"
+            f"{where}: outputs.update_mode must be one of {'/'.join(UPDATE_MODES)},"
+            f" got {update_mode!r}"
         )
     consume = entry.get("consume", CONSUME_ALWAYS)
     if consume not in CONSUME_MODES:
         errors.append(
-            f"{where}: outputs.consume 只允许 {'/'.join(CONSUME_MODES)}，实际是 {consume!r}"
+            f"{where}: outputs.consume must be one of {'/'.join(CONSUME_MODES)}, got {consume!r}"
         )
     return name if isinstance(name, str) and name != "" else None
 
@@ -338,13 +346,13 @@ def _entry_enum_values(entry: dict[str, Any]) -> list[str] | None:
 def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[Any] | None:
     """The operand list validation of in / contains_any: non-empty, no duplicates, ≤32."""
     if not isinstance(value, list) or not value:
-        errors.append(f"{where}: {label} 的操作数必须是非空列表")
+        errors.append(f"{where}: the operands of {label} must be a non-empty list")
         return None
     if len({repr(v) for v in value}) != len(value):
-        errors.append(f"{where}: {label} 的操作数不允许重复")
+        errors.append(f"{where}: the operands of {label} must not contain duplicates")
         return None
     if len(value) > MAX_OPERAND_ITEMS:
-        errors.append(f"{where}: {label} 的操作数不允许超过 {MAX_OPERAND_ITEMS} 项")
+        errors.append(f"{where}: the operands of {label} must not exceed {MAX_OPERAND_ITEMS} items")
         return None
     return value
 
@@ -358,30 +366,32 @@ def _validate_routing_atom(
 ) -> None:
     """One routingCondition atom's validation: {"output", "op", "value"/"values"} scoped to the step's signal map."""
     if not isinstance(atom, dict):
-        errors.append(f"{where}: routingCondition 必须是对象，实际是 {_type_name(atom)}")
+        errors.append(f"{where}: routingCondition must be an object, got {_type_name(atom)}")
         return
     unknown = set(atom) - ATOM_KEYS
     if unknown:
         errors.append(
-            f"{where}: routingCondition 只允许 output / op / value / values 键，多余键：{sorted(unknown)}"
+            f"{where}: routingCondition only allows the keys output / op / value / values;"
+            f" unexpected keys: {sorted(unknown)}"
         )
         return
     output = atom.get("output")
     if not isinstance(output, str) or output == "":
-        errors.append(f"{where}: routingCondition.output 必须是非空字符串")
+        errors.append(f"{where}: routingCondition.output must be a non-empty string")
         return
     signal = signals.get(output)
     if signal is None:
         errors.append(
-            f"{where}: routingCondition.output 引用了不可作条件的条目 {output!r}"
-            f"（可选项：{'、'.join(sorted(signals)) or '（本步骤没有可作条件的声明条目）'}；"
-            "内置条目与 object 条目不做路由条件）"
+            f"{where}: routingCondition.output references the entry {output!r}, which cannot"
+            f" be a condition (usable: {', '.join(sorted(signals)) or 'this step has none'};"
+            " built-in entries and object entries are not routing conditions)"
         )
         return
     op = atom.get("op")
     if op not in CONDITION_OPERATORS:
         errors.append(
-            f"{where}: routingCondition.op 只允许 {'/'.join(CONDITION_OPERATORS)}，实际是 {op!r}"
+            f"{where}: routingCondition.op must be one of"
+            f" {'/'.join(CONDITION_OPERATORS)}, got {op!r}"
         )
         return
     domain = signal["domain"]
@@ -389,21 +399,22 @@ def _validate_routing_atom(
     has_value = "value" in atom
     if domain == "list":
         if op in ("match", "in"):
-            errors.append(f"{where}: 清单条目 {output!r} 只允许 contains / contains_any")
+            errors.append(f"{where}: the list entry {output!r} only allows contains / contains_any")
             return
         if op == "contains":
             if not has_value or not isinstance(atom.get("value"), str):
-                errors.append(f"{where}: contains 的 value 必须是字符串")
+                errors.append(f"{where}: the value of contains must be a string")
             return
         items = atom.get("values") if has_values else None
         checked = _operand_list(items, where=where, label="contains_any", errors=errors)
         if checked is not None and any(not isinstance(v, str) for v in checked):
-            errors.append(f"{where}: contains_any 的操作数每一项都必须是字符串")
+            errors.append(f"{where}: every operand of contains_any must be a string")
         return
     # scalar-ish domains (enum / number / boolean / string)
     if op in ("contains", "contains_any"):
         errors.append(
-            f"{where}: 标量条目 {output!r} 不允许 contains / contains_any（清单条目专用）"
+            f"{where}: the scalar entry {output!r} does not allow contains / contains_any"
+            " (list entries only)"
         )
         return
     if op == "in":
@@ -416,21 +427,24 @@ def _validate_routing_atom(
             bad = [v for v in checked if v not in enum_values]
             if bad:
                 errors.append(
-                    f"{where}: in 的取值 {bad} 不在条目 {output!r} 的枚举 {enum_values} 内"
+                    f"{where}: the in values {bad} are not in the enum {enum_values}"
+                    f" of the entry {output!r}"
                 )
         else:
             scalar_type = signal.get("scalar_type")
             if scalar_type == "number" and any(
                 not isinstance(v, (int, float)) or isinstance(v, bool) for v in checked
             ):
-                errors.append(f"{where}: 条目 {output!r} 是 number，in 的操作数每一项都必须是数字")
+                errors.append(
+                    f"{where}: entry {output!r} is number; every in operand must be a number"
+                )
             elif scalar_type == "boolean" and any(not isinstance(v, bool) for v in checked):
                 errors.append(
-                    f"{where}: 条目 {output!r} 是 boolean，in 的操作数每一项都必须是布尔值"
+                    f"{where}: entry {output!r} is boolean; every in operand must be a boolean"
                 )
             elif scalar_type == "string" and any(not isinstance(v, str) for v in checked):
                 errors.append(
-                    f"{where}: 条目 {output!r} 是 string，in 的操作数每一项都必须是字符串"
+                    f"{where}: entry {output!r} is string; every in operand must be a string"
                 )
         return
     # match
@@ -439,18 +453,21 @@ def _validate_routing_atom(
         enum_values = signal.get("enum_values") or []
         if operand not in enum_values:
             errors.append(
-                f"{where}: 字面量 {operand!r} 不在条目 {output!r} 的枚举 {enum_values} 内"
+                f"{where}: the literal {operand!r} is not in the enum {enum_values}"
+                f" of the entry {output!r}"
             )
     else:
         scalar_type = signal.get("scalar_type")
         if scalar_type == "number" and (
             not isinstance(operand, (int, float)) or isinstance(operand, bool)
         ):
-            errors.append(f"{where}: 条目 {output!r} 是 number，match 的 value 必须是数字")
+            errors.append(f"{where}: entry {output!r} is number; the match value must be a number")
         elif scalar_type == "boolean" and not isinstance(operand, bool):
-            errors.append(f"{where}: 条目 {output!r} 是 boolean，match 的 value 必须是布尔值")
+            errors.append(
+                f"{where}: entry {output!r} is boolean; the match value must be a boolean"
+            )
         elif scalar_type == "string" and not isinstance(operand, str):
-            errors.append(f"{where}: 条目 {output!r} 是 string，match 的 value 必须是字符串")
+            errors.append(f"{where}: entry {output!r} is string; the match value must be a string")
 
 
 def _validate_routing_table(
@@ -464,103 +481,121 @@ def _validate_routing_table(
 ) -> None:
     """The step's single routing table validation: rule shapes, the structural rules of the default / true rules, target legality."""
     if not isinstance(rules, list) or not rules:
-        errors.append(f"{where}: routing 必须是非空规则列表")
+        errors.append(f"{where}: routing must be a non-empty list of rules")
         return
     is_detector = steps.get(step_id, {}).get("type") in (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE)
     default_positions: list[int] = []
     for index, rule in enumerate(rules):
         rule_where = f"{where}[{index}]"
         if not isinstance(rule, dict):
-            errors.append(f"{rule_where}: 规则必须是对象")
+            errors.append(f"{rule_where}: a rule must be an object")
             continue
         unknown = set(rule) - {"when", "to", "continue", "reset"}
         if unknown:
             errors.append(
-                f"{rule_where}: 规则只允许 when / to / continue / reset 键，多余键：{sorted(unknown)}"
+                f"{rule_where}: a rule only allows the keys when / to / continue / reset;"
+                f" unexpected keys: {sorted(unknown)}"
             )
         when = rule.get("when", ...)
         if when is ...:
-            errors.append(f"{rule_where}: 缺少 when 字段")
+            errors.append(f"{rule_where}: the when field is missing")
         elif when is True:
             # detector 拒收 when:true（Issue #169）：detector 的存在意义就是对
             # 内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果
             if is_detector:
                 if steps.get(step_id, {}).get("type") == FOR_EACH_TYPE:
-                    errors.append(f"{rule_where}: for_each 必须按 has_item 布尔值路由")
+                    errors.append(f"{rule_where}: for_each must route on the has_item boolean")
                 else:
                     errors.append(
-                        f"{rule_where}: loop_count_detector 的路由规则只允许 loop 条件"
-                        '（{"output": "loop", "op": "match", "value": true/false}），'
-                        "不允许 when=true（无条件表 = 建了检测器却不看结果）"
+                        f"{rule_where}: the routing rules of a loop_count_detector only allow"
+                        ' conditions on loop ({"output": "loop", "op": "match",'
+                        ' "value": true/false}); when=true is not allowed (an unconditional'
+                        " table means the detector's result is never checked)"
                     )
             # true is exclusive: an unconditional table admits no other when
             elif len(rules) != 1:
                 errors.append(
-                    f"{rule_where}: when=true 只能独占一张表（纯 always 步骤）；"
-                    "混合表的兜底规则请用 otherwise，「条件并行 + 无条件并行」请用 to 列表"
+                    f"{rule_where}: when=true must be a table's only rule (a pure always step);"
+                    " use otherwise as the fallback rule of a mixed table, and a to list for"
+                    " conditional parallel plus unconditional parallel"
                 )
         elif when == DEFAULT_BRANCH_WHEN:
             default_positions.append(index)
         elif isinstance(when, list):
             if not when:
-                errors.append(f"{rule_where}: when 条件列表不允许为空（无条件请写 true）")
+                errors.append(
+                    f"{rule_where}: the when condition list must not be empty"
+                    " (use true when unconditional)"
+                )
             else:
                 for atom in when:
                     _validate_routing_atom(atom, signals=signals, errors=errors, where=rule_where)
         else:
             errors.append(
-                f'{rule_where}: when 只允许 true / "otherwise" / routingCondition 列表，实际是 {when!r}'
+                f'{rule_where}: when only allows true / "otherwise" / a routingCondition'
+                f" list, got {when!r}"
             )
         continue_flag = rule.get("continue")
         if continue_flag is not None and not isinstance(continue_flag, bool):
-            errors.append(f"{rule_where}: continue 必须是布尔值")
+            errors.append(f"{rule_where}: continue must be a boolean")
         target = rule.get("to", ...)
         if target is ...:
-            errors.append(f"{rule_where}: 缺少 to 字段")
+            errors.append(f"{rule_where}: the to field is missing")
         elif target == END_LITERAL:
             if continue_flag is True:
                 errors.append(
-                    f'{rule_where}: 声明 continue 的规则其 to 不允许是 "end"'
-                    "（命中即收尾，不存在后续）"
+                    f'{rule_where}: a rule with continue must not use to "end"'
+                    " (a hit ends the run; nothing follows)"
                 )
         elif isinstance(target, list):
             if not target:
-                errors.append(f"{rule_where}: to 列表不允许为空")
+                errors.append(f"{rule_where}: the to list must not be empty")
             else:
                 for item in target:
                     if item == END_LITERAL:
                         errors.append(
-                            f'{rule_where}: to 列表不允许混入 "end"（分流要么进入步骤、要么收尾，不得混用）'
+                            f'{rule_where}: the to list must not mix in "end" (a fan-out'
+                            " either enters steps or ends the run, never both)"
                         )
                     elif not isinstance(item, str):
                         errors.append(
-                            f"{rule_where}: to 列表的每一项都必须是步骤 id，实际是 {_type_name(item)}"
+                            f"{rule_where}: every item of the to list must be a step id,"
+                            f" got {_type_name(item)}"
                         )
                     elif item not in steps:
-                        errors.append(f"{rule_where}: to 列表引用了未声明的步骤 {item!r}")
+                        errors.append(
+                            f"{rule_where}: the to list references an undeclared step: {item!r}"
+                        )
                 string_items = [t for t in target if isinstance(t, str)]
                 if len(set(string_items)) != len(string_items):
-                    errors.append(f"{rule_where}: to 列表不允许重复的步骤 id")
+                    errors.append(f"{rule_where}: the to list must not contain duplicate step ids")
         elif isinstance(target, str) and target in steps:
             pass
         else:
             errors.append(
-                f'{rule_where}: to 只允许已声明步骤 id / 步骤 id 列表 / "end"，实际是 {target!r}'
+                f'{rule_where}: to only allows a declared step id / a list of step ids / "end",'
+                f" got {target!r}"
             )
         # reset 声明校验（Issue #158）：在进入被探测步骤的转移上宣告新一轮循环
         # 开始（走这条边时把 watch 该目标的 detector 轮内计数归零）
         reset_flag = rule.get("reset")
         if reset_flag is not None and not isinstance(reset_flag, bool):
-            errors.append(f"{rule_where}: reset 必须是布尔值")
+            errors.append(f"{rule_where}: reset must be a boolean")
         elif reset_flag is True:
             if continue_flag is True:
-                errors.append(f"{rule_where}: reset 不允许与 continue 组合（重置只针对单目标进入）")
+                errors.append(
+                    f"{rule_where}: reset must not combine with continue"
+                    " (a reset applies to entering a single target)"
+                )
             if isinstance(target, list):
                 errors.append(
-                    f"{rule_where}: reset 只允许单目标规则（to 为单个步骤 id），不允许目标列表"
+                    f"{rule_where}: reset only allows a single-target rule (to is a single"
+                    " step id), not a target list"
                 )
             elif target == END_LITERAL:
-                errors.append(f'{rule_where}: reset 不允许指向 "end"（收尾没有进入语义）')
+                errors.append(
+                    f'{rule_where}: reset must not point to "end" (ending the run enters nothing)'
+                )
             elif isinstance(target, str) and target in steps:
                 watched = any(
                     isinstance(s, dict)
@@ -570,17 +605,20 @@ def _validate_routing_table(
                 )
                 if not watched:
                     errors.append(
-                        f"{rule_where}: reset 的目标 {target!r} 不是任何 loop_count_detector 的 "
-                        "watch（重置只在进入被探测步骤的转移上有意义）"
+                        f"{rule_where}: the reset target {target!r} is not the watch of any"
+                        " loop_count_detector (a reset only makes sense on a transition into"
+                        " the watched step)"
                     )
     # The structural rules of the default rule
     if len(default_positions) > 1:
-        errors.append(f"{where}: otherwise 规则至多一条，实际是 {len(default_positions)} 条")
+        errors.append(
+            f"{where}: at most one otherwise rule is allowed, got {len(default_positions)}"
+        )
     for pos in default_positions:
         if pos != len(rules) - 1:
-            errors.append(f"{where}: otherwise 规则必须是该表的最后一条")
+            errors.append(f"{where}: the otherwise rule must be the last rule of the table")
         if isinstance(rules[pos], dict) and rules[pos].get("continue") is not None:
-            errors.append(f"{where}: otherwise 规则不允许声明 continue")
+            errors.append(f"{where}: the otherwise rule must not declare continue")
 
 
 def _validate_loop_count_detector(
@@ -602,20 +640,27 @@ def _validate_loop_count_detector(
     """
     watch = step.get("watch")
     if not isinstance(watch, str) or watch not in steps:
-        errors.append(f"{where}: watch 必须是已声明的步骤 id，实际是 {watch!r}")
+        errors.append(f"{where}: watch must be a declared step id, got {watch!r}")
     elif watch == step_id:
-        errors.append(f"{where}: watch 不允许是自身（环内自检无法推进）")
+        errors.append(
+            f"{where}: watch must not be the step itself"
+            " (a self-check inside the loop never advances)"
+        )
     limit = step.get("limit")
     low, high = LOOP_LIMIT_RANGE
     if not isinstance(limit, int) or isinstance(limit, bool) or not low <= limit <= high:
-        errors.append(f"{where}: limit 必须在 [{low}, {high}] 内")
+        errors.append(f"{where}: limit must be within [{low}, {high}]")
     if step.get("outputs") is not None:
         errors.append(
-            f"{where}: loop_count_detector 不声明 outputs（判断输出是机制内置的布尔条目 loop，"
-            '路由条件写 {"output": "loop", "op": "match", "value": true/false}）'
+            f"{where}: loop_count_detector declares no outputs (its decision output is the"
+            ' built-in boolean entry loop; write the routing condition as {"output": "loop",'
+            ' "op": "match", "value": true/false})'
         )
     if step.get("condition") is not None:
-        errors.append(f"{where}: 嵌套 condition 声明已废除，字段拍平为 watch / limit（Issue #137）")
+        errors.append(
+            f"{where}: the nested condition declaration is removed; the fields are flattened"
+            " into watch / limit (Issue #137)"
+        )
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -727,8 +772,9 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
             )
             if self_reset and isinstance(limit, int) and limit >= 2:
                 warnings.append(
-                    f"步骤 {step_id}: 判 false 回 {watch!r} 的规则声明了 reset"
-                    f"（limit={limit} 时轮内计数每次归零，检测器恒判 false，循环达不到上限）"
+                    f"step {step_id}: the rule that returns to {watch!r} on false declares reset"
+                    f" (with limit={limit} the per-round count resets on every pass, the"
+                    " detector always judges false, and the loop never reaches its limit)"
                 )
         # Per-signal coverage over the rules' atoms
         covered: dict[str, set[str]] = {}
@@ -759,14 +805,15 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
                 ]
                 if missing:
                     warnings.append(
-                        f"步骤 {step_id} 的条目 {output!r} 分支未覆盖取值：{'、'.join(missing)}"
-                        "（该取值出现时无路可走，整轮失败）"
+                        f"step {step_id}: branches on entry {output!r} do not cover the values:"
+                        f" {', '.join(missing)} (when such a value appears no rule fires and"
+                        " the whole round fails)"
                     )
             else:
                 warnings.append(
-                    f"步骤 {step_id} 的条目 {output!r} 是开放取值，"
-                    "分支既无 otherwise 默认分支也无 when=true 分支"
-                    "（未覆盖的取值会整轮失败）"
+                    f"step {step_id}: entry {output!r} has open values; the branches carry"
+                    " neither an otherwise default rule nor a when=true rule (an uncovered"
+                    " value fails the whole round)"
                 )
         # Same-target ordering shadowing (only the first no-continue rule fires)
         seen_targets: dict[str, int] = {}
@@ -777,15 +824,16 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
             for target in targets:
                 if target in seen_targets and seen_targets[target] != index:
                     warnings.append(
-                        f"步骤 {step_id}: 目标 {target!r} 有多条不带 continue 的规则，"
-                        f"仅首条（第 {seen_targets[target] + 1} 条）可达（排序即优先级）"
+                        f"step {step_id}: target {target!r} has multiple rules without continue;"
+                        f" only the first (rule {seen_targets[target] + 1}) is reachable"
+                        " (order is priority)"
                     )
                     break
                 seen_targets.setdefault(target, index)
     if isinstance(entry, str) and entry in steps:
         reachable = _reachable_steps(entry, _table_edges(tables_by_step))
         for step_id in sorted(set(steps) - reachable):
-            warnings.append(f"步骤 {step_id}: 从 entry 不可达（运行期不会执行）")
+            warnings.append(f"step {step_id}: not reachable from entry (never runs)")
     return warnings
 
 
@@ -836,22 +884,24 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
     old_rules = migrated.pop("transitions")
     notes: list[str] = []
     if not isinstance(old_rules, list):
-        return migrated, ["旧 transitions 字段不是列表，已直接移除"]
+        return migrated, ["the legacy transitions field is not a list; removed outright"]
     steps = migrated.get("steps") or {}
     for rule in old_rules:
         if not isinstance(rule, dict):
-            notes.append("一条旧规则不是对象，已丢弃")
+            notes.append("a legacy rule is not an object; dropped")
             continue
         from_id = rule.get("from")
         step = steps.get(from_id) if isinstance(from_id, str) else None
         if not isinstance(step, dict):
-            notes.append(f"旧规则 from={from_id!r} 不是已声明步骤，已丢弃")
+            notes.append(f"legacy rule from={from_id!r} is not a declared step; dropped")
             continue
         when = rule.get("when")
         target = rule.get("to")
         if target == "failed":
             notes.append(
-                f'步骤 {from_id} 的 to:"failed" 规则已丢弃（v3 无失败终止目标；业务终止改为 Result 取值路由）'
+                f'the to:"failed" rule of step {from_id} was dropped (v3 has no'
+                " failed-termination target; business termination moved to routing on the"
+                " Result value)"
             )
             continue
         if target is None:
@@ -867,11 +917,12 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
             output_keys = [k for k in when if k.startswith("output.")]
             if "status" in when:
                 notes.append(
-                    f"步骤 {from_id} 的 status 条件已丢弃（v3 中 job 失败不进路由，由 on_abnormal_exit 处理）"
+                    f"the status condition of step {from_id} was dropped (in v3 a job failure"
+                    " does not enter routing; on_abnormal_exit handles it)"
                 )
             if not output_keys:
                 if "status" not in when:
-                    notes.append(f"步骤 {from_id} 的一条条件规则无法识别，已丢弃")
+                    notes.append(f"a condition rule of step {from_id} was unrecognized; dropped")
                     continue
                 # A status-only rule degrades to an unconditional rule — but never a
                 # duplicate: a when=true rule already present covers it (two status
@@ -881,7 +932,8 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
                     isinstance(b, dict) and b.get("when") is True for b in existing
                 ):
                     notes.append(
-                        f"步骤 {from_id} 的一条 status 条件已丢弃（该步骤已有 when=true 分支，无需重复降级）"
+                        f"a status condition of step {from_id} was dropped (the step already"
+                        " has a when=true rule; no duplicate downgrade is needed)"
                     )
                     continue
                 rule_when = True  # a status-only rule degrades to unconditional
@@ -889,18 +941,23 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
                 result_name = output_keys[0][len("output.") :]
                 if len(output_keys) > 1:
                     notes.append(
-                        f"步骤 {from_id} 的一条多键 AND 条件按第一键 {result_name!r} 迁移"
-                        "（v3 分支条件只作用于单个结果）"
+                        f"a multi-key AND condition of step {from_id} was migrated by its"
+                        f" first key {result_name!r} (a v3 branch condition acts on a single"
+                        " result only)"
                     )
                 rule_when = when[output_keys[0]]
         # max_loops / message are not representable in v3
         if rule.get("max_loops") is not None:
             notes.append(
-                f"步骤 {from_id} 的 max_loops={rule.get('max_loops')} 已丢弃"
-                "（v3 循环上限改用 type=condition 的 loop 检查步骤显式表达）"
+                f"max_loops={rule.get('max_loops')} of step {from_id} was dropped"
+                " (in v3 a loop cap is spelled explicitly with a type=condition loop check"
+                " step)"
             )
         if rule.get("message") is not None:
-            notes.append(f"步骤 {from_id} 规则上的 message 已丢弃（v3 无失败终止目标）")
+            notes.append(
+                f"the message on a rule of step {from_id} was dropped"
+                " (v3 has no failed-termination target)"
+            )
         branch = {"when": rule_when, "to": target}
         if rule.get("continue"):
             branch["continue"] = True
@@ -924,7 +981,8 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
             entry = next((e for e in entries if e.get("name") == result_name), None)
             if entry is None:
                 notes.append(
-                    f"步骤 {from_id} 的条件引用了未声明条目 {result_name!r}，该分支挂到 response 表"
+                    f"a condition of step {from_id} references the undeclared entry"
+                    f" {result_name!r}; the branch goes to the response table"
                 )
                 routing = step.setdefault("routing", [])
             else:
@@ -937,7 +995,7 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
     """The detector rename pass (Issue #137): early-v3 condition steps to the flat form.
 
     `{"type": "condition", "condition": {"kind": "loop", "watch", "limit", "when_true"},
-       "outputs": [两值 enum(带 routing)]}` becomes
+       "outputs": [two-value enum (with routing)]}` becomes
     `{"type": "loop_count_detector", "watch", "limit"}` — the enum entry drops
     wholesale and its routing branches rewrite the old true-value / other-value
     literals to "true" / "false" on the step-level routing table. Steps that do
@@ -954,7 +1012,9 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
         condition = step.get("condition")
         if not isinstance(condition, dict) or condition.get("kind") != "loop":
             notes.append(
-                f"步骤 {step_id}: 旧 type=condition 声明形态不完整（无 kind=loop 的 condition 对象），未自动迁移，保存时会被校验拒收"
+                f"step {step_id}: the legacy type=condition declaration is incomplete (no"
+                " condition object with kind=loop); not migrated automatically, validation"
+                " will reject it on save"
             )
             continue
         watch = condition.get("watch")
@@ -988,8 +1048,9 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
             migrated_step[key] = value
         steps[step_id] = migrated_step
         notes.append(
-            f"步骤 {step_id}: type=condition（嵌套 condition + 两值 enum 条目）已迁移为"
-            f" type=loop_count_detector（字段拍平 watch/limit，输出改隐式 true/false，路由字面量同步改写）"
+            f"step {step_id}: type=condition (nested condition + two-value enum entry) was"
+            " migrated to type=loop_count_detector (fields flattened into watch/limit, the"
+            " output becomes the implicit true/false, routing literals rewritten accordingly)"
         )
     return notes
 
@@ -1132,15 +1193,17 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                 next_entry["format"] = {"type": "string"}
                 kept_outputs.append(next_entry)
                 notes.append(
-                    f"步骤 {step_id}: origin 条目 {name!r}（append/once）已转为 string 提取条目"
-                    "（值从回复全文变为提取值，语义有微调，请人工确认）"
+                    f"step {step_id}: the origin entry {name!r} (append/once) became a string"
+                    " extraction entry (the value changed from the full reply to the"
+                    " extracted value; the semantics shifted slightly, please review)"
                 )
             else:
                 if isinstance(name, str) and name != "":
                     rename_map[name] = f"{step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}"
                 notes.append(
-                    f"步骤 {step_id}: origin 条目 {name!r} 已删除，引用改写为"
-                    f" {step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}（内置条目承载原文）"
+                    f"step {step_id}: the origin entry {name!r} was removed; references"
+                    f" rewrite to {step_id}{BUILTIN_RESPONSE_KEY_SUFFIX} (the built-in entry"
+                    " carries the raw text)"
                 )
         if kept_outputs:
             step["outputs"] = kept_outputs
@@ -1151,8 +1214,8 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
             if isinstance(entry, dict) and entry.get("via") is not None:
                 dropped_via = entry.pop("via")
                 notes.append(
-                    f"步骤 {step_id}: 条目 {entry.get('name')!r} 的 via={dropped_via!r} 已丢弃"
-                    "（v4 formatter 通道由引擎自动选择）"
+                    f"step {step_id}: via={dropped_via!r} of entry {entry.get('name')!r} was"
+                    " dropped (in v4 the engine picks the formatter channel)"
                 )
 
         # ---- routing tables merge into one step-owned table ----
@@ -1183,7 +1246,10 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                     entry_rules.append(next_rule)
                     continue
                 if reason == "unrecognized":
-                    notes.append(f"步骤 {step_id}: 条目 {entry_name!r} 的一条条件无法识别，已丢弃")
+                    notes.append(
+                        f"step {step_id}: a condition of entry {entry_name!r} was unrecognized"
+                        " and dropped"
+                    )
                     continue
                 if when is True:
                     true_rule = _v3_true_rule(
@@ -1230,7 +1296,7 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                 if when == DEFAULT_BRANCH_WHEN:
                     merged.append(dict(branch))
                     continue
-                notes.append(f"步骤 {step_id}: detector 的一条条件无法识别，已丢弃")
+                notes.append(f"step {step_id}: a detector condition was unrecognized and dropped")
                 continue
             if when is True:
                 true_rule = _v3_true_rule(
@@ -1243,8 +1309,9 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                 merged.append(dict(branch))
                 continue
             notes.append(
-                f"步骤 {step_id}: response 表的文本条件（{when!r}）已丢弃"
-                "（v4 原文不做路由条件；按内容分流请声明 enum / boolean 提取条目）"
+                f"step {step_id}: a text condition of the response table ({when!r}) was"
+                " dropped (v4 raw text is not a routing condition; declare an enum / boolean"
+                " extraction entry to route on content)"
             )
         resp_len = len(merged)
         merged.extend(entry_rules)
@@ -1265,7 +1332,8 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     if "deliverables" in migrated:
         dropped = migrated.pop("deliverables")
         notes.append(
-            f"deliverables（{dropped!r}）已丢弃（v4 删除交付物清单——artifacts 池直接可消费）"
+            f"deliverables ({dropped!r}) was dropped (v4 removes the deliverables list - the"
+            " artifacts pool is consumable directly)"
         )
     final_response = migrated.get("final_response")
     if isinstance(final_response, dict) and isinstance(final_response.get("artifact"), str):
@@ -1292,8 +1360,8 @@ def _v3_true_rule(
     next_rule = dict(branch)
     if branch.get("continue"):
         notes.append(
-            f"步骤 {step_id}: 一条 continue+true 分支已丢弃"
-            "（无条件并行的 v4 写法是 to 列表，请手工补写）"
+            f"step {step_id}: a continue+true branch was dropped"
+            " (the v4 spelling of unconditional parallel is a to list; write it by hand)"
         )
         return None
     if table_len == 1:
@@ -1303,8 +1371,9 @@ def _v3_true_rule(
         next_rule["when"] = DEFAULT_BRANCH_WHEN
         return next_rule
     notes.append(
-        f"步骤 {step_id}: 一条非末位且不带 continue 的 when=true 分支已丢弃"
-        "（该形态在 v3 校验下不合法，v3 中其后的分支永不被评估）"
+        f"step {step_id}: a non-trailing when=true branch without continue was dropped"
+        " (that shape was invalid under v3 validation; the branches after it were never"
+        " evaluated in v3)"
     )
     return None
 
@@ -1369,8 +1438,8 @@ def _merge_v4_rules(
         for rule in rules:
             if isinstance(rule, dict) and id(rule) not in unconditional_ids:
                 notes.append(
-                    f'步骤 {step_id}: 与无条件 to="end" 并存的一条规则已丢弃'
-                    "（v3 中该规则永不被评估）"
+                    f'step {step_id}: a rule coexisting with the unconditional to="end" was'
+                    " dropped (that rule was never evaluated in v3)"
                 )
         return [{"when": True, "to": END_LITERAL}]
     unconditional_ids = {id(r) for r in unconditional}
@@ -1418,10 +1487,14 @@ def _merge_v4_rules(
                     union_targets.append(target)
         last_default["to"] = union_targets[0] if len(union_targets) == 1 else list(union_targets)
         merged_rules = [r for r in merged_rules if r not in default_rules[:-1]]
-        notes.append(f"步骤 {step_id}: 多张 v3 表各自的 otherwise 已合并为末位一条（目标取并集）")
+        notes.append(
+            f"step {step_id}: the otherwise rules of several v3 tables were merged into the"
+            " single trailing one (targets unioned)"
+        )
     notes.append(
-        f"步骤 {step_id}: response 表的无条件规则已并入其余规则的 to 列表与 otherwise"
-        "（v3 多表并集语义的 v4 等价拼写）"
+        f"step {step_id}: the response table's unconditional rules were merged into the other"
+        " rules' to lists and the otherwise (the v4 spelling of the v3 multi-table union"
+        " semantics)"
     )
     return merged_rules
 
@@ -1437,7 +1510,8 @@ def _check_key_writers(
         if key not in writers:
             for step_id in reader_steps:
                 errors.append(
-                    f"步骤 {step_id}: extra_inputs 引用的 key {key!r} 没有任何 artifact 写入声明"
+                    f"step {step_id}: the key {key!r} referenced by extra_inputs has no"
+                    " artifact write declaration"
                 )
 
 
@@ -1453,16 +1527,18 @@ def _check_final_response(
     """The final_response validation: only the {"artifact": "<key>"} form; the key must exist in the artifacts pool; after deleting all writer steps of the key, entry must not reach any success-class terminal path (rules-to-end sources and steps without routing tables)."""
     if not isinstance(final_response, dict) or set(final_response) != {"artifact"}:
         errors.append(
-            f'final_response 只允许 {{"artifact": "<key>"}} 形态，实际是 {final_response!r}'
+            f'final_response only allows the {{"artifact": "<key>"}} form, got {final_response!r}'
         )
         return
     key = final_response["artifact"]
     if not isinstance(key, str) or key == "":
-        errors.append("final_response.artifact 必须是非空字符串")
+        errors.append("final_response.artifact must be a non-empty string")
         return
     writer_steps = writers.get(key, [])
     if not writer_steps:
-        errors.append(f"final_response 引用的 key {key!r} 不在 artifacts 池内（无任何写入方）")
+        errors.append(
+            f"the key {key!r} referenced by final_response is not in the artifacts pool (no writer)"
+        )
         return
     if entry in writer_steps:
         return
@@ -1482,9 +1558,9 @@ def _check_final_response(
     bad = sorted(success_terminals & reachable)
     if bad:
         errors.append(
-            f"删除 key {key!r} 的写入步骤（{', '.join(writer_steps)}）后，"
-            f"entry 仍可达成功类终态路径（{', '.join(bad)}），"
-            f"final_response 可能取不到值"
+            f"after deleting the writer steps of key {key!r} ({', '.join(writer_steps)}),"
+            f" entry still reaches a success-class terminal path ({', '.join(bad)});"
+            " final_response may get no value"
         )
 
 
@@ -1494,22 +1570,26 @@ def validate_template(
     """The full static validation of a v4 template. Violations raise TemplateInvalid (errors = all violation descriptions)."""
     errors: list[str] = []
     if not isinstance(body, dict):
-        raise TemplateInvalid([f"模板必须是 JSON 对象，实际是 {_type_name(body)}"])
+        raise TemplateInvalid([f"the template must be a JSON object, got {_type_name(body)}"])
 
     # ---- template name (the __ prefix is reserved for the system implicit-template namespace) ----
     name = body.get("name")
     if not isinstance(name, str) or name == "":
-        errors.append("name 必须是非空字符串")
+        errors.append("name must be a non-empty string")
     elif name.startswith("__"):
-        errors.append("name 不允许以 __ 开头（该前缀保留给系统隐式模板）")
+        errors.append(
+            "name must not start with __ (the prefix is reserved for system implicit templates)"
+        )
 
     if "transitions" in body:
         errors.append(
-            "顶层 transitions 已废除（v3）：路由表声明在各步骤的 routing；旧模板请经迁移写入"
+            "the top-level transitions field is removed (v3): routing tables are declared on"
+            " each step's routing; legacy templates go through migration on write"
         )
     if "deliverables" in body:
         errors.append(
-            "deliverables 已废除（v4）：artifacts 池直接可消费（extra_inputs / final_response 引用产物 key）"
+            "the deliverables field is removed (v4): the artifacts pool is consumable"
+            " directly (extra_inputs / final_response reference artifact keys)"
         )
 
     entry = body.get("entry")
@@ -1517,10 +1597,10 @@ def validate_template(
     # ---- steps ----
     steps = body.get("steps")
     if not isinstance(steps, dict) or not steps:
-        errors.append("steps 必须是非空对象")
+        errors.append("steps must be a non-empty object")
         steps = {}
     elif len(steps) > MAX_STEPS:
-        errors.append(f"步骤数不允许超过 {MAX_STEPS}，实际是 {len(steps)}")
+        errors.append(f"the step count must not exceed {MAX_STEPS}, got {len(steps)}")
 
     artifact_writers: dict[str, list[str]] = {}  # key -> writer step list
     artifact_owner: dict[str, str] = {}  # key -> first declaring step
@@ -1529,35 +1609,40 @@ def validate_template(
 
     for step_id, step in steps.items():
         if not isinstance(step_id, str) or not STEP_ID_PATTERN.match(step_id):
-            errors.append(f"步骤名 {step_id!r} 不合法（须匹配 {STEP_ID_PATTERN.pattern}）")
+            errors.append(
+                f"step name {step_id!r} is invalid (must match {STEP_ID_PATTERN.pattern})"
+            )
             continue
         if step_id in RESERVED_STEP_IDS:
-            errors.append(f"步骤名 {step_id!r} 是保留字")
+            errors.append(f"step name {step_id!r} is reserved")
         if step_id.endswith(FORMATTER_SLOT_SUFFIX):
-            errors.append(f"步骤名 {step_id!r} 不允许以 {FORMATTER_SLOT_SUFFIX} 结尾（保留后缀）")
+            errors.append(
+                f"step name {step_id!r} must not end with {FORMATTER_SLOT_SUFFIX} (reserved suffix)"
+            )
         if not isinstance(step, dict):
-            errors.append(f"步骤 {step_id}: 定义必须是对象")
+            errors.append(f"step {step_id}: the definition must be an object")
             continue
-        where = f"步骤 {step_id}"
+        where = f"step {step_id}"
         if "step_response" in step:
             response_config = step["step_response"]
             if not isinstance(response_config, dict):
-                errors.append(f"{where}: step_response 必须是对象")
+                errors.append(f"{where}: step_response must be an object")
             else:
                 unknown = set(response_config) - {"consume"}
                 if unknown:
                     errors.append(
-                        f"{where}: step_response 只允许 consume，多余键：{sorted(unknown)}"
+                        f"{where}: step_response only allows consume; unexpected keys:"
+                        f" {sorted(unknown)}"
                     )
                 if response_config.get("consume", CONSUME_ALWAYS) not in CONSUME_MODES:
-                    errors.append(f"{where}: step_response.consume 只允许 always/once")
+                    errors.append(f"{where}: step_response.consume only allows always/once")
         step_type = step.get("type", "agent")
         if step_type not in STEP_TYPES:
-            errors.append(f"{where}: type 只允许 {'/'.join(STEP_TYPES)}，实际是 {step_type!r}")
+            errors.append(f"{where}: type must be one of {'/'.join(STEP_TYPES)}, got {step_type!r}")
             step_type = "agent"
         if step_type in (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE):
             if step.get("config") is not None and not _is_blank(step.get("config")):
-                errors.append(f"{where}: {step_type} 步骤不允许声明 config（无提示词）")
+                errors.append(f"{where}: a {step_type} step must not declare config (no prompt)")
             for field in (
                 "provider",
                 "agent",
@@ -1572,45 +1657,52 @@ def validate_template(
                 "extra_inputs",
             ):
                 if step.get(field) is not None:
-                    errors.append(f"{where}: {step_type} 步骤不允许声明 {field}")
+                    errors.append(f"{where}: a {step_type} step must not declare {field}")
             if step_type == LOOP_COUNT_DETECTOR_TYPE:
                 _validate_loop_count_detector(
                     step, step_id=step_id, steps=steps, errors=errors, where=where
                 )
             else:
                 if not isinstance(step.get("items"), str) or not step["items"]:
-                    errors.append(f"{where}: items 必须引用一个 list 产物")
+                    errors.append(f"{where}: items must reference a list artifact")
                 if step.get("outputs") is not None:
-                    errors.append(f"{where}: for_each 不允许声明 outputs（输出由引擎提供）")
+                    errors.append(
+                        f"{where}: for_each must not declare outputs (the engine provides them)"
+                    )
                 if step.get("watch") is not None or step.get("limit") is not None:
-                    errors.append(f"{where}: for_each 不允许声明 watch / limit")
+                    errors.append(f"{where}: for_each must not declare watch / limit")
         else:
             # config is required and non-blank
             if _is_blank(step.get("config")):
-                errors.append(f"{where}: config 必填且不能是空白")
+                errors.append(f"{where}: config is required and must not be blank")
         if step_type == "human":
             for field in ("provider", "agent", "thought_level", "model"):
                 if step.get(field) is not None:
-                    errors.append(f"{where}: human 步骤不允许声明 {field}")
+                    errors.append(f"{where}: a human step must not declare {field}")
             if step.get("timeout_seconds") is not None:
-                errors.append(f"{where}: human 步骤不允许声明 timeout_seconds")
+                errors.append(f"{where}: a human step must not declare timeout_seconds")
             outputs = step.get("outputs")
             if outputs is not None:
                 if not isinstance(outputs, list):
-                    errors.append(f"{where}: human 步骤的 outputs 必须是列表")
+                    errors.append(f"{where}: outputs of a human step must be a list")
                 else:
                     for human_entry in outputs:
                         if not isinstance(human_entry, dict):
-                            errors.append(f"{where}: human 步骤的 outputs 每一项必须是对象")
+                            errors.append(
+                                f"{where}: every item of a human step's outputs must be an object"
+                            )
                             continue
                         fmt = human_entry.get("format")
                         if not (isinstance(fmt, dict) and fmt.get("type") == "enum"):
                             errors.append(
-                                f"{where}: human 步骤的 outputs 条目只允许 enum 类型"
-                                "（提交选项校验；原文由内置条目承载）"
+                                f"{where}: entries of a human step's outputs must be enum type"
+                                " only (validates the submit choice; the raw text lives in the"
+                                " built-in entry)"
                             )
                         if human_entry.get("via") is not None:
-                            errors.append(f"{where}: human 步骤的 outputs 条目不允许声明 via")
+                            errors.append(
+                                f"{where}: entries of a human step's outputs must not declare via"
+                            )
             default_value = step.get("default_value")
             if default_value is not None:
                 enum_values: list[str] = []
@@ -1623,15 +1715,15 @@ def validate_template(
                         if isinstance(values, list):
                             enum_values.extend(value for value in values if isinstance(value, str))
                 if not isinstance(default_value, str) or default_value not in enum_values:
-                    errors.append(f"{where}: default_value 必须是 human enum 的一个取值")
+                    errors.append(f"{where}: default_value must be one of the human enum's values")
         elif step_type == "agent":
             # The agent step provider is required (write time is the only validation point, Issue #201):
             # publishing and the engine no longer fall back to the session default for step providers.
             if not isinstance(step.get("provider"), str) or step.get("provider") == "":
-                errors.append(f"{where}: agent 步骤必须声明 provider（非空字符串）")
+                errors.append(f"{where}: an agent step must declare a provider (non-empty string)")
             scope = step.get("conversation_scope", "step")
             if scope not in ("step", "item"):
-                errors.append(f"{where}: conversation_scope 只允许 step/item")
+                errors.append(f"{where}: conversation_scope must be one of step/item")
             if scope == "item":
                 item_inputs = [
                     key
@@ -1642,15 +1734,18 @@ def validate_template(
                     and steps[key[:-5]].get("type") == FOR_EACH_TYPE
                 ]
                 if len(item_inputs) != 1:
-                    errors.append(f"{where}: 每项新对话需要恰好一个 for_each.item 输入")
+                    errors.append(
+                        f"{where}: a per-item new conversation needs exactly one"
+                        " for_each.item input"
+                    )
         elif step.get("conversation_scope") is not None:
-            errors.append(f"{where}: conversation_scope 只适用于 agent 步骤")
+            errors.append(f"{where}: conversation_scope only applies to agent steps")
         if step_type != "human" and step.get("default_value") is not None:
-            errors.append(f"{where}: default_value 只适用于 human 步骤")
+            errors.append(f"{where}: default_value only applies to human steps")
         # Form checks of the remaining optional fields (agent / human steps)
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):
-                errors.append(f"{where}: agent 必须是字符串或 null")
+                errors.append(f"{where}: agent must be a string or null")
             agent_value = step.get("agent")
             step_provider = step.get("provider")
             if (
@@ -1663,37 +1758,39 @@ def validate_template(
                 available = agent_ids_by_provider.get(step_provider) or []
                 if available and agent_value not in available:
                     errors.append(
-                        f"{where}: agent {agent_value!r} 不是 provider {step_provider}"
-                        f" 的可用 agent（可用：{', '.join(available)}）"
+                        f"{where}: agent {agent_value!r} is not an available agent of provider"
+                        f" {step_provider} (available: {', '.join(available)})"
                     )
             if step.get("workdir") is not None and not isinstance(step.get("workdir"), str):
-                errors.append(f"{where}: workdir 必须是字符串或 null")
+                errors.append(f"{where}: workdir must be a string or null")
             if step.get("thought_level") is not None and not isinstance(
                 step.get("thought_level"), str
             ):
-                errors.append(f"{where}: thought_level 必须是字符串或 null")
+                errors.append(f"{where}: thought_level must be a string or null")
             if step.get("model") is not None and not isinstance(step.get("model"), str):
-                errors.append(f"{where}: model 必须是字符串或 null")
+                errors.append(f"{where}: model must be a string or null")
             join = step.get("join")
             if join is not None and join not in JOIN_VALUES:
-                errors.append(f"{where}: join 只允许 {'/'.join(JOIN_VALUES)}，实际是 {join!r}")
+                errors.append(f"{where}: join must be one of {'/'.join(JOIN_VALUES)}, got {join!r}")
             step_mode = step.get("mode")
             if step_mode is not None and step_mode not in MODE_VALUES:
-                errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
+                errors.append(
+                    f"{where}: mode must be one of {'/'.join(MODE_VALUES)}, got {step_mode!r}"
+                )
             human_mode = step.get("on_human_request")
             if human_mode is not None:
                 if step_type == "human":
-                    errors.append(f"{where}: human 步骤不允许声明 on_human_request")
+                    errors.append(f"{where}: a human step must not declare on_human_request")
                 elif human_mode not in SUPPORTED_ON_HUMAN_REQUEST_MODES:
                     errors.append(
-                        f"{where}: on_human_request 只允许 "
-                        f"{' / '.join(SUPPORTED_ON_HUMAN_REQUEST_MODES)}，实际是 {human_mode!r}"
+                        f"{where}: on_human_request must be one of"
+                        f" {' / '.join(SUPPORTED_ON_HUMAN_REQUEST_MODES)}, got {human_mode!r}"
                     )
             timeout = step.get("timeout_seconds")
             if timeout is not None and (
                 not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
             ):
-                errors.append(f"{where}: timeout_seconds 必须是正数或 null")
+                errors.append(f"{where}: timeout_seconds must be a positive number or null")
             retries = step.get("format_retries")
             if retries is not None:
                 low, high = FORMAT_RETRIES_RANGE
@@ -1702,12 +1799,12 @@ def validate_template(
                     or isinstance(retries, bool)
                     or not low <= retries <= high
                 ):
-                    errors.append(f"{where}: format_retries 必须在 [{low}, {high}] 内")
+                    errors.append(f"{where}: format_retries must be within [{low}, {high}]")
         # Output entries
         outputs = step.get("outputs")
         if outputs is not None:
             if not isinstance(outputs, list):
-                errors.append(f"{where}: outputs 必须是列表")
+                errors.append(f"{where}: outputs must be a list")
             else:
                 for output_entry in outputs:
                     key = _validate_output_entry(output_entry, errors, where)
@@ -1715,8 +1812,9 @@ def validate_template(
                         continue
                     if key in artifact_owner:
                         errors.append(
-                            f"{where}: outputs.name {key!r} 与步骤"
-                            f" {artifact_owner[key]} 重复（条目名在模板内必须唯一）"
+                            f"{where}: outputs.name {key!r} duplicates step"
+                            f" {artifact_owner[key]} (entry names must be unique within the"
+                            " template)"
                         )
                     else:
                         artifact_owner[key] = step_id
@@ -1727,10 +1825,10 @@ def validate_template(
             if not isinstance(extra_inputs, list) or any(
                 not isinstance(k, str) or k == "" for k in extra_inputs
             ):
-                errors.append(f"{where}: extra_inputs 必须是非空字符串的列表")
+                errors.append(f"{where}: extra_inputs must be a list of non-empty strings")
             else:
                 if len(set(extra_inputs)) != len(extra_inputs):
-                    errors.append(f"{where}: extra_inputs 不允许重复")
+                    errors.append(f"{where}: extra_inputs must not contain duplicates")
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
 
@@ -1746,11 +1844,17 @@ def validate_template(
         if isinstance(step, dict) and step.get("type") == FOR_EACH_TYPE:
             snapshot_key = f"{step_id}.snapshot"
             if snapshot_key in artifact_owner:
-                errors.append(f"步骤 {step_id}: 内部产物 {snapshot_key!r} 与声明的 outputs 重名")
+                errors.append(
+                    f"step {step_id}: the internal artifact {snapshot_key!r} collides with a"
+                    " declared outputs name"
+                )
             for output_name in FOR_EACH_ENTRIES:
                 output_key = f"{step_id}.{output_name}"
                 if output_key in artifact_owner:
-                    errors.append(f"步骤 {step_id}: 内置产物 {output_key!r} 与声明的 outputs 重名")
+                    errors.append(
+                        f"step {step_id}: the built-in artifact {output_key!r} collides with a"
+                        " declared outputs name"
+                    )
                 artifact_writers.setdefault(output_key, []).append(step_id)
 
     for step_id, step in steps.items():
@@ -1765,11 +1869,11 @@ def validate_template(
             if isinstance(output, dict) and output.get("name") == source
         ]
         if len(declarations) != 1 or (declarations[0].get("format") or {}).get("type") != "list":
-            errors.append(f"步骤 {step_id}: items 必须引用唯一的 list 产物")
+            errors.append(f"step {step_id}: items must reference exactly one list artifact")
         else:
             readers.setdefault(source, []).append(step_id)
             if declarations[0].get("update_mode", "overwrite") != "overwrite":
-                errors.append(f"步骤 {step_id}: items 的 list 产物必须使用 overwrite")
+                errors.append(f"step {step_id}: the list artifact of items must use overwrite")
 
     # ---- routing tables ----
     tables_by_step: dict[str, list[dict[str, Any]]] = {}
@@ -1806,18 +1910,24 @@ def validate_template(
                 ):
                     values[when[0]["value"]] = rule.get("to")
             if len(branches) != 2 or set(values) != {True, False}:
-                errors.append(f"步骤 {step_id}: routing 必须分别处理 has_item=true 和 false")
+                errors.append(
+                    f"step {step_id}: routing must handle has_item=true and has_item=false"
+                    " separately"
+                )
             elif (
                 not isinstance(values[True], str)
                 or values[True] == END_LITERAL
                 or not isinstance(values[False], str)
             ):
-                errors.append(f"步骤 {step_id}: 有元素时进入处理步骤，无元素时进入 end 或后续步骤")
+                errors.append(
+                    f"step {step_id}: with items, route to the processing step; without items,"
+                    ' route to "end" or a later step'
+                )
         if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
             fanout_steps.append(step_id)
         tables_by_step[step_id] = [table]
     if rule_total > MAX_RULES:
-        errors.append(f"路由规则总数不允许超过 {MAX_RULES}，实际是 {rule_total}")
+        errors.append(f"the total routing rule count must not exceed {MAX_RULES}, got {rule_total}")
 
     for step_id, step in steps.items():
         if (
@@ -1825,12 +1935,12 @@ def validate_template(
             and step.get("type") == FOR_EACH_TYPE
             and not tables_by_step.get(step_id)
         ):
-            errors.append(f"步骤 {step_id}: for_each 必须声明 routing")
+            errors.append(f"step {step_id}: for_each must declare routing")
 
     if fanout_steps and body.get("final_response") is None:
         errors.append(
-            "模板存在目标列表 / continue 规则（fan-out），必须显式声明 final_response"
-            "（多分支下回复取值不允许缺省）"
+            "the template has to-list / continue rules (fan-out); final_response must be"
+            " declared explicitly (with multiple branches the reply value has no default)"
         )
 
     # Same-wave sibling read rejection: within the single table, the rules
@@ -1863,15 +1973,15 @@ def validate_template(
                             sibling_reads.add((reader_id, writer_id, key))
     for reader_id, writer_id, key in sorted(sibling_reads):
         errors.append(
-            f"步骤 {reader_id}: 同一分流轮的目标之间不允许互相"
-            f" extra_inputs 读取（{reader_id} 读取了同轮目标 "
-            f"{writer_id} 写入的 key {key!r}）；"
-            "需要兄弟结果时由汇聚步骤经到达读取"
+            f"step {reader_id}: targets of the same fan-out round must not read each other"
+            f" via extra_inputs ({reader_id} reads the key {key!r} written by the same-round"
+            f" target {writer_id}); use a join step that reads them after arrival when a"
+            " sibling result is needed"
         )
 
     # ---- graph checks: entry exists, a terminal path is reachable, keys, final_response ----
     if entry not in steps:
-        errors.append(f"entry 引用了未声明的步骤 {entry!r}")
+        errors.append(f"entry references an undeclared step: {entry!r}")
     else:
         reachable = _reachable_steps(entry, _table_edges(tables_by_step))
         terminal_reachable = any(
@@ -1887,7 +1997,9 @@ def validate_template(
             for step_id in steps
         )
         if not terminal_reachable:
-            errors.append('从 entry 出发不可达任何终态路径（终态步骤 / to:"end" 规则）')
+            errors.append(
+                'no terminal path is reachable from entry (a terminal step / a to:"end" rule)'
+            )
         join_steps = {
             step_id
             for step_id, step in steps.items()
@@ -1901,13 +2013,13 @@ def validate_template(
                         sources.setdefault(target, set()).add(from_id)
             for step_id in sorted(join_steps):
                 if step_id == entry:
-                    errors.append(f"步骤 {step_id}: entry 步骤不允许声明 join")
+                    errors.append(f"step {step_id}: the entry step must not declare join")
                     continue
                 count = len(sources.get(step_id, ()))
                 if count < 2:
                     errors.append(
-                        f"步骤 {step_id}: 可能来源步骤数（只计 entry 可达的 from）"
-                        f"为 {count}，声明 join 没有意义"
+                        f"step {step_id}: the possible source count (only entry-reachable"
+                        f" from steps) is {count}; declaring join is meaningless"
                     )
         _check_key_writers(writers=artifact_writers, readers=readers, errors=errors)
         if body.get("final_response") is not None:
@@ -1925,7 +2037,7 @@ def validate_template(
     if timeout is not None and (
         not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
     ):
-        errors.append("timeout_seconds 必须是正数或 null")
+        errors.append("timeout_seconds must be a positive number or null")
     parallel_limit = body.get("max_parallel")
     if parallel_limit is not None:
         low, high = MAX_PARALLEL_RANGE
@@ -1934,42 +2046,46 @@ def validate_template(
             or isinstance(parallel_limit, bool)
             or not low <= parallel_limit <= high
         ):
-            errors.append(f"max_parallel 必须是 [{low}, {high}] 内的整数")
+            errors.append(f"max_parallel must be an integer within [{low}, {high}]")
     exit_mode = body.get("on_abnormal_exit")
     if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
         errors.append(
-            f"on_abnormal_exit 只允许 {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}，"
-            f"实际是 {exit_mode!r}"
+            f"on_abnormal_exit must be one of"
+            f" {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}, got {exit_mode!r}"
         )
     has_parallel_step = any(
         (step or {}).get("mode") == "parallel" for step in steps.values() if isinstance(step, dict)
     )
     if has_parallel_step and exit_mode == ON_ABNORMAL_EXIT_RESUME:
         errors.append(
-            'mode="parallel" 的模板暂不支持 on_abnormal_exit="resume"'
-            "（多分支同时中断会产生多个断点，接续语义待设计）；"
-            '可改用 on_abnormal_exit="restart"，或把分流来源步骤改为 serial'
+            'templates with mode="parallel" do not support on_abnormal_exit="resume" yet'
+            " (several branches breaking at once create several checkpoints; the resume"
+            ' semantics are still to be designed); use on_abnormal_exit="restart" instead,'
+            " or make the fan-out source step serial"
         )
     depth = body.get("max_resume_depth")
     if depth is not None:
         low, high = MAX_RESUME_DEPTH_RANGE
         if not isinstance(depth, int) or isinstance(depth, bool) or not low <= depth <= high:
-            errors.append(f"max_resume_depth 必须在 [{low}, {high}] 内")
+            errors.append(f"max_resume_depth must be within [{low}, {high}]")
     formatter = body.get("formatter")
     if formatter is not None:
         if not isinstance(formatter, dict):
-            errors.append("formatter 必须是对象")
+            errors.append("formatter must be an object")
         else:
             unknown = set(formatter) - {"provider", "agent"}
             if unknown:
-                errors.append(f"formatter 只允许 provider / agent 键，多余键：{sorted(unknown)}")
+                errors.append(
+                    f"formatter only allows the provider / agent keys; unexpected keys:"
+                    f" {sorted(unknown)}"
+                )
             if (
                 not isinstance(formatter.get("provider"), str)
                 or formatter.get("provider", "") == ""
             ):
-                errors.append("formatter.provider 必须是非空字符串")
+                errors.append("formatter.provider must be a non-empty string")
             if formatter.get("agent") is not None and not isinstance(formatter.get("agent"), str):
-                errors.append("formatter.agent 必须是字符串或 null")
+                errors.append("formatter.agent must be a string or null")
             fmt_agent = formatter.get("agent")
             fmt_provider = formatter.get("provider")
             if (
@@ -1982,8 +2098,8 @@ def validate_template(
                 fmt_available = agent_ids_by_provider.get(fmt_provider) or []
                 if fmt_available and fmt_agent not in fmt_available:
                     errors.append(
-                        f"formatter.agent {fmt_agent!r} 不是 provider {fmt_provider}"
-                        f" 的可用 agent（可用：{', '.join(fmt_available)}）"
+                        f"formatter.agent {fmt_agent!r} is not an available agent of provider"
+                        f" {fmt_provider} (available: {', '.join(fmt_available)})"
                     )
 
     if errors:

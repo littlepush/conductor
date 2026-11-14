@@ -66,19 +66,19 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
         assert status == 409 and dup["error"]["code"] == "mcp_name_taken"
         # 机制层：全空 400
         status, err = await request_json("POST", base, json={"name": "empty"})
-        assert status == 400 and "至少一个非空" in err["error"]["message"]
+        assert status == 400 and "cannot both be empty" in err["error"]["message"]
         # 机制层：overrides 键形态
         status, err = await request_json(
             "POST", base, json={"name": "bad-key", "overrides": {"Bad_Key": BASE_VALID}}
         )
-        assert status == 400 and "provider 名形态" in err["error"]["message"]
+        assert status == 400 and "provider names" in err["error"]["message"]
         # 应用层：http 带 command
         status, err = await request_json(
             "POST",
             base,
             json={"name": "bad-value", "base": {"type": "http", "url": "u", "command": ["x"]}},
         )
-        assert status == 400 and "不允许出现 command" in err["error"]["message"]
+        assert status == 400 and "does not allow the command field" in err["error"]["message"]
         # 应用层：type 混用
         status, err = await request_json(
             "POST",
@@ -89,7 +89,7 @@ async def test_mcp_server_crud_and_validation(podium_config) -> None:
                 "overrides": {"opencode": {"type": "stdio", "command": ["x"]}},
             },
         )
-        assert status == 400 and "type 必须一致" in err["error"]["message"]
+        assert status == 400 and "the same type" in err["error"]["message"]
         # PATCH：enabled 翻转（暂停）
         status, patched = await request_json(
             "PATCH", f"{base}/{server_id}", json={"enabled": False}

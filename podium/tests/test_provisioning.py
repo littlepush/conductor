@@ -223,8 +223,8 @@ def test_compute_manifest_unknown_provider_and_zero_scope():
         ledger=[],
     )
     # 未知名字忽略 + warning；有效范围为空 → 零目标 + warning
-    assert any("未识别已忽略" in w for w in warnings)
-    assert any("有效范围为空" in w for w in warnings)
+    assert any("unknown override provider name ignored" in w for w in warnings)
+    assert any("empty effective scope" in w for w in warnings)
     for spec in manifest["providers"].values():
         assert "mcp" not in spec
 
@@ -415,7 +415,7 @@ async def test_metadata_failure_marks_run_failed(tmp_path, fake_sync_wrapper, mo
     await service.wait_idle()
     row = await store.get_sync_run(run_id)
     assert row["status"] == "failed" and row["result"] is None
-    assert "无法确定分发布局" in service.last_error
+    assert "cannot determine the distribution layout" in service.last_error
     await db.close()
 
 

@@ -34,7 +34,7 @@ async def get_turn_messages(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, offset = parse_paging(request)
     rows, total = await store.list_messages_by_turn(turn_id, limit, offset)
     return web.json_response({"items": [message_to_api(row) for row in rows], "total": total})
@@ -45,7 +45,7 @@ async def get_session_messages(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
     if not await store.session_exists(session_id):
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     limit, offset = parse_paging(request)
     rows, total = await store.list_messages_by_session(session_id, limit, offset)
     return web.json_response({"items": [message_to_api(row) for row in rows], "total": total})
@@ -66,12 +66,12 @@ async def get_turn_events(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, _offset = parse_paging(request)
     try:
         after_seq = int(request.query.get("after_seq", "0"))
     except ValueError:
-        return bad_request("after_seq 必须是整数")
+        return bad_request("after_seq must be an integer")
     rows = await store.list_events(turn_id, after_seq=after_seq, limit=limit)
     return web.json_response(
         {
@@ -113,7 +113,7 @@ async def get_turn_snapshot(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     rows = await store.turn_snapshot_rows(turn_id)
     return web.json_response(_snapshot_from_rows(rows))
 

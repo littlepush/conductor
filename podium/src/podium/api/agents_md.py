@@ -66,7 +66,7 @@ async def put_provider_section(request: web.Request) -> web.Response:
     provider = _validated_provider(request)
     if provider is None:
         return bad_request(
-            f"provider 名须匹配 {PROVIDER_PATTERN.pattern}（global 走 /api/agents-md/global）"
+            f"provider name must match {PROVIDER_PATTERN.pattern} (global goes to /api/agents-md/global)"
         )
     return await _put_section(request, provider)
 
@@ -74,7 +74,7 @@ async def put_provider_section(request: web.Request) -> web.Response:
 async def _put_section(request: web.Request, provider: str) -> web.Response:
     body = await parse_json_body(request)
     if body is None or not isinstance(body.get("content"), str):
-        return bad_request('请求体必须是 {"content": "<markdown 文本>"}')
+        return bad_request('request body must be {"content": "<markdown text>"}')
     store = request.app[KEY_STORE]
     await store.upsert_agents_md_section(provider, body["content"], now_ts())
     request.app[KEY_PROVISIONING].schedule("auto")
@@ -89,11 +89,11 @@ async def delete_provider_section(request: web.Request) -> web.Response:
     provider = _validated_provider(request)
     if provider is None:
         return bad_request(
-            f"provider 名须匹配 {PROVIDER_PATTERN.pattern}（global 段用 PUT 清空，不可删除）"
+            f"provider name must match {PROVIDER_PATTERN.pattern} (the global section is cleared with PUT, not deleted)"
         )
     deleted = await request.app[KEY_STORE].delete_agents_md_section(provider)
     if not deleted:
-        return not_found(f"该 provider 未配置差异段：{provider}")
+        return not_found(f"no overrides section configured for this provider: {provider}")
     # 若全局段也为空且该家曾由 podium 管理（ledger 有行），下一轮同步产出
     # 清理指令删除该家指令文件（删除语义见 api.md §18 / 设计 §4.5）
     request.app[KEY_PROVISIONING].schedule("auto")

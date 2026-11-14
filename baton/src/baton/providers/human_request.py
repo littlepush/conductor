@@ -74,7 +74,10 @@ def is_zcode_mode_switch_request(params: dict) -> bool:
 
 # 「本环境不允许等待人工，请结束本轮并把问题写进最终回复」
 ERR_HUMAN_REQUEST_TERMINATED = -32001
-TERMINATED_MESSAGE = "本环境不允许等待人工，请结束本轮并把问题写进最终回复"
+TERMINATED_MESSAGE = (
+    "waiting for a human is not allowed in this environment; "
+    "end this turn and put the question in your final reply"
+)
 
 # 决定内容无法翻译成该 provider 的应答格式时用的错误码（JSON-RPC 标准码：参数非法）
 ERR_INVALID_ANSWER = -32602
@@ -88,7 +91,7 @@ DECISION_CLOSED = "closed"
 # decline 决定合成的自动回复文本（Issue #102）：decline 的语义是「用户拒绝
 # 做选择，请 agent 用推荐答案继续」，不是取消提问——baton 把 decline 合成
 # 成这条文本应答，走 answer 的既有翻译与送达路径（直达或接续）。
-DECLINE_TEXT = "用户拒绝做选择，请使用推荐答案"
+DECLINE_TEXT = "the user declined to choose; use the recommended answer"
 
 
 def is_free_text_decision(decision: HumanRequestDecision) -> bool:
@@ -345,10 +348,14 @@ def translate_acp_answer(request: HumanRequest, decision: HumanRequestDecision) 
     """
     option = request.find_option(decision.choice)
     if option is None:
-        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the chosen option is not one of this request's options: {decision.choice}"
+        )
     option_id = option.get("optionId")
     if not isinstance(option_id, str) or not option_id:
-        raise HumanRequestAnswerInvalid(f"选项缺少 optionId，无法回选：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the option has no optionId, so it cannot be selected: {decision.choice}"
+        )
     return {"outcome": {"outcome": "selected", "optionId": option_id}}
 
 
@@ -473,7 +480,8 @@ def acp_multi_answer_content(request: HumanRequest, decision: HumanRequestDecisi
     """
     if len(decision.answers) != len(request.questions):
         raise HumanRequestAnswerInvalid(
-            f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+            f"the number of answers does not match the number of questions: "
+            f"{len(decision.answers)} != {len(request.questions)}"
         )
     content: dict[str, object] = {}
     needs_followup = False
@@ -485,18 +493,24 @@ def acp_multi_answer_content(request: HumanRequest, decision: HumanRequestDecisi
                 needs_followup = True
             continue
         if not answer.choices:
-            raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+            raise HumanRequestAnswerInvalid(
+                f'the answer for question "{question.question}" is empty'
+            )
         if not question.multi and len(answer.choices) > 1:
-            raise HumanRequestAnswerInvalid(f"问题「{question.question}」不是多选，只能选一项")
+            raise HumanRequestAnswerInvalid(
+                f'the question "{question.question}" allows only one choice'
+            )
         values: list[str] = []
         for chosen in answer.choices:
             if chosen not in question.options:
                 raise HumanRequestAnswerInvalid(
-                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                    f'the choice "{chosen}" is not one of the options for question "{question.question}"'
                 )
             option = request.find_option(chosen, field=question.field)
             if option is None:
-                raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
+                raise HumanRequestAnswerInvalid(
+                    "the option has no field info, so the answer cannot be written by field"
+                )
             values.append(chosen)
         content[question.field] = values if question.multi else values[0]
     if needs_followup:
@@ -512,15 +526,15 @@ def answers_followup_text(request: HumanRequest, decision: HumanRequestDecision)
     """
     lines: list[str] = []
     for question, answer in zip(request.questions, decision.answers, strict=True):
-        head = "、".join(answer.choices)
+        head = ", ".join(answer.choices)
         if head and answer.text:
-            value = f"选择「{head}」，补充「{answer.text}」"
+            value = f'chose "{head}", added "{answer.text}"'
         elif head:
-            value = f"选择「{head}」"
+            value = f'chose "{head}"'
         else:
-            value = f"回答「{answer.text}」"
+            value = f'answered "{answer.text}"'
         label = question.header or question.question
-        lines.append(f"{label}：{value}")
+        lines.append(f"{label}: {value}")
     return "\n".join(lines)
 
 
@@ -535,22 +549,35 @@ def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanReque
     """
     form = request.form
     if form is None or not form.field:
-        raise HumanRequestAnswerInvalid("该请求不是表单形态，无法按字段应答")
+        raise HumanRequestAnswerInvalid(
+            "this request is not a form, so the answer cannot be written by field"
+        )
     if request.questions and (len(request.questions) > 1 or decision.answers):
         if decision.text:
-            raise HumanRequestAnswerInvalid("多问题应答不支持整体补充说明（text）")
+            raise HumanRequestAnswerInvalid(
+                "multi-question responses do not support one overall text (text)"
+            )
         content = acp_multi_answer_content(request, decision)
         if content is None:
-            raise HumanRequestAnswerInvalid("多问题的自由输入需要接续送达（由会话层分流）")
+            raise HumanRequestAnswerInvalid(
+                "free text in a multi-question response must go through a continuation "
+                "(the session layer routes it)"
+            )
         return {"action": "accept", "content": content}
     if not decision.choice:
-        raise HumanRequestAnswerInvalid("回答内容为空，无法应答 agent")
+        raise HumanRequestAnswerInvalid(
+            "the response is empty, so there is nothing to answer the agent with"
+        )
     option = request.find_option(decision.choice)
     if option is None:
-        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the chosen option is not one of this request's options: {decision.choice}"
+        )
     field = str(option.get("field") or "")
     if not field:
-        raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
+        raise HumanRequestAnswerInvalid(
+            "the option has no field info, so the answer cannot be written by field"
+        )
     value: object = decision.choice
     if form.multi:
         value = [decision.choice]
@@ -770,23 +797,29 @@ def translate_zcode_user_input_answer(
     if request.questions and (len(request.questions) > 1 or decision.answers):
         if decision.text:
             raise HumanRequestAnswerInvalid(
-                "多问题应答不支持整体补充说明（text）；补充意见请逐问给出"
+                "multi-question responses do not support one overall text (text); "
+                "give any notes per question"
             )
         if not decision.answers:
-            raise HumanRequestAnswerInvalid("多问题请求必须逐问给答案（answers）")
+            raise HumanRequestAnswerInvalid(
+                "a multi-question request needs an answer for every question (answers)"
+            )
         if len(decision.answers) != len(request.questions):
             raise HumanRequestAnswerInvalid(
-                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+                f"the number of answers does not match the number of questions: "
+                f"{len(decision.answers)} != {len(request.questions)}"
             )
         answers: dict[str, str | list[str]] = {}
         # 数量在上一段已校验相等；strict=False 只为过静态检查
         for question, answer in zip(request.questions, decision.answers, strict=False):
             if not answer.choices and not answer.text:
-                raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+                raise HumanRequestAnswerInvalid(
+                    f'the answer for question "{question.question}" is empty'
+                )
             for chosen in answer.choices:
                 if chosen not in question.options:
                     raise HumanRequestAnswerInvalid(
-                        f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                        f'the choice "{chosen}" is not one of the options for question "{question.question}"'
                     )
             if len(answer.choices) > 1:
                 value: str | list[str] = list(answer.choices)
@@ -800,7 +833,9 @@ def translate_zcode_user_input_answer(
     if decision.text:
         answer = f"{answer}\n{decision.text}" if answer else decision.text
     if not answer:
-        raise HumanRequestAnswerInvalid("回答内容为空，无法应答 agent")
+        raise HumanRequestAnswerInvalid(
+            "the response is empty, so there is nothing to answer the agent with"
+        )
     return {"action": "accept", "content": {"answer": answer}}
 
 
@@ -810,10 +845,14 @@ def translate_zcode_permission_answer(
     """决定 → zcode 授权类应答：选中选项自带的 response 对象原样回给 zcode。"""
     option = request.find_option(decision.choice)
     if option is None:
-        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the chosen option is not one of this request's options: {decision.choice}"
+        )
     response = option.get("response")
     if not isinstance(response, dict):
-        raise HumanRequestAnswerInvalid(f"选项缺少 response 对象，无法回传：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the option has no response object, so it cannot be sent back: {decision.choice}"
+        )
     return dict(response)
 
 
@@ -857,7 +896,9 @@ def decline_zcode_permission(request: HumanRequest) -> dict:
 
     授权请求自带 deny 类选项，拒绝靠选项应答（answer 选中 deny 项）。
     """
-    raise HumanRequestAnswerInvalid("zcode 的授权类请求不支持 decline，请用选项应答拒绝")
+    raise HumanRequestAnswerInvalid(
+        "zcode permission requests do not support decline; reject by choosing a deny option"
+    )
 
 
 # ---- codex 的归一与应答翻译（协议 schema 核实，0.167.0-alpha.4.1）----
@@ -875,16 +916,16 @@ def decline_zcode_permission(request: HumanRequest) -> dict:
 # codex 授权类的固定选项：呈现文字 → decision 枚举（acceptForSession 的语义
 # 是「本会话内同缓存不再询问」；cancel 会立刻打断本轮）。
 CODEX_PERMISSION_OPTIONS: tuple[tuple[str, str], ...] = (
-    ("本次允许", "accept"),
-    ("本会话允许", "acceptForSession"),
-    ("拒绝", "decline"),
-    ("拒绝并终止本轮", "cancel"),
+    ("Allow once", "accept"),
+    ("Allow for this session", "acceptForSession"),
+    ("Decline", "decline"),
+    ("Decline and end this turn", "cancel"),
 )
 
 # 授权方法名 → 归一标题（protocol 层的固定文案）
 _CODEX_PERMISSION_TITLES = {
-    CODEX_REQUEST_COMMAND_APPROVAL: "命令执行审批",
-    CODEX_REQUEST_FILE_CHANGE_APPROVAL: "文件修改审批",
+    CODEX_REQUEST_COMMAND_APPROVAL: "Command execution approval",
+    CODEX_REQUEST_FILE_CHANGE_APPROVAL: "File change approval",
 }
 
 
@@ -939,7 +980,7 @@ def normalize_codex_user_input(params: dict, request_id: str) -> HumanRequest:
     return HumanRequest(
         request_id=request_id,
         kind=KIND_QUESTION,
-        title=header or "codex 提问",
+        title=header or "codex question",
         description="\n\n".join(texts),
         options=tuple(labels),
         raw_options=tuple(raw_options),
@@ -981,7 +1022,7 @@ def normalize_codex_async_questions(items: list[dict], request_id: str) -> Human
     return HumanRequest(
         request_id=request_id,
         kind=KIND_QUESTION,
-        title=(first.header if first else "codex 提问"),
+        title=(first.header if first else "codex question"),
         description="\n\n".join(q.question for q in grouped),
         options=tuple(label for q in grouped for label in q.options),
         tool_call_id=first_item_id if isinstance(first_item_id, str) and first_item_id else None,
@@ -1005,7 +1046,7 @@ def normalize_codex_permission(method: str, params: dict, request_id: str) -> Hu
         descriptions.append(reason)
     grant_root = params.get("grantRoot")
     if isinstance(grant_root, str) and grant_root:
-        descriptions.append(f"授权目录：{grant_root}")
+        descriptions.append(f"granted directory: {grant_root}")
     raw_options = tuple(
         {"decision": decision, "field": ""} for _, decision in CODEX_PERMISSION_OPTIONS
     )
@@ -1032,13 +1073,18 @@ def translate_codex_user_input_answer(
     单问题请求（或服务端只给了 choice / text）按唯一问题写回。
     """
     if not request.questions:
-        raise HumanRequestAnswerInvalid("请求里没有任何问题，无法写回答案")
+        raise HumanRequestAnswerInvalid(
+            "the request has no questions, so there is nowhere to write the answers"
+        )
     if len(request.questions) > 1 or decision.answers:
         if not decision.answers:
-            raise HumanRequestAnswerInvalid("多问题请求必须逐问给答案（answers）")
+            raise HumanRequestAnswerInvalid(
+                "a multi-question request needs an answer for every question (answers)"
+            )
         if len(decision.answers) != len(request.questions):
             raise HumanRequestAnswerInvalid(
-                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+                f"the number of answers does not match the number of questions: "
+                f"{len(decision.answers)} != {len(request.questions)}"
             )
         pairs = list(zip(request.questions, decision.answers, strict=False))
     else:
@@ -1055,11 +1101,13 @@ def translate_codex_user_input_answer(
     payload: dict[str, dict] = {}
     for question, answer in pairs:
         if not answer.choices and not answer.text:
-            raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+            raise HumanRequestAnswerInvalid(
+                f'the answer for question "{question.question}" is empty'
+            )
         for chosen in answer.choices:
             if question.options and chosen not in question.options:
                 raise HumanRequestAnswerInvalid(
-                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                    f'the choice "{chosen}" is not one of the options for question "{question.question}"'
                 )
         values = list(answer.choices)
         if answer.text:
@@ -1075,10 +1123,14 @@ def translate_codex_permission_answer(
     """决定 → codex 授权类应答：{"decision": 枚举值}。"""
     option = request.find_option(decision.choice)
     if option is None:
-        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+        raise HumanRequestAnswerInvalid(
+            f"the chosen option is not one of this request's options: {decision.choice}"
+        )
     decision_value = option.get("decision")
     if not isinstance(decision_value, str) or not decision_value:
-        raise HumanRequestAnswerInvalid("选项缺少 decision 枚举值，无法回选")
+        raise HumanRequestAnswerInvalid(
+            "the option has no decision value, so it cannot be selected"
+        )
     return {"decision": decision_value}
 
 

@@ -61,7 +61,9 @@ AccountPusher = Callable[[RpcConnection, str | None, Path], Awaitable[bool]]
 
 # settings.model.available 为空时的如实说明（推送未生效 / 本机确实无可用模型）
 _EMPTY_MODELS_WARNING = (
-    "模型清单为空：账号快照推送未生效或本机无可用模型（无登录套餐且无第三方 provider）"
+    "model list is empty: the account snapshot push did not take effect, "
+    "or this machine has no usable models (no logged-in plan and no "
+    "third-party provider)"
 )
 
 
@@ -126,7 +128,7 @@ class ZcodeRpcCollector:
             )
         except (RpcError, ConnectionError, OSError, TimeoutError) as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"zcode 主通道失败：{exc}"
+                self.channel, "agent_start_failed", f"zcode primary channel failed: {exc}"
             ) from exc
         finally:
             await rpc.close()

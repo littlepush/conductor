@@ -37,9 +37,9 @@ def _parse_daily_days(request: web.Request) -> int | web.Response:
     try:
         value = int(raw)
     except ValueError:
-        return bad_request("daily_days 只接受 7 或 30")
+        return bad_request("daily_days only accepts 7 or 30")
     if value not in DAILY_DAYS_CHOICES:
-        return bad_request("daily_days 只接受 7 或 30")
+        return bad_request("daily_days only accepts 7 or 30")
     return value
 
 

@@ -107,7 +107,7 @@ async def create_template(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     name = body["name"]
     if await store.get_template(name) is not None:
-        return error_response(409, "template_exists", f"模板已存在：{name}")
+        return error_response(409, "template_exists", f"template already exists: {name}")
     ts = now_ts()
     try:
         await store.insert_template(
@@ -118,7 +118,7 @@ async def create_template(request: web.Request) -> web.Response:
         )
     except aiosqlite.IntegrityError:
         # A concurrent insert between the duplicate check and the insert is rejected by the primary key constraint, uniformly turned into 409
-        return error_response(409, "template_exists", f"模板已存在：{name}")
+        return error_response(409, "template_exists", f"template already exists: {name}")
     row = await store.get_template(name)
     return web.json_response(_serialize(row), status=201)
 
@@ -128,7 +128,7 @@ async def get_template(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     row = await store.get_template(request.match_info["name"])
     if row is None:
-        return not_found(f"模板不存在：{request.match_info['name']}")
+        return not_found(f"template not found: {request.match_info['name']}")
     return web.json_response(_serialize(row))
 
 
@@ -138,7 +138,7 @@ async def update_template(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     row = await store.get_template(name)
     if row is None:
-        return not_found(f"模板不存在：{name}")
+        return not_found(f"template not found: {name}")
     body = await parse_body(request, default_name=name)
     if isinstance(body, web.Response):
         return body
@@ -155,7 +155,7 @@ async def delete_template(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     name = request.match_info["name"]
     if not await store.delete_template(name):
-        return not_found(f"模板不存在：{name}")
+        return not_found(f"template not found: {name}")
     return web.json_response({"deleted": name})
 
 
@@ -196,7 +196,7 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
 
 CANVAS_OFFSET_LIMIT = 500
-"""连线走向偏移的幅值上限（画布坐标像素），防止把一条线拖到无穷远。"""
+"""The upper bound on the edge routing offset magnitude (canvas pixels), to keep a line from being dragged to infinity."""
 
 
 def _is_number(value: object) -> bool:
@@ -219,10 +219,10 @@ def _validate_canvas(canvas: dict) -> list[str]:
     # offset 忽略（此时 offset 可省略）；缺省 = 五段模型 offset 语义，向后兼容。
     version = canvas.get("version")
     if version not in (2, 3):
-        errors.append("version 必须是 2 或 3")
+        errors.append("version must be 2 or 3")
     nodes = canvas.get("nodes")
     if not isinstance(nodes, dict):
-        errors.append("nodes 必须是对象")
+        errors.append("nodes must be an object")
     else:
         for node_id, point in nodes.items():
             if (
@@ -230,24 +230,26 @@ def _validate_canvas(canvas: dict) -> list[str]:
                 or not _is_number(point.get("x"))
                 or not _is_number(point.get("y"))
             ):
-                errors.append(f"nodes[{node_id!r}] 必须包含数值 x / y")
+                errors.append(f"nodes[{node_id!r}] must have numeric x / y")
     edges = canvas.get("edges")
     if not isinstance(edges, dict):
-        errors.append("edges 必须是对象")
+        errors.append("edges must be an object")
     else:
         for edge_id, edge in edges.items():
             if not isinstance(edge, dict):
-                errors.append(f"edges[{edge_id!r}] 必须是对象")
+                errors.append(f"edges[{edge_id!r}] must be an object")
                 continue
             for key in ("sourceHandle", "targetHandle"):
                 if not isinstance(edge.get(key), str):
-                    errors.append(f"edges[{edge_id!r}].{key} 必须是字符串")
+                    errors.append(f"edges[{edge_id!r}].{key} must be a string")
             if version == 3:
                 if "offset" in edge or "waypoints" in edge:
-                    errors.append(f"edges[{edge_id!r}] 新版记录不能包含 offset 或 waypoints")
+                    errors.append(
+                        f"edges[{edge_id!r}] version 3 records must not contain offset or waypoints"
+                    )
                 corners = edge.get("turningPoints")
                 if corners is not None and not isinstance(corners, list):
-                    errors.append(f"edges[{edge_id!r}].turningPoints 必须是数组")
+                    errors.append(f"edges[{edge_id!r}].turningPoints must be an array")
                 elif isinstance(corners, list):
                     for index, corner in enumerate(corners):
                         if (
@@ -256,14 +258,16 @@ def _validate_canvas(canvas: dict) -> list[str]:
                             or not _is_number(corner.get("y"))
                         ):
                             errors.append(
-                                f"edges[{edge_id!r}].turningPoints[{index}] 必须包含有限数值 x / y"
+                                f"edges[{edge_id!r}].turningPoints[{index}] must have finite numeric x / y"
                             )
             elif version == 2:
                 offset = edge.get("offset")
                 waypoints = edge.get("waypoints")
                 if waypoints is not None:
                     if not isinstance(waypoints, list) or len(waypoints) > 6:
-                        errors.append(f"edges[{edge_id!r}].waypoints 必须是不超过 6 个折点的数组")
+                        errors.append(
+                            f"edges[{edge_id!r}].waypoints must be an array of at most 6 points"
+                        )
                     else:
                         for index, corner in enumerate(waypoints):
                             if (
@@ -272,11 +276,11 @@ def _validate_canvas(canvas: dict) -> list[str]:
                                 or not _is_number(corner.get("y"))
                             ):
                                 errors.append(
-                                    f"edges[{edge_id!r}].waypoints[{index}] 必须包含数值 x / y"
+                                    f"edges[{edge_id!r}].waypoints[{index}] must have numeric x / y"
                                 )
                 elif not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
                     errors.append(
-                        f"edges[{edge_id!r}].offset 必须是数值（幅值不超过 {CANVAS_OFFSET_LIMIT}）"
+                        f"edges[{edge_id!r}].offset must be a number (absolute value at most {CANVAS_OFFSET_LIMIT})"
                     )
     viewport = canvas.get("viewport")
     if viewport is not None and (
@@ -285,7 +289,7 @@ def _validate_canvas(canvas: dict) -> list[str]:
         or not _is_number(viewport.get("y"))
         or not _is_number(viewport.get("zoom"))
     ):
-        errors.append("viewport 必须包含数值 x / y / zoom")
+        errors.append("viewport must have numeric x / y / zoom")
     return errors
 
 
@@ -304,10 +308,10 @@ async def get_template_canvas(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     name = request.match_info["name"]
     if await store.get_template(name) is None:
-        return not_found(f"模板不存在：{name}")
+        return not_found(f"template not found: {name}")
     row = await store.get_template_canvas(name)
     if row is None:
-        return error_response(404, "canvas_not_found", f"模板没有画布记录：{name}")
+        return error_response(404, "canvas_not_found", f"template has no canvas record: {name}")
     return web.json_response(_serialize_canvas(row))
 
 
@@ -316,19 +320,21 @@ async def update_template_canvas(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     name = request.match_info["name"]
     if await store.get_template(name) is None:
-        return not_found(f"模板不存在：{name}")
+        return not_found(f"template not found: {name}")
     canvas = await parse_json_body(request)
     if canvas is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     errors = _validate_canvas(canvas)
     if errors:
-        return error_response(400, "canvas_invalid", "；".join(errors))
+        return error_response(400, "canvas_invalid", "; ".join(errors))
     ts = now_ts()
     saved = await store.upsert_template_canvas(
         name=name, canvas_json=json.dumps(canvas, ensure_ascii=False), updated_at=ts
     )
     if not saved:
-        return error_response(409, "canvas_version_conflict", "旧版画布不能覆盖新版画布")
+        return error_response(
+            409, "canvas_version_conflict", "an older canvas cannot overwrite a newer one"
+        )
     return web.json_response(_serialize_canvas(await store.get_template_canvas(name)))
 
 
@@ -341,18 +347,20 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
     """
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     if "name" not in body:
         if default_name is None:
-            return error_response(400, "template_invalid", "name 必须是非空字符串")
+            return error_response(400, "template_invalid", "name must be a non-empty string")
         body["name"] = default_name
     elif not isinstance(body["name"], str) or body["name"] == "":
-        return error_response(400, "template_invalid", "name 必须是非空字符串")
+        return error_response(400, "template_invalid", "name must be a non-empty string")
     elif default_name is not None and body["name"] != default_name:
-        return bad_request(f"请求体 name 与路径不一致：{body['name']!r} != {default_name!r}")
+        return bad_request(
+            f"request body name does not match the path: {body['name']!r} != {default_name!r}"
+        )
     errors, _ = await _template_check_report(request, body)
     if errors:
-        return error_response(400, "template_invalid", "；".join(errors))
+        return error_response(400, "template_invalid", "; ".join(errors))
     return body
 
 
@@ -367,7 +375,7 @@ async def validate_template_endpoint(request: web.Request) -> web.Response:
     """
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     errors, warnings = await _template_check_report(request, body)
     return web.json_response({"errors": errors, "warnings": warnings})
 

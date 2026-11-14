@@ -116,7 +116,7 @@ async def test_no_model_option_degrades(tmp_path) -> None:
     await provider.start()
     session, events = await run_turn(provider, tmp_path, "acme/big-one")
     assert session.model_apply_error is not None
-    assert "未声明 model 选项" in session.model_apply_error
+    assert "declares no model option" in session.model_apply_error
     assert marker_text(tmp_path) == ""
     assert events[-1].data["stop_reason"] == "end_turn"
 
@@ -146,7 +146,7 @@ async def test_exec_mode_degrades(tmp_path) -> None:
     await provider.start()
     session = await provider.open_session(tmp_path.as_posix(), None, model="acme/big-one")
     assert session.model_apply_error is not None
-    assert "exec 模式" in session.model_apply_error
+    assert "exec mode has no ACP session" in session.model_apply_error
 
 
 # ---- 省略参数 → 无调用、无降级记录 ----
@@ -264,7 +264,7 @@ def test_probe_model_degrades_to_error_line(monkeypatch, tmp_path) -> None:
     assert code == 0
     assert "[error] model_apply_failed:" in out
     assert "acme/small, acme/big-one" in out  # 可用清单为逗号拼接的自然语言形态
-    assert out.index("[会话]") < out.index("[error]") < out.index("[turn] 开始")
+    assert out.index("[session]") < out.index("[error]") < out.index("[turn] start")
     assert marker_text(tmp_path / "work") == ""
 
 

@@ -100,11 +100,13 @@ logger = logging.getLogger("podium.engine")
 
 # Authoritative correction hints for the output-submit repair rerun ({reason} is the concrete failure)
 SUBMIT_MISSING_HINT = (
-    "你还没有把格式化结果提交给上游服务。请按系统给出的 HTTP API 调用说明，"
-    "用工具发起请求，把符合格式化要求的结果 POST 提交后再结束。"
+    "You have not submitted the formatted result to the upstream service yet. "
+    "Follow the HTTP API instructions given by the system, make the request with a tool, "
+    "POST a result that satisfies the format requirements, and only then finish."
 )
 SUBMIT_INVALID_HINT = (
-    "你提交的格式化结果不符合要求（失败原因：{reason}），请重新提交符合要求的 JSON 结果。"
+    "The formatted result you submitted does not satisfy the requirements (failure reason: {reason}). "
+    "Submit a new JSON result that satisfies the requirements."
 )
 # Non-terminal job states (waiting to run / running)
 JOB_NONTERMINAL = ("pending", "running")
@@ -254,7 +256,7 @@ class Engine:
         """The receiving endpoint hands a submit to the waiting formatter job. Returns (accepted, error): accepted=False means the token is unknown (a late or bogus submit)."""
         waiter = self._submit_waiters.get(token)
         if waiter is None:
-            return False, "未知的提交令牌（任务可能已结束）"
+            return False, "unknown submit token (the job may have already finished)"
         waiter["value"] = value
         waiter["event"].set()
         return True, None
@@ -680,7 +682,7 @@ class Engine:
                         workdir=step.get("workdir") or workdir,
                         conversation=current_step,
                         thought_level=None,
-                        prompt_json="（人工确认节点：等待人工经 human-input 端点提交）",
+                        prompt_json="(human confirmation step: waiting for a human to submit via the human-input endpoint)",
                         status="waiting_human",
                         created_at=now,
                         inputs_json=json.dumps(human_inputs_snapshot, ensure_ascii=False),
@@ -849,7 +851,7 @@ class Engine:
                                 finish=(
                                     "failed",
                                     "for_each_missing_list",
-                                    f"步骤 {current_step} 的列表不存在",
+                                    f"step {current_step}: the list artifact does not exist",
                                 ),
                             )
                         if source is not None:
@@ -867,7 +869,7 @@ class Engine:
                                     finish=(
                                         "failed",
                                         "for_each_invalid_list",
-                                        f"步骤 {current_step} 的列表格式错误",
+                                        f"step {current_step}: the list artifact is not a valid JSON list",
                                     ),
                                 )
                             saved = {"values": values, "version": source[1], "base": entries}
@@ -999,8 +1001,8 @@ class Engine:
                             [
                                 {
                                     "type": "text",
-                                    "text": f"{watch} 本轮执行 {round_count} 次"
-                                    f"（累计 {iterations.get(watch, 0)}），上限 {limit}",
+                                    "text": f"{watch} ran {round_count} times this turn "
+                                    f"(total {iterations.get(watch, 0)}), limit is {limit}",
                                 }
                             ],
                             ensure_ascii=False,
@@ -1059,7 +1061,7 @@ class Engine:
                                 finish=(
                                     "failed",
                                     "for_each_item_missing",
-                                    f"步骤 {current_step} 未找到当前项",
+                                    f"step {current_step}: current list item not found",
                                 ),
                             )
                         identity = f"{chain[-1]}:{current_step}:{source_step}:{current_index}"
@@ -1080,7 +1082,7 @@ class Engine:
                             finish=(
                                 "failed",
                                 "provider_missing",
-                                f"步骤 {current_step} 无法解析出 provider",
+                                f"step {current_step}: no provider could be resolved",
                             ),
                         )
                     seq_box["value"] += 1
@@ -1286,10 +1288,16 @@ class Engine:
                 if status != "completed":
                     # v3 three-case exception model (#134 §4.3): a job-level
                     # failure (baton error code / agent error return / cancel)
-                    # never enters routing — the turn closes failed
-                    # mechanically; the follow-up input is governed by the
-                    # template's on_abnormal_exit (resume / restart)
+                    # never enters routing — the turn closes failed; the
+                    # follow-up input is governed by the template's
+                    # on_abnormal_exit (resume / restart)
+                    # Turn-level failure text (Issue #205): the reason prefers
+                    # a truncated error_message summary from the job row and
+                    # falls back to the code when the row or the message is
+                    # unavailable
                     job_error_code = (job_row or {}).get("error_code")
+                    code = str(job_error_code or f"step_{status}")
+                    reason = ((job_row or {}).get("error_message") or "").strip()[:200] or code
                     return _branch_result(
                         item,
                         current_step,
@@ -1299,10 +1307,9 @@ class Engine:
                         human_request=human_request,
                         finish=(
                             "failed",
-                            str(job_error_code or f"step_{status}"),
-                            f"步骤 {current_step} job 终态 {status}"
-                            + (f"（{job_error_code}）" if job_error_code else "")
-                            + "，机制失败收场（不路由）",
+                            code,
+                            f"step {current_step} failed ({code}): {reason}"
+                            + "; the orchestration stops (failures bypass routing)",
                         ),
                     )
                 result = await self._run_completed_path(
@@ -1677,8 +1684,8 @@ class Engine:
                                     and wave_modes.get(result["wave"], "serial") == "parallel"
                                 ):
                                     # Parallel wave: the error message names the first-finishing branch (§4.3.2)
-                                    prefix = f"分支 {result['step']} 触发失败终止"
-                                    message = f"{prefix}：{message}" if message else prefix
+                                    prefix = f"branch {result['step']} triggered the fail-fast termination"
+                                    message = f"{prefix}: {message}" if message else prefix
                                 halt = {"kind": "failed", "code": finish[1], "message": message}
                             else:  # ("status", terminal state) — a terminal-step job that is not completed
                                 halt = {"kind": "status", "status": finish[1]}
@@ -1744,7 +1751,7 @@ class Engine:
                     elif halt["kind"] == "deadline":
                         await _fail(
                             "turn_timeout",
-                            f"编排 turn 超过总时长上限（{template.get('timeout_seconds')}s）",
+                            f"the orchestration turn exceeded the total time limit ({template.get('timeout_seconds')}s)",
                         )
                     elif halt["kind"] == "failed":
                         await _fail(halt["code"], halt["message"])
@@ -1799,14 +1806,15 @@ class Engine:
                             if s != item["step"] and _points_to(s, item["step"])
                         )
                         waiting_desc.append(
-                            f"{item['step']}（等待 {'/'.join(blockers)} 的转移评估）"
+                            f"{item['step']} (waiting for the transition evaluation of {'/'.join(blockers)})"
                             if blockers
-                            else f"{item['step']}（无可见阻塞来源，疑似等待环）"
+                            else f"{item['step']} (no visible blocker; this looks like a wait cycle)"
                         )
                     await _void_remaining_queue()
                     await _fail(
                         "join_deadlock",
-                        "分流分支互相等待、无法推进：" + "；".join(waiting_desc),
+                        "the branched steps are waiting on each other and cannot proceed: "
+                        + "; ".join(waiting_desc),
                     )
                     return
                 # The queue is empty: close out per the wave completion decision (§4.2.3) — a
@@ -1824,7 +1832,7 @@ class Engine:
                     return
                 await _fail(
                     "no_transition",
-                    "分流轮内未出现任何成功终结，turn 按失败收尾",
+                    "no branch reached a successful ending in this wave; the turn closes failed",
                 )
                 return
 
@@ -1990,10 +1998,13 @@ class Engine:
     ) -> tuple[str | None, str | None]:
         """The llm_endpoint channel: direct endpoint call with a forced tool_call; validation failures retry within the budget, HTTP failures fail at once."""
         if self._home is None:
-            return None, "服务端未配置数据目录，llm_endpoint 通道不可用"
+            return (
+                None,
+                "the server has no data directory configured; the llm_endpoint channel is unavailable",
+            )
         config = load_llm_config(self._home)
         if config is None:
-            return None, "未配置 LLM endpoint（llm.json 缺失或不完整）"
+            return None, "no LLM endpoint configured (llm.json is missing or incomplete)"
         attempts = 0
         last_error = ""
         while True:
@@ -2009,7 +2020,10 @@ class Engine:
                 last_error = outcome.error
             attempts += 1
             if attempts >= allowed:
-                return None, f"提取结果不符合要求（重试预算耗尽）：{last_error}"
+                return (
+                    None,
+                    f"the extracted result does not satisfy the requirements (retry budget exhausted): {last_error}",
+                )
 
     async def _extract_via_formatter_job(
         self,
@@ -2131,7 +2145,7 @@ class Engine:
                 parsed_holder["value"] = waiter["value"]
                 return False
             submitted = waiter["event"].is_set()
-            reason = waiter["error"] if submitted else "未收到结果提交"
+            reason = waiter["error"] if submitted else "no result was submitted"
             # The repair-rerun budget is the step's format_retries
             allowed = step.get("format_retries", 1)
             if c.format_retry_count >= allowed:
@@ -2139,7 +2153,7 @@ class Engine:
                     job_id,
                     status="failed",
                     error_code="output_format_error",
-                    error_message=f"步骤 {step_id} 的条目 {entry.get('name')!r} 结果提交失败：{reason}",
+                    error_message=f"step {step_id}: entry {entry.get('name')!r} failed to submit its result: {reason}",
                 )
                 return False
             hint = SUBMIT_INVALID_HINT.format(reason=reason) if submitted else SUBMIT_MISSING_HINT
@@ -2165,10 +2179,12 @@ class Engine:
         if job_row is not None:
             jobs.append(job_row)
         if job_row is None or job_row["status"] != "completed":
-            reason = (job_row or {}).get("error_message") or f"formatter 终态 {outcome.status}"
+            reason = (job_row or {}).get(
+                "error_message"
+            ) or f"formatter job ended in state {outcome.status}"
             return None, reason
         if "value" not in parsed_holder:
-            return None, "formatter 未产出合法结果"
+            return None, "the formatter produced no valid result"
         return json.dumps(parsed_holder["value"], ensure_ascii=False), None
 
     # ---- transition evaluation and terminal state ----
@@ -2269,7 +2285,7 @@ class Engine:
                 # Outputs are declared but there is no writable response (a runtime defense)
                 return _fail_result(
                     "artifact_not_found",
-                    f"步骤 {current_step} 无 assistant 消息可写入 outputs 条目",
+                    f"step {current_step}: no assistant message to write into the outputs entries",
                 )
             extracted: dict[str, Any] = {}
             for entry in outputs:
@@ -2299,7 +2315,7 @@ class Engine:
                         return _sentinel("__deadline__")
                     return _fail_result(
                         "output_format_error",
-                        f"步骤 {current_step} 的条目 {entry.get('name')!r} 加工失败：{error}",
+                        f"step {current_step}: entry {entry.get('name')!r} failed to process: {error}",
                     )
                 # The success path also checks the handle flags (a cancel / timeout may
                 # land while the formatter is in flight, taking precedence over further advancement)
@@ -2521,7 +2537,8 @@ class Engine:
             finish = (
                 "failed",
                 "no_transition",
-                f"步骤 {from_step} 终态后无命中规则（路由规则全部未命中且无 otherwise 默认规则）",
+                f"step {from_step}: no routing rule matched after it finished "
+                "(every routing rule missed and there is no otherwise default rule)",
             )
 
         # Wave numbering (T2 semantics): waves are only created by fan-out

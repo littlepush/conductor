@@ -125,7 +125,7 @@ async def test_unknown_agent_in_modes_rejected(tmp_path) -> None:
     """modes 存在但 id 未命中 → StartupCheckError（exit 2 语义）。"""
     provider = make_provider("modes_set_mode.jsonl")
     await provider.start()
-    with pytest.raises(StartupCheckError, match="未在可用列表中"):
+    with pytest.raises(StartupCheckError, match="not in the list of available modes"):
         await provider.open_session(tmp_path.as_posix(), Binding(None), agent="nope")
 
 
@@ -134,7 +134,7 @@ async def test_unknown_agent_in_config_options_rejected(tmp_path) -> None:
     """configOptions mode 选项存在但 id 未命中 → StartupCheckError。"""
     provider = make_provider("config_options_mode.jsonl")
     await provider.start()
-    with pytest.raises(StartupCheckError, match="未在可用列表中"):
+    with pytest.raises(StartupCheckError, match="not in the list of available modes"):
         await provider.open_session(tmp_path.as_posix(), Binding(None), agent="nope")
 
 
@@ -143,7 +143,7 @@ async def test_no_mode_capability_rejected(tmp_path) -> None:
     """provider 既无 modes 也无 configOptions mode + 带 --agent → StartupCheckError。"""
     provider = make_provider("no_mode_capability.jsonl")
     await provider.start()
-    with pytest.raises(StartupCheckError, match="未声明 mode 能力"):
+    with pytest.raises(StartupCheckError, match="declares no mode capability"):
         await provider.open_session(tmp_path.as_posix(), Binding(None), agent="plan")
 
 
@@ -161,7 +161,7 @@ async def test_exec_mode_with_agent_rejected(tmp_path) -> None:
     """exec 模式带 --agent → 配置非法（StartupCheckError）。"""
     provider = ExecProvider(make_exec_entry())
     await provider.start()
-    with pytest.raises(StartupCheckError, match="exec 模式"):
+    with pytest.raises(StartupCheckError, match="exec mode"):
         await provider.open_session(tmp_path.as_posix(), None, agent="plan")
 
 

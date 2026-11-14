@@ -188,7 +188,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
                 ctx.pending_chunk_deletes.clear()
                 if deleted:
                     logger.info(
-                        "turn %s 已修剪 %d 个闭合消息的 chunk 事件（正文在聚合消息里，行删除回收存储）",
+                        "turn %s: pruned %d chunk events of closed messages (their content lives in the aggregated message; deleting the rows reclaims storage)",
                         ctx.turn_id,
                         deleted,
                     )
@@ -272,26 +272,26 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
     before).
     """
     if frame.get("frame") != "attach":
-        return "首帧必须是 attach"
+        return "first frame must be attach"
     if frame.get("protocol") != PROTOCOL_VERSION:
-        return "协议版本不匹配"
+        return "protocol version mismatch"
     if str(frame.get("session_id", "")) != ctx.session_id:
-        return "attach 的 session 与令牌归属不符"
+        return "attach session does not match the token's session"
     if str(frame.get("provider", "")) != (ctx.job_provider or ctx.provider):
-        return "attach 的 provider 与令牌归属不符"
+        return "attach provider does not match the token's provider"
     instance = frame.get("baton_instance")
     if not isinstance(instance, str) or not instance:
-        return "attach 缺 baton_instance"
+        return "attach is missing baton_instance"
     if not await store.session_exists(ctx.session_id):
-        return "session 不存在"
+        return "session not found"
     active = await store.get_active_turn(ctx.session_id)
     if active is None or active["turn_id"] != ctx.turn_id:
-        return "session 无在途 turn"
+        return "session has no in-flight turn"
     # The baton_instance active mapping: first connection claims it; a reconnect with the same instance maps back to the original turn; a different one -> reject
     if ctx.baton_instance is None:
         ctx.baton_instance = instance
     elif ctx.baton_instance != instance:
-        return "baton_instance 不匹配"
+        return "baton_instance mismatch"
     return None
 
 
@@ -491,16 +491,16 @@ async def _auto_answer_question(
         )
         choice = questions[0]["options"][0] if len(questions) == 1 else ""
         labels = [
-            f"{question.get('header') or question['question']}：{question['options'][0]}"
+            f"{question.get('header') or question['question']}: {question['options'][0]}"
             for question in questions
         ]
     elif options:
         answers = None
         choice = options[0]
-        labels = [f"{title or description or '提问'}：{choice}"]
+        labels = [f"{title or description or 'question'}: {choice}"]
     else:
         return False
-    text = "自动选择默认值：" + "；".join(labels)
+    text = "Auto-selected default: " + "; ".join(labels)
     ctx.human_request = {
         "request_id": request_id,
         "kind": "question",
@@ -667,7 +667,7 @@ async def _handle_human_request_closed(app: web.Application, ctx: ActiveTurn, da
         return
     if await store.leave_waiting_agent_job(ctx.job_id):
         logger.info(
-            "turn %s 的人工请求 %s 已被 agent 自行结束：等待态撤除，job 回到运行态",
+            "turn %s: agent closed human request %s on its own; waiting state removed, job back to running",
             ctx.turn_id,
             request_id,
         )
@@ -798,7 +798,7 @@ async def _apply_event(
         ):
             ctx.human_request = None
             logger.info(
-                "turn %s 的 terminate 决定未生效（agent 继续发起了工具调用）：残留标记清除，按 agent 自身结束原因收尾",
+                "turn %s: terminate decision did not take effect (agent kept making tool calls); stale flag cleared, closing with the agent's own stop reason",
                 ctx.turn_id,
             )
     elif event == "turn_finished":

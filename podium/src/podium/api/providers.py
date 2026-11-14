@@ -43,7 +43,9 @@ def _validated_workdir(request: web.Request) -> web.Response | None:
         return None
     resolved = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(resolved):
-        return error_response(400, "bad_request", f"workdir 不存在或不是目录：{workdir}")
+        return error_response(
+            400, "bad_request", f"workdir does not exist or is not a directory: {workdir}"
+        )
     return None
 
 

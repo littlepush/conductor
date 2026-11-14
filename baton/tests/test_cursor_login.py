@@ -48,7 +48,7 @@ def test_macos_security_failure_is_logged_out() -> None:
     ):
         ok, reason = cursor_login.probe_login()
     assert not ok
-    assert "失败" in reason
+    assert "failed" in reason
 
 
 def test_non_macos_reports_unverified() -> None:
@@ -56,4 +56,4 @@ def test_non_macos_reports_unverified() -> None:
     with mock.patch.object(cursor_login.sys, "platform", "linux"):
         ok, reason = cursor_login.probe_login()
     assert ok
-    assert "不做登录探测" in reason
+    assert "no login probe is done" in reason

@@ -20,7 +20,7 @@ def test_rpc_error_with_dict_data_appends_json_tail() -> None:
     exc = RpcError(-32602, "Invalid params", data)
     assert exc.data is data  # data 属性照旧可用
     text = str(exc)
-    assert text.startswith("agent 错误应答 code=-32602: Invalid params；data=")
+    assert text.startswith("agent error response code=-32602: Invalid params; data=")
     # 详情内容可见（键与错误说明都在消息里）
     assert '"prompt"' in text
     assert '"name"' in text
@@ -29,8 +29,10 @@ def test_rpc_error_with_dict_data_appends_json_tail() -> None:
 
 def test_rpc_error_without_data_keeps_legacy_format() -> None:
     """不带 data：消息与既有格式逐字一致（向后兼容红线）。"""
-    assert str(RpcError(-32602, "Invalid params")) == "agent 错误应答 code=-32602: Invalid params"
-    assert str(RpcError(-32000, "rejected", None)) == "agent 错误应答 code=-32000: rejected"
+    assert str(RpcError(-32602, "Invalid params")) == (
+        "agent error response code=-32602: Invalid params"
+    )
+    assert str(RpcError(-32000, "rejected", None)) == ("agent error response code=-32000: rejected")
 
 
 def test_rpc_error_with_list_data() -> None:
@@ -52,7 +54,7 @@ def test_rpc_error_with_circular_data_does_not_raise() -> None:
     data: dict = {}
     data["self"] = data
     text = str(RpcError(-32000, "x", data))
-    assert text.startswith("agent 错误应答 code=-32000: x；data=")
+    assert text.startswith("agent error response code=-32000: x; data=")
 
 
 def test_rpc_error_when_rendering_fails_entirely_degrades_to_no_tail() -> None:
@@ -62,4 +64,4 @@ def test_rpc_error_when_rendering_fails_entirely_degrades_to_no_tail() -> None:
         def __repr__(self) -> str:
             raise RuntimeError("boom")
 
-    assert str(RpcError(-32000, "x", Evil())) == "agent 错误应答 code=-32000: x"
+    assert str(RpcError(-32000, "x", Evil())) == "agent error response code=-32000: x"

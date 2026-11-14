@@ -160,7 +160,7 @@ async def test_path_containment_matrix(podium_config, workdir) -> None:
                         assert resp.status == 400, bad
                         body = await resp.json()
                         assert body["error"]["code"] == "path_outside_workdir", bad
-                        assert "会话工作目录内的相对路径" in body["error"]["message"]
+                        assert "inside the session workdir" in body["error"]["message"]
             # The root itself (including dot-segment spellings) is allowed
             for ok in ("", ".", "./"):
                 async with session.get(

@@ -208,7 +208,7 @@ async def test_thought_level_out_of_range_degrades_without_raising(
     session = await provider.open_session(workdir, Binding(None), thought_level="max")
     # 场景的模型值域是 low/high，max 不在其中 → 预检拦截，setThoughtLevel 未发
     assert session.thought_level_apply_error is not None
-    assert "不在可用值域" in session.thought_level_apply_error
+    assert "is not in the list of available values" in session.thought_level_apply_error
     assert not any(
         line.startswith("setThoughtLevel:")
         for line in markers_path.read_text(encoding="utf-8").splitlines()
@@ -227,7 +227,7 @@ async def test_thought_level_backend_rejection_degrades(workdir: str, markers_pa
     await provider.start()
     session = await provider.open_session(workdir, Binding(None), thought_level="low")
     assert session.thought_level_apply_error is not None
-    assert "后端拒绝设置" in session.thought_level_apply_error
+    assert "the backend rejected the setting" in session.thought_level_apply_error
     assert (
         "low" in session.thought_level_apply_error and "high" in session.thought_level_apply_error
     )
@@ -396,7 +396,7 @@ async def test_default_model_ladder_falls_back(
     session = await provider.open_session(workdir, Binding(None), thought_level="max")
     # 场景对一切 setModel 都拒绝：梯子耗尽 → model_apply_error 记录
     assert session.model_apply_error is not None
-    assert "设置被拒" in session.model_apply_error
+    assert "was rejected" in session.model_apply_error
     # --thought-level 没能生效 → 降级上报
     assert session.thought_level_apply_error is not None
     await session.close()
@@ -440,7 +440,7 @@ async def test_explicit_model_malformed_id_degrades(workdir: str) -> None:
     await provider.start()
     session = await provider.open_session(workdir, Binding(None), model="glm-5.3")
     assert session.model_apply_error is not None
-    assert "provider_id/model_id 形态" in session.model_apply_error
+    assert "must look like provider_id/model_id" in session.model_apply_error
     await session.close()
 
 
@@ -452,7 +452,7 @@ async def test_explicit_model_all_rejected_degrades(workdir: str, markers_path: 
     session = await provider.open_session(workdir, Binding(None), model="account:glm/GLM-5.3")
     assert session.model_apply_error is not None
     assert "account:glm/GLM-5.3" in session.model_apply_error
-    assert "设置被拒" in session.model_apply_error
+    assert "was rejected" in session.model_apply_error
     await session.close()
 
 

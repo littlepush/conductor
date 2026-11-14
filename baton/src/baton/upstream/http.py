@@ -78,12 +78,14 @@ class BindingClient:
                     return str(agent_session_id) if agent_session_id is not None else None
                 if resp.status_code == 404:
                     return None
-                raise BindingHttpError(f"binding 查询异常应答 HTTP {resp.status_code}")
+                raise BindingHttpError(
+                    f"binding query got an unexpected response: HTTP {resp.status_code}"
+                )
             except (httpx.HTTPError, BindingHttpError) as exc:  # 网络层 / 5xx：退避重试
                 last_error = exc
                 if attempt < HTTP_RETRIES - 1:
                     await asyncio.sleep(0.05 * (attempt + 1))
-        raise BindingHttpError(f"binding 查询失败：{last_error}")
+        raise BindingHttpError(f"binding query failed: {last_error}")
 
     async def put(
         self, session_id: str, provider: str, agent_session_id: str, conversation: str = "main"

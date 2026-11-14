@@ -106,7 +106,9 @@ def unique_name(name: str, taken: set[str]) -> str:
         candidate = f"{stem}-{secrets.token_hex(3)}{suffix}"
         if candidate not in taken:
             return candidate
-    raise UploadNameConflict(f"为 {name!r} 生成不重名的文件名连续失败（{NAME_RETRY_LIMIT} 次）")
+    raise UploadNameConflict(
+        f"failed to generate a unique filename for {name!r} ({NAME_RETRY_LIMIT} consecutive attempts)"
+    )
 
 
 class UploadStore:
@@ -173,7 +175,9 @@ class UploadStore:
             if target is None:
                 continue
             if not target.is_file():
-                raise StagingFileMissing(f"引用的暂存附件不存在：{target.name}")
+                raise StagingFileMissing(
+                    f"referenced staged attachment does not exist: {target.name}"
+                )
             dest_dir = self.sessions_dir / session_id
             dest_dir.mkdir(parents=True, exist_ok=True)
             dest_name = unique_name(target.name, {p.name for p in dest_dir.iterdir()})

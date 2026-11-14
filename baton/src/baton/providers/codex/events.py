@@ -205,7 +205,7 @@ class CodexEventTranslator:
             elif error is not None:
                 outcome.error_message = str(error)
             else:
-                outcome.error_message = "turn failed（codex 未给出原因）"
+                outcome.error_message = "turn failed (codex gave no reason)"
         # 终态时的用量累计：completed / interrupted / failed 都如实带上
         # （interrupted 之前已烧掉的 token 也是真实用量；空累计不出键）
         outcome.usage = dict(self._usage_acc) if self._usage_acc else None

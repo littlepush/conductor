@@ -33,7 +33,7 @@ def test_rejects_tmpdir_subdirectory(tmp_path: Path, monkeypatch) -> None:
     workdir, err = resolve_workdir(str(inside), None)
     assert workdir is None
     assert err is not None
-    assert "临时目录" in json.loads(err.text)["error"]["message"]
+    assert "temporary directory" in json.loads(err.text)["error"]["message"]
 
 
 def test_rejects_agents_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:
@@ -43,7 +43,7 @@ def test_rejects_agents_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:
     workdir, err = resolve_workdir(str(inside), None)
     assert workdir is None
     assert err is not None
-    assert "临时目录" in json.loads(err.text)["error"]["message"]
+    assert "temporary directory" in json.loads(err.text)["error"]["message"]
 
 
 def test_rejects_legacy_opencode_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:

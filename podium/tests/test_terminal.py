@@ -460,7 +460,9 @@ async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
     ):  # about 10 KB in total (including the whole-frame JSON overhead), over the 4096 cap
         session._enqueue_output("x" * 1000)
     payloads = [json.loads(frame)["data"] for frame in session._outbound]
-    notices = [data for data in payloads if "已丢弃最早的" in data and "字节输出" in data]
+    notices = [
+        data for data in payloads if "dropped the oldest" in data and "bytes of output" in data
+    ]
     assert len(notices) >= 1, f"a notice line is expected after drops: {payloads[:3]!r}"
     # The counter and the queue contents use the same accounting: enqueue counts the whole-frame
     # JSON bytes, and the buffer stays under the cap (the slack for an over-limit single frame is bounded by that frame's size)
@@ -468,7 +470,7 @@ async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
     assert session._outbound_bytes <= 4096 + 1100
     kept_x = sum(len(data.encode("utf-8")) for data in payloads if set(data) == {"x"})
     # The drop count reported by the notice line is truthful (reported <= actually dropped)
-    reported = sum(int(data.split("已丢弃最早的 ")[1].split(" 字节")[0]) for data in notices)
+    reported = sum(int(data.split("dropped the oldest ")[1].split(" bytes")[0]) for data in notices)
     assert kept_x + reported <= 10 * len(json.dumps({"frame": "output", "data": "x" * 1000}))
 
 
@@ -510,7 +512,9 @@ async def test_terminal_ring_buffer_counter_consistent_through_pump(monkeypatch)
         )
         frames = [json.loads(f) for f in sent]
         assert frames and all(f["frame"] == "output" for f in frames)
-        assert any("已丢弃最早的" in f["data"] for f in frames), "a drop notice line should be sent"
+        assert any("dropped the oldest" in f["data"] for f in frames), (
+            "a drop notice line should be sent"
+        )
     finally:
         pump.cancel()
         with contextlib.suppress(asyncio.CancelledError):

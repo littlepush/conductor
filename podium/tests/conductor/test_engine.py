@@ -54,17 +54,17 @@ _MISSING = object()
 
 def auto_submit_value(prompt_text: str):
     """从 formatter 提示词的格式描述猜一个合法提交值（enum 取首值，string/number/boolean/list 给类型占位）。"""
-    enum_match = re.search(r"以下枚举值之一：(.+)", prompt_text)
+    enum_match = re.search(r"one of the following enum values: (.+)", prompt_text)
     if enum_match:
-        first = enum_match.group(1).split("、")[0].strip()
+        first = enum_match.group(1).split(",")[0].strip()
         return first or None
-    if "一个 JSON 数组" in prompt_text:
+    if "a JSON array" in prompt_text:
         return []
-    if "布尔值" in prompt_text:
+    if "a boolean" in prompt_text:
         return True
-    if "一个数字" in prompt_text:
+    if "a number" in prompt_text:
         return 0
-    if "一个字符串" in prompt_text:
+    if "a string" in prompt_text:
         return "text"
     return None
 
@@ -617,8 +617,12 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
     # Three-section assembly: the entry step has no 输入信息 section; b declares no
     # inputs either (no implicit previous-output section since the dataflow upgrade) —
     # a's output lives in the built-in entry (a.step_response), readable without declaration
-    assert runner.executions[0]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 A")
-    assert runner.executions[1]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 B")
+    assert runner.executions[0]["prompt"] == (
+        "# User Input\n用户输入\n\n# What You Are To Do\n做 A"
+    )
+    assert runner.executions[1]["prompt"] == (
+        "# User Input\n用户输入\n\n# What You Are To Do\n做 B"
+    )
     auto = await store.get_artifact(turn_id, "a.step_response")
     assert auto is not None and auto["content"] == "A 的输出" and auto["consume"] == "always"
     # Transition auditing: one row per job terminal state (query the audit table directly)
@@ -701,7 +705,7 @@ async def test_marker_condition_routes(store) -> None:
     # via the built-in entry (review.step_response)
     artifact = await store.get_artifact(turn_id, "verdict")
     assert json.loads(artifact["content"]) == "通过"
-    assert "# 输入信息\n## review.step_response\n审阅意见" in runner.executions[2]["prompt"]
+    assert "# Input Data\n## review.step_response\n审阅意见" in runner.executions[2]["prompt"]
 
 
 @pytest.mark.asyncio
@@ -880,7 +884,7 @@ async def test_loop_detector_auto_reset_restarts_counting(store) -> None:
     # 第 3 次求值的展示文本带轮内计数（累计 3 − 轮基准 2 = 本轮 1 次）
     check_jobs = [j for j in jobs if j["step_id"] == "loop_check" and j["kind"] == "step"]
     third_prompt = json.loads(check_jobs[2]["prompt_json"])[0]["text"]
-    assert "本轮执行 1 次" in third_prompt and "累计 3" in third_prompt
+    assert "ran 1 times this turn" in third_prompt and "(total 3)" in third_prompt
 
 
 @pytest.mark.asyncio
@@ -1172,7 +1176,9 @@ async def test_failed_job_closes_mechanically_with_own_error_code(store) -> None
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
     assert row["error_code"] == "startup_check_failed"
-    assert "机制失败" in (row["error_message"] or "")
+    assert "step a failed (startup_check_failed)" in (
+        row["error_message"] or ""
+    ) and "the orchestration stops (failures bypass routing)" in (row["error_message"] or "")
     # No routing happened for the failed job (no audit row of step a)
     async with store._conn.execute(  # noqa: SLF001
         "SELECT step_id FROM job_transitions WHERE turn_id = ?", (turn_id,)
@@ -1469,7 +1475,9 @@ async def test_format_retry_rerun_then_pass(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     runner.on_submit = engine.resolve_output_submit
     # The first formatter round misses the submit; the rerun (whose prompt is the correction hint) submits the value
-    runner.submit_value = lambda step_id, prompt: None if "任务已有输出" in prompt else "通过"
+    runner.submit_value = lambda step_id, prompt: (
+        None if "[Existing Task Output]" in prompt else "通过"
+    )
     template = make_template(
         steps={
             "a": {
@@ -1507,7 +1515,7 @@ async def test_format_retry_rerun_then_pass(store) -> None:
     ]
     # The correction prompt is delivered incrementally: the formatter's second-round prompt = the correction prompt
     fmt_executions = [e for e in runner.executions if e["kind"] == "formatter"]
-    assert fmt_executions[1]["prompt"].startswith("你还没有把格式化结果提交给上游服务")
+    assert fmt_executions[1]["prompt"].startswith("You have not submitted the formatted result")
     # prompt_history_json of the formatter job records the correction prompt
     history = json.loads(jobs[1]["prompt_history_json"])
     assert history == [SUBMIT_MISSING_HINT]
@@ -1556,18 +1564,18 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     # Step job: the four-section text block first, the hint last (provider = step-level, step line rendered)
     step_blocks = json.loads(jobs[0]["prompt_json"])
-    assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith("# 用户输入")
+    assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith("# User Input")
     assert step_blocks[-2]["text"] == ASYNC_WORK_RULE
     hint = step_blocks[-1]
-    assert "管理的 fake2 进行任务执行" in hint["text"]
-    assert "* 当前步骤：a" in hint["text"]
-    assert f"本轮 TurnId 为：{turn_id}" in hint["text"]
+    assert "managed by Conductor" in hint["text"] and "fake2" in hint["text"]
+    assert "* Current step: a" in hint["text"]
+    assert f"TurnId for this turn: {turn_id}" in hint["text"]
     # Formatter job: prompt_json is the block list = the formatter text block + the hint (step line = the owning step)
     fmt_blocks = json.loads(jobs[1]["prompt_json"])
-    assert fmt_blocks[0]["type"] == "text" and "任务已有输出" in fmt_blocks[0]["text"]
+    assert fmt_blocks[0]["type"] == "text" and "[Existing Task Output]" in fmt_blocks[0]["text"]
     assert fmt_blocks[-2]["text"] == ASYNC_WORK_RULE
-    assert "* 当前步骤：a" in fmt_blocks[-1]["text"]
-    assert "SessionId 为：cs_hint" in fmt_blocks[-1]["text"]
+    assert "* Current step: a" in fmt_blocks[-1]["text"]
+    assert "Current SessionId: cs_hint" in fmt_blocks[-1]["text"]
 
 
 @pytest.mark.asyncio
@@ -1645,8 +1653,8 @@ async def test_contract_requirement_appended(store) -> None:
     assert "VERDICT" not in step_prompt
     # The formatter prompt carries the schema description and the submit endpoint + token
     fmt_prompt = runner.executions[1]["prompt"]
-    assert "格式化要求为：" in fmt_prompt
-    assert "以下枚举值之一：通过、需修改" in fmt_prompt
+    assert "The format requirement is:" in fmt_prompt
+    assert "one of the following enum values: 通过, 需修改" in fmt_prompt
     assert "POST /api/internal/output-submit" in fmt_prompt
     assert "Authorization: Bearer " in fmt_prompt
 
@@ -1690,7 +1698,7 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
     # Step c's input section injects the full plan text (the ## a.step_response
     # subheading + the full content); the executions sequence is a, b, c (executions[2] is c)
     c_prompt = runner.executions[2]["prompt"]
-    assert "# 输入信息\n## a.step_response\n方案全文 PLAN" in c_prompt
+    assert "# Input Data\n## a.step_response\n方案全文 PLAN" in c_prompt
 
 
 @pytest.mark.asyncio
@@ -1709,7 +1717,7 @@ async def test_artifact_append_accumulates(store) -> None:
     def take_submit(step_id, prompt):
         # 两个条目各走一次 formatter：字符串条目提交轮次文案，枚举条目提交路由值
         # （提交值按声明顺序消费：log 在前、v 在后）
-        if "一个字符串" in prompt:
+        if "a string" in prompt:
             return next(log_submits)
         return next(verdict_submits)
 
@@ -1913,7 +1921,7 @@ async def test_missing_extra_input_is_omitted(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     job = (await store.list_jobs_by_turn(turn_id))[0]
-    assert "输入信息" not in job["prompt_json"]
+    assert "# Input Data" not in job["prompt_json"]
     assert json.loads(job["inputs_json"]) == [{"name": "ghost", "present": False}]
 
 
@@ -2524,7 +2532,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     prompts = design_prompts()
     assert len(prompts) == 4, prompts
     # design(1)：输入段整体省略
-    assert "输入信息" not in prompts[0]
+    assert "# Input Data" not in prompts[0]
     # design(2)：仅 review-opinion v1（格式化条目值以 JSON 文本注入）
     assert '## review-opinion\n"意见 v1：需修改"' in prompts[1]
     assert "human-verdict" not in prompts[1]
@@ -2738,5 +2746,5 @@ async def test_builtin_agent_once_and_detector_loop_independent(store: Store) ->
     b_prompt, c_prompt = runner.executions[1]["prompt"], runner.executions[2]["prompt"]
     assert "## a.step_response\noriginal" in b_prompt
     assert "## check.step_response\ntrue" in b_prompt
-    assert "输入信息" not in c_prompt
+    assert "# Input Data" not in c_prompt
     assert (await store.get_artifact(turn_id, "check.loop"))["consume"] == "always"

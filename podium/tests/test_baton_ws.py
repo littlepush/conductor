@@ -216,9 +216,9 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             assert prompt["prompt"][0] == {"type": "text", "text": "测试 prompt"}
             env_block = prompt["prompt"][-1]
             assert env_block["type"] == "text"
-            assert f"SessionId 为：{session_id}" in env_block["text"]
-            assert f"本轮 TurnId 为：{ctx.turn_id}" in env_block["text"]
-            assert "当前步骤" not in env_block["text"]
+            assert f"Current SessionId: {session_id}" in env_block["text"]
+            assert f"TurnId for this turn: {ctx.turn_id}" in env_block["text"]
+            assert "Current step" not in env_block["text"]
             # A second session_started (protocol violation) does not deliver the prompt again; turn_finished gets no reply frame either
             await send_event(
                 ws, make_event("session_started", event_id="ev_start2", session_id=session_id)
@@ -423,14 +423,14 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
             ctx.turn_id, ctx.job_id, role="user", origin="human"
         )
         assert len(msgs) == 1
-        assert msgs[0]["content_text"] == "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」"
+        assert msgs[0]["content_text"] == '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
 
         # 即时广播 message 帧（网页端不刷新即可见）
         message_frames = [f for f in collector.frames if f.get("frame") == "message"]
         assert len(message_frames) == 1
         assert message_frames[0]["message"]["origin"] == "human"
         assert message_frames[0]["message"]["text"] == (
-            "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」"
+            '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
         )
 
         # baton 的接续原文 chunk（同内容 + human_input 标记）：不再重复落库
@@ -448,7 +448,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
                 block_index=0,
                 content={
                     "type": "text",
-                    "text": "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
+                    "text": '请确认数据库类型: chose "PostgreSQL", added "选 PG"',
                 },
                 synthetic_message_id=True,
                 human_input=True,
@@ -532,7 +532,7 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
                 http.post(url, json={"text": "放行吧"}) as resp,
             ):
                 assert resp.status == 400
-                assert "授权类" in (await resp.json())["error"]["message"]
+                assert "permission requests" in (await resp.json())["error"]["message"]
             # 先以选项应答解除授权等待（等待中的载荷不随新事件替换）
             async with (
                 aiohttp.ClientSession() as http,
@@ -561,7 +561,7 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
                 http.post(url, json={"text": "整体自由回答"}) as resp,
             ):
                 assert resp.status == 400
-                assert "逐问" in (await resp.json())["error"]["message"]
+                assert "one question at a time" in (await resp.json())["error"]["message"]
         finally:
             await close_ws(ws_session)
         # 两次 400 都不解除等待（仍挂在多问题这条上）
@@ -613,7 +613,7 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
                     json={"answers": [{"choice": ["a1"]}, {"choice": ["b1", "b2"]}]},
                 ) as resp:
                     assert resp.status == 400
-                    assert "不是多选" in (await resp.json())["error"]["message"]
+                    assert "single-select" in (await resp.json())["error"]["message"]
                 # 某问 choice 与 text 全空 → 400
                 async with http.post(
                     url, json={"answers": [{"choice": "a1"}, {"text": "  "}]}

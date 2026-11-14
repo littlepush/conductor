@@ -83,7 +83,7 @@ class AgentSession(Protocol):
 
     agent_session_id: str
     resumed: ResumeKind
-    """本会话是怎么建立的（session_started 的 resumed 字段）。"""
+    """How this session was established (the resumed field of session_started)."""
 
     def prompt(self, turn: TurnContext, blocks: list[dict]) -> AsyncIterator[BatonEvent]:
         """执行一个 turn，产出归一化事件流（含合成的 turn_finished）。

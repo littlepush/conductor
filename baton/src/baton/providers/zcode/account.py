@@ -360,14 +360,17 @@ def coding_plan_request_auth(
     """
     if not provider_id or not provider_id.startswith("account:"):
         logger.warning(
-            "运行时凭据无法供给：provider_id 缺失或非 account 前缀（provider_id=%r）", provider_id
+            "runtime credentials cannot be supplied: provider_id is missing or has no "
+            "account: prefix (provider_id=%r)",
+            provider_id,
         )
         return None
     context = _individual_plan_context(provider_id, injected_path, home)
     if context is None:
         logger.warning(
-            "运行时凭据无法供给：provider 未通过 individual coding plan 判定"
-            "（provider_id=%r，子判定细节见同期 account 日志）",
+            "runtime credentials cannot be supplied: the provider did not pass the "
+            "individual coding plan check (provider_id=%r; sub-check details are in the "
+            "account logs from the same run)",
             provider_id,
         )
         return None
@@ -383,7 +386,8 @@ def coding_plan_request_auth(
         token = project_token.mint_project_token(home, family)
     except Exception as exc:  # noqa: BLE001 - 换取链任何意外都按无法供给处理
         logger.warning(
-            "运行时凭据无法供给：OAuth 项目令牌换取抛出异常（provider_id=%r，family=%s，异常=%r）",
+            "runtime credentials cannot be supplied: minting the OAuth project token "
+            "raised an exception (provider_id=%r, family=%s, exception=%r)",
             provider_id,
             family,
             exc,
@@ -391,9 +395,10 @@ def coding_plan_request_auth(
         return None
     if not token:
         logger.warning(
-            "运行时凭据无法供给：磁盘无现成 key（config.json 与加密凭据库都没有），"
-            "OAuth 项目令牌换取未取得令牌（provider_id=%r，family=%s，换取链各步见同期"
-            " project_token 日志）",
+            "runtime credentials cannot be supplied: there is no key on disk (neither "
+            "config.json nor the encrypted store has one), and minting an OAuth project "
+            "token returned no token (provider_id=%r, family=%s; each step of the mint "
+            "chain is in the project_token logs from the same run)",
             provider_id,
             family,
         )
@@ -425,8 +430,8 @@ def _individual_plan_context(
     )
     if not individual:
         logger.info(
-            "individual plan 判定不通过：access.mode 非 individual-coding-plan 且 id 形态不符"
-            "（provider_id=%r，access.mode=%r）",
+            "individual plan check failed: access.mode is not individual-coding-plan and "
+            "the id shape does not match (provider_id=%r, access.mode=%r)",
             provider_id,
             rule_mode,
         )
@@ -434,14 +439,15 @@ def _individual_plan_context(
     legacy_id = config_provider_id_for(provider_id, table)
     if legacy_id == provider_id:
         logger.info(
-            "individual plan 判定不通过：config.json 的 legacy provider id 未配置（provider_id=%r）",
+            "individual plan check failed: the legacy provider id from config.json is "
+            "not configured (provider_id=%r)",
             provider_id,
         )
         return None
     if legacy_id not in entitled_builtin_providers(home, table):
         logger.info(
-            "individual plan 判定不通过：provider 不在 entitled 列表"
-            "（provider_id=%r，legacy_id=%r）",
+            "individual plan check failed: the provider is not in the entitled list "
+            "(provider_id=%r, legacy_id=%r)",
             provider_id,
             legacy_id,
         )
@@ -451,7 +457,9 @@ def _individual_plan_context(
         slug = provider_id.removeprefix("account:").removesuffix("-individual-coding-plan")
         family = slug or None
     if family is None:
-        logger.info("individual plan 判定不通过：family 推不出（provider_id=%r）", provider_id)
+        logger.info(
+            "individual plan check failed: family cannot be derived (provider_id=%r)", provider_id
+        )
         return None
     return family, table
 
@@ -503,14 +511,14 @@ def probe_credential_availability(injected_path: str | None, home: Path) -> tupl
                 context is not None
                 and coding_plan_key_auth(provider_id, context[1], home) is not None
             ):
-                return True, f"计划凭据可用（{provider_id}）"
+                return True, f"plan credentials available ({provider_id})"
         # 磁盘 key 都没有时，OAuth 登录态也能换取项目令牌。离线判定：不发网络
         # 请求，只看登录 family 与 token 新鲜度；换取失败留给 turn 阶段如实报错。
         from baton.providers.zcode import project_token
 
         family = project_token.active_oauth_family(home)
         if family and project_token.oauth_token_fresh(home, family):
-            return True, f"OAuth 登录态（{family}）可换取项目令牌"
+            return True, f"the OAuth login ({family}) can mint a project token"
 
     # 2. 第三方 provider：个人配置里带 api/access 配置且未关闭的 provider 规则
     personal = _read_json(home / "v2" / "provider_config.json")
@@ -536,10 +544,14 @@ def probe_credential_availability(injected_path: str | None, home: Path) -> tupl
                 if isinstance(rule_config, dict) and (
                     rule_config.get("api") or rule_config.get("access")
                 ):
-                    return True, f"第三方 provider 配置可用（{provider_id}，后端自行加载）"
+                    return True, (
+                        f"a third-party provider config is available ({provider_id}; "
+                        "the backend loads it itself)"
+                    )
 
     return False, (
-        "zcode CLI 可启动，但没有可用的模型凭据"
-        "（账号计划无桌面可用性判定 / config.json / 计划 API key / 可用 "
-        "OAuth 登录态证据，也未配置第三方 provider）——没有 baton 能供给的凭据"
+        "the zcode CLI can start, but there are no usable model credentials "
+        "(no evidence of an account plan desktop-availability check, config.json, "
+        "a plan API key, or a usable OAuth login, and no third-party provider is "
+        "configured); baton has no credentials to supply"
     )

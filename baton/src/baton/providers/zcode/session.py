@@ -294,7 +294,9 @@ def _serve_zcode_builtin(
             return {"headersApplied": True, "requestAuth": auth}
         return {
             "headersApplied": False,
-            "errorMessage": "baton 无法提供该 provider 的运行时凭据（未找到计划 API key）",
+            "errorMessage": (
+                "baton cannot supply runtime credentials for this provider (no plan API key found)"
+            ),
         }
     if method == "session/requestRuntimePreferences":
         response: dict = {"nativeSearchEnhancementsEnabled": False}
@@ -307,8 +309,9 @@ def _serve_zcode_builtin(
             response["askUserQuestionAutoResolutionEnabled"] = False
         else:
             logger.info(
-                "zcode CLI 版本 %s 未验证提问自动应答开关，运行偏好按默认行为应答",
-                cli_version if cli_version is not None else "未知",
+                "zcode CLI version %s is unverified for the question auto-answer "
+                "switch; runtime preferences use the default behavior",
+                cli_version if cli_version is not None else "unknown",
             )
         return response
     raise LookupError(method)
@@ -401,14 +404,17 @@ class ZcodeSession:
         的路径继续。轨迹两条：baton 日志一行 + notice 事件一条（prompt 循环里
         取出上行；probe 调试模式同样生效）。
         """
-        logger.info("已自动拒绝 zcode 的模式切换审批请求（ExitPlanMode，--decline-mode-switch）")
+        logger.info(
+            "auto-declined a zcode mode-switch approval request (ExitPlanMode, --decline-mode-switch)"
+        )
         self._pending_notices.append(
             {
                 "severity": "info",
-                "title": "已自动拒绝模式切换审批",
+                "title": "Auto-declined mode-switch approval",
                 "description": (
-                    "zcode 请求退出 plan 模式（ExitPlanMode），已按"
-                    "--decline-mode-switch 默认行为自动拒绝，agent 按自己的路径继续。"
+                    "zcode asked to leave plan mode (ExitPlanMode); the request was "
+                    "auto-declined by the default --decline-mode-switch behavior, "
+                    "and the agent continues on its own path."
                 ),
             }
         )
@@ -493,7 +499,7 @@ class ZcodeSession:
         if decision.action == "decline":
             decision = decline_answer_decision(request)
         if decision.action != "answer":
-            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
         return translate(request, decision)
 
     # ---- 会话建立 ----
@@ -573,7 +579,8 @@ class ZcodeSession:
         except RpcError as exc:
             known = ", ".join(MODE_VOCABULARY)
             raise StartupCheckError(
-                f"agent 未被接受：{agent}（zcode 词表：{known}；后端拒绝原因：{exc}）"
+                f"agent is not accepted: {agent} is not in the list of agents available "
+                f'in provider "zcode" ({known}); backend reason: {exc}'
             ) from exc
 
     async def _settle_model(self, thought_level: str | None, model: str | None = None) -> None:
@@ -612,8 +619,9 @@ class ZcodeSession:
             candidates = [(m.provider_id, m.model_id, m.variants) for m in models]
         if not candidates:
             self.model_apply_error = (
-                "model_apply_failed: 会话未绑定模型，且后端与磁盘都拿不到任何模型"
-                "（zcode 数据目录下找不到任何 provider/model 规则）"
+                "model_apply_failed: the session has no model bound, and no model could be "
+                "found from the backend or on disk (no provider/model rules found under "
+                "the zcode data directory)"
             )
             return
         provider_id, model_id, variants = candidates[0]
@@ -629,9 +637,7 @@ class ZcodeSession:
         """
         provider_id, sep, model_id = model.rpartition("/")
         if not sep or not provider_id or not model_id:
-            self.model_apply_error = (
-                f"model_apply_failed: 模型 id 必须是 provider_id/model_id 形态，得到：{model}"
-            )
+            self.model_apply_error = f"model_apply_failed: the model id must look like provider_id/model_id; got: {model}"
             return
         variants: list[str] = []
         for pid, mid, levels in self._available_models():
@@ -684,16 +690,17 @@ class ZcodeSession:
 
         if chosen_level is None and last_error is not None:
             if explicit:
-                self.model_apply_error = (
-                    f"model_apply_failed: 模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
-                )
+                self.model_apply_error = f"model_apply_failed: model {provider_id}/{model_id} was rejected ({last_error})"
             else:
-                self.model_apply_error = f"model_apply_failed: 默认模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
+                self.model_apply_error = (
+                    f"model_apply_failed: the default model {provider_id}/{model_id} "
+                    f"was rejected ({last_error})"
+                )
         if thought_level and thought_level != chosen_level:
             # 用户显式指定的档位没能在梯子中生效：按设计 D4 降级上报
-            suffix = f"（实际生效：{chosen_level}）" if chosen_level else "（未生效）"
+            suffix = f" (effective: {chosen_level})" if chosen_level else " (not applied)"
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 档位 {thought_level} 未被接受{suffix}"
+                f"thought_level_apply_failed: the level {thought_level} was not accepted{suffix}"
             )
 
     def _available_models(self) -> list[tuple[str, str, list[str]]]:
@@ -760,8 +767,8 @@ class ZcodeSession:
         values = self._thought_level_values()
         if values is not None and thought_level not in values:
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 档位 {thought_level} 不在可用值域中"
-                f"（可用：{', '.join(values)}）"
+                f"thought_level_apply_failed: the level {thought_level} is not in the list "
+                f"of available values (available: {', '.join(values)})"
             )
             return
         try:
@@ -770,9 +777,9 @@ class ZcodeSession:
                 {"sessionId": self.agent_session_id, "thoughtLevel": thought_level},
             )
         except RpcError as exc:
-            suffix = f"（可用：{', '.join(values)}）" if values is not None else ""
+            suffix = f" (available: {', '.join(values)})" if values is not None else ""
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 后端拒绝设置（{exc}）{suffix}"
+                f"thought_level_apply_failed: the backend rejected the setting ({exc}){suffix}"
             )
 
     def _thought_level_values(self) -> list[str] | None:
@@ -860,7 +867,7 @@ class ZcodeSession:
         content, dropped = _content_from_blocks(blocks)
         for block_type in dropped:
             self._rpc.transport.stderr_tail.append(
-                f"[baton:dropped-block] zcode 暂不支持 {block_type} 块，已跳过"
+                f"[baton:dropped-block] zcode does not support {block_type} blocks yet; skipped"
             )
         yield make_event(
             EVENT_TURN_STARTED,
@@ -914,7 +921,9 @@ class ZcodeSession:
                             failure = exc
                             break
                     if self._rpc.closed:
-                        failure = ConnectionError("agent 连接已断开，未收到 turn 终态事件")
+                        failure = ConnectionError(
+                            "the agent connection closed before the turn terminal event arrived"
+                        )
                         break
                     try:
                         frame = await asyncio.wait_for(self._queue.get(), timeout=0.05)
@@ -965,7 +974,7 @@ class ZcodeSession:
                 yield self._error_event(
                     turn,
                     code="agent_turn_failed",
-                    message=terminal.error_message or "zcode turn 失败",
+                    message=terminal.error_message or "zcode turn failed",
                     recoverable=False,
                 )
         if failure is not None:
@@ -1107,5 +1116,5 @@ def _content_from_blocks(blocks: list[dict]) -> tuple[str, list[str]]:
             if text.strip():
                 parts.append(text)
         else:
-            dropped.append(str(block.get("type")) if isinstance(block, dict) else "非字典块")
+            dropped.append(str(block.get("type")) if isinstance(block, dict) else "non-dict block")
     return "\n\n".join(parts), dropped

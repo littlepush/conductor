@@ -158,12 +158,15 @@ def test_probe_first_run_new_then_second_run_resume(monkeypatch, tmp_path: Path)
     install_fake(monkeypatch, session)
 
     out1 = _run_probe(monkeypatch, fresh=True)
-    assert "[会话] cs_t1：查无 binding → new（agent session: sess_fake_1）" in out1
-    assert out1.index("[会话]") < out1.index("[turn] 开始")  # binding 行固定第一行
+    assert "[session] cs_t1: no binding found -> new (agent session: sess_fake_1)" in out1
+    assert out1.index("[session]") < out1.index("[turn] start")  # binding 行固定第一行
 
     # 同一 --session 第二次：缓存命中 → resume，agent session id 与上轮相同
     out2 = _run_probe(monkeypatch, fresh=False)
-    assert "[会话] cs_t1：debug 缓存命中 → resume（agent session: sess_fake_1，与上轮相同）" in out2
+    assert (
+        "[session] cs_t1: debug cache hit -> resume (agent session: sess_fake_1, same as the previous turn)"
+        in out2
+    )
 
 
 def test_probe_fresh_resets_cache(monkeypatch, tmp_path: Path) -> None:
@@ -174,7 +177,7 @@ def test_probe_fresh_resets_cache(monkeypatch, tmp_path: Path) -> None:
 
     _run_probe(monkeypatch, fresh=False)
     out = _run_probe(monkeypatch, fresh=True)
-    assert "查无 binding → new" in out
+    assert "no binding found -> new" in out
 
 
 def test_probe_error_turn_exit_code(monkeypatch, tmp_path: Path) -> None:
@@ -250,10 +253,10 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
         app_module.probe_main("opencode", "cs_u", str(tmp_path), "hi", fresh=False, out=buffer)
     )
     assert exit_code == 4
-    assert "agent 会话建立失败" in buffer.getvalue()
+    assert "agent session setup failed" in buffer.getvalue()
     # 失败同时写 error 级文件日志（baton.log 里的失败原因原文），带失败所处阶段名（Issue #57）
     log_text = (tmp_path / "baton" / "logs" / "baton.log").read_text(encoding="utf-8")
-    assert "ERROR baton.app agent 会话建立失败（阶段：未知阶段）" in log_text
+    assert "ERROR baton.app agent session setup failed (phase: unknown phase)" in log_text
 
 
 def _run_probe(monkeypatch, fresh: bool) -> str:
@@ -310,6 +313,6 @@ def test_prepare_entry_reports_four_layers_when_binary_missing(
     message = str(excinfo.value)
     assert excinfo.value.exit_code == 2
     assert "demo-bin-missing" in message
-    assert "已依次尝试四层" in message
-    assert "修复办法" in message
-    assert "内置候选" in message
+    assert "tried the four layers in order" in message
+    assert "how to fix" in message
+    assert "builtin candidate" in message

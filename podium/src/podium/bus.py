@@ -77,14 +77,16 @@ class Bus:
         """
         if server:
             if session_id or turn_id:
-                raise ValueError("server 订阅不能与 session_id / turn_id 同给")
+                raise ValueError(
+                    "a server subscription cannot be combined with session_id / turn_id"
+                )
             scope = ("server", "")
         elif session_id:
             scope = ("session", session_id)
         elif turn_id:
             scope = ("turn", turn_id)
         else:  # pragma: no cover — the routing layer already guarantees one of the two
-            raise ValueError("subscribe 需要 session_id 或 turn_id")
+            raise ValueError("subscribe requires session_id or turn_id")
         self._subs.setdefault(scope, []).append(subscriber)
         self._by_id[sub_id] = (scope, subscriber)
         return sub_id

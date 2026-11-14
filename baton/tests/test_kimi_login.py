@@ -111,7 +111,7 @@ def test_probe_install_not_logged_in(tmp_path: Path, monkeypatch: pytest.MonkeyP
     _set_home(monkeypatch, tmp_path)
     result = probe_install(_entry(_installed_command(tmp_path)))
     assert result.ok is False
-    assert "未登录" in result.detail
+    assert "not logged in" in result.detail
     assert "kimi login" in result.detail
 
 
@@ -135,7 +135,7 @@ def test_probe_install_missing_command_takes_priority(
     _set_home(monkeypatch, tmp_path)
     result = probe_install(_entry("no-such-kimi-command-xyz"))
     assert result.ok is False
-    assert "找不到命令" in result.detail
+    assert "cannot find the command" in result.detail
 
 
 def test_probe_install_unknown_auth_probe_rejected(
@@ -157,4 +157,4 @@ def test_probe_install_without_auth_probe_unchanged(
     assert probe_install(_entry(command, auth_probe=None)).ok is True
     missing = probe_install(_entry("no-such-kimi-command-xyz", auth_probe=None))
     assert missing.ok is False
-    assert "找不到命令" in missing.detail
+    assert "cannot find the command" in missing.detail

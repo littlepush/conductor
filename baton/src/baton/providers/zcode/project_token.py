@@ -159,13 +159,15 @@ def mint_project_token(home: Path, family: str) -> str | None:
     elapsed = time.monotonic() - started
     if elapsed >= _TRANSIENT_RETRY_BUDGET_SECONDS:
         logger.info(
-            "项目令牌换取失败：瞬时网络失败且已耗 %.0f 秒，超过重试预算 %.0f 秒，不再重试",
+            "project token mint failed: the network failure is transient, but %.0f s "
+            "elapsed already exceeds the %.0f s retry budget; not retrying",
             elapsed,
             _TRANSIENT_RETRY_BUDGET_SECONDS,
         )
         return None
     logger.info(
-        "项目令牌换取：瞬时网络失败，退避 %.1f 秒后整体重试一次",
+        "project token mint: transient network failure; retrying the whole mint once "
+        "after a %.1f s backoff",
         _TRANSIENT_RETRY_BACKOFF_SECONDS,
     )
     time.sleep(_TRANSIENT_RETRY_BACKOFF_SECONDS)
@@ -181,7 +183,7 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
     """
     origin = origin_for_family(family)
     if origin is None:
-        logger.info("项目令牌换取失败：family 无对应站点（family=%s）", family)
+        logger.info("project token mint failed: the family has no site (family=%s)", family)
         return None
     cache_key = (origin, family)
 
@@ -195,7 +197,8 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
     oauth_token = read_credential_store(home).get(f"oauth:{family}:access_token", "").strip()
     if not oauth_token:
         logger.info(
-            "项目令牌换取失败：加密凭据库无 OAuth 登录态（family=%s，凭据键=oauth:%s:access_token）",
+            "project token mint failed: the encrypted credential store has no OAuth "
+            "login (family=%s, credential key=oauth:%s:access_token)",
             family,
             family,
         )
@@ -208,14 +211,16 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
             location = _locate_organization_project(origin, oauth_token)
             if location is _TRANSIENT:
                 logger.info(
-                    "项目令牌换取失败：机构 / 项目定位请求瞬时失败（family=%s，第 %d 次尝试）",
+                    "project token mint failed: the organization/project lookup request "
+                    "failed transiently (family=%s, attempt %d)",
                     family,
                     _attempt + 1,
                 )
                 return _TRANSIENT
             if location is None:
                 logger.info(
-                    "项目令牌换取失败：机构 / 项目定位失败（family=%s，第 %d 次尝试）",
+                    "project token mint failed: the organization/project lookup failed "
+                    "(family=%s, attempt %d)",
                     family,
                     _attempt + 1,
                 )
@@ -227,7 +232,8 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
         key_id = _ensure_api_key(origin, oauth_token, org_id, project_id)
         if key_id is _TRANSIENT:
             logger.info(
-                "项目令牌换取失败：确保 API key 请求瞬时失败（family=%s，org=%s，project=%s）",
+                "project token mint failed: the ensure-API-key request failed "
+                "transiently (family=%s, org=%s, project=%s)",
                 family,
                 org_id,
                 project_id,
@@ -235,7 +241,8 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
             return _TRANSIENT
         if key_id is None:
             logger.info(
-                "项目令牌换取失败：确保 API key 失败（family=%s，org=%s，project=%s）",
+                "project token mint failed: ensuring the API key failed "
+                "(family=%s, org=%s, project=%s)",
                 family,
                 org_id,
                 project_id,
@@ -249,7 +256,8 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
             continue
         if result is _TRANSIENT:
             logger.info(
-                "项目令牌换取失败：换取访问令牌的请求瞬时失败（family=%s，org=%s，project=%s）",
+                "project token mint failed: the access-token request failed transiently "
+                "(family=%s, org=%s, project=%s)",
                 family,
                 org_id,
                 project_id,
@@ -257,7 +265,8 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
             return _TRANSIENT
         if result is None:
             logger.info(
-                "项目令牌换取失败：换取访问令牌的请求未成功（family=%s，org=%s，project=%s）",
+                "project token mint failed: the access-token request did not succeed "
+                "(family=%s, org=%s, project=%s)",
                 family,
                 org_id,
                 project_id,
@@ -267,7 +276,10 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
         with _cache_lock:
             _token_cache[cache_key] = _TokenEntry(token=token, expires_at_ms=expires_at_ms)
         return token
-    logger.info("项目令牌换取失败：定位过期重建后仍未成功（family=%s）", family)
+    logger.info(
+        "project token mint failed: still failing after rebuilding the stale lookup (family=%s)",
+        family,
+    )
     return None
 
 

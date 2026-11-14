@@ -174,7 +174,7 @@ async def _resolve_root_and_target(
         return error_response(400, "path_outside_workdir", outside_message)
     except OSError:
         # The root directory itself is unreachable (deleted / no permission): treat as not found
-        return not_found(f"工作目录不可访问：{root_raw or root_source}")
+        return not_found(f"workdir is not accessible: {root_raw or root_source}")
     return root, target
 
 
@@ -187,12 +187,15 @@ async def _resolve_target(request: web.Request) -> tuple[Path, Path] | web.Respo
     store = request.app[KEY_STORE]
     row = await store.get_session(session_id)
     if row is None:
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     workdir = row.get("default_workdir")
     if not workdir:
-        return not_found("该会话没有工作目录")
+        return not_found("this session has no workdir")
     return await _resolve_root_and_target(
-        workdir, Path(workdir), request.query.get("path"), "只允许会话工作目录内的相对路径"
+        workdir,
+        Path(workdir),
+        request.query.get("path"),
+        "only relative paths inside the session workdir are allowed",
     )
 
 
@@ -201,11 +204,11 @@ def _list_dir_payload(root: Path, target: Path, rel: str) -> web.Response:
     try:
         entries = _scan(target)
     except FileNotFoundError:
-        return not_found(f"路径不存在：{rel}")
+        return not_found(f"path not found: {rel}")
     except NotADirectoryError:
-        return not_found(f"目标不是目录：{rel}")
+        return not_found(f"target is not a directory: {rel}")
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该目录")
+        return error_response(403, "forbidden", "no permission to read this directory")
     items: list[dict] = []
     for entry in entries:
         try:
@@ -239,19 +242,19 @@ def _read_content_payload(root: Path, target: Path, rel: str) -> web.Response:
     try:
         st = target.stat()
     except FileNotFoundError:
-        return not_found(f"路径不存在：{rel}")
+        return not_found(f"path not found: {rel}")
     except NotADirectoryError:
-        return not_found(f"目标不是文件：{rel}")
+        return not_found(f"target is not a file: {rel}")
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该文件")
+        return error_response(403, "forbidden", "no permission to read this file")
     if not stat.S_ISREG(st.st_mode):
-        return not_found(f"目标不是普通文件：{rel}")
+        return not_found(f"target is not a regular file: {rel}")
     try:
         data, truncated = _read_bytes(target, MAX_READ_BYTES)
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该文件")
+        return error_response(403, "forbidden", "no permission to read this file")
     except OSError as exc:
-        return error_response(500, "internal", f"读取文件失败：{exc}")
+        return error_response(500, "internal", f"failed to read the file: {exc}")
     binary = b"\x00" in data[:SNIFF_BYTES]
     if binary:
         # Text preview only: binary content is not sent back, and no decoding label is attached
@@ -287,22 +290,22 @@ def _read_raw_payload(root: Path, target: Path, rel: str) -> web.Response:
     try:
         st = target.stat()
     except FileNotFoundError:
-        return not_found(f"路径不存在：{rel}")
+        return not_found(f"path not found: {rel}")
     except NotADirectoryError:
-        return not_found(f"目标不是文件：{rel}")
+        return not_found(f"target is not a file: {rel}")
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该文件")
+        return error_response(403, "forbidden", "no permission to read this file")
     if not stat.S_ISREG(st.st_mode):
-        return not_found(f"目标不是普通文件：{rel}")
+        return not_found(f"target is not a regular file: {rel}")
     content_type = IMAGE_MIME_TYPES.get(target.suffix.lower())
     if content_type is None:
-        return error_response(400, "bad_request", "只允许读取图片文件的原始字节")
+        return error_response(400, "bad_request", "only image files can be served as raw bytes")
     try:
         body = target.read_bytes()
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该文件")
+        return error_response(403, "forbidden", "no permission to read this file")
     except OSError as exc:
-        return error_response(500, "internal", f"读取文件失败：{exc}")
+        return error_response(500, "internal", f"failed to read the file: {exc}")
     return web.Response(
         body=body,
         content_type=content_type,
@@ -355,11 +358,11 @@ async def list_server_dir(request: web.Request) -> web.Response:
     try:
         entries = _scan(target)
     except FileNotFoundError:
-        return not_found(f"路径不存在：{raw}")
+        return not_found(f"path not found: {raw}")
     except NotADirectoryError:
-        return not_found(f"目标不是目录：{raw}")
+        return not_found(f"target is not a directory: {raw}")
     except PermissionError:
-        return error_response(403, "forbidden", "没有权限读取该目录")
+        return error_response(403, "forbidden", "no permission to read this directory")
     names: list[str] = []
     mtimes: dict[str, float] = {}
     for entry in entries:
@@ -405,11 +408,11 @@ async def list_workdir_dir(request: web.Request) -> web.Response:
     """
     raw = request.query.get("workdir") or ""
     if not raw:
-        return error_response(400, "bad_request", "缺少 workdir 参数")
+        return error_response(400, "bad_request", "missing workdir parameter")
     root_source = _normalize_workdir(raw)
     rel = request.query.get("path") or ""
     resolved = await _resolve_root_and_target(
-        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+        raw, root_source, rel, "only relative paths inside this workdir are allowed"
     )
     if isinstance(resolved, web.Response):
         return resolved
@@ -426,11 +429,11 @@ async def read_workdir_content(request: web.Request) -> web.Response:
     """
     raw = request.query.get("workdir") or ""
     if not raw:
-        return error_response(400, "bad_request", "缺少 workdir 参数")
+        return error_response(400, "bad_request", "missing workdir parameter")
     root_source = _normalize_workdir(raw)
     rel = request.query.get("path") or ""
     resolved = await _resolve_root_and_target(
-        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+        raw, root_source, rel, "only relative paths inside this workdir are allowed"
     )
     if isinstance(resolved, web.Response):
         return resolved
@@ -447,11 +450,11 @@ async def read_workdir_raw(request: web.Request) -> web.Response:
     """
     raw = request.query.get("workdir") or ""
     if not raw:
-        return error_response(400, "bad_request", "缺少 workdir 参数")
+        return error_response(400, "bad_request", "missing workdir parameter")
     root_source = _normalize_workdir(raw)
     rel = request.query.get("path") or ""
     resolved = await _resolve_root_and_target(
-        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+        raw, root_source, rel, "only relative paths inside this workdir are allowed"
     )
     if isinstance(resolved, web.Response):
         return resolved

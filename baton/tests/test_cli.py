@@ -68,7 +68,7 @@ def test_probe_unknown_provider_exits_two(capsys: pytest.CaptureFixture[str]) ->
         ]
     )
     assert code == 2
-    assert "启动自检失败" in capsys.readouterr().out
+    assert "startup check failed" in capsys.readouterr().out
 
 
 def test_probe_fresh_flag_accepted() -> None:
@@ -134,7 +134,7 @@ def test_metadata_unknown_provider_exits_two(
     monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
     code = main(["metadata", "no-such-agent"])
     assert code == 2
-    assert "启动自检失败" in capsys.readouterr().out
+    assert "startup check failed" in capsys.readouterr().out
 
 
 def test_metadata_unknown_provider_json_envelope(

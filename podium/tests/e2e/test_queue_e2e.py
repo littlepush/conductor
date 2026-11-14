@@ -122,7 +122,11 @@ async def test_enqueue_then_auto_dequeue_with_bridge(podium_config, tmp_path) ->
         assert "A 的工作结果" in text  # the previous turn's (A) final response
         # The bridged-format details (the full shape of the four-section headings and the assembly order) are
         # governed by the C6 cases (e2e/test_c6_bridge.py); here only the content sourcing is verified
-        assert "# 用户输入" in text and "# 上一轮任务的结果" in text and "# 背景说明" in text
+        assert (
+            "# User Input" in text
+            and "# Result Of The Previous Turn" in text
+            and "# Background Note" in text
+        )
 
 
 # ---- Preemption path: run_now -> A cancelled -> the selected item (not the head) executes first ----

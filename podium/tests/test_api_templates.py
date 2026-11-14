@@ -176,8 +176,8 @@ async def test_template_agent_value_checked_against_metadata_snapshot(podium_con
         status, err = await request_json("POST", base, json=_body_with_agent("bad-agent", "YOLO"))
         assert status == 400
         assert err["error"]["code"] == "template_invalid"
-        assert "agent 'YOLO' 不是 provider fake 的可用 agent" in err["error"]["message"]
-        assert "可用：yolo, plan" in err["error"]["message"]
+        assert "agent 'YOLO' is not an available agent of provider fake" in err["error"]["message"]
+        assert "(available: yolo, plan)" in err["error"]["message"]
         status, created = await request_json(
             "POST", base, json=_body_with_agent("good-agent", "yolo")
         )
@@ -234,7 +234,7 @@ async def test_template_validate_matches_save_rejection(podium_config) -> None:
         status, err = await request_json("POST", base, json=bad)
         assert status == 400
         assert err["error"]["code"] == "template_invalid"
-        assert err["error"]["message"] == "；".join(report["errors"])
+        assert err["error"]["message"] == "; ".join(report["errors"])
 
 
 @pytest.mark.asyncio
@@ -323,7 +323,9 @@ async def test_template_validate_agent_value_checked(podium_config) -> None:
             json=_body_with_agent("bad-agent", "YOLO"),
         )
         assert status == 200
-        assert any("agent 'YOLO' 不是 provider fake 的可用 agent" in e for e in report["errors"])
+        assert any(
+            "agent 'YOLO' is not an available agent of provider fake" in e for e in report["errors"]
+        )
 
 
 # ---- 提示补齐（compute_warnings 扩展，GET 与 validate 同源）----
@@ -360,8 +362,8 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
         assert status == 200
         assert report["errors"] == []
         text = "\n".join(report["warnings"])
-        assert "lonely" in text and "不可达" in text
-        assert "步骤 a" in text and "需人工" in text  # the uncovered enum value is named
+        assert "lonely" in text and "not reachable" in text
+        assert "step a" in text and "需人工" in text  # the uncovered enum value is named
         # 存储后 GET 的 warnings 与校验接口同源
         await request_json("POST", base, json=body)
         status, got = await request_json("GET", f"{base}/warn-demo")

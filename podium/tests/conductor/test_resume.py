@@ -360,7 +360,7 @@ async def test_decide_resume_requires_abnormal_exit(store) -> None:
     await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
-    assert "异常收尾" in reason
+    assert "did not end abnormally" in reason
 
 
 @pytest.mark.asyncio
@@ -373,7 +373,7 @@ async def test_decide_resume_rejects_changed_template_snapshot(store) -> None:
     revised = make_template(version=2)
     plan, reason = await decide_resume(store, template=revised, prev_turn=prev, new_turn_id="t2")
     assert plan is None
-    assert "快照" in reason
+    assert "snapshot" in reason
 
 
 @pytest.mark.asyncio
@@ -385,7 +385,7 @@ async def test_decide_resume_rejects_explicit_failed_termination(store) -> None:
     await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
-    assert "异常收尾" in reason
+    assert "did not end abnormally" in reason
 
 
 @pytest.mark.asyncio
@@ -399,7 +399,7 @@ async def test_decide_resume_rejects_terminal_step(store) -> None:
     await add_transition(store, "t1", from_job_id=job, step_id="a", matched=0, next_step_id="c")
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
-    assert "断开步骤" in reason
+    assert "broken step" in reason
 
 
 @pytest.mark.asyncio
@@ -411,7 +411,7 @@ async def test_decide_resume_rejects_completed_goal(store) -> None:
     await add_job(store, "t1", step_id="a", status="completed", texts=["A 的输出"])
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
-    assert "断开步骤" in reason
+    assert "broken step" in reason
 
 
 @pytest.mark.asyncio
@@ -450,7 +450,7 @@ async def test_decide_resume_rejects_chain_over_limit(store) -> None:
     await add_job(store, "t3", step_id="a", status="failed")
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t4")
     assert plan is None
-    assert "上限" in reason
+    assert "limit is" in reason
 
 
 @pytest.mark.asyncio
@@ -646,7 +646,7 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     # The entry step is not rerun: starting from the disconnected step
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
-    assert "# 用户输入\n新的答案" in prompt
+    assert "# User Input\n新的答案" in prompt
     assert "## a.step_response\nA 的输出" in prompt
     # The path after the disconnected step advances as usual (c reads b's built-in entry)
     assert "## b.step_response\nB 的输出" in runner.prompts[1][1]
@@ -681,8 +681,8 @@ async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
         default_provider="fake",
         resume_plan=plan,
     )
-    assert "输入信息" not in runner.prompts[0][1]
-    assert "# 用户输入\n新的答案" in runner.prompts[0][1]
+    assert "# Input Data" not in runner.prompts[0][1]
+    assert "# User Input\n新的答案" in runner.prompts[0][1]
 
 
 @pytest.mark.asyncio

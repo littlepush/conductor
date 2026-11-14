@@ -110,7 +110,7 @@ def test_probe_available_via_oauth_login(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(project_token, "mint_project_token", lambda home, family: None)
     ok, detail = probe_credential_availability(table_path, home)
     assert ok is True
-    assert "OAuth 登录态（bigmodel）可换取项目令牌" in detail
+    assert "the OAuth login (bigmodel) can mint a project token" in detail
     assert "sk-" not in detail  # 红线：详情不含密钥值
 
 
@@ -139,7 +139,7 @@ def test_probe_unavailable_when_oauth_token_stale(
     monkeypatch.setattr(project_token, "mint_project_token", lambda home, family: None)
     ok, detail = probe_credential_availability(table_path, home)
     assert ok is False
-    assert "没有可用的模型凭据" in detail
+    assert "no usable model credentials" in detail
 
 
 def test_request_auth_falls_back_to_project_token(
@@ -177,7 +177,7 @@ def test_request_auth_returns_none_when_mint_fails(
     assert auth is None
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert any(
-        "运行时凭据无法供给" in r.getMessage()
+        "runtime credentials cannot be supplied" in r.getMessage()
         and "account:bigmodel-individual-coding-plan" in r.getMessage()
         for r in warnings
     )
@@ -193,7 +193,7 @@ def test_request_auth_non_account_prefix_logs_warning(
         auth = coding_plan_request_auth("thirdparty:some-provider", table_path, home)
     assert auth is None
     assert any(
-        "非 account 前缀" in r.getMessage() and "thirdparty:some-provider" in r.getMessage()
+        "has no account: prefix" in r.getMessage() and "thirdparty:some-provider" in r.getMessage()
         for r in caplog.records
     )
 
@@ -210,7 +210,7 @@ def test_individual_plan_context_rejection_logs_sub_reason(
         context = _individual_plan_context("account:foo-individual-coding-plan", table_path, home)
     assert context is None
     assert any(
-        "provider 不在 entitled 列表" in r.getMessage()
+        "is not in the entitled list" in r.getMessage()
         and "account:foo-individual-coding-plan" in r.getMessage()
         for r in caplog.records
     )
@@ -252,7 +252,7 @@ def test_probe_unavailable_when_nothing_configured(tmp_path: Path) -> None:
     home = make_home(tmp_path)
     ok, detail = probe_credential_availability(table_path, home)
     assert ok is False
-    assert "没有可用的模型凭据" in detail
+    assert "no usable model credentials" in detail
 
 
 def test_probe_unavailable_when_table_absent_and_nothing_else(tmp_path: Path) -> None:

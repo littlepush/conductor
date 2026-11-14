@@ -315,7 +315,7 @@ class ZcodeEventTranslator:
             elif error is not None:
                 outcome.error_message = str(error)
             else:
-                outcome.error_message = "turn failed（zcode 未给出原因）"
+                outcome.error_message = "turn failed (zcode gave no reason)"
         return TranslationOutcome(turn=outcome)
 
     # ---- 内容流 ----

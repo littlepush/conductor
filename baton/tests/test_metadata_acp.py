@@ -62,7 +62,7 @@ def test_build_metadata_collectors_routes_by_declaration() -> None:
 def test_build_metadata_collectors_rejects_empty_declaration() -> None:
     """声明为空（真实 ProviderEntry 尚无该字段，M4 才加）→ 启动自检错误。"""
     entry = SimpleNamespace(name="bare")
-    with pytest.raises(StartupCheckError, match="未声明"):
+    with pytest.raises(StartupCheckError, match="declares no metadata collection channel"):
         build_metadata_collectors(entry)  # type: ignore[arg-type]
 
 

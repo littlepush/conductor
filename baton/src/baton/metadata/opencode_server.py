@@ -123,7 +123,8 @@ class OpencodeServerCollector:
         warnings: list[str] = []
         if isinstance(models_raw, list) and not models_raw:
             warnings.append(
-                f"/api/model 轮询 {self._model_poll_seconds}s 仍为空，模型清单可能不完整"
+                f"/api/model was still empty after polling for "
+                f"{self._model_poll_seconds}s, the model list may be incomplete"
             )
         return ChannelResult(
             channel=self.channel,
@@ -151,7 +152,7 @@ class OpencodeServerCollector:
             )
         except OSError as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"spawn serve 失败：{exc}"
+                self.channel, "agent_start_failed", f"failed to spawn serve: {exc}"
             ) from exc
 
     async def _shutdown(self, process: asyncio.subprocess.Process) -> None:
@@ -200,23 +201,25 @@ class OpencodeServerCollector:
             raise MetadataCollectError(
                 self.channel,
                 "agent_start_failed",
-                f"serve 就绪超时：{self._ready_timeout_seconds}s 内未输出首行 url",
+                f"serve not ready in time: no first-line url within {self._ready_timeout_seconds}s",
             ) from exc
         if not raw:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", "serve 进程在输出首行前退出"
+                self.channel,
+                "agent_start_failed",
+                "serve process exited before printing the first line",
             )
         text = raw.decode("utf-8", errors="replace").strip()
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"serve 首行不是 JSON：{text[:100]}"
+                self.channel, "agent_start_failed", f"serve first line is not JSON: {text[:100]}"
             ) from exc
         url = payload.get("url") if isinstance(payload, dict) else None
         if not isinstance(url, str) or not url:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", "serve 首行 JSON 缺少 url 字段"
+                self.channel, "agent_start_failed", "serve first-line JSON is missing the url field"
             )
         return url.rstrip("/")
 
@@ -255,23 +258,23 @@ class OpencodeServerCollector:
             response = await client.get(url)
         except (httpx.HTTPError, TimeoutError, OSError) as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"请求 {url} 失败：{exc}"
+                self.channel, "agent_start_failed", f"request to {url} failed: {exc}"
             ) from exc
         if response.status_code == 401:
             raise MetadataCollectError(
                 self.channel,
                 "agent_start_failed",
-                f"{url} 认证失败（401）：serve 密码不匹配",
+                f"{url} authentication failed (401): serve password mismatch",
             )
         if response.status_code >= 400:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"{url} 返回 HTTP {response.status_code}"
+                self.channel, "agent_start_failed", f"{url} returned HTTP {response.status_code}"
             )
         try:
             payload = response.json()
         except ValueError as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"{url} 应答不是 JSON：{exc}"
+                self.channel, "agent_start_failed", f"{url} response is not JSON: {exc}"
             ) from exc
         if isinstance(payload, dict) and isinstance(payload.get("data"), list):
             return payload["data"]

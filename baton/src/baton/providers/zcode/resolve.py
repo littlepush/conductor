@@ -401,7 +401,8 @@ def data_base_dir_env(zcode_home: str | None = None) -> dict[str, str]:
     resolved = str(Path(home.strip()).resolve())
     if Path(resolved).name != ".zcode":
         logger.warning(
-            "ZCODE_HOME=%s 的目录名不是 .zcode，无法翻译成 ZCODE_DATA_BASE_DIR，保持不设",
+            "ZCODE_HOME=%s does not end in a .zcode directory name, so it cannot be "
+            "translated into ZCODE_DATA_BASE_DIR; leaving it unset",
             resolved,
         )
         return {}
@@ -427,8 +428,9 @@ def resolve_launch(
     if entry is None:
         searched = bundled if bundled is not None else bundled_entries(platform)
         raise StartupCheckError(
-            "provider zcode 未安装或不可用：找不到 zcode CLI 入口"
-            f"（已探测：ZCODE_BIN 环境变量、PATH 上的 zcode、{'、'.join(searched)}）"
+            "provider zcode is not installed or not usable: no zcode CLI entry found "
+            f"(searched: the ZCODE_BIN environment variable, zcode on PATH, "
+            f"{', '.join(searched)})"
         )
 
     env = {**provider_env(entry), **data_base_dir_env()}
@@ -451,7 +453,7 @@ def resolve_launch(
         argv = [candidate.path, *happy_eyeballs_args(), entry, *backend_args()]
         if candidate.is_electron:
             env = {ELECTRON_RUN_AS_NODE_ENV: "1", **env}
-        logger.info("zcode 启动：node=%s entry=%s", candidate.path, entry)
+        logger.info("zcode launch: node=%s entry=%s", candidate.path, entry)
         return ZcodeLaunch(
             argv=argv,
             env=env,
@@ -462,9 +464,10 @@ def resolve_launch(
         )
 
     raise StartupCheckError(
-        "provider zcode 不可用：找到 CLI 入口但找不到能加载 node:sqlite 的 Node 解释器"
-        f"（入口：{entry}；候选探测顺序：ZCODE_NODE、/opt/homebrew/bin/node、"
-        "/usr/local/bin/node、PATH 上的 node、Zed 内置 node、ZCode.app 内嵌 Electron）"
+        "provider zcode is not usable: a CLI entry was found, but no Node interpreter "
+        f"can load node:sqlite (entry: {entry}; candidate probe order: ZCODE_NODE, "
+        "/opt/homebrew/bin/node, /usr/local/bin/node, node on PATH, the Zed built-in "
+        "node, the Electron embedded in ZCode.app)"
     )
 
 
@@ -490,9 +493,10 @@ def probe_install() -> tuple[bool, str]:
     )
     if not cred_ok:
         return False, cred_detail
-    node_part = launch.node or "入口自带解释器"
-    provider_part = launch.env.get(BUILTIN_PROVIDER_ENV) or "无 provider 表（按需）"
+    node_part = launch.node or "the entry ships its own interpreter"
+    provider_part = launch.env.get(BUILTIN_PROVIDER_ENV) or "no provider table (loaded when needed)"
     return (
         True,
-        f"node={node_part} 入口={launch.entry} provider表={provider_part} 凭据={cred_detail}",
+        f"node={node_part} entry={launch.entry} provider table={provider_part} "
+        f"credentials={cred_detail}",
     )

@@ -285,22 +285,27 @@ async def decide_resume(
     legal prompt (a first run / rework entry), not a broken continuation.
     """
     if resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME:
-        return None, "模板没有声明 on_abnormal_exit=resume"
+        return None, "the template does not declare on_abnormal_exit=resume"
     if not prev_turn:
-        return None, "会话里没有上一环 turn"
+        return None, "the session has no previous link turn"
     exit_kind = classify_turn_exit(prev_turn)
     if exit_kind is None:
-        return None, "上一环 turn 不是异常收尾"
+        return None, "the previous link turn did not end abnormally"
     if not same_template_snapshot(prev_turn, template):
-        return None, "模板快照与上一环 turn 不一致（模板已修订）"
+        return (
+            None,
+            "the template snapshot does not match the previous link turn (the template was revised)",
+        )
     chain = await chain_turn_ids(store, prev_turn["turn_id"])
     limit = resolve_max_resume_depth(template)
     prospective_length = len(chain) + 1
     if prospective_length > limit:
-        return None, (f"接续链长度超上限：接上后链上有 {prospective_length} 个 turn，上限 {limit}")
+        return None, (
+            f"the continuation chain is too long: it would have {prospective_length} turns, limit is {limit}"
+        )
     step_id = await find_disconnected_step(store, prev_turn, template, exit_kind)
     if step_id is None:
-        return None, "上一环 turn 没有可接续的断开步骤"
-    reason = f"从断开步骤 {step_id} 接续（上一环 turn {prev_turn['turn_id']}）"
+        return None, "the previous link turn has no broken step to continue from"
+    reason = f"continue from broken step {step_id} (previous link turn {prev_turn['turn_id']})"
     logger.info("turn %s decided as continuation: %s", new_turn_id, reason)
     return ResumePlan(start_step=step_id, reason=reason), reason

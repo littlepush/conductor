@@ -123,8 +123,10 @@ class CursorProvider:
         human_request_wait 不使用（print 通道无人工请求），保留签名对齐协议。
         """
         if agent is not None and agent not in _KNOWN_MODES:
+            known = "/".join(_KNOWN_MODES)
             raise StartupCheckError(
-                f"agent 未收录（provider {self.name} 的可用值：{'/'.join(_KNOWN_MODES)}）：{agent}"
+                f"agent is not accepted: {agent} is not in the list of agents available "
+                f'in provider "{self.name}" ({known})'
             )
         session = CursorSession(
             entry=self._entry,
@@ -136,8 +138,9 @@ class CursorProvider:
         )
         if thought_level:
             session.thought_level_apply_error = (
-                "thought_level_apply_failed: provider 未声明 thought_level 选项"
-                f"（档位编在模型 id 的方括号参数里），无法设置档位：{thought_level}"
+                "thought_level_apply_failed: the provider declares no thought_level option "
+                "(the level is encoded in the model id's bracket arguments), "
+                f"so the level cannot be set: {thought_level}"
             )
         return session
 
@@ -306,7 +309,7 @@ class CursorSession:
         # 事件且不是主动取消 / 超时 → 按输出丢失收尾（进程退出与 EOF 哨兵的
         # 到达顺序有竞态，判定不能只挂在其中一条路径上）
         if terminal is None and failure is None and not timed_out and not self._cancel_requested:
-            failure = "agent 输出流提前结束，未收到 result 事件"
+            failure = "the agent output stream ended early; no result event was received"
 
         stop_reason: str | None = None
         if terminal is not None:
@@ -315,24 +318,27 @@ class CursorSession:
                 yield self._error_event(
                     turn,
                     code="agent_turn_failed",
-                    message=terminal.error_message or "cursor turn 失败",
+                    message=terminal.error_message or "cursor turn failed",
                 )
         if timed_out:
             stop_reason = "error"
             yield self._error_event(
                 turn,
                 code="agent_timeout",
-                message=f"turn 超过 {TURN_TIMEOUT_SECONDS:.0f}s 未收尾，已终止进程",
+                message=(
+                    f"the turn did not finish within {TURN_TIMEOUT_SECONDS:.0f}s; "
+                    "the process was terminated"
+                ),
             )
         elif self._cancel_requested:
             stop_reason = "cancelled"
         elif failure is not None:
             stop_reason = _STOP_ERROR
-            tail = " | ".join(stderr_tail[-8:]) or "（空）"
+            tail = " | ".join(stderr_tail[-8:]) or "(empty)"
             yield self._error_event(
                 turn,
                 code="agent_connection_lost",
-                message=f"{failure}（rc={rc}；stderr 尾巴：{tail}）",
+                message=f"{failure} (rc={rc}; stderr tail: {tail})",
             )
 
         yield make_event(
@@ -410,7 +416,7 @@ class CursorSession:
                 try:
                     queue.put_nowait(json.loads(raw))
                 except ValueError:
-                    logger.warning("cursor stdout 坏行，跳过：%s", raw[:200])
+                    logger.warning("skipping a malformed cursor stdout line: %s", raw[:200])
         except asyncio.CancelledError:
             raise
         finally:

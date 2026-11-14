@@ -104,7 +104,10 @@ class MetadataRefresher:
         try:
             await self._store.delete_full_metadata_row()
         except Exception:  # noqa: BLE001 - 清理失败不影响启动
-            logger.warning("清理旧 metadata 全量行失败（忽略，下次启动重试）", exc_info=True)
+            logger.warning(
+                "failed to clean up the legacy full metadata row (ignored; will retry on next startup)",
+                exc_info=True,
+            )
 
     # ---- request 通道（api refresh=true / 翻转事件 / 巡检共用） ----
 
@@ -147,7 +150,7 @@ class MetadataRefresher:
         flipped = [name for name, available in snapshot.items() if previous.get(name) != available]
         if flipped:
             logger.info(
-                "provider 可用性翻转，触发单点重采：%s",
+                "provider availability flipped, triggering single-provider re-collection: %s",
                 ", ".join(flipped),
             )
             self.request(flipped)
@@ -165,7 +168,11 @@ class MetadataRefresher:
             except MetadataCollectError as exc:
                 self._record_failure(name, exc)
             except Exception:  # noqa: BLE001 - 单个 provider 的意外异常不允许打断 worker
-                logger.warning("metadata 后台采集异常（provider=%s）", name, exc_info=True)
+                logger.warning(
+                    "background metadata collection raised an exception (provider=%s)",
+                    name,
+                    exc_info=True,
+                )
             finally:
                 self._pending.discard(name)
                 self._queue.task_done()
@@ -176,7 +183,7 @@ class MetadataRefresher:
         delay = BACKOFF_SEQUENCE[min(fails - 1, len(BACKOFF_SEQUENCE) - 1)]
         self._backoff[name] = (fails, time.monotonic() + delay)
         logger.warning(
-            "metadata 后台采集失败（provider=%s，第 %d 次，%.0f 秒后可重试）：%s",
+            "background metadata collection failed (provider=%s, attempt %d, retry allowed in %.0f s): %s",
             name,
             fails,
             delay,
@@ -193,7 +200,9 @@ class MetadataRefresher:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - 循环体不允许被单轮异常打断
-                logger.warning("metadata 巡检轮异常，跳过本轮", exc_info=True)
+                logger.warning(
+                    "metadata patrol round raised an exception, skipping this round", exc_info=True
+                )
             await asyncio.sleep(self._interval)
 
     async def _patrol_once(self) -> list[str]:

@@ -222,7 +222,7 @@ def _serve_server_request(rpc: RpcConnection, method: str, params: dict):
     """
     session = getattr(rpc, "_baton_session", None)
     if session is None:
-        raise LookupError(f"baton 不支持 {method}")
+        raise LookupError(f"baton does not support {method}")
     return session.handle_server_request(method, params)
 
 
@@ -335,7 +335,7 @@ class AcpSession:
                 decline_acp_elicitation,
             )
         if method != ACP_REQUEST_PERMISSION:
-            raise LookupError(f"baton 不支持 {method}")
+            raise LookupError(f"baton does not support {method}")
         if is_opencode_question_permission(params):
             return acp_allow_once_outcome(params)
         request = normalize_acp_request(params, self._human_gate.next_request_id())
@@ -454,13 +454,15 @@ class AcpSession:
         if decision.action == "decline":
             decision = decline_answer_decision(request)
         if decision.action != "answer":
-            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
         if is_free_text_decision(decision):
             # 自由文本应答（choice 空、text 非空）：授权类没有自由文本语义，
             # 回参数非法（server 校验之外的双层防御）；提问类能直达就直达
             # （填自由填写字段），否则拒绝应答 + 登记接续（§7.1.7）。
             if request.kind != KIND_QUESTION:
-                raise HumanRequestAnswerInvalid("授权类请求不支持自由文本应答，请选择选项")
+                raise HumanRequestAnswerInvalid(
+                    "permission requests do not support free-text responses; choose an option"
+                )
             direct = acp_free_text_direct(request, decision.text)
             if direct is not None:
                 return direct
@@ -569,7 +571,9 @@ class AcpSession:
         """
         result = getattr(self, "_establish_result", None)
         if not isinstance(result, dict):
-            raise StartupCheckError(f"provider 未上报会话能力，无法切换 mode：{mode_id}")
+            raise StartupCheckError(
+                f"the provider reported no session capabilities, so the mode cannot be switched: {mode_id}"
+            )
 
         modes = result.get("modes")
         if isinstance(modes, dict) and isinstance(modes.get("availableModes"), list):
@@ -580,7 +584,8 @@ class AcpSession:
             ]
             if mode_id not in available_ids:
                 raise StartupCheckError(
-                    f"mode 未在可用列表中：{mode_id}（可用：{available_ids or '空'}）"
+                    f"the mode is not in the list of available modes: {mode_id} "
+                    f"(available: {available_ids or 'none'})"
                 )
             await self._rpc.request(
                 "session/set_mode",
@@ -605,7 +610,10 @@ class AcpSession:
                         mode_ids.append(item["value"])
         if mode_ids:
             if mode_id not in mode_ids:
-                raise StartupCheckError(f"mode 未在可用列表中：{mode_id}（可用：{mode_ids}）")
+                raise StartupCheckError(
+                    f"the mode is not in the list of available modes: {mode_id} "
+                    f"(available: {mode_ids})"
+                )
             # 新协议按 configId（组的 id 字段）寻址，动态取值禁止硬编码；
             # 组没声明 id（旧 agent 形态）时直接用旧参数 category
             params: dict = (
@@ -631,7 +639,8 @@ class AcpSession:
             return
 
         raise StartupCheckError(
-            f"provider 未声明 mode 能力（无 modes / configOptions mode），无法切换 mode：{mode_id}"
+            f"the provider declares no mode capability (no modes / no configOptions mode), "
+            f"so the mode cannot be switched: {mode_id}"
         )
 
     async def apply_thought_level(self, thought_level: str) -> None:
@@ -661,14 +670,14 @@ class AcpSession:
             if group is None:
                 # 情形①：模型无 variants 时该选项整体消失（实测 F4），档位维持 agent 自身值
                 self.thought_level_apply_error = (
-                    "thought_level_apply_failed: provider 未声明 thought_level 选项，"
-                    f"无法设置档位：{thought_level}"
+                    "thought_level_apply_failed: the provider declares no thought_level "
+                    f"option, so the level cannot be set: {thought_level}"
                 )
             else:
                 # 畸形形态归并降级：选项声明了 category 但缺 id / options，同样不阻断
                 self.thought_level_apply_error = (
-                    "thought_level_apply_failed: thought_level 选项结构异常"
-                    f"（缺 id 或 options），无法设置档位：{thought_level}"
+                    "thought_level_apply_failed: the thought_level option has an unexpected "
+                    f"shape (missing id or options), so the level cannot be set: {thought_level}"
                 )
             return
 
@@ -681,8 +690,8 @@ class AcpSession:
         if thought_level not in values:
             # 情形②：值域随模型变化（实测 F4/F5），提前拦截避免依赖 agent 报错语义
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 档位 {thought_level} 不在可用值域中"
-                f"（可用：{values_text}）"
+                f"thought_level_apply_failed: the level {thought_level} is not in the list "
+                f"of available values (available: {values_text})"
             )
             return
 
@@ -694,7 +703,8 @@ class AcpSession:
         except RpcError as exc:
             # 情形③：agent 拒绝（实测 F3，如 -32602）；降级继续
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: agent 拒绝设置（{exc}）；可用值域：{values_text}"
+                f"thought_level_apply_failed: the agent rejected the setting ({exc}); "
+                f"available values: {values_text}"
             )
 
     async def apply_model(self, model: str) -> None:
@@ -722,12 +732,13 @@ class AcpSession:
         if not isinstance(options, list) or not options or not config_id:
             if group is None:
                 self.model_apply_error = (
-                    f"model_apply_failed: provider 未声明 model 选项，无法指定模型：{model}"
+                    f"model_apply_failed: the provider declares no model option, "
+                    f"so the model cannot be set: {model}"
                 )
             else:
                 self.model_apply_error = (
-                    "model_apply_failed: model 选项结构异常"
-                    f"（缺 id 或 options），无法指定模型：{model}"
+                    "model_apply_failed: the model option has an unexpected shape "
+                    f"(missing id or options), so the model cannot be set: {model}"
                 )
             return
 
@@ -739,7 +750,8 @@ class AcpSession:
         values_text = ", ".join(values)
         if model not in values:
             self.model_apply_error = (
-                f"model_apply_failed: 模型 {model} 不在可用清单中（可用：{values_text}）"
+                f"model_apply_failed: the model {model} is not in the list of available "
+                f"models (available: {values_text})"
             )
             return
 
@@ -750,7 +762,8 @@ class AcpSession:
             )
         except RpcError as exc:
             self.model_apply_error = (
-                f"model_apply_failed: agent 拒绝设置（{exc}）；可用清单：{values_text}"
+                f"model_apply_failed: the agent rejected the setting ({exc}); "
+                f"available models: {values_text}"
             )
 
     # ---- 属性 ----
@@ -1080,7 +1093,10 @@ class AcpSession:
                     merged[key] = value
             return merged or None
         except Exception:
-            _LOG.warning("kimi usage telemetry: turn 结束补充失败，按缺键处理", exc_info=True)
+            _LOG.warning(
+                "kimi usage telemetry: the end-of-turn supplement failed; treating the keys as missing",
+                exc_info=True,
+            )
             return usage
 
 

@@ -65,7 +65,7 @@ async def append_turn(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体不是合法 JSON 对象")
+        return bad_request("request body is not a valid JSON object")
     params, err = extract_turn_params(body, require_all=False)
     if err is not None:
         return err
@@ -75,7 +75,7 @@ async def append_turn(request: web.Request) -> web.Response:
     # No such session -> 404 (taking precedence over the default resolution; the final consistency is still backstopped by the publish-lock validation, D13)
     session = await store.get_session(session_id)
     if session is None:
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     # Default fallback: the provider / workdir defaults take the session defaults (an explicit value only overrides this turn,
     # the default values are fixed and not refreshed — D6, not rewritten after the session row is created)
     provider = params["provider"] or session.get("default_provider")
@@ -89,7 +89,7 @@ async def append_turn(request: web.Request) -> web.Response:
             # is not validated here — write time is the only validation point (Issue #201)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
-                return not_found(f"模板不存在：{params['conductor_template']}")
+                return not_found(f"template not found: {params['conductor_template']}")
         workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
         if err is not None:
             return err
@@ -122,7 +122,7 @@ async def append_turn(request: web.Request) -> web.Response:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
     except SessionNotFound:
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     # The dual-shape response (§4.9): direct execution -> the pending shape (compatible with existing clients); enqueued -> the queued shape
     if isinstance(result, PublishEnqueued):
         return web.json_response({"status": "queued", "queue_id": result.queue_id}, status=202)
@@ -138,12 +138,12 @@ async def list_turns(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
     if not await store.session_exists(session_id):
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     limit, offset = parse_paging(request)
     provider = request.query.get("provider") or None
     mode = request.query.get("mode") or None
     if mode is not None and mode not in ("single", "orchestrated"):
-        return bad_request("mode 只允许 single / orchestrated")
+        return bad_request("mode only allows single / orchestrated")
     rows, total = await store.list_turns(session_id, limit, offset, provider=provider, mode=mode)
     return web.json_response({"items": [turn_to_api(row) for row in rows], "total": total})
 
@@ -161,7 +161,7 @@ async def get_turn(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     row = await _owned_turn(store, session_id, turn_id)
     if row is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     detail = turn_to_api(row)
     detail["jobs"] = [job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)]
     waiting = await store.get_waiting_human_job(turn_id)
@@ -183,13 +183,13 @@ async def cancel_turn(request: web.Request) -> web.Response:
     turn_manager = request.app[KEY_TURN_MANAGER]
     row = await _owned_turn(store, session_id, turn_id)
     if row is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     ctx = turn_manager.active_turn_by_id(turn_id)
     if ctx is None:
         return error_response(
             409,
             "turn_not_cancellable",
-            f"turn 已是终态（{row['status']}），不可取消",
+            f"turn is already in a terminal state ({row['status']}), cannot cancel",
         )
     via = await turn_manager.cancel(ctx)
     return web.json_response({"turn_id": turn_id, "cancel_via": via}, status=202)
@@ -201,7 +201,7 @@ async def list_jobs(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     jobs = await store.list_jobs_by_turn(turn_id)
     return web.json_response({"items": [job_to_api(job) for job in jobs], "total": len(jobs)})
 
@@ -217,10 +217,10 @@ async def get_job(request: web.Request) -> web.Response:
     job_id = request.match_info["job_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     job = await store.get_job(job_id)
     if job is None or job["turn_id"] != turn_id:
-        return not_found(f"job 不存在：{job_id}")
+        return not_found(f"job not found: {job_id}")
     include_prompt_history = request.query.get("include") == "prompt_history"
     return web.json_response(job_to_api(job, include_prompt_history=include_prompt_history))
 
@@ -231,7 +231,7 @@ async def list_artifacts(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     rows = await store.list_artifacts(turn_id)
     return web.json_response({"items": [artifact_to_api(row) for row in rows], "total": len(rows)})
 
@@ -243,10 +243,10 @@ async def get_artifact(request: web.Request) -> web.Response:
     name = request.match_info["name"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     row = await store.get_artifact(turn_id, name)
     if row is None:
-        return not_found(f"产物不存在：{name}")
+        return not_found(f"artifact not found: {name}")
     return web.json_response(artifact_to_api(row))
 
 
@@ -264,7 +264,7 @@ async def list_transitions(request: web.Request) -> web.Response:
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
     if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, offset = parse_paging(request)
     rows, total = await store.list_job_transitions_page(turn_id, limit, offset)
     return web.json_response(
@@ -304,25 +304,31 @@ async def submit_human_input(request: web.Request) -> web.Response:
     turn_manager = request.app[KEY_TURN_MANAGER]
     row = await _owned_turn(store, session_id, turn_id)
     if row is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     choice = body.get("choice")
     text = body.get("text")
     decline = body.get("decline")
     answers = body.get("answers")
     verdict = body.get("verdict")
     if decline is not None and not isinstance(decline, bool):
-        return bad_request("decline 必须是布尔值")
+        return bad_request("decline must be a boolean")
     if decline and _has_content(choice):
-        return bad_request("decline 不携带 choice：拒绝就是不给答案，要给答案请用 choice")
+        return bad_request(
+            "decline must not carry choice: declining means giving no answer; use choice to answer"
+        )
     if decline and _has_content(text):
-        return bad_request("decline 不携带 text：拒绝形态没有自由文本字段，备注送不到 agent")
+        return bad_request(
+            "decline must not carry text: the decline form has no free-text field, notes cannot reach the agent"
+        )
     if decline and answers is not None:
-        return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
+        return bad_request(
+            "decline must not carry answers: declining means giving no answer; use answers to answer"
+        )
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
-        return bad_request("verdict 必须是非空字符串")
+        return bad_request("verdict must be a non-empty string")
     has_answers = isinstance(answers, list) and len(answers) > 0
     if (
         not decline
@@ -332,16 +338,20 @@ async def submit_human_input(request: web.Request) -> web.Response:
         and not _has_content(verdict)
     ):
         return bad_request(
-            "缺少应答内容：模板声明的人工确认要给 text 或 verdict，agent 提问的应答要给 choice、answers 或 decline"
+            "missing answer content: a template-declared human confirmation requires text or verdict; an agent question answer requires choice, answers, or decline"
         )
 
     job = await store.get_waiting_human_job(turn_id)
     if job is None:
-        return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
+        return error_response(
+            409, "not_waiting", "this turn has no waiting human confirmation step"
+        )
     # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
     if decline and wait_kind != WAIT_KIND_AGENT_QUESTION:
-        return bad_request("decline 只适用于 agent 提问的等待，模板声明的人工确认没有可拒绝的请求")
+        return bad_request(
+            "decline only applies to agent question waits; a template-declared human confirmation has no request to decline"
+        )
     bus = request.app[KEY_BUS]
     try:
         if wait_kind == WAIT_KIND_AGENT_QUESTION:
@@ -359,11 +369,13 @@ def _has_content(value: object) -> bool:
 
 
 async def _publish_job_frame(bus, store, session_id: str, turn_id: str, job_id: str) -> None:
-    """人工应答落库后向网页客户端广播 job 帧（job_to_api 全量行）。
+    """Broadcast a job frame to web clients after a human answer lands in the database (the full job_to_api row).
 
-    进入等待时 baton_ws 侧会广播 job 帧；应答后的离开等待 / 完成同样必须
-    广播——网页端人工请求横幅的显隐挂在 job 状态上，不广播则横幅一直挂着，
-    用户无从知道这次提交是否生效（2026-11-04 用户反馈）。
+    baton_ws broadcasts a job frame when the wait starts; leaving the wait /
+    completion after the answer must be broadcast too — the web client's human
+    request banner visibility follows the job state, and without the broadcast
+    the banner stays up and the user cannot tell whether the submit took effect
+    (user feedback, 2026-11-04).
     """
     row = await store.get_job(job_id)
     if row is not None:
@@ -415,17 +427,21 @@ async def _submit_declared_human_input(
             enum_entry = entry
     if enum_entry is not None:
         if isinstance(text, str) and text.strip():
-            return bad_request("该步骤声明了 enum 输出条目，只收 verdict，不收 text")
+            return bad_request(
+                "this step declares an enum output entry; it accepts verdict only, not text"
+            )
         if verdict is None:
-            return bad_request("该步骤声明了 enum 输出条目，verdict 必填")
+            return bad_request("this step declares an enum output entry; verdict is required")
         enums = [str(v) for v in enum_entry["format"]["values"]]
         if verdict not in enums:
-            return bad_request(f"verdict 必须是以下取值之一：{enums}")
+            return bad_request(f"verdict must be one of: {enums}")
     else:
         if verdict is not None:
-            return bad_request("该步骤未声明 enum 输出条目，不允许提交 verdict")
+            return bad_request(
+                "this step does not declare an enum output entry; verdict is not allowed"
+            )
         if not isinstance(text, str) or not text.strip():
-            return bad_request("text 必填且不能是空白")
+            return bad_request("text is required and must not be blank")
 
     now = now_ts()
     if enum_entry is not None:
@@ -456,7 +472,9 @@ async def _submit_declared_human_input(
                 chain_turn_ids=[turn_id],
             )
     if not await store.complete_human_job(job["job_id"], finished_at=now):
-        return error_response(409, "not_waiting", "该人工确认已提交")
+        return error_response(
+            409, "not_waiting", "this human confirmation has already been submitted"
+        )
     await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
     # The human input materialization (§4.10.3): the submitted body is written into the message record attributed to the human job —
     # the text for a non-enum step, the chosen verdict value for an enum step (Issue #204:
@@ -491,13 +509,14 @@ async def _submit_declared_human_input(
 def _compose_agent_answer_text(
     request_payload: dict, *, decline: bool, choice: str, text: str, answers: list[dict] | None
 ) -> str:
-    """agent_question 应答的用户原文（Issue #120 的留痕记录用）。
+    """The user's original answer text for an agent_question submit (kept on record for Issue #120).
 
-    与 baton 接续文本（协议 §7.1.7）同一拼法：逐问一行「小标题：选择「…」，
-    补充「…」」；decline 是固定自动回复文本，与 agent 实际收到的一致。
+    Same shape as baton's follow-up text (protocol §7.1.7): one line per question,
+    "header: chose \"...\", added \"...\""; decline is the fixed auto-reply text,
+    identical to what the agent actually receives.
     """
     if decline:
-        return "用户拒绝做选择，请使用推荐答案"
+        return "The user declined to choose; use the recommended answer."
     questions = event_questions(request_payload) or []
 
     def _label_of(question: dict) -> str:
@@ -507,19 +526,19 @@ def _compose_agent_answer_text(
 
     def _line(label: str, head: str, tail: str) -> str:
         if head and tail:
-            value = f"选择「{head}」，补充「{tail}」"
+            value = f'chose "{head}", added "{tail}"'
         elif head:
-            value = f"选择「{head}」"
+            value = f'chose "{head}"'
         else:
-            value = f"回答「{tail}」"
-        return f"{label}：{value}"
+            value = f'answered "{tail}"'
+        return f"{label}: {value}"
 
     if len(questions) > 1 and answers is not None:
         lines = []
         for question, answer in zip(questions, answers, strict=True):
             raw_choice = answer.get("choice")
             head = (
-                "、".join(raw_choice)
+                ", ".join(raw_choice)
                 if isinstance(raw_choice, list)
                 else str(raw_choice or "").strip()
             )
@@ -528,7 +547,7 @@ def _compose_agent_answer_text(
     if questions:
         label = _label_of(questions[0])
     else:
-        label = str(request_payload.get("title") or "").strip() or "提问"
+        label = str(request_payload.get("title") or "").strip() or "question"
     return _line(label, choice.strip(), text.strip())
 
 
@@ -565,9 +584,13 @@ async def _submit_agent_answer(
     body_answers = body.get("answers")
     if decline:
         if str(request_payload.get("kind") or "") != "question":
-            return bad_request("decline 只适用于提问类请求；授权类请求请用选项里的 deny 项拒绝")
+            return bad_request(
+                "decline only applies to question-kind requests; reject permission-kind requests with their deny option"
+            )
         if body_answers is not None:
-            return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
+            return bad_request(
+                "decline must not carry answers: declining means giving no answer; use answers to answer"
+            )
         action, choice, text, answers = ACTION_DECLINE, "", "", None
     elif len(questions) > 1 and (body_answers is not None or body.get("choice") is not None):
         # 多问题请求（questions 带 2 问及以上）：逐问作答（answers，每问一个
@@ -583,27 +606,31 @@ async def _submit_agent_answer(
         # 正是 zcode 认的形态。
         if body_answers is None:
             return bad_request(
-                "该请求包含多个问题，请逐问作答（answers 数组，顺序与 questions 一致）"
+                "this request has multiple questions; answer them one by one (answers array, same order as questions)"
             )
         if not isinstance(body_answers, list):
-            return bad_request("answers 必须是数组（每问一个 {choice, text} 对象）")
+            return bad_request("answers must be an array (one {choice, text} object per question)")
         if body.get("text") not in (None, ""):
-            return bad_request("多问题应答不支持整体补充说明（text）；补充意见请逐问给出")
+            return bad_request(
+                "multi-question answers do not support an overall text; give notes per question"
+            )
         if len(body_answers) != len(questions):
-            return bad_request(f"answers 数量必须等于问题数量：{len(questions)}")
+            return bad_request(
+                f"answers count must equal the number of questions: {len(questions)}"
+            )
         cleaned_answers: list[dict] = []
         for index, (question, item) in enumerate(
             zip(questions, body_answers, strict=True)  # 数量已在上一行校验相等
         ):
-            where = f"第 {index + 1} 问"
+            where = f"question {index + 1}:"
             if isinstance(item, str):
                 item = {"choice": item}  # 旧形态（纯选项文字）按该问只选了它处理
             if not isinstance(item, dict):
-                return bad_request(f"{where}的答案必须是 {{choice, text}} 对象")
+                return bad_request(f"{where} answer must be a {{choice, text}} object")
             raw_choice = item.get("choice")
             raw_text = item.get("text")
             if raw_text is not None and not isinstance(raw_text, str):
-                return bad_request(f"{where}的 text 必须是字符串")
+                return bad_request(f"{where} text must be a string")
             answer_text = raw_text.strip() if isinstance(raw_text, str) else ""
             multi = question.get("multiSelect") is True
             choices: list[str] = []
@@ -616,14 +643,16 @@ async def _submit_agent_answer(
                     if isinstance(value, str) and value.strip()
                 ]
             elif raw_choice is not None:
-                return bad_request(f"{where}的 choice 必须是字符串或字符串数组")
+                return bad_request(f"{where} choice must be a string or an array of strings")
             if not choices and not answer_text:
-                return bad_request(f"{where}的 choice 与 text 至少给一项")
+                return bad_request(f"{where} needs at least one of choice or text")
             for one in choices:
                 if not choice_allowed(one, question["options"]):
-                    return bad_request(f"{where}的答案必须是该问的选项之一：{question['options']}")
+                    return bad_request(
+                        f"{where} answer must be one of the question options: {question['options']}"
+                    )
             if not multi and len(choices) > 1:
-                return bad_request(f"{where}不是多选问题，choice 只能给一项")
+                return bad_request(f"{where} is single-select; choice allows one option only")
             entry: dict = {}
             if choices:
                 entry["choice"] = choices if multi else choices[0]
@@ -634,29 +663,35 @@ async def _submit_agent_answer(
         answers = cleaned_answers
     else:
         if body_answers is not None:
-            return bad_request("answers 只适用于多问题请求；该请求是单问题，请用 choice")
+            return bad_request(
+                "answers only applies to multi-question requests; this request has one question, use choice"
+            )
         choice = body.get("choice")
         text = body.get("text")
         if not isinstance(choice, str):
             choice = ""
         choice = choice.strip()
         if text is not None and not isinstance(text, str):
-            return bad_request("text 必须是字符串或 null")
+            return bad_request("text must be a string or null")
         if not choice and not (text or "").strip():
-            return bad_request("choice 与 text 至少给一项：选项应答给 choice，自由回答给 text")
+            return bad_request(
+                "give at least one of choice or text: choice for an option answer, text for a free-text answer"
+            )
         if not choice:
             # 自由文本应答（baton 协议 §7.1.3 / §7.1.7，Issue #69）：多问题
             # 请求不支持整体自由文本（自由输入逐问给，answers）；授权类的
             # 应答必须是选项；提问类原样下发 baton，送达方式（直达 / 拒绝后
             # 接续）由 baton 按请求形态分流，服务端不感知 provider 差异
             if len(questions) > 1:
-                return bad_request("多问题请求请逐问作答（answers 数组，顺序与 questions 一致）")
+                return bad_request(
+                    "answer multi-question requests one question at a time (answers array, same order as questions)"
+                )
             if str(request_payload.get("kind") or "") != "question":
-                return bad_request("授权类请求请选择选项应答（choice）")
+                return bad_request("permission requests must be answered with an option (choice)")
         else:
             options = request_payload.get("options") or []
             if not choice_allowed(choice, options):
-                return bad_request(f"choice 必须是该请求的选项之一：{options}")
+                return bad_request(f"choice must be one of the request options: {options}")
         action, text = ACTION_ANSWER, text or ""
         answers = None
     request_id = str(request_payload.get("request_id") or "")
@@ -665,10 +700,14 @@ async def _submit_agent_answer(
     # T3 multiple in flight: precise attribution by turn + job (each parallel branch holds its own context)
     ctx = turn_manager.job_context(turn_id, job["job_id"])
     if ctx is None or ctx.job_id != job["job_id"]:
-        return error_response(409, "not_waiting", "该 turn 没有在途的执行上下文，这次等待已失效")
+        return error_response(
+            409,
+            "not_waiting",
+            "this turn has no in-flight execution context; the wait has gone stale",
+        )
     # Land: the wait is released and the job goes back to running (a state guard — only one of concurrent submits takes effect)
     if not await store.resume_waiting_agent_job(job["job_id"]):
-        return error_response(409, "not_waiting", "该人工请求已被处理")
+        return error_response(409, "not_waiting", "this human request has already been handled")
     await _publish_job_frame(bus, store, request.match_info["session_id"], turn_id, job["job_id"])
     answer = {
         "request_id": request_id,
@@ -776,21 +815,21 @@ async def output_submit(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except (json.JSONDecodeError, TypeError):
-        return bad_request("请求体必须是 JSON")
+        return bad_request("request body must be JSON")
     if not isinstance(body, dict):
-        return bad_request("请求体必须是 JSON 对象")
+        return bad_request("request body must be a JSON object")
     token = body.get("token")
     if not isinstance(token, str) or token == "":
         _, _, header_token = request.headers.get("Authorization", "").partition("Bearer ")
         token = header_token.strip() or None
     if not token:
-        return bad_request("缺少提交令牌")
+        return bad_request("missing submit token")
     if "value" not in body:
-        return bad_request("缺少 value 字段")
+        return bad_request("missing value field")
     turn_manager = request.app[KEY_TURN_MANAGER]
     accepted, error = turn_manager.resolve_output_submit(token, body["value"])
     if not accepted:
-        return error_response(404, "unknown_token", error or "未知的提交令牌")
+        return error_response(404, "unknown_token", error or "unknown submit token")
     return web.json_response({"ok": True})
 
 

@@ -124,7 +124,9 @@ class EventIngestor:
             if not put_task.done():
                 put_task.cancel()
         if self._failed.is_set():
-            raise ConnectionError("事件入库管道已失败，连接应当关闭")
+            raise ConnectionError(
+                "the event ingest pipeline has failed; the connection should be closed"
+            )
 
     def start(self) -> None:
         """启动消费协程（attach 完成后调用）。"""
@@ -147,7 +149,9 @@ class EventIngestor:
         try:
             await asyncio.wait_for(asyncio.shield(self._task), DRAIN_TIMEOUT_SECONDS)
         except TimeoutError:
-            logger.warning("turn %s 事件入库排干超时，放弃等待", self._turn_id)
+            logger.warning(
+                "turn %s: event ingest drain timed out, giving up the wait", self._turn_id
+            )
             self._task.cancel()
         except asyncio.CancelledError:
             raise
@@ -179,7 +183,11 @@ class EventIngestor:
             except asyncio.CancelledError:
                 raise
             except BaseException as exc:  # 连接级故障：关连接，baton 重连整体重发
-                logger.warning("turn %s 事件入库失败，关闭连接等待重发：%r", self._turn_id, exc)
+                logger.warning(
+                    "turn %s: event ingest failed, closing the connection to wait for a resend: %r",
+                    self._turn_id,
+                    exc,
+                )
                 self._failed.set()  # 唤醒 put 的等待者（若有），读帧循环随之收场
                 await self._close_connection(exc)
                 return
@@ -264,7 +272,9 @@ class EventIngestor:
         event_id = str(message.get("event_id", ""))
         if not event_id:
             logger.warning(
-                "turn %s 收到缺 event_id 的事件帧，跳过：%s", self._turn_id, message.get("event")
+                "turn %s: received an event frame without event_id, skipping it: %s",
+                self._turn_id,
+                message.get("event"),
             )
             return None
         return {

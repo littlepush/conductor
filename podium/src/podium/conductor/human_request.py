@@ -59,7 +59,7 @@ WAIT_KIND_AGENT_QUESTION = "agent_question"  # an agent-requested pause (has a p
 HUMAN_REQUEST_STOP_REASON = "human_request"
 
 # The fixed fallback explanation used when an event has neither a title nor a body (guaranteeing the user sees at least one explanation)
-HUMAN_REQUEST_FALLBACK_TEXT = "agent 请求人工确认，但没有给出问题原文。"
+HUMAN_REQUEST_FALLBACK_TEXT = "The agent asked for human confirmation but gave no question text."
 
 
 def resolve_on_human_request(step: dict) -> str:

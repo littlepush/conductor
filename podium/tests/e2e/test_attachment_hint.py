@@ -225,8 +225,8 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         assert dispatched[2] == async_work_rule_block()
         assert dispatched[3] == env_hint(pod, session_id, turn_id, provider="fake2")
         bridge_text = dispatched[0]["text"]
-        assert bridge_text.startswith("# 用户输入\n读取附件并复述第一行")
-        assert "# 上一轮任务的结果\nA 的工作结果" in bridge_text
+        assert bridge_text.startswith("# User Input\n读取附件并复述第一行")
+        assert "# Result Of The Previous Turn\nA 的工作结果" in bridge_text
         # The appended section is not merged into the bridged text
         assert ATTACHMENT_HINT_HEADER not in bridge_text
         # The job row = the full delivered text; the history = the user's original blocks
@@ -277,9 +277,9 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
-            "# 用户输入\nfile:///abs/path/to/notes.txt\n读取附件并复述第一行"
+            "# User Input\nfile:///abs/path/to/notes.txt\n读取附件并复述第一行"
         )
-        assert step_text.endswith("# 你要做的事情\n做 A")
+        assert step_text.endswith("# What You Are To Do\n做 A")
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
@@ -408,7 +408,7 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
-        assert "# 上一轮任务的结果\nA 的工作结果" in dispatched[0]["text"]
+        assert "# Result Of The Previous Turn\nA 的工作结果" in dispatched[0]["text"]
         assert dispatched[2] == async_work_rule_block()
         assert dispatched[3] == env_hint(pod, session_id, row_b["turn_id"], provider="fake2")
         # The job row = the full delivered text; the history = the user's original blocks

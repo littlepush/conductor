@@ -62,7 +62,10 @@ async def translate_prompt_blocks(
     try:
         names = await resolver(entry, workdir)
     except Exception:  # 采集层自身已收窄，此处是最后防线：失败按不命中透传
-        _LOGGER.warning("技能清单采集异常，按不命中透传", exc_info=True)
+        _LOGGER.warning(
+            "the skill list collection failed; treating it as no match and passing blocks through",
+            exc_info=True,
+        )
         return blocks
     if not names:
         return blocks
@@ -125,7 +128,9 @@ async def _collect_fs_skill_names(entry: ProviderEntry, cwd: str) -> set[str]:
         try:
             result = await collector.collect(cwd)
         except (MetadataCollectError, OSError) as exc:
-            _LOGGER.warning("技能扫描通道 %s 失败，跳过：%s", collector.channel, exc)
+            _LOGGER.warning(
+                "the skill scan channel %s failed; skipping it: %s", collector.channel, exc
+            )
             continue
         names.update(skill.name for skill in result.skills)
     return names

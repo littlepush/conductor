@@ -154,7 +154,7 @@ class WsChannel:
             delay = BASE_BACKOFF
             while True:
                 if self._closed:
-                    raise ConnectionError("通道已关闭，不再重连")
+                    raise ConnectionError("channel is closed, no more reconnects")
                 await self._teardown_connection()
                 try:
                     self._ws = await connect(
@@ -182,13 +182,15 @@ class WsChannel:
                     if status == HANDSHAKE_REJECT_STATUS:
                         # 传输层鉴权失败：终态，不重试（与 attach 被拒同语义）
                         self._attach_rejected = True
-                        raise AttachRejected(f"握手被拒（HTTP {status}：令牌缺失或无效）") from exc
+                        raise AttachRejected(
+                            f"handshake rejected (HTTP {status}: token missing or invalid)"
+                        ) from exc
                     delay = await self._backoff_sleep(delay)
                 except (TimeoutError, ConnectionClosed, OSError) as exc:
                     if isinstance(exc, asyncio.TimeoutError) and self._close_code is not None:
                         # 应答未到但连接被服务端按策略关闭：终态拒绝
                         raise AttachRejected(
-                            f"attach 被拒（close code={self._close_code}）"
+                            f"attach rejected (close code={self._close_code})"
                         ) from exc
                     delay = await self._backoff_sleep(delay)
 
@@ -204,10 +206,12 @@ class WsChannel:
         if self._ack_event.is_set():
             return
         if self._close_code == REJECT_CLOSE_CODE:
-            raise AttachRejected(f"attach 被拒（close code={self._close_code}）")
+            raise AttachRejected(f"attach rejected (close code={self._close_code})")
         if self._down_event.is_set():
-            raise ConnectionError(f"attach 阶段连接断开（close code={self._close_code}）")
-        raise TimeoutError("attach 应答超时")
+            raise ConnectionError(
+                f"connection dropped during attach (close code={self._close_code})"
+            )
+        raise TimeoutError("attach ack timed out")
 
     async def _backoff_sleep(self, delay: float) -> float:
         """指数退避 + 抖动，返回下一次的延迟。"""
@@ -238,7 +242,7 @@ class WsChannel:
         server 的确认长期不到导致暂存超上限时抛 BufferOverflow（调用方放弃本 turn）。
         """
         if not self._buffer.append(frame):
-            raise BufferOverflow(f"事件暂存超上限（{len(self._buffer)}）")
+            raise BufferOverflow(f"event buffer over the limit ({len(self._buffer)})")
         if not self._connected:
             await self._ensure_connected()
         try:
@@ -262,7 +266,7 @@ class WsChannel:
                 try:
                     message = json.loads(raw)
                 except (json.JSONDecodeError, TypeError):
-                    logger.warning("收到非 JSON / 非 dict 的 WS 消息，忽略")
+                    logger.warning("received a WS message that is not JSON / not a dict, ignored")
                     continue
                 if not isinstance(message, dict) or message.get("frame") != "command":
                     continue
@@ -280,7 +284,7 @@ class WsChannel:
             raise
         except ConnectionClosed as exc:
             self._close_code = exc.rcvd.code if exc.rcvd is not None else None
-            logger.info("WS 断开（close code=%s）", self._close_code)
+            logger.info("WS closed (close code=%s)", self._close_code)
         finally:
             self._down_event.set()
             self._connected = False

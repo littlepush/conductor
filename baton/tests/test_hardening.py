@@ -408,7 +408,7 @@ def test_doctor_shows_binary_resolution(
     code = app_module.doctor_entry(args)
     output = capsys.readouterr().out
     assert code == 0
-    assert f"{SOURCE_PATH} → /opt/homebrew/bin/opencode" in output
+    assert f"{SOURCE_PATH} -> /opt/homebrew/bin/opencode" in output
 
 
 def test_doctor_shows_repair_hint_when_binary_missing(
@@ -433,11 +433,11 @@ def test_doctor_shows_repair_hint_when_binary_missing(
     code = app_module.doctor_entry(args)
     output = capsys.readouterr().out
     assert code == 0  # 没装某个 provider 不算硬故障
-    assert "找不到可执行文件" in output
-    assert "修复办法" in output
+    assert "executable not found" in output
+    assert "how to fix" in output
     # 零配置语义引导（Issue #174）：内置候选未命中 → 多半没安装或装在自定义目录
-    assert "内置候选" in output
-    assert "自定义" in output
+    assert "builtin candidate" in output
+    assert "custom" in output
 
 
 # ---- 日志轮转 ----

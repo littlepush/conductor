@@ -155,7 +155,7 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
         job_blocks = json.loads(job["prompt_json"])
         assert job_blocks[0] == {"type": "text", "text": "hi"}
         assert job_blocks[-1]["type"] == "text"
-        assert f"本轮 TurnId 为：{ctx.turn_id}" in job_blocks[-1]["text"]
+        assert f"TurnId for this turn: {ctx.turn_id}" in job_blocks[-1]["text"]
         # this turn has only this one job
         jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
         assert len(jobs) == 1

@@ -35,11 +35,11 @@ def parse_json_block(text: str) -> Any:
     """Take the last ```json fenced block of the text and json.loads it; raise ValueError when there is no valid block."""
     blocks = _JSON_FENCE_RE.findall(text or "")
     if not blocks:
-        raise ValueError("回复中未找到 ```json 围栏代码块")
+        raise ValueError("no ```json fenced block found in the reply")
     try:
         return json.loads(blocks[-1])
     except json.JSONDecodeError as exc:
-        raise ValueError(f"```json 围栏块不是合法 JSON：{exc}") from exc
+        raise ValueError(f"the ```json fenced block is not valid JSON: {exc}") from exc
 
 
 def value_text(value: Any) -> str:

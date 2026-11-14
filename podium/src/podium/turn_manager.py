@@ -123,7 +123,9 @@ class ServerShuttingDown(Exception):
     The default message is the single source of the rejection text.
     """
 
-    def __init__(self, message: str = "服务器正在关停，不再接受新任务") -> None:
+    def __init__(
+        self, message: str = "the server is shutting down and no longer accepts new tasks"
+    ) -> None:
         super().__init__(message)
 
 
@@ -151,11 +153,11 @@ def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
     agents).
     """
     if not isinstance(prompt_blocks, list) or not prompt_blocks:
-        raise InvalidPromptBlock("prompt 不能为空（必须至少一个块）")
+        raise InvalidPromptBlock("prompt must not be empty (at least one block is required)")
     for block in prompt_blocks:
         if not isinstance(block, dict) or block.get("type") not in ALLOWED_PROMPT_BLOCK_TYPES:
             raise InvalidPromptBlock(
-                f"prompt 块类型不在白名单（只允许 {sorted(ALLOWED_PROMPT_BLOCK_TYPES)}）"
+                f"the prompt block type is not on the allowlist (only {sorted(ALLOWED_PROMPT_BLOCK_TYPES)} are allowed)"
             )
 
 
@@ -716,10 +718,10 @@ class TurnManager:
         turn_id first); generated in-process by default.
         """
         if not await self._store.session_exists(session_id):
-            raise SessionNotFound(f"session 不存在：{session_id}")
+            raise SessionNotFound(f"session not found: {session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
-            raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+            raise SessionBusy(f"session already has an in-flight turn: {active['turn_id']}")
         # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
         # After the in-flight check and before the row insertion — a busy session
         # does not move files; a missing staging entry (cleaned up by timeout or
@@ -877,7 +879,7 @@ class TurnManager:
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
             if not await self._store.session_exists(session_id):
-                raise SessionNotFound(f"session 不存在：{session_id}")
+                raise SessionNotFound(f"session not found: {session_id}")
             active = await self._store.get_active_turn(session_id)
             if active is None and await self._store.count_queued_tasks(session_id) == 0:
                 # Idle and the queue empty: direct publish (the existing path, behavior unchanged)
@@ -914,7 +916,9 @@ class TurnManager:
                 session = await self._store.get_session(session_id)
                 resolved_provider = session.get("default_provider") if session else None
             if not resolved_provider and template_row is None:
-                raise ProviderMissing("缺少 provider（发布参数与会话缺省值都没有）")
+                raise ProviderMissing(
+                    "provider is missing (neither the publish parameters nor the session default has one)"
+                )
             queue_id = await self.queue_manager.enqueue(
                 session_id=session_id,
                 provider=resolved_provider,
@@ -1009,10 +1013,10 @@ class TurnManager:
         first); generated in-process by default.
         """
         if ensure_session and not await self._store.session_exists(session_id):
-            raise SessionNotFound(f"session 不存在：{session_id}")
+            raise SessionNotFound(f"session not found: {session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
-            raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+            raise SessionBusy(f"session already has an in-flight turn: {active['turn_id']}")
         # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
         # After the in-flight check and before the row insertion — a busy session
         # does not move files; a missing staging entry (cleaned up by timeout or

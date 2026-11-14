@@ -48,7 +48,7 @@ def _render_error_data(data: object) -> str:
             rendered = repr(data)
         except Exception:
             return ""
-    return f"；data={rendered}"
+    return f"; data={rendered}"
 
 
 class RpcError(Exception):
@@ -60,7 +60,7 @@ class RpcError(Exception):
         self.data = data
         # data 详情拼进消息：错误事件与日志直接能看到 agent 指出的具体问题
         # （如"第 0 个块缺 name 字段"），不再只有干巴巴的 message 本文
-        super().__init__(f"agent 错误应答 code={code}: {message}{_render_error_data(data)}")
+        super().__init__(f"agent error response code={code}: {message}{_render_error_data(data)}")
 
 
 class RpcConnection:
@@ -131,7 +131,7 @@ class RpcConnection:
         """关连接：终止子进程并失败所有挂起请求。"""
         self._closed = True
         await self._transport.stop()
-        self._fail_pending(ConnectionError("agent 连接已关闭"))
+        self._fail_pending(ConnectionError("the agent connection is closed"))
         self._cancel_server_requests()
 
     # ---- 内部：按行分发 ----
@@ -158,7 +158,7 @@ class RpcConnection:
     def handle_exit(self, code: int | None) -> None:
         """子进程退出：所有挂起请求一起失败。"""
         self._closed = True
-        self._fail_pending(ConnectionError(f"agent 子进程退出（exit={code}）"))
+        self._fail_pending(ConnectionError(f"the agent subprocess exited (exit={code})"))
         self._cancel_server_requests()
 
     def _handle_response(self, message: dict) -> None:
@@ -198,7 +198,9 @@ class RpcConnection:
     async def _server_request_response(self, request_id: object, method: str, params: dict) -> dict:
         """算出反向请求的应答帧：正常给 result，异常给 error。"""
         if self._server_request_handler is None:
-            return self._error_response(request_id, ERR_METHOD_NOT_FOUND, f"baton 不支持 {method}")
+            return self._error_response(
+                request_id, ERR_METHOD_NOT_FOUND, f"baton does not support {method}"
+            )
         try:
             result = self._server_request_handler(method, params)
             if inspect.isawaitable(result):

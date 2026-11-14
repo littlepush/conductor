@@ -262,24 +262,24 @@ async def test_unpack_skill_zip_validation_matrix(tmp_path):
     with pytest.raises(SkillPackageError, match="SKILL.md"):
         store.unpack_skill_zip("sk_x", zip_bytes({"README.md": "x"}), "glab-cli")
     # frontmatter name 不符
-    with pytest.raises(SkillPackageError, match="一致"):
+    with pytest.raises(SkillPackageError, match="must match the requested name"):
         store.unpack_skill_zip("sk_x", zip_bytes({"SKILL.md": "---\nname: other\n---"}), "glab-cli")
     # 路径穿越
-    with pytest.raises(SkillPackageError, match="越界"):
+    with pytest.raises(SkillPackageError, match="path escapes the package root"):
         store.unpack_skill_zip(
             "sk_x",
             zip_bytes({"SKILL.md": "---\nname: glab-cli\n---", "../evil.txt": "x"}),
             "glab-cli",
         )
     # 绝对路径
-    with pytest.raises(SkillPackageError, match="非法路径"):
+    with pytest.raises(SkillPackageError, match="illegal path"):
         store.unpack_skill_zip(
             "sk_x",
             zip_bytes({"SKILL.md": "---\nname: glab-cli\n---", "/abs/evil.txt": "x"}),
             "glab-cli",
         )
     # 符号链接条目
-    with pytest.raises(SkillPackageError, match="符号链接"):
+    with pytest.raises(SkillPackageError, match="symlink"):
         store.unpack_skill_zip(
             "sk_x",
             zip_bytes({"SKILL.md": "---\nname: glab-cli\n---"}, symlinks={"link.txt"}),
@@ -287,11 +287,11 @@ async def test_unpack_skill_zip_validation_matrix(tmp_path):
         )
     # 条目数超限
     many = {"SKILL.md": "---\nname: glab-cli\n---", **{f"f{i}.txt": "x" for i in range(300)}}
-    with pytest.raises(SkillPackageError, match="条目数超限"):
+    with pytest.raises(SkillPackageError, match="too many entries"):
         store.unpack_skill_zip("sk_x", zip_bytes(many), "glab-cli")
     # 单文件超限（5 MiB）
     big = {"SKILL.md": "---\nname: glab-cli\n---", "big.bin": "x" * (6 * 1024 * 1024)}
-    with pytest.raises(SkillPackageError, match="单文件超限"):
+    with pytest.raises(SkillPackageError, match="exceeds the limit"):
         store.unpack_skill_zip("sk_x", zip_bytes(big), "glab-cli")
     # 失败后目标目录不存在（校验发生在解包前）
     assert not store.skill_dir("sk_x").exists()
@@ -312,12 +312,12 @@ async def test_skill_replace_and_read(tmp_path):
     assert not (store.skill_dir("sk_1") / "refs").exists()
     # 读文件：正常 / 越界 / 缺失 / 二进制
     assert store.read_skill_file("sk_1", "SKILL.md").startswith("---")
-    with pytest.raises(SkillFileError, match="越界"):
+    with pytest.raises(SkillFileError, match="path escapes the skill package root"):
         store.read_skill_file("sk_1", "../../escape.md")
-    with pytest.raises(SkillFileError, match="不存在"):
+    with pytest.raises(SkillFileError, match="file not found"):
         store.read_skill_file("sk_1", "missing.md")
     (store.skill_dir("sk_1") / "blob.bin").write_bytes(b"\x00\x01\xff")
-    with pytest.raises(SkillFileError, match="二进制"):
+    with pytest.raises(SkillFileError, match="binary file"):
         store.read_skill_file("sk_1", "blob.bin")
     # 删除
     store.delete_skill_dir("sk_1")

@@ -144,10 +144,15 @@ def test_normalize_permission_builds_fixed_options() -> None:
         "hr_2",
     )
     assert request.kind == KIND_PERMISSION
-    assert request.title == "命令执行审批"
+    assert request.title == "Command execution approval"
     assert "rm -rf /tmp/x" in request.description
     assert "工作区外路径" in request.description
-    assert request.options == ("本次允许", "本会话允许", "拒绝", "拒绝并终止本轮")
+    assert request.options == (
+        "Allow once",
+        "Allow for this session",
+        "Decline",
+        "Decline and end this turn",
+    )
     decisions = [option["decision"] for option in request.raw_options]
     assert decisions == ["accept", "acceptForSession", "decline", "cancel"]
     assert request.tool_call_id == "item_9"
@@ -159,12 +164,12 @@ def test_translate_permission_answer_by_label() -> None:
         "item/fileChange/requestApproval", {"itemId": "i", "reason": "x"}, "hr_3"
     )
     payload = translate_codex_permission_answer(
-        request, HumanRequestDecision(action="answer", choice="拒绝")
+        request, HumanRequestDecision(action="answer", choice="Decline")
     )
     assert payload == {"decision": "decline"}
     with pytest.raises(HumanRequestAnswerInvalid):
         translate_codex_permission_answer(
-            request, HumanRequestDecision(action="answer", choice="随便")
+            request, HumanRequestDecision(action="answer", choice="not-a-real-option")
         )
 
 

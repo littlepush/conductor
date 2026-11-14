@@ -107,7 +107,7 @@ class CodexRpcCollector:
             skills = await self._collect_skills(rpc, cwd)
         except (RpcError, ConnectionError, OSError, TimeoutError) as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"codex 主通道失败：{exc}"
+                self.channel, "agent_start_failed", f"codex primary channel failed: {exc}"
             ) from exc
         finally:
             await rpc.close()
@@ -119,7 +119,14 @@ class CodexRpcCollector:
             thought_levels=thought_levels,
             agent_name="codex",
             agent_version=_user_agent_version(init_result),
-            warnings=[] if models else ["模型清单为空：model/list 无数据（未登录或无可用模型）"],
+            warnings=(
+                []
+                if models
+                else [
+                    "model list is empty: model/list returned no data "
+                    "(not logged in or no models available)"
+                ]
+            ),
         )
 
     async def _collect_models(

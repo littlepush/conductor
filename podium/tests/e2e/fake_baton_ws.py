@@ -164,9 +164,9 @@ def default_submit_value(prompt_text: str, own_text: str):
     import json as _json
     import re as _re
 
-    match = _re.search(r"以下枚举值之一：(.+)", prompt_text)
+    match = _re.search(r"one of the following enum values: (.+)", prompt_text)
     if match:
-        first = match.group(1).split("、")[0].strip()
+        first = match.group(1).split(",")[0].strip()
         return first or None
 
     def _from(source: str):
@@ -182,15 +182,17 @@ def default_submit_value(prompt_text: str, own_text: str):
     if value is not None:
         return value
     # formatter 提示词里就带完整输出文本：从「任务已有输出」段提取
-    section = _re.search(r"\[任务已有输出\]\n(.*?)\n\n\[你的任务\]", prompt_text, _re.DOTALL)
+    section = _re.search(
+        r"\[Existing Task Output\]\n(.*?)\n\n\[Your Task\]", prompt_text, _re.DOTALL
+    )
     return _from(section.group(1) if section else "")
-    if "一个 JSON 数组" in prompt_text:
+    if "a JSON array" in prompt_text:
         return []
-    if "布尔值" in prompt_text:
+    if "a boolean" in prompt_text:
         return True
-    if "一个数字" in prompt_text:
+    if "a number" in prompt_text:
         return 0
-    if "一个字符串" in prompt_text:
+    if "a string" in prompt_text:
         return "text"
     return None
 

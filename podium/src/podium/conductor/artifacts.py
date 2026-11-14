@@ -100,7 +100,7 @@ async def write_artifact(
     size = len(content.encode("utf-8"))
     if size > MAX_ARTIFACT_BYTES:
         raise ArtifactOverflow(
-            f"产物 {name!r} 内容超限：{size} 字节，超过上限 {MAX_ARTIFACT_BYTES} 字节"
+            f"artifact {name!r} content is too large: {size} bytes, limit is {MAX_ARTIFACT_BYTES} bytes"
         )
     await store.upsert_artifact(
         turn_id=turn_id,
@@ -270,31 +270,31 @@ def _check_scalar(spec: dict[str, Any], value: Any, where: str) -> str | None:
     ftype = spec.get("type")
     if ftype == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return f"{where}: 不是数字"
+            return f"{where}: not a number"
         vmin = spec.get("min")
         vmax = spec.get("max")
         if vmin is not None and value < vmin:
-            return f"{where}: {value} 小于下界 {vmin}"
+            return f"{where}: {value} is below the minimum {vmin}"
         if vmax is not None and value > vmax:
-            return f"{where}: {value} 超过上界 {vmax}"
+            return f"{where}: {value} is above the maximum {vmax}"
         return None
     if ftype == "boolean":
         if not isinstance(value, bool):
-            return f"{where}: 不是布尔值"
+            return f"{where}: not a boolean"
         return None
     if ftype == "enum":
         values = spec.get("values", [])
         if value not in values:
-            return f"{where}: {value!r} 不在枚举 {values} 内"
+            return f"{where}: {value!r} is not one of the enum values {values}"
         return None
     if ftype == "string":
         if not isinstance(value, str):
-            return f"{where}: 不是字符串"
+            return f"{where}: not a string"
         max_length = spec.get("max_length")
         if max_length is not None and len(value) > max_length:
-            return f"{where}: 长度 {len(value)} 超过上限 {max_length}"
+            return f"{where}: length {len(value)} exceeds the maximum {max_length}"
         return None
-    return f"{where}: 未知类型 {ftype!r}"
+    return f"{where}: unknown type {ftype!r}"
 
 
 def check_format_value(format_spec: dict[str, Any], value: Any) -> str | None:
@@ -307,11 +307,11 @@ def check_format_value(format_spec: dict[str, Any], value: Any) -> str | None:
     ftype = format_spec.get("type")
     if ftype == "list":
         if not isinstance(value, list):
-            return "结果不是 JSON 数组"
+            return "the result is not a JSON array"
         items = format_spec.get("items", {})
         for index, item in enumerate(value):
-            error = _check_scalar(items, item, f"第 {index} 项")
+            error = _check_scalar(items, item, f"item {index}")
             if error is not None:
                 return error
         return None
-    return _check_scalar(format_spec, value, "结果")
+    return _check_scalar(format_spec, value, "the result")

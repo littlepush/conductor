@@ -63,4 +63,4 @@ def log_dir_writable() -> tuple[bool, str]:
         probe.unlink()
         return True, str(directory)
     except OSError as exc:
-        return False, f"{directory}（不可写：{exc}）"
+        return False, f"{directory} (not writable: {exc})"

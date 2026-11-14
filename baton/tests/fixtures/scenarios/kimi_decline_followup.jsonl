@@ -1,6 +1,6 @@
 {"op": "caps", "resume": true, "loadSession": true, "agent_name": "Kimi Code CLI"}
 {"op": "server_request", "method": "elicitation/create", "on_prompt": 1, "timeout": 30, "params": {"sessionId": "session_0a416b6f", "toolCallId": "0:tool_2RBnb16tVBcJCPho6bbz59ue", "mode": "form", "message": "这次要继续吗？", "requestedSchema": {"type": "object", "properties": {"q0": {"type": "string", "title": "这次要继续吗？", "oneOf": [{"const": "继续", "title": "继续"}, {"const": "暂停", "title": "暂停"}]}}, "required": ["q0"]}}}
 {"op": "wait_cancel", "on_prompt": 1}
-{"op": "require_prompt", "on_prompt": 2, "blocks": [{"type": "text", "text": "用户拒绝做选择，请使用推荐答案"}]}
+{"op": "require_prompt", "on_prompt": 2, "blocks": [{"type": "text", "text": "the user declined to choose; use the recommended answer"}]}
 {"op": "notify", "on_prompt": 2, "update": {"sessionUpdate": "agent_message_chunk", "messageId": "m2", "content": {"type": "text", "text": "好的，按推荐答案继续"}}}
 {"op": "stop", "on_prompt": 2, "stopReason": "end_turn", "usage": {"inputTokens": 50, "outputTokens": 5}}

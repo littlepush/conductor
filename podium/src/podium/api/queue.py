@@ -35,7 +35,7 @@ async def list_queue(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     queue_manager = request.app[KEY_QUEUE_MANAGER]
     if not await store.session_exists(session_id):
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     rows = await store.list_queued_tasks(session_id)
     preferred = queue_manager.preferred_next(session_id)
     items = []
@@ -69,7 +69,7 @@ async def run_queued(request: web.Request) -> web.Response:
         # The shutdown marker is set: the idle branch (delete row + publish) must not run
         return error_response(503, "server_shutting_down", str(exc))
     if result["status"] == "not_found":
-        return not_found(f"排队任务不存在或已出队：{queue_id}")
+        return not_found(f"queued task not found or already dequeued: {queue_id}")
     body: dict = {"queue_id": result.get("queue_id", queue_id), "status": result["status"]}
     if "turn_id" in result:
         body["turn_id"] = result["turn_id"]
@@ -89,7 +89,7 @@ async def withdraw_queued(request: web.Request) -> web.Response:
     queue_id = request.match_info["queue_id"]
     queue_manager = request.app[KEY_QUEUE_MANAGER]
     if not await queue_manager.withdraw(session_id, queue_id):
-        return not_found(f"排队任务不存在或已出队：{queue_id}")
+        return not_found(f"queued task not found or already dequeued: {queue_id}")
     return web.Response(status=204)
 
 

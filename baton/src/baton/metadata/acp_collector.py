@@ -136,7 +136,7 @@ class AcpMetadataCollector:
                 await asyncio.sleep(COMMAND_NOTIFICATION_GRACE_SECONDS)
         except (RpcError, ConnectionError, OSError, TimeoutError) as exc:
             raise MetadataCollectError(
-                self.channel, "agent_start_failed", f"ACP 主通道失败：{exc}"
+                self.channel, "agent_start_failed", f"ACP primary channel failed: {exc}"
             ) from exc
         finally:
             await _close(rpc, session_id)

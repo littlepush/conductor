@@ -187,7 +187,7 @@ async def test_acp_terminate_replies_special_error_code(tmp_path: Path) -> None:
     response = records[0]["response"]
     assert response is not None
     assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
-    assert "不允许等待人工" in response["error"]["message"]
+    assert "waiting for a human is not allowed" in response["error"]["message"]
     # 上报的是授权类
     data = _human_request_data(events)
     assert data["kind"] == "permission"
@@ -773,7 +773,7 @@ async def test_acp_permission_free_text_rejected_as_invalid(tmp_path: Path) -> N
     response = records[0]["response"]
     assert response is not None
     assert response["error"]["code"] == -32602
-    assert "授权类请求不支持自由文本应答" in response["error"]["message"]
+    assert "permission requests do not support free-text responses" in response["error"]["message"]
     # 授权类无接续：turn 正常收尾（工具失败由 agent 自己收场）
     assert events[-1].event == EVENT_TURN_FINISHED
 
@@ -826,7 +826,7 @@ async def test_zcode_permission_decline_replies_invalid_params(tmp_path: Path) -
     response = records[0]["response"]
     assert response is not None
     assert response["error"]["code"] == -32602
-    assert "选项不在该请求的可选范围内" in response["error"]["message"]
+    assert "is not one of this request's options" in response["error"]["message"]
     assert events[-1].event == EVENT_TURN_FINISHED
 
 
@@ -1229,7 +1229,7 @@ async def test_kimi_multi_question_free_text_continues_in_turn(tmp_path: Path) -
     assert len(user_chunks) == 1
     assert user_chunks[0].data["content"] == {
         "type": "text",
-        "text": "End 节点：选择「暂停」\n验证：回答「只跑改过的」\n后续：选择「提交并推送」",
+        "text": 'End 节点: chose "暂停"\n验证: answered "只跑改过的"\n后续: chose "提交并推送"',
     }
     finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
     assert len(finished) == 1
@@ -1737,7 +1737,8 @@ def test_acp_multiselect_content_is_array_and_text_without_custom_needs_followup
     assert acp_multi_answer_content(request, decision) is None
     # 接续文本逐问拼装（选择 / 回答 各自标注）
     assert (
-        answers_followup_text(request, decision) == "必改：选择「a.py、b.py」\n可选：回答「先不动」"
+        answers_followup_text(request, decision)
+        == '必改: chose "a.py, b.py"\n可选: answered "先不动"'
     )
 
     # 没有自由输入时全部可写回：多选字段是数组、单选是字符串

@@ -54,9 +54,13 @@ STDERR_TAIL_MAX = 4096
 # The cumulative cap of the continuous stderr / stdout draining (prevents the pipe from filling up and blocking the subprocess)
 STDERR_DRAIN_CAP = 64 * 1024
 # exit 4 且 stdout / stderr 均无输出时落库的兜底说明（Issue #57）
-EXIT4_NO_CAPTURE_MESSAGE = "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
+EXIT4_NO_CAPTURE_MESSAGE = (
+    "baton exited with code 4 and no error output was captured (both stdout and stderr are empty)"
+)
 # exit 2 且 stdout / stderr 均无输出时落库的固定说明（Issue #90：与 exit 4 同一处理）
-EXIT2_NO_CAPTURE_MESSAGE = "baton 退出码 2，未采集到错误输出（stdout / stderr 均为空）"
+EXIT2_NO_CAPTURE_MESSAGE = (
+    "baton exited with code 2 and no error output was captured (both stdout and stderr are empty)"
+)
 # The configurable cap of format_retries allowed (design §4.3: configurable 0-2; the execution-side hard cap of the rerun budget)
 MAX_FORMAT_RETRIES = 2
 # The cap in seconds of waiting for the baton event stream to drain before the exit-code reconciliation (a connection anomaly must not deadlock the reconciliation)
@@ -380,7 +384,7 @@ class JobRunner:
             exit_code, ctx.stop_reason, stderr_tail, stdout_tail
         )
         logger.info(
-            "job %s process exited: exit=%s -> %s（stop_reason=%s）",
+            "job %s process exited: exit=%s -> %s (stop_reason=%s)",
             ctx.job_id,
             exit_code,
             status,

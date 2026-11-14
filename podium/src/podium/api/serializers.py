@@ -84,7 +84,7 @@ def extract_turn_params(
     conductor_template = body.get("conductor_template")
     auto_choose_enabled = body.get("auto_choose_enabled", False)
     if not isinstance(auto_choose_enabled, bool):
-        return fail("auto_choose_enabled 必须是布尔值")
+        return fail("auto_choose_enabled must be a boolean")
     text = body.get("text")
     prompt = body.get("prompt")
 
@@ -97,7 +97,7 @@ def extract_turn_params(
         ("conductor_template", conductor_template),
     ):
         if value is not None and (not isinstance(value, str) or not value.strip()):
-            return fail(f"{name} 必须是非空字符串")
+            return fail(f"{name} must be a non-empty string")
     provider = provider.strip() if isinstance(provider, str) else None
     workdir = workdir.strip() if isinstance(workdir, str) else None
     agent = agent.strip() if isinstance(agent, str) else None
@@ -112,20 +112,20 @@ def extract_turn_params(
         # When conductor_template is present, provider is no longer required (each agent step
         # declares its own provider, enforced at write time; publishing does not validate templates, Issue #201)
         if not provider and not conductor_template:
-            return fail("缺少 provider（创建会话必带首个 turn）")
+            return fail("missing provider (creating a session requires the first turn)")
         if not workdir:
-            return fail("缺少 workdir（创建会话必带首个 turn）")
+            return fail("missing workdir (creating a session requires the first turn)")
     if text is not None and prompt is not None:
-        return fail("text 与 prompt 二选一，不允许同时给出")
+        return fail("provide either text or prompt, not both")
     if text is None and prompt is None:
-        return fail("缺少 prompt 内容（text 或 prompt 二选一）")
+        return fail("missing prompt content (provide either text or prompt)")
     if text is not None:
         if not isinstance(text, str) or not text:
-            return fail("text 必须是非空字符串")
+            return fail("text must be a non-empty string")
         blocks: list[dict] = [{"type": "text", "text": text}]
     else:
         if not isinstance(prompt, list) or not prompt:
-            return fail("prompt 必须是非空块列表")
+            return fail("prompt must be a non-empty list of blocks")
         blocks = prompt
 
     return {
@@ -179,14 +179,16 @@ def resolve_workdir(
     """
     workdir = explicit or default_workdir
     if not workdir:
-        return None, bad_request("缺少 workdir（本会话无缺省值，必须显式给出）")
+        return None, bad_request(
+            "missing workdir (this session has no default, provide it explicitly)"
+        )
     # 先展开 ~ 和相对路径，保证入库的是绝对路径，后续启动 baton 拿到的也是可直接用的路径
     workdir = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(workdir):
-        return None, bad_request(f"workdir 不是存在的目录：{workdir}")
+        return None, bad_request(f"workdir is not an existing directory: {workdir}")
     if is_temp_path(workdir):
         return None, bad_request(
-            f"workdir 不能是临时目录（{workdir}）：临时目录会被清理，请选一个稳定的项目目录"
+            f"workdir cannot be a temporary directory ({workdir}): temporary directories get cleaned up, choose a stable project directory"
         )
     return workdir, None
 

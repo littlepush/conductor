@@ -96,7 +96,7 @@ class TurnRunner:
                 # §2.9：每个进程只应收到一条 prompt，第二条视为协议违反
                 self._fire_error(
                     "duplicate_prompt",
-                    "本 turn 已收到 prompt",
+                    "prompt already received for this turn",
                     recoverable=False,
                     cmd_id=cmd.get("cmd_id"),
                 )
@@ -107,7 +107,10 @@ class TurnRunner:
             self._handle_human_request_resolve(cmd)
             return
         self._fire_error(
-            "unknown_command", f"未知命令：{name}", recoverable=False, cmd_id=cmd.get("cmd_id")
+            "unknown_command",
+            f"unknown command: {name}",
+            recoverable=False,
+            cmd_id=cmd.get("cmd_id"),
         )
 
     # ---- 阶段 ----
@@ -115,7 +118,9 @@ class TurnRunner:
     async def attach(self) -> dict:
         """INIT → ATTACHED：WS attach 握手（被拒抛 AttachRejected，终态）。"""
         if self.state is not TurnState.INIT:
-            raise RuntimeError(f"attach 只能在 INIT 阶段调用（当前 {self.state}）")
+            raise RuntimeError(
+                f"attach can only be called in the INIT state (current {self.state})"
+            )
         ack = await self._channel.connect_and_attach()
         self.state = TurnState.ATTACHED
         return ack
@@ -123,7 +128,9 @@ class TurnRunner:
     async def establish(self, events: AsyncIterator[BatonEvent]) -> None:
         """ATTACHED → ESTABLISHED：上行建立阶段事件（session_started 等，编排方回调产出）。"""
         if self.state is not TurnState.ATTACHED:
-            raise RuntimeError(f"establish 只能在 ATTACHED 阶段调用（当前 {self.state}）")
+            raise RuntimeError(
+                f"establish can only be called in the ATTACHED state (current {self.state})"
+            )
         async for event in events:
             await self.send_event(event)
         self.state = TurnState.ESTABLISHED
@@ -134,17 +141,23 @@ class TurnRunner:
         校验失败（session 不符 / 块类型违约）回 error 并继续等待下一条。
         """
         if self.state is not TurnState.ESTABLISHED:
-            raise RuntimeError(f"wait_prompt 只能在 ESTABLISHED 阶段调用（当前 {self.state}）")
+            raise RuntimeError(
+                f"wait_prompt can only be called in the ESTABLISHED state (current {self.state})"
+            )
         self.state = TurnState.WAIT_PROMPT
         while True:
             cmd = await self._command_queue.get()
             cmd_id = cmd.get("cmd_id")
             if cmd.get("session_id") != self._ctx.session_id:
-                self._send_error_nowait("session_mismatch", "session 与连接不符", cmd_id)
+                self._send_error_nowait(
+                    "session_mismatch", "session does not match the connection", cmd_id
+                )
                 continue
             blocks = cmd.get("prompt")
             if not isinstance(blocks, list) or not blocks:
-                self._send_error_nowait("bad_params", "prompt 缺失或不是块列表", cmd_id)
+                self._send_error_nowait(
+                    "bad_params", "prompt is missing or is not a list of blocks", cmd_id
+                )
                 continue
             bad = [
                 b.get("type")
@@ -154,7 +167,8 @@ class TurnRunner:
             if bad:
                 self._send_error_nowait(
                     "bad_params",
-                    f"prompt 含约定外的块类型：{sorted(set(bad))}（只允许 text / resource_link）",
+                    f"prompt contains block types outside the contract: "
+                    f"{sorted(set(bad))} (only text / resource_link are allowed)",
                     cmd_id,
                 )
                 continue
@@ -164,7 +178,7 @@ class TurnRunner:
                 extra = self._command_queue.get_nowait()
                 self._fire_error(
                     "duplicate_prompt",
-                    "本 turn 已收到 prompt",
+                    "prompt already received for this turn",
                     recoverable=False,
                     cmd_id=extra.get("cmd_id"),
                 )
@@ -176,7 +190,9 @@ class TurnRunner:
         turn_finished 必达（§2.7 保证 6）：流异常终止时合成 error 结尾。
         """
         if self.state is not TurnState.WAIT_PROMPT:
-            raise RuntimeError(f"run_turn 只能在 WAIT_PROMPT 阶段调用（当前 {self.state}）")
+            raise RuntimeError(
+                f"run_turn can only be called in the WAIT_PROMPT state (current {self.state})"
+            )
         self.state = TurnState.RUNNING
         self._session = session
         stop_reason: str | None = None
@@ -230,14 +246,17 @@ class TurnRunner:
         cmd_id = cmd.get("cmd_id")
         if cmd.get("session_id") != self._ctx.session_id:
             self._fire_error(
-                "session_mismatch", "session 与连接不符", recoverable=False, cmd_id=cmd_id
+                "session_mismatch",
+                "session does not match the connection",
+                recoverable=False,
+                cmd_id=cmd_id,
             )
             return
         session = self._session
         if session is None:
             self._fire_error(
                 "bad_params",
-                "当前 turn 没有在途会话，人工请求决定无法执行",
+                "no running session for this turn, the human request decision cannot run",
                 recoverable=False,
                 cmd_id=cmd_id,
             )
@@ -253,7 +272,8 @@ class TurnRunner:
             # 迟到的决定（请求已被解除或从未存在）：幂等回绝，不影响 turn
             self._fire_error(
                 "bad_params",
-                f"人工请求决定找不到对应的挂起请求：request_id={cmd.get('request_id')}",
+                f"the human request decision found no matching suspended request: "
+                f"request_id={cmd.get('request_id')}",
                 recoverable=True,
                 cmd_id=cmd_id,
             )
@@ -272,7 +292,7 @@ class TurnRunner:
             EVENT_ERROR,
             {
                 "code": "buffer_overflow",
-                "message": "事件暂存超上限，放弃本 turn",
+                "message": "event buffer over the limit, giving up this turn",
                 "recoverable": False,
             },
             ctx_session_id=self._ctx.session_id,

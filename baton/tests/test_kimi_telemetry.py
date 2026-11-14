@@ -474,7 +474,7 @@ def test_collect_failure_logs_warning(tmp_path: Path) -> None:
         result = collect_turn_usage(SESSION_ID, {}, kimi_home=home)
     assert result is None
     warnings = [record.getMessage() for record in records if record.levelno == logging.WARNING]
-    assert any("会话目录定位不到" in message for message in warnings)
+    assert any("the session directory cannot be located" in message for message in warnings)
 
 
 # ---- 定位守卫：会话 id 为 "." / ".." 形式时显式拒绝（拼进路径的值从严）----

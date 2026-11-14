@@ -25,9 +25,9 @@ logger = logging.getLogger("podium.llm_extract")
 
 REQUEST_TIMEOUT_SECONDS = 60
 
-_SYSTEM_PROMPT = """你是格式化信息提取器。用户会给你一段文本和格式化要求。
-你的唯一任务是调用 submit_formatted_result 工具，把提取出的结果作为工具参数提交。
-不要在正文里输出结果，不要解释。"""
+_SYSTEM_PROMPT = """You are a formatted-information extractor. The user gives you a piece of text and the format requirements.
+Your only task is to call the submit_formatted_result tool and submit the extracted result as its tool argument.
+Do not output the result in your reply body; do not explain."""
 
 _TOOL_NAME = "submit_formatted_result"
 
@@ -109,7 +109,7 @@ async def _post(config: LlmTitleConfig, body: dict) -> tuple[Any | None, int | N
                 return None, resp.status
             return await resp.json(content_type=None), None
     except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
-        logger.warning("LLM 提取请求失败：%s", exc)
+        logger.warning("LLM extraction request failed: %s", exc)
         return None, None
 
 
@@ -117,10 +117,10 @@ def _extract_value(payload: Any) -> Any:
     """Take the tool-call arguments out of a chat/completions response; falls back to the last fenced json block."""
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices:
-        raise ValueError("响应中没有 choices")
+        raise ValueError("the response has no choices")
     message = choices[0].get("message") if isinstance(choices[0], dict) else None
     if not isinstance(message, dict):
-        raise ValueError("响应中没有 message")
+        raise ValueError("the response has no message")
     tool_calls = message.get("tool_calls")
     if isinstance(tool_calls, list) and tool_calls:
         first = tool_calls[0]
@@ -138,29 +138,29 @@ def _extract_value(payload: Any) -> Any:
         if isinstance(parsed, dict) and "value" in parsed:
             return parsed["value"]
         return parsed
-    raise ValueError("响应中既没有 tool_calls 也没有正文内容")
+    raise ValueError("the response has neither tool_calls nor body content")
 
 
 def build_extract_user_message(response_text: str, format_spec: dict[str, Any]) -> str:
     """The user message of one extraction call: the raw response + the task + the schema.
 
-    The format declaration's optional instruction rides inside the task part as a
-    「补充说明」line after the schema JSON — the same form the formatter-job channel
-    uses (renderer.render_formatter_prompt), so both channels carry the author's
+    The format declaration's optional instruction rides inside the task part as an
+    "Additional note:" line after the schema JSON — the same form the formatter-job
+    channel uses (renderer.render_formatter_prompt), so both channels carry the author's
     extraction-intent note identically. A missing / blank instruction omits the line.
     """
     schema = format_spec_to_json_schema(format_spec)
     message = (
-        "[任务已有输出]\n"
+        "[Existing Task Output]\n"
         + response_text
-        + "\n\n[你的任务]\n按以下格式化要求提取结果，并调用 "
+        + "\n\n[Your Task]\nExtract the result according to the format requirements below, then call the "
         + _TOOL_NAME
-        + " 工具提交（工具的 value 参数就是提取结果）：\n"
+        + " tool to submit it (the tool's value argument is the extracted result):\n"
         + json.dumps(schema, ensure_ascii=False)
     )
     instruction = (format_spec.get("instruction") or "").strip()
     if instruction:
-        message += f"\n补充说明：{instruction}"
+        message += f"\nAdditional note: {instruction}"
     return message
 
 
@@ -187,7 +187,7 @@ async def extract_via_tool_call(
                 "type": "function",
                 "function": {
                     "name": _TOOL_NAME,
-                    "description": "提交格式化提取结果",
+                    "description": "Submit the formatted extraction result",
                     "parameters": schema,
                 },
             }
@@ -197,12 +197,16 @@ async def extract_via_tool_call(
         body = {**base_body, "tool_choice": tool_choice}
         payload, status = await _post(config, body)
         if payload is None and status == 400 and tool_choice != "auto":
-            logger.info("端点拒绝了强制 tool_choice（HTTP 400），改用 auto 重试一次")
+            logger.info(
+                "the endpoint rejected the forced tool_choice (HTTP 400); retrying once with auto"
+            )
             continue
         if payload is None:
-            return ExtractOutcome(None, f"http: 请求失败（HTTP {status or '网络错误'}）")
+            return ExtractOutcome(None, f"http: request failed (HTTP {status or 'network error'})")
         try:
             return ExtractOutcome(_extract_value(payload), None)
         except (ValueError, KeyError, json.JSONDecodeError) as exc:
-            return ExtractOutcome(None, f"validation: 无法从响应中取出提取结果：{exc}")
-    return ExtractOutcome(None, "http: 请求失败")
+            return ExtractOutcome(
+                None, f"validation: could not get the extracted result out of the response: {exc}"
+            )
+    return ExtractOutcome(None, "http: request failed")

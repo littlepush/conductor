@@ -67,4 +67,4 @@ def build_parser(parser_name: str) -> PlainParser | JsonlParser:
         return PlainParser()
     if parser_name == "jsonl":
         return JsonlParser()
-    raise ValueError(f"未知解析器：{parser_name}（只支持 plain / jsonl）")
+    raise ValueError(f"unknown parser: {parser_name} (only plain / jsonl are supported)")

@@ -298,7 +298,9 @@ async def test_model_polling_bottoms_out_empty(tmp_path: Path) -> None:
             server, tmp_path, model_poll_seconds=0.2, poll_interval_seconds=0.05
         )
         result = await collector.collect(str(tmp_path))
-        assert result.warnings == ["/api/model 轮询 0.2s 仍为空，模型清单可能不完整"]
+        assert result.warnings == [
+            "/api/model was still empty after polling for 0.2s, the model list may be incomplete"
+        ]
         assert result.models == []
         assert [a.id for a in result.agents] == ["build", "archer"]  # 其余三类照常
         assert [c.name for c in result.commands] == ["init", "multi line"]
@@ -376,7 +378,7 @@ async def test_ready_timeout(tmp_path: Path) -> None:
         collector, _ = make_collector(server, tmp_path, never_ready=True, ready_timeout_seconds=0.3)
         with pytest.raises(MetadataCollectError) as exc_info:
             await collector.collect(str(tmp_path))
-        assert "就绪超时" in exc_info.value.message
+        assert "not ready in time" in exc_info.value.message
         await assert_process_reaped(collector)
     finally:
         await server.stop()
@@ -390,7 +392,7 @@ async def test_request_timeout(tmp_path: Path) -> None:
         collector, _ = make_collector(server, tmp_path, request_timeout_seconds=0.2)
         with pytest.raises(MetadataCollectError) as exc_info:
             await collector.collect(str(tmp_path))
-        assert "失败" in exc_info.value.message
+        assert "request to" in exc_info.value.message
         await assert_process_reaped(collector)
     finally:
         await server.stop()

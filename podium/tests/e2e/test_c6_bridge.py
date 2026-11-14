@@ -205,11 +205,11 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         text = prompt[0]["text"]
         # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
-            "# 用户输入\n换人后的输入\n"
-            "\n# 上一轮任务的结果\nA 的工作结果\n"
-            "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
-            f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
-            f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。"
+            "# User Input\n换人后的输入\n"
+            "\n# Result Of The Previous Turn\nA 的工作结果\n"
+            "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
+            f"To see the full conversation history before this turn, call GET {pod.base_url}"
+            f"/api/sessions/{session_id}/messages (paginated history messages of this session)."
         )
         # The history-message recording definition (C6): user messages record the user's original words (not the full
         # bridged text) — the history API and the delivered prompt are decoupled
@@ -254,12 +254,12 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# 用户输入\n编排输入\n"
-                    "\n# 上一轮任务的结果\nsingle 的交付\n"
-                    "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
-                    f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
-                    f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。\n"
-                    "\n# 你要做的事情\n做 A"
+                    "# User Input\n编排输入\n"
+                    "\n# Result Of The Previous Turn\nsingle 的交付\n"
+                    "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
+                    f"To see the full conversation history before this turn, call GET {pod.base_url}"
+                    f"/api/sessions/{session_id}/messages (paginated history messages of this session).\n"
+                    "\n# What You Are To Do\n做 A"
                 ),
             },
             async_work_rule_block(),
@@ -298,11 +298,11 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# 用户输入\n切回对话\n"
-                    "\n# 上一轮任务的结果\n编排的最终交付\n"
-                    "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
-                    f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
-                    f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。"
+                    "# User Input\n切回对话\n"
+                    "\n# Result Of The Previous Turn\n编排的最终交付\n"
+                    "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
+                    f"To see the full conversation history before this turn, call GET {pod.base_url}"
+                    f"/api/sessions/{session_id}/messages (paginated history messages of this session)."
                 ),
             },
             async_work_rule_block(),
@@ -337,7 +337,7 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
         # The second entry prompt: the four-section entry form (only user input + config, no
         # bridging section) + the environment hint (the turn id of the second run)
         assert prompt == [
-            {"type": "text", "text": "# 用户输入\n编排输入\n\n# 你要做的事情\n做 A"},
+            {"type": "text", "text": "# User Input\n编排输入\n\n# What You Are To Do\n做 A"},
             async_work_rule_block(),
             env_hint(pod, session_id, turn_id, step_id="a"),
         ]
@@ -383,8 +383,8 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
         await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "a")
         # The entry provider changes fake -> fake2: the orchestration identities differ -> bridging
-        assert "# 上一轮任务的结果" in prompt[0]["text"]
-        assert "# 背景说明" in prompt[0]["text"]
+        assert "# Result Of The Previous Turn" in prompt[0]["text"]
+        assert "# Background Note" in prompt[0]["text"]
         # The provider column converges: recorded uniformly as the entry provider (the second run = fake2)
         row = await pod.store.get_turn(turn_id)
         assert row["provider"] == "fake2"
@@ -434,12 +434,12 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# 用户输入\n编排输入\n"
-                    "\n# 上一轮任务的结果\nT 的交付\n"
-                    "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
-                    f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
-                    f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。\n"
-                    "\n# 你要做的事情\nU 的工作"
+                    "# User Input\n编排输入\n"
+                    "\n# Result Of The Previous Turn\nT 的交付\n"
+                    "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
+                    f"To see the full conversation history before this turn, call GET {pod.base_url}"
+                    f"/api/sessions/{session_id}/messages (paginated history messages of this session).\n"
+                    "\n# What You Are To Do\nU 的工作"
                 ),
             },
             async_work_rule_block(),
@@ -504,6 +504,6 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         detail_u = await wait_turn_terminal(pod, session_id, turn_id_u)
         assert detail_u["status"] == "completed"
         prompt = read_prompt(prompt_dir, "b")
-        assert "# 上一轮任务的结果" not in prompt[0]["text"]
-        assert "# 背景说明" in prompt[0]["text"]
-        assert "# 用户输入\n编排输入" in prompt[0]["text"]
+        assert "# Result Of The Previous Turn" not in prompt[0]["text"]
+        assert "# Background Note" in prompt[0]["text"]
+        assert "# User Input\n编排输入" in prompt[0]["text"]

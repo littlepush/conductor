@@ -44,7 +44,7 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
     if not resolution.path:
         return InstallProbe(
             ok=False,
-            detail=f"找不到命令 `{entry.command}`",
+            detail=f"cannot find the command `{entry.command}`",
             binary=resolution,
         )
     if entry.auth_probe:
@@ -70,12 +70,12 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
             from baton.catalog import StartupCheckError
 
             raise StartupCheckError(
-                f"provider {entry.name} 的 auth_probe={entry.auth_probe} 不受支持"
+                f"auth_probe={entry.auth_probe} for provider {entry.name} is not supported"
             )
         if not logged_in:
             return InstallProbe(
                 ok=False,
-                detail=f"已安装但未登录，请先运行 {login_command}（{reason}）",
+                detail=f"installed but not logged in; run {login_command} first ({reason})",
                 binary=resolution,
             )
     return InstallProbe(ok=True, detail=resolution.path, binary=resolution)
@@ -110,4 +110,4 @@ def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) ->
         return CodexProvider(entry)
     from baton.catalog import StartupCheckError
 
-    raise StartupCheckError(f"provider {entry.name} 的 mode={entry.mode} 不受支持")
+    raise StartupCheckError(f"mode={entry.mode} for provider {entry.name} is not supported")

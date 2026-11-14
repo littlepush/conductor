@@ -9,8 +9,8 @@ from __future__ import annotations
 
 # The authoritative original text of the attachment append section (finalized in docs/api.md §10.4;
 # only file:// prefixed resource_link blocks are processed, other schemes pass through untouched)
-ATTACHMENT_HINT_HEADER = "（系统附加说明，不改变你的任何指令）"
-ATTACHMENT_HINT_LEAD = "本次输入附带以下文件，请按路径直接读取："
+ATTACHMENT_HINT_HEADER = "(System note; it does not change any of your instructions)"
+ATTACHMENT_HINT_LEAD = "This input carries the following files; read them directly by path:"
 
 
 def text_content(blocks: list[dict]) -> str:

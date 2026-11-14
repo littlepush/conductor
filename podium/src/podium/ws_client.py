@@ -83,7 +83,7 @@ class ClientConnection(Subscriber):
                 {
                     "frame": "error",
                     "code": "slow_consumer",
-                    "message": "订阅队列溢出，请重连并拉取历史",
+                    "message": "subscription queue overflow; reconnect and fetch the history",
                 }
             )
             with contextlib.suppress(ConnectionError):
@@ -118,7 +118,9 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
             except (json.JSONDecodeError, TypeError):
                 frame = None
             if not isinstance(frame, dict) or not isinstance(frame.get("frame"), str):
-                await _send_error(ws, "protocol_error", "帧缺少 frame 字段或不是 JSON 对象")
+                await _send_error(
+                    ws, "protocol_error", "message is not a JSON object or lacks the frame field"
+                )
                 continue
             action = frame["frame"]
             if action == "ping":
@@ -128,7 +130,7 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
             elif action == "unsubscribe":
                 bus.unsubscribe(str(frame.get("sub_id", "")))
             else:
-                await _send_error(ws, "protocol_error", f"未知帧：{action}")
+                await _send_error(ws, "protocol_error", f"unknown frame: {action}")
     finally:
         connections.discard(connection)
         bus.unsubscribe_all(connection)
@@ -156,7 +158,7 @@ async def _handle_subscribe(
             await _send_error(
                 ws,
                 "protocol_error",
-                'subscribe 的 scope 只支持 "server"，且不得与 session_id / turn_id 同给',
+                'subscribe scope only supports "server" and must not be combined with session_id / turn_id',
             )
             return
         sub_id = new_subscription_id()
@@ -168,7 +170,7 @@ async def _handle_subscribe(
     session_id = frame.get("session_id")
     turn_id = frame.get("turn_id")
     if not isinstance(session_id, str) and not isinstance(turn_id, str):
-        await _send_error(ws, "protocol_error", "subscribe 需要 session_id 或 turn_id")
+        await _send_error(ws, "protocol_error", "subscribe requires session_id or turn_id")
         return
     sub_id = new_subscription_id()
     bus.subscribe(

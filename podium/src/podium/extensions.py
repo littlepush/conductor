@@ -151,11 +151,11 @@ class ExtensionStore:
         try:
             archive = zipfile.ZipFile(io.BytesIO(data))
         except zipfile.BadZipFile as exc:
-            raise SkillPackageError(f"上传内容不是合法 zip：{exc}") from exc
+            raise SkillPackageError(f"uploaded content is not a valid zip: {exc}") from exc
         with archive:
             names = archive.namelist()
             if len(names) > MAX_ENTRIES:
-                raise SkillPackageError(f"包内条目数超限（> {MAX_ENTRIES}）")
+                raise SkillPackageError(f"too many entries in the package (> {MAX_ENTRIES})")
             total = 0
             for info in archive.infolist():
                 if info.is_dir():
@@ -163,21 +163,21 @@ class ExtensionStore:
                 total += info.file_size
                 if info.file_size > MAX_FILE_BYTES:
                     raise SkillPackageError(
-                        f"包内单文件超限（> {MAX_FILE_BYTES // (1024 * 1024)} MiB）：{info.filename}"
+                        f"single file in the package exceeds the limit (> {MAX_FILE_BYTES // (1024 * 1024)} MiB): {info.filename}"
                     )
             if total > MAX_TOTAL_BYTES:
                 raise SkillPackageError(
-                    f"解压总大小超限（> {MAX_TOTAL_BYTES // (1024 * 1024)} MiB）"
+                    f"total unpacked size exceeds the limit (> {MAX_TOTAL_BYTES // (1024 * 1024)} MiB)"
                 )
             roots = {name.split("/", 1)[0] for name in names}
             if SKILL_MD not in roots:
-                raise SkillPackageError(f"zip 根级必须存在 {SKILL_MD}")
+                raise SkillPackageError(f"zip root must contain {SKILL_MD}")
             skill_text = archive.read(SKILL_MD).decode("utf-8", errors="replace")
             meta, _ = parse_frontmatter(skill_text)
             front_name = extract_name(meta)
             if front_name != expected_name:
                 raise SkillPackageError(
-                    f"SKILL.md frontmatter name（{front_name!r}）必须与请求的 name（{expected_name!r}）一致"
+                    f"SKILL.md frontmatter name ({front_name!r}) must match the requested name ({expected_name!r})"
                 )
 
     def _check_entry(self, info: zipfile.ZipInfo) -> None:
@@ -185,13 +185,13 @@ class ExtensionStore:
         name = info.filename
         parts = Path(name).parts
         if not name or name.startswith("/") or "\\" in name or Path(name).is_absolute():
-            raise SkillPackageError(f"包内出现非法路径：{name!r}")
+            raise SkillPackageError(f"illegal path in the package: {name!r}")
         if ".." in parts:
-            raise SkillPackageError(f"包内出现路径越界（..）：{name!r}")
+            raise SkillPackageError(f"path escapes the package root (..): {name!r}")
         if len(name) > 1 and name[1] == ":":
-            raise SkillPackageError(f"包内出现盘符路径：{name!r}")
+            raise SkillPackageError(f"drive-letter path in the package: {name!r}")
         if (info.external_attr >> 16) & 0o170000 == 0o120000:
-            raise SkillPackageError(f"包内出现符号链接条目：{name!r}")
+            raise SkillPackageError(f"symlink entry in the package: {name!r}")
 
     def create_skill_from_md(self, skill_id: str, content: str, expected_name: str) -> str:
         """用 SKILL.md 全文直接创建单文件技能（在线创建，校验口径与 zip 解包一致）。
@@ -201,13 +201,13 @@ class ExtensionStore:
         """
         if len(content.encode("utf-8")) > MAX_FILE_BYTES:
             raise SkillPackageError(
-                f"SKILL.md 超过单文件上限（> {MAX_FILE_BYTES // (1024 * 1024)} MiB）"
+                f"SKILL.md exceeds the single-file limit (> {MAX_FILE_BYTES // (1024 * 1024)} MiB)"
             )
         meta, _ = parse_frontmatter(content)
         front_name = extract_name(meta)
         if front_name != expected_name:
             raise SkillPackageError(
-                f"SKILL.md frontmatter name（{front_name!r}）必须与请求的 name（{expected_name!r}）一致"
+                f"SKILL.md frontmatter name ({front_name!r}) must match the requested name ({expected_name!r})"
             )
         target = self.skill_dir(skill_id)
         target.mkdir(parents=True, exist_ok=True)
@@ -236,13 +236,13 @@ class ExtensionStore:
         root = self.skill_dir(skill_id).resolve()
         target = (root / rel_path).resolve()
         if not target.is_relative_to(root):
-            raise SkillFileError(f"路径越界：{rel_path!r}")
+            raise SkillFileError(f"path escapes the skill package root: {rel_path!r}")
         if not target.is_file():
-            raise SkillFileError(f"文件不存在：{rel_path}")
+            raise SkillFileError(f"file not found: {rel_path}")
         try:
             return target.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            raise SkillFileError("二进制文件不支持在线读取（400）") from exc
+            raise SkillFileError("binary file cannot be read online (400)") from exc
 
     def skill_md_text(self, skill_id: str) -> str | None:
         """读包内 SKILL.md 全文（包不存在返回 None）。"""

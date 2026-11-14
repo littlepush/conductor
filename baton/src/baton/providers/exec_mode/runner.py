@@ -63,15 +63,17 @@ class ExecProvider:
         self._entry = replace(self._entry, command=resolution.path)
         if self._entry.prompt_via not in ("stdin", "argv"):
             raise StartupCheckError(
-                f"provider {self.name} 的 prompt_via 只支持 stdin / argv，"
-                f"得到：{self._entry.prompt_via}"
+                f"prompt_via for provider {self.name} only supports stdin / argv; "
+                f"got: {self._entry.prompt_via}"
             )
         if self._entry.parser not in ("plain", "jsonl"):
             raise StartupCheckError(
-                f"provider {self.name} 的 parser 只支持 plain / jsonl，得到：{self._entry.parser}"
+                f"the parser for provider {self.name} only supports plain / jsonl; got: {self._entry.parser}"
             )
         if self._entry.timeout_seconds <= 0:
-            raise StartupCheckError(f"provider {self.name} 的 timeout_seconds 必须为正数")
+            raise StartupCheckError(
+                f"timeout_seconds for provider {self.name} must be a positive number"
+            )
 
     async def open_session(
         self,
@@ -93,7 +95,7 @@ class ExecProvider:
         """
         if agent:
             raise StartupCheckError(
-                f"provider {self.name} 为 exec 模式（无 agent 概念），不支持 --agent：{agent}"
+                f"provider {self.name} runs in exec mode (it has no agent concept), so --agent is not supported: {agent}"
             )
         session = ExecSession(
             entry=self._entry,
@@ -102,13 +104,11 @@ class ExecProvider:
         )
         if thought_level:
             session.thought_level_apply_error = (
-                "thought_level_apply_failed: exec 模式（无 ACP 会话），"
-                f"不支持设置推理力度档位：{thought_level}"
+                "thought_level_apply_failed: exec mode has no ACP session, "
+                f"so the reasoning level cannot be set: {thought_level}"
             )
         if model:
-            session.model_apply_error = (
-                f"model_apply_failed: exec 模式（无 ACP 会话），不支持指定模型：{model}"
-            )
+            session.model_apply_error = f"model_apply_failed: exec mode has no ACP session, so the model cannot be set: {model}"
         return session
 
     async def stop(self) -> None:
@@ -241,10 +241,11 @@ class ExecSession:
         duration_ms = int((time.monotonic() - started) * 1000)
         stop_reason = self._map_exit_code(rc, timed_out)
         if stop_reason == "error":
+            tail = " | ".join(stderr_tail[-_STDERR_TAIL_LINES:]) or "(empty)"
             yield self._error_event(
                 turn,
                 code="exec_exit_nonzero",
-                message=f"exec 进程非零退出（rc={rc}）；stderr 尾巴：{' | '.join(stderr_tail[-_STDERR_TAIL_LINES:]) or '（空）'}",
+                message=f"the exec process exited non-zero (rc={rc}); stderr tail: {tail}",
             )
         yield make_event(
             EVENT_TURN_FINISHED,

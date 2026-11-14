@@ -75,7 +75,9 @@ class MetadataEntryNotFoundError(MetadataCollectError):
     """A valid envelope carries no entry for the provider — the single-provider endpoint answers 404."""
 
     def __init__(self, provider: str) -> None:
-        super().__init__("not_found", f"metadata 信封中无此 provider 条目：{provider}")
+        super().__init__(
+            "not_found", f"metadata envelope has no entry for this provider: {provider}"
+        )
 
 
 @dataclass
@@ -257,7 +259,8 @@ class MetadataService:
             )
         except OSError as exc:
             raise MetadataCollectError(
-                "metadata_unavailable", f"baton 不可用（无法启动 providers list 子进程）：{exc}"
+                "metadata_unavailable",
+                f"baton unavailable (cannot start the providers list subprocess): {exc}",
             ) from exc
         try:
             stdout, _stderr = await asyncio.wait_for(proc.communicate(), NAMES_TIMEOUT_SECONDS)
@@ -265,11 +268,13 @@ class MetadataService:
             proc.kill()
             await proc.wait()
             raise MetadataCollectError(
-                "metadata_timeout", "providers list 探测超时，子进程已硬杀"
+                "metadata_timeout", "providers list probe timed out; the subprocess was killed"
             ) from None
         names = parse_provider_names(stdout)
         if names is None:
-            raise MetadataCollectError("metadata_failed", "providers list 输出无合法信封")
+            raise MetadataCollectError(
+                "metadata_failed", "providers list output is not a valid envelope"
+            )
         return names
 
     # ---- assembled full-volume read (stale-while-revalidate, Issue #184) ----
@@ -322,7 +327,8 @@ class MetadataService:
             )
         except OSError as exc:
             raise MetadataCollectError(
-                "metadata_unavailable", f"baton 不可用（无法启动采集子进程）：{exc}"
+                "metadata_unavailable",
+                f"baton unavailable (cannot start the collection subprocess): {exc}",
             ) from exc
         timeout = self.single_timeout
         try:
@@ -332,15 +338,15 @@ class MetadataService:
             await proc.wait()
             raise MetadataCollectError(
                 "metadata_timeout",
-                f"metadata 采集超时（{timeout:.0f} 秒），子进程已硬杀",
+                f"metadata collection timed out ({timeout:.0f} s); the subprocess was killed",
             ) from None
         envelope = parse_envelope(stdout)
         if envelope is None:
             stderr_tail = stderr.decode("utf-8", errors="replace").strip()[-2000:]
             raise MetadataCollectError(
                 "metadata_failed",
-                f"metadata 输出无合法信封（exit={proc.returncode}）"
-                + (f"：{stderr_tail}" if stderr_tail else ""),
+                f"metadata output is not a valid envelope (exit={proc.returncode})"
+                + (f": {stderr_tail}" if stderr_tail else ""),
             )
         if proc.returncode != 0:
             # A valid envelope -> pass through per the envelope, the exit code only logged (§6.6 covers the baton single-form exit 2 contract)

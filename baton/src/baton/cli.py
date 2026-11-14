@@ -40,7 +40,8 @@ def _conversation_value(value: str) -> str:
     """--conversation 取值校验（不合法转 argparse 用法错误，退出码 2）。"""
     if not CONVERSATION_PATTERN.match(value):
         raise argparse.ArgumentTypeError(
-            f"对话槽位不合法：{value!r}（须匹配 {CONVERSATION_PATTERN.pattern}，main 表示主槽）"
+            f"invalid conversation slot: {value!r} (must match "
+            f"{CONVERSATION_PATTERN.pattern}, main means the main slot)"
         )
     return value
 
@@ -52,7 +53,9 @@ def _bool_value(value: str) -> bool:
         return True
     if lowered in ("false", "0", "no"):
         return False
-    raise argparse.ArgumentTypeError(f"布尔取值不合法：{value!r}（只接受 true / false）")
+    raise argparse.ArgumentTypeError(
+        f"invalid boolean value: {value!r} (only true / false are accepted)"
+    )
 
 
 class NoRepeatAction(argparse.Action):
@@ -66,23 +69,25 @@ class NoRepeatAction(argparse.Action):
         option_string: str | None = None,
     ) -> None:
         if getattr(namespace, self.dest, None) is not None:
-            parser.error(f"{option_string} 只能出现一次")
+            parser.error(f"{option_string} may only appear once")
         setattr(namespace, self.dest, values)
 
 
 # 六个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
-    ("run", "正式入口：由 server 按 turn spawn 的内部子进程"),
-    ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
-    ("providers", "查看内置 catalog 与本机可用状态"),
-    ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
+    ("run", "main entry: an internal process the server spawns per turn"),
+    ("probe", "debug entry: run one turn locally without a server"),
+    ("providers", "show the built-in catalog and local availability"),
+    ("doctor", "self check: server reachability / install status / log directory writability"),
     (
         "metadata",
-        "能力探测：输出 provider 的 models / agents / skills / commands / thought_levels 清单",
+        "capability probe: list the provider's models / agents / skills / "
+        "commands / thought_levels",
     ),
     (
         "sync",
-        "扩展配置同步：读 manifest 按布局表写入各 provider 的原生配置文件（不连 server）",
+        "extension config sync: read a manifest and write each provider's "
+        "native config files per the layout table (no server)",
     ),
 ]
 
@@ -93,7 +98,7 @@ _NOT_IMPLEMENTED: set[str] = set()
 
 def _cmd_not_implemented(args: argparse.Namespace) -> int:
     """未实现命令的占位处理：明确告知调用方。"""
-    print(f"baton {args.command} 尚未实现，将在后续阶段交付。")
+    print(f"baton {args.command} is not implemented yet and will arrive in a later stage.")
     return 1
 
 
@@ -101,7 +106,8 @@ def build_parser() -> argparse.ArgumentParser:
     """构建命令行解析器，供命令行入口与测试复用。"""
     parser = argparse.ArgumentParser(
         prog="baton",
-        description="agent wrapper：对接各种 agent，把输出归一化后上报给本地 server。",
+        description="agent wrapper: connects to various agents, normalizes "
+        "their output, and reports it to the local server.",
     )
     parser.add_argument(
         "--version",
@@ -114,83 +120,101 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "run":
             sub = subparsers.add_parser(name, help=help_text)
             # 启动参数契约（决策 18 / §2.2）：argv 只传 id 类短字段，prompt 走 WS 命令下发
-            sub.add_argument("--provider", required=True, help="内置 catalog 条目名")
+            sub.add_argument("--provider", required=True, help="built-in catalog entry name")
             sub.add_argument("--session", required=True, help="chat session id")
-            sub.add_argument("--workdir", required=True, help="agent 会话的工作目录（必传）")
+            sub.add_argument(
+                "--workdir",
+                required=True,
+                help="working directory for the agent session (required)",
+            )
             sub.add_argument(
                 "--server-url",
                 default=None,
-                help="server 地址（也可经 BATON_SERVER_URL 注入）",
+                help="server address (can also come from BATON_SERVER_URL)",
             )
             sub.add_argument(
                 "--agent",
                 default=None,
-                help="切换到该 agent（metadata 中 mode 型条目的 id，可选；"
-                "省略 = provider 默认；未知 id 启动自检失败退出码 2）",
+                help="switch to this agent (the id of a mode entry in metadata, "
+                "optional; omitted = the provider default; an unknown id fails "
+                "the startup check with exit code 2)",
             )
             sub.add_argument(
                 "--thought-level",
                 default=None,
-                help="设置推理力度档位（metadata thought_levels 值域中的值，可选；"
-                "省略 = 不调整；无法生效降级 error 事件，不阻断 turn）",
+                help="set the reasoning effort level (a value from metadata "
+                "thought_levels, optional; omitted = no change; if it cannot be "
+                "applied a degraded error event is reported and the turn continues)",
             )
             sub.add_argument(
                 "--model",
                 default=None,
-                help="指定模型（metadata models 条目的 id，provider_id/model_id 形态，可选；"
-                "省略 = provider 自身缺省行为；无法生效降级 error 事件，不阻断 turn）",
+                help="pick a model (the id of a metadata models entry, in "
+                "provider_id/model_id form, optional; omitted = the provider's "
+                "default behavior; if it cannot be applied a degraded error "
+                "event is reported and the turn continues)",
             )
             sub.add_argument(
                 "--conversation",
                 default=None,
                 action=NoRepeatAction,
                 type=_conversation_value,
-                help="对话槽位（可选；缺省不传 = 主槽 main，行为与此前完全一致；"
-                "编排场景每个步骤一个槽位，同槽位跨 turn 续接 agent 会话）",
+                help="conversation slot (optional; omitted = the main slot, behavior "
+                "stays exactly as before; in orchestration each step gets its own "
+                "slot and the same slot reuses the agent session across turns)",
             )
             sub.add_argument(
                 "--decline-mode-switch",
                 type=_bool_value,
                 default=True,
-                help="自动拒绝 zcode 的模式切换审批请求（ExitPlanMode 反向请求，"
-                "默认开启；传 --decline-mode-switch=false 恢复人工审批。"
-                "仅 zcode 生效，其他 provider 忽略）",
+                help="auto-decline zcode mode switch approval requests (the "
+                "ExitPlanMode reverse request; on by default; pass "
+                "--decline-mode-switch=false to restore manual approval; only "
+                "affects zcode, other providers ignore it)",
             )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)
-            sub.add_argument("--provider", required=True, help="内置 catalog 条目名")
+            sub.add_argument("--provider", required=True, help="built-in catalog entry name")
             # --session 必传，与 run 同名同义（对齐正式契约，多 turn 复用的验证入口）
             sub.add_argument("--session", required=True, help="chat session id")
-            sub.add_argument("--workdir", required=True, help="agent 会话的工作目录（必传）")
+            sub.add_argument(
+                "--workdir",
+                required=True,
+                help="working directory for the agent session (required)",
+            )
             # --prompt 是「argv 不传内容」规则的唯一调试例外（决策 22）
-            sub.add_argument("--prompt", required=True, help="本 turn 的 prompt 文本")
+            sub.add_argument("--prompt", required=True, help="the prompt text for this turn")
             sub.add_argument(
                 "--fresh",
                 action="store_true",
-                help="忽略并清除该 session 的 debug 缓存后全新开始",
+                help="ignore and clear this session's debug cache and start fresh",
             )
             # --agent 属补缺（设计 D9：当初决策 11 只给 run 实现，probe 遗漏）
             sub.add_argument(
                 "--agent",
                 default=None,
-                help="切换到该 agent（与 run 同义同错；未知 id 启动自检失败退出码 2）",
+                help="switch to this agent (same meaning and same errors as run; an "
+                "unknown id fails the startup check with exit code 2)",
             )
             sub.add_argument(
                 "--thought-level",
                 default=None,
-                help="设置推理力度档位（与 run 同义；无法生效时打降级 error 行，不阻断）",
+                help="set the reasoning effort level (same meaning as run; if it cannot "
+                "be applied a degraded error line is printed, the turn continues)",
             )
             sub.add_argument(
                 "--model",
                 default=None,
-                help="指定模型（与 run 同义；无法生效时打降级 error 行，不阻断）",
+                help="pick a model (same meaning as run; if it cannot be applied a "
+                "degraded error line is printed, the turn continues)",
             )
             sub.add_argument(
                 "--decline-mode-switch",
                 type=_bool_value,
                 default=True,
-                help="自动拒绝 zcode 的模式切换审批请求（与 run 同义同缺省）",
+                help="auto-decline zcode mode switch approval requests (same meaning "
+                "and default as run)",
             )
             sub.set_defaults(func=probe_entry)
         elif name == "providers":
@@ -200,12 +224,13 @@ def build_parser() -> argparse.ArgumentParser:
                 nargs="?",
                 default="list",
                 choices=["list"],
-                help="目前只支持 list",
+                help="only list is supported for now",
             )
             sub.add_argument(
                 "--json",
                 action="store_true",
-                help="机器可读快照（providers[]；podium 定期探测用，Issue #178）",
+                help="machine-readable snapshot (providers[]; used by podium's periodic "
+                "probe, Issue #178)",
             )
             sub.set_defaults(func=_cmd_providers_list)
         elif name == "metadata":
@@ -215,17 +240,18 @@ def build_parser() -> argparse.ArgumentParser:
                 "provider",
                 nargs="?",
                 default=None,
-                help="只采集该 provider（缺省遍历全部 catalog 条目）",
+                help="collect only this provider (default walks all catalog entries)",
             )
             sub.add_argument(
                 "--workdir",
                 default=None,
-                help="采集该目录下的能力视图（缺省为中立目录，仅全局能力）",
+                help="collect the capability view under this directory (default is a "
+                "neutral directory, global capabilities only)",
             )
             sub.add_argument(
                 "--json",
                 action="store_true",
-                help="机器可读的结构化输出（默认为人类可读格式）",
+                help="machine-readable structured output (default is human-readable)",
             )
             sub.set_defaults(func=metadata_entry)
         elif name == "sync":
@@ -233,28 +259,32 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--manifest",
                 required=True,
-                help="同步材料 manifest.json 的路径（skills / agents 包以所在目录为基准）",
+                help="path to the manifest.json sync material (skills / agents packages "
+                "resolve relative to its directory)",
             )
             sub.add_argument(
                 "--provider",
                 action="append",
                 default=None,
-                help="限定本轮同步范围（可多次；缺省处理 manifest 里的全部 provider）",
+                help="limit the sync scope this round (repeatable; default processes "
+                "every provider in the manifest)",
             )
             sub.add_argument(
                 "--dry-run",
                 action="store_true",
-                help="计算全部动作但不写盘（结果 action 取 planned）",
+                help="compute all actions but write nothing (result action becomes planned)",
             )
             sub.add_argument(
                 "--json",
                 action="store_true",
-                help="机器可读结果（默认为人类可读：逐 provider 逐目标一行）",
+                help="machine-readable result (default is human-readable: one line per "
+                "provider per target)",
             )
             sub.add_argument(
                 "--home",
                 default=None,
-                help="布局表路径中 ~ 的展开基准（缺省真实 $HOME；测试与隔离用）",
+                help="base directory for expanding ~ in layout table paths (default is "
+                "the real $HOME; for tests and isolation)",
             )
             sub.set_defaults(func=sync_entry)
         else:  # doctor
@@ -262,7 +292,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--server-url",
                 default=None,
-                help="server 地址（也可经 BATON_SERVER_URL 注入；未配置则跳过该检查）",
+                help="server address (can also come from BATON_SERVER_URL; the check is "
+                "skipped when not configured)",
             )
             sub.set_defaults(func=doctor_entry)
     return parser

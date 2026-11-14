@@ -153,7 +153,9 @@ def _collect_plugin_skills(home: Path, skills: list[SkillEntry], warnings: list[
     plugins = installed.get("plugins") if isinstance(installed, dict) else None
     if not isinstance(plugins, list):
         # 文件缺失或损坏都走这里：该来源按空处理并记一条 warning（便于排查）
-        warnings.append(f"kimi 插件清单缺失或损坏，插件技能未采集：{installed_path}")
+        warnings.append(
+            f"kimi plugin list missing or broken, plugin skills not collected: {installed_path}"
+        )
         return
     for item in plugins:
         if not isinstance(item, dict):
@@ -222,7 +224,9 @@ def _plugin_skill_dirs(
         # 省略：插件根的 SKILL.md 是唯一技能根（官方明文，不递归子目录）
         if (root / "SKILL.md").is_file():
             return [root]
-        warnings.append(f"kimi 插件 {plugin_id} 无技能根（{root}/SKILL.md 不存在）")
+        warnings.append(
+            f"kimi plugin {plugin_id} has no skill root ({root}/SKILL.md does not exist)"
+        )
         return []
     if isinstance(paths_field, str):
         rel_paths = [paths_field]
@@ -230,7 +234,8 @@ def _plugin_skill_dirs(
         rel_paths = [item for item in paths_field if isinstance(item, str)]
     else:
         warnings.append(
-            f"kimi 插件 {plugin_id} 的 skills 字段类型异常，未采集：{type(paths_field).__name__}"
+            f"kimi plugin {plugin_id} has an unexpected skills field type, "
+            f"not collected: {type(paths_field).__name__}"
         )
         return []
     return _resolve_skill_dirs(plugin_id, root, rel_paths, warnings)
@@ -250,14 +255,18 @@ def _resolve_skill_dirs(
     for rel in rel_paths:
         base = root / rel
         if not base.is_dir():
-            warnings.append(f"kimi 插件 {plugin_id} 的 skills 路径无效（目录不存在）：{base}")
+            warnings.append(
+                f"kimi plugin {plugin_id} skills path is invalid (directory does not exist): {base}"
+            )
             continue
         if (base / "SKILL.md").is_file():
             skill_dirs.append(base)
             continue
         children = _skill_children(base)
         if not children:
-            warnings.append(f"kimi 插件 {plugin_id} 的 skills 路径无技能（无 SKILL.md）：{base}")
+            warnings.append(
+                f"kimi plugin {plugin_id} skills path has no skills (no SKILL.md): {base}"
+            )
             continue
         skill_dirs.extend(children)
     return skill_dirs

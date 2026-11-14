@@ -132,7 +132,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             [j for j in jobs if j["kind"] == "step" and j["step_id"] == "judge"][0]["job_id"]
         )
         judge_prompt = job_prompt_text(judge_row)
-        assert "# 输入信息" in judge_prompt
+        assert "# Input Data" in judge_prompt
         assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
         assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
 
@@ -264,7 +264,7 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "# 输入信息" in summarize_prompt
+    assert "# Input Data" in summarize_prompt
     assert "## risk_check.step_response\n风险报告" in summarize_prompt
     assert "## compliance_review.step_response\n合规结论" in summarize_prompt
 

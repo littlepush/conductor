@@ -380,8 +380,8 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         # The disconnected step is the entry step: it declares no inputs, and the 输入信息 section is omitted entirely
         prompt = read_prompt(prompt_dir, "ask")
-        assert "输入信息" not in prompt
-        assert "用户输入" in prompt
+        assert "# Input Data" not in prompt
+        assert "# User Input" in prompt
         assert "再来一次" in prompt
 
 

@@ -179,7 +179,7 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
     if is_internal_path(raw_path):
         # Layer one: the loopback origin check (only the transport-layer peer address is trusted; a forged header has no effect)
         if not is_loopback(request.remote or ""):
-            return _error(403, "forbidden", "内部端点仅接受本机回环连接")
+            return _error(403, "forbidden", "internal endpoints only accept loopback connections")
 
         # The output-submit endpoint: the one-shot submit token in the body/header IS the credential
         # (it is not a turn token; the handler validates it against the waiting formatter job)
@@ -196,8 +196,8 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         if ctx is None:
             if raw_path == WS_BATON_PATH:
                 # A rejected WS handshake is a terminal state (exit code 3 on the baton side, no retry)
-                return _error(403, "forbidden", "WS 握手令牌缺失或无效")
-            return _error(401, "unauthorized", "binding 令牌缺失或无效")
+                return _error(403, "forbidden", "WS handshake token is missing or invalid")
+            return _error(401, "unauthorized", "binding token is missing or invalid")
 
         # Pre-association: a hit token -> the turn context the connection belongs to (the consistency is rechecked at the attach validation)
         request[REQUEST_TURN_CTX] = ctx
@@ -214,7 +214,7 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         return _error(
             401,
             "unauthorized",
-            "需要鉴权：Basic（账号密码）或 Bearer Token",
+            "authentication required: Basic (username/password) or Bearer token",
             www_authenticate=config.basic_ready,
         )
     return await handler(request)

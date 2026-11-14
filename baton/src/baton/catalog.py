@@ -39,10 +39,10 @@ EXIT_CODE_STARTUP_CHECK_FAILED = 2
 ENV_PROVIDER_BIN_PREFIX = "BATON_PROVIDER_BIN_"
 
 # 各层的名字（doctor 输出与报错里用）
-SOURCE_OVERRIDE = "本地覆盖"
-SOURCE_ENV = "环境变量"
-SOURCE_PATH = "PATH 查找"
-SOURCE_BUILTIN = "内置候选"
+SOURCE_OVERRIDE = "local override"
+SOURCE_ENV = "environment variable"
+SOURCE_PATH = "PATH lookup"
+SOURCE_BUILTIN = "builtin candidate"
 
 
 class StartupCheckError(Exception):
@@ -255,8 +255,10 @@ def resolve(name: str) -> ProviderEntry:
     """按名取 catalog 条目；未命中即抛启动自检错误（退出码 2）。"""
     entry = CATALOG.get(name)
     if entry is None:
-        known = ", ".join(sorted(CATALOG)) or "（空）"
-        raise StartupCheckError(f"provider 未收录于内置 catalog：{name}（可选：{known}）")
+        known = ", ".join(sorted(CATALOG)) or "(empty)"
+        raise StartupCheckError(
+            f"provider not in the built-in catalog: {name} (available: {known})"
+        )
     return entry
 
 
@@ -301,26 +303,28 @@ def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
             return BinaryResolution(
                 path=entry.command,
                 source=SOURCE_OVERRIDE,
-                attempts=tuple(attempts + [f"{SOURCE_OVERRIDE}：{entry.command}（文件存在）"]),
+                attempts=tuple(attempts + [f"{SOURCE_OVERRIDE}: {entry.command} (file exists)"]),
             )
-        attempts.append(f"{SOURCE_OVERRIDE}：{entry.command}（文件不存在）")
+        attempts.append(f"{SOURCE_OVERRIDE}: {entry.command} (file does not exist)")
         return BinaryResolution(attempts=tuple(attempts))
-    attempts.append(f"{SOURCE_OVERRIDE}：未配置")
+    attempts.append(f"{SOURCE_OVERRIDE}: not configured")
 
     # 第二层：环境变量
     env_name = provider_bin_env_name(entry.name)
     env_value = os.environ.get(env_name, "").strip()
     if not env_value:
-        attempts.append(f"{SOURCE_ENV} {env_name}：未设置")
+        attempts.append(f"{SOURCE_ENV} {env_name}: not set")
     elif not os.path.isabs(env_value):
-        attempts.append(f"{SOURCE_ENV} {env_name}：必须是绝对路径，得到「{env_value}」（已跳过）")
+        attempts.append(
+            f"{SOURCE_ENV} {env_name}: must be an absolute path, got '{env_value}' (skipped)"
+        )
     elif not os.path.isfile(env_value):
-        attempts.append(f"{SOURCE_ENV} {env_name}：{env_value}（文件不存在，已跳过）")
+        attempts.append(f"{SOURCE_ENV} {env_name}: {env_value} (file does not exist, skipped)")
     else:
         return BinaryResolution(
             path=env_value,
             source=SOURCE_ENV,
-            attempts=tuple(attempts + [f"{SOURCE_ENV} {env_name}：{env_value}（文件存在）"]),
+            attempts=tuple(attempts + [f"{SOURCE_ENV} {env_name}: {env_value} (file exists)"]),
         )
 
     # 第三层：PATH 查找
@@ -329,9 +333,9 @@ def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
         return BinaryResolution(
             path=found,
             source=SOURCE_PATH,
-            attempts=tuple(attempts + [f"{SOURCE_PATH}：在 PATH 里找到 {found}"]),
+            attempts=tuple(attempts + [f"{SOURCE_PATH}: found {found} in PATH"]),
         )
-    attempts.append(f"{SOURCE_PATH}：PATH 里找不到 {entry.command}")
+    attempts.append(f"{SOURCE_PATH}: {entry.command} not found in PATH")
 
     # 第四层：内置候选（官方安装位置，零配置兜底）
     for candidate in entry.builtin_candidates:
@@ -340,9 +344,9 @@ def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
             return BinaryResolution(
                 path=resolved,
                 source=SOURCE_BUILTIN,
-                attempts=tuple(attempts + [f"{SOURCE_BUILTIN}：{resolved}（文件存在）"]),
+                attempts=tuple(attempts + [f"{SOURCE_BUILTIN}: {resolved} (file exists)"]),
             )
-        attempts.append(f"{SOURCE_BUILTIN}：{resolved}（文件不存在）")
+        attempts.append(f"{SOURCE_BUILTIN}: {resolved} (file does not exist)")
     return BinaryResolution(attempts=tuple(attempts))
 
 
@@ -354,21 +358,30 @@ def provider_binary_error(entry: ProviderEntry, resolution: BinaryResolution) ->
     """
     env_name = provider_bin_env_name(entry.name)
     lines = [
-        f"provider {entry.name} 的可执行文件找不到（command：{entry.command}）",
-        "已依次尝试四层：",
+        f"executable for provider {entry.name} not found (command: {entry.command})",
+        "tried the four layers in order:",
     ]
     lines.extend(f"  - {attempt}" for attempt in resolution.attempts)
-    lines.append("修复办法（任选一种）：")
-    lines.append(f"  1. 确认 {entry.name} 已安装（内置候选覆盖的是官方缺省安装位置，")
-    lines.append("     自定义安装目录需要用下面两种方式之一指定）")
-    lines.append(f"  2. 设环境变量 {env_name}=<可执行文件的绝对路径>（必须是绝对路径）")
-    lines.append(f"  3. 在 {CONFIG_FILE} 里写本地覆盖：")
-    lines.append(f"     [providers.{entry.name}]")
-    lines.append('     command = "<可执行文件的绝对路径>"')
+    lines.append("how to fix (pick one):")
     lines.append(
-        "注意：零配置场景下 baton 会自动扫描官方缺省安装位置（含 PATH 之外的"
-        " ~/.kimi-code/bin、~/.local/bin 与应用包内位置）；走到本报错说明连"
-        "内置候选也没有命中——多半是没安装，或装在了自定义目录。"
+        f"  1. make sure {entry.name} is installed (builtin candidates cover the official "
+    )
+    lines.append(
+        "     default install locations; a custom directory must be set one of the two ways below)"
+    )
+    lines.append(
+        f"  2. set the environment variable {env_name}=<absolute path of the "
+        "executable> (it must be absolute)"
+    )
+    lines.append(f"  3. add a local override in {CONFIG_FILE}:")
+    lines.append(f"     [providers.{entry.name}]")
+    lines.append('     command = "<absolute path of the executable>"')
+    lines.append(
+        "note: with zero configuration baton automatically scans the official "
+        "default install locations (including ~/.kimi-code/bin, ~/.local/bin and "
+        "spots inside app bundles that are outside PATH); reaching this error "
+        "means even the builtin candidates did not match -- most likely not "
+        "installed, or installed in a custom directory."
     )
     return "\n".join(lines)
 
@@ -398,7 +411,8 @@ def apply_override(entry: ProviderEntry, override: dict) -> ProviderEntry:
     unknown = set(override) - {"command", "extra_args", "output_mode"}
     if unknown:
         raise StartupCheckError(
-            f"本地覆盖含不允许的字段：{', '.join(sorted(unknown))}（provider: {entry.name}）"
+            f"local override has fields that are not allowed: {', '.join(sorted(unknown))} "
+            f"(provider: {entry.name})"
         )
     updates: dict = {}
     if "command" in override:
@@ -409,6 +423,6 @@ def apply_override(entry: ProviderEntry, override: dict) -> ProviderEntry:
     if "output_mode" in override:
         mode = str(override["output_mode"])
         if mode not in ("stream", "message"):
-            raise StartupCheckError(f"output_mode 只能是 stream 或 message，得到：{mode}")
+            raise StartupCheckError(f"output_mode must be stream or message, got: {mode}")
         updates["output_mode"] = mode
     return replace(entry, **updates) if updates else entry

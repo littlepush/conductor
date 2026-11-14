@@ -436,14 +436,14 @@ async def _api_or_ws_not_found(request: web.Request) -> web.Response:
     exclusion; this explicit fallback keeps the uniform 404 error shape
     (convention of api/errors.py).
     """
-    return _not_found("该路径不存在")
+    return _not_found("path not found")
 
 
 async def _fallback_not_found(request: web.Request) -> web.Response:
     """Final catch-all 404 wildcard at the end of the route table: with static
     only covering the /web/ prefix, other unmatched root-level paths (like
     /no-such-page) get the uniform 404 error shape from this fallback."""
-    return _not_found("该路径不存在")
+    return _not_found("path not found")
 
 
 @web.middleware
@@ -531,16 +531,16 @@ async def _static_file(request: web.Request) -> web.StreamResponse:
     server needs no fallback).
     """
     if is_api_or_ws_path(request.path):
-        return _not_found("该路径不存在")
+        return _not_found("path not found")
     webroot: Path = request.app[KEY_WEBROOT]
     rel = request.match_info.get("tail", "")
     target = (webroot / rel).resolve()
     if not target.is_relative_to(webroot):
-        return _not_found("该路径不存在")
+        return _not_found("path not found")
     if target.is_dir():
         target = target / "index.html"
     if not target.is_file():
-        return _not_found("该路径不存在")
+        return _not_found("path not found")
     return web.FileResponse(target)
 
 
@@ -550,7 +550,7 @@ async def _api_turns_not_found(request: web.Request) -> web.Response:
         {
             "error": {
                 "code": "not_found",
-                "message": "/api/turns 路径不存在（用 /api/sessions/{sid}/turns）",
+                "message": "/api/turns path not found (use /api/sessions/{sid}/turns)",
             }
         },
         status=404,

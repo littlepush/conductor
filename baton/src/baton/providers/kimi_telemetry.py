@@ -106,7 +106,8 @@ def snapshot_wire_offsets(
         session_dir = _find_session_dir(home, agent_session_id)
         if session_dir is None:
             _LOG.warning(
-                "kimi usage telemetry: turn 开始快照放弃，会话目录定位不到（session id: %s）",
+                "kimi usage telemetry: giving up the turn-start snapshot; the session directory "
+                "cannot be located (session id: %s)",
                 agent_session_id,
             )
             return None
@@ -115,7 +116,10 @@ def snapshot_wire_offsets(
             snapshot[wire_path.relative_to(session_dir).as_posix()] = wire_path.stat().st_size
         return snapshot
     except Exception:
-        _LOG.warning("kimi usage telemetry: turn 开始快照失败，按缺键处理", exc_info=True)
+        _LOG.warning(
+            "kimi usage telemetry: the turn-start snapshot failed; treating the keys as missing",
+            exc_info=True,
+        )
         return None
 
 
@@ -145,14 +149,16 @@ def collect_turn_usage(
         session_dir = _find_session_dir(home, agent_session_id)
         if session_dir is None:
             _LOG.warning(
-                "kimi usage telemetry: turn 结束收集放弃，会话目录定位不到（session id: %s）",
+                "kimi usage telemetry: giving up the end-of-turn collection; the session "
+                "directory cannot be located (session id: %s)",
                 agent_session_id,
             )
             return None
         wire_paths = sorted(session_dir.glob(_WIRE_GLOB))
         if not wire_paths:
             _LOG.warning(
-                "kimi usage telemetry: turn 结束收集放弃，会话目录下一个 wire文件都没有（%s）",
+                "kimi usage telemetry: giving up the end-of-turn collection; the session "
+                "directory has no wire files at all (%s)",
                 session_dir,
             )
             return None
@@ -210,7 +216,10 @@ def collect_turn_usage(
             _CACHE_WRITE_TOKENS_KEY: total_cache_write,
         }
     except Exception:
-        _LOG.warning("kimi usage telemetry: turn 结束收集失败，按缺键处理", exc_info=True)
+        _LOG.warning(
+            "kimi usage telemetry: the end-of-turn collection failed; treating the keys as missing",
+            exc_info=True,
+        )
         return None
 
 

@@ -28,7 +28,10 @@ _PRESENCE_MARKER = "cursor-access-token"
 def probe_login() -> tuple[bool, str]:
     """探测 cursor 登录态：返回（是否可用，原因说明）。"""
     if sys.platform != "darwin":
-        return True, f"非 macOS 平台（{sys.platform}）不做登录探测，登录状态由 turn 阶段如实上报"
+        return True, (
+            f"a non-macOS platform ({sys.platform}); no login probe is done, and the "
+            "turn stage reports the login state as it is"
+        )
     try:
         completed = subprocess.run(
             ["security", "find-generic-password", "-s", _KEYCHAIN_SERVICE],
@@ -39,10 +42,11 @@ def probe_login() -> tuple[bool, str]:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         # 探测工具本身不可用：按未登录处理并说明原因（不抛异常）
-        return False, f"Keychain 探测命令执行失败（{exc}）"
+        return False, f"the Keychain probe command failed ({exc})"
     if completed.returncode == 0 and _PRESENCE_MARKER in completed.stdout:
-        return True, f"Keychain 存在登录条目：{_KEYCHAIN_SERVICE}"
+        return True, f"a Keychain login entry exists: {_KEYCHAIN_SERVICE}"
     return (
         False,
-        f"Keychain 未找到登录条目 {_KEYCHAIN_SERVICE}（security 退出码 {completed.returncode}）",
+        f"no Keychain login entry found for {_KEYCHAIN_SERVICE} "
+        f"(security exit code {completed.returncode})",
     )

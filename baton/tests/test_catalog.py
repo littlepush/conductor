@@ -120,14 +120,14 @@ def test_kimi_metadata_collectors_declaration() -> None:
 def test_apply_override_rejects_default_mode() -> None:
     """本地覆盖传 default_mode → 「不允许的字段」报错（机制字段不可覆盖）。"""
     entry = resolve("opencode")
-    with pytest.raises(StartupCheckError, match="不允许的字段"):
+    with pytest.raises(StartupCheckError, match="not allowed"):
         apply_override(entry, {"default_mode": "yolo"})
 
 
 def test_apply_override_rejects_auth_probe() -> None:
     """本地覆盖传 auth_probe → 「不允许的字段」报错。"""
     entry = resolve("opencode")
-    with pytest.raises(StartupCheckError, match="不允许的字段"):
+    with pytest.raises(StartupCheckError, match="not allowed"):
         apply_override(entry, {"auth_probe": "kimi"})
 
 
@@ -195,7 +195,7 @@ def test_binary_resolution_skips_relative_env_value(
     resolution = resolve_provider_binary(_entry_with_command("demo-bin"))
 
     assert resolution.path == ""
-    assert any("必须是绝对路径" in attempt for attempt in resolution.attempts)
+    assert any("must be an absolute path" in attempt for attempt in resolution.attempts)
 
 
 def test_binary_resolution_does_not_fall_through_when_override_missing(
@@ -210,7 +210,7 @@ def test_binary_resolution_does_not_fall_through_when_override_missing(
     resolution = resolve_provider_binary(_entry_with_command(str(tmp_path / "missing-bin")))
 
     assert resolution.path == ""
-    assert any("文件不存在" in attempt for attempt in resolution.attempts)
+    assert any("file does not exist" in attempt for attempt in resolution.attempts)
 
 
 def test_check_install_returns_env_variable_path(
@@ -243,11 +243,11 @@ def test_binary_error_explains_four_layers_and_fixes(
     assert SOURCE_PATH in message
     # 修复办法三条
     assert "PATH" in message
-    assert f"{provider_bin_env_name('demo')}=<可执行文件的绝对路径>" in message
+    assert f"{provider_bin_env_name('demo')}=<absolute path of the executable>" in message
     assert "[providers.demo]" in message
     # 内置候选未命中的语义引导（多半没安装或装在自定义目录）
-    assert "内置候选" in message
-    assert "自定义" in message
+    assert "builtin candidate" in message
+    assert "custom" in message
 
 
 # ---- 第四层：内置候选（Issue #174，零配置兜底）----
@@ -320,7 +320,7 @@ def test_builtin_candidates_first_hit_wins(monkeypatch: pytest.MonkeyPatch, tmp_
 
     # 声明顺序 second 在前：先命中 second
     assert resolution.path == str(second)
-    assert any("文件不存在" in attempt for attempt in resolution.attempts[:4]) is False
+    assert any("file does not exist" in attempt for attempt in resolution.attempts[:4]) is False
 
 
 def test_builtin_candidates_all_missing_records_attempts(
@@ -344,7 +344,7 @@ def test_builtin_candidates_all_missing_records_attempts(
     assert resolution.path == ""
     builtin_attempts = [a for a in resolution.attempts if SOURCE_BUILTIN in a]
     assert len(builtin_attempts) == 2
-    assert all("文件不存在" in attempt for attempt in builtin_attempts)
+    assert all("file does not exist" in attempt for attempt in builtin_attempts)
 
 
 def test_builtin_candidates_skipped_when_env_layer_hit(

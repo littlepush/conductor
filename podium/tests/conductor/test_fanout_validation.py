@@ -88,10 +88,10 @@ def test_to_list_ok_and_single_element_list_ok() -> None:
 
 def test_to_list_rejections() -> None:
     for to, fragment in [
-        ([], "to 列表不允许为空"),
-        (["plan_a", "plan_a"], "不允许重复"),
-        (["plan_a", "end"], "不允许混入"),
-        (["ghost"], "未声明的步骤"),
+        ([], "the to list must not be empty"),
+        (["plan_a", "plan_a"], "duplicate"),
+        (["plan_a", "end"], "must not mix in"),
+        (["ghost"], "undeclared step"),
     ]:
         body = valid_fanout_body()
         body["steps"]["brief"]["routing"][0]["to"] = to
@@ -133,7 +133,7 @@ def test_continue_rejections() -> None:
     body["steps"]["a"]["routing"] = [
         {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b", "continue": "yes"}
     ]
-    assert_rejected(body, "continue 必须是布尔值")
+    assert_rejected(body, "continue must be a boolean")
 
 
 def test_otherwise_must_be_last_and_no_continue() -> None:
@@ -142,13 +142,13 @@ def test_otherwise_must_be_last_and_no_continue() -> None:
         {"when": "otherwise", "to": "b"},
         {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
     ]
-    assert_rejected(body, "最后一条")
+    assert_rejected(body, "the last rule")
     body = loop_body()
     body["steps"]["a"]["routing"] = [
         {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
         {"when": "otherwise", "to": "b", "continue": True},
     ]
-    assert_rejected(body, "otherwise 规则不允许声明 continue")
+    assert_rejected(body, "the otherwise rule must not declare continue")
 
 
 def test_true_branch_structure_rejections() -> None:
@@ -191,7 +191,7 @@ def test_operator_atom_rejections() -> None:
                 }
             ],
         ),
-        "只允许 output / op / value / values 键",
+        "only allows the keys output / op / value / values",
     )
     # Unknown operator
     assert_rejected(
@@ -199,7 +199,7 @@ def test_operator_atom_rejections() -> None:
             list_entry,
             [{"when": [{"output": "tags", "op": "includes", "value": "x"}], "to": "end"}],
         ),
-        "op 只允许",
+        "op must be one of",
     )
     # match / in on a list entry
     assert_rejected(
@@ -207,14 +207,14 @@ def test_operator_atom_rejections() -> None:
             list_entry,
             [{"when": [{"output": "tags", "op": "match", "value": "风险"}], "to": "end"}],
         ),
-        "清单条目",
+        "the list entry",
     )
     assert_rejected(
         entry_routing_body(
             list_entry,
             [{"when": [{"output": "tags", "op": "in", "values": ["风险"]}], "to": "end"}],
         ),
-        "清单条目",
+        "the list entry",
     )
     # contains / contains_any on a scalar entry
     scalar_entry = {"name": "summary", "format": {"type": "string"}}
@@ -223,29 +223,29 @@ def test_operator_atom_rejections() -> None:
             scalar_entry,
             [{"when": [{"output": "summary", "op": "contains", "value": "x"}], "to": "end"}],
         ),
-        "标量条目",
+        "the scalar entry",
     )
     assert_rejected(
         entry_routing_body(
             scalar_entry,
             [{"when": [{"output": "summary", "op": "contains_any", "values": ["x"]}], "to": "end"}],
         ),
-        "标量条目",
+        "the scalar entry",
     )
     # A non-object atom
     assert_rejected(
         entry_routing_body(list_entry, [{"when": ["风险"], "to": "end"}]),
-        "routingCondition 必须是对象",
+        "routingCondition must be an object",
     )
 
 
 def test_operand_list_rejections() -> None:
     list_entry = {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
     for operand, fragment in [
-        ([], "必须是非空列表"),
-        (["a", "a"], "不允许重复"),
-        ([str(i) for i in range(33)], "不允许超过 32 项"),
-        ("风险", "必须是非空列表"),
+        ([], "must be a non-empty list"),
+        (["a", "a"], "must not contain duplicates"),
+        ([str(i) for i in range(33)], "must not exceed 32 items"),
+        ("风险", "must be a non-empty list"),
     ]:
         assert_rejected(
             entry_routing_body(
@@ -274,7 +274,7 @@ def test_enum_literal_checks() -> None:
             enum_entry,
             [{"when": [{"output": "verdict", "op": "match", "value": "意外"}], "to": "end"}],
         ),
-        "不在条目",
+        "is not in the enum",
     )
     assert_rejected(
         entry_routing_body(
@@ -286,7 +286,7 @@ def test_enum_literal_checks() -> None:
                 }
             ],
         ),
-        "不在条目",
+        "are not in the enum",
     )
     validate_template(
         entry_routing_body(
@@ -313,7 +313,7 @@ def test_object_entry_cannot_be_a_condition() -> None:
     body["steps"]["a"]["routing"] = [
         {"when": [{"output": "r", "op": "match", "value": "风险"}], "to": "end"}
     ]
-    assert_rejected(body, "不做路由条件")
+    assert_rejected(body, "are not routing conditions")
 
 
 # ---- mode / fan-out final_response / sibling reads ----
@@ -368,7 +368,7 @@ def test_fanout_requires_final_response() -> None:
 def test_sibling_cross_read_rejected() -> None:
     body = valid_fanout_body()
     body["steps"]["plan_a"]["extra_inputs"] = ["pb"]
-    assert_rejected(body, "同一分流轮的目标之间不允许互相")
+    assert_rejected(body, "targets of the same fan-out round must not read each other")
 
 
 def test_continue_chain_sibling_read_rejected() -> None:
@@ -408,7 +408,7 @@ def test_continue_chain_sibling_read_rejected() -> None:
             },
         },
     }
-    assert_rejected(body, "同一分流轮的目标之间不允许互相")
+    assert_rejected(body, "targets of the same fan-out round must not read each other")
 
 
 def test_sequential_branches_sibling_read_not_rejected() -> None:
@@ -448,7 +448,7 @@ def test_sequential_branches_sibling_read_not_rejected() -> None:
     # still be rejected by other checks — e.g. final_response — but never as fan-out cross-read)
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template(body)
-    assert not any("同一分流轮" in e for e in exc_info.value.errors)
+    assert not any("targets of the same fan-out round" in e for e in exc_info.value.errors)
 
 
 def test_delete_semantics_allows_fixed_branch_read() -> None:
@@ -517,7 +517,7 @@ def test_warnings_open_domain_requires_default() -> None:
         {"when": [{"output": "chosen", "op": "match", "value": "选定完毕"}], "to": "end"}
     ]
     warnings = compute_warnings(body)
-    assert any("judge" in w and "开放取值" in w for w in warnings)
+    assert any("judge" in w and "open values" in w for w in warnings)
 
 
 def test_warnings_absent_for_well_formed_fanout() -> None:
@@ -527,5 +527,5 @@ def test_warnings_absent_for_well_formed_fanout() -> None:
     # step b is referenced by no rule -> unreachable warning
     loop_warnings = compute_warnings(loop_body())
     assert len(loop_warnings) == 2
-    assert any("步骤 a" in w and "需修改" in w for w in loop_warnings)
-    assert any("步骤 b" in w and "不可达" in w for w in loop_warnings)
+    assert any("step a" in w and "需修改" in w for w in loop_warnings)
+    assert any("step b" in w and "not reachable" in w for w in loop_warnings)

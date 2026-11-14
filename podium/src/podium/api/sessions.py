@@ -39,7 +39,7 @@ async def create_session(request: web.Request) -> web.Response:
     """POST /api/sessions: create a session + the first turn (the defaults are derived from the first turn), starting at creation."""
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体不是合法 JSON 对象")
+        return bad_request("request body is not a valid JSON object")
     params, err = extract_turn_params(body, require_all=True)
     if err is not None:
         return err
@@ -65,7 +65,7 @@ async def create_session(request: web.Request) -> web.Response:
             # own provider, enforced at write time; publishing does not validate templates, Issue #201)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
-                return not_found(f"模板不存在：{params['conductor_template']}")
+                return not_found(f"template not found: {params['conductor_template']}")
             ctx = await turn_manager.publish_orchestrated_turn(
                 session_id=session_id,
                 workdir=workdir,
@@ -103,7 +103,9 @@ async def create_session(request: web.Request) -> web.Response:
             now_ts(),
         )
     except Exception:
-        logger.exception("记录 last_selected 失败（不影响本次创建）：session_id=%s", session_id)
+        logger.exception(
+            "failed to record last_selected (this create still succeeds): session_id=%s", session_id
+        )
     # 自建 LLM 端点生成会话标题（仅在第一次创建会话时；失败只影响标题，不影响本次请求）
     schedule_session_title(request.app, session_id=session_id, blocks=blocks)
     # 会话列表变更通知（api.md §7 服务器作用域）：写库已生效后才发帧，客户端
@@ -148,7 +150,7 @@ async def get_session(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     row = await store.get_session(session_id)
     if row is None:
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
     last_turn_status = await store.get_last_turn_status(session_id)
@@ -185,20 +187,20 @@ async def rename_session(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)
     if body is None:
-        return bad_request("请求体不是合法 JSON 对象")
+        return bad_request("request body is not a valid JSON object")
     title = body.get("title")
     if not isinstance(title, str):
-        return bad_request("title 必须是字符串")
+        return bad_request("title must be a string")
     title = title.strip()
     if not title:
-        return bad_request("title 去首尾空白后不能为空")
+        return bad_request("title cannot be empty after trimming whitespace")
     if len(title) > MAX_SESSION_TITLE_LENGTH:
-        return bad_request(f"title 长度不能超过 {MAX_SESSION_TITLE_LENGTH} 字符")
+        return bad_request(f"title must be at most {MAX_SESSION_TITLE_LENGTH} characters")
     store = request.app[KEY_STORE]
     # 改名前的旧标题：用于「标题值未变不发帧」（与 session_title 帧既有幂等口径一致）
     old_row = await store.get_session(session_id)
     if not await store.rename_session(session_id, title):
-        return not_found(f"session 不存在：{session_id}")
+        return not_found(f"session not found: {session_id}")
     row = await store.get_session(session_id)
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
@@ -244,13 +246,13 @@ async def delete_session(request: web.Request) -> web.Response:
     # The whole "validate no in-flight -> cascade delete" section runs inside the publish lock (D13), strictly mutually exclusive with append / create
     async with turn_manager.session_lock(session_id):
         if not await store.session_exists(session_id):
-            return not_found(f"session 不存在：{session_id}")
+            return not_found(f"session not found: {session_id}")
         active = await store.get_active_turn(session_id)
         if active is not None:
             return error_response(
                 409,
                 "session_busy",
-                f"session 有在途 turn（{active['turn_id']}），先取消再删除",
+                f"session has an active turn ({active['turn_id']}), cancel it before deleting",
             )
         # 删除前先读登记：级联会一并清掉 opened_sessions 行，帧要区分「只是删
         # 会话」与「清单条目也跟着消失」（api.md §7）

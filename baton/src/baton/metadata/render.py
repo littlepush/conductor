@@ -58,7 +58,7 @@ def render_human(meta: ProviderMetadata) -> str:
     if not meta.ok:
         lines = [
             f"== provider: {meta.provider} ==",
-            f"(失败 {meta.error_code}) {meta.error_message}",
+            f"(failed {meta.error_code}) {meta.error_message}",
             *(f"(warning) {w}" for w in meta.warnings),
         ]
         return "\n".join(lines)
@@ -102,9 +102,9 @@ def _suffix(source: str, primary_channel: str | None) -> str:
 def _kind_label(kind: str) -> str:
     """agent 类别的人类可读标签（未知类别回退为原值）。"""
     if kind == AGENT_KIND_PRIMARY:
-        return "主"
+        return "primary"
     if kind == AGENT_KIND_SUBAGENT:
-        return "子代理"
+        return "subagent"
     return kind
 
 
@@ -113,22 +113,22 @@ def _render_header(meta: ProviderMetadata) -> str:
     parts = [f"== provider: {meta.provider}"]
     agent_desc = " ".join(value for value in (meta.agent_name, meta.agent_version) if value)
     if agent_desc:
-        parts.append(f"（{agent_desc}）")
+        parts.append(f" ({agent_desc})")
     if meta.scope.mode == SCOPE_PROJECT:
-        parts.append(f"视角: project（workdir: {meta.scope.workdir}）")
+        parts.append(f" scope: project (workdir: {meta.scope.workdir})")
     else:
-        parts.append("视角: global（未指定 workdir）")
+        parts.append(" scope: global (no workdir given)")
     if meta.duration_ms is not None:
-        parts.append(f"用时 {meta.duration_ms / 1000:.1f}s")
+        parts.append(f" took {meta.duration_ms / 1000:.1f}s")
     return "".join(parts) + " =="
 
 
 def _render_models(meta: ProviderMetadata) -> str:
     """[models] 节：默认模型标在节头，来源为补充通道的行尾标注。"""
-    head = f"[models] {len(meta.models)} 个"
+    head = f"[models] {len(meta.models)} items"
     default_model = next((entry for entry in meta.models if entry.default), None)
     if default_model is not None:
-        head += f"（默认 {default_model.id}）"
+        head += f" (default {default_model.id})"
     width = max((_display_width(entry.id) for entry in meta.models), default=0)
     lines = [head]
     for entry in meta.models:
@@ -144,7 +144,9 @@ def _render_agents(meta: ProviderMetadata) -> str:
     """[agents] 节：主 agent 在前、子代理在后，组内按 id 字典序（合成层已排好）。"""
     primaries = [entry for entry in meta.agents if entry.kind == AGENT_KIND_PRIMARY]
     subagents = [entry for entry in meta.agents if entry.kind != AGENT_KIND_PRIMARY]
-    head = f"[agents] {len(meta.agents)} 个（主 agent {len(primaries)} / 子代理 {len(subagents)}）"
+    head = (
+        f"[agents] {len(meta.agents)} items (primary {len(primaries)} / subagents {len(subagents)})"
+    )
     id_width = max((_display_width(entry.id) for entry in meta.agents), default=0)
     label_width = max((_display_width(_kind_label(entry.kind)) for entry in meta.agents), default=0)
     lines = [head]
@@ -154,7 +156,7 @@ def _render_agents(meta: ProviderMetadata) -> str:
         # 避免一个长字段吃掉另一个字段的显示预算（§4.7.6）
         name_cell = _cell(entry.name)
         description_cell = _cell(entry.description)
-        display = f"{name_cell}：{description_cell}" if entry.description else name_cell
+        display = f"{name_cell}: {description_cell}" if entry.description else name_cell
         row = (
             f"  {_pad(entry.id, id_width)}  "
             f"{_pad(label, label_width)}  "
@@ -167,7 +169,7 @@ def _render_agents(meta: ProviderMetadata) -> str:
 def _render_skills(meta: ProviderMetadata) -> str:
     """[skills] 节。"""
     width = max((_display_width(entry.id) for entry in meta.skills), default=0)
-    lines = [f"[skills] {len(meta.skills)} 个"]
+    lines = [f"[skills] {len(meta.skills)} items"]
     for entry in meta.skills:
         row = (
             f"  {_pad(entry.id, width)}  "
@@ -179,10 +181,10 @@ def _render_skills(meta: ProviderMetadata) -> str:
 
 def _render_thought_levels(meta: ProviderMetadata) -> str:
     """[thought_levels] 节：默认档标在节头（缺省模型的档位选择器，设计 D6）。"""
-    head = f"[thought_levels] {len(meta.thought_levels)} 个"
+    head = f"[thought_levels] {len(meta.thought_levels)} items"
     default_entry = next((entry for entry in meta.thought_levels if entry.default), None)
     if default_entry is not None:
-        head += f"（默认 {default_entry.value}）"
+        head += f" (default {default_entry.value})"
     width = max((_display_width(entry.value) for entry in meta.thought_levels), default=0)
     lines = [head]
     for entry in meta.thought_levels:
@@ -197,7 +199,7 @@ def _render_thought_levels(meta: ProviderMetadata) -> str:
 def _render_commands(meta: ProviderMetadata) -> str:
     """[commands] 节。"""
     width = max((_display_width(entry.name) for entry in meta.commands), default=0)
-    lines = [f"[commands] {len(meta.commands)} 个"]
+    lines = [f"[commands] {len(meta.commands)} items"]
     for entry in meta.commands:
         row = (
             f"  {_pad(entry.name, width)}  "
@@ -209,15 +211,15 @@ def _render_commands(meta: ProviderMetadata) -> str:
 
 def _render_config(meta: ProviderMetadata) -> str:
     """[config] 节：同步布局的静态声明（baton sync 的写入目标，每维度一行）。"""
-    lines = ["[config] 同步布局（静态声明，路径保留 ~）"]
+    lines = ["[config] sync layout (static declaration, paths keep ~)"]
     layout = meta.config_layout
     if not layout:
-        lines.append("  （该 provider 未收录于同步布局表）")
+        lines.append("  (this provider is not in the sync layout table)")
         return "\n".join(lines)
     for kind, label in _CONFIG_KINDS:
         target = layout.get(kind)
         if target is None:
-            lines.append(f"  {_pad(label, 9)}  不支持")
+            lines.append(f"  {_pad(label, 9)}  not supported")
             continue
         mode = WRITE_MODE_ZH.get(target.get("write_mode", ""), target.get("write_mode", ""))
         extra = ""

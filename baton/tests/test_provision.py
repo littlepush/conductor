@@ -206,7 +206,7 @@ def test_whole_file_remove_when_already_gone(tmp_path):
     assert not failed
     tg = target_of(result, "kimi", KIND_AGENTS_MD)
     assert tg["action"] == "removed"
-    assert "不存在" in tg["detail"]
+    assert "does not exist" in tg["detail"]
 
 
 # ---- key-merge ----
@@ -290,7 +290,7 @@ def test_key_merge_comment_loss_noted_in_detail(tmp_path):
     assert not failed
     tg = target_of(result, "opencode", KIND_MCP)
     assert tg["action"] == "written"
-    assert "注释丢失" in tg["detail"]
+    assert "lost after rewrite" in tg["detail"]
     # 写回后仍是合法 JSON（注释已被剥掉），备份可恢复原文
     json.loads(target.read_text(encoding="utf-8"))
     bak = target.with_name(target.name + ".conductor-bak")
@@ -348,7 +348,7 @@ def test_key_merge_unparsable_file_fails_without_write(tmp_path):
     assert failed
     tg = target_of(result, "kimi", KIND_MCP)
     assert tg["action"] == "failed"
-    assert "无法解析" in tg["detail"]
+    assert "not valid JSON" in tg["detail"]
     assert target.read_text(encoding="utf-8") == "这不是 JSON {{{"
 
 
@@ -536,7 +536,10 @@ def test_cli_sync_json_shape_and_exit_codes(tmp_path, capsys):
     assert kinds == {"agents_md", "mcp", "skills"}
     by_kind = {t["kind"]: t for t in provider["targets"]}
     assert by_kind["agents_md"]["action"] == "written"
-    assert by_kind["mcp"]["action"] == "skipped" and "无该类内容" in by_kind["mcp"]["detail"]
+    assert (
+        by_kind["mcp"]["action"] == "skipped"
+        and "no content of this kind" in by_kind["mcp"]["detail"]
+    )
     # 结果里只有名字与路径，不回显配置值
     assert "kimi 指令" not in json.dumps(payload, ensure_ascii=False)
 
@@ -570,7 +573,7 @@ def test_cli_sync_unknown_provider_in_manifest_exit_4(tmp_path, capsys):
     assert code == 4
     payload = json.loads(capsys.readouterr().out)
     (provider,) = payload["providers"]
-    assert provider["ok"] is False and "未收录" in provider["error"]
+    assert provider["ok"] is False and "not in the baton layout table" in provider["error"]
 
 
 def test_cli_sync_unknown_provider_flag_exit_2(tmp_path, capsys):
@@ -578,14 +581,14 @@ def test_cli_sync_unknown_provider_flag_exit_2(tmp_path, capsys):
     path = write_manifest(tmp_path, manifest_dict(opencode={"agents_md": {"content": "x"}}))
     code = main(["sync", "--manifest", path, "--home", str(home), "--provider", "claude"])
     assert code == 2
-    assert "未收录" in capsys.readouterr().err
+    assert "not in the layout table" in capsys.readouterr().err
 
 
 def test_cli_sync_missing_manifest_exit_2(tmp_path, capsys):
     code = main(["sync", "--manifest", str(tmp_path / "none.json")])
     assert code == 2
     err = capsys.readouterr().err
-    assert "不存在" in err
+    assert "does not exist" in err
 
 
 def test_cli_sync_provider_filter_limits_scope(tmp_path, capsys):

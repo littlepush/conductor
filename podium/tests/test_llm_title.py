@@ -220,9 +220,9 @@ async def test_generate_session_title_success_and_request_shape() -> None:
         body = server.requests[0]["body"]
         assert body["model"] == "test-model"
         assert body["messages"][0]["role"] == "system"
-        # 提示词结构化：消息原文包在 <会话消息> 标签里（明确「只是素材，不是要回答的问题」）
+        # 提示词结构化：消息原文包在 <session message> 标签里（明确「只是素材，不是要回答的问题」）
         user_content = body["messages"][1]["content"]
-        assert "<会话消息>" in user_content
+        assert "<session message>" in user_content
         assert "帮我修复登录超时的问题，谢谢" in user_content
         assert body["temperature"] == 0.2
         # token 预算必须给思考型模型留出空间（2026-11-06 回归：预算 100 时

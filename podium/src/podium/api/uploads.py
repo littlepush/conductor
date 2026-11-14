@@ -59,7 +59,9 @@ class _FileTooLarge(Exception):
 async def create_upload(request: web.Request) -> web.Response:
     """POST /api/uploads: multipart multi-file upload -> the staging area (201)."""
     if request.content_type != "multipart/form-data":
-        return bad_request("请求必须是 multipart/form-data（一次可传多个文件）")
+        return bad_request(
+            "request must be multipart/form-data (multiple files can be uploaded at once)"
+        )
     store = UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads")
     upload_id = new_upload_id()
     target_dir = store.staging_dir / upload_id
@@ -86,10 +88,12 @@ async def create_upload(request: web.Request) -> web.Response:
             items.append({"name": name, "size": size, "uri": path.resolve().as_uri()})
     except _FileTooLarge as exc:
         shutil.rmtree(target_dir, ignore_errors=True)
-        return bad_request(f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB 上限：{exc.name}")
+        return bad_request(
+            f"file exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit: {exc.name}"
+        )
     except _BadFileName as exc:
         shutil.rmtree(target_dir, ignore_errors=True)
-        return bad_request(f"文件名不合法（去掉路径后为空）：{exc.raw!r}")
+        return bad_request(f"invalid file name (empty after removing the path): {exc.raw!r}")
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the staging directory keeps failing (an anomalous directory, not a problem of the request itself)
         shutil.rmtree(target_dir, ignore_errors=True)
@@ -102,10 +106,12 @@ async def create_upload(request: web.Request) -> web.Response:
         # keeps a trace (with the exception type) so a programming error does
         # not vanish silently
         shutil.rmtree(target_dir, ignore_errors=True)
-        logger.warning("multipart 解析失败（%s）：%s", type(exc).__name__, exc)
-        return bad_request(f"multipart 解析失败：{exc}")
+        logger.warning("multipart parsing failed (%s): %s", type(exc).__name__, exc)
+        return bad_request(f"multipart parsing failed: {exc}")
     if not items:
-        return bad_request("未收到任何文件（multipart 里至少一个带文件名的字段）")
+        return bad_request(
+            "no files received (multipart needs at least one field with a file name)"
+        )
     return web.json_response({"items": items}, status=201)
 
 

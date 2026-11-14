@@ -84,13 +84,13 @@ class AgentTransport:
         """把一条 JSON-RPC 消息写成一行。进程不在了就抛连接错误。"""
         process = self._process
         if process is None or process.stdin is None:
-            raise ConnectionError("agent 子进程未启动")
+            raise ConnectionError("the agent subprocess has not started")
         line = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
         try:
             process.stdin.write((line + "\n").encode("utf-8"))
             await process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
-            raise ConnectionError(f"agent 子进程管道已断：{exc}") from exc
+            raise ConnectionError(f"the agent subprocess pipe is broken: {exc}") from exc
 
     async def wait(self) -> int | None:
         """等子进程退出，返回退出码。"""
@@ -140,7 +140,9 @@ class AgentTransport:
                     # 单行超过读入上限：丢掉这条超长行继续读，不炸读任务
                     # （readline 的内部缓冲会把超长行按限值切片逐次吐出，
                     # 循环若干次后自然对齐到下一行）
-                    self.stderr_tail.append("[baton:transport] stdout 单行超长，已丢弃")
+                    self.stderr_tail.append(
+                        "[baton:transport] an over-long stdout line was discarded"
+                    )
                     continue
                 if not raw:
                     break
@@ -171,7 +173,9 @@ class AgentTransport:
                 try:
                     raw = await process.stderr.readline()
                 except ValueError:
-                    self.stderr_tail.append("[baton:transport] stderr 单行超长，已丢弃")
+                    self.stderr_tail.append(
+                        "[baton:transport] an over-long stderr line was discarded"
+                    )
                     continue
                 if not raw:
                     break
