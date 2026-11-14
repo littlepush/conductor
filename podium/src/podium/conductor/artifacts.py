@@ -1,4 +1,4 @@
-"""Artifact read/write and format validation (design doc §4.4).
+"""Artifact read/write; new result validation is owned by formats (design doc §4.4).
 
 - An artifact = the response produced by a step in an orchestration
   (optionally formatted by a formatter first), identified by key, with a
@@ -14,10 +14,8 @@
   activations created later see it as absent; a new write clears the mark
   (the slot is re-armed). Consumption marks, never deletes: the row and
   its content stay for audit;
-- Runtime validation of the format declaration: the parsed value of the
-  formatter output is checked item by item against the schema (type / enum /
-  boundary); the failure reason goes into the correction hint and the
-  format_failed error message;
+- Result values are checked by formats before this module receives them;
+  artifact storage does not repeat that validation;
 - Reads and accumulation within a continuation chain: a continuation chain is
   the segmented execution of the same logical flow, artifacts inherit across
   turns (within a chain only), and the accumulation scope of append is
@@ -39,6 +37,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+# Retained for callers of the former artifact validation API.
+from podium.conductor.formats import check_format_value as check_format_value
 from podium.ids import now_ts
 from podium.store import Store
 
@@ -263,55 +263,3 @@ async def read_artifact_versioned(
             return row["content"], row["version"]
         return None
     return None
-
-
-def _check_scalar(spec: dict[str, Any], value: Any, where: str) -> str | None:
-    """The scalar type validation (number / boolean / enum / string); returns an error description or None."""
-    ftype = spec.get("type")
-    if ftype == "number":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return f"{where}: not a number"
-        vmin = spec.get("min")
-        vmax = spec.get("max")
-        if vmin is not None and value < vmin:
-            return f"{where}: {value} is below the minimum {vmin}"
-        if vmax is not None and value > vmax:
-            return f"{where}: {value} is above the maximum {vmax}"
-        return None
-    if ftype == "boolean":
-        if not isinstance(value, bool):
-            return f"{where}: not a boolean"
-        return None
-    if ftype == "enum":
-        values = spec.get("values", [])
-        if value not in values:
-            return f"{where}: {value!r} is not one of the enum values {values}"
-        return None
-    if ftype == "string":
-        if not isinstance(value, str):
-            return f"{where}: not a string"
-        max_length = spec.get("max_length")
-        if max_length is not None and len(value) > max_length:
-            return f"{where}: length {len(value)} exceeds the maximum {max_length}"
-        return None
-    return f"{where}: unknown type {ftype!r}"
-
-
-def check_format_value(format_spec: dict[str, Any], value: Any) -> str | None:
-    """Validate the formatted result item by item against the format schema (§4.4.2).
-
-    Returns an error description (None = passed); the error description goes
-    into the correction hint and the format_failed error message (containing
-    the concrete validation error).
-    """
-    ftype = format_spec.get("type")
-    if ftype == "list":
-        if not isinstance(value, list):
-            return "the result is not a JSON array"
-        items = format_spec.get("items", {})
-        for index, item in enumerate(value):
-            error = _check_scalar(items, item, f"item {index}")
-            if error is not None:
-                return error
-        return None
-    return _check_scalar(format_spec, value, "the result")

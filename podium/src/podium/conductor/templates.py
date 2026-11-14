@@ -53,6 +53,8 @@ import copy
 import re
 from typing import Any
 
+from podium.conductor.formats import FORMAT_TYPES
+from podium.conductor.formats import validate_format_schema as _validate_format_schema
 from podium.conductor.human_request import (
     SUPPORTED_ON_HUMAN_REQUEST_MODES,
 )
@@ -94,9 +96,7 @@ BUILTIN_RESPONSE_KEY_SUFFIX = f".{BUILTIN_RESPONSE_NAME}"
 # the detector's step_response): routing references it by the bare name "loop"
 DETECTOR_LOOP_ENTRY = "loop"
 DETECTOR_LOOP_KEY = f".{DETECTOR_LOOP_ENTRY}"
-FORMAT_TYPES = ("number", "boolean", "enum", "string", "list", "object")
 # list items only allow the four scalar types (no list inside a list)
-FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
 # The success terminal target of a rule (the only terminal target in v4)
 END_LITERAL = "end"
 # The reserved marker of the default rule (at most one per table, must be its last rule)
@@ -115,7 +115,6 @@ MAX_OPERAND_ITEMS = 32
 # The value range of max_parallel (the in-flight job cap per turn, default 3)
 MAX_PARALLEL_RANGE = (1, 8)
 DEFAULT_MAX_PARALLEL = 3
-STRING_MAX_LENGTH_RANGE = (1, 65536)
 # The values of join: all (default) / any (parallel waves only)
 JOIN_VALUES = ("all", "any")
 # Step-level execution mode (an attribute of fan-out waves)
@@ -226,66 +225,6 @@ def branch_step_targets(branch: dict[str, Any]) -> list[str]:
 def is_fanout_branch(branch: dict[str, Any]) -> bool:
     """The fan-out rule judgment: to is an array (single-element counts), or continue is declared (a multi-hit union is possible)."""
     return isinstance(branch.get("to"), list) or bool(branch.get("continue"))
-
-
-def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> None:
-    """The format declaration validation: the six types and their constraint fields."""
-    if not isinstance(format_spec, dict):
-        errors.append(f"{where}: format must be a schema object, got {_type_name(format_spec)}")
-        return
-    ftype = format_spec.get("type")
-    if ftype not in FORMAT_TYPES:
-        errors.append(
-            f"{where}: format.type must be one of {'/'.join(FORMAT_TYPES)}, got {ftype!r}"
-        )
-        return
-    if ftype == "enum":
-        values = format_spec.get("values")
-        if not isinstance(values, list) or not values:
-            errors.append(f"{where}: enum.values must be a non-empty list")
-        elif any(not isinstance(v, str) for v in values):
-            errors.append(f"{where}: every item of enum.values must be a string")
-        elif len(set(values)) != len(values):
-            errors.append(f"{where}: enum.values must not contain duplicates")
-    elif ftype == "object":
-        fields = format_spec.get("fields")
-        if not isinstance(fields, list) or not fields:
-            errors.append(f"{where}: object.fields must be a non-empty list")
-        elif any(not isinstance(f, str) or f == "" for f in fields):
-            errors.append(f"{where}: every item of object.fields must be a non-empty string")
-    elif ftype == "number":
-        vmin = format_spec.get("min")
-        vmax = format_spec.get("max")
-        if vmin is not None and not isinstance(vmin, (int, float)):
-            errors.append(f"{where}: number.min must be a number")
-        if vmax is not None and not isinstance(vmax, (int, float)):
-            errors.append(f"{where}: number.max must be a number")
-        if isinstance(vmin, (int, float)) and isinstance(vmax, (int, float)) and vmin > vmax:
-            errors.append(f"{where}: number.min must not be greater than number.max")
-    elif ftype == "string":
-        max_length = format_spec.get("max_length")
-        low, high = STRING_MAX_LENGTH_RANGE
-        if max_length is not None and (
-            not isinstance(max_length, int) or isinstance(max_length, bool)
-        ):
-            errors.append(f"{where}: string.max_length must be an integer")
-        elif max_length is not None and not low <= max_length <= high:
-            errors.append(f"{where}: string.max_length must be within [{low}, {high}]")
-    elif ftype == "list":
-        items = format_spec.get("items")
-        if not isinstance(items, dict):
-            errors.append(f"{where}: list.items is required (an object describing the item type)")
-        else:
-            items_type = items.get("type")
-            if items_type not in FORMAT_SCALAR_TYPES:
-                errors.append(
-                    f"{where}: list.items.type must be one of {'/'.join(FORMAT_SCALAR_TYPES)}"
-                    " (a nested list is not allowed),"
-                    " got {items_type!r}".format(items_type=items_type)
-                )
-    instruction = format_spec.get("instruction")
-    if instruction is not None and not isinstance(instruction, str):
-        errors.append(f"{where}: format.instruction must be a string")
 
 
 def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | None:
@@ -697,7 +636,6 @@ def _validate_provider_candidates(
     *,
     errors: list[str],
     where: str,
-    agent_ids_by_provider: dict[str, list[str]] | None,
 ) -> None:
     """The providers list of an agent step: the ordered candidates, executed in
     the listed order at runtime.
@@ -738,22 +676,6 @@ def _validate_provider_candidates(
         for field in ("agent", "model", "thought_level"):
             if item.get(field) is not None and not isinstance(item.get(field), str):
                 errors.append(f"{item_where}: {field} must be a string or null")
-        # The per-candidate agent id check follows the step-level rule (Issue #90):
-        # only when the metadata snapshot mapping is available and has a non-empty
-        # list for this provider; otherwise the check is skipped (forward references).
-        agent_value = item.get("agent")
-        if (
-            isinstance(agent_value, str)
-            and agent_value != ""
-            and isinstance(provider_value, str)
-            and agent_ids_by_provider is not None
-        ):
-            available = agent_ids_by_provider.get(provider_value) or []
-            if available and agent_value not in available:
-                errors.append(
-                    f"{item_where}: agent {agent_value!r} is not an available agent of provider"
-                    f" {provider_value} (available: {', '.join(available)})"
-                )
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -1660,7 +1582,11 @@ def _check_final_response(
 def validate_template(
     body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
 ) -> None:
-    """The full static validation of a v4 template. Violations raise TemplateInvalid (errors = all violation descriptions)."""
+    """Validate a v4 template or raise TemplateInvalid with all static errors.
+
+    agent_ids_by_provider is retained for source compatibility. Environment
+    availability is reported only by validate_template_report as warnings.
+    """
     errors: list[str] = []
     if not isinstance(body, dict):
         raise TemplateInvalid([f"the template must be a JSON object, got {_type_name(body)}"])
@@ -1814,9 +1740,7 @@ def validate_template(
             if step.get("providers") is not None:
                 # New format: the ordered candidate list replaces the four single
                 # fields on this step (they must all stay unset together).
-                _validate_provider_candidates(
-                    step, errors=errors, where=where, agent_ids_by_provider=agent_ids_by_provider
-                )
+                _validate_provider_candidates(step, errors=errors, where=where)
                 for field in ("provider", "agent", "thought_level", "model"):
                     if step.get(field) is not None:
                         errors.append(
@@ -1858,21 +1782,6 @@ def validate_template(
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):
                 errors.append(f"{where}: agent must be a string or null")
-            agent_value = step.get("agent")
-            step_provider = step.get("provider")
-            if (
-                isinstance(agent_value, str)
-                and agent_value != ""
-                and isinstance(step_provider, str)
-                and step_provider != ""
-                and agent_ids_by_provider is not None
-            ):
-                available = agent_ids_by_provider.get(step_provider) or []
-                if available and agent_value not in available:
-                    errors.append(
-                        f"{where}: agent {agent_value!r} is not an available agent of provider"
-                        f" {step_provider} (available: {', '.join(available)})"
-                    )
             if step.get("workdir") is not None and not isinstance(step.get("workdir"), str):
                 errors.append(f"{where}: workdir must be a string or null")
             if step.get("thought_level") is not None and not isinstance(
@@ -2198,21 +2107,6 @@ def validate_template(
                 errors.append("formatter.provider must be a non-empty string")
             if formatter.get("agent") is not None and not isinstance(formatter.get("agent"), str):
                 errors.append("formatter.agent must be a string or null")
-            fmt_agent = formatter.get("agent")
-            fmt_provider = formatter.get("provider")
-            if (
-                isinstance(fmt_agent, str)
-                and fmt_agent != ""
-                and isinstance(fmt_provider, str)
-                and fmt_provider != ""
-                and agent_ids_by_provider is not None
-            ):
-                fmt_available = agent_ids_by_provider.get(fmt_provider) or []
-                if fmt_available and fmt_agent not in fmt_available:
-                    errors.append(
-                        f"formatter.agent {fmt_agent!r} is not an available agent of provider"
-                        f" {fmt_provider} (available: {', '.join(fmt_available)})"
-                    )
 
     if errors:
         raise TemplateInvalid(errors)
@@ -2226,4 +2120,32 @@ def validate_template_report(
         validate_template(body, agent_ids_by_provider=agent_ids_by_provider)
     except TemplateInvalid as exc:
         return exc.errors, []
-    return [], compute_warnings(body)
+    return [], compute_warnings(body) + template_agent_warnings(body, agent_ids_by_provider or {})
+
+
+def template_agent_warnings(body: dict, agent_ids_by_provider: dict[str, list[str]]) -> list[str]:
+    """Describe unavailable agents in an already validated template.
+
+    Example: template_agent_warnings(body, {"codex": ["default"]})
+    """
+    warnings: list[str] = []
+    if agent_ids_by_provider:
+        for step_id, step in body["steps"].items():
+            if step.get("type", "agent") != "agent":
+                continue
+            for candidate in step_provider_candidates(step):
+                _warn_agent(candidate, agent_ids_by_provider, f"step {step_id}", warnings)
+        if body.get("formatter"):
+            _warn_agent(body["formatter"], agent_ids_by_provider, "formatter", warnings)
+    return warnings
+
+
+def _warn_agent(
+    candidate: dict, metadata: dict[str, list[str]], where: str, warnings: list[str]
+) -> None:
+    available = metadata.get(candidate.get("provider")) or []
+    agent = candidate.get("agent")
+    if agent and available and agent not in available:
+        warnings.append(
+            f"{where}: agent {agent!r} is not an available agent of provider {candidate['provider']} (available: {', '.join(available)})"
+        )

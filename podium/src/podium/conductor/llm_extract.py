@@ -19,6 +19,7 @@ from typing import Any
 import aiohttp
 
 from podium.conductor.contracts import parse_json_block
+from podium.conductor.formats import schema_for_format
 from podium.llm_title import LlmTitleConfig, chat_completions_url
 
 logger = logging.getLogger("podium.llm_extract")
@@ -44,54 +45,10 @@ def format_spec_to_json_schema(format_spec: dict[str, Any]) -> dict[str, Any]:
     """An entry's format declaration -> the JSON Schema of the tool parameters (the value key carries the result)."""
     return {
         "type": "object",
-        "properties": {"value": _schema_for(format_spec)},
+        "properties": {"value": schema_for_format(format_spec)},
         "required": ["value"],
         "additionalProperties": False,
     }
-
-
-def _schema_for(spec: dict[str, Any]) -> dict[str, Any]:
-    """The single-type schema generation (mirrors describe_format_schema in renderer)."""
-    ftype = spec.get("type")
-    if ftype == "number":
-        schema: dict[str, Any] = {"type": "number"}
-        if spec.get("min") is not None:
-            schema["minimum"] = spec["min"]
-        if spec.get("max") is not None:
-            schema["maximum"] = spec["max"]
-        return schema
-    if ftype == "boolean":
-        return {"type": "boolean"}
-    if ftype == "enum":
-        return {"type": "string", "enum": list(spec.get("values", []))}
-    if ftype == "string":
-        schema = {"type": "string"}
-        if spec.get("max_length") is not None:
-            schema["maxLength"] = spec["max_length"]
-        return schema
-    if ftype == "list":
-        return {
-            "type": "array",
-            "items": _schema_for(spec.get("items") or {"type": "string"}),
-        }
-    if ftype == "object":
-        fields = spec.get("fields") or []
-        properties: dict[str, Any] = {}
-        required: list[str] = []
-        for f in fields:
-            text = str(f)
-            if text.endswith("[]"):
-                properties[text[:-2]] = {"type": "array", "items": {"type": "string"}}
-            else:
-                properties[text] = {}
-            required.append(text[:-2] if text.endswith("[]") else text)
-        return {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": False,
-        }
-    return {}
 
 
 async def _post(config: LlmTitleConfig, body: dict) -> tuple[Any | None, int | None]:
@@ -172,7 +129,7 @@ async def extract_via_tool_call(
     A 400 (the server rejects tools / tool_choice) retries once with tool_choice auto; a
     model that then answers without calling the tool falls back to the fenced json block
     in its content. Validation of the extracted value against the declaration is the
-    caller's job (artifacts.check_format_value).
+    caller's job (formats.check_format_value).
     """
     schema = format_spec_to_json_schema(format_spec)
     base_body: dict[str, Any] = {

@@ -42,6 +42,7 @@ from __future__ import annotations
 from typing import Any
 
 from podium import __version__ as CONDUCTOR_VERSION
+from podium.conductor.formats import describe_format_schema as describe_format_schema
 
 # The overall length cap of the assembled result: 1 MiB (§4.1 length protection; over the cap fails instead of truncating)
 MAX_PROMPT_BYTES = 1024 * 1024
@@ -236,47 +237,6 @@ def render_step_prompt(
         sections.append(("input data", f"{HEADING_INPUTS}\n" + "\n\n".join(parts)))
     sections.append(("what you are to do", f"{HEADING_TASK}\n{config}"))
     return _check_size(sections)
-
-
-def describe_format_schema(format_spec: dict[str, Any]) -> str:
-    """A format declaration -> the structural description text (§4.4.3 generation rules per type).
-
-    The caller should have validated the declaration's legality via
-    templates.validate_template first.
-    """
-    ftype = format_spec.get("type")
-    if ftype == "number":
-        text = "a number"
-        bounds = []
-        if format_spec.get("min") is not None:
-            bounds.append(f">= {format_spec['min']}")
-        if format_spec.get("max") is not None:
-            bounds.append(f"<= {format_spec['max']}")
-        return f"{text} ({' / '.join(bounds)})" if bounds else text
-    if ftype == "boolean":
-        return "a boolean: true or false"
-    if ftype == "enum":
-        values = format_spec.get("values", [])
-        return "one of the following enum values: " + ", ".join(str(v) for v in values)
-    if ftype == "string":
-        if format_spec.get("max_length") is not None:
-            return f"a string (at most {format_spec['max_length']} characters)"
-        return "a string"
-    if ftype == "list":
-        items = format_spec.get("items", {})
-        return f"a JSON array whose elements are {describe_format_schema(items)}"
-    if ftype == "object":
-        fields = format_spec.get("fields", [])
-        parts = []
-        for f in fields:
-            text = str(f)
-            if text.endswith("[]"):
-                parts.append(f"{text[:-2]} (list field; the value is a JSON array)")
-            else:
-                parts.append(text)
-        return "a JSON object with exactly these fields: " + ", ".join(parts)
-    # A validated declaration never reaches here; as a safeguard return the type name, guaranteeing the function always returns a string
-    return f"a value of type {ftype!r}"
 
 
 def render_formatter_prompt(

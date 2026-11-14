@@ -115,7 +115,7 @@ class FakeRunner:
         decider = retry_decider if retry_decider is not None else self.retry_decider
         key = (self._kind_of(ctx), ctx.conversation or "_main")
         outcome = await self._execute_once(ctx, key)
-        while decider is not None and ctx.format_retry_count < 2 and await decider(ctx):
+        while not ctx.stop_requested and decider is not None and await decider(ctx):
             ctx.format_retry_count += 1
             ctx.stop_reason = None
             ctx.process = None
@@ -3267,3 +3267,59 @@ async def test_provider_summaries_kept_on_late_step_timeout(store) -> None:
     message = row["error_message"] or ""
     assert "after 1 provider attempt" in message
     assert "kimi: quota_exceeded" in message
+
+
+@pytest.mark.parametrize(
+    "budget,success_at", [(n, success) for n in range(3) for success in [*range(n + 1), None]]
+)
+@pytest.mark.asyncio
+async def test_formatter_checks_every_attempt_and_keeps_one_job(
+    store: Store, budget: int, success_at: int | None
+) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["source text"], "completed"))
+    runner.script(
+        "formatter",
+        "a__formatter",
+        *[
+            {
+                "texts": [],
+                "status": "completed",
+                "submit": 1 if attempt == success_at else "invalid",
+            }
+            for attempt in range(budget + 1)
+        ],
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.001)
+    runner.on_submit = engine.resolve_output_submit
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "Extract a number",
+                "format_retries": budget,
+                "outputs": [{"name": "number", "format": {"type": "number"}}],
+            }
+        }
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir=".",
+        prompt_blocks=[{"type": "text", "text": "input"}],
+        default_provider="fake",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 2
+    formatter = jobs[1]
+    executions = [item for item in runner.executions if item["kind"] == "formatter"]
+    expected_retries = budget if success_at is None else success_at
+    assert len(executions) == expected_retries + 1
+    assert formatter["format_retry_count"] == expected_retries
+    assert formatter["status"] == ("failed" if success_at is None else "completed")
+    if success_at is None:
+        assert formatter["error_code"] == "output_format_error"
+    assert not engine._submit_waiters

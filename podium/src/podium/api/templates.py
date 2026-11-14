@@ -31,13 +31,17 @@ from podium.api.errors import (
     parse_paging,
 )
 from podium.appkeys import KEY_STORE
-from podium.conductor.templates import compute_warnings, validate_template_report
+from podium.conductor.templates import (
+    compute_warnings,
+    template_agent_warnings,
+    validate_template_report,
+)
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
 from podium.store import Store
 
 
-def _serialize(row: dict) -> dict:
+def _serialize(row: dict, *, warnings: list[str] | None = None) -> dict:
     """The template row -> the response body (body_json parsed back to an object).
 
     warnings: the hint-level branch exit check (T2 fan-out, §4.2.5 item 7) — it
@@ -50,16 +54,15 @@ def _serialize(row: dict) -> dict:
         "body": body,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "warnings": compute_warnings(body),
+        "warnings": compute_warnings(body) if warnings is None else warnings,
     }
 
 
 async def _load_agent_ids_by_provider(store: Store, providers: list[str]) -> dict[str, list[str]]:
-    """从 metadata 快照缓存装配 provider -> 合法 agent id 清单（Issue #90）。
+    """Read cached agent IDs for availability warnings without collecting metadata.
 
-    只读缓存、绝不触发采集：模板保存必须快速且不依赖 baton 可用。单 provider
-    行缺失时回退全量行（两条缓存行的写入见 MetadataService._store_snapshots）。
-    快照缺失 / 过期 / agents 清单为空的 provider 不进入映射（保存时跳过值校验）。
+    A missing per-provider snapshot falls back to the combined snapshot.
+    Missing, stale, and empty lists do not produce availability warnings.
     """
     mapping: dict[str, list[str]] = {}
     now = now_ts()
@@ -101,9 +104,10 @@ async def list_templates(request: web.Request) -> web.Response:
 
 async def create_template(request: web.Request) -> web.Response:
     """POST /api/templates: create a template (the name taken from the request body)."""
-    body = await parse_body(request)
-    if isinstance(body, web.Response):
-        return body
+    parsed = await parse_body(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    body, warnings = parsed
     store = request.app[KEY_STORE]
     name = body["name"]
     if await store.get_template(name) is not None:
@@ -120,7 +124,7 @@ async def create_template(request: web.Request) -> web.Response:
         # A concurrent insert between the duplicate check and the insert is rejected by the primary key constraint, uniformly turned into 409
         return error_response(409, "template_exists", f"template already exists: {name}")
     row = await store.get_template(name)
-    return web.json_response(_serialize(row), status=201)
+    return web.json_response(_serialize(row, warnings=warnings), status=201)
 
 
 async def get_template(request: web.Request) -> web.Response:
@@ -139,15 +143,16 @@ async def update_template(request: web.Request) -> web.Response:
     row = await store.get_template(name)
     if row is None:
         return not_found(f"template not found: {name}")
-    body = await parse_body(request, default_name=name)
-    if isinstance(body, web.Response):
-        return body
+    parsed = await parse_body(request, default_name=name)
+    if isinstance(parsed, web.Response):
+        return parsed
+    body, warnings = parsed
     await store.update_template(
         name=name,
         body_json=json.dumps(body, ensure_ascii=False),
         updated_at=now_ts(),
     )
-    return web.json_response(_serialize(await store.get_template(name)))
+    return web.json_response(_serialize(await store.get_template(name), warnings=warnings))
 
 
 async def delete_template(request: web.Request) -> web.Response:
@@ -160,15 +165,14 @@ async def delete_template(request: web.Request) -> web.Response:
 
 
 async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
-    """The shared check sequence of the save path and the validate endpoint.
+    """Validate structure once, then add warnings from cached agent metadata.
 
-    两侧（保存 / 校验）都必须走这里，保证「校验通过 ⇒ 保存不会被静态校验拒收」
-    出自同一套规则与同一顺序。顺序：agent 值校验（Issue #90，metadata 快照装配，
-    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）。
-    返回 (errors, warnings)；errors 非空表示不可保存。
-    （v4：formatter 通道由引擎运行期自动选择——llm endpoint 已配置直连、
-    未配置退化 agent job——保存不再有 via=llm_endpoint 的 llm.json 门槛。）
+    Invalid shapes return before metadata traversal. Missing or stale metadata
+    never blocks a write; execution determines actual provider availability.
     """
+    errors, warnings = validate_template_report(body)
+    if errors:
+        return errors, warnings
     providers_with_agent: set[str] = set()
     for step in (body.get("steps") or {}).values():
         if not isinstance(step, dict):
@@ -202,8 +206,7 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
     agent_ids = await _load_agent_ids_by_provider(
         request.app[KEY_STORE], sorted(providers_with_agent)
     )
-    errors, warnings = validate_template_report(body, agent_ids_by_provider=agent_ids or None)
-    return errors, warnings
+    return [], warnings + template_agent_warnings(body, agent_ids)
 
 
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
@@ -376,12 +379,14 @@ async def update_template_canvas(request: web.Request) -> web.Response:
     return web.json_response(_serialize_canvas(await store.get_template_canvas(name)))
 
 
-async def parse_body(request: web.Request, *, default_name: str | None = None):
-    """Parse and validate the request body; returns a dict or an error Response.
+async def parse_body(
+    request: web.Request, *, default_name: str | None = None
+) -> tuple[dict, list[str]] | web.Response:
+    """Parse and validate the request body; returns (body, warnings) or an error Response.
 
     name handling: when the request body lacks name, default_name (the PUT path
     name) fills it in; when both are present they must match. The check sequence
-    lives in _template_check_report（与 validate 端点共享）。
+    lives in _template_check_report, shared with the validate endpoint.
     """
     body = await parse_json_body(request)
     if body is None:
@@ -396,10 +401,10 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
         return bad_request(
             f"request body name does not match the path: {body['name']!r} != {default_name!r}"
         )
-    errors, _ = await _template_check_report(request, body)
+    errors, warnings = await _template_check_report(request, body)
     if errors:
         return error_response(400, "template_invalid", "; ".join(errors))
-    return body
+    return body, warnings
 
 
 async def validate_template_endpoint(request: web.Request) -> web.Response:

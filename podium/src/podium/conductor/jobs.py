@@ -35,6 +35,7 @@ Usage examples:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 from collections.abc import Awaitable, Callable
@@ -61,8 +62,6 @@ EXIT4_NO_CAPTURE_MESSAGE = (
 EXIT2_NO_CAPTURE_MESSAGE = (
     "baton exited with code 2 and no error output was captured (both stdout and stderr are empty)"
 )
-# The configurable cap of format_retries allowed (design §4.3: configurable 0-2; the execution-side hard cap of the rerun budget)
-MAX_FORMAT_RETRIES = 2
 # The cap in seconds of waiting for the baton event stream to drain before the exit-code reconciliation (a connection anomaly must not deadlock the reconciliation)
 EVENT_STREAM_DRAIN_TIMEOUT = 2.0
 # The poll interval in seconds while waiting for the event stream to drain (connection detachment is a millisecond-scale event; a smaller interval is more accurate)
@@ -116,6 +115,7 @@ class ActiveTurn:
     format_retry_count: int = 0
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
+    stop_requested: bool = False
     stop_reason: str | None = None  # the turn_finished event sets the state first
     task: asyncio.Task | None = field(default=None, repr=False)
     # The active WS connection (hung by baton_ws after a /ws/baton attach)
@@ -290,7 +290,7 @@ class JobRunner:
     # ---- execution (spawn -> set running -> wait for exit -> reconcile) ----
 
     async def run_job(self, ctx, *, retry_decider=None) -> JobOutcome:
-        """Execute one job: the initial execution + up to MAX_FORMAT_RETRIES same-job reruns.
+        """Execute one job and the same-job reruns requested by its retry decider.
 
         A rerun adds no job row (the same job_id) and format_retry_count
         increments; whether to rerun is decided by retry_decider (the parameter
@@ -301,9 +301,7 @@ class JobRunner:
         decider = retry_decider if retry_decider is not None else self.retry_decider
         outcome = await self._execute_once(ctx)
         while (
-            decider is not None
-            and ctx.format_retry_count < MAX_FORMAT_RETRIES
-            and await decider(ctx)
+            not getattr(ctx, "stop_requested", False) and decider is not None and await decider(ctx)
         ):
             ctx.format_retry_count += 1
             # Reset the mutable execution state left by the previous round before rerunning: stop_reason is a
@@ -318,13 +316,52 @@ class JobRunner:
             outcome = await self._execute_once(ctx)
         return outcome
 
+    async def terminate_job(self, ctx: ActiveTurn) -> None:
+        """Stop a job, including a process registered after the stop request.
+
+        Example: await runner.terminate_job(ctx)
+        """
+        ctx.stop_requested = True
+        proc = ctx.process
+        if proc is None or proc.returncode is not None:
+            return
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            return
+        exit_task = asyncio.create_task(proc.wait())
+        try:
+            await asyncio.wait_for(asyncio.shield(exit_task), timeout=5.0)
+        except TimeoutError:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            await exit_task
+
+    async def _finish_unstarted_cancel(self, ctx: ActiveTurn) -> JobOutcome:
+        """Persist cancellation when no subprocess was registered."""
+        if ctx.job_id is not None:
+            await self._store.update_job(
+                ctx.job_id,
+                status="cancelled",
+                finished_at=now_ts(),
+                error_code=None,
+                error_message=None,
+            )
+            await self._publish_job_frame(ctx)
+        return JobOutcome(status="cancelled")
+
     async def _execute_once(self, ctx) -> JobOutcome:
         """A single execution: spawn -> set running -> wait for exit -> wait for the event stream to drain -> flush -> reconcile.
 
         See the note on _wait_event_stream_drained for why the reconciliation waits for the event stream to drain.
         """
+        if getattr(ctx, "stop_requested", False):
+            return await self._finish_unstarted_cancel(ctx)
         proc, spawn_error = await self.spawn(ctx)
         if proc is None:
+            if getattr(ctx, "stop_requested", False):
+                return await self._finish_unstarted_cancel(ctx)
             logger.warning("job %s spawn failed: %s", ctx.job_id, spawn_error)
             if ctx.job_id is not None:
                 await self._store.update_job(
@@ -346,6 +383,8 @@ class JobRunner:
         stdout_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stdout))
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
         try:
+            if getattr(ctx, "stop_requested", False):
+                await self.terminate_job(ctx)
             return await self._run_and_reconcile(ctx, proc, stdout_task, stderr_task)
         except BaseException:
             stdout_task.cancel()
@@ -383,6 +422,8 @@ class JobRunner:
         status, error_code, error_message = reconcile_exit(
             exit_code, ctx.stop_reason, stderr_tail, stdout_tail
         )
+        if getattr(ctx, "stop_requested", False):
+            status, error_code, error_message = "cancelled", None, None
         logger.info(
             "job %s process exited: exit=%s -> %s (stop_reason=%s)",
             ctx.job_id,

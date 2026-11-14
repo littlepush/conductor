@@ -58,6 +58,7 @@ from typing import Any
 from podium.bus import Bus
 from podium.conductor import artifacts as artifacts_mod
 from podium.conductor.contracts import condition_matches
+from podium.conductor.formats import check_format_value
 from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
@@ -255,11 +256,22 @@ class Engine:
         self._human_waiters: dict[str, tuple[str, asyncio.Future]] = {}
 
     def resolve_output_submit(self, token: str, value: Any) -> tuple[bool, str | None]:
-        """The receiving endpoint hands a submit to the waiting formatter job. Returns (accepted, error): accepted=False means the token is unknown (a late or bogus submit)."""
+        """The receiving endpoint hands a submit to the waiting formatter job. Returns (known_token, error); a known token may reject an invalid or conflicting value."""
         waiter = self._submit_waiters.get(token)
         if waiter is None:
             return False, "unknown submit token (the job may have already finished)"
+        error = check_format_value(waiter["format_spec"], value)
+        if error is not None:
+            if not waiter.get("accepted", False):
+                waiter["error"] = error
+            return True, error
+        if waiter.get("accepted", False):
+            if json.dumps(waiter["value"], sort_keys=True) == json.dumps(value, sort_keys=True):
+                return True, None
+            return True, "output already submitted"
         waiter["value"] = value
+        waiter["error"] = None
+        waiter["accepted"] = True
         waiter["event"].set()
         return True, None
 
@@ -559,7 +571,7 @@ class Engine:
                         frontier.append(child)
             return result
 
-        def _cancel_branch(info: dict) -> None:
+        async def _cancel_branch(info: dict) -> None:
             """Cancel one in-flight branch: set the cancel flag and terminate its current process (the baton of the step or the formatter). The branch coroutine closes its books after the job reconciliation lands and then finishes per the flag — no transition evaluation and no new activations.
 
             A human step has no process (the branch task is parked on the
@@ -572,8 +584,7 @@ class Engine:
             info["ctl"]["cancelled"] = True
             jctx = info.get("jctx")
             if jctx is not None:
-                if jctx.process is not None and jctx.process.returncode is None:
-                    jctx.process.terminate()
+                await self._stop_job(jctx)
                 if jctx.job_id is not None:
                     entry = self._human_waiters.get(jctx.job_id)
                     if entry is not None and not entry[1].done():
@@ -604,11 +615,15 @@ class Engine:
                 else:
                     remaining.append(other)
             queue[:] = remaining
-            for task, info in running.items():
-                if task.done():
-                    continue
-                if info["wave"] in waves and (steps.get(info["step"]) or {}).get("join") is None:
+            await asyncio.gather(
+                *(
                     _cancel_branch(info)
+                    for task, info in running.items()
+                    if not task.done()
+                    and info["wave"] in waves
+                    and (steps.get(info["step"]) or {}).get("join") is None
+                )
+            )
 
         async def _run_branch(
             item: dict,
@@ -1767,8 +1782,9 @@ class Engine:
                             # its goal: no artifact write, no transition evaluation; all
                             # other branches are closed together)
                             await _void_remaining_queue()
-                            for other_info in running.values():
-                                _cancel_branch(other_info)
+                            await asyncio.gather(
+                                *(_cancel_branch(other_info) for other_info in running.values())
+                            )
                             halt = {"kind": "human", "result": result}
                             continue
                         finish = result["finish"]
@@ -1783,8 +1799,9 @@ class Engine:
                             # activations in the queue are registered voided, all other
                             # in-flight branches are cancelled (fail-fast termination, §4.3.2)
                             await _void_remaining_queue()
-                            for other_info in running.values():
-                                _cancel_branch(other_info)
+                            await asyncio.gather(
+                                *(_cancel_branch(other_info) for other_info in running.values())
+                            )
                             if finish[0] == "__cancel__":
                                 halt = {"kind": "cancel"}
                             elif finish[0] == "__deadline__":
@@ -1976,10 +1993,7 @@ class Engine:
                 remaining -= time.monotonic() - start
         handle.deadline_exceeded = True
         self.abandon_human_waiters(turn_id)
-        for jctx in list(live_ctxs):
-            proc = jctx.process
-            if proc is not None and proc.returncode is None:
-                proc.terminate()
+        await asyncio.gather(*(self._stop_job(jctx) for jctx in list(live_ctxs)))
         await drive_task
 
     # ---- human-input waits (C5) ----
@@ -2033,18 +2047,27 @@ class Engine:
 
     async def _run_with_step_timeout(self, jctx, decider, timeout_seconds):
         """Run one job; a step-level timeout (§4.8) terminates the process through the existing cancel channel (the job cancelled can be routed by transition conditions) and never cancels the execution coroutine (the reconciliation writes must complete)."""
+        if timeout_seconds is not None and timeout_seconds <= 0:
+            jctx.stop_requested = True
         task = asyncio.get_running_loop().create_task(
             self._runner.run_job(jctx, retry_decider=decider)
         )
-        if not timeout_seconds:
+        if timeout_seconds is None:
             return await task
         done, _ = await asyncio.wait({task}, timeout=timeout_seconds)
         if task in done:
             return task.result()
         # Timeout: terminate the current baton process (graceful SIGTERM cancel) and let the reconciliation close naturally
-        if jctx.process is not None and jctx.process.returncode is None:
-            jctx.process.terminate()
+        await self._stop_job(jctx)
         return await task
+
+    async def _stop_job(self, jctx: ActiveTurn) -> None:
+        """Remember a stop request before or after subprocess registration."""
+        jctx.stop_requested = True
+        if hasattr(self._runner, "terminate_job"):
+            await self._runner.terminate_job(jctx)
+        elif jctx.process is not None and jctx.process.returncode is None:
+            jctx.process.terminate()
 
     async def _process_output_entry(
         self,
@@ -2124,7 +2147,7 @@ class Engine:
         while True:
             outcome = await extract_via_tool_call(config, entry["format"], response_text)
             if outcome.error is None:
-                error = artifacts_mod.check_format_value(entry["format"], outcome.value)
+                error = check_format_value(entry["format"], outcome.value)
                 if error is None:
                     return json.dumps(outcome.value, ensure_ascii=False), None
                 last_error = error
@@ -2133,7 +2156,7 @@ class Engine:
                     return None, outcome.error
                 last_error = outcome.error
             attempts += 1
-            if attempts >= allowed:
+            if attempts > allowed:
                 return (
                     None,
                     f"the extracted result does not satisfy the requirements (retry budget exhausted): {last_error}",
@@ -2260,7 +2283,7 @@ class Engine:
             if waiter["event"].is_set() and waiter["error"] is None:
                 parsed_holder["value"] = waiter["value"]
                 return False
-            submitted = waiter["event"].is_set()
+            submitted = waiter["error"] is not None
             reason = waiter["error"] if submitted else "no result was submitted"
             # The repair-rerun budget is the step's format_retries
             allowed = step.get("format_retries", 1)
@@ -2273,6 +2296,8 @@ class Engine:
                 )
                 return False
             hint = SUBMIT_INVALID_HINT.format(reason=reason) if submitted else SUBMIT_MISSING_HINT
+            waiter["error"] = None
+            waiter["event"].clear()
             # The rerun's delivered blocks = the correction hint + the environment hint
             # (the turn id is unchanged); the prompt history keeps auditing the hint
             # text only — the environment hint is infrastructure noise, not part of it

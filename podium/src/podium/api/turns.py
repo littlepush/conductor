@@ -830,6 +830,10 @@ async def output_submit(request: web.Request) -> web.Response:
     accepted, error = turn_manager.resolve_output_submit(token, body["value"])
     if not accepted:
         return error_response(404, "unknown_token", error or "unknown submit token")
+    if error == "output already submitted":
+        return error_response(409, "output_already_submitted", error)
+    if error is not None:
+        return error_response(400, "output_format_error", error)
     return web.json_response({"ok": True})
 
 

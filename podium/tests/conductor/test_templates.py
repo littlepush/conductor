@@ -19,6 +19,7 @@ from podium.conductor.templates import (
     compute_warnings,
     migrate_template_body,
     validate_template,
+    validate_template_report,
 )
 
 
@@ -154,14 +155,12 @@ def test_agent_step_providers_mutually_exclusive_with_single_fields() -> None:
 def test_agent_step_providers_agent_metadata_check() -> None:
     """逐候选的 agent 值校验沿用步骤级规则（Issue #90）：映射可得且清单非空时校验，
     映射缺失 / provider 不在映射 / 清单为空时跳过（前向引用原则保留）。"""
-    with pytest.raises(TemplateInvalid) as exc_info:
-        validate_template(
-            make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
-            agent_ids_by_provider=AGENT_IDS,
-        )
-    assert "providers[0]: agent 'YOLO' is not an available agent of provider kimi" in (
-        "; ".join(exc_info.value.errors)
+    errors, warnings = validate_template_report(
+        make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
+        agent_ids_by_provider=AGENT_IDS,
     )
+    assert errors == []
+    assert any("agent 'YOLO' is not an available agent of provider kimi" in w for w in warnings)
     validate_template(
         make_providers_body(
             [
@@ -1654,23 +1653,14 @@ def test_agent_value_in_provider_list_passes() -> None:
     )
 
 
-def test_agent_display_name_is_rejected_when_snapshot_available() -> None:
-    with pytest.raises(TemplateInvalid) as exc_info:
-        validate_template(
-            make_body(step_a={"provider": "kimi", "agent": "YOLO"}),
-            agent_ids_by_provider=AGENT_IDS,
-        )
-    assert "agent 'YOLO' is not an available agent of provider kimi" in "; ".join(
-        exc_info.value.errors
-    )
-    with pytest.raises(TemplateInvalid) as exc_info:
-        validate_template(
-            make_body(formatter={"provider": "kimi", "agent": "Plan"}),
-            agent_ids_by_provider=AGENT_IDS,
-        )
-    assert "formatter.agent 'Plan' is not an available agent of provider kimi" in "; ".join(
-        exc_info.value.errors
-    )
+def test_agent_display_name_produces_warning_when_snapshot_available() -> None:
+    for body in (
+        make_body(step_a={"provider": "kimi", "agent": "YOLO"}),
+        make_body(formatter={"provider": "kimi", "agent": "Plan"}),
+    ):
+        errors, warnings = validate_template_report(body, agent_ids_by_provider=AGENT_IDS)
+        assert errors == []
+        assert any("not an available agent" in warning for warning in warnings)
 
 
 def test_agent_value_check_skipped_without_mapping() -> None:

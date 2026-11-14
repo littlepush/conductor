@@ -10,6 +10,7 @@ import aiohttp
 import pytest
 
 from conftest import running_podium
+from podium.config import Config
 from podium.ids import now_ts
 
 VALID_BODY = {
@@ -152,7 +153,7 @@ def _body_with_agent(name: str, agent: str | None) -> dict:
 
 @pytest.mark.asyncio
 async def test_template_agent_value_checked_against_metadata_snapshot(podium_config) -> None:
-    """metadata 快照可得时，agent 显示名（如 YOLO）保存 400 并给出可用清单；id 放行。"""
+    """Unknown agent IDs produce warnings while both unknown and known IDs can be saved."""
     async with running_podium(podium_config) as pod:
         # 预置 fake provider 的 metadata 快照（保存路径只读缓存，不触发采集）
         await pod.store.upsert_metadata_snapshots(
@@ -174,10 +175,11 @@ async def test_template_agent_value_checked_against_metadata_snapshot(podium_con
         )
         base = f"{pod.base_url}/api/templates"
         status, err = await request_json("POST", base, json=_body_with_agent("bad-agent", "YOLO"))
-        assert status == 400
-        assert err["error"]["code"] == "template_invalid"
-        assert "agent 'YOLO' is not an available agent of provider fake" in err["error"]["message"]
-        assert "(available: yolo, plan)" in err["error"]["message"]
+        assert status == 201
+        assert any(
+            "agent 'YOLO' is not an available agent of provider fake" in w for w in err["warnings"]
+        )
+        assert any("(available: yolo, plan)" in w for w in err["warnings"])
         status, created = await request_json(
             "POST", base, json=_body_with_agent("good-agent", "yolo")
         )
@@ -207,8 +209,7 @@ def _body_with_providers(name: str, candidates: list) -> dict:
 
 @pytest.mark.asyncio
 async def test_template_providers_candidate_agent_checked_and_roundtripped(podium_config) -> None:
-    """providers 列表格式走同一套保存校验：候选 agent 显示名在快照可得时 400；
-    id 放行；新格式保存后原样读回（无数据迁移），旧格式读写不受影响。"""
+    """Candidate agent warnings preserve the submitted providers list without migration."""
     async with running_podium(podium_config) as pod:
         await pod.store.upsert_metadata_snapshots(
             [
@@ -232,11 +233,9 @@ async def test_template_providers_candidate_agent_checked_and_roundtripped(podiu
             base,
             json=_body_with_providers("bad-candidate", [{"provider": "fake", "agent": "YOLO"}]),
         )
-        assert status == 400
-        assert err["error"]["code"] == "template_invalid"
-        assert (
-            "providers[0]: agent 'YOLO' is not an available agent of provider fake"
-            in (err["error"]["message"])
+        assert status == 201
+        assert any(
+            "agent 'YOLO' is not an available agent of provider fake" in w for w in err["warnings"]
         )
         # kimi 无快照：其候选未声明 agent，不触发值校验（前向引用原则）
         candidates = [{"provider": "fake", "agent": "yolo"}, {"provider": "kimi"}]
@@ -361,7 +360,7 @@ async def test_template_validate_bad_request_body(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_template_validate_agent_value_checked(podium_config) -> None:
-    """agent 值校验在 validate 端点与保存路径一致生效（metadata 快照可得时）。"""
+    """Validate and save return the same cached agent availability warnings."""
     async with running_podium(podium_config) as pod:
         await pod.store.upsert_metadata_snapshots(
             [
@@ -386,7 +385,8 @@ async def test_template_validate_agent_value_checked(podium_config) -> None:
         )
         assert status == 200
         assert any(
-            "agent 'YOLO' is not an available agent of provider fake" in e for e in report["errors"]
+            "agent 'YOLO' is not an available agent of provider fake" in e
+            for e in report["warnings"]
         )
 
 
@@ -703,3 +703,52 @@ async def test_step_response_consume_save_and_validate(podium_config) -> None:
         assert any("step_response.consume" in error for error in report["errors"])
         status, error = await request_json("PUT", f"{base}/demo", json=body)
         assert status == 400 and error["error"]["code"] == "template_invalid"
+
+
+@pytest.mark.parametrize("steps", [[], "invalid", 7, None])
+@pytest.mark.asyncio
+async def test_invalid_steps_shape_returns_errors_at_every_write_entry(
+    podium_config: Config, steps: object
+) -> None:
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        assert (await request_json("POST", base, json=VALID_BODY))[0] == 201
+        invalid = {**VALID_BODY, "steps": steps}
+        for method, url in [("POST", base), ("PUT", f"{base}/demo")]:
+            status, body = await request_json(method, url, json=invalid)
+            assert status == 400
+            assert body["error"]["code"] == "template_invalid"
+        status, report = await request_json("POST", f"{base}/validate", json=invalid)
+        assert status == 200
+        assert report["errors"]
+
+
+@pytest.mark.asyncio
+async def test_output_submit_http_correction_conflict_and_expiry(podium_config: Config) -> None:
+    import asyncio
+
+    async with running_podium(podium_config) as pod:
+        engine = pod.turn_manager._engine
+        engine._submit_waiters["test-submit"] = {
+            "format_spec": {"type": "number"},
+            "event": asyncio.Event(),
+            "value": None,
+            "error": None,
+        }
+        url = f"{pod.base_url}/api/internal/output-submit"
+        for value, expected, code in [
+            ("invalid", 400, "output_format_error"),
+            (1, 200, None),
+            (1, 200, None),
+            (2, 409, "output_already_submitted"),
+        ]:
+            status, body = await request_json(
+                "POST", url, json={"token": "test-submit", "value": value}
+            )
+            assert status == expected
+            if code:
+                assert body["error"]["code"] == code
+        engine._submit_waiters.pop("test-submit")
+        status, body = await request_json("POST", url, json={"token": "test-submit", "value": 1})
+        assert status == 404
+        assert body["error"]["code"] == "unknown_token"
