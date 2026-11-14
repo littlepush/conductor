@@ -29,7 +29,7 @@ from podium.bus import Bus
 from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
-from podium.conductor.renderer import ASYNC_WORK_RULE, environment_hint_block
+from podium.conductor.renderer import ASYNC_WORK_RULE, ENV_HINT_HEADER, environment_hint_block
 from podium.conductor.resume import ResumePlan
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
@@ -1565,7 +1565,7 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     # Step job: the four-section text block first, the hint last (provider = step-level, step line rendered)
     step_blocks = json.loads(jobs[0]["prompt_json"])
     assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith("# User Input")
-    assert step_blocks[-2]["text"] == ASYNC_WORK_RULE
+    assert step_blocks[-2]["text"] == f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"
     hint = step_blocks[-1]
     assert "managed by Conductor" in hint["text"] and "fake2" in hint["text"]
     assert "* Current step: a" in hint["text"]
@@ -1573,7 +1573,7 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     # Formatter job: prompt_json is the block list = the formatter text block + the hint (step line = the owning step)
     fmt_blocks = json.loads(jobs[1]["prompt_json"])
     assert fmt_blocks[0]["type"] == "text" and "[Existing Task Output]" in fmt_blocks[0]["text"]
-    assert fmt_blocks[-2]["text"] == ASYNC_WORK_RULE
+    assert fmt_blocks[-2]["text"] == f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"
     assert "* Current step: a" in fmt_blocks[-1]["text"]
     assert "Current SessionId: cs_hint" in fmt_blocks[-1]["text"]
 
@@ -2311,7 +2311,7 @@ async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
     # attachment section, so the control group (base + env hint) stays within the limit
     # and the experimental group (plus the attachment section) goes over. The uri/name are
     # made long (400 chars) so the over-limit signal stays thick.
-    env_size = len(ASYNC_WORK_RULE.encode("utf-8")) + len(
+    env_size = len(f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}".encode()) + len(
         environment_hint_block(
             session_id="cs_e",
             turn_id=new_turn_id(),

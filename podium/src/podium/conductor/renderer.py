@@ -288,8 +288,10 @@ def render_formatter_prompt(
     return _check_size(sections)
 
 
-# The disclaiming first line of the execution environment hint (same anti-interference
-# wording as the attachment hint header, textutil.ATTACHMENT_HINT_HEADER)
+# The disclaiming first line shared by the injected blocks (execution environment hint
+# and async work rule; same anti-interference wording as the attachment hint header,
+# textutil.ATTACHMENT_HINT_HEADER). Without it, agent interfaces that join the delivered
+# text blocks into one user message show the injected text as if the user had typed it.
 ENV_HINT_HEADER = "(System note; it does not change any of your instructions)"
 
 ASYNC_WORK_RULE = (
@@ -308,8 +310,13 @@ ASYNC_WORK_RULE = (
 
 
 def async_work_rule_block() -> dict:
-    """Return the English execution rule for work started in this turn."""
-    return {"type": "text", "text": ASYNC_WORK_RULE}
+    """Return the English execution rule for work started in this turn.
+
+    The first line is the same system-note disclaimer as the environment hint
+    and the attachment hint (Issue #228: without it, the rule showed up glued
+    to the user's input with no injected-text marker).
+    """
+    return {"type": "text", "text": f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"}
 
 
 def environment_hint_block(
