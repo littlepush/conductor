@@ -60,6 +60,7 @@ import {
   nextStepName,
   newTemplateDraft,
   parseTemplateBody,
+  patchStepDraft,
   serializeTemplateDraft,
   signalEntries,
   operatorsForSignal,
@@ -872,7 +873,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         // v4：规则表长在步骤内（step.routing），改名只需改步骤自身与其它步骤
         // 规则里的目标引用、detector 的 watch 引用
         const steps = current.steps.map((step) => {
-          const patched = step.id === id ? { ...step, ...patch } : step;
+          const patched = step.id === id ? patchStepDraft(step, patch) : step;
           if (renameTo === null) return step.id === id ? patched : step;
           return {
             ...patched,

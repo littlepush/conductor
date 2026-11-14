@@ -117,6 +117,7 @@ export interface LoopDetectorSpec {
  * 自身的缺省行为。声明顺序即执行顺序，第一家是缺省执行者。
  */
 export interface ProviderCandidate {
+  source?: SourceState;
   provider: string;
   agent?: string | null;
   model?: string | null;
@@ -164,6 +165,7 @@ export function builtinLabelOf(key: string, steps: StepDraft[]): string | null {
 }
 
 export interface StepDraft {
+  source?: SourceState;
   id: string;
   type: StepType;
   /** 以下四组 human / detector 步骤禁声明（templates.md §7 / §4.4）。 */
@@ -386,16 +388,73 @@ function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
   return { watch: asString(record.watch), limit };
 }
 
-/** providers 列表项的解析（容错丢弃非法项，形状合法性由服务端写入校验兜底）。 */
-function parseProviderCandidate(raw: unknown): ProviderCandidate | null {
+/** Keep the original JSON separate from the form's display values. */
+interface SourceState {
+  raw: unknown;
+  display: Record<string, unknown>;
+  edited?: string[];
+}
+
+/** Apply only changed or explicitly edited fields to the original JSON. */
+function preserveSource(source: SourceState | undefined, current: Record<string, unknown>): unknown {
+  if (!source) return current;
+  const changed = new Set([
+    ...Object.keys(source.display), ...Object.keys(current), ...(source.edited ?? []),
+  ].filter((key) => source.edited?.includes(key)
+    || JSON.stringify(source.display[key]) !== JSON.stringify(current[key])));
+  if (changed.size === 0) return source.raw;
+  const result = { ...asRecord(source.raw) };
+  for (const key of changed) {
+    if (current[key] === undefined) delete result[key];
+    else result[key] = current[key];
+  }
+  return result;
+}
+
+const WIRE_FIELDS: Record<string, string[]> = {
+  thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"],
+  timeoutSeconds: ["timeout_seconds"], defaultValue: ["default_value"],
+  conversationScope: ["conversation_scope"], formatRetries: ["format_retries"],
+  onHumanRequest: ["on_human_request"], stepResponseConsume: ["step_response"],
+  detector: ["watch", "limit"],
+};
+const PROVIDER_FIELDS = ["provider", "agent", "model", "thought_level", "providers"];
+
+function editedSource(source: SourceState | undefined, patch: object): SourceState | undefined {
+  if (!source) return undefined;
+  const edited = Object.keys(patch).flatMap((key) => WIRE_FIELDS[key] ?? [key]);
+  return { ...source, edited: [...new Set([...(source.edited ?? []), ...edited])] };
+}
+
+/** Apply a form edit, including an explicit choice equal to its display default. */
+export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
+  const source = editedSource(step.source, patch);
+  const next = { ...step, ...patch, source };
+  const switchedMode = (Boolean(step.providers?.length) !== Boolean(next.providers?.length));
+  if (source && (switchedMode || (patch.type !== undefined && patch.type !== step.type))) {
+    source.edited = [...new Set([...(source.edited ?? []), ...PROVIDER_FIELDS])];
+  }
+  return next;
+}
+
+/** Preserve other candidate fields when a single control is edited. */
+export function patchProviderCandidate(row: ProviderCandidate, patch: Partial<ProviderCandidate>): ProviderCandidate {
+  return { ...row, ...patch, source: editedSource(row.source, patch) };
+}
+
+function candidateFields(candidate: ProviderCandidate): Record<string, unknown> {
+  return omitEmpty({ provider: candidate.provider, agent: candidate.agent,
+    model: candidate.model, thought_level: candidate.thoughtLevel });
+}
+
+/** Every received row has a display row, including malformed candidates. */
+function parseProviderCandidate(raw: unknown): ProviderCandidate {
   const record = asRecord(raw);
-  const provider = asString(record.provider);
-  if (!provider) return null;
-  const candidate: ProviderCandidate = { provider };
+  const candidate: ProviderCandidate = { provider: asString(record.provider) };
   if (typeof record.agent === "string") candidate.agent = record.agent;
   if (typeof record.model === "string") candidate.model = record.model;
   if (typeof record.thought_level === "string") candidate.thoughtLevel = record.thought_level;
-  return candidate;
+  return { ...candidate, source: { raw, display: candidateFields(candidate) } };
 }
 
 function parseStep(id: string, raw: unknown): StepDraft {
@@ -419,9 +478,9 @@ function parseStep(id: string, raw: unknown): StepDraft {
   // providers 列表写法（与四个单字段互斥，podium 写入校验的规则）：读到非空
   // 数组即按列表草稿保存；其余形态（缺省 / 非数组）走旧单候选字段
   const providerCandidates: ProviderCandidate[] | undefined = Array.isArray(providers)
-    ? providers.map(parseProviderCandidate).filter((item): item is ProviderCandidate => item !== null)
+    ? providers.map(parseProviderCandidate)
     : undefined;
-  return {
+  const step: StepDraft = {
     id,
     type: stepType,
     provider: typeof provider === "string" ? provider : undefined,
@@ -449,6 +508,8 @@ function parseStep(id: string, raw: unknown): StepDraft {
     mode: mode === "parallel" || mode === "serial" ? mode : undefined,
     extra: rest,
   };
+  step.source = { raw: record, display: serializeStep(step) };
+  return step;
 }
 
 /** body（api.md §11 的模板 DSL 全文，v4）→ 画布草稿。缺字段按缺省值补。 */
@@ -545,23 +606,11 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.stepResponseConsume !== undefined) delete record.step_response;
   if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
   if (step.type !== "agent") record.type = step.type;
-  // 空 provider 省略不发送（协议允许省略 = 运行期回退 turn 的 default provider；
-  // 发空串会被服务端校验拒收——无 provider 元数据的新服务端上新建步骤即此形态）。
-  // provider/agent/thought_level/model 只对 agent 步骤发送（Issue #176）：服务端
-  // 对 human / loop_count_detector 禁止声明这四个键；类型切换时 Inspector 已清理
-  // 字段，序列化再按类型过滤一次，防止其他编辑路径带入的残留导致服务端拒收。
+  // New steps require a provider at write time; the server reports missing values.
+  // Changing provider mode is explicit. Reading mixed syntax preserves both forms.
   const agentOnly = step.type === "agent";
-  // providers 列表写法与四个单字段互斥（podium 写入校验规则）：草稿带候选列表
-  // （用户在面板里加了第二行）就只写 providers，不再写单字段；列表里每项只写
-  // 有值的键（agent / model / thought_level 缺省 = 该 provider 的缺省行为）。
   if (agentOnly && step.providers !== undefined && step.providers.length > 0) {
-    record.providers = step.providers.map((candidate) => {
-      const item: Record<string, unknown> = { provider: candidate.provider };
-      if (candidate.agent !== undefined && candidate.agent !== null) item.agent = candidate.agent;
-      if (candidate.model !== undefined && candidate.model !== null) item.model = candidate.model;
-      if (candidate.thoughtLevel !== undefined && candidate.thoughtLevel !== null) item.thought_level = candidate.thoughtLevel;
-      return item;
-    });
+    record.providers = step.providers.map((candidate) => preserveSource(candidate.source, candidateFields(candidate)));
   } else {
     if (agentOnly && typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
     if (agentOnly && step.agent !== undefined && step.agent !== null) record.agent = step.agent;
@@ -596,7 +645,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type !== "for_each" && step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
   if (step.type !== "for_each" && step.join !== undefined) record.join = step.join;
   if (step.type !== "for_each" && step.mode !== undefined) record.mode = step.mode;
-  return record;
+  return preserveSource(step.source, record) as Record<string, unknown>;
 }
 
 /**

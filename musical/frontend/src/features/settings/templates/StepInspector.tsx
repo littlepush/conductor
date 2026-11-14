@@ -10,6 +10,7 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
+import { patchProviderCandidate } from "./model";
 import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { Field } from "./Field";
@@ -329,7 +330,7 @@ export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSecti
   const writeRows = (next: ProviderCandidate[]) => onPatchStep({ providers: next });
 
   const patchRow = (index: number, patch: Partial<ProviderCandidate>) => {
-    writeRows((step.providers ?? []).map((row, i) => (i === index ? { ...row, ...patch } : row)));
+    writeRows((step.providers ?? []).map((row, i) => (i === index ? patchProviderCandidate(row, patch) : row)));
   };
 
   const addRow = () => {

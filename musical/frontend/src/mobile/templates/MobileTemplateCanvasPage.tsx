@@ -7,6 +7,7 @@ import { StepInspector } from "../../features/settings/templates/StepInspector";
 import {
   branchEdgeLabel,
   parseTemplateBody,
+  patchStepDraft,
   serializeTemplateDraft,
   stepTargetLine,
   stepTargets,
@@ -255,7 +256,7 @@ export function MobileTemplateCanvasPage() {
                 metadata={(fixtureMetadata ?? metadataQuery.data ?? null) as MetadataEnvelope | null}
                 onPatchStep={(patch) => {
                   patchDraft({
-                    steps: draft.steps.map((s) => (s.id === inspectorStep.id ? { ...s, ...patch } : s)),
+                    steps: draft.steps.map((s) => (s.id === inspectorStep.id ? patchStepDraft(s, patch) : s)),
                   });
                 }}
                 onRemoveStep={() => {

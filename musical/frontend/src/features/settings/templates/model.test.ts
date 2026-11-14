@@ -12,6 +12,8 @@ import {
   nextStepName,
   operatorsForSignal,
   parseTemplateBody,
+  patchStepDraft,
+  patchProviderCandidate,
   serializeTemplateDraft,
   signalEntries,
   stepTargets,
@@ -277,7 +279,7 @@ describe("serializeTemplateDraft", () => {
     expect(body.formatter).toEqual({ provider: "opencode" });
     const steps = body.steps as Record<string, Record<string, unknown>>;
     expect(steps.archer.routing).toEqual([{ when: true, to: "clara_review" }]);
-    expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" } }]); // overwrite 是缺省值，不落盘
+    expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }]); // overwrite 是缺省值，不落盘
     expect(steps.clara_review.routing).toEqual([
       { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
       { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
@@ -514,7 +516,7 @@ describe("内置条目（step_response）", () => {
 });
 
 describe("human 默认值", () => {
-  it("读取并保存 enum 默认值，且不保存旧 human 超时字段", () => {
+  it("preserves enum defaults and old human timeout fields until edited", () => {
     const draft = parseTemplateBody({
       name: "approval",
       entry: "gate",
@@ -532,7 +534,7 @@ describe("human 默认值", () => {
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).gate;
     expect(step.default_value).toBe("通过");
-    expect(step).not.toHaveProperty("timeout_seconds");
+    expect(step.timeout_seconds).toBe(30);
   });
 });
 
@@ -736,10 +738,10 @@ describe("StepResponse consume", () => {
     expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a).not.toHaveProperty("step_response");
   });
 
-  it.each([{}, { consume: "always" }])("normalizes a default response setting %j", (step_response) => {
+  it.each([{}, { consume: "always" }])("preserves an explicit default response setting %j", (step_response) => {
     const draft = parseTemplateBody({ name: "x", entry: "a", steps: { a: { config: "x", step_response } } });
     expect(draft.steps[0].stepResponseConsume).toBe("always");
-    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a).not.toHaveProperty("step_response");
+    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a.step_response).toEqual(step_response);
   });
 
   it.each([null, "once", { consume: "invalid" }, { consume: null }, { update_mode: "append" }])("preserves invalid configuration for server validation: %j", (step_response) => {
@@ -766,7 +768,7 @@ describe("providers 候选列表（解析与序列化）", () => {
       },
     });
     const step = draft.steps[0];
-    expect(step.providers).toEqual([
+    expect(step.providers).toMatchObject([
       { provider: "kimi", agent: "plan" },
       { provider: "codex", model: "m1", thoughtLevel: "high" },
     ]);
@@ -799,7 +801,7 @@ describe("providers 候选列表（解析与序列化）", () => {
     );
   });
 
-  it("providers 里缺 provider 的非法项被丢弃；数组清空后回退旧单字段", () => {
+  it("keeps malformed rows and empty provider lists for server validation", () => {
     const draft = parseTemplateBody({
       name: "mixed",
       entry: "a",
@@ -811,7 +813,8 @@ describe("providers 候选列表（解析与序列化）", () => {
         },
       },
     });
-    expect(draft.steps[0].providers).toEqual([{ provider: "codex" }]);
+    expect(draft.steps[0].providers).toMatchObject([{ provider: "", agent: "no-provider" }, { provider: "codex" }]);
+    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a.providers).toEqual([{ agent: "no-provider" }, { provider: "codex" }]);
     const draftEmpty = parseTemplateBody({
       name: "empty",
       entry: "a",
@@ -859,5 +862,61 @@ describe("stepTargetLine（画布节点执行者行）", () => {
 
   it("human 步骤显示 type: human", () => {
     expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
+  });
+});
+
+
+describe("original template data", () => {
+  function readStep(draft: ReturnType<typeof parseTemplateBody>) {
+    return (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
+  }
+
+  it.each([null, [], "invalid", [null, 7, { agent: 9 }, { provider: "codex", model: false, extension: 1 }]])(
+    "preserves malformed candidates and mixed syntax: %j", (providers) => {
+      const original = { config: "x", provider: 3, agent: false, model: null,
+        thought_level: [], providers, extension: { enabled: true } };
+      const draft = parseTemplateBody({ name: "raw", entry: "a", steps: { a: original } });
+      expect(readStep(draft)).toEqual(original);
+      draft.steps[0] = patchStepDraft(draft.steps[0], { config: "edited" });
+      expect(readStep(draft)).toEqual({ ...original, config: "edited" });
+    },
+  );
+
+  it("edits one candidate field without correcting other errors or unknown fields", () => {
+    const original = { provider: "kimi", providers: [null,
+      { provider: "codex", agent: 5, model: false, thought_level: null, extension: 1 }], config: "x" };
+    const draft = parseTemplateBody({ name: "raw", entry: "a", steps: { a: original } });
+    const rows = draft.steps[0].providers!;
+    draft.steps[0] = patchStepDraft(draft.steps[0], { providers: [rows[0], patchProviderCandidate(rows[1], { model: "new" })] });
+    expect(readStep(draft)).toEqual({ ...original, providers: [null,
+      { ...original.providers[1], model: "new" }] });
+  });
+
+  it("replaces an explicitly cleared invalid override even when display values match", () => {
+    const draft = parseTemplateBody({ name: "raw", entry: "a", steps: {
+      a: { provider: "codex", agent: 5, model: false, config: "x" },
+    } });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { agent: null });
+    expect(readStep(draft)).toEqual({ provider: "codex", model: false, config: "x" });
+  });
+
+  it("keeps candidate extensions attached to their rows when reordered or removed", () => {
+    const providers = [{ provider: "kimi", extension: 1 }, { provider: "codex", extension: 2 }, null];
+    const draft = parseTemplateBody({ name: "raw", entry: "a", steps: { a: { providers, config: "x" } } });
+    const rows = draft.steps[0].providers!;
+    draft.steps[0] = patchStepDraft(draft.steps[0], { providers: [rows[1], rows[0]] });
+    expect(readStep(draft).providers).toEqual([providers[1], providers[0]]);
+  });
+
+  it("switches provider syntax only after a deliberate form action", () => {
+    const draft = parseTemplateBody({ name: "raw", entry: "a", steps: {
+      a: { provider: "kimi", agent: "plan", config: "x" },
+    } });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { providers: [{ provider: "codex" }] });
+    expect(readStep(draft)).toEqual({ config: "x", providers: [{ provider: "codex" }] });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { providers: [] });
+    expect(readStep(draft)).toEqual({ config: "x", provider: "kimi", agent: "plan" });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { type: "human", provider: undefined, agent: null });
+    expect(readStep(draft)).toEqual({ config: "x", type: "human" });
   });
 });

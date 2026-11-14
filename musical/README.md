@@ -460,3 +460,14 @@ detector 在 Basic → Limit 后设置 StepResponse consume。always 为默认�
 的路由更新经 startTransition 晚一帧，中间帧「新基线键 × 旧来源」不是来源
 切换，不做整体重置。回归测试 viewportInit.test.tsx 页面级覆盖
 （真实路由 + 种子缓存驱动完整保存链路）。
+
+## Template editor data preservation
+
+The editor keeps received step fields separately from display defaults. Opening a
+stored template does not remove malformed provider candidates, unknown fields,
+explicit defaults, or conflicting singular and list provider declarations.
+Validation and saving send those original values to Podium. Its errors remain
+visible until the corresponding field is explicitly edited. Editing a candidate
+preserves its other fields; reordering moves the original data with that row.
+Switching provider syntax explicitly writes the selected form. New agent steps
+must specify a provider; an omitted provider does not inherit a session default.
