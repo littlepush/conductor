@@ -5,6 +5,7 @@
 
 import type { MetadataAgentEntry, MetadataProviderEntry, PromptBlock, Template, TurnParams } from "../../lib/api/types";
 import type { LastSelected } from "../../lib/api/lastSelected";
+import { buildPrimaryAgentOptions, primaryAgentEntries } from "../../lib/providerOptions";
 import { DRAFT_KEY_BLANK, type Draft } from "../../stores/draft";
 
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
@@ -148,7 +149,7 @@ export function sanitizeLastSelected(
   return {
     provider,
     agent:
-      provider !== null && memory.agent !== null && agents.some((item) => item.kind === "primary" && item.id === memory.agent)
+      provider !== null && memory.agent !== null && primaryAgentEntries(agents).some((item) => item.id === memory.agent)
         ? memory.agent
         : null,
     thoughtLevel:
@@ -207,27 +208,24 @@ export function lastSelectedFromDraft(draft: Draft): LastSelected {
  * G5 去重（buildAgentOptions）与空态显示映射（agentSelectValue）共用这一条判定。
  */
 export function findProviderAutoEntry(entries: MetadataAgentEntry[]): MetadataAgentEntry | null {
-  const primary = entries.filter((a) => a.kind === "primary");
+  const primary = primaryAgentEntries(entries);
   return (
     primary.find((a) => a.id.toLowerCase() === "auto" || a.name.toLowerCase() === "auto") ?? null
   );
 }
 
 /**
- * AGENT 下拉选项（走查批 G5 去重）：只取 primary 条目；当服务商自带的
- * primary agents 已含 auto 条目时，不再合成额外的 auto 选项，保留服务商
- * 自带条目（语义相同，避免下拉里并列出现 auto 与 Auto 两项）。
+ * AGENT 下拉选项（走查批 G5 去重）：只取 primary 条目（候选与模板步骤检查器
+ * 同一来源，lib/providerOptions.ts，Issue #207）；当服务商自带的 primary
+ * agents 已含 auto 条目时，不再合成额外的 auto 选项，保留服务商自带条目
+ * （语义相同，避免下拉里并列出现 auto 与 Auto 两项）。
  */
 export function buildAgentOptions(
   entries: MetadataAgentEntry[],
 ): { value: string; label: string }[] {
   const autoEntry = findProviderAutoEntry(entries);
   const head = autoEntry ? [] : [{ value: SELECT_NONE_OPTION, label: "auto" }];
-  return head.concat(
-    entries
-      .filter((a) => a.kind === "primary")
-      .map((a) => ({ value: a.id, label: a.name })),
-  );
+  return head.concat(buildPrimaryAgentOptions(entries));
 }
 
 /**

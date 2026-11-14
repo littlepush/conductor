@@ -271,7 +271,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
             <Select
               className={styles.selectBox}
               value={step.thoughtLevel ?? null}
-              options={thoughtOptions(metadata, step.provider)}
+              options={thoughtOptions(metadata, step.provider, step.thoughtLevel)}
               onChange={(thoughtLevel) => onPatchStep({ thoughtLevel })}
               placeholder="default"
             />

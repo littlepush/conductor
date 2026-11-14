@@ -10,6 +10,7 @@ import { getLastSelected } from "../../lib/api/lastSelected";
 import { listTemplates } from "../../lib/api/templates";
 import { uploadFiles } from "../../lib/api/uploads";
 import { buildModelOptions } from "../../lib/models";
+import { buildThoughtOptions } from "../../lib/providerOptions";
 import type { MetadataProviderEntry, ServerEntry, SessionDetail } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
@@ -396,7 +397,8 @@ function ChipOptionsFlyout({
       }));
     }
     if (chipKey === "thought") {
-      return (currentProvider?.thought_levels ?? []).map((t) => ({ value: t.value, label: t.name }));
+      // 候选与显示口径走共享装配（lib/providerOptions.ts，Issue #207）
+      return buildThoughtOptions(currentProvider?.thought_levels ?? []);
     }
     return buildModelOptions(currentProvider?.models ?? []).map((o) => ({
       value: o.value,

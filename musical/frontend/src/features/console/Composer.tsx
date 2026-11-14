@@ -10,6 +10,7 @@ import { cancelTurn, submitHumanInput } from "../../lib/api/turns";
 import { fetchMetadata } from "../../lib/api/providers";
 import { getLastSelected } from "../../lib/api/lastSelected";
 import { buildModelOptions } from "../../lib/models";
+import { buildProviderOptions, buildThoughtOptions } from "../../lib/providerOptions";
 import { listTemplates } from "../../lib/api/templates";
 import { uploadFiles } from "../../lib/api/uploads";
 import type {
@@ -168,11 +169,13 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
     providers.find((p) => p.provider === draft.provider) ?? null;
 
   // ---------- 四下拉选项 ----------
-  const providerOptions: SelectOption[] = providers.map((p) => ({
-    value: p.provider,
-    label: p.provider,
-    disabled: !p.ok,
-  }));
+  // provider / thought 的候选与显示口径走共享装配（lib/providerOptions.ts，
+  // 与模板步骤检查器同一份，Issue #207）；agent 在 sendLogic.buildAgentOptions
+  // （共享候选 + 输入区专属的 auto 合成）；model 在 lib/models.ts。
+  const providerOptions: SelectOption[] = useMemo(
+    () => buildProviderOptions(providers),
+    [providers],
+  );
 
   // AGENT 下拉（G5 去重）：服务商 primary agents 自带 auto 条目时不再合成额外
   // auto 选项，具体规则见 sendLogic.buildAgentOptions
@@ -181,10 +184,10 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
     [currentProvider],
   );
 
-  const thoughtOptions: SelectOption[] = useMemo(() => {
-    const entries = currentProvider?.thought_levels ?? [];
-    return entries.map((t) => ({ value: t.value, label: t.name }));
-  }, [currentProvider]);
+  const thoughtOptions: SelectOption[] = useMemo(
+    () => buildThoughtOptions(currentProvider?.thought_levels ?? []),
+    [currentProvider],
+  );
 
   // MODELS 下拉（Issue #21）：选项 = 当前 provider 的 models 清单（id 即发布参数
   // 的 model 值）；仅 TEMPLATE = none 渲染。走查批 G17：分组规则抽在
