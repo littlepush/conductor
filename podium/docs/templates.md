@@ -347,7 +347,8 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
   "entry": "get_plan_todos",
   "steps": {
     "get_plan_todos": {
-      "config": "列出待办事项",
+      "provider": "opencode",
+      "config": "List the planned tasks",
       "outputs": [{"name": "todo_list", "format": {"type": "list", "items": {"type": "string"}}}],
       "routing": [{"when": true, "to": "each"}]
     },
@@ -360,14 +361,16 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
       ]
     },
     "coding": {
-      "config": "处理当前事项",
+      "provider": "opencode",
+      "config": "Implement the current task",
       "extra_inputs": ["each.item"],
       "conversation_scope": "item",
       "routing": [{"when": true, "to": "code_review"}]
     },
-    "code_review": {"config": "检查当前事项", "routing": [{"when": true, "to": "each"}]},
+    "code_review": {"provider": "opencode", "config": "Review the current task", "routing": [{"when": true, "to": "each"}]},
     "merge_request": {
-      "config": "合并改动，必要时要求返工",
+      "provider": "opencode",
+      "config": "Merge the changes or request corrections",
       "outputs": [{"name": "mr_done", "format": {"type": "boolean"}}],
       "routing": [
         {"when": [{"output": "mr_done", "op": "match", "value": true}], "to": "end"},

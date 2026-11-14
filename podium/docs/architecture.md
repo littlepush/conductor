@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（随 S6 收尾交付；由 `.opencode/plans/podium-server-design.md` v1.8.1 的 §5-§7 落地，实施偏差见文末回写表） |
+| 文档状态 | 随实现维护；API 规则见 [api.md](api.md)，模板规则见 [templates.md](templates.md)。文末记录为历史变更，不覆盖当前协议。 |
 | 代码版本 | podium 0.1.0（S0-S6 全阶段合入后的 main） |
 | 权威性 | 架构与实现的权威描述；与早期设计文档冲突时以本文为准 |
 
@@ -13,7 +13,7 @@ podium（讲台）是 conductor 生态的本地服务端：对下按冻结协议
 - 单进程 asyncio；aiohttp（HTTP + WS 同端口，默认 `0.0.0.0:4099`）；aiosqlite（SQLite WAL，默认 `$HOME/.conductor/podium/podium.db`）；
 - Web 界面由 workspace 成员 musical 提供（React + Vite，静态产物经 sys.path 探测发现），由 podium 挂载在 `/web/` 路径前缀下；
 - 日志 `$HOME/.conductor/podium/logs/podium.log`，5 MiB × 3 轮转；控制台只输出人类可读的启动 / 关停信息；
-- 交付形态：PyInstaller 单一二进制（`podium.spec`），由 uv workspace 成员 `podium/` 构建。
+- 交付形态：PyInstaller onedir 目录（`podium.spec`，可执行文件与运行依赖一起分发），由 uv workspace 成员 `podium/` 构建。
 
 ## 2. 模块树（实际代码）
 
@@ -419,7 +419,7 @@ podium **不 import** baton 包（测试亦不 import——聚合对齐用同源
 ## 10. 部署与安装
 
 podium 的正式安装方案（独立安装脚本 + 用户级系统服务 + `share/web` 布局）见
-`.opencode/plans/req-podium-install-service-design.md`（定稿）。本节只摘要与本
+[installer/README.md](../../installer/README.md)；macOS 应用与 DMG 见 [stand/README.md](../../stand/README.md)。本节只摘要与本
 文相关的事实；安装脚本不属于 podium 包，§2 模块树不包含它们。
 
 ### 10.1 发布包结构

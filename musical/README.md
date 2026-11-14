@@ -36,7 +36,7 @@ musical/
 │       ├── main.tsx              # 入口：挂载 + 应用本地存储的皮肤与密度
 │       ├── router.tsx            # createHashRouter 路由表（hash 路由；#/_dev/* 仅 DEV 注册）
 │       ├── styles/
-│       │   ├── tokens.css        # 设计变量 → CSS 自定义属性（三皮肤 × 两密度）
+│       │   ├── tokens.css        # Design tokens: eight built-in skins, custom skins, fixed density
 │       │   ├── fonts.css         # @fontsource 字体引入（本地内置，离线可用）
 │       │   └── base.css          # 全局基础样式（重置、文字规范类、滚动条拇指、fixture 禁过渡）
 │       ├── stores/
@@ -353,6 +353,8 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **U9 全量像素回归（2026-10-28）**：24 张页面图 + 14 张组件图全部通过（页面图按各里程碑已确认偏差线，组件图按各定标线；逐图实测占比与 diff 叠层归档 `visual/calibration/u9/`）；`visual:self` 三皮肤基线零漂移（S3.1.2 因基准重导出 + fixture 两行化，三皮肤基线按纪律同步刷新后归零）。
 
 ## U9 走查留档（2026-10-28，端到端验收）
+
+本节记录当时的验证结果，不表示当前构建或界面规范。构建产物不提交；当前皮肤与密度规则见 [设计规范](../designs/web/design-spec.md)。
 
 一次性 playwright 脚本（`$HOME/.agents/tmp/u9-e2e/walkthrough.mjs`，不进 npm 测试工程）对真实 podium + dev 构建跑全量走查，**80/80 通过**（结果 JSON 与截图在 `$HOME/.agents/tmp/u9-e2e/`）：
 

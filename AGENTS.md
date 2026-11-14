@@ -8,51 +8,46 @@
 
 ### 1. 目录结构
 
-```
+```text
 conductor/
-├── pyproject.toml        # uv workspace 根：定义 workspace 成员 + 根包的依赖、构建与工具配置（ruff / pytest）
-├── README.md             # 项目说明
-├── AGENTS.md             # 本文件：开发规范
-├── .gitignore            # 版本库忽略规则
-├── baton/                # baton 子项目：agent wrapper（独立打包子项目，详见 baton/README.md）
-│   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
-│   ├── README.md
-│   ├── docs/             # architecture / report-protocol-v1 / providers
-│   ├── src/baton/        # baton 源码（src 布局）
-│   └── tests/            # baton 测试（含 fake_agent / fixtures）
-├── podium/               # podium 子项目：本地服务端（讲台），SQLite 存储，HTTP + WebSocket，按 turn spawn baton（独立打包子项目，详见 podium/README.md）
-│   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
-│   ├── README.md
-│   ├── docs/             # architecture / api（S6 定稿；api.md 为 podium API 权威源）
-│   ├── src/podium/       # podium 源码（src 布局）
-│   └── tests/            # podium 测试
-├── musical/              # musical 子项目：Web 界面（单独目录、单独打包，详见 musical/README.md）
-│   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
-│   ├── README.md
-│   ├── frontend/         # 前端源码（React + Vite + TypeScript，npm 工程）
-│   ├── src/conductor/musical/  # 构建产物目录（不入库，npm run build 生成；只有 __init__.py 入库），wheel 安装到 conductor/musical/
-│   └── tests/            # musical 测试（产物布局校验）
-├── stand/                # stand 子项目：macOS 菜单栏应用（谱架），Swift 工程，不参与 uv workspace，构建走自身脚本（详见 stand/README.md）
-│   ├── Package.swift     # Swift Package 定义（最低 macOS 13，Stand/StandKit/StandTests 三个目标）
-│   ├── README.md
-│   ├── Sources/Stand/    # 应用入口与面板（SwiftUI）
-│   ├── Sources/StandKit/ # 核心逻辑（环境解析、配置读写、进程托管）
-│   ├── Tests/StandTests/ # 单元测试（swift test）
-│   └── scripts/          # build-app.sh 等构建脚本
-├── src/
-│   └── conductor/        # 根包源码（src 布局，避免打包安装前的导入歧义）
-│       ├── __init__.py
-│       ├── __main__.py   # 程序入口（PyInstaller 打包指向这里）
-│       ├── core/         # 编排核心：workflow 引擎、Agent 调度逻辑
-│       ├── agents/       # 各类 Agent 的接入与实现
-│       └── server/       # 服务端 / 底层逻辑（本地 server 已由 podium/ 子项目承担，此处留给编排层后续使用）
-├── tests/                # 根包测试，目录结构与 src/conductor 保持对应
-├── installer/            # 安装与卸载脚本（install.sh / uninstall.sh / install.ps1 / uninstall.ps1 / podium-start.ps1，随发布包分发）
-├── web/  docs/           # 后续
-└── .opencode/            # 本地工作区（临时文件、状态记录），禁止提交
+├── pyproject.toml            # uv workspace, dependencies and shared tool settings
+├── uv.lock
+├── README.md
+├── AGENTS.md
+├── VERSION.md
+├── baton/                    # Agent wrapper; independent workspace package
+│   ├── pyproject.toml
+│   ├── docs/                 # Protocol, architecture, providers and metadata
+│   ├── src/baton/            # Providers, protocol helpers, runtime and CLI
+│   └── tests/
+├── podium/                   # SQLite storage, HTTP/WebSocket API and orchestration
+│   ├── pyproject.toml
+│   ├── docs/                 # api.md and templates.md own their protocols
+│   ├── src/podium/
+│   └── tests/
+├── musical/                  # Web package and frontend project
+│   ├── pyproject.toml
+│   ├── frontend/             # React, Vite, TypeScript and visual checks
+│   ├── src/conductor/musical/ # Generated web assets; only __init__.py is tracked
+│   └── tests/
+├── stand/                    # macOS menu bar app; separate Swift package
+│   ├── Package.swift
+│   ├── Sources/Stand/
+│   ├── Sources/StandKit/
+│   ├── Tests/StandTests/
+│   └── scripts/
+├── src/conductor/            # Root package version and CLI entry point
+├── tests/                    # Root package, CI, installer and policy tests
+├── conftest.py               # Isolated pytest temporary directories
+├── designs/                  # Web/mobile design specifications and images
+├── installer/                # Release assembly, installation and removal scripts
+├── ci/                       # Build image, versioning and release scripts
+├── baton.spec                # PyInstaller onedir bundle
+├── podium.spec               # PyInstaller onedir bundle
+└── .gitlab-ci.yml            # Checks, packaging and releases
 ```
 
-构建组织为 **uv workspace**：根 `pyproject.toml` 定义成员（`members`），每个成员拥有各自的 `pyproject.toml` 并独立打包（baton / podium 各自打包为单一二进制）。成员的 `pyproject.toml` 只放项目元数据与依赖；ruff / pytest 等工具配置统一放在根 `pyproject.toml`，开发环境用根目录 `uv sync` 一次装全。
+构建组织为 **uv workspace**：根 `pyproject.toml` 定义成员（`members`），每个成员拥有各自的 `pyproject.toml` 并独立打包（baton / podium 各自打包为 PyInstaller onedir 目录）。成员的 `pyproject.toml` 只放项目元数据与依赖；ruff / pytest 等工具配置统一放在根 `pyproject.toml`，开发环境用根目录 `uv sync` 一次装全。
 
 ### 2. 基本要求
 

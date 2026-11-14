@@ -21,7 +21,7 @@ uv sync
 uv run baton --help
 ```
 
-正式发布时用 PyInstaller 打包为单一二进制（打包细节在后续阶段交付）。
+正式发布使用仓库根目录的 `baton.spec` 构建 PyInstaller onedir 目录；可执行文件与依赖必须一起分发。Linux 发布包由 [installer](../installer/README.md) 组装，macOS 发布包由 [stand](../stand/README.md) 组装为包含 baton 与 podium 的 DMG。
 
 ## 命令
 
@@ -73,7 +73,7 @@ baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [-
 baton providers list
 ```
 
-内部排障：查看内置 catalog 与本机安装状态。内置条目目前为 opencode / zcode / kimi 三个；kimi 的二进制官方安装在 `~/.kimi-code/bin/kimi`，未加入 PATH 时用本地覆盖 command 指向该绝对路径。
+内部排障：查看内置 catalog 与本机安装状态。内置条目目前为 opencode / zcode / kimi / cursor / codex 五个；kimi 的二进制官方安装在 `~/.kimi-code/bin/kimi`，未加入 PATH 时用本地覆盖 command 指向该绝对路径。
 
 ### doctor
 

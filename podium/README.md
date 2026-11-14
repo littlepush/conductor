@@ -1,5 +1,7 @@
 # podium
 
+下文输出中的版本号仅为示例；实际版本以 `podium --version`、`baton --version` 和 `/api/health` 返回值为准。
+
 podium（**讲台**）是 conductor 的**本地服务端**——指挥家站立的位置，与指挥棒 [baton](../baton/README.md) 对应：对下按冻结协议托管 baton 子进程（每个 turn 一个进程），对上向 web ui / 移动端 / 编排层提供 HTTP + WebSocket 接口。
 
 一句话职责：**接收任务发布 → spawn baton → 收流式事件 → 实时分发 + 归一化落库 → 提供历史查询与 provider 能力查询**。

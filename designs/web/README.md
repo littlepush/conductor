@@ -13,7 +13,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `screens/` | 36 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
-| `components/` | 17 个组件定稿图，每张对应一个可复用组件（C 开头） |
+| `components/` | 21 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
 | `navigation.md` | 页面导航地图：每个页面有什么控件、点了去哪 |
@@ -82,6 +82,9 @@
 | `C-List_Editor.png` | 320 × 85 | 列表值编辑器 |
 | `C-Logo_Mark_17.png` | 17 × 17 | 顶栏用图标 |
 | `C-Logo_Mark_40.png` | 40 × 40 | 空态用图标 |
+| `C-Composer-Human_Takeover.png` | 800 × 158 | 人工步骤输入区 |
+| `C-Human_Banner-Declared_Input.png` | 760 × 154 | 人工输入步骤提示 |
+| `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | 人工枚举选择 |
 
 ## 使用规则
 

@@ -14,11 +14,11 @@ Conductor 生态由五部分组成：
 | --- | --- | --- |
 | **podium** | 本地 server（讲台）：SQLite 存储，对外提供 HTTP + WebSocket，按 turn spawn baton | [`podium/`](podium/README.md) |
 | **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
-| **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin）。**页面全部实施完成（U1–U9）**：29 张页面定稿图 + 14 个组件按 designs/web 定稿落地，三皮肤 × 两密度，像素对比全量回归通过 | [`musical/`](musical/README.md) |
+| **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin）。支持桌面与移动端 Web 页面、八套内置皮肤及自定义皮肤；密度为固定值。当前设计与尚未同步的图稿见 [designs/web](designs/web/README.md) | [`musical/`](musical/README.md) |
 | **stand** | macOS 菜单栏应用（谱架）：常驻菜单栏托管 podium（开机自启、登录环境解析、崩溃重启），一键打开 Web 控制台，查看统计与在途任务；macOS 发布形态为 DMG（Conductor.app，拖入应用程序即装） | [`stand/`](stand/README.md) |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`）。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`）。baton 与 podium 各自以 PyInstaller 打包为 onedir 目录（可执行文件与运行依赖一起分发）（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
 
 ## 功能
 
@@ -32,7 +32,7 @@ Conductor 生态由五部分组成：
   模板经 [podium 的 /api/templates](podium/docs/api.md) 管理，DSL 规范见
   [podium/docs/templates.md](podium/docs/templates.md)。
 - **多 Agent 协作**：不同的 Agent 各有所长，在编排下互相配合，共同推进任务。
-- **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付，并行执行已交付（步骤 `mode: "parallel"` + 模板 `max_parallel` + `join: "any"`，设计见 `.opencode/plans/req-orchestration-fork-join-parallel-design.md` §4.3）
+- **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付，并行执行已交付（步骤 `mode: "parallel"` + 模板 `max_parallel` + `join: "any"`，规则见 [模板协议](podium/docs/templates.md) 的分流与汇聚章节）
 - **统一交付**：无论中间经过多少个 Agent，最终向用户交付一个完整的任务结果。
 - **扩展配置统一管理（已交付）**：MCP 服务器（支持「公共值 + 按 provider 覆盖」的通用
   差异化机制）、AGENTS.md（全局段 + 各 provider 差异段）、skills 技能包
