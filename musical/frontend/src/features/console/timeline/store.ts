@@ -283,11 +283,10 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
           hydrated: { ...get().hydrated, [key]: true },
           inflight: { ...get().inflight, [key]: false },
         });
-        // 已终态的 turn（历史）立即补产物/转移
-        if (next && isTerminalStatus(next.turns[turnId].turn.status)) {
-          for (const job of next.turns[turnId].jobs) {
-            maybeEnrich(set, get, server, sessionId, turnId, job);
-          }
+        // 整个 turn 仍在运行或等待时，已完成步骤也可能保存了产物。
+        // 历史加载不会重放 job 帧，因此这里与实时步骤完成共用加载逻辑。
+        for (const job of next.turns[turnId].jobs) {
+          maybeEnrich(set, get, server, sessionId, turnId, job);
         }
       } catch {
         set({ inflight: { ...get().inflight, [key]: false } });

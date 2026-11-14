@@ -298,6 +298,36 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     };
   }
 
+  it.each(["running", "waiting", "completed"] as const)(
+    "restores artifacts when reopening a %s turn with completed steps",
+    async (status) => {
+      const turn = makeTurn({ turn_id: "tn_1", status });
+      const artifact = { name: "design.result", value: "saved result" };
+      const transition = { id: 1, turn_id: "tn_1" };
+      const jobs = [makeJob(), makeJob({ job_id: "jb_2", seq: 2, status: "running" })];
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const endpoint = String(input).split("/").pop();
+        const items = endpoint === "jobs" ? jobs : endpoint === "artifacts" ? [artifact] : [transition];
+        return { ok: true, status: 200, text: async () => JSON.stringify({ items }) } as Response;
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      // Reload and close/reopen both start with an empty session store.
+      for (let open = 0; open < 2; open += 1) {
+        useTimelineStore.getState().ingestFrames(SERVER, "cs_1", [
+          { frame: "turn", turn_id: turn.turn_id, turn },
+        ]);
+        await vi.waitFor(() => {
+          const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+          expect(entry.artifacts).toEqual([artifact]);
+          expect(entry.transitions).toEqual([transition]);
+        });
+        useTimelineStore.getState().resetSession("srv_local", "cs_1");
+      }
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/artifacts"))).toHaveLength(2);
+    },
+  );
+
   /** 按端点区分返回的 fetch 桩：统计 …/artifacts 的调用次数（重拉断言依据）。
    *  注意补上 status / text——request.ts 的 parseBody 走 text() 而不是 json()。 */
   function stubFetchCounting(): { artifactCalls: () => number } {
