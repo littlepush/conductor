@@ -1067,6 +1067,8 @@ class Store:
         wait_kind: str | None = None,
         waiting_request_json: str | None = None,
         inputs_json: str | None = None,
+        attempt_no: int | None = None,
+        previous_job_id: str | None = None,
     ) -> None:
         """Insert the job row (starting at pending; the prompt original text is stored as JSON, the reproduction basis).
 
@@ -1079,13 +1081,17 @@ class Store:
         spawns with (single turns; NULL for orchestration steps, Issue #21).
         inputs_json is the input snapshot of this job's prompt assembly (which
         keys were read / missing — the observability record of what the step
-        saw; NULL for jobs without an assembly).
+        saw; NULL for jobs without an assembly). attempt_no / previous_job_id
+        record the multi-candidate attempts of an agent step (1-based position
+        within one step entry; the failed job this attempt replaced; NULL
+        elsewhere).
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
-            " status, created_at, wait_kind, waiting_request_json, inputs_json)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, created_at, wait_kind, waiting_request_json, inputs_json,"
+            " attempt_no, previous_job_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -1106,6 +1112,8 @@ class Store:
                 wait_kind,
                 waiting_request_json,
                 inputs_json,
+                attempt_no,
+                previous_job_id,
             ),
         )
         await self._commit()

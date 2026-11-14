@@ -55,6 +55,7 @@ from podium.conductor.jobs import (
 )
 from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
+from podium.conductor.templates import step_provider_candidates
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store, duration_ms
@@ -737,13 +738,19 @@ class TurnManager:
         # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
         body: dict = json.loads(template_row["body_json"])
-        # The entry provider recorded on the turn row (C6): the agent step's own declaration
-        # (guaranteed non-empty by the write-time validation), or an empty-string placeholder for
-        # built-in entry steps. Publishing does not validate templates (write time is the only
-        # validation point, Issue #201); an entry step of a legacy template without a provider
-        # fails at execution with provider_missing, not here.
+        # The entry provider recorded on the turn row (C6): the entry agent step's first
+        # provider candidate (the old single format reads as its own single candidate), or an
+        # empty-string placeholder for built-in entry steps. Publishing does not validate
+        # templates (write time is the only validation point, Issue #201); an entry step of a
+        # legacy template without a provider fails at execution with provider_missing, not here.
+        # A mid-turn switch to a later candidate never rewrites this value: the cross-orchestration
+        # identity stays pinned to the first candidate, so republishing the same template
+        # resolves the same identity and adds no bridge background.
+        entry_candidates = step_provider_candidates(
+            (body.get("steps") or {}).get(body.get("entry")) or {}
+        )
         entry_provider = (
-            ((body.get("steps") or {}).get(body.get("entry"), {}).get("provider"))
+            (entry_candidates[0]["provider"] if entry_candidates else None)
             or default_provider
             or ""
         )

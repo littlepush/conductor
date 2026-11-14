@@ -687,3 +687,84 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
             placeholder is not None
         ):  # None after the engine releases the terminal state — a normal path
             assert placeholder.orchestration.user_cancel_requested is True
+
+
+# ---- agent 步骤多 provider 候选：入口身份取第一候选（C6）----
+
+
+PROVIDERS_TEMPLATE = {
+    "name": "demo-providers",
+    "entry": "a",
+    "steps": {
+        "a": {
+            "providers": [{"provider": "fake"}, {"provider": "kimi"}],
+            "config": "做 A",
+            "routing": [{"when": True, "to": "end"}],
+        },
+    },
+}
+
+
+class FirstAttemptFailsRunner(ScriptedRunner):
+    """第一家（fake）的第一次尝试按额度不足失败，后续尝试走正常成功路径。"""
+
+    def __init__(self, real_runner, outputs: dict[str, str]) -> None:
+        super().__init__(real_runner, outputs)
+        self._switched = False
+
+    async def run_job(self, ctx, *, retry_decider=None):
+        if (
+            ctx.conversation == "a"
+            and ctx.provider == "fake"
+            and ctx.job_id is not None
+            and not self._switched
+        ):
+            self._switched = True
+            store = self.real._store  # noqa: SLF001 - test wiring
+            await store.update_job(
+                ctx.job_id,
+                status="error",
+                error_code="quota_exceeded",
+                error_message="insufficient quota",
+                finished_at=ctx.created_at,
+            )
+            await self.real._publish_job_frame(ctx)  # noqa: SLF001
+            return JobOutcome(status="error")
+        return await super().run_job(ctx, retry_decider=retry_decider)
+
+
+@pytest.mark.asyncio
+async def test_providers_entry_identity_stays_first_candidate(podium_config, tmp_path) -> None:
+    """发布身份取入口步骤的第一候选；中途切换不改写 turn provider，
+    job 行带 attempt_no / previous_job_id 供 API 展示。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, PROVIDERS_TEMPLATE)
+        switching = FirstAttemptFailsRunner(pod.turn_manager._runner, {"a": "第二家完成"})  # noqa: SLF001
+        pod.turn_manager._runner = switching  # noqa: SLF001
+        pod.turn_manager._engine._runner = switching  # noqa: SLF001
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions",
+            json={
+                "conductor_template": "demo-providers",
+                "workdir": str(tmp_path),
+                "text": "用户输入",
+            },
+        )
+        assert status == 202
+        session_id, turn_id = body["session_id"], body["turn_id"]
+        row = await wait_turn(pod.store, turn_id)
+        assert row["status"] == "completed"
+        # 入口身份 = 第一候选（fake），中途切到 kimi 不改写
+        assert row["provider"] == "fake"
+        assert pod.turn_manager.turn_identity(row) == "demo-providers:fake"  # noqa: SLF001
+        # job 行：同一 step 两次尝试，attempt 链完整
+        status, jobs = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
+        )
+        assert status == 200 and jobs["total"] == 2
+        first, second = jobs["items"]
+        assert first["provider"] == "fake" and first["status"] == "error"
+        assert first["attempt_no"] == 1 and first["previous_job_id"] is None
+        assert second["provider"] == "kimi" and second["status"] == "completed"
+        assert second["attempt_no"] == 2 and second["previous_job_id"] == first["job_id"]

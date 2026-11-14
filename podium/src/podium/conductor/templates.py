@@ -667,6 +667,31 @@ def _validate_loop_count_detector(
         )
 
 
+def step_provider_candidates(step: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ordered provider candidates of an agent step (a pure reader of saved templates; no validation).
+
+    The old single format reads as one candidate built from the step's four
+    fields; the providers list format reads as the declared list. Both shapes
+    were validated at the write entries; the runtime consumes the result as-is.
+    Malformed items cannot exist in validated data; dropping them keeps a
+    corrupted body failing as provider_missing instead of crashing.
+    """
+    declared = step.get("providers")
+    if isinstance(declared, list) and declared:
+        return [dict(item) for item in declared if isinstance(item, dict)]
+    provider = step.get("provider")
+    if isinstance(provider, str) and provider != "":
+        return [
+            {
+                "provider": provider,
+                "agent": step.get("agent"),
+                "model": step.get("model"),
+                "thought_level": step.get("thought_level"),
+            }
+        ]
+    return []
+
+
 def _validate_provider_candidates(
     step: dict[str, Any],
     *,

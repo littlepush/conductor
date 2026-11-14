@@ -844,3 +844,65 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
+
+
+# ---- 多 provider 候选步骤的异常接续 ----
+
+
+@pytest.mark.asyncio
+async def test_engine_resume_from_provider_step_starts_at_first_candidate(store) -> None:
+    """on_abnormal_exit=resume 的接续 turn 从断开步骤重跑时，候选从第一家重新开始：
+    新 turn 的尝试链不继承上一 turn 已试到第几家。"""
+    await make_session(store)
+    template = make_template(
+        steps={
+            "a": {
+                "providers": [{"provider": "kimi"}, {"provider": "codex"}],
+                "config": "做 A",
+                "routing": [{"when": True, "to": "b"}],
+            },
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "extra_inputs": ["a.step_response"],
+                "routing": [{"when": True, "to": "c"}],
+            },
+            "c": {
+                "provider": "fake",
+                "config": "做 C",
+                "extra_inputs": ["b.step_response"],
+            },
+        }
+    )
+    prev = await make_turn(store, "t1", template=template)
+    # 上一 turn：a 的两家候选都失败（尝试链完整记录）
+    await add_job(store, "t1", step_id="a", seq=1, status="error")
+    await add_job(store, "t1", step_id="a", seq=2, status="error")
+    plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None and plan.start_step == "a"
+
+    await make_turn(store, "t2", template=template, status="pending", resumed_from="t1")
+    runner = FakeRunner(store)
+    runner.script("a", (["A 由第一家完成"], "completed"))
+    runner.script("b", (["B 的输出"], "completed"))
+    runner.script("c", (["C 的输出"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的输入"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row = await store.get_turn("t2")
+    assert row is not None and row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn("t2")
+    step_a_jobs = [job for job in jobs if job["step_id"] == "a"]
+    # 从第一候选重新开始：attempt_no=1、previous_job_id 为空、provider 是第一家
+    assert len(step_a_jobs) == 1
+    assert step_a_jobs[0]["provider"] == "kimi"
+    assert step_a_jobs[0]["attempt_no"] == 1
+    assert step_a_jobs[0]["previous_job_id"] is None
+    assert "## a.step_response\nA 由第一家完成" in runner.prompts[1][1]

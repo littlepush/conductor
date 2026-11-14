@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -190,7 +190,15 @@ CREATE TABLE IF NOT EXISTS jobs (
     model               TEXT,
     -- schema v17: the input snapshot of this job's prompt assembly (which keys were
     -- read / missing; JSON list) — the observability record of "what did this step see"
-    inputs_json        TEXT
+    inputs_json        TEXT,
+    -- schema v22: the multi-candidate attempt records of an agent step job.
+    -- attempt_no is the 1-based position within one step entry (a re-entry of the
+    -- step starts from 1 again); previous_job_id points at the failed attempt this
+    -- one replaced (NULL on the first attempt). Both stay NULL on non-agent-step
+    -- jobs (human / detector / for_each / formatter / the simple turn's _main) and
+    -- on rows written before this schema.
+    attempt_no         INTEGER,
+    previous_job_id    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -829,6 +837,12 @@ class Database:
             await self._add_column_if_missing(
                 "queued_tasks", "auto_choose_enabled", "INTEGER NOT NULL DEFAULT 0"
             )
+        if version is not None and version < 22:
+            # v21 -> v22: agent 步骤多 provider 候选的尝试记录两列（attempt_no /
+            # previous_job_id，可空加列，逐列先查存在性，幂等）。旧行与其它 kind 的
+            # 任务行两列为 NULL，读取方按"NULL = 非候选尝试（等价第 1 次）"消费。
+            await self._add_column_if_missing("jobs", "attempt_no", "INTEGER")
+            await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

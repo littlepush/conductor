@@ -940,7 +940,7 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == SCHEMA_VERSION == 21
+    assert await read_schema_version(path) == SCHEMA_VERSION == 22
     artifact_columns = await _columns(conn, "artifacts")
     assert {"consume", "consumed_cohort", "consumed_at", "version"} <= set(artifact_columns)
     assert "inputs_json" in (await _columns(conn, "jobs"))

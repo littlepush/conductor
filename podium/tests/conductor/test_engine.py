@@ -2748,3 +2748,399 @@ async def test_builtin_agent_once_and_detector_loop_independent(store: Store) ->
     assert "## check.step_response\ntrue" in b_prompt
     assert "# Input Data" not in c_prompt
     assert (await store.get_artifact(turn_id, "check.loop"))["consume"] == "always"
+
+
+# ---- agent 步骤多 provider 候选（顺序切换）----
+
+
+def make_providers_template(candidates: list, *, step_overrides: dict | None = None) -> dict:
+    """单步模板：agent 步骤 a 使用 providers 候选列表，路由直达 end。"""
+    step = {
+        "providers": candidates,
+        "config": "做 A",
+        "routing": [{"when": True, "to": "end"}],
+    }
+    step.update(step_overrides or {})
+    return {"name": "t", "entry": "a", "steps": {"a": step}}
+
+
+async def run_providers_turn(store: Store, runner, template: dict) -> str:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    if runner.submit_value is None:
+        runner.submit_value = FakeRunner.AUTO_SUBMIT
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    return turn_id
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_on_error_tries_next_candidate(store) -> None:
+    """第一家 error（额度不足类）→ 切第二家继续；两家 job 同一 iteration，
+    attempt_no / previous_job_id 记录尝试链；只有成功 job 的正文进 step_response。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": ["first provider gave up"], "status": "error", "error_code": "quota_exceeded"},
+        (["second provider finished the step"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["provider"] for j in jobs] == ["kimi", "codex"]
+    first, second = jobs
+    assert first["status"] == "error" and first["error_code"] == "quota_exceeded"
+    assert first["attempt_no"] == 1 and first["previous_job_id"] is None
+    assert second["status"] == "completed"
+    assert second["attempt_no"] == 2
+    assert second["previous_job_id"] == first["job_id"]
+    assert first["iteration"] == second["iteration"] == 1
+    assert first["step_id"] == second["step_id"] == "a"
+    # 只有成功 job 的正文写入步骤产物；失败尝试的正文不进产物
+    artifact = await store.get_artifact(turn_id, "a.step_response")
+    assert artifact["content"] == "second provider finished the step"
+    # 每次尝试的提示词都带自己 provider 的环境说明
+    assert "as the kimi agent" in first["prompt_json"]
+    assert "as the codex agent" in second["prompt_json"]
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_on_failed_startup_error(store) -> None:
+    """启动失败（failed / startup_check_failed）同样切换到下一家。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "failed", "error_code": "startup_check_failed"},
+        (["recovered"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["status"] for j in jobs] == ["failed", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_on_unexpected_incomplete(store) -> None:
+    """进程意外退出产生的 incomplete（无取消 / 超时原因）也切换。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "incomplete"},
+        (["done by the second provider"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["status"] for j in jobs] == ["incomplete", "completed"]
+
+
+@pytest.mark.asyncio
+async def test_provider_no_switch_on_max_tokens_completion(store) -> None:
+    """正常结束（含 stop_reason=max_tokens 的 completed 口径）不切换：只有一次尝试。"""
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["reached the length cap"], "completed"))
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
+    assert jobs[0]["attempt_no"] == 1
+
+
+@pytest.mark.asyncio
+async def test_provider_no_switch_on_step_timeout(store) -> None:
+    """步骤超时（job 状态 cancelled、无取消标记）不切换：超时是步骤的截止时间。"""
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["too slow"], "cancelled"), (["never runs"], "completed"))
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "step_cancelled"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
+
+
+@pytest.mark.asyncio
+async def test_provider_no_switch_on_user_cancel(store) -> None:
+    """用户取消标记置位后不切换：取消优先于候选切换。"""
+
+    class CancellingRunner(FakeRunner):
+        async def _execute_once(self, ctx, key):
+            outcome = await super()._execute_once(ctx, key)
+            if ctx.orchestration is not None:
+                ctx.orchestration.user_cancel_requested = True
+            return outcome
+
+    runner = CancellingRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["never runs"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "cancelled"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
+
+
+@pytest.mark.asyncio
+async def test_provider_no_switch_on_turn_deadline(store) -> None:
+    """turn 总超时标记置位后不切换。"""
+
+    class DeadlineRunner(FakeRunner):
+        async def _execute_once(self, ctx, key):
+            outcome = await super()._execute_once(ctx, key)
+            if ctx.orchestration is not None:
+                ctx.orchestration.deadline_exceeded = True
+            return outcome
+
+    runner = DeadlineRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["never runs"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1 and jobs[0]["provider"] == "kimi"
+
+
+@pytest.mark.asyncio
+async def test_provider_all_candidates_failed_lists_every_attempt(store) -> None:
+    """全部候选失败：turn 错误信息列出每家 provider 与失败原因，错误码取最后一家。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        {"texts": [], "status": "failed", "error_code": "startup_check_failed"},
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "startup_check_failed"
+    message = row["error_message"] or ""
+    assert "after 2 provider attempts" in message
+    assert "kimi: quota_exceeded" in message
+    assert "codex: startup_check_failed" in message
+    assert "the orchestration stops (failures bypass routing)" in message
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert jobs[1]["attempt_no"] == 2 and jobs[1]["previous_job_id"] == jobs[0]["job_id"]
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None:
+    """第二家成功：下游步骤读到成功 job 的产物；turn 用量聚合含失败尝试的用量。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["step a done"], "completed"),
+    )
+    runner.script("step", "b", (["step b saw the artifact"], "completed"))
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "providers": [{"provider": "kimi"}, {"provider": "codex"}],
+                "config": "做 A",
+                "routing": [{"when": True, "to": "b"}],
+            },
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "extra_inputs": ["a.step_response"],
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+    }
+    turn_id = await run_providers_turn(store, runner, template)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    b_prompt = runner.executions[-1]["prompt"]
+    assert "## a.step_response\nstep a done" in b_prompt
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs] == ["a", "a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_provider_reentry_restarts_from_first_candidate(store) -> None:
+    """步骤重入（路由回到该步骤）：候选从第一家重新开始，不继承上次的进度。"""
+    runner = FakeRunner(store)
+    # 第一次进入：第一家失败、第二家成功（路由回到 a 重入）；第二次进入：第一家就成功
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["done by the second candidate"], "completed"),
+        (["done again by the first candidate"], "completed"),
+    )
+    template = {
+        "name": "t",
+        "entry": "loop",
+        "steps": {
+            "loop": {
+                "type": "loop_count_detector",
+                "watch": "a",
+                "limit": 2,
+                "routing": [
+                    {
+                        "when": [{"output": "loop", "op": "match", "value": False}],
+                        "to": "a",
+                    },
+                    {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"},
+                ],
+            },
+            "a": {
+                "providers": [{"provider": "kimi"}, {"provider": "codex"}],
+                "config": "做 A",
+                "routing": [{"when": True, "to": "loop"}],
+            },
+        },
+    }
+    turn_id = await run_providers_turn(store, runner, template)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", row["error_message"]
+    jobs = await store.list_jobs_by_turn(turn_id)
+    step_jobs = [j for j in jobs if j["step_id"] == "a"]
+    assert [j["provider"] for j in step_jobs] == ["kimi", "codex", "kimi"]
+    assert [j["iteration"] for j in step_jobs] == [1, 1, 2]
+    assert [j["attempt_no"] for j in step_jobs] == [1, 2, 1]
+    assert step_jobs[2]["previous_job_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_provider_formatter_uses_successful_provider(store) -> None:
+    """模板级 formatter 未声明 provider 时，用实际成功的那家执行格式化。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["the value"], "completed"),
+    )
+    runner.submit_value = FakeRunner.AUTO_SUBMIT
+    template = make_providers_template(
+        [{"provider": "kimi"}, {"provider": "codex"}],
+        step_overrides={
+            "outputs": [{"name": "v", "format": {"type": "enum", "values": ["the value", "other"]}}]
+        },
+    )
+    turn_id = await run_providers_turn(store, runner, template)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", row["error_message"]
+    formatter_jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["kind"] == "formatter"]
+    assert len(formatter_jobs) == 1
+    assert formatter_jobs[0]["provider"] == "codex"
+
+
+@pytest.mark.asyncio
+async def test_provider_step_timeout_deadline_carries_across_attempts(store) -> None:
+    """步骤级超时是整个进入的截止时间：切换不重置。第一家耗掉 0.2 秒后失败，
+    传给第二次尝试的超时是剩余时间（约 0.05 秒），不是重新计的 0.25 秒。"""
+
+    class TimedRunner(FakeRunner):
+        """第一家执行耗时 0.2 秒再失败（模拟额度报错前的长时间运行）。"""
+
+        async def _execute_once(self, ctx, key):
+            if ctx.provider == "kimi":
+                await asyncio.sleep(0.2)
+            return await super()._execute_once(ctx, key)
+
+    runner = TimedRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "error_code": "quota_exceeded"},
+        (["second attempt"], "completed"),
+    )
+    template = make_providers_template(
+        [{"provider": "kimi"}, {"provider": "codex"}],
+        step_overrides={"timeout_seconds": 0.25},
+    )
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    # 记录每次尝试拿到的超时预算（切换后必须是剩余时间）
+    timeouts_seen: list[float | None] = []
+    original_run_with_timeout = engine._run_with_step_timeout
+
+    async def spying_run_with_timeout(jctx, decider, timeout_seconds):
+        timeouts_seen.append(timeout_seconds)
+        return await original_run_with_timeout(jctx, decider, timeout_seconds)
+
+    engine._run_with_step_timeout = spying_run_with_timeout  # noqa: SLF001
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", row["error_message"]
+    assert len(timeouts_seen) == 2
+    assert timeouts_seen[0] is not None and timeouts_seen[0] <= 0.25
+    # 第二次的预算 = 0.25 - 第一次已耗时间（远小于重新计的 0.25，也严格大于 0）
+    assert timeouts_seen[1] is not None and timeouts_seen[1] < 0.15
+
+
+@pytest.mark.asyncio
+async def test_provider_single_format_writes_attempt_fields(store) -> None:
+    """旧单 provider 格式按单候选执行，job 行同样带 attempt_no=1（previous_job_id 为空）。"""
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["done"], "completed"))
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "end"}]}
+        },
+    }
+    turn_id = await run_providers_turn(store, runner, template)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 1
+    assert jobs[0]["provider"] == "fake"
+    assert jobs[0]["attempt_no"] == 1
+    assert jobs[0]["previous_job_id"] is None

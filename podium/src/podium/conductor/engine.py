@@ -88,6 +88,7 @@ from podium.conductor.templates import (
     FOR_EACH_TYPE,
     LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
+    step_provider_candidates,
     step_routing_tables,
 )
 from podium.ids import new_job_id, now_ts
@@ -627,6 +628,14 @@ class Engine:
             extracted_output = None
             prev_output: str | None = None
             human_request: dict | None = None
+            # The provider of the current attempt (set by the agent-step block; the
+            # successful one is the formatter's fallback executor). Other step kinds
+            # declare no provider.
+            provider: str | None = None
+            # Per failed provider attempt of this step entry (the multi-candidate
+            # switch): "provider: reason" summaries for the all-candidates-failed
+            # turn message; empty for every other step kind
+            attempt_summaries: list[str] = []
             branch_ctxs: list[ActiveTurn] = []
             try:
                 if branch_resume_job is not None:
@@ -1068,11 +1077,12 @@ class Engine:
                         conversation = (
                             "item_" + hashlib.blake2s(identity.encode(), digest_size=12).hexdigest()
                         )
-                    # The step's own declaration only (write-time validation guarantees it for saved
-                    # templates, Issue #201); no session-default fallback. The branch below stays as
-                    # the execution result for legacy templates lacking a provider — not a validation.
-                    provider = step.get("provider")
-                    if not provider:
+                    # The candidates come from the step's own declaration only (write-time
+                    # validation guarantees the shape for saved templates, Issue #201); no
+                    # session-default fallback. The guard below stays as the execution
+                    # result for legacy templates lacking a provider — not a validation.
+                    candidates = step_provider_candidates(step)
+                    if not candidates:
                         return _branch_result(
                             item,
                             current_step,
@@ -1085,8 +1095,6 @@ class Engine:
                                 f"step {current_step}: no provider could be resolved",
                             ),
                         )
-                    seq_box["value"] += 1
-                    seq = seq_box["value"]
                     iterations[current_step] = iterations.get(current_step, 0) + 1
 
                     # ---- three-part assembly (§4.1): inputs are read per the declared
@@ -1125,7 +1133,13 @@ class Engine:
                             prev_response=bridge.get("prev_response"),
                             history_url=bridge.get("history_url", ""),
                         )
-                    prompt = render_step_prompt(
+                    # The base prompt (original input + step instruction + inputs +
+                    # attachments) is assembled once per entry: every provider attempt
+                    # delivers the same original objective, only the execution
+                    # environment hint names its own provider. The consume=once inputs
+                    # stay readable for the later attempts — the reading cohort is this
+                    # entry's activation, and an attempt reuses it.
+                    base_prompt = render_step_prompt(
                         user_input=user_text,
                         config=str(step.get("config", "")),
                         extra_inputs=extra,
@@ -1139,104 +1153,165 @@ class Engine:
                     # neither the format-repair correction hint of a rerun
                     # (prompt_blocks fully replaced by STEP_CORRECTION_HINT) nor the
                     # formatter prompt gets it attached
-                    job_prompt_blocks = [
-                        {"type": "text", "text": prompt},
+                    base_prompt_blocks = [
+                        {"type": "text", "text": base_prompt},
                         *attachment_hint_blocks(prompt_blocks),
                     ]
-                    # Execution environment hint (implicit injection): appended to the
-                    # end (after the attachment section), carrying the step line so the
-                    # agent can locate its own job; injected before the length check so
-                    # the cap covers the full delivered content, and before the job row
-                    # insert so prompt_json keeps the "job row = delivered full text"
-                    # reading. The provider here is the step-resolved one (an
-                    # orchestration step may differ from the turn-level provider).
-                    job_prompt_blocks = append_environment_hint(
-                        job_prompt_blocks,
-                        session_id=session_id,
-                        turn_id=turn_id,
-                        provider=provider,
-                        server_base_url=getattr(self._runner, "server_base_url", ""),
-                        step_id=current_step,
-                    )
-                    # The length protection covers the full delivered content (§4.1):
-                    # prompt text + attachment sections over 1 MiB fail with
-                    # prompt_assembly_error, never truncated
-                    try:
-                        ensure_prompt_size(
-                            "".join(str(b.get("text", "")) for b in job_prompt_blocks)
-                        )
-                    except PromptAssemblyError as exc:
-                        return _branch_result(
-                            item,
-                            current_step,
-                            "failed",
-                            None,
-                            None,
-                            finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
-                        )
 
-                    # ---- job row and execution context ----
-                    job_id = new_job_id()
-                    now = now_ts()
-                    await self._store.insert_job(
-                        job_id=job_id,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        kind="step",
-                        step_id=current_step,
-                        iteration=iterations[current_step],
-                        seq=seq,
-                        provider=provider,
-                        agent=step.get("agent"),
-                        workdir=step.get("workdir") or workdir,
-                        conversation=conversation,
-                        thought_level=step.get("thought_level"),
-                        model=step.get("model"),
-                        prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
-                        status="pending",
-                        created_at=now,
-                        inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
+                    # ---- ordered candidate attempts (one pass per step entry) ----
+                    # The first candidate runs by default; on its failure the next one
+                    # takes over, so the template flow survives a single provider's
+                    # problem (quota exhaustion being the common case). Strictly one
+                    # attempt per candidate, in the declared order; a step re-entry
+                    # (routing back) starts from the first candidate again.
+                    # The step-level timeout is a deadline for the whole entry: the
+                    # remaining time is carried across attempts, never reset by a switch.
+                    step_deadline = (
+                        time.monotonic() + step.get("timeout_seconds")
+                        if step.get("timeout_seconds")
+                        else None
                     )
-                    jctx = ActiveTurn(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        provider=provider,
-                        agent=step.get("agent"),
-                        workdir=step.get("workdir") or workdir,
-                        prompt_blocks=job_prompt_blocks,
-                        token=secrets.token_urlsafe(32),
-                        created_at=now,
-                        thought_level=step.get("thought_level"),
-                        # 步骤级模型（Issue #79）：非 None 时 spawn argv 带 --model=<value>
-                        model=step.get("model"),
-                        job_id=job_id,
-                        job_provider=provider,
-                        conversation=conversation,
-                        orchestration=handle,
-                    )
-                    handle.contexts.append(jctx)
-                    info["jctx"] = jctx
-                    branch_ctxs.append(jctx)
-                    live_ctxs.append(jctx)
-                    if self._manager is not None:
-                        self._manager.adopt_job_context(jctx)
-                    await self._publish_job_frame(job_id)
-                    # Entry backfill mark (supplementary registration C: entered is marked only after the job row exists)
-                    await _mark_entered(item, merged_ids)
+                    previous_job_id: str | None = None
+                    for attempt_no, candidate in enumerate(candidates, start=1):
+                        provider = candidate["provider"]
+                        agent_value = candidate.get("agent")
+                        thought_value = candidate.get("thought_level")
+                        model_value = candidate.get("model")
+                        # Execution environment hint (implicit injection): appended to
+                        # the end (after the attachment section), carrying the step line
+                        # so the agent can locate its own job; injected before the length
+                        # check so the cap covers the full delivered content, and before
+                        # the job row insert so prompt_json keeps the "job row =
+                        # delivered full text" reading. The provider here is this
+                        # attempt's candidate (an orchestration step may differ from the
+                        # turn-level provider).
+                        job_prompt_blocks = append_environment_hint(
+                            base_prompt_blocks,
+                            session_id=session_id,
+                            turn_id=turn_id,
+                            provider=provider,
+                            server_base_url=getattr(self._runner, "server_base_url", ""),
+                            step_id=current_step,
+                        )
+                        # The length protection covers the full delivered content (§4.1):
+                        # prompt text + attachment sections over 1 MiB fail with
+                        # prompt_assembly_error, never truncated. A prompt assembly error
+                        # is not a provider failure: no switch, the entry closes failed.
+                        try:
+                            ensure_prompt_size(
+                                "".join(str(b.get("text", "")) for b in job_prompt_blocks)
+                            )
+                        except PromptAssemblyError as exc:
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                            )
 
-                    # ---- execution (no in-job contract parsing anymore: structured results arrive by submit) ----
-                    outcome = await self._run_with_step_timeout(
-                        jctx, None, step.get("timeout_seconds")
-                    )
-                    # Human-request close flag (written by baton_ws after the
-                    # terminate decision is delivered; baton closes only after
-                    # receiving the decision, so the value is settled by now)
-                    human_request = jctx.human_request
-                    job_row = await self._store.get_job(job_id)
-                    if job_row is not None:
-                        jobs.append(job_row)
-                    status = job_row["status"] if job_row else outcome.status
-                    prev_output = await self._job_response_text(turn_id, job_id)
+                        # ---- job row and execution context (one row per attempt) ----
+                        seq_box["value"] += 1
+                        seq = seq_box["value"]
+                        job_id = new_job_id()
+                        now = now_ts()
+                        await self._store.insert_job(
+                            job_id=job_id,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            kind="step",
+                            step_id=current_step,
+                            iteration=iterations[current_step],
+                            seq=seq,
+                            provider=provider,
+                            agent=agent_value,
+                            workdir=step.get("workdir") or workdir,
+                            conversation=conversation,
+                            thought_level=thought_value,
+                            model=model_value,
+                            prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
+                            status="pending",
+                            created_at=now,
+                            inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
+                            attempt_no=attempt_no,
+                            previous_job_id=previous_job_id,
+                        )
+                        jctx = ActiveTurn(
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            provider=provider,
+                            agent=agent_value,
+                            workdir=step.get("workdir") or workdir,
+                            prompt_blocks=job_prompt_blocks,
+                            token=secrets.token_urlsafe(32),
+                            created_at=now,
+                            thought_level=thought_value,
+                            # 步骤级模型（Issue #79）：非 None 时 spawn argv 带 --model=<value>
+                            model=model_value,
+                            job_id=job_id,
+                            job_provider=provider,
+                            conversation=conversation,
+                            orchestration=handle,
+                        )
+                        handle.contexts.append(jctx)
+                        info["jctx"] = jctx
+                        branch_ctxs.append(jctx)
+                        live_ctxs.append(jctx)
+                        if self._manager is not None:
+                            self._manager.adopt_job_context(jctx)
+                        await self._publish_job_frame(job_id)
+                        if attempt_no == 1:
+                            # Entry backfill mark (supplementary registration C: entered
+                            # is marked only after the job row exists; the switch attempts
+                            # belong to the same activation — already marked)
+                            await _mark_entered(item, merged_ids)
+
+                        # ---- execution (no in-job contract parsing anymore: structured results arrive by submit) ----
+                        remaining = (
+                            step_deadline - time.monotonic() if step_deadline is not None else None
+                        )
+                        outcome = await self._run_with_step_timeout(jctx, None, remaining)
+                        # Human-request close flag (written by baton_ws after the
+                        # terminate decision is delivered; baton closes only after
+                        # receiving the decision, so the value is settled by now)
+                        human_request = jctx.human_request
+                        job_row = await self._store.get_job(job_id)
+                        if job_row is not None:
+                            jobs.append(job_row)
+                        status = job_row["status"] if job_row else outcome.status
+                        prev_output = await self._job_response_text(turn_id, job_id)
+                        if status == "completed":
+                            break
+                        # ---- switch decision: the execution reasons first, then the job
+                        # status ----. A user cancel / turn deadline / wave cancellation /
+                        # human-request terminate closes the entry regardless of the job
+                        # status (an incomplete from those reasons never switches); a step
+                        # timeout lands as job status cancelled with none of the flags —
+                        # also no switch. failed / error switch; an in-engine incomplete is
+                        # an unexpected process exit while the service is running (the
+                        # restart / startup-recovery incompletes are closed outside this
+                        # loop and reach a new turn as a fresh entry) — also switches.
+                        if info["ctl"]["cancelled"]:
+                            break
+                        if handle.user_cancel_requested:
+                            break
+                        if handle.deadline_exceeded:
+                            break
+                        if (
+                            human_request is not None
+                            and human_request.get("action") == ON_HUMAN_REQUEST_TERMINATE
+                        ):
+                            break
+                        if status not in ("failed", "error", "incomplete"):
+                            break
+                        reason_text = (
+                            ((job_row or {}).get("error_message") or "").strip()[:200]
+                            or (job_row or {}).get("error_code")
+                            or status
+                        )
+                        attempt_summaries.append(f"{provider}: {reason_text}")
+                        previous_job_id = job_id
 
                 # ---- close-out decision after the job terminal state ----
                 if info["ctl"]["cancelled"]:
@@ -1294,10 +1369,23 @@ class Engine:
                     # Turn-level failure text (Issue #205): the reason prefers
                     # a truncated error_message summary from the job row and
                     # falls back to the code when the row or the message is
-                    # unavailable
+                    # unavailable. With several candidates tried, the message
+                    # lists every attempt's provider and failure reason.
                     job_error_code = (job_row or {}).get("error_code")
                     code = str(job_error_code or f"step_{status}")
                     reason = ((job_row or {}).get("error_message") or "").strip()[:200] or code
+                    message = (
+                        f"step {current_step} failed ({code}): {reason}"
+                        + "; the orchestration stops (failures bypass routing)"
+                    )
+                    if attempt_summaries:
+                        joined = "; ".join(attempt_summaries)
+                        noun = "attempt" if len(attempt_summaries) == 1 else "attempts"
+                        message = (
+                            f"step {current_step} failed ({code}) after"
+                            f" {len(attempt_summaries)} provider {noun} ({joined})"
+                            + "; the orchestration stops (failures bypass routing)"
+                        )
                     return _branch_result(
                         item,
                         current_step,
@@ -1305,12 +1393,7 @@ class Engine:
                         job_id,
                         prev_output,
                         human_request=human_request,
-                        finish=(
-                            "failed",
-                            code,
-                            f"step {current_step} failed ({code}): {reason}"
-                            + "; the orchestration stops (failures bypass routing)",
-                        ),
+                        finish=("failed", code, message),
                     )
                 result = await self._run_completed_path(
                     turn_id=turn_id,
@@ -1319,6 +1402,7 @@ class Engine:
                     workdir=workdir,
                     default_provider=default_provider,
                     step=steps[current_step],
+                    step_provider=provider,
                     current_step=current_step,
                     job_id=job_id,
                     status=status,
@@ -1941,6 +2025,7 @@ class Engine:
         session_id,
         step_id,
         step,
+        step_provider: str | None = None,
         entry: dict[str, Any],
         template,
         workdir,
@@ -1979,6 +2064,7 @@ class Engine:
             session_id=session_id,
             step_id=step_id,
             step=step,
+            step_provider=step_provider,
             entry=entry,
             template=template,
             workdir=workdir,
@@ -2032,6 +2118,7 @@ class Engine:
         session_id,
         step_id,
         step,
+        step_provider: str | None = None,
         entry: dict[str, Any],
         template,
         workdir,
@@ -2057,9 +2144,10 @@ class Engine:
         format_spec = entry["format"]
         fmt_config = template.get("formatter") or {}
         # The template-level formatter declares its provider (required at write time); a step-level
-        # format without one reuses the step's own provider (guaranteed by the write-time validation,
-        # Issue #201). No session-default fallback remains; jobs.provider is always set.
-        provider = fmt_config.get("provider") or step.get("provider")
+        # format without one reuses the step's own provider — the one that actually succeeded
+        # (a multi-candidate step may have switched; guaranteed non-empty by the write-time
+        # validation, Issue #201). No session-default fallback remains; jobs.provider is always set.
+        provider = fmt_config.get("provider") or step_provider or step.get("provider")
         agent = fmt_config.get("agent")
         submit_token = secrets.token_urlsafe(24)
         submit_url = f"{getattr(self._runner, 'server_base_url', '')}/api/internal/output-submit"
@@ -2198,6 +2286,7 @@ class Engine:
         workdir,
         default_provider,
         step,
+        step_provider: str | None = None,
         current_step,
         job_id,
         status,
@@ -2294,6 +2383,7 @@ class Engine:
                     session_id=session_id,
                     step_id=current_step,
                     step=step,
+                    step_provider=step_provider,
                     entry=entry,
                     template=template,
                     workdir=workdir,
