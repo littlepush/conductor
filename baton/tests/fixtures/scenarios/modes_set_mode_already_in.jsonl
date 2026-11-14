@@ -1,0 +1,6 @@
+{"op":"caps","resume":false,"loadSession":true}
+{"op":"modes","modes":{"currentModeId":"plan","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]}}
+{"op":"reject","method":"session/set_mode","code":-32603,"message":"Internal error","data":{"details":"Already in plan mode"}}
+{"op":"mode_marker","filename":"mode_marker.txt"}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"done"}}}
+{"op":"stop","stopReason":"end_turn"}

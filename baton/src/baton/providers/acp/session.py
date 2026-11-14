@@ -226,6 +226,20 @@ def _serve_server_request(rpc: RpcConnection, method: str, params: dict):
     return session.handle_server_request(method, params)
 
 
+def _is_already_in_mode_rejection(exc: RpcError, mode_id: str) -> bool:
+    """Whether the agent rejected a mode switch because it is already in that mode.
+
+    kimi answers session/set_mode with -32603 and data={"details": "Already in
+    plan mode"} when asked to enter the mode the session already holds; the
+    mode persists with the session across processes. The match is deliberately
+    narrow: both "already in" and the requested mode id must appear in the
+    rendered error text, so any other failure keeps the existing fatal
+    handling (Issue #211).
+    """
+    text = str(exc).lower()
+    return "already in" in text and mode_id.lower() in text
+
+
 def new_baton_instance() -> str:
     """进程随机标识（决策：attach 上报、重连复用；envelope 保留为排障归属）。
 
@@ -568,6 +582,11 @@ class AcpSession:
         1. 会话建立应答声明 `modes.availableModes` → `session/set_mode`；
         2. 否则 `configOptions` 含 category=mode 的 select → `session/set_config_option`；
         3. 都没有，或 mode_id 不在可用列表 → StartupCheckError（启动自检失败，退出码 2）。
+
+        A rejection saying the session is already in the requested mode counts
+        as success (Issue #211): kimi persists the mode with the session, so a
+        resumed session whose previous run switched the mode rejects the
+        re-sent switch with -32603 "Already in plan mode".
         """
         result = getattr(self, "_establish_result", None)
         if not isinstance(result, dict):
@@ -587,7 +606,8 @@ class AcpSession:
                     f"the mode is not in the list of available modes: {mode_id} "
                     f"(available: {available_ids or 'none'})"
                 )
-            await self._rpc.request(
+            await self._request_mode_switch(
+                mode_id,
                 "session/set_mode",
                 {"sessionId": self.agent_session_id, "modeId": mode_id},
             )
@@ -622,13 +642,14 @@ class AcpSession:
                 else {"sessionId": self.agent_session_id, "category": "mode", "value": mode_id}
             )
             try:
-                await self._rpc.request("session/set_config_option", params)
+                await self._request_mode_switch(mode_id, "session/set_config_option", params)
             except RpcError as exc:
                 # 旧版兼容：老 agent 不认识 configId 参数（-32602）时退回旧参数
                 # {sessionId, category, value} 再试一次；其余错误照常上抛
                 if exc.code != -32602 or "category" in params:
                     raise
-                await self._rpc.request(
+                await self._request_mode_switch(
+                    mode_id,
                     "session/set_config_option",
                     {
                         "sessionId": self.agent_session_id,
@@ -642,6 +663,21 @@ class AcpSession:
             f"the provider declares no mode capability (no modes / no configOptions mode), "
             f"so the mode cannot be switched: {mode_id}"
         )
+
+    async def _request_mode_switch(self, mode_id: str, method: str, params: dict) -> None:
+        """Send one mode-switch request; an "already in that mode" rejection counts as success.
+
+        The current mode reported on resume is not trustworthy (providers.md
+        "resume 跨进程" experiment row), so the switch is always re-sent, and a
+        rejection that names the requested mode as already active is the only
+        reliable signal that the target state is already in effect (Issue #211).
+        """
+        try:
+            await self._rpc.request(method, params)
+        except RpcError as exc:
+            if _is_already_in_mode_rejection(exc, mode_id):
+                return
+            raise
 
     async def apply_thought_level(self, thought_level: str) -> None:
         """设置推理力度档位（设计 D1 / D4 / D5；在 session_started 上报前调用）。

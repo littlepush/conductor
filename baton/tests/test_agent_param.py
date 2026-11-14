@@ -5,6 +5,9 @@
 - configOptions category=mode → session/set_config_option 切换；
 - 组带 id 时按 configId 下发（opencode v2.1.2 新协议）；
 - 老 agent 拒绝 configId（-32602）→ 退回旧参数 {sessionId, category, value}；
+- agent 以「已在目标 mode」拒绝重复切换（Issue #211 kimi 实测 -32603
+  "Already in plan mode"）→ 两种通道都视为切换成功，turn 正常继续；
+- 其它内容的拒绝 → 仍然失败（不容错扩大化）；
 - 未知 agent（两种通道各一）→ StartupCheckError（run_main 退出码 2）；
 - provider 无 mode 能力 + 带 --agent → StartupCheckError；
 - 不传 --agent → 不发任何 mode 切换请求；
@@ -22,6 +25,7 @@ import pytest
 
 from baton import app as app_module
 from baton.catalog import CATALOG, ProviderEntry, StartupCheckError
+from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding
 from baton.providers.exec_mode.runner import ExecProvider
@@ -63,9 +67,11 @@ def marker_text(workdir: Path) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-async def run_prompt(provider: AcpProvider, workdir: Path, agent: str | None) -> list[Any]:
+async def run_prompt(
+    provider: AcpProvider, workdir: Path, agent: str | None, binding: Binding | None = None
+) -> list[Any]:
     """open_session + 一个完整 turn，返回事件列表（open_session 失败原样抛出）。"""
-    session = await provider.open_session(workdir.as_posix(), Binding(None), agent=agent)
+    session = await provider.open_session(workdir.as_posix(), binding or Binding(None), agent=agent)
     from baton.providers.base import TurnContext
 
     events: list[Any] = []
@@ -118,6 +124,41 @@ async def test_set_config_option_falls_back_to_legacy_params(tmp_path) -> None:
     events = await run_prompt(provider, tmp_path, "build")
     assert events[-1].data["stop_reason"] == "end_turn"
     assert marker_text(tmp_path) == "set_config_option:mode:build\n"
+
+
+@pytest.mark.asyncio
+async def test_set_mode_already_in_rejection_accepted(tmp_path) -> None:
+    """Issue #211: a resumed session already in plan mode rejects the re-sent
+    session/set_mode with -32603 "Already in plan mode" — that counts as
+    success and the turn still runs. The fake agent answers rejects before
+    writing the mode marker, so an empty marker proves the request was really
+    sent and rejected (not silently skipped)."""
+    provider = make_provider("modes_set_mode_already_in.jsonl")
+    await provider.start()
+    events = await run_prompt(provider, tmp_path, "plan", binding=Binding("sess_fake_1"))
+    assert events[-1].data["stop_reason"] == "end_turn"
+    assert marker_text(tmp_path) == ""
+
+
+@pytest.mark.asyncio
+async def test_set_config_option_already_in_rejection_accepted(tmp_path) -> None:
+    """Issue #211 on the configOptions channel: the same "already in that mode"
+    rejection against session/set_config_option also counts as success."""
+    provider = make_provider("config_options_mode_already_in.jsonl")
+    await provider.start()
+    events = await run_prompt(provider, tmp_path, "build")
+    assert events[-1].data["stop_reason"] == "end_turn"
+    assert marker_text(tmp_path) == ""
+
+
+@pytest.mark.asyncio
+async def test_set_mode_other_rejection_still_fails(tmp_path) -> None:
+    """A rejection that does not say "already in <mode>" keeps failing session
+    establishment — the tolerance must not swallow unrelated errors."""
+    provider = make_provider("modes_set_mode_reject_other.jsonl")
+    await provider.start()
+    with pytest.raises(RpcError, match="switch failed"):
+        await provider.open_session(tmp_path.as_posix(), Binding(None), agent="plan")
 
 
 @pytest.mark.asyncio

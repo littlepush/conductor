@@ -985,7 +985,7 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
 | default 模式 | Bash 调用触发 `session/request_permission` 反向请求；P1 起 baton 挂起并上报 `human_request` 事件，等 server 的决定命令再应答（P1 之前是回「方法不存在」，kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂）。选项命名（2026-10-21 P0 复验）：**optionId = approve_once / approve_always / reject，kind = allow_once / allow_always / reject_once**——ACP 规范的是 kind 一套，optionId 是 kimi 自己起的名字 |
 | 命令行参数 | `kimi acp --yolo` → exit 1（unknown option）；`kimi --yolo acp` → 能启动但 session/new 应答仍报 `currentModeId=default`，行为上同样被忽略。两形态均无效 |
 | set_mode | `session/set_mode {modeId:"yolo"}` 应答正常，此后 Bash 无授权往返，正常执行 |
-| resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变） |
+| resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变）。**2026-11-14 修正（Issue #211）**：上句只在 yolo 模式实测成立；plan 模式不可重复——会话已处于 plan 时再发 set_mode 会被拒，`-32603` 且 `data={"details": "Already in plan mode"}`（同一会话第二次运行带 `--agent plan` 的步骤时每次都会出现）。baton 把这类「已在目标模式」的拒绝视为切换成功，其余错误照旧失败 |
 
 ### 工具帧形态与补丁翻译
 
@@ -1081,6 +1081,11 @@ kimi 的 `--agent` 取值即权限模式清单（default / plan / auto / yolo）
 的 agents 清单即这四项（`default` 带缺省标记）。注意：metadata 标的缺省是 kimi
 自己上报的 `default`，而 baton 建会话后会切换到 `default_mode="yolo"`——这一
 差异在此写明，metadata 输出不改（只翻译、不发明）。
+
+每次建会话（含恢复的会话）baton 都会重新下发一次模式切换；模式随会话保存，
+恢复的会话已处于目标模式时 kimi 会拒绝并回 `-32603 "Already in plan mode"`，
+baton 把这种「已在目标模式」的拒绝当作切换成功（模式没有变化，Issue #211），
+其余错误仍按原有规则失败。
 
 ### 安装与 PATH
 
