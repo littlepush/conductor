@@ -253,6 +253,46 @@ export function parseCanvas(raw: unknown): CanvasDraft | null {
   return { nodes, edges, viewport };
 }
 
+/** Repair turning points that are not orthogonal (Issue #215, legacy records): when two
+ *  adjacent points share neither x nor y, project away the smaller delta so the pair
+ *  shares that axis; the outermost corners are first aligned to their anchor row/column
+ *  according to the handle side. Runs at serialization (the write entry) only — orthogonal
+ *  input comes back bit-identical, and read / render paths never modify stored data. */
+function healTurningPoints(
+  source: CanvasPoint,
+  sourceHandle: string,
+  target: CanvasPoint,
+  targetHandle: string,
+  corners: CanvasPoint[],
+): CanvasPoint[] {
+  if (corners.length === 0) return corners;
+  const healed = corners.map((point) => ({ ...point }));
+  const sharesAxis = (a: CanvasPoint, b: CanvasPoint) => a.x === b.x || a.y === b.y;
+  const project = (fixed: CanvasPoint, moving: CanvasPoint) => {
+    // Zero the smaller delta so the pair shares that axis with the least distortion.
+    if (Math.abs(moving.x - fixed.x) <= Math.abs(moving.y - fixed.y)) moving.x = fixed.x;
+    else moving.y = fixed.y;
+  };
+  const verticalEntry = (handleId: string) => handleSide(handleId) === "top" || handleSide(handleId) === "bottom";
+  if (verticalEntry(sourceHandle)) healed[0].x = source.x;
+  else healed[0].y = source.y;
+  const lastCorner = healed[healed.length - 1];
+  if (verticalEntry(targetHandle)) lastCorner.x = target.x;
+  else lastCorner.y = target.y;
+  let previous: CanvasPoint = source;
+  for (const corner of healed) {
+    if (!sharesAxis(previous, corner)) project(previous, corner);
+    previous = corner;
+  }
+  let following: CanvasPoint = target;
+  for (let index = healed.length - 1; index >= 0; index -= 1) {
+    const corner = healed[index];
+    if (!sharesAxis(corner, following)) project(following, corner);
+    following = corner;
+  }
+  return healed;
+}
+
 /** 草稿 → 请求体（PUT /api/templates/{name}/canvas）。viewportOverride 用于
  *  保存时写入当下视口（平移画布不算编辑，脏状态不含视口，但保存落盘要最新值）。
  *  zoom 恒写 1（Issue #161 用户定稿）：缩放是一次性浏览状态，不持久化——每次
@@ -261,13 +301,26 @@ export function serializeCanvas(draft: CanvasDraft, viewportOverride?: CanvasVie
   const viewport = viewportOverride ?? draft.viewport;
   const edges = Object.fromEntries(Object.entries(draft.edges).map(([key, spec]) => {
     let corners = spec.waypoints;
+    const parsed = parseEdgeKey(key);
+    const healable =
+      parsed !== null &&
+      Object.prototype.hasOwnProperty.call(draft.nodes, parsed.from) &&
+      Object.prototype.hasOwnProperty.call(draft.nodes, parsed.to);
     if (!corners && spec.offset !== 0) {
-      const parsed = parseEdgeKey(key);
       if (parsed) {
         const source = canvasAnchor(draft.nodes, parsed.from, spec.sourceHandle);
         const target = canvasAnchor(draft.nodes, parsed.to, spec.targetHandle);
         corners = buildRoute({ source, target, sourceNormal: outwardNormal(spec.sourceHandle), targetNormal: outwardNormal(spec.targetHandle), offset: spec.offset }).points.slice(1, -1);
       }
+    }
+    if (corners && corners.length > 0 && healable) {
+      corners = healTurningPoints(
+        canvasAnchor(draft.nodes, parsed!.from, spec.sourceHandle),
+        spec.sourceHandle,
+        canvasAnchor(draft.nodes, parsed!.to, spec.targetHandle),
+        spec.targetHandle,
+        corners,
+      );
     }
     return [key, {
       sourceHandle: spec.sourceHandle,

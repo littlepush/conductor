@@ -121,7 +121,13 @@ describe("parseCanvas / serializeCanvas", () => {
   });
 
   it("version 3 保存超过六个转折点并保留空数组所表达的直线", () => {
-    const corners = Array.from({ length: 8 }, (_, index) => ({ x: index * 10, y: index % 2 === 0 ? 0 : 20 }));
+    // Orthogonal staircase that starts and ends on the anchor rows (out-right anchor
+    // of a = (190,39), in-left anchor of b = (200,39)) so serialization round-trips it
+    // untouched; serializeCanvas repairs non-orthogonal corner sets (Issue #215).
+    const corners = [
+      { x: 220, y: 39 }, { x: 220, y: 120 }, { x: 260, y: 120 }, { x: 260, y: 39 },
+      { x: 300, y: 39 }, { x: 300, y: 120 }, { x: 340, y: 120 }, { x: 340, y: 39 },
+    ];
     const canvas: CanvasDraft = {
       nodes: { a: { x: 0, y: 0 }, b: { x: 200, y: 0 } },
       edges: {
@@ -344,5 +350,46 @@ describe("alignWaypointEndCorners（Issue #127 问题 3：拖动后端角与固�
   it("已对齐时不换新对象（引用保持稳定）", () => {
     const edges = { "a->b#0": edgeOf([{ x: 95, y: 120 }, { x: 495, y: 120 }]) };
     expect(alignWaypointEndCorners(edges, new Set(["a"]), positions)).toBe(edges);
+  });
+});
+
+describe("serializeCanvas heals non-orthogonal corners (Issue #215)", () => {
+  // Node a at (100,100), node b at (100,400): out-bottom anchor = (195,178), in-top anchor = (195,400).
+  const canvasWithCorners = (corners: CanvasPoint[] | undefined): CanvasDraft => ({
+    nodes: { a: { x: 100, y: 100 }, b: { x: 100, y: 400 } },
+    edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, ...(corners ? { waypoints: corners } : {}) } },
+    viewport: { x: 0, y: 0, zoom: 1 },
+  });
+  const turningPointsOf = (canvas: CanvasDraft): CanvasPoint[] =>
+    (serializeCanvas(canvas).edges as Record<string, { turningPoints?: CanvasPoint[] }>)["a->b#0"].turningPoints!;
+
+  it("projects sheared middle corners onto the closer axis and aligns ends to the anchors", () => {
+    // The Issue #215 shape: vertical stubs, two slanted folds in the middle.
+    const healed = turningPointsOf(canvasWithCorners([
+      { x: 195, y: 230 }, { x: 300, y: 290 }, { x: 300, y: 420 }, { x: 195, y: 480 },
+    ]));
+    expect(healed).toEqual([
+      { x: 195, y: 230 }, { x: 300, y: 230 }, { x: 300, y: 420 }, { x: 195, y: 420 },
+    ]);
+  });
+
+  it("returns an orthogonal record bit-identical (no spurious dirty state)", () => {
+    const good = [
+      { x: 195, y: 230 }, { x: 300, y: 230 }, { x: 300, y: 420 }, { x: 195, y: 420 },
+    ];
+    expect(turningPointsOf(canvasWithCorners(good))).toEqual(good);
+    // Deterministic: both sides of the dirty comparison heal the same way.
+    expect(serializeCanvasForCompare(canvasWithCorners([{ x: 195, y: 230 }, { x: 300, y: 290 }])))
+      .toBe(serializeCanvasForCompare(canvasWithCorners([{ x: 195, y: 230 }, { x: 300, y: 290 }])));
+  });
+
+  it("leaves corners untouched when either endpoint node is missing from the record", () => {
+    const corners = [{ x: 195, y: 230 }, { x: 300, y: 290 }];
+    const orphan: CanvasDraft = {
+      nodes: { a: { x: 100, y: 100 } },
+      edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints: corners } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    expect(turningPointsOf(orphan)).toEqual(corners);
   });
 });
