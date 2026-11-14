@@ -47,6 +47,8 @@ baton/src/baton/
 ├── logging_setup.py       # 轮转日志（5MiB × 3，~/.conductor/baton/logs/）
 ├── output_mode.py         # message 模式聚合（§2.8 同源规范）
 ├── turn.py                # 单 turn 状态机 + 父进程死亡检测 + SIGTERM 入口
+├── protocol/              # Shared data rules; no provider initialization
+│   └── prompt.py          # Prompt write validation and text rendering
 ├── metadata/              # 能力探测（baton metadata，只读、零存储；契约见 docs/metadata.md）
 │   ├── model.py           # 数据模型与 JSON 序列化唯一权威定义 + 归一 / 截断公共实现
 │   ├── collector.py       # MetadataCollector 协议 + 按声明路由（六通道）+ 通道错误类型
@@ -69,6 +71,7 @@ baton/src/baton/
     ├── kimi_login.py      # kimi 登录态离线探测（auth_probe 分派实现）
     ├── cursor_login.py    # cursor 登录态离线探测（macOS Keychain 条目存在性，不读凭据）
     ├── kimi_telemetry.py  # kimi 本地遥测补充：wire.jsonl 偏移快照与 usage.record 增量累加（providers.md「本地遥测补充」）
+    ├── process_io.py      # Shared stderr line consumption for cursor and exec
     ├── human_request.py   # 人工请求：归一形态 / 决定处理 / 应答翻译（协议 §7.1）
     ├── acp/
     │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸、可选 env 注入）
@@ -97,6 +100,23 @@ baton/src/baton/
 职责边界：`catalog` 准入；`app` 编排；`upstream/*` 只管与 server 通信；
 `acp/transport + rpc` 纯协议层；`normalizer + patches` 归一化层；`events` 模型
 唯一定义；`turn.py` 状态机与进程存活。
+
+### 2.1 共用逻辑与 provider 边界
+
+`protocol.prompt` 只依赖标准 Python 类型。Podium 和 probe 的写入入口调用其中
+的 prompt 校验；run 只检查命令身份、状态和必要字段，不重复块类型规则。
+Cursor 与 exec 的纯文本输入使用其中的 prompt_text，保留文本原文及资源 URI。
+
+`metadata.model.parse_named_commands` 处理 opencode HTTP commands 和 zcode
+slashCommands 共用的 name/description 形态；不同采集协议的请求与其他字段解析
+仍留在各自采集器。`providers.process_io.drain_stderr_lines` 共用 stderr 读取、
+解码与取消行为，各调用处仍决定错误报告截取哪些行。
+
+Codex 和 zcode 调用 `HumanRequestGate.await_decision` 处理登记、等待、清理以及
+answer/decline/terminate/closed 的分流；实际应答格式由各 provider 的 translator
+决定。ACP 有独立的应答与接续流程，继续保留。provider 的构造、start 和 close
+是各自的生命周期接口，短小的初始化、二进制解析调用和 RPC 关闭操作保留，
+避免引入只服务于相同语句的继承结构。
 
 ## 3. 核心流程（已实现）
 

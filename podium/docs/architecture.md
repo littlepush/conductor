@@ -19,7 +19,7 @@ podium（讲台）是 conductor 生态的本地服务端：对下按冻结协议
 
 ```
 podium/
-├── pyproject.toml            # workspace 成员：aiohttp + aiosqlite，entry point podium
+├── pyproject.toml            # Workspace dependencies: aiohttp, aiosqlite, baton; podium entry point
 ├── README.md
 ├── docs/                     # 本文档与 api.md（S6 定稿）
 ├── src/podium/
@@ -113,6 +113,19 @@ podium/
 ```
 
 职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`conductor.jobs.JobRunner` 是唯一 spawn 与对账的地方（turn_manager 委派执行并管 turn 生命周期）；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
+
+### 共用 prompt 规则与 API 查询
+
+Podium 显式依赖工作区 baton 包，只从 `baton.protocol.prompt` 导入输入规则，
+不会因此初始化 provider。原有 `turn_manager.validate_prompt_blocks` 和
+`InvalidPromptBlock` 导入名称保留为同一函数与异常类型的别名。发布、追加和
+入队入口使用同一规则；读取、调度与 baton run 不另建资源类型白名单。
+
+`api.ownership.owned_turn` 为 turn 与 history 接口共用会话归属查询，继续在
+资源缺失或不属于路径中的会话时返回 404。Store 的
+resume_waiting_agent_job 与 leave_waiting_agent_job 保留各自业务名称，
+共用 `_clear_waiting_agent_job` 的状态条件与 SQL；只有 waiting_human 且
+wait_kind=agent_question 的 job 会返回 running。
 
 ### 格式接收、重试与停止请求
 

@@ -29,7 +29,10 @@ uv sync
 uv run podium --help
 ```
 
-正式发布时用 PyInstaller 打包为单一二进制（打包在收尾阶段交付）。
+Podium 显式依赖工作区 baton 包的纯协议模块，依赖声明在 podium/pyproject.toml，
+工作区来源统一由根 pyproject.toml 配置；不依赖开发环境碰巧装有 baton。
+正式发布使用 PyInstaller onedir 目录包（podium.spec），协议模块随 Podium
+产物一起打包。执行 agent 时仍需要独立的 baton 可执行程序。
 
 ## 快速开始
 

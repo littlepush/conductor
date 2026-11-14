@@ -104,9 +104,15 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 
 约束与失败约定：
 
-- `prompt[]` 只允许 `{"type":"text"}` 与 `{"type":"resource_link"}` 两类块
-  （附件 = server 落盘 + prompt 内本地地址引用，决策 15）；出现其他块类型即
-  server 违约 → error（`bad_params`），baton 继续等待合法 prompt。
+- `prompt[]` 是非空对象数组，只允许 `{"type":"text"}` 与
+  `{"type":"resource_link"}` 两类块。块类型由写入入口调用
+  `baton.protocol.prompt.validate_prompt_blocks` 检查：Podium 在发布、追加或
+  入队时拒绝非法输入，probe 构造本地输入时使用同一函数。非对象元素和非法
+  type（包括数组、对象）同样被拒绝；不会过滤元素或改写用户数据。块内字段
+  延续原有可选规则，resource_link.name 仍可省略。
+- baton run 消费生产方已接受的块，不维护第二份类型白名单。接收命令时仍检查
+  session、状态与必要字段；prompt 缺失、不是数组或为空时返回 `bad_params`
+  并继续等待。重复 prompt、身份不符及帧解码错误继续遵守原有命令协议。
 - text 块允许包含 `/技能名` 分词（musical 输入框 `/` 技能选择的产物，用户的
   原始输入，可出现在任意分词位置）：baton 收到后对首个 text 块内**所有命中**
   技能清单的分词做成员校验并按 provider 翻译（zcode 逐个改写为 `$技能名`，

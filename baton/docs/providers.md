@@ -39,6 +39,15 @@ zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默
 即启动自检失败退出码 2）。`providers list` 对 zcode 列出的是解析出的完整启动
 链路（node 解释器、CLI 入口、provider 表路径），不可用时列出整条候选链。
 
+## 共用输入与人工决定处理
+
+Cursor 与 exec 共用 `protocol.prompt.prompt_text` 和
+`providers.process_io.drain_stderr_lines`，保留各自的进程启动参数、stdout 解析、
+退出码映射和诊断内容。Codex 与 zcode 共用 `HumanRequestGate.await_decision`，
+继续使用各自的请求归一化及应答 translator；decline 仍转为推荐答案文本，
+terminate 与 agent 自行关闭仍按报告协议处理。公共函数的位置和职责见
+[architecture.md §2.1](architecture.md#21-共用逻辑与-provider-边界)。
+
 ## 技能分词处理（`/技能名` → provider 方言）
 
 musical 输入框支持在消息的任意分词位置使用 `/技能名`（用户的原始输入），
