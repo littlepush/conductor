@@ -167,10 +167,11 @@ def build_parser() -> argparse.ArgumentParser:
                 "--decline-mode-switch",
                 type=_bool_value,
                 default=True,
-                help="auto-decline zcode mode switch approval requests (the "
+                help="auto-decline mode switch approval requests (the "
                 "ExitPlanMode reverse request; on by default; pass "
-                "--decline-mode-switch=false to restore manual approval; only "
-                "affects zcode, other providers ignore it)",
+                "--decline-mode-switch=false to restore manual approval; "
+                "affects zcode and acp providers such as kimi, other "
+                "providers ignore it)",
             )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
@@ -213,8 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--decline-mode-switch",
                 type=_bool_value,
                 default=True,
-                help="auto-decline zcode mode switch approval requests (same meaning "
-                "and default as run)",
+                help="auto-decline mode switch approval requests (same meaning and default as run)",
             )
             sub.set_defaults(func=probe_entry)
         elif name == "providers":

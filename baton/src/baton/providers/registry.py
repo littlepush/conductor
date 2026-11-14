@@ -84,14 +84,15 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
 def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) -> Provider:
     """按 catalog 条目构建 Provider 实例。
 
-    decline_mode_switch（--decline-mode-switch，默认开启）只有 zcode 的实现
-    引用：自动拒绝 ExitPlanMode 的模式切换审批反向请求；其他 provider 传了
-    也没有效果（静默忽略）。
+    decline_mode_switch（--decline-mode-switch，默认开启）只有 zcode 与 acp
+    的实现引用：自动拒绝 ExitPlanMode 的模式切换审批反向请求；其余 provider
+    传了也没有效果（静默忽略——cursor 无人工请求能力，codex / exec 未实测到
+    该请求）。
     """
     if entry.mode == "acp":
         from baton.providers.acp.session import AcpProvider
 
-        return AcpProvider(entry)
+        return AcpProvider(entry, decline_mode_switch=decline_mode_switch)
     if entry.mode == "exec":
         from baton.providers.exec_mode.runner import ExecProvider
 

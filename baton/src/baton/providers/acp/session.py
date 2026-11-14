@@ -31,6 +31,7 @@ from baton.catalog import (
 from baton.events import (
     EVENT_ERROR,
     EVENT_HUMAN_REQUEST,
+    EVENT_NOTICE,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
     BatonEvent,
@@ -65,6 +66,7 @@ from baton.providers.human_request import (
     decline_acp_elicitation,
     decline_acp_permission,
     decline_answer_decision,
+    is_acp_mode_switch_permission,
     is_free_text_decision,
     is_opencode_question_permission,
     normalize_acp_elicitation,
@@ -90,10 +92,13 @@ _LOG = logging.getLogger(__name__)
 class AcpProvider:
     """acp 模式 provider：每 turn 一个 agent 子进程（决策 6）。"""
 
-    def __init__(self, entry: ProviderEntry) -> None:
+    def __init__(self, entry: ProviderEntry, *, decline_mode_switch: bool = True) -> None:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
+        # 模式切换审批自动拒绝（--decline-mode-switch，默认开启）：ExitPlanMode
+        # 的授权请求在挂起前被直接拒绝，不上报人工请求（与 zcode 同一例外）
+        self._decline_mode_switch = decline_mode_switch
         # 当前会话建立所处的阶段（initialize / session/load / agent_mode）：
         # 建立失败时 app 层据此写文件日志记录失败阶段，成功后清回 None
         self.current_phase: str | None = None
@@ -173,6 +178,7 @@ class AcpProvider:
             patch=patch,
             workdir=workdir,
             human_request_wait=human_request_wait,
+            decline_mode_switch=self._decline_mode_switch,
         )
         try:
             self.current_phase = "session/load"
@@ -260,6 +266,7 @@ class AcpSession:
         workdir: str,
         *,
         human_request_wait: bool = True,
+        decline_mode_switch: bool = True,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
@@ -272,6 +279,12 @@ class AcpSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # 模式切换审批自动拒绝（--decline-mode-switch，默认开启）：命中识别
+        # 条件的 ExitPlanMode 授权请求不挂起、不上报，直接按取消形态应答
+        self._decline_mode_switch = decline_mode_switch
+        # 自动拒绝产生的 notice 事件排队（prompt 循环里取出并上行；拦截点在
+        # 反向请求回调里，不经过 prompt 的事件流，需要这条中转）
+        self._pending_notices: list[dict] = []
         # resume 读回的会话标题（{"title", "source"}；None = 无可上报）。
         # kimi 声明 title_read 时由 _establish 填充（providers/kimi_title.py），
         # 其余 provider 恒 None——app.py establish 按鸭子类型取用
@@ -340,6 +353,10 @@ class AcpSession:
         opencode 配了 permission.question=ask 时会多发一条 toolCall.title 是
         "question" 的授权请求——它只是要放行提问工具，不是提问本身，baton 直接
         自动放行（只放这一次），不上报成人工请求。
+
+        另一个例外（--decline-mode-switch，默认开启）：toolCall.title 是
+        ExitPlanMode 的模式切换审批请求（kimi 真机形态，Issue #220）在挂起前
+        被直接按取消形态应答，不上报成人工请求（与 zcode 同一例外）。
         """
         if method == ACP_ELICITATION_CREATE:
             request = normalize_acp_elicitation(params, self._human_gate.next_request_id())
@@ -350,6 +367,8 @@ class AcpSession:
             )
         if method != ACP_REQUEST_PERMISSION:
             raise LookupError(f"baton does not support {method}")
+        if self._decline_mode_switch and is_acp_mode_switch_permission(params):
+            return self._auto_decline_mode_switch()
         if is_opencode_question_permission(params):
             return acp_allow_once_outcome(params)
         request = normalize_acp_request(params, self._human_gate.next_request_id())
@@ -378,6 +397,54 @@ class AcpSession:
                     return label
         prefix = _tool_call_session_prefix(params)
         return self._subagent_labels.get(prefix) if prefix else None
+
+    def _auto_decline_mode_switch(self) -> dict:
+        """模式切换审批自动拒绝（--decline-mode-switch，协议文档 §7.1.1 的例外）。
+
+        ExitPlanMode 是 agent 从 plan 模式切到执行模式前的计划审批（kimi 真机
+        形态走 session/request_permission），与无人值守的自动化执行不符：命中
+        识别条件时不生成 request_id、不挂起、不上报 human_request 事件，直接
+        按 ACP 规范定义的取消形态应答（decline_acp_permission 的同一返回值，
+        协议文档 §7.1.3），agent 收到取消后按自己的路径继续。轨迹两条：baton
+        日志一行 + notice 事件一条（prompt 循环里取出上行；probe 调试模式同样
+        生效）。
+        """
+        _LOG.info(
+            "auto-declined an ACP mode-switch approval request (ExitPlanMode, --decline-mode-switch)"
+        )
+        self._pending_notices.append(
+            {
+                "severity": "info",
+                "title": "Auto-declined mode-switch approval",
+                "description": (
+                    "the agent asked to leave plan mode (ExitPlanMode); the request was "
+                    "auto-declined by the default --decline-mode-switch behavior, "
+                    "and the agent continues on its own path."
+                ),
+            }
+        )
+        return {"outcome": {"outcome": "cancelled"}}
+
+    def _take_pending_notice(self) -> dict | None:
+        """取一条排队的自动拒绝 notice（没有则 None；prompt 循环里逐条上行）。"""
+        if self._pending_notices:
+            return self._pending_notices.pop(0)
+        return None
+
+    def _notice_event(self, notice: dict, turn: TurnContext) -> BatonEvent:
+        """自动拒绝 notice → notice 事件（协议文档 §5.2 的 notice，键形不变）。"""
+        return make_event(
+            EVENT_NOTICE,
+            {
+                "severity": notice.get("severity"),
+                "title": notice.get("title"),
+                "description": notice.get("description"),
+            },
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
 
     def _remember_subagent(self, update: dict) -> None:
         """从 session/update 的私有 _meta 登记子代理归属（session id → 名称）。
@@ -960,6 +1027,12 @@ class AcpSession:
         failure: Exception | None = None
         try:
             while True:
+                # 自动拒绝的 notice 优先上行（拦截点在反向请求回调里，经这条
+                # 中转进入事件流；逐条取，一次循环一条）
+                pending = self._take_pending_notice()
+                if pending is not None:
+                    yield self._notice_event(pending, turn)
+                    continue
                 # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
                 notice = self._human_gate.take_notice()
                 if notice is not None:
@@ -974,6 +1047,9 @@ class AcpSession:
                     notice = self._human_gate.take_notice()
                     if notice is not None:
                         yield self._human_request_event(notice, turn)
+                    pending = self._take_pending_notice()
+                    if pending is not None:
+                        yield self._notice_event(pending, turn)
                     try:
                         result = request_task.result()
                         stop_reason = str(result.get("stopReason", _STOP_ERROR))
@@ -992,6 +1068,13 @@ class AcpSession:
             self._turn_active = False
             # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
             self._human_gate.release_all()
+            # 排队里还没上行的自动拒绝 notice 转到调试通道（事件流已闭合，
+            # 拦截点的日志仍然有记录）
+            while self._pending_notices:
+                leftover = self._pending_notices.pop(0)
+                self._rpc.transport.stderr_tail.append(
+                    f"[baton:auto-decline] {leftover.get('title')}: {leftover.get('description')}"
+                )
             # 消费方提前退出时，不让在途请求悬挂
             if not request_task.done():
                 request_task.cancel()

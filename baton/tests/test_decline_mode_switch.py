@@ -1,10 +1,11 @@
-"""zcode 模式切换审批自动拒绝（--decline-mode-switch）的行为测试。
+"""模式切换审批自动拒绝（--decline-mode-switch）的行为测试：zcode 与 ACP。
 
-设计依据：《baton 自动拒绝 zcode 模式切换审批请求设计（2026-11-09）》——
-zcode 调用 ExitPlanMode（plan 模式切到执行模式前的计划审批）时发的反向请求
-（prompt 为固定文案）在挂起前被直接以拒绝形态 {"action": "decline"} 应答，
-不挂起、不上报人工请求；AskUserQuestion 的真实提问与授权类不受影响；
-flag 关闭时恢复现状（挂起上报，等人工决定）。
+设计依据：《baton 自动拒绝 zcode 模式切换审批请求设计（2026-11-09）》与
+Issue #220 的 ACP 扩展——agent 调用 ExitPlanMode（plan 模式切到执行模式前的
+计划审批）时发的反向请求在挂起前被直接以该 provider 的拒绝形态应答（zcode：
+{"action": "decline"}；ACP：{"outcome": {"outcome": "cancelled"}}），不挂起、
+不上报人工请求；真实提问与普通授权类不受影响；flag 关闭时恢复现状（挂起
+上报，等人工决定）。
 """
 
 from __future__ import annotations
@@ -19,10 +20,13 @@ import pytest
 from baton.catalog import ProviderEntry
 from baton.cli import build_parser
 from baton.events import EVENT_HUMAN_REQUEST, EVENT_NOTICE, EVENT_TURN_FINISHED
+from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding, TurnContext
 from baton.providers.human_request import (
+    ACP_MODE_SWITCH_TOOL_TITLE,
     ERR_HUMAN_REQUEST_TERMINATED,
     ZCODE_MODE_SWITCH_PROMPT,
+    is_acp_mode_switch_permission,
     is_zcode_mode_switch_request,
 )
 from baton.providers.zcode.resolve import ZcodeLaunch
@@ -30,6 +34,7 @@ from baton.providers.zcode.session import ZcodeProvider
 
 TESTS_DIR = Path(__file__).parent
 FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
+ACP_AGENT = TESTS_DIR / "fake_agent" / "agent.py"
 SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
 PROMPT = [{"type": "text", "text": "测试 prompt"}]
 
@@ -254,6 +259,117 @@ async def test_ask_user_question_not_intercepted(tmp_path: Path) -> None:
     assert len(requested) == 1
     # 标题不再取协议提示语（Issue #102）：改用第一问 header
     assert requested[0].data["title"] == "下一步"
+    assert [event for event in events if event.event == EVENT_NOTICE] == []
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+
+
+# ---- ACP（kimi 真机形态，Issue #220）----
+
+
+def test_identify_acp_hits_exit_plan_mode_title() -> None:
+    """toolCall.title 精确等于 ExitPlanMode：命中。"""
+    assert (
+        is_acp_mode_switch_permission({"toolCall": {"title": ACP_MODE_SWITCH_TOOL_TITLE}}) is True
+    )
+
+
+def test_identify_acp_misses_question_and_permission_titles() -> None:
+    """提问类（AskUserQuestion）与普通授权类（工具名）：不命中。"""
+    assert is_acp_mode_switch_permission({"toolCall": {"title": "AskUserQuestion"}}) is False
+    assert is_acp_mode_switch_permission({"toolCall": {"title": "Bash"}}) is False
+
+
+def test_identify_acp_misses_empty_or_missing_tool_call() -> None:
+    """toolCall 缺失 / title 为空：不命中（elicitation/create 形态也不带 toolCall）。"""
+    assert is_acp_mode_switch_permission({}) is False
+    assert is_acp_mode_switch_permission({"toolCall": {}}) is False
+    assert is_acp_mode_switch_permission({"toolCall": {"title": None}}) is False
+
+
+def _acp_provider(scenario: Path, *, decline_mode_switch: bool = True) -> AcpProvider:
+    entry = ProviderEntry(
+        name="fake",
+        mode="acp",
+        command=sys.executable,
+        args=[str(ACP_AGENT), "--script", str(scenario)],
+    )
+    return AcpProvider(entry, decline_mode_switch=decline_mode_switch)
+
+
+@pytest.mark.asyncio
+async def test_acp_mode_switch_auto_declined_by_default(tmp_path: Path) -> None:
+    """ACP 默认开启：ExitPlanMode 授权请求被直接取消，不挂起、不上报人工请求。
+
+    轨迹断言：取消形态原样送达 agent（抓包 result）、notice 事件上行、
+    turn 以 end_turn 正常收尾。载荷取自真机现场（kimi 2.4.x，Issue #220）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_mode_switch_kimi.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    # 不上报人工请求：事件流里没有 human_request
+    assert [event for event in events if event.event == EVENT_HUMAN_REQUEST] == []
+    # notice 事件上行：severity=info，说明自动拒绝
+    notices = [event for event in events if event.event == EVENT_NOTICE]
+    assert len(notices) == 1
+    assert notices[0].data["severity"] == "info"
+    assert "mode-switch" in str(notices[0].data["title"])
+    # agent 收到的应答是 ACP 规范的取消形态（不是专用错误码，不是选项应答）
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["response"]["result"] == {"outcome": {"outcome": "cancelled"}}
+    # turn 正常收尾：final response 路径不受影响
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_mode_switch_flag_off_suspends_as_before(tmp_path: Path) -> None:
+    """ACP flag 关闭：恢复现状（挂起上报，等人工决定）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_mode_switch_kimi.jsonl", capture)
+    provider = _acp_provider(scenario, decline_mode_switch=False)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    # 上报人工请求（现状行为）：授权类，标题取 toolCall.title
+    requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requested) == 1
+    assert requested[0].data["kind"] == "permission"
+    assert requested[0].data["title"] == "ExitPlanMode"
+    assert [event for event in events if event.event == EVENT_NOTICE] == []
+    # 人工决定是终止：agent 收到专用错误码
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_permission_not_intercepted(tmp_path: Path) -> None:
+    """默认开启下普通授权类（工具审批，如 Bash）不拦截：照常挂起上报。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_permission_kimi.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requested) == 1
+    assert requested[0].data["kind"] == "permission"
+    assert requested[0].data["title"] == "Bash"
     assert [event for event in events if event.event == EVENT_NOTICE] == []
     records = _read_capture(capture)
     assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED

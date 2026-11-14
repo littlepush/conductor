@@ -70,6 +70,28 @@ def is_zcode_mode_switch_request(params: dict) -> bool:
     return str(params.get("prompt") or "") == ZCODE_MODE_SWITCH_PROMPT
 
 
+# ACP 模式切换审批请求的 toolCall.title（session/request_permission 的
+# toolCall 字段）：kimi 调用 ExitPlanMode 工具（plan 模式切到执行模式前的
+# 计划审批）时发出，真机实测于 kimi 2.4.x（现场 cs_01m7d8erpw4kke8snh9qg17bvx，
+# Issue #220）；提问类的 title 是 "AskUserQuestion"、授权类是工具名（如
+# "Bash"），精确匹配不会命中。agent 改工具名时识别失效，行为退回挂起上报
+# （现状），不会错误拒绝。
+ACP_MODE_SWITCH_TOOL_TITLE = "ExitPlanMode"
+
+
+def is_acp_mode_switch_permission(params: dict) -> bool:
+    """是否命中 ACP 模式切换审批请求（--decline-mode-switch 的识别条件）。
+
+    判据：session/request_permission 的 params.toolCall.title 精确等于
+    "ExitPlanMode"（ACP_MODE_SWITCH_TOOL_TITLE）。提问类（AskUserQuestion）
+    与普通授权类（工具名）不命中；表单形态（elicitation/create）不带
+    toolCall，不经过本判定。
+    """
+    tool_call = params.get("toolCall")
+    tool_call = tool_call if isinstance(tool_call, dict) else {}
+    return str(tool_call.get("title") or "") == ACP_MODE_SWITCH_TOOL_TITLE
+
+
 # ---- 应答 agent 用的专用错误码（协议文档 §7.1.4）----
 
 # 「本环境不允许等待人工，请结束本轮并把问题写进最终回复」
