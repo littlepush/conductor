@@ -44,6 +44,8 @@ from podium.conductor.human_request import (
     ACTION_ANSWER,
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
+    WAIT_KIND_AGENT_QUESTION,
+    WAIT_KIND_DECLARED,
     SeenHumanRequests,
 )
 from podium.conductor.jobs import (
@@ -179,6 +181,9 @@ class TurnManager:
         # entry that can start a new turn rejects with ServerShuttingDown, and the
         # queue stays untouched (queued rows survive to the next startup drain)
         self._shutting_down = False
+        # Turn rows the startup recovery found non-terminal (filled by
+        # recover_on_startup before the batch mark; feeds auto_continue_restarted)
+        self._restarted_turns: list[dict[str, Any]] = []
 
     @property
     def shutting_down(self) -> bool:
@@ -1301,8 +1306,11 @@ class TurnManager:
     async def recover_on_startup(self) -> int:
         """Startup recovery (D14): mark all non-terminal turns and non-terminal jobs as incomplete.
 
-        Must be called before listening starts.
+        Must be called before listening starts. The turn rows found non-terminal
+        are remembered (same predicate as the batch mark) — auto_continue_restarted
+        republishes those sessions after the server is ready.
         """
+        self._restarted_turns = await self._store.select_interrupted_turns()
         count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
         job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
         # 工具调用的启动结算随 tool_calls 表移除：客户端按 turn 终态帧结算
@@ -1315,6 +1323,95 @@ class TurnManager:
             )
         return count
 
+    async def auto_continue_restarted(self) -> int:
+        """Startup auto-continue (Issue #225): republish every session the restart interrupted.
+
+        For each session whose turn the recovery just marked incomplete
+        (server_restarted), publish one explicit "continue" input through the
+        normal publish path — a template turn then continues per its
+        on_abnormal_exit declaration (resume from the broken step / restart from
+        the entry), a simple turn re-invokes the agent on the same conversation.
+        The input is a real user turn, visible in the timeline.
+
+        Skip conditions: a session that is busy again (a preserved declared wait
+        from this restart, or a queue row the startup drain just started) gets
+        no second input — publishing would only pile onto its queue. A template
+        that no longer exists is skipped with a warning. Per-session failures
+        are logged and never abort the loop. Returns the number of sessions
+        continued.
+        """
+        if self._shutting_down:
+            return 0
+        # One entry per session: the newest interrupted turn (at most one
+        # non-terminal turn per session exists; the newest wins defensively)
+        latest: dict[str, dict[str, Any]] = {}
+        for row in self._restarted_turns:
+            prev = latest.get(row["session_id"])
+            if prev is None or (row.get("created_at") or "") > (prev.get("created_at") or ""):
+                latest[row["session_id"]] = row
+        started = 0
+        for session_id, row in latest.items():
+            try:
+                if await self._store.get_active_turn(session_id) is not None:
+                    continue
+                if await self._store.count_queued_tasks(session_id) > 0:
+                    continue
+                template_row = None
+                if row.get("template_name"):
+                    template_row = await self._store.get_template(str(row["template_name"]))
+                    if template_row is None:
+                        logger.warning(
+                            "startup auto-continue: session %s skipped (template %s not found)",
+                            session_id,
+                            row["template_name"],
+                        )
+                        continue
+                await self.publish_or_enqueue(
+                    session_id=session_id,
+                    provider=row.get("provider"),
+                    workdir=str(row["workdir"]),
+                    prompt_blocks=[{"type": "text", "text": "continue"}],
+                    agent=row.get("agent"),
+                    thought_level=row.get("thought_level"),
+                    model=None if template_row is not None else row.get("model"),
+                    template_row=template_row,
+                    default_provider=row.get("provider"),
+                    auto_choose_enabled=bool(row.get("auto_choose_enabled")),
+                )
+                started += 1
+                logger.info(
+                    "startup auto-continue: session %s continued from interrupted turn %s",
+                    session_id,
+                    row["turn_id"],
+                )
+            except Exception:
+                logger.exception("startup auto-continue: session %s failed, skipping", session_id)
+        return started
+
+    async def _is_pure_declared_wait(self, turn_id: str) -> bool:
+        """Whether the turn's only in-flight jobs are declared human-step waits.
+
+        The §4.10.3 restart-survival shape: no process to terminate, no
+        reconciliation to wait for — the parked branch tasks stay parked and the
+        rows survive to the next startup, where the recovery exception keeps
+        them waiting (Issue #225).
+        """
+        jobs = await self._store.list_jobs_by_turn(turn_id)
+        has_declared_wait = any(
+            job["status"] == "waiting_human" and job.get("wait_kind") in (None, WAIT_KIND_DECLARED)
+            for job in jobs
+        )
+        if not has_declared_wait:
+            return False
+        return not any(
+            job["status"] in NONTERMINAL_STATUSES
+            or (
+                job["status"] == "waiting_human"
+                and job.get("wait_kind") == WAIT_KIND_AGENT_QUESTION
+            )
+            for job in jobs
+        )
+
     async def shutdown_gracefully(self, timeout: float = SHUTDOWN_GRACE_SECONDS) -> None:
         """Shutdown (§6.7): set the shutdown marker, SIGTERM to in-flight baton processes, reap for at most `timeout` seconds, hard-kill on timeout.
 
@@ -1324,7 +1421,11 @@ class TurnManager:
         (idempotent). Orchestration turns additionally get user_cancel_requested
         on their handles: after the current job's reconciliation the engine stops
         evaluating transitions and the turn ends as cancelled (the existing cancel
-        path, zero engine changes).
+        path, zero engine changes). Exception (Issue #225): a turn whose only
+        in-flight jobs are declared human-step waits is left untouched — it
+        survives the restart still waiting (the documented §4.10.3 behavior,
+        which a shutdown-time cancel used to make unreachable for every normal
+        restart).
 
         After the processes exit, the reconciliation tasks must still finish
         (the finalize write must complete before the database closes), joined
@@ -1346,14 +1447,25 @@ class TurnManager:
         ]
         for proc in procs:
             proc.terminate()
-        # Human waits (C5): waiters do not wake by themselves — at shutdown, wake
-        # the waiters of all orchestration turns with None, and each engine closes
-        # per its own path (the waiting job lands cancelled / a submitted one
-        # continues with the submit result), keeping the close-out wait below bounded.
-        # The same loop sets the user-cancel flag on the orchestration handles: the
-        # engine stops advancing after the current jobs reach their terminal states
+        # Human waits (C5) split by wait kind (Issue #225): a turn whose only
+        # in-flight jobs are declared human-step waits has no process and is
+        # designed to survive a restart (templates.md §8.3 startup-recovery
+        # exception). Such turns are left untouched at shutdown — the turn stays
+        # running, the job stays waiting_human, and after the restart the human
+        # can still submit (the engine's no-waiter resume path). Turns with a
+        # live process or an agent_question wait keep the previous close-out:
+        # waiters do not wake by themselves, so wake them with None and each
+        # engine closes per its own path (the waiting job lands cancelled / a
+        # submitted one continues with the submit result), keeping the close-out
+        # wait below bounded; the same loop sets the user-cancel flag on the
+        # orchestration handles so the engine stops advancing after the current
+        # jobs reach their terminal states
+        preserved: set[str] = set()
+        for turn_id in {ctx.turn_id for ctx in active if ctx.orchestration is not None}:
+            if await self._is_pure_declared_wait(turn_id):
+                preserved.add(turn_id)
         for ctx in active:
-            if ctx.orchestration is not None:
+            if ctx.orchestration is not None and ctx.turn_id not in preserved:
                 ctx.orchestration.user_cancel_requested = True
                 self._engine.abandon_human_waiters(ctx.turn_id)
         try:
@@ -1369,8 +1481,13 @@ class TurnManager:
         # Reconciliation task close-out (proc.wait returns immediately after the kill, the tasks finish quickly).
         # asyncio.wait with a cap instead of a cancellable gather: on timeout the unfinished tasks are not
         # cancelled (their finalize writes still land, or the next startup recovery marks the turns incomplete),
-        # and the warning can still name them
-        pairs = [(ctx, ctx.task) for ctx in active if ctx.task is not None and not ctx.task.done()]
+        # and the warning can still name them. Preserved declared-wait turns are excluded: their branch
+        # tasks stay parked on the human wait on purpose and would always hit the cap
+        pairs = [
+            (ctx, ctx.task)
+            for ctx in active
+            if ctx.task is not None and not ctx.task.done() and ctx.turn_id not in preserved
+        ]
         if pairs:
             done, _pending = await asyncio.wait(
                 [task for _, task in pairs], timeout=self._reconcile_task_timeout
