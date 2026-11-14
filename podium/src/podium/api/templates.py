@@ -217,6 +217,29 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _validate_turning_points_orthogonal(
+    edge_id: str, field: str, corners: list, errors: list[str]
+) -> None:
+    """Edge turning points must form an orthogonal polyline (Issue #215): every adjacent
+    pair shares x or y. Only checked when all corners are numeric; shape errors are
+    reported by the caller's per-corner loop, so skip non-numeric input here."""
+    for index in range(len(corners) - 1):
+        first = corners[index]
+        second = corners[index + 1]
+        if not isinstance(first, dict) or not isinstance(second, dict):
+            continue
+        if not _is_number(first.get("x")) or not _is_number(first.get("y")):
+            continue
+        if not _is_number(second.get("x")) or not _is_number(second.get("y")):
+            continue
+        if first["x"] != second["x"] and first["y"] != second["y"]:
+            errors.append(
+                f"edges[{edge_id!r}].{field} must be orthogonal: points {index} and {index + 1} "
+                "share neither x nor y; align each adjacent pair on a common axis"
+            )
+            return
+
+
 def _validate_canvas(canvas: dict) -> list[str]:
     """画布 JSON 的结构校验，返回违例清单（空清单 = 通过）。
 
@@ -264,6 +287,7 @@ def _validate_canvas(canvas: dict) -> list[str]:
                 if corners is not None and not isinstance(corners, list):
                     errors.append(f"edges[{edge_id!r}].turningPoints must be an array")
                 elif isinstance(corners, list):
+                    _validate_turning_points_orthogonal(edge_id, "turningPoints", corners, errors)
                     for index, corner in enumerate(corners):
                         if (
                             not isinstance(corner, dict)
@@ -282,6 +306,7 @@ def _validate_canvas(canvas: dict) -> list[str]:
                             f"edges[{edge_id!r}].waypoints must be an array of at most 6 points"
                         )
                     else:
+                        _validate_turning_points_orthogonal(edge_id, "waypoints", waypoints, errors)
                         for index, corner in enumerate(waypoints):
                             if (
                                 not isinstance(corner, dict)

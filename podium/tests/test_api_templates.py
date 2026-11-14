@@ -531,6 +531,29 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
                     }
                 },
             },
+            # 连线必须正交（Issue #215）：相邻转折点既不共 x 也不共 y → 400
+            {
+                **VALID_CANVAS,
+                "version": 3,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "turningPoints": [{"x": 300, "y": 10}, {"x": 360, "y": 60}],
+                    }
+                },
+            },
+            # version 2 的 waypoints 同规则
+            {
+                **VALID_CANVAS,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "waypoints": [{"x": 300, "y": 10}, {"x": 360, "y": 60}],
+                    }
+                },
+            },
             {**VALID_CANVAS, "viewport": {"x": 0, "y": 0}},
         ):
             status, err = await request_json("PUT", f"{base}/demo/canvas", json=bad_canvas)
