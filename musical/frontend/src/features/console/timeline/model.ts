@@ -1142,11 +1142,15 @@ function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
 /** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
  *  WAITING：turn 非终态、当前确有挂起的人工等待（waiting_request 是
  *  waiting_human 状态 job 的镜像，应答提交后随 job 帧清空），且该行就是
- *  挂起的这条请求。判据不能只看 humanRequestId——它记录「最后一条提问
+ *  挂起的这条请求——判据是等待镜像携带的 request_id 与该行编号一致
+ *  （Issue #226；镜像缺 request_id 的旧服务端退回「最后一条提问事件」
+ *  的旧判据）。旧判据只看 humanRequestId 的教训：它记录「最后一条提问
  *  事件」，事件到达后设置、之后不再清除，只看它的话已应答的提问在 turn
  *  继续运行期间会一直误显示等待应答（2026-11-05 用户反馈：应答后横幅
  *  正常消失、agent 已继续执行，提问记录行仍停在等待应答，要到 turn 结束
- *  才自行纠正）；
+ *  才自行纠正），还会让一条已失效的旧提问顶掉 declared 等待的真实表单；
+ *  重启恢复（error_code=server_restarted）的 turn 里没人能再应答挂起的
+ *  提问，直接按「已取消」定性，不再悬成等待中（Issue #226）；
  *  终态 turn 先分清「到结束时仍无人应答」与「已应答」——前者才按 turn 结局
  *  定性（stop_reason = human_request → 已拒绝；其余终态含取消 → 已取消），
  *  后者一律已回答。判据是提问之后时间线上有没有活动：应答后流程必然继续
@@ -1169,8 +1173,27 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     return "closed";
   }
   if (!isTerminalStatus(entry.turn.status)) {
-    const pendingId = entry.turn.waiting_request ? entry.humanRequestId : null;
-    if (pendingId === record.requestId) {
+    // 重启杀掉了等待中的 agent（error_code=server_restarted）：服务端恢复时
+    // 已清掉等待，挂起的 agent_question 按定义已死——没人能再应答它。按终态
+    // turn 同一判据定性：提问之后有活动 → 已应答；没有 → 已取消（Issue #226：
+    // 此前这种记录在页面状态里永远悬成「等待中」）。
+    if (entry.turn.error_code === "server_restarted") {
+      return hasActivityAfterRequest(entry, record.ts) ? "answered" : "cancelled";
+    }
+    // 按请求编号绑定，而不是「最后一条提问事件」：等待挂起于这条记录，仅当
+    // 当前等待镜像携带的就是它的 request_id（Issue #226——旧判据拿
+    // humanRequestId 与镜像配对，一条已失效的旧提问记录会顶掉 declared 等待
+    // 的真实表单）。declared 等待没有 baton 侧编号（request_id 恒为空串），
+    // 与任何记录编号都不一致，永远不会把 agent_question 记录判成等待中；
+    // 旧版 podium 的镜像不带 request_id 字段（undefined），退回旧判据。
+    const mirror = entry.turn.waiting_request;
+    const pendingId =
+      mirror !== null
+        ? mirror.request_id !== undefined
+          ? mirror.request_id || null
+          : entry.humanRequestId
+        : null;
+    if (pendingId !== null && pendingId === record.requestId) {
       return "waiting";
     }
     return "answered";

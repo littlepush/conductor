@@ -137,6 +137,10 @@ export interface WaitingRequest {
   /** 两段式 human 步骤的等待阶段（Issue #219）：choice = 选择段（点选项提交
    *  verdict），input = 补充文本段（主输入区接管提交 text）。单段等待缺省。 */
   phase?: string;
+  /** baton 侧请求编号（Issue #226）：agent 提问等待携带、用于把等待与其
+   *  human_request 记录绑定（编号一致才按「等待中」渲染）；declared 等待没有
+   *  baton 侧请求，恒为空字符串。旧版 podium 不发该字段（undefined）。 */
+  request_id?: string;
 }
 
 /** job 条目（api.md §4.2c；列表与 WS job 帧同源）。 */

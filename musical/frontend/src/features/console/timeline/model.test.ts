@@ -799,6 +799,50 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
     expect(humanRequestOutcome(base(waitingTurn), record("rq_old"))).toBe("answered");
   });
 
+  it("等待镜像携带 request_id 时按编号绑定：镜像挂的是 rq_9，旧记录 rq_1 不再被判成等待（Issue #226）", () => {
+    const mirrored: Partial<Turn> = {
+      wait_kind: "agent_question",
+      waiting_request: {
+        request_id: "rq_9",
+        kind: "permission",
+        title: "Bash",
+        description: "glab issue view",
+        options: ["Approve once", "Reject"],
+      },
+    };
+    // entry.humanRequestId 仍是 rq_1（最后一条提问事件）——按编号绑定后旧记录不再等待
+    expect(humanRequestOutcome(base(mirrored), record("rq_1"))).toBe("answered");
+    expect(humanRequestOutcome(base(mirrored), record("rq_9"))).toBe("waiting");
+  });
+
+  it("declared 等待（request_id 空串）永远不会把 agent_question 记录判成等待——真实表单不再被旧授权卡片顶掉（Issue #226）", () => {
+    const declared: Partial<Turn> = {
+      wait_kind: "declared",
+      waiting_request: {
+        request_id: "",
+        kind: "verdict",
+        title: "等待人工确认",
+        description: "",
+        options: ["同意，开始执行", "不同意，有问题要补充"],
+      },
+    };
+    expect(humanRequestOutcome(base(declared), record("rq_1"))).toBe("answered");
+  });
+
+  it("重启恢复（error_code=server_restarted）的 turn：没人能再应答，提问之后无活动 → cancelled（Issue #226）", () => {
+    const restarted = base({ status: "incomplete", error_code: "server_restarted", waiting_request: null });
+    expect(humanRequestOutcome(restarted, record("rq_1"))).toBe("cancelled");
+    // 提问之后时间线上有活动（已应答、流程继续过）→ answered
+    const withActivity = makeEntry(
+      makeTurn({ turn_id: "tn_1", status: "incomplete", error_code: "server_restarted" }),
+      {
+        humanRequestId: "rq_1",
+        messages: [makeMessage({ turn_id: "tn_1", message_id: "m_after", id: 9, role: "assistant", text: "继续", started_at: "2026-10-25T14:01:00" })],
+      },
+    );
+    expect(humanRequestOutcome(withActivity, record("rq_1"))).toBe("answered");
+  });
+
   it("TERMINATED：turn 终态且 stop_reason = human_request（已拒绝）", () => {
     const entry = base({ status: "completed", stop_reason: "human_request" });
     expect(humanRequestOutcome(entry, record("rq_1"))).toBe("terminated");
