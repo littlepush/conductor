@@ -476,6 +476,15 @@ describe("Providers 候选区（列表写法）", () => {
     ]);
   });
 
+  it("拖拽中的行带浮起态类（providerDragging），dragEnd 后移除", () => {
+    setup(listStep());
+    const grip = document.querySelectorAll("[class*=providerGrip]")[0];
+    fireEvent.dragStart(grip, { dataTransfer: { effectAllowed: "", setData: () => undefined } });
+    expect(document.querySelectorAll("[class*=providerDragging]")).toHaveLength(1);
+    fireEvent.dragEnd(grip);
+    expect(document.querySelectorAll("[class*=providerDragging]")).toHaveLength(0);
+  });
+
   it("reorderCandidates 纯函数：拖拽调换优先级，越界原样返回", () => {
     const rows = [{ provider: "a" }, { provider: "b" }, { provider: "c" }];
     expect(reorderCandidates(rows, 0, 2).map((row) => row.provider)).toEqual(["b", "c", "a"]);

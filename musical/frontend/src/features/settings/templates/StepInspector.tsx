@@ -431,6 +431,8 @@ export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSecti
               onDragStart={(event) => {
                 setDragIndex(index);
                 event.dataTransfer.effectAllowed = "move";
+                // Firefox 要求 setData 才会真正起拖（Chromium 不需要）
+                event.dataTransfer.setData("text/plain", String(index));
               }}
               onDragEnd={() => setDragIndex(null)}
             >

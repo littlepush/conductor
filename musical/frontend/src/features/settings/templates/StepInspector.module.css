@@ -131,7 +131,9 @@
   border-radius: 4px;
 }
 
-.providerRow.dragging {
+/* 拖拽浮起态：key 必须与 TSX 的 styles.providerDragging 一致（CSS modules
+   按 .providerRow.providerDragging 导出 providerDragging 键）。 */
+.providerRow.providerDragging {
   opacity: 0.5;
 }
 
