@@ -525,21 +525,6 @@
   color: var(--text-secondary);
 }
 
-.artifactPreview {
-  margin: 4px 6px 8px;
-  max-height: 220px;
-  overflow: auto;
-  background: var(--bg-inset);
-  border-radius: 3px;
-  padding: 8px 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 15px;
-  color: var(--text-secondary);
-}
-
 /* FILES 行（根内可点 → 文件查看抽屉；根外置灰不可点，api.md §13.4） */
 .fileRow {
   display: flex;

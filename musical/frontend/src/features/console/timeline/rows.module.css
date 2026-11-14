@@ -298,28 +298,6 @@
   color: var(--text-secondary);
 }
 
-/* 产物行内预览（U7 抽屉前的合理呈现：下拉展开） */
-.artifactPreview {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.artifactPreview pre {
-  margin: 0;
-  max-height: 240px;
-  overflow: auto;
-  background: var(--bg-inset);
-  border-radius: 3px;
-  padding: 8px 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 16px;
-  color: var(--text-secondary);
-}
-
 /* ---------- Formatter 行（⌞ JOB #n name · kind=formatter） ----------
    step job 的格式化执行，平级条目里的普通一行。 */
 .formatterRow {
