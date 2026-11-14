@@ -30,8 +30,12 @@ from podium.conductor.human_request import (
     ACTION_DECLINE,
     WAIT_KIND_AGENT_QUESTION,
     WAIT_KIND_DECLARED,
+    WAIT_PHASE_CHOICE,
+    WAIT_PHASE_INPUT,
     choice_allowed,
+    declared_followup_input_request,
     event_questions,
+    step_input_values,
 )
 from podium.ids import now_ts
 from podium.serializers import (
@@ -272,7 +276,11 @@ async def submit_human_input(request: web.Request) -> web.Response:
 
     - `declared` (the wait of a template-declared human step): the current
       path — contract validation + text materialized as an origin=human message
-      + the job written completed + the waiter woken;
+      + the job written completed + the waiter woken. A two-phase human step
+      (input_values, Issue #219) waits twice in the same job: the choice phase
+      takes a verdict, and an input_values pick switches the wait to the
+      follow-up text phase (202 waiting_input) instead of completing; the text
+      phase takes text and completes;
     - `agent_question` (an agent-requested pause): the passthrough path —
       an option answer carries a choice that must belong to the options of
       the request (400 on validation failure); a free-text answer (choice
@@ -288,8 +296,9 @@ async def submit_human_input(request: web.Request) -> web.Response:
       the transition decision.
 
     Each path has one required field (declared takes text or verdict —
-    either-or, Issue #204; agent_question requires choice or decline); the
-    generic validation runs first here: neither present -> 400.
+    either-or, Issue #204, by phase for the two-phase form; agent_question
+    requires choice or decline); the generic validation runs first here:
+    neither present -> 400.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -401,12 +410,41 @@ async def _submit_declared_human_input(
       engine then writes it as the built-in step_response entry), and the job
       is completed;
     - no waiting human confirmation -> 409 (a duplicate / late submit).
+
+    The two-phase form (a step declaring input_values, Issue #219): the same
+    job waits twice. The choice phase submits a verdict as above; when the
+    picked value is one of input_values, the job is NOT completed — the enum
+    entry and the verdict message land, the wait payload switches to the
+    follow-up text phase (kind=input, options empty — the client switches to
+    the free-text form with no code change), and the answer is 202 with
+    status=waiting_input. The follow-up phase accepts {"text"} only; the text
+    message lands, the job completes, and step_response takes the last
+    materialized human message (the text on this path, the verdict on every
+    other path).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     text = body.get("text")
     verdict = body.get("verdict")
     verdict = verdict.strip() if isinstance(verdict, str) else None
+
+    # The wait phase of a two-phase human step (waiting_request.phase); a
+    # missing field reads as a single-phase wait (the same convention as
+    # wait_kind on old rows)
+    waiting_payload: dict = {}
+    if job.get("waiting_request_json"):
+        try:
+            loaded = json.loads(job["waiting_request_json"])
+        except ValueError:
+            loaded = None
+        if isinstance(loaded, dict):
+            waiting_payload = loaded
+    phase = waiting_payload.get("phase")
+
+    if phase == WAIT_PHASE_INPUT:
+        return await _submit_declared_followup_text(
+            request, store, turn_manager, bus, job, waiting_payload, body
+        )
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
@@ -464,6 +502,36 @@ async def _submit_declared_human_input(
                 created_at=now,
                 chain_turn_ids=[turn_id],
             )
+
+    # The choice phase of a two-phase step: an input_values pick keeps the same
+    # job waiting for the follow-up text instead of completing it. The verdict
+    # entry is already written above (it stays on record even when the turn is
+    # later cancelled during the text phase).
+    if phase == WAIT_PHASE_CHOICE and verdict is not None and verdict in step_input_values(step):
+        followup = declared_followup_input_request(
+            step, verdict=verdict, previous_inputs=waiting_payload.get("inputs")
+        )
+        if not await store.switch_waiting_human_request(
+            job["job_id"], waiting_request_json=json.dumps(followup, ensure_ascii=False)
+        ):
+            return error_response(
+                409, "not_waiting", "this human confirmation has already been submitted"
+            )
+        await store.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=f"hc_{job['job_id']}",
+            role="user",
+            origin="human",
+            content_blocks=[{"type": "text", "text": verdict}],
+            content_text=verdict,
+            started_at=now,
+            ended_at=now,
+            job_id=job["job_id"],
+        )
+        await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
+        return web.json_response({"job_id": job["job_id"], "status": "waiting_input"}, status=202)
+
     if not await store.complete_human_job(job["job_id"], finished_at=now):
         return error_response(
             409, "not_waiting", "this human confirmation has already been submitted"
@@ -495,6 +563,64 @@ async def _submit_declared_human_input(
         # the message is materialized) — when resume_orchestrated_turn raises ServerShuttingDown
         # the API answers 503 while the data is saved, and a client retry gets 409 (already
         # submitted). This combination is expected, not a half-written state
+        await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
+    return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
+
+
+async def _submit_declared_followup_text(
+    request: web.Request,
+    store,
+    turn_manager,
+    bus,
+    job: dict,
+    waiting_payload: dict,
+    body: dict,
+) -> web.Response:
+    """The follow-up text submit of a two-phase human step (the second wait, Issue #219).
+
+    Text only (a verdict no longer applies — the choice already landed in the
+    first phase and stays on record). The text message takes the hu_ message id
+    (the final submit id), so get_job_response_text — which reads the last
+    human message of the job — returns the text; the verdict keeps its own hc_
+    message from the choice phase. Completion, wake, and the restart recovery
+    path are identical to the single-phase text submit.
+    """
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    text = body.get("text")
+    recorded_verdict = waiting_payload.get("verdict")
+    if not isinstance(recorded_verdict, str):
+        recorded_verdict = None
+    if body.get("verdict") is not None:
+        return bad_request(
+            "this step already recorded a choice and is waiting for the follow-up text;"
+            " submit text only"
+        )
+    if not isinstance(text, str) or not text.strip():
+        return bad_request(
+            "this step is waiting for the follow-up text; submit text only (the choice has"
+            " already been recorded)"
+        )
+    now = now_ts()
+    if not await store.complete_human_job(job["job_id"], finished_at=now):
+        return error_response(
+            409, "not_waiting", "this human confirmation has already been submitted"
+        )
+    await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id=session_id,
+        message_id=f"hu_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": text}],
+        content_text=text,
+        started_at=now,
+        ended_at=now,
+        job_id=job["job_id"],
+    )
+    payload = {"text": text, "verdict": recorded_verdict}
+    if not turn_manager.resolve_human_input(turn_id, payload, job_id=job["job_id"]):
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
 

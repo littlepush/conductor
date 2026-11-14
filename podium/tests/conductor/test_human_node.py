@@ -238,6 +238,57 @@ async def test_declared_wait_without_contract_is_free_text(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_two_phase_declared_wait_marks_choice_phase(store) -> None:
+    """A human step declaring input_values (the two-phase form, Issue #219) marks its
+    wait payload with phase="choice"; the jobs API view exposes the phase so the
+    client can tell the follow-up wait from a plain input wait. The engine itself
+    creates the wait exactly as a single-phase step — the phase switch happens in
+    the submit endpoint."""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template(
+        steps={
+            "gate": {
+                "type": "human",
+                "config": "等待人工确认",
+                "input_values": ["驳回"],
+                "input_config": "请补充驳回意见",
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
+                "routing": [
+                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}
+                ],
+            }
+        }
+    )
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    payload = json.loads(job["waiting_request_json"])
+    assert payload["kind"] == "verdict"
+    assert payload["options"] == ["通过", "驳回"]
+    assert payload["phase"] == "choice"
+    from podium.serializers import job_to_api
+
+    api = job_to_api(job)
+    assert api["waiting_request"] is not None
+    assert api["waiting_request"]["phase"] == "choice"
+    # Wrap up without leaving a dangling task (a plain pick completes at once)
+    job_id = await materialize_submission(
+        store,
+        turn_id,
+        text="同意发布",
+        verdict="通过",
+        contract=template["steps"]["gate"]["outputs"][0],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    await asyncio.wait_for(task, timeout=5)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert job_id == job["job_id"]
+
+
+@pytest.mark.asyncio
 async def test_human_wait_submit_complete(store) -> None:
     """Wait -> submit -> completed: contract value = verdict, materialized message, transition lets through."""
     turn_id = new_turn_id()

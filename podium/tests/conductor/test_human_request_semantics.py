@@ -15,12 +15,17 @@ from podium.conductor.human_request import (
     HUMAN_REQUEST_FALLBACK_TEXT,
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
+    WAIT_PHASE_CHOICE,
+    WAIT_PHASE_INPUT,
     SeenHumanRequests,
     choice_allowed,
     compose_question_text,
     contains_question,
+    declared_followup_input_request,
+    declared_waiting_request,
     question_reply,
     resolve_on_human_request,
+    step_input_values,
     waiting_request_payload,
     waiting_request_view,
 )
@@ -131,3 +136,92 @@ def test_seen_human_requests_guards_resend_only() -> None:
     # The registration is cleared after the turn ends
     seen.forget_turn("t1")
     assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_1") is True
+
+
+# ---- the two-phase declared wait (input_values, Issue #219) ----
+
+
+def test_declared_waiting_request_marks_choice_phase() -> None:
+    """A step declaring input_values carries phase="choice" in its wait payload; a
+    single-phase step (with or without an enum) carries no phase field."""
+    two_phase = declared_waiting_request(
+        {
+            "type": "human",
+            "config": "请确认",
+            "input_values": ["驳回"],
+            "input_config": "请补充意见",
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+            ],
+        }
+    )
+    assert two_phase["kind"] == "verdict"
+    assert two_phase["phase"] == WAIT_PHASE_CHOICE
+    plain_enum = declared_waiting_request(
+        {
+            "type": "human",
+            "config": "请确认",
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+            ],
+        }
+    )
+    assert "phase" not in plain_enum
+    plain_text = declared_waiting_request({"type": "human", "config": "请输入"})
+    assert "phase" not in plain_text
+    # step_input_values tolerates missing / malformed declarations (empty = single-phase)
+    assert step_input_values({"input_values": ["a", "b"]}) == ["a", "b"]
+    assert step_input_values({}) == []
+    assert step_input_values({"input_values": "驳回"}) == []
+
+
+def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
+    """The follow-up payload: free-text form (options empty) titled by input_config,
+    the stored phase-1 snapshot kept verbatim plus one block for the picked verdict
+    (no artifact re-read — the phase-1 snapshot read was consuming), and the verdict
+    recorded for the submit endpoint."""
+    step = {
+        "type": "human",
+        "config": "请确认",
+        "input_values": ["驳回"],
+        "input_config": "请补充驳回意见",
+        "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+    }
+    followup = declared_followup_input_request(
+        step,
+        verdict="驳回",
+        previous_inputs=[{"name": "review.step_response", "content": "审查意见"}],
+    )
+    assert followup["kind"] == "input"
+    assert followup["options"] == []
+    assert followup["title"] == "请补充驳回意见"
+    assert followup["phase"] == WAIT_PHASE_INPUT
+    assert followup["verdict"] == "驳回"
+    assert followup["inputs"] == [
+        {"name": "review.step_response", "content": "审查意见"},
+        {"name": "verdict", "content": "驳回"},
+    ]
+    # No snapshot entries: the verdict block is still there
+    lone = declared_followup_input_request(step, verdict="驳回", previous_inputs=None)
+    assert lone["inputs"] == [{"name": "verdict", "content": "驳回"}]
+
+
+def test_waiting_request_view_exposes_phase_when_present() -> None:
+    """The external view passes the phase through when the payload carries one and
+    omits the field otherwise (old payloads stay shape-compatible)."""
+    with_phase = waiting_request_view({"kind": "input", "phase": WAIT_PHASE_INPUT, "options": []})
+    assert with_phase is not None and with_phase["phase"] == WAIT_PHASE_INPUT
+    without = waiting_request_view({"kind": "verdict", "options": ["通过"]})
+    assert without is not None and "phase" not in without
+    # The verdict of the follow-up payload stays internal (the banner reads the
+    # inputs block, not this field)
+    followup = declared_followup_input_request(
+        {
+            "input_config": "t",
+            "outputs": [{"name": "v", "format": {"type": "enum", "values": ["a"]}}],
+        },
+        verdict="a",
+        previous_inputs=None,
+    )
+    view = waiting_request_view(followup)
+    assert view is not None and "verdict" not in view

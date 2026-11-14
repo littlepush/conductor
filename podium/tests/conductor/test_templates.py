@@ -779,6 +779,99 @@ def test_human_default_must_match_enum_and_has_no_step_timeout() -> None:
     expect_invalid(make_body(step_a={**step, "timeout_seconds": 30}), "timeout_seconds")
 
 
+# ---- the two-phase human form (input_values / input_config, Issue #219) ----
+
+
+def make_two_phase_step(**overrides) -> dict:
+    """A valid two-phase human step: one input_values member, its follow-up prompt."""
+    step = {
+        "type": "human",
+        "provider": None,
+        "config": "请确认",
+        "input_values": ["驳回"],
+        "input_config": "请补充驳回意见",
+        "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+        "routing": [
+            {"when": [{"output": "decision", "op": "match", "value": "驳回"}], "to": "end"},
+            {"when": [{"output": "decision", "op": "match", "value": "通过"}], "to": "end"},
+        ],
+    }
+    step.update(overrides)
+    return step
+
+
+def test_two_phase_human_step_valid() -> None:
+    """input_values members of the enum domain + a non-blank input_config pass."""
+    validate_template(make_body(step_a=make_two_phase_step()))
+    # multiple input_values members are allowed (every marked pick asks for text)
+    validate_template(make_body(step_a=make_two_phase_step(input_values=["通过", "驳回"])))
+
+
+def test_two_phase_human_step_rejects_bad_declarations() -> None:
+    """The four write-time rules: domain membership, list shape, prompt pairing, non-human steps."""
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(input_values=["不存在"])),
+        "must be one of the first enum output entry's values",
+    )
+    expect_invalid(make_body(step_a=make_two_phase_step(input_values=[])), "non-empty list")
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(input_values=["驳回", "驳回"])),
+        "must not contain duplicates",
+    )
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(input_values=["驳回", 1])),
+        "must be a string",
+    )
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(input_config=None)),
+        "input_config is required when input_values is declared",
+    )
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(input_config="   ")),
+        "input_config is required when input_values is declared",
+    )
+    # input_config without input_values is a dangling declaration
+    expect_invalid(
+        make_body(
+            step_a={
+                "type": "human",
+                "config": "请确认",
+                "input_config": "请补充意见",
+                "outputs": [
+                    {"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
+            }
+        ),
+        "input_config requires input_values",
+    )
+    # a free-text-only step (no enum entry) has no choices to mark
+    expect_invalid(
+        make_body(
+            step_a={
+                "type": "human",
+                "config": "请输入意见",
+                "input_values": ["任意"],
+                "input_config": "请补充",
+            }
+        ),
+        "input_values requires an enum output entry",
+    )
+    # the fields only exist on human steps
+    expect_invalid(
+        make_body(step_a={"input_values": ["x"], "input_config": "c"}),
+        "input_values / input_config only apply to human steps",
+    )
+
+
+def test_two_phase_human_default_must_not_ask_for_text() -> None:
+    """default_value must be a plain choice: the auto-choose path cannot supply the follow-up text."""
+    expect_invalid(
+        make_body(step_a=make_two_phase_step(default_value="驳回")),
+        "default_value must not be one of input_values",
+    )
+    validate_template(make_body(step_a=make_two_phase_step(default_value="通过")))
+
+
 # ---- loop-count detector steps (v4 §4.4; Issue #137 rename + Issue #151 loop signals) ----
 
 

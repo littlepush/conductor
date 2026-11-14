@@ -54,6 +54,14 @@ ACTION_DECLINE = "decline"
 WAIT_KIND_DECLARED = "declared"  # the wait of a template-declared human step (no process)
 WAIT_KIND_AGENT_QUESTION = "agent_question"  # an agent-requested pause (has a process)
 
+# Wait phases of a declared wait (the phase field of waiting_request_json): a
+# human step that declares input_values waits twice in the SAME job — first for
+# a verdict (choice), then for the follow-up free text (input) when the picked
+# value is one of input_values. A single-phase human step carries no phase field
+# (a missing field reads as single-phase, the same convention as wait_kind).
+WAIT_PHASE_CHOICE = "choice"
+WAIT_PHASE_INPUT = "input"
+
 # The decision value of a human-request close: the stop_reason written into the jobs / turns rows
 # (the enum of the stop_reason the agent reports itself is unchanged; the two are different sources)
 HUMAN_REQUEST_STOP_REASON = "human_request"
@@ -181,6 +189,24 @@ def event_questions(data: dict) -> list[dict] | None:
     return questions or None
 
 
+def first_enum_entry(step: dict) -> dict | None:
+    """The first enum output entry of a human step (the entry the banner options, the submit write, and default_value all use); None when absent."""
+    for entry in step.get("outputs") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("format"), dict):
+            fmt = entry["format"]
+            if fmt.get("type") == "enum" and isinstance(fmt.get("values"), list):
+                return entry
+    return None
+
+
+def step_input_values(step: dict) -> list[str]:
+    """The input_values declaration of a human step as a plain string list (empty = single-phase)."""
+    values = step.get("input_values")
+    if not isinstance(values, list):
+        return []
+    return [value for value in values if isinstance(value, str)]
+
+
 def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = None) -> dict:
     """The waiting_request payload of a declared wait (a template-declared human step).
 
@@ -195,17 +221,16 @@ def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = 
       non-consuming at wait entry — the engine takes the snapshot so a parallel
       branch writing the same key cannot change what the confirming human
       sees); the client renders one block per key below the title;
+    - a step declaring input_values (the two-phase form) additionally carries
+      phase = "choice" — the verdict submit then switches the same job's wait
+      to the follow-up text phase (declared_followup_input_request) instead of
+      completing it;
     - request_id stays an empty string — a declared wait has no baton-side
       request identifier, and it is not exposed externally either (see
       waiting_request_view).
     """
-    options: list[str] = []
-    for entry in step.get("outputs") or []:
-        if isinstance(entry, dict) and isinstance(entry.get("format"), dict):
-            fmt = entry["format"]
-            if fmt.get("type") == "enum" and isinstance(fmt.get("values"), list):
-                options = [str(v) for v in fmt["values"]]
-                break
+    enum_entry = first_enum_entry(step)
+    options = [str(v) for v in enum_entry["format"]["values"]] if enum_entry else []
     title = str(step.get("config") or "").strip()
     payload = waiting_request_payload(
         request_id="",
@@ -214,10 +239,55 @@ def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = 
         description="",
         options=options,
     )
+    if options and step_input_values(step):
+        payload["phase"] = WAIT_PHASE_CHOICE
     if inputs:
         payload["inputs"] = [
             {"name": str(name), "content": str(content)} for name, content in inputs
         ]
+    return payload
+
+
+def declared_followup_input_request(
+    step: dict, *, verdict: str, previous_inputs: list[dict] | None
+) -> dict:
+    """The waiting_request payload of the follow-up text phase (the second wait of a two-phase human step).
+
+    The verdict submit picked an input_values member, so the same job keeps
+    waiting — now for free text. The payload:
+
+    - kind = "input" with empty options: the client switches to the free-text
+      form (the composer takeover of a declared input wait) with no code change;
+    - title takes the step's input_config (the prompt of the text phase);
+    - inputs reuses the snapshot stored in the phase-1 payload verbatim plus one
+      appended block for the picked verdict — the phase-1 snapshot read was
+      consuming for once entries, so re-reading artifacts here would break the
+      delivery rule; the stored copy is the only correct source;
+    - verdict keeps the picked value for the submit endpoint (it completes the
+      job and wakes the engine after the text lands);
+    - phase = "input" marks the second wait (the submit endpoint accepts text
+      only in this phase).
+    """
+    enum_entry = first_enum_entry(step)
+    payload = waiting_request_payload(
+        request_id="",
+        kind="input",
+        title=str(step.get("input_config") or "").strip(),
+        description="",
+        options=[],
+    )
+    payload["phase"] = WAIT_PHASE_INPUT
+    payload["verdict"] = str(verdict)
+    blocks: list[dict] = []
+    for item in previous_inputs or []:
+        if isinstance(item, dict):
+            blocks.append(
+                {"name": str(item.get("name") or ""), "content": str(item.get("content") or "")}
+            )
+    if enum_entry is not None:
+        blocks.append({"name": str(enum_entry.get("name") or ""), "content": str(verdict)})
+    if blocks:
+        payload["inputs"] = blocks
     return payload
 
 
@@ -238,6 +308,11 @@ def waiting_request_view(payload: dict | None) -> dict | None:
         "description": str(payload.get("description") or ""),
         "options": [str(item) for item in options] if isinstance(options, list) else [],
     }
+    # The wait phase of a two-phase human step (choice / input); single-phase
+    # waits carry no phase and the field stays absent in the view
+    phase = payload.get("phase")
+    if isinstance(phase, str) and phase:
+        view["phase"] = phase
     raw_inputs = payload.get("inputs")
     if isinstance(raw_inputs, list):
         inputs = [

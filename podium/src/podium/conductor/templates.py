@@ -57,6 +57,7 @@ from podium.conductor.formats import FORMAT_TYPES
 from podium.conductor.formats import validate_format_schema as _validate_format_schema
 from podium.conductor.human_request import (
     SUPPORTED_ON_HUMAN_REQUEST_MODES,
+    first_enum_entry,
 )
 from podium.conductor.resume import (
     MAX_RESUME_DEPTH_RANGE,
@@ -1736,6 +1737,53 @@ def validate_template(
                             enum_values.extend(value for value in values if isinstance(value, str))
                 if not isinstance(default_value, str) or default_value not in enum_values:
                     errors.append(f"{where}: default_value must be one of the human enum's values")
+            # The two-phase form (input_values / input_config): picking one of the
+            # input_values members keeps the same job waiting for the follow-up
+            # free text. Validation is write-time only (the project rule); the
+            # submit endpoint consumes the fields without re-validating.
+            input_values = step.get("input_values")
+            input_config = step.get("input_config")
+            if input_values is not None or input_config is not None:
+                if input_values is None:
+                    errors.append(
+                        f"{where}: input_config requires input_values"
+                        " (declare the enum values whose pick asks for the follow-up text)"
+                    )
+                elif not isinstance(input_values, list) or not input_values:
+                    errors.append(f"{where}: input_values must be a non-empty list of enum values")
+                elif any(not isinstance(value, str) for value in input_values):
+                    errors.append(f"{where}: every item of input_values must be a string")
+                elif len(set(input_values)) != len(input_values):
+                    errors.append(f"{where}: input_values must not contain duplicates")
+                else:
+                    enum_entry = first_enum_entry(step)
+                    if enum_entry is None:
+                        errors.append(
+                            f"{where}: input_values requires an enum output entry"
+                            " (the step declares none; a free-text-only step has no choices"
+                            " to mark)"
+                        )
+                    else:
+                        enum_domain = [
+                            str(v) for v in enum_entry["format"]["values"] if isinstance(v, str)
+                        ]
+                        unknown = [v for v in input_values if v not in enum_domain]
+                        if unknown:
+                            errors.append(
+                                f"{where}: every item of input_values must be one of the first"
+                                f" enum output entry's values; unexpected values: {unknown}"
+                            )
+                        if isinstance(default_value, str) and default_value in input_values:
+                            errors.append(
+                                f"{where}: default_value must not be one of input_values"
+                                " (the auto-choose path cannot supply the follow-up text;"
+                                " pick a plain-choice value as the default)"
+                            )
+                if not isinstance(input_config, str) or not input_config.strip():
+                    errors.append(
+                        f"{where}: input_config is required when input_values is declared"
+                        " (the prompt of the follow-up text phase) and must not be blank"
+                    )
         elif step_type == "agent":
             if step.get("providers") is not None:
                 # New format: the ordered candidate list replaces the four single
@@ -1778,6 +1826,10 @@ def validate_template(
             errors.append(f"{where}: conversation_scope only applies to agent steps")
         if step_type != "human" and step.get("default_value") is not None:
             errors.append(f"{where}: default_value only applies to human steps")
+        if step_type != "human" and (
+            step.get("input_values") is not None or step.get("input_config") is not None
+        ):
+            errors.append(f"{where}: input_values / input_config only apply to human steps")
         # Form checks of the remaining optional fields (agent / human steps)
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):

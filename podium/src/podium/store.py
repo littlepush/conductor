@@ -1227,6 +1227,22 @@ class Store:
         await self._commit()
         return bool(cursor.rowcount)
 
+    async def switch_waiting_human_request(self, job_id: str, *, waiting_request_json: str) -> bool:
+        """The follow-up phase of a two-phase human step: replace the wait payload of a still-waiting job.
+
+        The verdict submit picked an input_values member, so the same job keeps
+        waiting — now for the follow-up text (the new payload carries phase
+        = "input"). The status guard makes a concurrent submit / cancel lose
+        the race cleanly. Returns False when the job is no longer waiting.
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET waiting_request_json = ?"
+            " WHERE job_id = ? AND status = 'waiting_human'",
+            (waiting_request_json, job_id),
+        )
+        await self._commit()
+        return bool(cursor.rowcount)
+
     async def resume_waiting_agent_job(self, job_id: str) -> bool:
         """The wait of an agent question is answered: waiting_human -> running (a state guard).
 

@@ -4,9 +4,11 @@ Coverage: submission validation matrix (the either-or body of Issue #204 —
 an enum step takes only {verdict} (required, ∈ enum, text rejected) while a
 no-enum step takes only {text} (required, verdict rejected) / 409 in three
 states), the submission flow (materialized message / contract value /
-transition), and the startup-recovery exception (waiting_human stays
+transition), the startup-recovery exception (waiting_human stays
 waiting, the turn stays running, and submission after a restart resumes to
-completion).
+completion), and the two-phase human form (input_values, Issue #219: an
+input pick keeps the same job waiting for the follow-up text; step_response
+takes the text).
 """
 
 from __future__ import annotations
@@ -44,6 +46,29 @@ FREE_TEMPLATE = {
     "name": "free-api",
     "entry": "note",
     "steps": {"note": {"type": "human", "config": "写明诉求"}},
+}
+
+# The two-phase human form (Issue #219): picking the input_values member keeps
+# the same job waiting for the follow-up text; the plain pick completes at once.
+TWO_PHASE_TEMPLATE = {
+    "name": "two-phase-api",
+    "entry": "confirm",
+    "steps": {
+        "confirm": {
+            "type": "human",
+            "config": "请确认方案",
+            "input_values": ["驳回"],
+            "input_config": "请补充驳回意见",
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+            ],
+            "routing": [
+                {"when": [{"output": "verdict", "op": "match", "value": "驳回"}], "to": "fix"},
+                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+            ],
+        },
+        "fix": {"provider": "fake", "config": "按意见修订"},
+    },
 }
 
 DUAL_HUMAN_TEMPLATE = {
@@ -490,3 +515,161 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
         # Second resume: in flight -> refuses to start a duplicate (the placeholder task is unchanged)
         assert await pod.turn_manager.resume_orchestrated_turn(turn_id, job["job_id"]) is True
         assert pod.turn_manager._orchestrations[turn_id].task is task1
+
+
+# ---- the two-phase human form (input_values, Issue #219) ----
+
+
+async def start_two_phase_turn(pod, tmp_path) -> tuple[str, str, dict]:
+    """Create a two-phase turn and wait for its choice phase; returns (session_id, turn_id, waiting job row)."""
+    await create_template(pod, TWO_PHASE_TEMPLATE)
+    install_runner(pod)
+    session_id = await make_session(pod.store, default_provider="fake")
+    status, body = await http_json(
+        "POST",
+        f"{pod.base_url}/api/sessions/{session_id}/turns",
+        json={"conductor_template": "two-phase-api", "text": "x", "workdir": str(tmp_path)},
+    )
+    assert status == 202
+    turn_id = body["turn_id"]
+    job = await wait_waiting(pod, turn_id)
+    assert job["step_id"] == "confirm"
+    return session_id, turn_id, job
+
+
+@pytest.mark.asyncio
+async def test_two_phase_input_pick_switches_wait_then_text_completes(
+    podium_config, tmp_path
+) -> None:
+    """The full two-phase flow: an input pick switches the same job to the follow-up
+    text wait (202 waiting_input, payload kind=input / options empty / phase=input),
+    then the text submit completes it — step_response takes the text, the verdict
+    entry keeps the choice, and the transition follows the verdict."""
+    async with running_podium(podium_config) as pod:
+        session_id, turn_id, job = await start_two_phase_turn(pod, tmp_path)
+        # Phase 1 payload: the verdict form plus the choice phase mark
+        payload = json.loads(job["waiting_request_json"])
+        assert payload["kind"] == "verdict"
+        assert payload["options"] == ["通过", "驳回"]
+        assert payload["phase"] == "choice"
+        # The choice phase takes a verdict only (the single-phase rule unchanged)
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "直接给意见"},
+        )
+        assert status == 400
+        assert "verdict only" in resp["error"]["message"]
+        # The input pick switches the wait instead of completing the job
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "驳回"},
+        )
+        assert status == 202
+        assert resp["status"] == "waiting_input"
+        still = await pod.store.get_waiting_human_job(turn_id)
+        assert still is not None and still["job_id"] == job["job_id"]
+        followup = json.loads(still["waiting_request_json"])
+        assert followup["kind"] == "input"
+        assert followup["options"] == []
+        assert followup["title"] == "请补充驳回意见"  # input_config
+        assert followup["phase"] == "input"
+        assert followup["verdict"] == "驳回"
+        # The banner context: the choice phase had no snapshot keys, so the picked
+        # verdict is the single inputs block
+        assert followup["inputs"] == [{"name": "verdict", "content": "驳回"}]
+        # The follow-up phase takes text only
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "通过"},
+        )
+        assert status == 400
+        assert "waiting for the follow-up text" in resp["error"]["message"]
+        # The text submit completes the job and the flow follows the verdict (fix step)
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "把登录方式改成邮箱"},
+        )
+        assert status == 202
+        assert resp["status"] == "completed"
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        assert row["response_text"] == "收尾完成"
+        # Both submitted contents are materialized on the same job; the text is the
+        # last one, so step_response takes it (get_job_response_text reads the last)
+        human_messages = await pod.store.list_job_messages(
+            turn_id, job["job_id"], role="user", origin="human"
+        )
+        assert [m["content_text"] for m in human_messages] == ["驳回", "把登录方式改成邮箱"]
+        response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
+        assert response_artifact is not None
+        assert response_artifact["content"] == "把登录方式改成邮箱"
+        verdict_artifact = await pod.store.get_artifact(turn_id, "verdict")
+        assert verdict_artifact is not None
+        assert json.loads(verdict_artifact["content"]) == "驳回"
+        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        assert [(j["step_id"], j["status"]) for j in jobs] == [
+            ("confirm", "completed"),
+            ("fix", "completed"),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_two_phase_plain_pick_completes_directly(podium_config, tmp_path) -> None:
+    """A pick outside input_values keeps the single-phase behavior: complete at once,
+    step_response takes the verdict, no follow-up wait."""
+    async with running_podium(podium_config) as pod:
+        session_id, turn_id, job = await start_two_phase_turn(pod, tmp_path)
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "通过"},
+        )
+        assert status == 202
+        assert resp["status"] == "completed"
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
+        assert response_artifact is not None
+        assert response_artifact["content"] == "通过"
+        assert await pod.store.get_waiting_human_job(turn_id) is None
+
+
+@pytest.mark.asyncio
+async def test_two_phase_recovery_from_input_phase(podium_config, tmp_path) -> None:
+    """A restart during the follow-up text phase keeps the wait (the declared-wait
+    recovery exception): the phase-2 payload survives, and the text submit after the
+    restart resumes the flow to completion."""
+    async with running_podium(podium_config) as pod:
+        session_id, turn_id, _ = await start_two_phase_turn(pod, tmp_path)
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "驳回"},
+        )
+        assert status == 202 and resp["status"] == "waiting_input"
+        # Simulate the restart: recovery does not touch the declared wait; a fresh
+        # engine replaces the stale one (no in-flight waiter anymore)
+        assert await pod.store.mark_nonterminal_jobs_incomplete("server_restarted", "t") == 0
+        fresh_engine = Engine(
+            store=pod.store,
+            bus=pod.bus,
+            runner=pod.turn_manager._runner,  # noqa: SLF001
+            manager=pod.turn_manager,  # noqa: SLF001
+        )
+        pod.turn_manager._engine = fresh_engine  # noqa: SLF001
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "重启后补充的意见"},
+        )
+        assert status == 202
+        assert resp["status"] == "completed"
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        response_artifact = await pod.store.get_artifact(turn_id, "confirm.step_response")
+        assert response_artifact is not None
+        assert response_artifact["content"] == "重启后补充的意见"
