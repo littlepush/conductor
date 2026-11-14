@@ -1,36 +1,30 @@
-"""zcode 项目令牌换取链路：OAuth 登录态换出可供给后端的计划 API key。
+"""Exchange zcode OAuth credentials for an in-memory project access token.
 
-桌面宿主的能力：用户在 GUI 里 OAuth 登录后，宿主每次模型请求前都能供给计划
-API key——磁盘上并不现成存着，而是现场换取的。逆向 zcode.cjs 得到的换取协议
-（本机逐步实测通过）：
+The protocol was checked against the desktop bundle and live responses:
+1. Decrypt oauth:{family}:access_token using account.py.
+2. GET /api/biz/customer/getCustomerInfo with the OAuth bearer token. Prefer
+   the external default organization/project names, otherwise use the first.
+3. Find or create the project key named zcode-api-key (usageScene=1, CODING_PLAN).
+4. POST api_keys/{apiKeyId}/access_tokens with clientType=zcode and
+   clientVersion=0.0.0-dev. A 404 invalidates the organization/project cache
+   and repeats discovery once.
+5. BigModel uses BIGMODEL_API_BASE_URL or https://bigmodel.cn; ZAI uses
+   https://api.z.ai.
 
-1. 从加密凭据库解密 oauth:{family}:access_token（解密复用 account.py 的实现）；
-2. GET {origin}/api/biz/customer/getCustomerInfo（Authorization: Bearer <oauth token>）
-   → 机构与项目树；机构优先选名字含「默认机构」的，否则第一个；项目优先选
-   名字含「默认项目」的，否则第一个；
-3. GET {origin}/api/biz/v1/organization/{org}/projects/{proj}/api_keys 找
-   name=="zcode-api-key" 的 key，找不到就 POST 同路径创建
-   {name:"zcode-api-key",usageScene:1}（1 = CODING_PLAN）；
-4. POST .../api_keys/{apiKeyId}/access_tokens，body
-   {clientType:"zcode",clientVersion:"0.0.0-dev"}
-   → {data:{accessToken,expiresIn,expiresAt}}；这一步 404 说明机构 / 项目定位
-   已过期，丢弃定位缓存从第 2 步重走一遍；
-5. origin：family=bigmodel → 环境变量 BIGMODEL_API_BASE_URL 或
-   https://bigmodel.cn；family=zai → https://api.z.ai。
+Caches are process-local and keyed by (origin, family). Expiry is the earlier
+of expiresAt and now + expiresIn. Refresh 120 seconds plus 0-60 seconds of
+random jitter early, so clients do not all refresh simultaneously.
 
-令牌缓存语义（照桌面端 bundle 的 ProjectAccessTokenCache）：进程内缓存，缓存键
-(origin, family)；expiresAt 取 min(expiresAt*1000, now+expiresIn*1000)，提前
-刷新点 = expiresAt - 120 秒 - 再随机 0~60 秒（错开多台机器同一时刻刷新）。
+Transient network errors, timeouts, HTTP 429 and 5xx permit one retry after a
+short backoff within the total connection budget. Malformed responses and
+missing local credentials do not benefit from a retry.
 
-瞬时失败重试（Issue #112）：换取链走的是 HTTPS 网络请求，账号服务偶发抖动
-（连接失败 / 超时 / 5xx / 429）曾把整条换取链打断，会话建立失败后模板整体
-作废。这类失败秒级退避后重试一次即可恢复，所以换取请求按失败类别标记：
-只有网络类瞬时失败（_TRANSIENT）才整体重走一次，应答形态问题与本地条件缺失
-（重试也不会变）如实失败；重试还有总时长预算——会话建立回调的等待方有超时，
-拖久了重试也没有意义。
+Tokens, API keys and location caches remain in memory. Never log credentials,
+include them in exceptions, or persist them to files.
 
-敏感红线：access token / API key / 项目令牌只活在进程内存与 HTTPS 请求头里，
-不写日志、不进异常信息；机构 / 项目定位缓存同样只在进程内，不写任何文件。
+Example:
+    token = mint_project_token(Path.home(), "bigmodel")
+    # Pass the token to the backend without printing or persisting it.
 """
 
 from __future__ import annotations
@@ -51,34 +45,34 @@ from baton.providers.zcode.account import read_credential_store
 
 logger = logging.getLogger("baton.zcode.project_token")
 
-# 单个 HTTP 请求的超时上限
+# Per-request HTTP timeout.
 _TIMEOUT_SECONDS = 20.0
-# 令牌提前刷新的提前量：固定 120 秒 + 随机 0~60 秒
+# Refresh 120 seconds plus 0-60 seconds of random jitter early.
 _REFRESH_LEAD_MS = 120_000
 _REFRESH_JITTER_MS = 60_000
 
-# 项目 key 的固定名字（bundle 里写死；usageScene=1 表示 CODING_PLAN）
+# Fixed key name from the desktop bundle; usageScene=1 means CODING_PLAN.
 _KEY_NAME = "zcode-api-key"
 _USAGE_SCENE_CODING_PLAN = 1
 
 _ORIGIN_BIGMODEL_DEFAULT = "https://bigmodel.cn"
 _ORIGIN_ZAI = "https://api.z.ai"
 
-# 瞬时失败重试：只重试一次，退避固定 1.5 秒；自第一次尝试起计时，已耗时间
-# 超过预算就不再重试（等待这个同步回调的后端有自己的超时，拖久了重试无效）
+# Retry transient failures once after 1.5 seconds, within the total budget.
+# The backend waiting on this synchronous callback has its own timeout.
 _TRANSIENT_RETRY_BACKOFF_SECONDS = 1.5
 _TRANSIENT_RETRY_BUDGET_SECONDS = 30.0
 
 
 class _NotFound:
-    """access_tokens 应答 404 的哨兵：机构 / 项目定位过期，需要重建。"""
+    """A 404 from access_tokens requires organization/project rediscovery."""
 
 
 _NOT_FOUND = _NotFound()
 
 
 class _Transient:
-    """网络类瞬时失败的哨兵：连接失败 / 超时 / 5xx / 429，退避后重试一次值得。"""
+    """A transient network failure permits one retry after backoff."""
 
 
 _TRANSIENT = _Transient()
@@ -86,27 +80,27 @@ _TRANSIENT = _Transient()
 
 @dataclass
 class _TokenEntry:
-    """缓存的项目令牌与过期时刻（毫秒时间戳）。"""
+    """Cached project token and its expiry timestamp in milliseconds."""
 
     token: str
     expires_at_ms: float
 
 
-# 令牌缓存与机构 / 项目定位缓存：进程内，键 (origin, family)。
+# Process-local token and location caches, keyed by (origin, family).
 _token_cache: dict[tuple[str, str], _TokenEntry] = {}
 _location_cache: dict[tuple[str, str], tuple[str, str]] = {}
 _cache_lock = threading.Lock()
 
 
 def clear_token_cache() -> None:
-    """清空令牌缓存与定位缓存（测试用）。"""
+    """Clear both in-memory caches, for example between tests."""
     with _cache_lock:
         _token_cache.clear()
         _location_cache.clear()
 
 
 def origin_for_family(family: str) -> str | None:
-    """family → 账号服务 origin；未知 family 没有可换取的服务，返回 None。"""
+    """Return the account service origin, or None for an unknown family."""
     if family == "bigmodel":
         configured = os.environ.get("BIGMODEL_API_BASE_URL", "").strip()
         return configured or _ORIGIN_BIGMODEL_DEFAULT
@@ -116,18 +110,17 @@ def origin_for_family(family: str) -> str | None:
 
 
 def active_oauth_family(home: Path) -> str | None:
-    """凭据库 oauth:active_provider 记录的登录 family（如 "bigmodel"）；无登录返回 None。"""
+    """Read oauth:active_provider from the credential store; return None if absent."""
     active = read_credential_store(home).get("oauth:active_provider", "").strip()
     return active or None
 
 
 def oauth_token_fresh(home: Path, family: str) -> bool:
-    """OAuth access token 是否没过期的保守判定。
+    """Check whether the saved OAuth token has enough lifetime remaining.
 
-    JWT 形态按 . 分段取 payload 解 base64url JSON，exp > now+60 秒才算新鲜；
-    解不开或没有 exp 时保守返回 True——有 token 就值得尝试换取，换不动由换取
-    链如实失败。凭据库里没有 token 返回 False。
-    """
+    Decode JWT payloads and require exp > now + 60 seconds. If decoding fails
+    or exp is absent, allow an exchange attempt and let its result decide.
+    A missing token returns False."""
     token = read_credential_store(home).get(f"oauth:{family}:access_token", "").strip()
     if not token:
         return False
@@ -146,12 +139,11 @@ def oauth_token_fresh(home: Path, family: str) -> bool:
 
 
 def mint_project_token(home: Path, family: str) -> str | None:
-    """OAuth 登录态 → 项目令牌；任何一步失败返回 None，不抛异常。
+    """Return a cached or freshly exchanged project token, or None on failure.
 
-    网络类瞬时失败（_TRANSIENT）退避后整体重走一次，只此一次；自第一次尝试
-    起计时，已耗时间超过预算就如实失败。缓存命中且未到提前刷新点直接返回
-    缓存令牌；换取成功后写缓存。
-    """
+    Retry transient network failures once within the total time budget.
+    Reuse cached tokens until their early refresh time, and cache successful
+    exchanges. Example: mint_project_token(Path.home(), "bigmodel")."""
     started = time.monotonic()
     result = _mint_once(home, family)
     if not isinstance(result, _Transient):
@@ -176,11 +168,10 @@ def mint_project_token(home: Path, family: str) -> str | None:
 
 
 def _mint_once(home: Path, family: str) -> str | None | _Transient:
-    """单轮换取：成功返回令牌；重试也不会变的失败返回 None；瞬时网络失败返回 _TRANSIENT。
+    """Attempt one exchange; return a token, None, or the transient-failure marker.
 
-    机构 / 项目定位在 access_tokens 一步 404 时丢弃重建、整条链重走一次
-    （这一层仍是原有语义，与瞬时重试相互独立）。
-    """
+    A 404 from access_tokens clears the location cache and repeats discovery
+    once. This recovery is independent of the outer transient-network retry."""
     origin = origin_for_family(family)
     if origin is None:
         logger.info("project token mint failed: the family has no site (family=%s)", family)
@@ -250,7 +241,7 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
             return None
         result = _request_access_token(origin, oauth_token, org_id, project_id, key_id)
         if result is _NOT_FOUND:
-            # 定位过期：丢弃缓存，重建定位重走一遍
+            # The location expired; clear it and repeat discovery once.
             with _cache_lock:
                 _location_cache.pop(cache_key, None)
             continue
@@ -283,22 +274,21 @@ def _mint_once(home: Path, family: str) -> str | None | _Transient:
     return None
 
 
-# ---- HTTP 基础 ----
+# ---- HTTP helpers ----
 
 
 def _is_transient_status(code: int) -> bool:
-    """HTTP 状态码是否属于瞬时失败：429（限流）与 5xx（服务端故障）。"""
+    """HTTP 429 and 5xx responses represent transient failures."""
     return code == 429 or 500 <= code <= 599
 
 
 def _http_json(
     method: str, url: str, oauth_token: str, body: dict | None = None
 ) -> dict | None | _Transient:
-    """发一个带 Bearer 头的 JSON 请求并解析应答。
+    """Send a JSON request with bearer authentication and parse its response.
 
-    网络类瞬时失败（连接失败 / 超时 / 5xx / 429）返回 _TRANSIENT 哨兵；
-    其余失败（4xx、应答不是 JSON、应答不是对象）返回 None。
-    """
+    Connection failures, timeouts, HTTP 429 and 5xx return _TRANSIENT.
+    Other failures, including non-object JSON responses, return None."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(
         url,
@@ -314,7 +304,7 @@ def _http_json(
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        # HTTPError 是 URLError 的子类，必须先于 URLError 捕获才能按状态码分类
+        # Catch HTTPError before its URLError base class to inspect the status.
         return _TRANSIENT if _is_transient_status(exc.code) else None
     except (OSError, TimeoutError, urllib.error.URLError):
         return _TRANSIENT
@@ -325,14 +315,16 @@ def _http_json(
     return parsed if isinstance(parsed, dict) else None
 
 
-# ---- 换取链各步 ----
+# ---- Token exchange steps ----
 
 
 def _locate_organization_project(
     origin: str, oauth_token: str
 ) -> tuple[str, str] | None | _Transient:
-    """getCustomerInfo → (organizationId, projectId)；机构 / 项目各优先选名字
-    含「默认机构」「默认项目」的，否则取第一个。"""
+    """Resolve organization/project IDs from getCustomerInfo.
+
+    Prefer the external default-name substrings; otherwise use the first
+    object in each list. The two matching literals are intentionally unchanged."""
     parsed = _http_json("GET", f"{origin}/api/biz/customer/getCustomerInfo", oauth_token)
     if parsed is None or isinstance(parsed, _Transient):
         return parsed
@@ -359,7 +351,7 @@ def _locate_organization_project(
 
 
 def _prefer_named(items: list, name_key: str, keyword: str) -> dict | None:
-    """优先取名字含关键词的条目，否则第一个字典条目。"""
+    """Prefer a name containing the keyword, otherwise the first object."""
     for item in items:
         if isinstance(item, dict) and keyword in str(item.get(name_key, "")):
             return item
@@ -372,11 +364,11 @@ def _prefer_named(items: list, name_key: str, keyword: str) -> dict | None:
 def _ensure_api_key(
     origin: str, oauth_token: str, org_id: str, project_id: str
 ) -> str | None | _Transient:
-    """找（或创建）name=="zcode-api-key" 的项目 key，返回它的 id。"""
+    """Find or create the project key named zcode-api-key and return its ID."""
     base = f"{origin}/api/biz/v1/organization/{org_id}/projects/{project_id}/api_keys"
     parsed = _http_json("GET", base, oauth_token)
-    # 只有瞬时失败才短路（整体重走由外层负责）；GET 其余失败维持原语义，
-    # 继续走 POST 创建（原来 GET 拿不到列表时就是直接尝试创建）
+    # Stop on transient failures so the outer function can retry the exchange.
+    # Other GET failures retain the existing behavior: try creating the key.
     if isinstance(parsed, _Transient):
         return parsed
     data = parsed.get("data") if isinstance(parsed, dict) else None
@@ -402,12 +394,12 @@ def _ensure_api_key(
 def _request_access_token(
     origin: str, oauth_token: str, org_id: str, project_id: str, key_id: str
 ) -> tuple[str, float] | None | _NotFound | _Transient:
-    """POST access_tokens → (项目令牌, expires_at_ms)。
+    """POST access_tokens and return (token, expires_at_ms).
 
-    404 返回 _NOT_FOUND（定位过期，调用方重建定位重走）；网络类瞬时失败返回
-    _TRANSIENT（调用方整体重走一次）；其余失败返回 None。启用字段实测叫
-    enabled（个别形态叫 enable）：缺省按可用处理，显式 false 视为不可用。
-    """
+    A 404 returns _NOT_FOUND for rediscovery; transient network failures
+    return _TRANSIENT for the outer retry; other failures return None.
+    Both enabled and enable have been observed. Missing means enabled;
+    only an explicit false disables the token."""
     url = (
         f"{origin}/api/biz/v1/organization/{org_id}/projects/{project_id}"
         f"/api_keys/{key_id}/access_tokens"
@@ -426,7 +418,7 @@ def _request_access_token(
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        # HTTPError 是 URLError 的子类，必须先于 URLError 捕获才能按状态码分类
+        # Catch HTTPError before its URLError base class to inspect the status.
         if exc.code == 404:
             return _NOT_FOUND
         return _TRANSIENT if _is_transient_status(exc.code) else None
@@ -439,7 +431,7 @@ def _request_access_token(
     data = parsed.get("data") if isinstance(parsed, dict) else None
     if not isinstance(data, dict):
         return None
-    # 实测应答字段是 enabled；两个名字都认，缺省按可用处理
+    # Accept both observed spellings and treat missing flags as enabled.
     enabled = data.get("enabled", data.get("enable", True))
     if enabled is False:
         return None
@@ -455,6 +447,6 @@ def _request_access_token(
     if isinstance(expires_in, (int, float)):
         candidates.append(now_ms + expires_in * 1000)
     if not candidates:
-        # 应答里没有过期信息：形态不认识，如实失败而不是拿个不确定的令牌
+        # Without expiry information, the token cannot be cached safely.
         return None
     return token, min(candidates)

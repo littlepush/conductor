@@ -1,8 +1,8 @@
 [project]
 name = "musical"
-# 版本号不在本文件写死，从 src/conductor/musical/__init__.py 的 __version__ 读（统一版本方案见 VERSION.md）
+# Read the version from src/conductor/musical/__init__.py; see VERSION.md.
 dynamic = ["version"]
-description = "conductor 的 Web 界面（musical）：React + Vite 构建，静态资源随包安装到 conductor/musical"
+description = "React and Vite web interface with static assets installed under conductor/musical"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
@@ -10,22 +10,22 @@ authors = [
     { name = "pushlab" },
 ]
 
-# 纯静态资源包：没有命令行入口，所以不提供 [project.scripts]。
-# 打包时必须带上 sources 重写（见下方 tool.hatch 段），保证安装路径字面为 conductor/musical/。
+# Static assets only: no CLI entry point or project.scripts table.
+# The sources mapping below installs assets under conductor/musical/.
 
-# ---- 构建后端 ----
+# ---- Build backend ----
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/conductor/musical"]
-# 前缀重写：src/ 前缀去掉后，wheel 内路径为 conductor/musical/（实测验证），
-# 满足「安装到 conductor/musical 下面」的约定；可编辑安装时把 musical/src 加进 sys.path。
+# Removing src/ yields conductor/musical/ paths inside the wheel.
+# Editable installs instead add musical/src to sys.path.
 sources = ["src"]
 
-# 版本号从包源码的 __version__ 读（配合上方 dynamic = ["version"]）
+# Read __version__ from the source package for dynamic version metadata.
 [tool.hatch.version]
 path = "src/conductor/musical/__init__.py"
 
-# 说明：ruff / pytest 等工具配置统一放在 uv workspace 根的 pyproject.toml，本文件只放项目元数据。
+# Shared tool settings live in the workspace root; keep package metadata here.

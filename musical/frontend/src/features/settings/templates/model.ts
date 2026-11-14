@@ -1,26 +1,26 @@
-// 编排模板的画布编辑模型：模板 DSL（podium/docs/templates.md，协议 v4）与画布
-// 草稿之间的解析 / 序列化 / 客户端校验 / 自动布局。
+// Canvas model for template DSL v4 (podium/docs/templates.md):
+// parse and serialize display drafts, preserve source fields, and arrange nodes.
 //
-// v4（GitLab #151 定稿）核心变化：
-// - 路由是步骤的出向行为——只有步骤级 routing（每步一张有序规则表），条目级
-//   routing 已删除。规则 when 三形态：true（只能独占一张表）/ "otherwise"
-//   （唯一、居末）/ routingCondition 原子合取列表（每颗原子按名引用本步骤声明
-//   的非 object 条目；detector 引用内置布尔条目 loop）；
-// - outputs 条目只有结构声明对象（enum/list/number/boolean/string/object），
-//   origin 格式与条目级 via 已删除；deliverables 字段已删除；
-// - 每个步骤有引擎写入的内置条目 <step_id>.step_response（前端展示为
-//   「执行输出」/「提交文本」，编排界面不出现 response 字样），detector 另有
-//   <step_id>.loop（boolean）；内置条目可被 extra_inputs / final_response 引用。
+// Protocol v4 (Issue #151):
+// - Routing belongs to each step as one ordered table; per-output routing is gone.
+//   A rule uses true (the table's only rule), otherwise (unique and last),
+//   or a conjunction of conditions referencing the step's non-object outputs.
+//   Detectors reference the built-in boolean output loop.
+// - Output schemas support enum/list/number/boolean/string/object.
+//   The origin format, per-output via, and deliverables are removed.
+// - The engine writes <step_id>.step_response, displayed as StepResponse.
+//   Detectors additionally write <step_id>.loop (boolean).
+//   Built-in outputs may be referenced by extra_inputs and final_response.
 //
-// 其他设计稿决定的取舍（不变）：
-// - DSL 里没有坐标（服务端不存布局），画布节点位置是浏览器本地记忆
-//   （conductor.templateLayout，见 lib/storage/templateLayout.ts），首次打开走
-//   autoLayout() 的确定性分层布局；
-// - 编辑器不暴露的 DSL 字段原样保存在 extra 里，
-//   序列化时合回，保证「保存后重新打开，结构与保存前一致」；
-// - 客户端不做静态校验（模板校验单点化在 podium，Issue #92），编辑器只负责
-//   序列化后 POST /api/templates/validate 并展示结果。环不做提示：返工环是
-//   编排模板的正常形态，循环上限由作者用 detector 步骤显式表达。
+// Canvas and editing decisions:
+// - Coordinates are separate from the DSL. The canvas resource stores layout;
+//   conductor.templateLayout is the legacy local storage source.
+//   autoLayout() supplies a deterministic initial layout when none is saved.
+// - Fields not exposed by the form remain in extra. Source snapshots retain
+//   original step values until the corresponding display fields are edited.
+// - Podium owns semantic validation. The editor posts the serialized body to
+//   /api/templates/validate and displays its report. Cycles are normal workflow
+//   structures; authors declare iteration limits with detector steps.
 
 export type StepType = "agent" | "human" | "loop_count_detector" | "for_each";
 export type UpdateMode = "overwrite" | "append";
@@ -31,28 +31,24 @@ export type OnAbnormalExit = "restart" | "resume";
 
 export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "object";
 
-/** 条目 format 结构声明（templates.md §6.2）；instruction 为 formatter 的提取意图说明（条目卡可编辑，空值不写键）。object 为字段组。 */
+/** Output schema (§6.2); instruction guides extraction, and object declares a field group. */
 export interface FormatSchema {
   type: FormatType;
   values?: string[];
-  /** object 的字段清单（object 条目不做路由条件，字段仅作数据声明）。 */
+  /** Object field names. Object outputs cannot be used as routing conditions. */
   fields?: string[];
   min?: number | null;
   max?: number | null;
   maxLength?: number | null;
-  /** list 的元素 schema（只允许四种标量，不允许嵌套 list）。 */
+  /** List element schema: four scalar types only, without nested lists. */
   items?: FormatSchema | null;
   instruction?: string;
 }
 
-/** 读取行为（写入方声明）：always = 长期可读（缺省）；once = 一批读取方消费后即不可见（按批消费，批次身份带 turn 维度）。 */
+/** Writer-declared consumption: always remains readable; once is consumed by a turn-specific reader batch. */
 export type OutputConsume = "always" | "once";
 
-/**
- * outputs 条目（统一数据模型）：step 产出的一个命名类型化值，供路由条件 /
- * extra_inputs / final_response 三个消费口按名引用。v4 只有结构声明对象
- * （原文由内置条目 <step_id>.step_response 承载，无需再起名）。
- */
+/** A named typed step output referenced by routing, extra_inputs and final_response. Raw text uses the built-in step_response output. */
 export interface OutputEntry {
   name: string;
   format: FormatSchema;
@@ -60,14 +56,10 @@ export interface OutputEntry {
   consume?: OutputConsume;
 }
 
-/** routingCondition 原子操作符（v4 §4.1）：单值操作数 match / contains 用 value 键，in / contains_any 用 values 键。 */
+/** Condition operators (§4.1): match/contains use value; in/contains_any use values. */
 export type ConditionOperator = "match" | "in" | "contains" | "contains_any";
 
-/**
- * 一颗路由条件原子（编辑稿形态）：output = 本步骤声明的非 object 条目名
- * （detector 为内置 loop）；value / values 是文本编辑稿——序列化时按条目类型
- * 转成 JSON 类型值（number → 数字、boolean → 布尔、enum / string → 字符串）。
- */
+/** A condition draft references a non-object output (or detector loop). Operands are edited as text, then serialized according to the declared output type. */
 export interface RoutingAtom {
   output: string;
   op: ConditionOperator;
@@ -75,47 +67,33 @@ export interface RoutingAtom {
   values: string[];
 }
 
-/**
- * 规则的 when（v4 三形态）：true = 无条件命中（只能独占一张表）；
- * otherwise = 默认规则（每表至多一条、必须最后）；conditions = 原子合取
- * （列表内全部原子命中才命中，AND；OR 靠多规则 + continue 并集表达）。
- */
+/** Rule forms: true is exclusive; otherwise is unique and last; conditions are ANDed. Multiple rules with continue express OR through a union of targets. */
 export type BranchWhen =
   | { kind: "true" }
   | { kind: "otherwise" }
   | { kind: "conditions"; atoms: RoutingAtom[] };
 
-/** 规则目标："end" = 成功收尾（唯一终态目标），其余为步骤 id 列表。 */
+/** A successful end target, or a list of step IDs. */
 export type ToSpec = { kind: "end" } | { kind: "steps"; ids: string[] };
 
-/**
- * 一条路由规则（= 画布一根线，v4 §4.1）。
- * 命中后 continue=true 继续评估本表后续规则（目标取并集），否则本表停止。
- */
+/** One routing rule and canvas edge. continue=true evaluates later rules and combines their targets. */
 export interface BranchDraft {
-  /** 客户端本地 id：画布连线与面板行共用一把 key，不写入请求体。 */
+  /** Local edge/panel key; never sent in the request body. */
   id: string;
   when: BranchWhen;
   to: ToSpec;
   continue?: boolean;
-  /** 计数重置声明（Issue #158）：走这条边进入 watch 步骤时，watch 该目标的
-   *  detector 轮内计数归零（新一轮循环开始）。仅单目标且目标是某 detector 的
-   *  watch 时合法（服务端校验拒收其余形态）。 */
+  /** Reset detector counters when entering their watched step through this rule. The server permits only a single watched target without continue. */
   reset?: boolean;
 }
 
-/** loop-count detector 的声明（v4 §4.4）：扁平 watch / limit。
- *  输出是机制内置的布尔条目 loop（路由条件引用裸名），无 outputs 声明。 */
+/** A loop detector declares watch and limit, and produces the built-in boolean loop without an outputs declaration. */
 export interface LoopDetectorSpec {
   watch: string;
   limit: number;
 }
 
-/**
- * 一个 provider 候选（agent 步骤 providers 列表的项）：provider 必填非空；
- * agent / model / thought_level 可选覆盖，null / undefined = 用该 provider
- * 自身的缺省行为。声明顺序即执行顺序，第一家是缺省执行者。
- */
+/** One ordered provider candidate. provider is required; null/undefined overrides use provider defaults. The first candidate executes first. */
 export interface ProviderCandidate {
   source?: SourceState;
   provider: string;
@@ -124,27 +102,27 @@ export interface ProviderCandidate {
   thoughtLevel?: string | null;
 }
 
-/** detector 路由条件引用的内置条目名（templates.md §4.4）。 */
+/** Built-in detector output name used by routing conditions (§4.4). */
 export const DETECTOR_LOOP_ENTRY = "loop";
 
-/** 内置条目键后缀：每个步骤完成时引擎把执行输出写入 <step_id>.step_response。 */
+/** Suffix of the raw execution output written by the engine when a step completes. */
 export const BUILTIN_RESPONSE_KEY_SUFFIX = ".step_response";
 
-/** 步骤的内置条目键（数据值形态；界面显示名 StepResponse，见 #154）。 */
+/** Return the built-in artifact key; its display label is StepResponse (Issue #154). */
 export function builtinResponseKey(stepId: string): string {
   return `${stepId}${BUILTIN_RESPONSE_KEY_SUFFIX}`;
 }
 
-/** 内置条目的界面显示名（#154）：统一 StepResponse（human / agent 同名）。 */
+/** Shared StepResponse display label for human and agent steps (Issue #154). */
 export function builtinResponseLabel(step: Pick<StepDraft, "type">): string {
-  // 非用户输入一律英文（#154）：内置条目显示名统一 StepResponse；human / agent
-  // 的类型差异由步骤 id 表达，不再用两个中文词区分。参数保留（调用点已按类型
-  // 传参），前缀下划线标注未使用以过 lint。
+  // System labels use English. Both step types display StepResponse;
+  // the step ID distinguishes their source. Keep the parameter because callers
+  // already pass the step type, even though the shared label does not depend on it.
   void step;
   return "StepResponse";
 }
 
-/** 供选择器使用的内置条目选项（extra_inputs / final_response 的 key 空间）。detector 的 loop 不进池（布尔值对注入无意义）。 */
+/** Built-in artifact choices for extra_inputs/final_response. Detector loop is not offered for prompt injection. */
 export function builtinArtifactOptions(steps: StepDraft[]): { key: string; label: string }[] {
   return steps.flatMap((step) => [
     { key: builtinResponseKey(step.id), label: `${step.id} · ${builtinResponseLabel(step)}` },
@@ -156,7 +134,7 @@ export function builtinArtifactOptions(steps: StepDraft[]): { key: string; label
   ]);
 }
 
-/** 内置条目键 → 界面显示名（chip 回显用）；非内置键返回 null。 */
+/** Map a built-in key to its chip label; return null for other keys. */
 export function builtinLabelOf(key: string, steps: StepDraft[]): string | null {
   if (!key.endsWith(BUILTIN_RESPONSE_KEY_SUFFIX)) return null;
   const stepId = key.slice(0, -BUILTIN_RESPONSE_KEY_SUFFIX.length);
@@ -168,44 +146,38 @@ export interface StepDraft {
   source?: SourceState;
   id: string;
   type: StepType;
-  /** 以下四组 human / detector 步骤禁声明（templates.md §7 / §4.4）。 */
+  /** These four fields are forbidden on human and detector steps (§7/§4.4). */
   provider?: string;
   agent?: string | null;
   thoughtLevel?: string | null;
-  /** 步骤级模型（Issue #79）：值透传 baton --model；null = provider 缺省行为。 */
+  /** Step model passed to baton --model; null uses provider defaults. */
   model?: string | null;
-  /**
-   * 多 provider 候选列表（agent 步骤专属，两种写法互斥）：声明后引擎按顺序
-   * 尝试，第一家失败（额度不足等）切下一家。undefined = 旧单候选写法
-   * （上面四个单字段）；非空数组 = 列表写法（序列化只写 providers，不写
-   * 四个单字段，与 podium 写入校验的互斥规则一致）。
-   */
+  /** Ordered candidates for an agent step. New drafts write either this list or the singular fields. Existing mixed syntax remains unchanged until explicitly edited. */
   providers?: ProviderCandidate[];
   workdir?: string;
   timeoutSeconds?: number | null;
   defaultValue?: string | null;
-  /** 两段式补充输入（Issue #219，human 步骤专属）：input_values = 选中后继续
-   *  等待补充文本的枚举值（属于第一个 enum 条目的取值域）；input_config = 第二段
-   *  等待的提示文案。缺省 / 空 = 单段模式（现状行为）。 */
+  /** Human follow-up input: selected values from the first enum require additional
+   * text, using inputConfig as the follow-up prompt. Empty means single-phase. */
   inputValues?: string[];
   inputConfig?: string;
-  /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
+  /** Loop detector declaration: watch and limit. */
   detector?: LoopDetectorSpec;
-  /** for_each 读取的 list 产物。 */
+  /** List artifact read by a for_each step. */
   items?: string;
-  /** agent 对话范围：按步骤复用，或按列表项新建。 */
+  /** Reuse an agent conversation per step, or start one per list item. */
   conversationScope?: "step" | "item";
-  /** 步骤指令（agent / human 必填非空；detector 步骤无提示词）。 */
+  /** Agent/human instruction; detectors have no prompt. */
   config: string;
-  /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
+  /** Additional artifact keys, injected in declaration order (§3). */
   extraInputs: string[];
-  /** 本步骤唯一的有序路由规则表（v4 §4）；空 = 终态步骤。 */
+  /** The step's ordered routing table; empty means no outgoing routes. */
   routing: BranchDraft[];
-  /** 产出条目列表（命名类型化值；不带路由表）。 */
+  /** Named typed outputs, without individual routing tables. */
   outputs: OutputEntry[];
-  /** 内置原文的读取行为，缺省 always；与自定义 outputs 独立。 */
+  /** Consumption of the built-in raw response; defaults to always and is independent of custom outputs. */
   stepResponseConsume?: OutputConsume;
-  /** 格式修复重试 0–2（§6.5）。 */
+  /** Repair retries after the initial attempt, from 0 through 2 (§6.5). */
   formatRetries?: number;
   onHumanRequest?: OnHumanRequest;
   join?: JoinMode;
@@ -215,7 +187,7 @@ export interface StepDraft {
 
 export type FinalResponse = { kind: "last_step" } | { kind: "artifact"; key: string };
 
-/** 模板级 formatter 执行者（§2.1：只允许 provider 与 agent 两个键）。 */
+/** Template-level formatter executor; provider and agent are the only fields (§2.1). */
 export interface FormatterDraft {
   provider: string;
   agent: string | null;
@@ -224,7 +196,7 @@ export interface FormatterDraft {
 export interface TemplateDraft {
   name: string;
   entry: string;
-  /** 声明顺序 = body 里 steps 对象的键序（对象键序即作者顺序）。 */
+  /** Declaration order follows key order in the body.steps object. */
   steps: StepDraft[];
   finalResponse: FinalResponse;
   timeoutSeconds: number | null;
@@ -235,18 +207,18 @@ export interface TemplateDraft {
   extra: Record<string, unknown>;
 }
 
-// ---------- 路由信号（条件可引用的条目词汇表，对齐服务端 step_signal_map） ----------
+// ---------- Routing signals (matching the server's step_signal_map) ----------
 
-/** 一颗条件原子可引用的信号：声明的非 object 条目 + detector 的内置 loop。 */
+/** A declared non-object output or the built-in detector loop signal. */
 export interface SignalEntry {
   name: string;
-  /** 条目类型（object 条目与内置条目 step_response 不做条件）。 */
+  /** Object outputs and raw step_response are not routing signals. */
   kind: "enum" | "number" | "boolean" | "string" | "list";
-  /** enum 条目的取值域；非 enum 为 null。 */
+  /** Enum domain; null for other output types. */
   enumValues: string[] | null;
 }
 
-/** 本步骤可作路由条件的条目清单（v4 §4.1：detector 只有内置 loop）。 */
+/** Signals available to this step's routing conditions. */
 export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
   if (!step) return [];
   if (step.type === "loop_count_detector") {
@@ -267,12 +239,12 @@ export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
   return signals;
 }
 
-/** 信号的操作符集：enum / 标量 → match / in；list → contains / contains_any（§4.1）。 */
+/** Scalar/enum signals use match/in; lists use contains/contains_any (§4.1). */
 export function operatorsForSignal(kind: SignalEntry["kind"]): ConditionOperator[] {
   return kind === "list" ? ["contains", "contains_any"] : ["match", "in"];
 }
 
-// ---------- 解析（body → 草稿） ----------
+// ---------- Parsing (body to display draft) ----------
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -293,7 +265,7 @@ function asNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** 原子操作数统一按文本形态保存（序列化时按条目类型转回 JSON 值）。 */
+/** Edit operands as text and restore their declared JSON type during serialization. */
 function asText(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
@@ -302,7 +274,7 @@ function asText(value: unknown): string {
 
 let branchSeq = 0;
 
-/** 本地规则 id：编辑器内部 key，会话内唯一即可。 */
+/** Generate a local rule key, unique within this editor session. */
 function nextBranchId(): string {
   branchSeq += 1;
   return `br_${Date.now().toString(36)}_${branchSeq}`;
@@ -315,7 +287,7 @@ function parseAtom(raw: unknown): RoutingAtom | null {
   const output = asString(record.output);
   if (!output) return null;
   const op = CONDITION_OPERATOR_SET.includes(record.op as string) ? (record.op as ConditionOperator) : "match";
-  // 操作数列表逐项按文本形态保存（数字 / 布尔项序列化时按条目类型转回）
+  // Keep numeric and boolean operands as display text until serialization.
   const values = Array.isArray(record.values) ? record.values.map(asText) : [];
   return {
     output,
@@ -330,7 +302,7 @@ function parseBranchWhen(raw: unknown): BranchWhen {
   if (raw === "otherwise") return { kind: "otherwise" };
   if (Array.isArray(raw)) {
     const atoms = raw.map(parseAtom).filter((atom): atom is RoutingAtom => atom !== null);
-    // 空列表在协议里非法（无条件请写 true）；解析容错回退 true，保存由服务端校验兜底
+    // Show an empty condition list as true; retain the original step data for server validation.
     return atoms.length > 0 ? { kind: "conditions", atoms } : { kind: "true" };
   }
   return { kind: "true" };
@@ -361,7 +333,7 @@ function parseOutputEntry(raw: unknown): OutputEntry | null {
   const name = asString(record.name);
   if (!name) return null;
   const format = parseFormat(record.format);
-  // v4 条目只有结构声明对象；origin 字符串等旧形态已由服务端迁移，不应出现——容错丢弃
+  // Unsupported legacy formats have no display entry; the original outputs field is retained until edited.
   if (format === null) return null;
   const entry: OutputEntry = { name, format, updateMode: record.update_mode === "append" ? "append" : "overwrite" };
   if (record.consume === "once") entry.consume = "once";
@@ -472,7 +444,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
   const responseConfigValid = step_response !== null && typeof step_response === "object" && !Array.isArray(step_response)
     && Object.keys(responseConfig).every((key) => key === "consume")
     && (!("consume" in responseConfig) || responseConfig.consume === "always" || responseConfig.consume === "once");
-  // 非法配置保留给服务端校验，避免编辑器把错误静默改为默认值。
+  // Keep malformed configuration for server validation instead of silently applying a default.
   if ("step_response" in record && !responseConfigValid) rest.step_response = step_response;
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
@@ -480,8 +452,8 @@ function parseStep(id: string, raw: unknown): StepDraft {
   const routingTable: BranchDraft[] = Array.isArray(routing)
     ? routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
     : [];
-  // providers 列表写法（与四个单字段互斥，podium 写入校验的规则）：读到非空
-  // 数组即按列表草稿保存；其余形态（缺省 / 非数组）走旧单候选字段
+  // Display array candidates as rows, including malformed items.
+  // Absent or non-array candidates use singular controls without replacing the source value.
   const providerCandidates: ProviderCandidate[] | undefined = Array.isArray(providers)
     ? providers.map(parseProviderCandidate)
     : undefined;
@@ -519,12 +491,12 @@ function parseStep(id: string, raw: unknown): StepDraft {
   return step;
 }
 
-/** body（api.md §11 的模板 DSL 全文，v4）→ 画布草稿。缺字段按缺省值补。 */
+/** Parse a v4 template body into display values; use defaults for missing display fields. */
 export function parseTemplateBody(body: Record<string, unknown>, nameFallback = ""): TemplateDraft {
   const stepsRecord = asRecord(body.steps);
   const steps = Object.entries(stepsRecord).map(([id, raw]) => parseStep(id, raw));
   const formatterRecord = asRecord(body.formatter);
-  // transitions / deliverables 是已废除字段：不进 extra（写回会被服务端 400 拒收）
+  // Legacy transitions/deliverables have been removed from the DSL and are not editable.
   const { name, entry, deliverables, transitions, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
   void deliverables;
   void transitions;
@@ -546,7 +518,7 @@ export function parseTemplateBody(body: Record<string, unknown>, nameFallback = 
   };
 }
 
-// ---------- 序列化（草稿 → body） ----------
+// ---------- Serialization (display draft to body) ----------
 
 function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -558,8 +530,7 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** 原子操作数的文本编辑稿 → JSON 类型值：number 转数字（空串 / 转不动时原样保留
- *  交给服务端校验点名，不静默变 0）、boolean 转布尔、enum / string 原样。 */
+/** Convert operand text by output type. Empty or invalid numeric text remains unchanged for server validation; boolean text becomes a boolean. */
 function typedOperand(text: string, kind: SignalEntry["kind"] | undefined): string | number | boolean {
   if (kind === "number") {
     if (text.trim() === "") return text;
@@ -628,8 +599,8 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.type === "agent" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   if (step.type === "human" && step.defaultValue != null) record.default_value = step.defaultValue;
-  // 两段式补充输入（Issue #219）：只在 human 步骤写这两个键；勾选值为空时不写
-  // input_values（缺省 = 单段模式），input_config 空串不写（服务端要求两键成对）。
+  // Human follow-up fields are written as a pair. Empty selections or prompts
+  // are omitted; the server reports incomplete pairs on save.
   if (step.type === "human" && step.inputValues !== undefined && step.inputValues.length > 0) {
     record.input_values = [...step.inputValues];
   }
@@ -644,7 +615,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type !== "loop_count_detector" && step.type !== "for_each") record.config = step.config;
   if (step.type !== "for_each" && step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
   if (step.routing.length > 0) {
-    // 条件原子按名引用本步骤的条目：序列化前建信号表，把文本操作数转回 JSON 类型值
+    // Build the signal map to convert operand text to declared JSON types.
     const signalBy = new Map(signalEntries(step).map((signal) => [signal.name, signal]));
     record.routing = step.routing.map((branch) => serializeBranch(branch, signalBy));
   }
@@ -663,16 +634,12 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   return preserveSource(step.source, record) as Record<string, unknown>;
 }
 
-/**
- * 草稿 → 请求体（POST /api/templates、PUT /api/templates/{name} 共用）。
- * 只写有语义差别的字段：缺省值（overwrite / serial / restart / last_step）不落盘，
- * 与 templates.md §10 示例的精简写法保持一致。
- */
+/** Serialize create/update requests. New drafts omit redundant defaults; parsed steps retain their original fields until edited. */
 export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unknown> {
   const steps: Record<string, unknown> = {};
   for (const step of draft.steps) {
-    // 重复 id 显式报错（Issue #165）：对象键赋值会静默覆盖同名步骤（丢数据），
-    // 正常路径不会发生（改名提交制 + patchStep 冲突防线），此处兜底拒绝序列化
+    // Reject duplicate IDs before object assignment could overwrite another step.
+    // Rename controls prevent conflicts, but serialization also protects other callers.
     if (step.id in steps) {
       throw new Error(`duplicate step id: ${step.id}`);
     }
@@ -693,9 +660,9 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
   return body;
 }
 
-// ---------- 路由表辅助 ----------
+// ---------- Routing helpers ----------
 
-/** 步骤的全部出向目标步骤 id（图遍历 / 画布连线用；"end" 不算边）。 */
+/** Return outgoing step IDs for graph traversal and canvas edges; omit end targets. */
 export function stepTargets(step: StepDraft | undefined): string[] {
   if (!step) return [];
   const targets: string[] = [];
@@ -705,15 +672,10 @@ export function stepTargets(step: StepDraft | undefined): string[] {
   return targets;
 }
 
-/**
- * 画布节点 / 移动端节点卡的执行者行文案（C/Step Node 定稿：provider · agent）。
- * providers 列表写法显示第一家与候选总数（×N，N = 候选总数；单候选列表与
- * 旧格式不加标记）；human 步骤显示 type: human。
- */
+/** Canvas/mobile executor label: first provider plus candidate count when multiple candidates exist. Human steps display type: human. */
 export function stepTargetLine(step: StepDraft): string {
   if (step.type === "human") {
-    // 两段式（Issue #219）：声明了 input_values 的 human 步骤在选择后还会收
-    // 补充文本，画布节点行加标记区分单段 / 两段形态。
+    // Mark human steps that request additional text after a selected choice.
     return step.inputValues && step.inputValues.length > 0
       ? "type: human · choice+input"
       : "type: human";
@@ -728,12 +690,12 @@ export function stepTargetLine(step: StepDraft): string {
   return `Agent · ${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
 }
 
-// ---------- 画布辅助 ----------
+// ---------- Canvas helpers ----------
 
-/** 终态伪节点的画布 id（END = to "end"；FAILED 随 v3 失败终止目标删除）。 */
+/** Canvas ID of the end pseudo-node; the old failed termination target is removed. */
 export const END_NODE_ID = "$end";
 
-/** 一颗条件原子的连线标签片段：match 用 =、in 用集合、contains 用 ∋、contains_any 用 ∩。 */
+/** Condition label symbols: match =, in set notation, contains ∋, contains_any ∩. */
 function atomEdgeLabel(atom: RoutingAtom): string {
   if (atom.op === "match") return `${atom.output}=${atom.value}`;
   if (atom.op === "in") return `${atom.output} in ${atom.values.join("/")}`;
@@ -741,7 +703,7 @@ function atomEdgeLabel(atom: RoutingAtom): string {
   return `${atom.output} ∩ ${atom.values.join("/")}`;
 }
 
-/** 画布规则的边标签（v4 §4.1 口径）：true / otherwise / 原子合取（∧ 连接，原子自带条目名）。 */
+/** Edge label: true, otherwise, or output-named conditions joined with ∧ (§4.1). */
 export function branchEdgeLabel(branch: BranchDraft): string {
   let text: string;
   if (branch.when.kind === "true") {
@@ -759,15 +721,11 @@ export function branchEdgeLabel(branch: BranchDraft): string {
 
 export type NodeLayout = Record<string, { x: number; y: number }>;
 
-/**
- * 确定性分层布局（首次打开、无本地记忆时用）：
- * 列 = 从 entry 出发的最长路径深度（回边不参与定深），列内按步骤声明顺序排行；
- * END 伪节点排在最后一列之后。间距定值，保证同一模板在任何机器上首次打开长得一样。
- */
+/** Deterministic initial layout: longest-path columns from entry, ignoring back edges. Order nodes by declaration and place end after the last column. */
 export function autoLayout(draft: TemplateDraft): NodeLayout {
   const stepById = new Map(draft.steps.map((step) => [step.id, step]));
 
-  // 1) 从 entry 可达集合（visited 守卫，环安全）
+  // 1) Find nodes reachable from entry, using a visited set to handle cycles.
   const reachable = new Set<string>();
   const walk = (id: string) => {
     if (reachable.has(id)) return;
@@ -778,14 +736,14 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
     walk(draft.entry);
   }
 
-  // 2) rank = 从 entry 到本节点的最长路径深度（前驱最大 rank + 1；entry 钉 0；
-  //    回边不参与加深；不可达步骤统一排到最后一列之后）
+  // 2) Rank nodes by longest entry path (maximum predecessor rank + 1).
+  //    Keep entry at zero, ignore back edges, and place unreachable nodes last.
   const rank = new Map<string, number>();
   const visiting = new Set<string>();
   const relax = (id: string): number => {
     const known = rank.get(id);
     if (known !== undefined) return known;
-    if (visiting.has(id)) return 0; // 回边：不给本节点加深
+    if (visiting.has(id)) return 0; // Ignore back edges when assigning depth.
     visiting.add(id);
     let best = 0;
     for (const step of draft.steps) {
@@ -802,7 +760,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
       rank.set(step.id, 0);
       continue;
     }
-    if (!reachable.has(step.id)) continue; // 不可达：第 3 步统一归列
+    if (!reachable.has(step.id)) continue; // Unreachable nodes are assigned a column in step 3.
     maxRank = Math.max(maxRank, relax(step.id));
   }
   const unreachableRank = maxRank + 1;
@@ -819,7 +777,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
   return layout;
 }
 
-/** 新步骤的占位名：step_1、human_1、loop_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
+/** Return the first unused default step name: step_1, human_1, loop_1, etc. */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
   const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : type === "for_each" ? "each_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
@@ -830,7 +788,7 @@ export function nextStepName(draft: TemplateDraft, type: StepType): string {
   return `${prefix}${Date.now().toString(36)}`;
 }
 
-/** 新步骤草稿（+ADD STEP 落画布时的初始形态：只有必填骨架，其余字段作者在 Inspector 里补）。 */
+/** Create the required fields for a new step; the author fills other controls in the inspector. */
 export function newStepDraft(id: string, type: StepType, provider: string | undefined): StepDraft {
   return {
     id,
@@ -850,7 +808,7 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
   };
 }
 
-/** 空的新模板草稿（NEW TEMPLATE 进画布时的起点）。 */
+/** Create an empty draft for the New template action. */
 export function newTemplateDraft(): TemplateDraft {
   return {
     name: "",

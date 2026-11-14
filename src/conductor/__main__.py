@@ -1,4 +1,4 @@
-"""Program entry: the PyInstaller build points here."""
+"""Root command-line entry point."""
 
 from __future__ import annotations
 
