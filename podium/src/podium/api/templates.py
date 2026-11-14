@@ -171,13 +171,26 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
     """
     providers_with_agent: set[str] = set()
     for step in (body.get("steps") or {}).values():
+        if not isinstance(step, dict):
+            continue
         if (
-            isinstance(step, dict)
-            and isinstance(step.get("provider"), str)
+            isinstance(step.get("provider"), str)
             and isinstance(step.get("agent"), str)
             and step.get("agent") != ""
         ):
             providers_with_agent.add(step["provider"])
+        # The providers list format: a candidate's agent value goes through the
+        # same metadata check, so its provider must enter the loading set too.
+        candidates = step.get("providers")
+        if isinstance(candidates, list):
+            for item in candidates:
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("provider"), str)
+                    and isinstance(item.get("agent"), str)
+                    and item.get("agent") != ""
+                ):
+                    providers_with_agent.add(item["provider"])
     formatter = body.get("formatter")
     if (
         isinstance(formatter, dict)

@@ -67,6 +67,153 @@ def test_agent_step_provider_required() -> None:
     expect_invalid(make_body(step_a={"provider": 3}), "must declare a provider")
 
 
+def make_providers_body(candidates: list, **extra_fields) -> dict:
+    """A valid minimal template whose agent step a uses the providers list format
+    (the single provider field is removed: the two formats are mutually exclusive)."""
+    body = make_body()
+    step = body["steps"]["a"]
+    step.pop("provider")
+    step["providers"] = candidates
+    step.update(extra_fields)
+    return body
+
+
+def test_agent_step_providers_list_accepted() -> None:
+    """providers 列表格式：按顺序声明的候选列表，可带可选覆盖（agent / model /
+    thought_level），显式 null 等价未填写；providers: null 视为未声明（旧格式）。"""
+    validate_template(make_providers_body([{"provider": "fake"}]))
+    validate_template(
+        make_providers_body(
+            [
+                {"provider": "fake"},
+                {"provider": "other", "agent": "yolo", "model": "m1", "thought_level": "high"},
+                {"provider": "third", "agent": None, "model": None, "thought_level": None},
+            ]
+        )
+    )
+    validate_template(make_body(step_a={"providers": None}))
+
+
+def test_agent_step_providers_shape_errors() -> None:
+    """providers 形态：必须是非空对象数组；每项 provider 必填非空字符串、只允许
+    provider / agent / model / thought_level 四个键、可选覆盖必须是字符串或 null。"""
+    expect_invalid(make_providers_body([]), "at least one candidate")
+    expect_invalid(make_body(step_a={"providers": "fake"}), "providers must be a list")
+    expect_invalid(make_body(step_a={"providers": {}}), "providers must be a list")
+    expect_invalid(make_providers_body(["fake"]), "the candidate must be an object")
+    expect_invalid(make_providers_body([{"agent": "yolo"}]), "provider must be a non-empty string")
+    expect_invalid(make_providers_body([{"provider": ""}]), "provider must be a non-empty string")
+    expect_invalid(make_providers_body([{"provider": 3}]), "provider must be a non-empty string")
+    expect_invalid(
+        make_providers_body([{"provider": "fake", "workdir": "/tmp"}]), "unexpected keys"
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake", "agent": 3}]),
+        "agent must be a string or null",
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake", "model": 3}]),
+        "model must be a string or null",
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake", "thought_level": 3}]),
+        "thought_level must be a string or null",
+    )
+
+
+def test_agent_step_providers_duplicate_rejected() -> None:
+    """候选顺序即执行顺序，同一步骤内 provider 不得重复。"""
+    expect_invalid(
+        make_providers_body([{"provider": "fake"}, {"provider": "fake"}]),
+        "duplicate provider 'fake'",
+    )
+    validate_template(make_providers_body([{"provider": "fake"}, {"provider": "other"}]))
+
+
+def test_agent_step_providers_mutually_exclusive_with_single_fields() -> None:
+    """列表格式与四个单候选字段互斥：providers 已声明时，provider / agent /
+    thought_level / model 任何一个再出现都拒绝。"""
+    expect_invalid(
+        make_body(step_a={"providers": [{"provider": "fake"}]}),
+        "providers and provider are mutually exclusive",
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake"}], agent="x"),
+        "providers and agent are mutually exclusive",
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake"}], model="m"),
+        "providers and model are mutually exclusive",
+    )
+    expect_invalid(
+        make_providers_body([{"provider": "fake"}], thought_level="high"),
+        "providers and thought_level are mutually exclusive",
+    )
+
+
+def test_agent_step_providers_agent_metadata_check() -> None:
+    """逐候选的 agent 值校验沿用步骤级规则（Issue #90）：映射可得且清单非空时校验，
+    映射缺失 / provider 不在映射 / 清单为空时跳过（前向引用原则保留）。"""
+    with pytest.raises(TemplateInvalid) as exc_info:
+        validate_template(
+            make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
+            agent_ids_by_provider=AGENT_IDS,
+        )
+    assert "providers[0]: agent 'YOLO' is not an available agent of provider kimi" in (
+        "; ".join(exc_info.value.errors)
+    )
+    validate_template(
+        make_providers_body(
+            [
+                {"provider": "kimi", "agent": "plan"},
+                {"provider": "zcode", "agent": "build"},
+            ]
+        ),
+        agent_ids_by_provider=AGENT_IDS,
+    )
+    validate_template(
+        make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
+        agent_ids_by_provider=None,
+    )
+    validate_template(
+        make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
+        agent_ids_by_provider={"other": ["x"]},
+    )
+    validate_template(
+        make_providers_body([{"provider": "kimi", "agent": "YOLO"}]),
+        agent_ids_by_provider={"kimi": []},
+    )
+
+
+def test_providers_field_rejected_on_non_agent_steps() -> None:
+    """providers 是 agent 步骤专属字段：human / loop_count_detector / for_each 一律拒绝。"""
+    body = make_body()
+    body["steps"]["h"] = {
+        "type": "human",
+        "providers": [{"provider": "fake"}],
+        "routing": [{"when": True, "to": "end"}],
+    }
+    expect_invalid(body, "a human step must not declare providers")
+    body["steps"]["h"]["type"] = "loop_count_detector"
+    body["steps"]["h"]["watch"] = "a"
+    body["steps"]["h"]["limit"] = 2
+    expect_invalid(body, "a loop_count_detector step must not declare providers")
+    body["steps"]["h"]["type"] = "for_each"
+    body["steps"]["h"].pop("watch")
+    body["steps"]["h"].pop("limit")
+    body["steps"]["h"]["items"] = "some_list"
+    expect_invalid(body, "a for_each step must not declare providers")
+
+
+def test_providers_list_survives_migration_roundtrip() -> None:
+    """旧模板迁移只动路由相关字段：带 providers 的 v4 体在迁移后原样保留。"""
+    candidates = [{"provider": "fake"}, {"provider": "other", "agent": "yolo"}]
+    body = make_providers_body(candidates)
+    migrated, notes = migrate_template_body(body)
+    assert migrated["steps"]["a"]["providers"] == candidates
+    assert notes == []
+
+
 def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
     body = {
         "name": "items",

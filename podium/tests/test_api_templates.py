@@ -196,6 +196,68 @@ async def test_template_agent_value_skipped_without_snapshot(podium_config) -> N
         assert created["body"]["steps"]["a"]["agent"] == "YOLO"
 
 
+def _body_with_providers(name: str, candidates: list) -> dict:
+    step = {
+        "config": VALID_BODY["steps"]["a"]["config"],
+        "providers": candidates,
+        "routing": [{"when": True, "to": "end"}],
+    }
+    return {**VALID_BODY, "name": name, "steps": {"a": step}}
+
+
+@pytest.mark.asyncio
+async def test_template_providers_candidate_agent_checked_and_roundtripped(podium_config) -> None:
+    """providers 列表格式走同一套保存校验：候选 agent 显示名在快照可得时 400；
+    id 放行；新格式保存后原样读回（无数据迁移），旧格式读写不受影响。"""
+    async with running_podium(podium_config) as pod:
+        await pod.store.upsert_metadata_snapshots(
+            [
+                {
+                    "cache_key": "fake",
+                    "provider": "fake",
+                    "workdir": None,
+                    "payload": {
+                        "provider": "fake",
+                        "agents": [
+                            {"id": "yolo", "name": "YOLO", "kind": "primary", "source": "test"}
+                        ],
+                    },
+                    "collected_at": now_ts(),
+                }
+            ]
+        )
+        base = f"{pod.base_url}/api/templates"
+        status, err = await request_json(
+            "POST",
+            base,
+            json=_body_with_providers("bad-candidate", [{"provider": "fake", "agent": "YOLO"}]),
+        )
+        assert status == 400
+        assert err["error"]["code"] == "template_invalid"
+        assert (
+            "providers[0]: agent 'YOLO' is not an available agent of provider fake"
+            in (err["error"]["message"])
+        )
+        # kimi 无快照：其候选未声明 agent，不触发值校验（前向引用原则）
+        candidates = [{"provider": "fake", "agent": "yolo"}, {"provider": "kimi"}]
+        status, created = await request_json(
+            "POST", base, json=_body_with_providers("good-candidates", candidates)
+        )
+        assert status == 201
+        # 读回原样：模板快照保留保存时的内容，无字段改写
+        status, got = await request_json("GET", f"{base}/good-candidates")
+        assert status == 200
+        assert got["body"]["steps"]["a"]["providers"] == candidates
+        assert "provider" not in got["body"]["steps"]["a"]
+        # 旧单 provider 格式不受影响：保存并原样读回
+        status, legacy = await request_json("POST", base, json=_body_with_agent("legacy", None))
+        assert status == 201
+        status, legacy_got = await request_json("GET", f"{base}/legacy")
+        assert status == 200
+        assert legacy_got["body"]["steps"]["a"]["provider"] == "fake"
+        assert "providers" not in legacy_got["body"]["steps"]["a"]
+
+
 # ---- 校验接口 POST /api/templates/validate（模板校验单点化）----
 
 

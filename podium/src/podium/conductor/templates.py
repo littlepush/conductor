@@ -120,6 +120,10 @@ STRING_MAX_LENGTH_RANGE = (1, 65536)
 JOIN_VALUES = ("all", "any")
 # Step-level execution mode (an attribute of fan-out waves)
 MODE_VALUES = ("serial", "parallel")
+# The per-candidate keys of an agent step's providers list: provider is required
+# per item; agent / model / thought_level are optional per-provider overrides.
+# The list format and the four single-candidate fields are mutually exclusive.
+PROVIDER_CANDIDATE_KEYS = frozenset({"provider", "agent", "model", "thought_level"})
 
 
 class TemplateInvalid(Exception):
@@ -661,6 +665,70 @@ def _validate_loop_count_detector(
             f"{where}: the nested condition declaration is removed; the fields are flattened"
             " into watch / limit (Issue #137)"
         )
+
+
+def _validate_provider_candidates(
+    step: dict[str, Any],
+    *,
+    errors: list[str],
+    where: str,
+    agent_ids_by_provider: dict[str, list[str]] | None,
+) -> None:
+    """The providers list of an agent step: the ordered candidates, executed in
+    the listed order at runtime.
+
+    Each candidate is an object: provider is a required non-empty string;
+    agent / model / thought_level are optional overrides that fall back to the
+    provider's own defaults when unset. The provider order is meaningful, so
+    duplicates are rejected. Same as every other template rule, this runs at
+    the write entries only; the runtime consumes the validated list as-is.
+    """
+    candidates = step.get("providers")
+    if not isinstance(candidates, list):
+        errors.append(f"{where}: providers must be a list of candidate objects")
+        return
+    if not candidates:
+        errors.append(f"{where}: providers must declare at least one candidate")
+        return
+    seen_providers: set[str] = set()
+    for index, item in enumerate(candidates):
+        item_where = f"{where}: providers[{index}]"
+        if not isinstance(item, dict):
+            errors.append(f"{item_where}: the candidate must be an object")
+            continue
+        unknown = set(item) - PROVIDER_CANDIDATE_KEYS
+        if unknown:
+            errors.append(
+                f"{item_where}: only allows the provider / agent / model / thought_level"
+                f" keys; unexpected keys: {sorted(unknown)}"
+            )
+        provider_value = item.get("provider")
+        if not isinstance(provider_value, str) or provider_value == "":
+            errors.append(f"{item_where}: provider must be a non-empty string")
+            provider_value = None
+        elif provider_value in seen_providers:
+            errors.append(f"{item_where}: duplicate provider {provider_value!r} in providers")
+        else:
+            seen_providers.add(provider_value)
+        for field in ("agent", "model", "thought_level"):
+            if item.get(field) is not None and not isinstance(item.get(field), str):
+                errors.append(f"{item_where}: {field} must be a string or null")
+        # The per-candidate agent id check follows the step-level rule (Issue #90):
+        # only when the metadata snapshot mapping is available and has a non-empty
+        # list for this provider; otherwise the check is skipped (forward references).
+        agent_value = item.get("agent")
+        if (
+            isinstance(agent_value, str)
+            and agent_value != ""
+            and isinstance(provider_value, str)
+            and agent_ids_by_provider is not None
+        ):
+            available = agent_ids_by_provider.get(provider_value) or []
+            if available and agent_value not in available:
+                errors.append(
+                    f"{item_where}: agent {agent_value!r} is not an available agent of provider"
+                    f" {provider_value} (available: {', '.join(available)})"
+                )
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -1645,6 +1713,7 @@ def validate_template(
                 errors.append(f"{where}: a {step_type} step must not declare config (no prompt)")
             for field in (
                 "provider",
+                "providers",
                 "agent",
                 "thought_level",
                 "model",
@@ -1676,7 +1745,7 @@ def validate_template(
             if _is_blank(step.get("config")):
                 errors.append(f"{where}: config is required and must not be blank")
         if step_type == "human":
-            for field in ("provider", "agent", "thought_level", "model"):
+            for field in ("provider", "providers", "agent", "thought_level", "model"):
                 if step.get(field) is not None:
                     errors.append(f"{where}: a human step must not declare {field}")
             if step.get("timeout_seconds") is not None:
@@ -1717,10 +1786,28 @@ def validate_template(
                 if not isinstance(default_value, str) or default_value not in enum_values:
                     errors.append(f"{where}: default_value must be one of the human enum's values")
         elif step_type == "agent":
-            # The agent step provider is required (write time is the only validation point, Issue #201):
-            # publishing and the engine no longer fall back to the session default for step providers.
-            if not isinstance(step.get("provider"), str) or step.get("provider") == "":
-                errors.append(f"{where}: an agent step must declare a provider (non-empty string)")
+            if step.get("providers") is not None:
+                # New format: the ordered candidate list replaces the four single
+                # fields on this step (they must all stay unset together).
+                _validate_provider_candidates(
+                    step, errors=errors, where=where, agent_ids_by_provider=agent_ids_by_provider
+                )
+                for field in ("provider", "agent", "thought_level", "model"):
+                    if step.get(field) is not None:
+                        errors.append(
+                            f"{where}: providers and {field} are mutually exclusive"
+                            " (declare either a providers list or the four single fields,"
+                            " not both)"
+                        )
+            else:
+                # Old single-candidate format. The agent step provider is required
+                # (write time is the only validation point, Issue #201): publishing
+                # and the engine no longer fall back to the session default for step
+                # providers.
+                if not isinstance(step.get("provider"), str) or step.get("provider") == "":
+                    errors.append(
+                        f"{where}: an agent step must declare a provider (non-empty string)"
+                    )
             scope = step.get("conversation_scope", "step")
             if scope not in ("step", "item"):
                 errors.append(f"{where}: conversation_scope must be one of step/item")
