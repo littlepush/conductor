@@ -343,18 +343,26 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   baton 收到后**挂起并上报 `human_request` 事件**，等 server 的
   `human_request_resolve` 命令再应答（协议文档 §7.1）；其余
   `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂。
-  **例外（2026-11-09，`--decline-mode-switch` 默认开启）**：ExitPlanMode 的
-  模式切换审批请求（`requestUserInput` 的 `prompt` 是固定文案
-  `Tool ExitPlanMode requires user interaction`，真机实测于 zcode 3.15.x 与
-  3.17.x；选项只有 Approve 一项）在挂起之前被直接按拒绝形态应答
-  （`{"action": "decline"}`），不生成 request_id、不上报人工请求事件——
-  该审批与无人值守的自动化执行不符，对所有 zcode 会话（编排步骤、单轮、
-  probe）默认关闭。轨迹：baton 日志一行 + `notice` 事件一条；AskUserQuestion
-  的真实提问与授权类不命中，照常挂起上报；`--decline-mode-switch=false`
-  恢复人工审批；其他 provider 忽略该参数。zcode 升级改文案时识别失效，
-  行为退回挂起上报（现状），不会错误拒绝（实现：providers/human_request.py
-  的 `ZCODE_MODE_SWITCH_PROMPT` / `is_zcode_mode_switch_request`，
-  providers/zcode/session.py 的拦截分支；测试
+  **例外（2026-11-09，`--decline-mode-switch` 默认开启；2026-11-14 起覆盖
+  ACP，Issue #220）**：ExitPlanMode 的模式切换审批请求在挂起之前被直接按
+  该 provider 的拒绝形态应答，不生成 request_id、不上报人工请求事件——该
+  审批与无人值守的自动化执行不符，对所有会话（编排步骤、单轮、probe）默认
+  关闭该审批交互。两条识别线路：
+  - zcode：`requestUserInput` 的 `prompt` 是固定文案
+    `Tool ExitPlanMode requires user interaction`（真机实测于 zcode 3.15.x
+    与 3.17.x；选项只有 Approve 一项），拒绝形态 `{"action": "decline"}`；
+  - ACP：`session/request_permission` 的 `toolCall.title` 精确等于
+    `ExitPlanMode`（真机实测于 kimi 2.4.x，现场
+    cs_01m7d8erpw4kke8snh9qg17bvx；选项是「修订 / 进入实施」这类语义选项），
+    拒绝形态是 ACP 规范的取消 `{"outcome": {"outcome": "cancelled"}}`。
+  轨迹：baton 日志一行 + `notice` 事件一条；AskUserQuestion 的真实提问、
+  提问类与普通授权类不命中，照常挂起上报；`--decline-mode-switch=false`
+  恢复人工审批；其余 provider（cursor 无人工请求能力，codex / exec 未实测到
+  该请求）忽略该参数。agent 改文案 / 工具名时识别失效，行为退回挂起上报
+  （现状），不会错误拒绝（实现：providers/human_request.py 的
+  `ZCODE_MODE_SWITCH_PROMPT` / `is_zcode_mode_switch_request` /
+  `ACP_MODE_SWITCH_TOOL_TITLE` / `is_acp_mode_switch_permission`，
+  providers/zcode/session.py 与 providers/acp/session.py 的拦截分支；测试
   tests/test_decline_mode_switch.py）。
   去重与归属的两条口径（Issue #51 阶段 C）：zcode 的 `tool_call_id` 恒为
   null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；决定
