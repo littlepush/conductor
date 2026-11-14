@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 
+import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { OutputEntry, StepDraft, TemplateDraft } from "./model";
 import { IoTab, StepInspector, type InspectorTab } from "./StepInspector";
 
@@ -281,6 +282,56 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
       model: null,
       defaultValue: undefined,
       detector: { watch: "review", limit: 5 },
+    });
+  });
+});
+
+// Issue #209: agent / thought / model option lists belong to the provider.
+// Switching the Provider dropdown must clear all three (model was already
+// cleared, agent / thought were not), otherwise a stale value from another
+// provider survives into the saved template — a codex step keeping kimi's
+// "auto" agent then fails at startup with startup_check_failed.
+describe("Provider switch clears provider-scoped fields (Issue #209)", () => {
+  function envelopeWithProviders(...names: string[]): MetadataEnvelope {
+    return {
+      baton_version: "0.0.0",
+      generated_at: "",
+      providers: names.map((name) => ({
+        provider: name,
+        ok: true,
+        agent: null,
+        scope: { mode: "global", workdir: null },
+        duration_ms: null,
+        models: [],
+        agents: [],
+        thought_levels: [],
+      })),
+    };
+  }
+
+  it("nulls agent / thoughtLevel / model together with the new provider", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...stepDraft("a"), provider: "codex", agent: "auto", thoughtLevel: "high", model: "m" };
+    render(
+      <StepInspector
+        draft={draftWith([step])}
+        step={step}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={envelopeWithProviders("codex", "kimi")}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+    // Basic tab of an agent step: Type is the first combobox, Provider the second
+    const providerTrigger = screen.getAllByRole("combobox")[1];
+    fireEvent.click(providerTrigger);
+    fireEvent.click(screen.getByRole("option", { name: "kimi" }));
+    expect(onPatchStep).toHaveBeenCalledWith({
+      provider: "kimi",
+      agent: null,
+      thoughtLevel: null,
+      model: null,
     });
   });
 });

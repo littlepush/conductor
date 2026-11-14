@@ -70,10 +70,14 @@ export function Select({ value, options, onChange, disabled = false, placeholder
   }, [open, options]);
 
   const current = options.find((o) => o.value === value) ?? null;
+  // An empty option list has nothing to pick: render disabled instead of an
+  // openable empty panel (Issue #209), so placeholder-only fields (a provider
+  // without agents / thought levels / models) cannot be clicked open.
+  const effectivelyDisabled = disabled || options.length === 0;
   const fieldClasses = [
     styles.field,
     open || forceFocus ? styles.focus : "",
-    disabled ? styles.disabled : "",
+    effectivelyDisabled ? styles.disabled : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -85,9 +89,9 @@ export function Select({ value, options, onChange, disabled = false, placeholder
         className={fieldClasses}
         role="combobox"
         aria-expanded={open}
-        aria-disabled={disabled}
+        aria-disabled={effectivelyDisabled}
         onClick={() => {
-          if (!disabled) setOpen((v) => !v);
+          if (!effectivelyDisabled) setOpen((v) => !v);
         }}
       >
         <span className={`${styles.value} ${current ? "" : styles.placeholder}`}>

@@ -47,6 +47,16 @@ describe("Select", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  // Issue #209: an empty option list has nothing to pick — the control must
+  // expose the disabled state (aria-disabled) and never open an empty panel.
+  it("empty options render as disabled and never open the panel", () => {
+    render(<Select value={null} options={[]} onChange={() => undefined} placeholder="default" />);
+    const combobox = screen.getByRole("combobox");
+    expect(combobox.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(combobox);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("走查批 G17：相邻同组只渲染一次组头，hint 渲染为条目右侧注记", () => {
     // MODELS 分组下拉的渲染口径：同名模型按账户/套餐归组（zcode 的
     // account:<套餐>/<模型名> 形态），组头相邻同名折叠，套餐名走 hint。

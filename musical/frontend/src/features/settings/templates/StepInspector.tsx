@@ -250,11 +250,17 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       {!isHuman && !isDetector && !isForEach && (
         <>
           <Field label="Provider">
+            {/* Switching provider also clears agent / thought / model: their
+                option lists belong to the provider, and a stale value from
+                another provider survives into the saved template and fails
+                at startup (Issue #209; composer already resets the same way). */}
             <Select
               className={styles.selectBox}
               value={step.provider ?? null}
               options={providerOptions(metadata, step.provider)}
-              onChange={(provider) => onPatchStep({ provider, model: null })}
+              onChange={(provider) =>
+                onPatchStep({ provider, agent: null, thoughtLevel: null, model: null })
+              }
               placeholder="required"
             />
           </Field>
