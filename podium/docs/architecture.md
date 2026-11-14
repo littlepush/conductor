@@ -141,7 +141,9 @@ Engine 为每次步骤进入设置候选共享的单调时钟截止时间。JobR
 stop_requested 在 spawn 前和登记进程后都生效；终止入口先发终止信号，
 5 秒未退出则强制终止并等待回收。步骤超时、分支取消和 turn 超时经同一入口
 停止任务；用户取消仍保留原有命令及信号升级流程，同时记录停止请求，
-保证取消发生在 spawn 期间也不会遗漏进程。停止请求会阻止 formatter 重跑。步骤超时的 job 记为 cancelled；用户取消、
+保证取消发生在 spawn 期间也不会遗漏进程。停止请求会阻止 formatter 重跑。步骤超时的 job 记为 cancelled；启动超时
+（Issue #229：running 后迟迟收不到 `session_started`，见 §4 启动护栏）的 job 记为
+failed(startup_timeout)；用户取消、
 turn 超时和分支取消仍按既有退出码与事件矩阵记录 job 状态（信号终止可为
 incomplete），turn 的最终状态分别由取消、总超时或分支规则决定。
 
@@ -216,9 +218,17 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
    ├─ spawn 失败 ──────────────────▶ failed（error_code=spawn_failed）
    │                              ├─ exit 2 ──▶ failed（startup_check_failed + stdout 优先取原因，stderr 备选，皆空给固定说明，≤4KB）
    │                              ├─ exit 3 ──▶ failed（attach_rejected）
+   │                              ├─ running 超 180s 无 session_started ─▶ failed（startup_timeout，主动终止；Issue #229）
    └─ 进程退出且排空后仍无 turn_finished / exit 130 / 其他 ──▶ incomplete
 启动恢复（D14）：起监听前把全部非终态 turn 置 incomplete（error_code=server_restarted）
 ```
+
+启动护栏（Issue #229）：`session_started` 是建立成功、prompt 已（或即将）
+下发的唯一信号。job 运行 180 秒仍未收到时，JobRunner 主动终止该 job 并落
+failed(`startup_timeout`)（用户取消先到则保持取消语义，不覆盖 `stop_cause`）。
+180 秒刻意高于 baton 的建立阶段上限（120 秒）：新版 baton 的干净失败
+（exit 4 + error 事件）先到，这道检查是旧版 baton 与事件丢失时的第二道防线。
+同一 job 的格式修复重跑每轮重新计时。
 
 退出码对账之前先等 baton 的事件流排空：进程退出被观测到（`proc.wait()` 返回）
 并不代表 `turn_finished` 事件已经处理完——事件帧可能还留在 socket 里等着被读。

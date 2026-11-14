@@ -720,6 +720,9 @@ async def _apply_event(
         # The prompt timing contract (protocol §3): delivered after session_started, only one per connection
         conn.prompt_sent = True
         agent_session_id = data.get("agent_session_id")
+        # Release the startup guard of _run_and_reconcile (Issue #229):
+        # establishment succeeded, the job may run as long as it needs to
+        ctx.session_started.set()
         await store.update_turn(ctx.turn_id, started_at=ts, agent_session_id=agent_session_id)
         if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
             await store.update_job(ctx.job_id, agent_session_id=agent_session_id)

@@ -66,6 +66,12 @@ EXIT2_NO_CAPTURE_MESSAGE = (
 EVENT_STREAM_DRAIN_TIMEOUT = 2.0
 # The poll interval in seconds while waiting for the event stream to drain (connection detachment is a millisecond-scale event; a smaller interval is more accurate)
 EVENT_STREAM_DRAIN_POLL_INTERVAL = 0.01
+# Startup guard window (Issue #229): a spawned baton must report session_started
+# within this window; otherwise the job is terminated and lands as
+# failed(startup_timeout). Deliberately above baton's establish deadline
+# (120s) so a new baton's own clean failure (exit 4 + error event) wins, and
+# this check stays the last line of defense for old batons or a lost event.
+STARTUP_TIMEOUT_SECONDS = 180.0
 
 
 class CommandChannel(Protocol):
@@ -145,9 +151,14 @@ class ActiveTurn:
     # lost on restart — and on restart baton has already exited via parent process death detection, and the turn is reconciled and re-dispatched, so no correctness issue.
     last_persisted_event_id: str | None = None
     # 已闭合消息的 chunk event_id 待删队列（internal/ingest.py 闭合分组时入队；
-    # ack 实际下发成功后排空删除——ack 闸门保证 baton 不会补发这些行）。挂在本
+    # ack 实际下发成功后排空删除——ack 闸门保证 baton 不会补发这些行）。挂在这个
     # turn 上下文而非连接上，重连换 ingestor 后残留队列由新连接的 ack 排空
     pending_chunk_deletes: list[str] = field(default_factory=list, repr=False)
+    # Set once this execution's session_started event has been ingested
+    # (baton_ws._apply_event). The startup guard of _run_and_reconcile waits on
+    # it; cleared at each execution so a same-job format-repair rerun is guarded
+    # again (Issue #229: a live-but-silent baton must not stay running forever).
+    session_started: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
 
 def reconcile_exit(
@@ -359,6 +370,13 @@ class JobRunner:
         """
         if getattr(ctx, "stop_requested", False):
             return await self._finish_unstarted_cancel(ctx)
+        # Fresh startup guard per execution: a same-job format-repair rerun must
+        # be guarded again (the previous round's session_started stays set otherwise).
+        # Tolerant access: minimal test doubles may omit the flag — the guard is
+        # simply skipped then; every real ActiveTurn carries the field.
+        started_flag = getattr(ctx, "session_started", None)
+        if started_flag is not None:
+            started_flag.clear()
         proc, spawn_error = await self.spawn(ctx)
         if proc is None:
             if getattr(ctx, "stop_requested", False):
@@ -410,6 +428,9 @@ class JobRunner:
             await self._publish_job_frame(ctx)
         # The turn frame: running (spawn succeeded)
         await self._publish_turn_frame(ctx)
+        # Startup guard (Issue #229): bound the wait for session_started —
+        # without it a live-but-silent baton leaves the job running forever
+        await self._wait_startup(ctx, proc)
         exit_code = await proc.wait()
         # Observing the process exit does not mean the events reported by baton have been
         # handled: event frames may still be sitting in the socket waiting to be read. Wait
@@ -425,6 +446,17 @@ class JobRunner:
         )
         if getattr(ctx, "stop_cause", None) == "step_timeout":
             status, error_code, error_message = "cancelled", None, None
+        if getattr(ctx, "stop_cause", None) == "startup_timeout":
+            # The startup guard terminated the job (Issue #229): nothing ever
+            # ran, so this is a failure with a code the UI can name, not a
+            # generic signal-death incomplete
+            status, error_code, error_message = (
+                "failed",
+                "startup_timeout",
+                f"the agent did not report session_started within "
+                f"{STARTUP_TIMEOUT_SECONDS:.0f}s and the job was terminated; retry the "
+                f"turn, and if it repeats check the provider CLI",
+            )
         logger.info(
             "job %s process exited: exit=%s -> %s (stop_reason=%s)",
             ctx.job_id,
@@ -451,6 +483,47 @@ class JobRunner:
             error_message=error_message,
             exit_code=exit_code,
         )
+
+    # ---- startup guard ----
+
+    async def _wait_startup(self, ctx: ActiveTurn, proc: asyncio.subprocess.Process) -> None:
+        """Bound the wait for the job's session_started event (Issue #229).
+
+        session_started is the only signal that the baton side finished
+        establishing the agent session and that the prompt was (or is about to
+        be) delivered. When the window lapses with neither session_started nor
+        a process exit, the job is terminated with stop_cause=startup_timeout
+        and reconciles to failed(startup_timeout). A user cancel that arrived
+        in the meantime keeps its own stop_cause and takes precedence (the
+        turn should end as cancelled, not failed).
+        """
+        started_flag = getattr(ctx, "session_started", None)
+        # Same tolerant access as _execute_once: contexts without the flag skip the guard
+        if started_flag is None or started_flag.is_set():
+            return
+        started = asyncio.create_task(started_flag.wait())
+        exited = asyncio.create_task(proc.wait())
+        try:
+            await asyncio.wait(
+                {started, exited},
+                timeout=STARTUP_TIMEOUT_SECONDS,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            for task in (started, exited):
+                task.cancel()
+        if started_flag.is_set() or proc.returncode is not None:
+            return
+        if getattr(ctx, "stop_requested", False):
+            # The user already asked to stop: the cancel path owns the outcome
+            return
+        logger.warning(
+            "job %s startup timeout: no session_started within %.0fs, terminating the job",
+            ctx.job_id,
+            STARTUP_TIMEOUT_SECONDS,
+        )
+        ctx.stop_cause = "startup_timeout"
+        await self.terminate_job(ctx)
 
     # ---- event stream drain ----
 

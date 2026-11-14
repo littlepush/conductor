@@ -89,6 +89,24 @@ EXIT_OK = 0
 EXIT_TURN_ERROR = 4
 EXIT_ATTACH_REJECTED = 3
 EXIT_STARTUP_CHECK = 2
+
+# Pre-run deadline (Issue #229): a live-but-silent agent must not hang the turn
+# forever. The whole phase before the turn starts running — binding exchange,
+# provider.open_session (initialize / thread start / resume), the wait for the
+# prompt command — is bounded by this deadline and is interruptible by a cancel.
+# Generous on purpose: legitimate cold starts (login checks, metadata fetch)
+# finish in seconds, so hitting this means the agent is genuinely stuck.
+ESTABLISH_TIMEOUT_SECONDS = 120.0
+
+
+class _PreRunCancelled(Exception):
+    """A cancel (SIGTERM or the cancel_turn command) interrupted the pre-run phase."""
+
+
+class _PreRunTimedOut(Exception):
+    """The pre-run phase exceeded ESTABLISH_TIMEOUT_SECONDS."""
+
+
 # sync 命令的「目标写入失败」退出码（§4.3 退出码矩阵，与 turn 错误同值不同义）
 EXIT_TARGET_FAILED = 4
 
@@ -592,6 +610,11 @@ async def run_main(
     async def establish() -> AsyncIterator[BatonEvent]:
         client = BindingClient(server_url, auth_token=auth_token)
         binding_state["client"] = client
+        # 步骤级 INFO（Issue #229 观察项）：建立阶段卡住时，文件日志能直接
+        # 看出停在哪一步（binding 查询 / 打开会话 / session_started 已上行）
+        logging.getLogger("baton.app").info(
+            "establish: querying the session binding (provider=%s)", provider_name
+        )
         if entry.mode == "exec":
             # §3.5：exec 无状态——binding 查询照走但恒按 miss 处理，
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
@@ -611,6 +634,9 @@ async def run_main(
                     baton_instance=baton_instance,
                 )
                 agent_session_id = None
+        logging.getLogger("baton.app").info(
+            "establish: opening the agent session (provider=%s)", provider_name
+        )
         session = await provider.open_session(
             workdir,
             Binding(agent_session_id),
@@ -619,6 +645,9 @@ async def run_main(
             model=model_cli,
         )
         holder["session"] = session
+        logging.getLogger("baton.app").info(
+            "establish: agent session opened (resumed=%s)", session.resumed
+        )
         if entry.mode != "exec" and session.resumed == "new" and session.agent_session_id:
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
             written = await client.put(
@@ -716,7 +745,11 @@ async def run_main(
             )
 
     try:
-        await runner.establish(establish())
+        # 3+4. 建立阶段 + 等待 prompt 命令，整体套上「取消竞争 + 超时」护栏
+        # （Issue #229）：沉默不死的 agent 不再把 turn 悬成无限 running，
+        # SIGTERM / cancel_turn 也能打断这一阶段（原实现只在 run_turn 里
+        # 观察取消标记，建立阶段挂住时只能靠 server SIGKILL 收场）。
+        _cmd_id, blocks = await _guarded_pre_run(runner, establish())
     except AttachRejected as exc:
         # 中 turn 重连被拒（版本 / session 失效）：终态，退出码 3
         out_print(f"attach rejected: {exc}")
@@ -735,9 +768,32 @@ async def run_main(
         await _shutdown(runner, holder)
         await _stop_parent_watch(parent_watch)
         return EXIT_TURN_ERROR
-
-    # 4. 等待 prompt 命令（server 收到 session_started 后下发；§2.2）
-    _cmd_id, blocks = await runner.wait_prompt()
+    except _PreRunCancelled:
+        # 取消发生在 turn 开跑之前：没有可中断的执行流，尽力直发
+        # turn_finished(cancelled)（退出码 0，取消是正常终态，§2.11）
+        logging.getLogger("baton.app").info(
+            "turn cancelled before the agent started running, exiting (phase: pre-run)"
+        )
+        await runner.abort_cancelled()
+        await _shutdown(runner, holder)
+        await _stop_parent_watch(parent_watch)
+        return EXIT_OK
+    except _PreRunTimedOut:
+        # 建立阶段超时：agent 进程活着但一直不应答（Issue #229 的现场形态）。
+        # stdout 那行会被 server 采集为 exit=4 的 error_message
+        logging.getLogger("baton.app").error(
+            "pre-run phase (binding exchange + session setup + prompt wait) did not "
+            "complete within %.0fs, giving up",
+            ESTABLISH_TIMEOUT_SECONDS,
+        )
+        out_print(
+            "agent session setup failed: no session_started within "
+            f"{ESTABLISH_TIMEOUT_SECONDS:.0f}s, giving up"
+        )
+        await runner.abort_startup_timeout(ESTABLISH_TIMEOUT_SECONDS)
+        await _shutdown(runner, holder)
+        await _stop_parent_watch(parent_watch)
+        return EXIT_TURN_ERROR
 
     # 4.5 技能分词翻译（skill_token 模块头有完整说明）：首个 text 块的
     # `/技能名` 按 provider 落实（zcode → $前缀）；无分词 / 校验不命中 /
@@ -782,6 +838,51 @@ async def run_main(
     return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
 
 
+async def _pre_run(
+    runner: TurnRunner, events: AsyncIterator[BatonEvent]
+) -> tuple[str | None, list[dict]]:
+    """establish -> wait_prompt，按 TurnRunner 状态机顺序执行（护栏内的实际工作体）。"""
+    await runner.establish(events)
+    return await runner.wait_prompt()
+
+
+async def _guarded_pre_run(
+    runner: TurnRunner, events: AsyncIterator[BatonEvent]
+) -> tuple[str | None, list[dict]]:
+    """Run establish + wait_prompt under the cancel race and the deadline (Issue #229).
+
+    Why the guard exists: an agent process that stays alive but never answers
+    leaves open_session awaiting an RPC reply forever. session_started then
+    never goes up, the server never sends the prompt, and both sides wait on
+    each other while the turn shows running. The guard bounds this phase by
+    ESTABLISH_TIMEOUT_SECONDS and lets a cancel (SIGTERM / cancel_turn)
+    interrupt it. Cancelling the coroutine is enough for cleanup: providers
+    close their agent child in open_session's except BaseException path.
+    """
+    pre_run = asyncio.create_task(_pre_run(runner, events))
+    cancel = asyncio.create_task(runner.wait_cancel())
+    try:
+        done, _pending = await asyncio.wait(
+            {pre_run, cancel},
+            timeout=ESTABLISH_TIMEOUT_SECONDS,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if pre_run in done:
+            # 正常完成（RpcError / ConnectionError 等异常原样向上抛，
+            # 由 run_main 既有的 except 分支处理）
+            return pre_run.result()
+        pre_run.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pre_run
+        if cancel in done:
+            raise _PreRunCancelled
+        raise _PreRunTimedOut
+    finally:
+        cancel.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await cancel
+
+
 def _log_session_failure(provider: object, exc: Exception) -> None:
     """会话建立失败时把失败原因原文写入 baton 文件日志：error 级，带失败所处阶段名。
 
@@ -814,9 +915,9 @@ async def _stop_parent_watch(parent_watch: asyncio.Task) -> None:
 def install_sigterm(handler: Callable[[], None], loop: asyncio.AbstractEventLoop) -> bool:
     """注册 SIGTERM 优雅处理（unix）；注册失败返回 False（不阻塞启动）。
 
-    时序说明：SIGTERM 到达即置取消标记；若此刻还在 wait_prompt 阶段（agent
-    会话未开跑），要等下一条 prompt 命令被接受、run_turn 启动后取消才生效
-    （延迟一个 prompt 周期，行为可接受——server 本不该在无 prompt 前乱发信号）。
+    时序说明：SIGTERM 到达即置取消标记。run_turn 之前的阶段（binding 交换 /
+    打开会话 / 等待 prompt）由 _guarded_pre_run 竞争该标记（Issue #229），
+    取消即刻生效；run_turn 阶段由其内部 watcher 观察标记并 session/cancel。
     """
     try:
         loop.add_signal_handler(signal.SIGTERM, handler)

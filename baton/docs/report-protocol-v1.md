@@ -128,7 +128,10 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 - `human_request_resolve` 找不到对应的挂起请求（迟到的决定）→ error
   （`bad_params`，可重试），不影响 turn——幂等回绝。
 - 等价取消手段：server 直接向 baton 进程发 SIGTERM → baton 优雅取消
-  （turn_finished(cancelled)，退出码 0）。
+  （turn_finished(cancelled)，退出码 0）。取消在**全部阶段**生效：run_turn 之前
+  的建立阶段（binding 交换 / 打开会话 / 等待 prompt）由护栏竞争取消标记
+  （Issue #229），cancel_turn / SIGTERM 即刻打断并以 turn_finished(cancelled)
+  尽力直发收场（退出码 0）。
 
 ## 4. binding HTTP 契约
 
@@ -210,7 +213,7 @@ baton 侧行为（§2.3）：
 | `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。被关闭的请求不产生任何登记（去重与决定复用已删除，§7.1.6；agent 自行作答后重新问出的请求照常重新上报） | 2026-11-07 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮、token 类 usage 键逐轮相加、`used` / `size` / `cost` 取末轮、`duration_ms` 贯穿计算） | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
-| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
+| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
 
 稳定 error 码补充说明：`thought_level_apply_failed`（`recoverable=true`）——
 `--thought-level` 无法生效时的降级上报，**先于 `session_started` 上行**（不变量：
@@ -363,15 +366,29 @@ input / output）。数据来源按 provider 真机实测接入（逐版本结�
 
 | 退出码 | 含义 |
 | --- | --- |
-| 0 | turn 正常完成（含优雅取消） |
+| 0 | turn 正常完成（含优雅取消，含建立阶段收到的取消） |
 | 2 | 启动自检失败（catalog 未命中 / 未安装 / 配置非法） |
 | 3 | attach 被拒（版本不匹配 / session 不存在），终态 |
-| 4 | turn 以 error 收尾 / 暂存超限放弃 / agent 连接失败 |
+| 4 | turn 以 error 收尾 / 暂存超限放弃 / agent 连接失败 / 建立阶段超时放弃 |
 | 130 | 被信号杀死且未能优雅收尾 |
 
 对账规则：退出码 0 但未收到 `turn_finished` → 该 turn 标记「结果未知 / 不完整」；
 「长时间连不上」不设独立放弃路径——由暂存溢出 + 父进程死亡检测间接兜底
 （无 watchdog 的推论）。
+
+**建立阶段护栏（Issue #229，2026-11-15 增补）**：run_turn 之前的整段——binding
+交换、打开会话（initialize / 建线程 / 恢复线程）、等待 prompt——有整体上限
+（120 秒）并可被取消打断。动机：真实故障里 agent 进程活着但不应答，
+`open_session` 无超时地等下去，`session_started` 上不去、server 不发 prompt，
+双方互等，turn 永远显示 running，取消只能靠 server SIGKILL。护栏行为：
+
+- 超时 → error（`startup_timeout`）+ 合成 turn_finished(error) 尽力直发，
+  stdout 打印原因行（server 对账 exit=4 时采集为 error_message），退出码 4；
+- 取消（cancel_turn / SIGTERM）→ turn_finished(cancelled) 尽力直发，退出码 0；
+- server 侧第二道防线：job 运行 180 秒仍未收到 `session_started` 时主动终止
+  并落 failed(`startup_timeout`)（覆盖旧版 baton 与事件丢失两种残缺）。
+  建立 / 打开会话 / 各 RPC 的开始与结束均写 baton 文件日志（INFO），复演时
+  能直接看出卡在哪一步。
 
 **父进程死亡检测**：Linux 尽力 `prctl(PR_SET_PDEATHSIG)`，通用做法轮询
 `getppid()` 变化（间隔 1s）；触发后 baton 同步终止 agent 子进程（PDEATHSIG

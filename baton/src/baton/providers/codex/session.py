@@ -345,6 +345,9 @@ class CodexSession:
 
     async def _establish(self, binding: Binding | None) -> None:
         """initialize → initialized → thread/start（无 binding）/ thread/resume。"""
+        # 步骤级 INFO（Issue #229 观察项）：codex 活着但不应答时，文件日志
+        # 能直接看出卡在哪个请求上（这三个请求本身无超时，靠外层护栏收场）
+        logger.info("establish: sending initialize")
         result = await self._rpc.request(
             "initialize",
             {
@@ -361,9 +364,13 @@ class CodexSession:
         user_agent = str(result.get("userAgent") or "")
         match = _USER_AGENT_VERSION.search(user_agent)
         self._agent_info = CodexAgentInfo(match.group(1) if match else None)
+        logger.info(
+            "establish: initialize done (codex version: %s)", self._agent_info.agent_version
+        )
 
         thread_result: dict = {}
         if binding is None or not binding.agent_session_id:
+            logger.info("establish: sending thread/start (new conversation)")
             thread_result = await self._rpc.request(
                 "thread/start",
                 {
@@ -375,10 +382,12 @@ class CodexSession:
             self.resumed = "new"
         else:
             self.agent_session_id = binding.agent_session_id
+            logger.info("establish: sending thread/resume (threadId=%s)", binding.agent_session_id)
             thread_result = await self._rpc.request(
                 "thread/resume", {"threadId": binding.agent_session_id}
             )
             self.resumed = "resume"
+        logger.info("establish: thread ready (id=%s)", self.agent_session_id)
         thread = thread_result.get("thread") if isinstance(thread_result, dict) else None
         if isinstance(thread, dict):
             self.agent_session_id = str(thread.get("id") or self.agent_session_id)

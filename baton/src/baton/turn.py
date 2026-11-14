@@ -271,6 +271,68 @@ class TurnRunner:
         """
         self._cancel_event.set()
 
+    async def wait_cancel(self) -> None:
+        """Await a cancel request (the SIGTERM handler or the cancel_turn command).
+
+        The pre-run guard in app.py races this against session establishment
+        (Issue #229): without the race, a cancel that arrives while the
+        provider is still being set up is only observed inside run_turn,
+        which is never reached — the process waits forever.
+        """
+        await self._cancel_event.wait()
+
+    async def abort_cancelled(self) -> None:
+        """Best-effort report of a cancel that arrived before run_turn (Issue #229).
+
+        The run_turn path emits turn_finished(cancelled) through the event
+        stream; before run_turn there is no stream running, so the same frame
+        is synthesized over the raw channel (unbuffered, best effort). The
+        server reconciles exit 0 + stop_reason=cancelled into the cancelled
+        terminal state, keeping the graceful SIGTERM path over all phases.
+        """
+        await self._send_raw_turn_finished("cancelled")
+
+    async def abort_startup_timeout(self, timeout_seconds: float) -> None:
+        """Best-effort report of a pre-run timeout: error + synthetic turn_finished (Issue #229).
+
+        Raw (unbuffered) sends — the process exits right after with code 4;
+        the server carries the stdout line into the error message and
+        reconciles the turn to the error terminal state.
+        """
+        error = make_event(
+            EVENT_ERROR,
+            {
+                "code": "startup_timeout",
+                "message": (
+                    "the agent did not complete session establishment within "
+                    f"{timeout_seconds:.0f}s"
+                ),
+                "recoverable": False,
+            },
+            ctx_session_id=self._ctx.session_id,
+            provider=self._ctx.provider,
+            baton_instance=self._baton_instance,
+        )
+        with contextlib.suppress(Exception):
+            await self._channel.send_raw(error.to_dict())
+        await self._send_raw_turn_finished("error")
+
+    async def _send_raw_turn_finished(self, stop_reason: str) -> None:
+        event = make_event(
+            EVENT_TURN_FINISHED,
+            {
+                "stop_reason": stop_reason,
+                "usage": None,
+                "duration_ms": None,
+                "open_tool_calls": [],
+            },
+            ctx_session_id=self._ctx.session_id,
+            provider=self._ctx.provider,
+            baton_instance=self._baton_instance,
+        )
+        with contextlib.suppress(Exception):
+            await self._channel.send_raw(event.to_dict())
+
     async def abort_overflow(self) -> None:
         """暂存超上限的放弃路径：尽力直发 error + 合成 turn_finished（不经暂存）。"""
         error = make_event(
