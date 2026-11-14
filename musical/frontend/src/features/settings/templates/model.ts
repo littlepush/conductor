@@ -111,6 +111,18 @@ export interface LoopDetectorSpec {
   limit: number;
 }
 
+/**
+ * 一个 provider 候选（agent 步骤 providers 列表的项）：provider 必填非空；
+ * agent / model / thought_level 可选覆盖，null / undefined = 用该 provider
+ * 自身的缺省行为。声明顺序即执行顺序，第一家是缺省执行者。
+ */
+export interface ProviderCandidate {
+  provider: string;
+  agent?: string | null;
+  model?: string | null;
+  thoughtLevel?: string | null;
+}
+
 /** detector 路由条件引用的内置条目名（templates.md §4.4）。 */
 export const DETECTOR_LOOP_ENTRY = "loop";
 
@@ -160,6 +172,13 @@ export interface StepDraft {
   thoughtLevel?: string | null;
   /** 步骤级模型（Issue #79）：值透传 baton --model；null = provider 缺省行为。 */
   model?: string | null;
+  /**
+   * 多 provider 候选列表（agent 步骤专属，两种写法互斥）：声明后引擎按顺序
+   * 尝试，第一家失败（额度不足等）切下一家。undefined = 旧单候选写法
+   * （上面四个单字段）；非空数组 = 列表写法（序列化只写 providers，不写
+   * 四个单字段，与 podium 写入校验的互斥规则一致）。
+   */
+  providers?: ProviderCandidate[];
   workdir?: string;
   timeoutSeconds?: number | null;
   defaultValue?: string | null;
@@ -367,9 +386,21 @@ function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
   return { watch: asString(record.watch), limit };
 }
 
+/** providers 列表项的解析（容错丢弃非法项，形状合法性由服务端写入校验兜底）。 */
+function parseProviderCandidate(raw: unknown): ProviderCandidate | null {
+  const record = asRecord(raw);
+  const provider = asString(record.provider);
+  if (!provider) return null;
+  const candidate: ProviderCandidate = { provider };
+  if (typeof record.agent === "string") candidate.agent = record.agent;
+  if (typeof record.model === "string") candidate.model = record.model;
+  if (typeof record.thought_level === "string") candidate.thoughtLevel = record.thought_level;
+  return candidate;
+}
+
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, step_response, ...rest } =
+  const { type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
@@ -385,6 +416,11 @@ function parseStep(id: string, raw: unknown): StepDraft {
   const routingTable: BranchDraft[] = Array.isArray(routing)
     ? routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
     : [];
+  // providers 列表写法（与四个单字段互斥，podium 写入校验的规则）：读到非空
+  // 数组即按列表草稿保存；其余形态（缺省 / 非数组）走旧单候选字段
+  const providerCandidates: ProviderCandidate[] | undefined = Array.isArray(providers)
+    ? providers.map(parseProviderCandidate).filter((item): item is ProviderCandidate => item !== null)
+    : undefined;
   return {
     id,
     type: stepType,
@@ -392,6 +428,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
     agent: typeof agent === "string" ? agent : null,
     thoughtLevel: typeof thought_level === "string" ? thought_level : null,
     model: typeof model === "string" ? model : null,
+    ...(providerCandidates !== undefined && providerCandidates.length > 0 ? { providers: providerCandidates } : {}),
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     defaultValue: typeof default_value === "string" ? default_value : null,
@@ -514,10 +551,23 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   // 对 human / loop_count_detector 禁止声明这四个键；类型切换时 Inspector 已清理
   // 字段，序列化再按类型过滤一次，防止其他编辑路径带入的残留导致服务端拒收。
   const agentOnly = step.type === "agent";
-  if (agentOnly && typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
-  if (agentOnly && step.agent !== undefined && step.agent !== null) record.agent = step.agent;
-  if (agentOnly && step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
-  if (agentOnly && step.model !== undefined && step.model !== null) record.model = step.model;
+  // providers 列表写法与四个单字段互斥（podium 写入校验规则）：草稿带候选列表
+  // （用户在面板里加了第二行）就只写 providers，不再写单字段；列表里每项只写
+  // 有值的键（agent / model / thought_level 缺省 = 该 provider 的缺省行为）。
+  if (agentOnly && step.providers !== undefined && step.providers.length > 0) {
+    record.providers = step.providers.map((candidate) => {
+      const item: Record<string, unknown> = { provider: candidate.provider };
+      if (candidate.agent !== undefined && candidate.agent !== null) item.agent = candidate.agent;
+      if (candidate.model !== undefined && candidate.model !== null) item.model = candidate.model;
+      if (candidate.thoughtLevel !== undefined && candidate.thoughtLevel !== null) item.thought_level = candidate.thoughtLevel;
+      return item;
+    });
+  } else {
+    if (agentOnly && typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
+    if (agentOnly && step.agent !== undefined && step.agent !== null) record.agent = step.agent;
+    if (agentOnly && step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
+    if (agentOnly && step.model !== undefined && step.model !== null) record.model = step.model;
+  }
   if (agentOnly && step.conversationScope === "item") record.conversation_scope = "item";
   if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.type === "agent" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
@@ -589,6 +639,23 @@ export function stepTargets(step: StepDraft | undefined): string[] {
     if (branch.to.kind === "steps") targets.push(...branch.to.ids);
   }
   return targets;
+}
+
+/**
+ * 画布节点 / 移动端节点卡的执行者行文案（C/Step Node 定稿：provider · agent）。
+ * providers 列表写法显示第一家与候选总数（×N，N = 候选总数；单候选列表与
+ * 旧格式不加标记）；human 步骤显示 type: human。
+ */
+export function stepTargetLine(step: StepDraft): string {
+  if (step.type === "human") return "type: human";
+  if (step.type === "loop_count_detector") return `Loop detector · ${step.detector?.watch ?? "—"}`;
+  if (step.type === "for_each") return `For each · ${step.items ?? "—"}`;
+  const first = step.providers?.[0];
+  if (first) {
+    const count = step.providers?.length ?? 0;
+    return `Agent · ${first.provider}${first.agent ? ` · ${first.agent}` : ""}${count > 1 ? ` ×${count}` : ""}`;
+  }
+  return `Agent · ${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
 }
 
 // ---------- 画布辅助 ----------

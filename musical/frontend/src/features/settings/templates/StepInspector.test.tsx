@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 
 import type { MetadataEnvelope } from "../../../lib/api/types";
-import type { OutputEntry, StepDraft, TemplateDraft } from "./model";
+import type { OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
 import { IoTab, StepInspector, type InspectorTab } from "./StepInspector";
 
 function stepDraft(id: string, outputs: OutputEntry[] = []): StepDraft {
@@ -375,5 +375,112 @@ describe("For each and item conversations", () => {
       onPatchStep={vi.fn()} onTabChange={vi.fn()} onRemoveStep={vi.fn()} />);
     expect(screen.getByText("Conversation")).toBeTruthy();
     expect(screen.getByText("Per item")).toBeTruthy();
+  });
+});
+
+// ---------- Providers 候选区（多 provider 顺序切换） ----------
+
+// Import the section component and helpers directly (the exported surface
+// used by the canvas preview pages as well).
+import { ProvidersSection, reorderCandidates } from "./StepInspector";
+
+const kimiEntry = { provider: "kimi", ok: true, agent: null, scope: { mode: "fixed", workdir: null }, duration_ms: null, agents: [{ id: "plan", name: "Plan", kind: "primary", description: "", source: "test" }], thought_levels: [], models: [] };
+const codexEntry = { provider: "codex", ok: true, agent: null, scope: { mode: "fixed", workdir: null }, duration_ms: null, agents: [], thought_levels: [], models: [] };
+const zcodeEntry = { provider: "zcode", ok: true, agent: null, scope: { mode: "fixed", workdir: null }, duration_ms: null, agents: [], thought_levels: [], models: [] };
+
+describe("Providers 候选区（旧单候选格式）", () => {
+  it("未声明列表时维持四个平铺字段 + Add provider 入口，不渲染候选卡片", () => {
+    render(<ProvidersSection step={stepDraft("a")} metadata={null} onPatchStep={() => undefined} />);
+    expect(screen.getByText("Provider")).toBeTruthy();
+    expect(screen.getByText("Agent")).toBeTruthy();
+    expect(screen.getByText("Thought")).toBeTruthy();
+    expect(screen.getByText("Model")).toBeTruthy();
+    expect(screen.queryByText(/Providers · /)).toBeNull();
+    expect(screen.getByRole("button", { name: /Add provider/i })).toBeTruthy();
+    // 候选行标记（default）只属于列表写法；单候选模式下没有候选卡片
+    expect(document.querySelectorAll("[class*=providerDefault]")).toHaveLength(0);
+  });
+
+  it("点 Add provider 切换列表写法：第一行带走当前单字段的值，第二行留空", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...stepDraft("a"), provider: "kimi", agent: "plan", thoughtLevel: "high", model: "m1" };
+    render(<ProvidersSection step={step} metadata={null} onPatchStep={onPatchStep} />);
+    fireEvent.click(screen.getByRole("button", { name: /Add provider/i }));
+    expect(onPatchStep).toHaveBeenCalledWith({
+      providers: [
+        { provider: "kimi", agent: "plan", model: "m1", thoughtLevel: "high" },
+        { provider: "" },
+      ],
+    });
+  });
+});
+
+describe("Providers 候选区（列表写法）", () => {
+  const listStep = (): StepDraft => ({
+    ...stepDraft("a"),
+    provider: undefined,
+    agent: null,
+    thoughtLevel: null,
+    model: null,
+    providers: [{ provider: "kimi", agent: "plan" }, { provider: "codex" }],
+  });
+
+  function setup(step: StepDraft, metadata: MetadataEnvelope | null = null) {
+    const onPatchStep = vi.fn();
+    render(<ProvidersSection step={step} metadata={metadata} onPatchStep={onPatchStep} />);
+    return { onPatchStep };
+  }
+
+  function lastProviders(spy: ReturnType<typeof vi.fn>): Array<Record<string, unknown>> {
+    const call = spy.mock.calls[spy.mock.calls.length - 1];
+    return (call[0] as { providers: ProviderCandidate[] }).providers as unknown as Array<Record<string, unknown>>;
+  }
+
+  it("渲染区块标题、候选数、default 标记与每行的删除按钮", () => {
+    setup(listStep());
+    expect(screen.getByText("Providers · 2")).toBeTruthy();
+    expect(document.querySelectorAll("[class*=providerDefault]")).toHaveLength(1);
+    expect(screen.getByText("candidate 1")).toBeTruthy();
+    expect(screen.getByText("candidate 2")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "remove candidate" })).toHaveLength(2);
+  });
+
+  it("换某行的 provider 只清空该行的 agent / thought / model，另一行不受影响", () => {
+    const { onPatchStep } = setup(
+      { ...listStep(), providers: [{ provider: "kimi", agent: "plan" }, { provider: "codex" }] },
+      { generated_at: "2026-11-14T00:00:00Z", providers: [kimiEntry, codexEntry, zcodeEntry] },
+    );
+    // 每张候选卡 4 个下拉（Provider / Agent / Thought / Model）：第一张卡的
+    // Provider 是第 1 个 combobox
+    fireEvent.click(screen.getAllByRole("combobox")[0]);
+    fireEvent.click(screen.getByRole("option", { name: "zcode" }));
+    const rows = lastProviders(onPatchStep);
+    // 清空以显式 null 落草稿（序列化会跳过 null，落盘 JSON 不带这些键）
+    expect(rows[0]).toEqual({ provider: "zcode", agent: null, thoughtLevel: null, model: null });
+    expect(rows[1]).toEqual({ provider: "codex" });
+  });
+
+  it("行删除把剩余候选写回 providers", () => {
+    const { onPatchStep } = setup(listStep());
+    fireEvent.click(screen.getAllByRole("button", { name: "remove candidate" })[0]);
+    expect(lastProviders(onPatchStep)).toEqual([{ provider: "codex" }]);
+  });
+
+  it("Add provider 在列表写法下追加空候选行", () => {
+    const { onPatchStep } = setup(listStep());
+    fireEvent.click(screen.getByRole("button", { name: /Add provider/i }));
+    expect(lastProviders(onPatchStep)).toEqual([
+      { provider: "kimi", agent: "plan" },
+      { provider: "codex" },
+      { provider: "" },
+    ]);
+  });
+
+  it("reorderCandidates 纯函数：拖拽调换优先级，越界原样返回", () => {
+    const rows = [{ provider: "a" }, { provider: "b" }, { provider: "c" }];
+    expect(reorderCandidates(rows, 0, 2).map((row) => row.provider)).toEqual(["b", "c", "a"]);
+    expect(reorderCandidates(rows, 1, 1)).toBe(rows);
+    expect(reorderCandidates(rows, -1, 0)).toBe(rows);
+    expect(reorderCandidates(rows, 0, 9)).toBe(rows);
   });
 });

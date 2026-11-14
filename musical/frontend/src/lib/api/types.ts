@@ -163,6 +163,13 @@ export interface Job {
   waiting_request: WaitingRequest | null;
   /** 本次装配读到的输入快照（哪些 key 读到 / 缺失；无装配的 job 为 null） */
   inputs: { name: string; present: boolean }[] | null;
+  /**
+   * 多 provider 候选的尝试序号（agent 步骤的一次进入内 1 起计；重入步骤重新
+   * 从 1 开始）；previous_job_id 指向本次尝试所接替的那次失败尝试。其余
+   * kind 的 job 与旧数据两列为 null（读作非候选尝试）。
+   */
+  attempt_no: number | null;
+  previous_job_id: string | null;
 }
 
 /** 产物条目（api.md §4.2c）。 */

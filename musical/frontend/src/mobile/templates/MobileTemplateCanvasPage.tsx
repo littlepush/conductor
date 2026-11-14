@@ -8,6 +8,7 @@ import {
   branchEdgeLabel,
   parseTemplateBody,
   serializeTemplateDraft,
+  stepTargetLine,
   stepTargets,
   type BranchDraft,
   type TemplateDraft,
@@ -181,6 +182,9 @@ export function MobileTemplateCanvasPage() {
             }
             const outs = step.routing.map((branch) => ({ branch }));
             const isEntry = draft.entry === stepId;
+            // 节点执行者行（与画布节点同口径）：providers 列表显示第一家与
+            // 候选总数 ×N，单候选旧格式与 human 步骤维持原样
+            const execLine = stepTargetLine(step);
             return (
               <div key={stepId}>
                 {isEntry ? <div className={styles.entryBadge}>ENTRY</div> : null}
@@ -188,7 +192,7 @@ export function MobileTemplateCanvasPage() {
                   <div className={styles.nodeTitleRow}>
                     {step.type === "human" ? <span className={styles.humanBadge}>HUMAN</span> : null}
                     <span className={styles.nodeName}>{step.id}</span>
-                    {step.provider ? <span className={styles.nodeExec}>{step.provider}{step.agent ? ` · ${step.agent}` : ""}</span> : <span className={styles.nodeExec}>type: human</span>}
+                    <span className={styles.nodeExec}>{execLine}</span>
                   </div>
                   <div className={styles.nodeChips}>
                     {step.outputs.map((entry) => (

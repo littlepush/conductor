@@ -292,6 +292,8 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       wait_kind: null,
       waiting_request: null,
       inputs: null,
+      attempt_no: null,
+      previous_job_id: null,
       ...overrides,
     };
   }

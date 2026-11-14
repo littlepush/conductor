@@ -75,6 +75,8 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     wait_kind: null,
     waiting_request: null,
   inputs: null,
+    attempt_no: null,
+    previous_job_id: null,
     ...overrides,
   };
 }

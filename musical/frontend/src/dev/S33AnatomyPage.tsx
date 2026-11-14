@@ -40,6 +40,23 @@ function useAnatomyDraft(stepId: string): { draft: TemplateDraft; step: Template
   return { draft, step };
 }
 
+// 多 provider 候选（providers 列表写法）的解剖 fixture：两家候选、首行带覆盖值，
+// 与 podium 写入校验的互斥口径一致（序列化只写 providers 不写四个单字段）。
+const PROVIDERS_STEP_FIXTURE = {
+  name: "providers-anatomy",
+  entry: "multi_review",
+  steps: {
+    multi_review: {
+      config: "Review the change.",
+      providers: [
+        { provider: "kimi", agent: "plan" },
+        { provider: "codex" },
+      ],
+      routing: [{ when: true, to: "end" }],
+    },
+  },
+};
+
 interface ColumnProps {
   left: number;
   width: number;
@@ -67,6 +84,7 @@ function Column({ left, width, title, note, tabs, tab, children }: ColumnProps) 
 export function S331AnatomyPage() {
   useFixture();
   const { draft, step } = useAnatomyDraft("clara_review");
+  const providersDraft = useMemo(() => parseTemplateBody(PROVIDERS_STEP_FIXTURE), []);
 
   return (
     <div className={styles.sheetAgent}>
@@ -78,6 +96,9 @@ export function S331AnatomyPage() {
       </Column>
       <Column left={712} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="advanced">
         <AdvancedTab step={step} onPatchStep={NOOP} />
+      </Column>
+      <Column left={1052} width={320} title="Step inspector · providers candidates" note="multi-provider candidate list (write format: providers only) · first row = default executor · drag grip to reorder · changing a row's provider clears its other three fields" tabs={AGENT_TABS} tab="basic">
+        <BasicTab draft={providersDraft} step={providersDraft.steps[0]} isHuman={false} metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
       </Column>
     </div>
   );

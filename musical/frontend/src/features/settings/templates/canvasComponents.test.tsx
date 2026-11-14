@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
 import { buildCanvasEdges, buildCanvasNodes, dragCursorFor, type StepNodeData } from "./canvasNodes";
+import { stepTargetLine } from "./model";
 import { ensureEdgeSpecs, initialCanvasFromTemplate, TERMINAL_SIZES, type CanvasDraft } from "./canvasModel";
 import type { Pt, Vec } from "./edgeGeometry";
 import type { SegmentDrag } from "./pointRoute";
@@ -381,5 +382,19 @@ describe("buildCanvasNodes（Issue #130 终态盒宽 / Issue #127 连接点抓�
     expect((plain[0].data as StepNodeData).nodeDragActive).toBeFalsy();
     expect((plain[0].data as StepNodeData).lineEndSourceSide).toBeNull();
     expect((plain[1].data as StepNodeData).lineEndTargetSide).toBeNull();
+  });
+});
+
+// ---------- 多 provider 候选：节点执行者行（model.stepTargetLine） ----------
+
+describe("stepTargetLine（画布节点目标行，providers 候选）", () => {
+  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], routing: [], outputs: [], extra: {} };
+
+  it("列表写法显示第一家与候选总数；单候选列表与旧格式不加标记", () => {
+    expect(
+      stepTargetLine({ ...base, providers: [{ provider: "kimi" }, { provider: "codex" }] }),
+    ).toBe("Agent · kimi ×2");
+    expect(stepTargetLine({ ...base, providers: [{ provider: "kimi", agent: "plan" }] })).toBe("Agent · kimi · plan");
+    expect(stepTargetLine({ ...base, provider: "kimi", agent: "plan" })).toBe("Agent · kimi · plan");
   });
 });

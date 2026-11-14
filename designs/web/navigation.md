@@ -133,6 +133,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
 | 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED 三个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
+| 步骤节点 · Providers 候选（2026-11-14） | Basic 页签的候选区：旧单候选格式 = 四个平铺字段 + Add provider 按钮；列表写法 = 候选卡片（grip 拖拽调优先级 / 首行 default 标记 / 行删除 / 每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点执行者行显示第一家与候选总数 ×N。规格见 components.md「Providers 候选区」 |
 | 转移规则连线（画布） | 状态：点击选中 → 右栏切到 Transition 面板，显示该步骤的有序分支列表；每个分支框右上角菜单中的 Delete branch 只删除所在分支，面板底部没有删除按钮；拖线建规则后自动选中并弹面板（2026-11-09 Issue #95）；Delete 键删选中连线 = 删规则；拖动线段手柄时仅沿垂直方向移动，连接点固定在节点上，所需转折点自动增加或合并；拖动节点或连接点时实时显示最终路线；双击按当前连接点对恢复默认路线。该步骤的出边规则一览 = 画布上从该节点引出的连线（连线自带条件标签），不设清单页签（2026-11-10 Issue #110） |
 | 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（缺 otherwise、不可达、超限 16/64；2026-11-09 Issue #89 定稿移除环提示——返工环是编排模板的正常形态，常驻提示没有行动价值反而挤掉可行动提示，终止性由运行期循环预算保证）；不显示 token 用量；没有常驻 warnings 位 |
 
@@ -201,6 +202,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 2026-11-02 | 「S1 打开会话弹窗」workdir 输入行：补全来源改为服务器目录候选（`GET /api/fs` 按输入前缀取父目录列子目录，只列目录）+ 本地最近记录置顶组；BROWSE 行：从「系统：目录选择器」改为「同一补全浮层的全量列表形态」（批 G 漏改随本次一并修正） | workdir 服务器目录补全方案（2026-11-01 定稿，批 G8 后续） |
 | 2026-10-31 | 「S2 输入区」provider / agent / thought / template 下拉行补规则：发送后五选择框不清空、重开按最近一条 turn 回填（G6）；「其他」表 turn 折叠行默认值口径改为「全部 turn 默认展开、手动可折叠」（G21） | 走查批 G 变更报告（用户 2026-10-31 确认 G6 / G21 规则）；实现见批次 G P2 |
 | 2026-10-29 | 「S2 侧栏」session 条目 × 行：关闭去向改为「关当前会话时切到最近使用的其他打开实例，没有则回空白草稿页」；「S2 消息区与右侧面板」右侧面板 » 行：折叠状态补充「按会话实例记忆（新实例初值取该服务器的历史偏好）」 | 会话页多实例正式方案 §2.3 用户确认决策（D1 / D3）+ 方案 §9.2 文档清单；实现见方案 §7 阶段 1（实例注册表与生命周期） |
+| 2026-11-14 | agent 步骤 Providers 候选区（多 provider 顺序切换）：Basic 页签旧单候选格式四个平铺字段 + Add provider 入口（未改动继续按旧格式保存），加第二行起切 providers 列表写法（候选卡片：grip 拖拽 / 首行 default / 行删除 / 每行独立四项，换 provider 清空该行其余三项）；画布节点与移动端节点执行者行显示第一家与候选总数 ×N；时间线 job 芯片对切换后的尝试追加 a{n} 标记。S3.3 / S3.3.1 / C-Step_Node 画板更新与定稿图重导出待 Penpot 改板后补（本轮 MCP 未连接），规格暂以 components.md「Providers 候选区」为准，登记见 musical/README 偏差表 | providers 候选列表功能（feat/agent-step-provider-list） |
 
 
 ## StepResponse Consume（Issue #183）

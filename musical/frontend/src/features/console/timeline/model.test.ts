@@ -97,6 +97,8 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     wait_kind: null,
     waiting_request: null,
   inputs: null,
+    attempt_no: null,
+    previous_job_id: null,
     ...overrides,
   };
 }
@@ -1050,6 +1052,8 @@ describe("sessionFileRows：会话级 FILES 汇总（Files 页签定稿口径）
       waiting_request: null,
   inputs: null,
       wait_kind: null,
+      attempt_no: null,
+      previous_job_id: null,
     });
     const turnA = makeTurn({ turn_id: "tn_a", workdir: "/repo", created_at: "2026-10-25T14:00:00" });
     const turnB = makeTurn({ turn_id: "tn_b", workdir: "/repo", created_at: "2026-10-25T14:10:00" });

@@ -25,7 +25,7 @@ import {
 import { collapsedSegmentIndices, nearestSegment, prepareSegmentDrag, segmentsOf, visiblePoints, type SegmentDrag } from "./pointRoute";
 
 import type { BranchDraft, StepDraft, TemplateDraft } from "./model";
-import { branchEdgeLabel, DETECTOR_LOOP_ENTRY, END_NODE_ID } from "./model";
+import { branchEdgeLabel, DETECTOR_LOOP_ENTRY, END_NODE_ID, stepTargetLine } from "./model";
 import { StepNode } from "./StepNode";
 import styles from "./canvasNodes.module.css";
 
@@ -101,14 +101,9 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   const { step, entry } = data;
   const isDetector = step.type === "loop_count_detector";
   const isForEach = step.type === "for_each";
-  const target =
-    step.type === "human"
-      ? "Human · manual input"
-      : isDetector
-        ? `Loop detector · ${step.detector?.watch ?? "—"}`
-        : isForEach
-          ? `For each · ${step.items ?? "—"}`
-          : `Agent · ${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
+  // 目标行（C/Step Node 定稿：provider · agent；providers 列表显示第一家与
+  // 候选总数 ×N，见 model.stepTargetLine）
+  const target = stepTargetLine(step);
   // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章。
   // detector（v4 #151）：判断输出是机制内置的布尔条目 loop，徽章固定渲染 loop
   const enumEntry = isDetector || isForEach ? undefined : step.outputs.find((entry) => entry.format.type === "enum");

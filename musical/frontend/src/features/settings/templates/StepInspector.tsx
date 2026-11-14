@@ -10,7 +10,7 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
-import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft } from "./model";
+import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
@@ -223,6 +223,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
               agent: null,
               thoughtLevel: null,
               model: null,
+              providers: undefined,
               defaultValue: nextType === "human" ? step.defaultValue : null,
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
@@ -249,48 +250,11 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
 
       {!isHuman && !isDetector && !isForEach && (
         <>
-          <Field label="Provider">
-            {/* Switching provider also clears agent / thought / model: their
-                option lists belong to the provider, and a stale value from
-                another provider survives into the saved template and fails
-                at startup (Issue #209; composer already resets the same way). */}
-            <Select
-              className={styles.selectBox}
-              value={step.provider ?? null}
-              options={providerOptions(metadata, step.provider)}
-              onChange={(provider) =>
-                onPatchStep({ provider, agent: null, thoughtLevel: null, model: null })
-              }
-              placeholder="required"
-            />
-          </Field>
-          <Field label="Agent">
-            <Select
-              className={styles.selectBox}
-              value={step.agent ?? null}
-              options={agentOptions(metadata, step.provider, step.agent)}
-              onChange={(agent) => onPatchStep({ agent })}
-              placeholder="default"
-            />
-          </Field>
-          <Field label="Thought">
-            <Select
-              className={styles.selectBox}
-              value={step.thoughtLevel ?? null}
-              options={thoughtOptions(metadata, step.provider, step.thoughtLevel)}
-              onChange={(thoughtLevel) => onPatchStep({ thoughtLevel })}
-              placeholder="default"
-            />
-          </Field>
-          <Field label="Model">
-            <Select
-              className={styles.selectBox}
-              value={step.model ?? null}
-              options={modelOptions(metadata, step.provider, step.model)}
-              onChange={(model) => onPatchStep({ model })}
-              placeholder="default"
-            />
-          </Field>
+          {/* Providers 候选区（多 provider 顺序切换）：旧单候选格式显示一行
+             （未改动可继续按旧格式保存），点 Add provider 加第二行即切列表
+             写法（providers 列表与四个单字段互斥，podium 写入校验规则）。
+             列表按顺序执行，第一行是缺省执行者。 */}
+          <ProvidersSection step={step} metadata={metadata} onPatchStep={onPatchStep} />
           <Field label="Workdir">
             <Input
               className={styles.box}
@@ -329,6 +293,202 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
         </Field>
       )}
     </div>
+  );
+}
+
+// ---------- Providers 候选区（多 provider 顺序切换） ----------
+
+const EMPTY_CANDIDATE: ProviderCandidate = { provider: "" };
+
+/** 拖拽排序的纯函数（DnD 事件与测试共用）：把 from 位置的候选挪到 to 位置
+ *  （声明顺序即执行顺序，第一行是缺省执行者）。 */
+export function reorderCandidates(values: ProviderCandidate[], from: number, to: number): ProviderCandidate[] {
+  if (from === to || from < 0 || to < 0 || from >= values.length || to >= values.length) return values;
+  const next = [...values];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+export interface ProvidersSectionProps {
+  step: StepDraft;
+  metadata: MetadataEnvelope | null;
+  onPatchStep: (patch: Partial<StepDraft>) => void;
+}
+
+/** agent 步骤的 provider 候选区。旧单候选格式 = 原来的四个平铺字段 + Add
+ *  provider 入口（未改动继续按旧格式保存）；点 Add provider 加第二行即切
+ *  providers 列表写法（与四个单字段互斥，序列化只写 providers）。列表行：
+ *  grip 拖拽调优先级、首行 default 标记、行删除；每行独立选 provider /
+ *  agent / thought / model，换 provider 清空该行其余三项。 */
+export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSectionProps) {
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const listMode = step.providers !== undefined && step.providers.length > 0;
+  const rows: ProviderCandidate[] = listMode && step.providers ? step.providers : [];
+
+  const writeRows = (next: ProviderCandidate[]) => onPatchStep({ providers: next });
+
+  const patchRow = (index: number, patch: Partial<ProviderCandidate>) => {
+    writeRows((step.providers ?? []).map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  };
+
+  const addRow = () => {
+    if (listMode) {
+      writeRows([...rows, { ...EMPTY_CANDIDATE }]);
+      return;
+    }
+    // 加第二行 = 切列表写法：第一行带走当前四个单字段的值（用户没动这一区
+    // 时继续按旧格式保存的约定到此为止——动了结构就按新写法序列化）
+    writeRows([
+      {
+        provider: step.provider ?? "",
+        agent: step.agent ?? null,
+        model: step.model ?? null,
+        thoughtLevel: step.thoughtLevel ?? null,
+      },
+      { ...EMPTY_CANDIDATE },
+    ]);
+  };
+
+  const removeRow = (index: number) => {
+    writeRows(rows.filter((_, i) => i !== index));
+  };
+
+  if (!listMode) {
+    return (
+      <>
+        <Field label="Provider">
+          {/* Switching provider also clears agent / thought / model: their
+              option lists belong to the provider, and a stale value from
+              another provider survives into the saved template and fails
+              at startup (Issue #209; composer already resets the same way). */}
+          <Select
+            className={styles.selectBox}
+            value={step.provider ?? null}
+            options={providerOptions(metadata, step.provider)}
+            onChange={(provider) =>
+              onPatchStep({ provider, agent: null, thoughtLevel: null, model: null })
+            }
+            placeholder="required"
+          />
+        </Field>
+        <Field label="Agent">
+          <Select
+            className={styles.selectBox}
+            value={step.agent ?? null}
+            options={agentOptions(metadata, step.provider, step.agent)}
+            onChange={(agent) => onPatchStep({ agent })}
+            placeholder="default"
+          />
+        </Field>
+        <Field label="Thought">
+          <Select
+            className={styles.selectBox}
+            value={step.thoughtLevel ?? null}
+            options={thoughtOptions(metadata, step.provider, step.thoughtLevel)}
+            onChange={(thoughtLevel) => onPatchStep({ thoughtLevel })}
+            placeholder="default"
+          />
+        </Field>
+        <Field label="Model">
+          <Select
+            className={styles.selectBox}
+            value={step.model ?? null}
+            options={modelOptions(metadata, step.provider, step.model)}
+            onChange={(model) => onPatchStep({ model })}
+            placeholder="default"
+          />
+        </Field>
+        <Button variant="ghost" className={styles.addRule} onClick={addRow}>
+          <Icon name="plus" size={11} /> Add provider
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className={styles.sectionTitle}>Providers · {rows.length}</div>
+      {rows.map((row, index) => (
+        <div
+          key={index}
+          className={`${styles.providerRow} ${dragIndex === index ? styles.providerDragging : ""}`}
+          onDragOver={(event) => {
+            if (dragIndex !== null) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            if (dragIndex !== null) {
+              writeRows(reorderCandidates(rows, dragIndex, index));
+              setDragIndex(null);
+            }
+          }}
+        >
+          <div className={styles.providerHead}>
+            <span
+              className={styles.providerGrip}
+              draggable
+              onDragStart={(event) => {
+                setDragIndex(index);
+                event.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => setDragIndex(null)}
+            >
+              <Icon name="grip-vertical" size={11} />
+            </span>
+            <span>candidate {index + 1}</span>
+            {index === 0 && <span className={styles.providerDefault}>default</span>}
+            <IconButton icon="trash-2" size={11} label="remove candidate" onClick={() => removeRow(index)} />
+          </div>
+          <Field label="Provider">
+            {/* Switching provider also clears agent / thought / model of this
+                row: their option lists belong to the provider, and a stale
+                value from another provider survives into the saved template
+                and fails at startup (Issue #209; composer already resets the
+                same way). */}
+            <Select
+              className={styles.selectBox}
+              value={row.provider || null}
+              options={providerOptions(metadata, row.provider)}
+              onChange={(provider) => patchRow(index, { provider, agent: null, thoughtLevel: null, model: null })}
+              placeholder="required"
+            />
+          </Field>
+          <div className={styles.pair}>
+            <Field label="Agent">
+              <Select
+                className={styles.selectBox}
+                value={row.agent ?? null}
+                options={agentOptions(metadata, row.provider, row.agent)}
+                onChange={(agent) => patchRow(index, { agent })}
+                placeholder="default"
+              />
+            </Field>
+            <Field label="Thought">
+              <Select
+                className={styles.selectBox}
+                value={row.thoughtLevel ?? null}
+                options={thoughtOptions(metadata, row.provider, row.thoughtLevel)}
+                onChange={(thoughtLevel) => patchRow(index, { thoughtLevel })}
+                placeholder="default"
+              />
+            </Field>
+          </div>
+          <Field label="Model">
+            <Select
+              className={styles.selectBox}
+              value={row.model ?? null}
+              options={modelOptions(metadata, row.provider, row.model)}
+              onChange={(model) => patchRow(index, { model })}
+              placeholder="default"
+            />
+          </Field>
+        </div>
+      ))}
+      <Button variant="ghost" className={styles.addRule} onClick={addRow}>
+        <Icon name="plus" size={11} /> Add provider
+      </Button>
+    </>
   );
 }
 

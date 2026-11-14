@@ -54,6 +54,9 @@ function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
 
   const durationText = jobDurationText(job, now);
   const iteration = job.iteration != null && job.iteration > 1 ? ` · i${job.iteration}` : "";
+  // 多 provider 候选的尝试序号（第 1 次尝试不标，与 iteration 同口径）：
+  // 时间线上每次尝试是独立 job 行，provider 显示该次尝试的实际执行者
+  const attempt = job.attempt_no != null && job.attempt_no > 1 ? ` · a${job.attempt_no}` : "";
 
   return (
     <div className={styles.section} data-job-id={job.job_id}>
@@ -69,6 +72,7 @@ function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
         <span className={styles.chip}>
           JOB #{ordinal} · {job.step_id ?? job.job_id}
           {iteration}
+          {attempt}
         </span>
         <span className={styles.agent}>
           {job.provider}

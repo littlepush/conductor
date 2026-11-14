@@ -119,6 +119,63 @@
   width: 100%;
 }
 
+/* Providers 候选行卡片（多 provider 顺序切换）：结构与 outputs 条目卡片一致
+   （通栏、subtle 描边、内堆叠字段行）。头行 = grip（拖拽调优先级）+ 行号 +
+   default 标记 + 行删除。 */
+.providerRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.providerRow.dragging {
+  opacity: 0.5;
+}
+
+.providerHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  font-family: var(--font-body);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+/* grip 的命中区略放宽（同 ListEditor 的 grip 手感）；图标本体 11px */
+.providerGrip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.providerGrip:active {
+  cursor: grabbing;
+}
+
+/* 首行 = 缺省执行者：accent 字随皮肤（不新增颜色值） */
+.providerDefault {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+/* 行删除按钮贴行尾（与 providerDefault 同行的右侧终位） */
+.providerHead > button {
+  flex: none;
+  margin-left: auto;
+}
+
+.providerHead > .providerDefault + button {
+  margin-left: 0;
+}
+
 /* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格；WP4 将整体
    替换为共享输入模块） ---------- */
 

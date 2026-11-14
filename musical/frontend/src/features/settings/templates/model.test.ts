@@ -17,6 +17,7 @@ import {
   stepTargets,
   type BranchDraft,
   type TemplateDraft,
+  stepTargetLine,
 } from "./model";
 import { firstIssue } from "./useTemplateValidation";
 
@@ -744,5 +745,119 @@ describe("StepResponse consume", () => {
   it.each([null, "once", { consume: "invalid" }, { consume: null }, { update_mode: "append" }])("preserves invalid configuration for server validation: %j", (step_response) => {
     const draft = parseTemplateBody({ name: "x", entry: "a", steps: { a: { config: "x", step_response } } });
     expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a.step_response).toEqual(step_response);
+  });
+});
+
+// ---------- 多 provider 候选（providers 列表写法与旧单候选互斥） ----------
+
+describe("providers 候选列表（解析与序列化）", () => {
+  it("列表写法解析为 providers 草稿；序列化只写 providers 不写四个单字段", () => {
+    const draft = parseTemplateBody({
+      name: "multi",
+      entry: "a",
+      steps: {
+        a: {
+          config: "x",
+          providers: [
+            { provider: "kimi", agent: "plan" },
+            { provider: "codex", model: "m1", thought_level: "high" },
+          ],
+        },
+      },
+    });
+    const step = draft.steps[0];
+    expect(step.providers).toEqual([
+      { provider: "kimi", agent: "plan" },
+      { provider: "codex", model: "m1", thoughtLevel: "high" },
+    ]);
+    const body = serializeTemplateDraft(draft);
+    const record = (body.steps as Record<string, Record<string, unknown>>).a;
+    expect(record.providers).toEqual([
+      { provider: "kimi", agent: "plan" },
+      { provider: "codex", model: "m1", thought_level: "high" },
+    ]);
+    expect(record).not.toHaveProperty("provider");
+    expect(record).not.toHaveProperty("agent");
+    expect(record).not.toHaveProperty("thought_level");
+    expect(record).not.toHaveProperty("model");
+  });
+
+  it("列表写法的读取-保存往返保持一致（每项只保留有值的键）", () => {
+    const body = {
+      name: "multi",
+      entry: "a",
+      steps: {
+        a: {
+          config: "x",
+          providers: [{ provider: "kimi" }, { provider: "codex", agent: "build" }],
+        },
+      },
+    };
+    const roundtrip = serializeTemplateDraft(parseTemplateBody(body));
+    expect((roundtrip.steps as Record<string, Record<string, unknown>>).a.providers).toEqual(
+      (body.steps.a as Record<string, unknown>).providers,
+    );
+  });
+
+  it("providers 里缺 provider 的非法项被丢弃；数组清空后回退旧单字段", () => {
+    const draft = parseTemplateBody({
+      name: "mixed",
+      entry: "a",
+      steps: {
+        a: {
+          config: "x",
+          provider: "kimi",
+          providers: [{ agent: "no-provider" }, { provider: "codex" }],
+        },
+      },
+    });
+    expect(draft.steps[0].providers).toEqual([{ provider: "codex" }]);
+    const draftEmpty = parseTemplateBody({
+      name: "empty",
+      entry: "a",
+      steps: { a: { config: "x", provider: "kimi", providers: [] } },
+    });
+    expect(draftEmpty.steps[0].providers).toBeUndefined();
+  });
+
+  it("旧单候选格式不带 providers 键；草稿未声明列表时序列化维持单字段", () => {
+    const draft = parseTemplateBody({
+      name: "single",
+      entry: "a",
+      steps: { a: { config: "x", provider: "kimi", agent: "plan", model: "m1", thought_level: "high" } },
+    });
+    expect(draft.steps[0].providers).toBeUndefined();
+    const body = serializeTemplateDraft(draft);
+    const record = (body.steps as Record<string, Record<string, unknown>>).a;
+    expect(record).not.toHaveProperty("providers");
+    expect(record.provider).toBe("kimi");
+    expect(record.agent).toBe("plan");
+  });
+});
+
+describe("stepTargetLine（画布节点执行者行）", () => {
+  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], routing: [], outputs: [], extra: {} };
+
+  it("providers 列表显示第一家与候选总数 ×N", () => {
+    expect(
+      stepTargetLine({
+        ...base,
+        providers: [
+          { provider: "kimi", agent: "plan" },
+          { provider: "codex" },
+          { provider: "zcode" },
+        ],
+      }),
+    ).toBe("Agent · kimi · plan ×3");
+  });
+
+  it("单候选列表不加总数标记，旧单字段格式维持原样", () => {
+    expect(stepTargetLine({ ...base, providers: [{ provider: "kimi" }] })).toBe("Agent · kimi");
+    expect(stepTargetLine({ ...base, provider: "kimi", agent: "plan" })).toBe("Agent · kimi · plan");
+    expect(stepTargetLine({ ...base, provider: undefined })).toBe("Agent · —");
+  });
+
+  it("human 步骤显示 type: human", () => {
+    expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
   });
 });
