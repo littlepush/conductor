@@ -115,3 +115,9 @@
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* S3.3.4: errors remain visible when the node is selected. */
+.node.invalid {
+  border-color: var(--err);
+  box-shadow: 0 0 0 1px var(--err);
+}

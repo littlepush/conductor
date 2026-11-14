@@ -320,3 +320,18 @@
   height: 0;
   border-top: 1px dashed color-mix(in srgb, var(--accent) 70%, transparent);
 }
+
+/* S3.3.4: existing footer geometry; errors use the shared error color. */
+.issueButton, .issueAction {
+  color: var(--err);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  /* S3.3.4 footer uses the existing 9.5px status text. */
+  font-size: 9.5px;
+  cursor: pointer;
+}
+.issueButton { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.issueAction { flex-shrink: 0; }
+.issueButton:hover, .issueAction:hover { text-decoration: underline; }
+.canvas :global(.react-flow__edge).invalidEdge :global(.react-flow__edge-path) { filter: none; }

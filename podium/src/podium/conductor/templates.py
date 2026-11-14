@@ -2201,3 +2201,53 @@ def _warn_agent(
         warnings.append(
             f"{where}: agent {agent!r} is not an available agent of provider {candidate['provider']} (available: {', '.join(available)})"
         )
+
+
+def template_error_locations(body: Any, errors: list[str]) -> list[dict[str, Any]]:
+    """Attach editor locations to existing validation messages without revalidating.
+
+    Example: template_error_locations(body, validate_template_report(body)[0]).
+    Legacy validator messages keep their public text; this adapter owns their
+    location prefixes so clients never need to parse English messages.
+    """
+    steps = body.get("steps", {}) if isinstance(body, dict) else {}
+    step_ids = (
+        sorted((key for key in steps if isinstance(key, str)), key=len, reverse=True)
+        if isinstance(steps, dict)
+        else []
+    )
+    result = []
+    for message in errors:
+        issue: dict[str, Any] = {"message": message}
+        for step_id in step_ids:
+            prefix = f"step {step_id}"
+            if not (message.startswith(prefix + ":") or message.startswith(prefix + " routing")):
+                continue
+            issue["step_id"] = step_id
+            remainder = message[len(prefix) :]
+            if remainder.startswith(" routing"):
+                issue["field"] = "routing"
+                match = re.match(r" routing\[(\d+)\]", remainder)
+                if match:
+                    issue["rule_index"] = int(match.group(1))
+            else:
+                for field in (
+                    "extra_inputs",
+                    "outputs",
+                    "items",
+                    "watch",
+                    "provider",
+                    "config",
+                    "join",
+                    "mode",
+                    "input_values",
+                    "input_config",
+                ):
+                    if field in remainder:
+                        issue["field"] = field
+                        break
+            break
+        if "step_id" not in issue and "final_response" in message:
+            issue["field"] = "final_response"
+        result.append(issue)
+    return result

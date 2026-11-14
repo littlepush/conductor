@@ -824,3 +824,31 @@ export function newTemplateDraft(): TemplateDraft {
     extra: {},
   };
 }
+
+/** Rename structural references without changing user text or named outputs. */
+export function renameTemplateStep(draft: TemplateDraft, from: string, to: string): TemplateDraft {
+  const owner = draft.steps.find((step) => step.id === from);
+  if (!owner || from === to || draft.steps.some((step) => step.id === to)) return draft;
+  const suffixes = ["step_response", ...(owner.type === "loop_count_detector" ? ["loop"] : []),
+    ...(owner.type === "for_each" ? ["item", "index", "total", "has_item", "snapshot"] : [])];
+  const keys = new Map(suffixes.map((suffix) => [`${from}.${suffix}`, `${to}.${suffix}`]));
+  const renameKey = (key: string) => keys.get(key) ?? key;
+  return {
+    ...draft,
+    entry: draft.entry === from ? to : draft.entry,
+    finalResponse: draft.finalResponse.kind === "artifact"
+      ? { kind: "artifact", key: renameKey(draft.finalResponse.key) } : draft.finalResponse,
+    steps: draft.steps.map((step) => {
+      const patch: Partial<StepDraft> = {};
+      if (step.id === from) patch.id = to;
+      if (step.extraInputs.some((key) => keys.has(key))) patch.extraInputs = step.extraInputs.map(renameKey);
+      if (step.items && keys.has(step.items)) patch.items = renameKey(step.items);
+      if (step.detector?.watch === from) patch.detector = { ...step.detector, watch: to };
+      if (step.routing.some((branch) => branch.to.kind === "steps" && branch.to.ids.includes(from))) {
+        patch.routing = step.routing.map((branch) => branch.to.kind === "steps"
+          ? { ...branch, to: { kind: "steps", ids: branch.to.ids.map((id) => id === from ? to : id) } } : branch);
+      }
+      return Object.keys(patch).length ? patchStepDraft(step, patch) : step;
+    }),
+  };
+}

@@ -25,7 +25,7 @@ import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import type { MetadataEnvelope, ServerEntry, Template } from "../../../lib/api/types";
 import { ApiError } from "../../../lib/api/request";
-import { createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } from "../../../lib/api/templates";
+import { type TemplateValidationIssue, createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } from "../../../lib/api/templates";
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
@@ -61,6 +61,7 @@ import {
   newTemplateDraft,
   parseTemplateBody,
   patchStepDraft,
+  renameTemplateStep,
   serializeTemplateDraft,
   signalEntries,
   operatorsForSignal,
@@ -174,15 +175,6 @@ function targetNodeIds(branch: BranchDraft): string[] {
 }
 
 // ---- 规则表操作纯函数（draft.steps 上的局部修改，v4：每步一张表挂在 step.routing） ----
-
-/** 改名传播：规则目标里的旧步骤 id 换成新名。 */
-function renameBranchTargets(branches: BranchDraft[], from: string, to: string): BranchDraft[] {
-  return branches.map((branch) =>
-    branch.to.kind === "steps" && branch.to.ids.includes(from)
-      ? { ...branch, to: { kind: "steps", ids: branch.to.ids.map((id) => (id === from ? to : id)) } }
-      : branch,
-  );
-}
 
 /** 删步骤清理：剔除指向该步骤的目标；目标清空的规则整条移除。 */
 function dropBranchTarget(branches: BranchDraft[], removed: string): BranchDraft[] {
@@ -869,23 +861,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         return;
       }
       setDraft((current) => {
-        const renameTo = patch.id !== undefined && patch.id !== id ? patch.id : null;
-        // v4：规则表长在步骤内（step.routing），改名只需改步骤自身与其它步骤
-        // 规则里的目标引用、detector 的 watch 引用
-        const steps = current.steps.map((step) => {
-          const patched = step.id === id ? patchStepDraft(step, patch) : step;
-          if (renameTo === null) return step.id === id ? patched : step;
-          return {
-            ...patched,
-            routing: renameBranchTargets(patched.routing, id, renameTo),
-            detector:
-              patched.detector && patched.detector.watch === id
-                ? { ...patched.detector, watch: renameTo }
-                : patched.detector,
-          };
-        });
-        const entry = renameTo !== null && current.entry === id ? renameTo : current.entry;
-        return { ...current, steps, entry };
+        const next = { ...current, steps: current.steps.map((step) => step.id === id
+          ? patchStepDraft(step, { ...patch, id }) : step) };
+        return patch.id && patch.id !== id ? renameTemplateStep(next, id, patch.id) : next;
       });
       if (patch.id !== undefined && patch.id !== id) {
         setSelectedStep((current) => (current === id ? patch.id! : current));
@@ -1224,7 +1202,35 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const validation = useTemplateValidation(server, draftBody, fixture === null);
   const { report, reportBody, unavailable, serializedBody } = validation;
   const hasErrors = !unavailable && report !== null && reportBody === serializedBody && report.errors.length > 0;
-  const blockingIssue = firstIssue(report);
+  const [issueSelection, setIssueSelection] = useState({ body: "", index: 0 });
+  const issues: TemplateValidationIssue[] = hasErrors ? report?.issues ?? report!.errors.map((message) => ({ message })) : [];
+  const issueIndex = issueSelection.body === serializedBody ? issueSelection.index % Math.max(issues.length, 1) : 0;
+  const currentIssue = issues[issueIndex];
+  const blockingIssue = currentIssue?.message ?? firstIssue(report);
+  const invalidSteps = new Set(issues.map((issue) => issue.step_id).filter(Boolean));
+  const invalidBranches = new Set(issues.flatMap((issue) => {
+    const step = draft.steps.find((item) => item.id === issue.step_id);
+    return issue.field === "routing" && step
+      ? step.routing.filter((_, index) => issue.rule_index === undefined || index === issue.rule_index).map((branch) => branch.id) : [];
+  }));
+  const displayNodes = nodes.map((node) => invalidSteps.has(node.id) ? { ...node, data: { ...node.data, invalid: true } } : node);
+  const displayEdges = edges.map((edge) => invalidBranches.has(parseEdgeId(edge.id)?.branchId ?? "")
+    ? { ...edge, className: styles.invalidEdge, style: { ...edge.style, stroke: "var(--err)", strokeWidth: 2 } } : edge);
+  const locateIssue = (issue: typeof currentIssue) => {
+    if (!issue) return;
+    setSelectedTerminal(null);
+    setSelectedEdgeId(null);
+    setSelectedStep(issue.step_id ?? null);
+    if (issue.field === "final_response") setFocusSection("final-response");
+    if (!issue.step_id) return;
+    const step = draft.steps.find((item) => item.id === issue.step_id);
+    const branch = step?.routing[issue.rule_index ?? 0];
+    if (issue.field === "routing" && branch) {
+      setSelectedStep(null);
+      setSelectedEdgeId(edgeId(branch, targetNodeIds(branch)[0] ?? END_NODE_ID));
+    } else setTab(["extra_inputs", "outputs"].includes(issue.field ?? "") ? "io" : "basic");
+    void reactFlow.fitView({ nodes: [{ id: issue.step_id }], maxZoom: 1, duration: 200 });
+  };
 
   // 脏状态 = 与基线内容不同（规则体或画布任一）；序列化对比口径与移动端一致。
   // 视口不算变更内容（平移 / 缩放是「看」不是「改」），保存时另行落盘最新值。
@@ -1395,8 +1401,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         <div className={styles.canvasWrap}>
           <ReactFlow
             className={styles.canvas}
-            nodes={nodes}
-            edges={edges}
+            nodes={displayNodes}
+            edges={displayEdges}
             nodeTypes={CANVAS_NODE_TYPES}
             edgeTypes={CANVAS_EDGE_TYPES}
             onNodesChange={onNodesChange}
@@ -1561,7 +1567,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         {unavailable ? (
           <span className={styles.statusWarn}>⚠ Validation service unavailable (you can still save; the server does the final check)</span>
         ) : hasErrors ? (
-          <span className={styles.statusError}>✗ {blockingIssue}</span>
+          <>
+            <button type="button" className={styles.issueButton} title={blockingIssue ?? undefined} onClick={() => locateIssue(currentIssue)}>
+              ✗ {issueIndex + 1} / {issues.length} · {blockingIssue}
+            </button>
+            <button type="button" className={styles.issueAction} onClick={() => locateIssue(currentIssue)}>Locate</button>
+            {issues.length > 1 && <button type="button" className={styles.issueAction} onClick={() => {
+              const next = (issueIndex + 1) % issues.length;
+              setIssueSelection({ body: serializedBody ?? "", index: next });
+              locateIssue(issues[next]);
+            }}>Next →</button>}
+          </>
         ) : (
           <span className={styles.statusOk}>✓ VALID</span>
         )}

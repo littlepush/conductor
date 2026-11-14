@@ -34,6 +34,7 @@ from podium.appkeys import KEY_STORE
 from podium.conductor.templates import (
     compute_warnings,
     template_agent_warnings,
+    template_error_locations,
     validate_template_report,
 )
 from podium.ids import now_ts
@@ -420,7 +421,9 @@ async def validate_template_endpoint(request: web.Request) -> web.Response:
     if body is None:
         return bad_request("request body must be a JSON object")
     errors, warnings = await _template_check_report(request, body)
-    return web.json_response({"errors": errors, "warnings": warnings})
+    return web.json_response(
+        {"errors": errors, "warnings": warnings, "issues": template_error_locations(body, errors)}
+    )
 
 
 def register_routes(app: web.Application) -> None:

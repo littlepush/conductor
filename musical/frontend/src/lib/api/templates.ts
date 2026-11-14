@@ -6,9 +6,17 @@ import { get, request, send } from "./request";
 import type { Paged, ServerEntry, Template, TemplateCanvasResource } from "./types";
 
 /** 校验接口的响应体：errors 非空 = 保存会被 400 template_invalid 拒收；warnings 只提示不阻断。 */
+export interface TemplateValidationIssue {
+  message: string;
+  step_id?: string;
+  rule_index?: number;
+  field?: string;
+}
+
 export interface TemplateValidationReport {
   errors: string[];
   warnings: string[];
+  issues?: TemplateValidationIssue[];
 }
 
 /** POST /api/templates/validate：与保存同一套检查的静态校验（不保存、不做重名检查）。 */

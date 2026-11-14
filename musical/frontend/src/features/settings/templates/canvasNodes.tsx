@@ -41,6 +41,7 @@ import styles from "./canvasNodes.module.css";
 export interface StepNodeData extends Record<string, unknown> {
   step: StepDraft;
   entry: boolean;
+  invalid?: boolean;
   /** 端点拖拽进行中且本节点为锚点：候选连接点常显（Issue #119 问题 1）。 */
   endpointDragActive?: boolean;
   /** 端点拖拽中按释放判定（就近边）预演的落点边：该侧连接点高亮（Issue #142）。 */
@@ -150,6 +151,7 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
         inputs={inputs}
         artifact={artifact}
         selected={selected}
+        invalid={data.invalid}
       />
       <Handle id="out-left" type="source" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`}>
         <span className={styles.handleArrow} data-side="left" aria-hidden="true">←</span>

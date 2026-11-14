@@ -268,6 +268,7 @@ async def test_template_validate_endpoint_clean(podium_config) -> None:
         status, report = await request_json("POST", f"{base}/validate", json=VALID_BODY)
         assert status == 200
         assert report["errors"] == []
+        assert report["issues"] == []
         # VALID_BODY 的步骤 a 只有一条 when=true 分支（全取值域覆盖）→ 无警告
         assert report["warnings"] == []
         # 校验接口不落库：模板列表仍为空

@@ -12,6 +12,7 @@ import {
   nextStepName,
   operatorsForSignal,
   parseTemplateBody,
+  renameTemplateStep,
   patchStepDraft,
   patchProviderCandidate,
   serializeTemplateDraft,
@@ -1000,5 +1001,40 @@ describe("human follow-up field edits", () => {
     });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
     expect(step).toEqual({ provider: "codex", config: "Confirm" });
+  });
+});
+
+
+describe("step rename references", () => {
+  it("preserves references after serialization and reload without editing user text", () => {
+    const body = {
+      name: "rename", entry: "old", final_response: { artifact: "old.step_response" },
+      steps: {
+        old: { type: "human", config: "Keep old.step_response in this instruction", routing: [{ when: true, to: "reader" }] },
+        old_copy: { provider: "fake", config: "Other" },
+        reader: { provider: "fake", config: "Read", extra_inputs: ["old.step_response", "old_copy.step_response", "old.custom"], routing: [{ when: true, to: "old" }], outputs: [{ name: "old.custom", format: { type: "string" } }] },
+        detector: { type: "loop_count_detector", watch: "old", limit: 3 },
+      },
+    };
+    const renamed = serializeTemplateDraft(renameTemplateStep(parseTemplateBody(body), "old", "new"));
+    const steps = renamed.steps as Record<string, Record<string, unknown>>;
+    expect(renamed.entry).toBe("new");
+    expect(renamed.final_response).toEqual({ artifact: "new.step_response" });
+    expect(steps.old).toBeUndefined();
+    expect(steps.reader.extra_inputs).toEqual(["new.step_response", "old_copy.step_response", "old.custom"]);
+    expect(steps.reader.routing).toEqual([{ when: true, to: "new" }]);
+    expect(steps.detector.watch).toBe("new");
+    expect(steps.new.config).toBe(body.steps.old.config);
+    expect(serializeTemplateDraft(parseTemplateBody(renamed))).toEqual(renamed);
+  });
+  it("renames loop and iterator built-ins but leaves independent output names alone", () => {
+    const draft = parseTemplateBody({ name: "iterator", entry: "each", final_response: { artifact: "each.item" }, steps: {
+      each: { type: "for_each", items: "tasks" },
+      reader: { provider: "fake", config: "Read", extra_inputs: ["each.item", "each.index", "each.total", "each.has_item", "each.custom"] },
+    } });
+    const next = renameTemplateStep(draft, "each", "items");
+    expect(next.steps[1].extraInputs).toEqual(["items.item", "items.index", "items.total", "items.has_item", "each.custom"]);
+    expect(next.finalResponse).toEqual({ kind: "artifact", key: "items.item" });
+    expect(renameTemplateStep(draft, "each", "reader")).toBe(draft);
   });
 });

@@ -22,6 +22,7 @@ interface StepNodeProps {
   /** 产物写入 key：渲染 "artifact: <key>" 徽章（accent 软底）。 */
   artifact?: string | null;
   selected?: boolean;
+  invalid?: boolean;
 }
 
 export function StepNode({
@@ -33,8 +34,9 @@ export function StepNode({
   inputs = [],
   artifact = null,
   selected = false,
+  invalid = false,
 }: StepNodeProps) {
-  const classes = [styles.node, stepType === "human" ? styles.human : "", stepType === "loop_count_detector" || stepType === "for_each" ? styles.control : "", selected ? styles.selected : ""].filter(Boolean).join(" ");
+  const classes = [styles.node, stepType === "human" ? styles.human : "", stepType === "loop_count_detector" || stepType === "for_each" ? styles.control : "", selected ? styles.selected : "", invalid ? styles.invalid : ""].filter(Boolean).join(" ");
   return (
     <div className={classes} data-selected={selected || undefined}>
       <div className={styles.head}>

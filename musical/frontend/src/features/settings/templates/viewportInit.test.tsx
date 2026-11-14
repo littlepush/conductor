@@ -248,3 +248,26 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
     expect(reactFlowSpy.fitView).not.toHaveBeenCalled();
   });
 });
+
+
+describe("validation issue navigation", () => {
+  it("locates inputs, cycles to a routing error, and selects the affected rule", async () => {
+    const errors = ["step a: extra_inputs missing writer", "step a routing[0]: missing target"];
+    apiMocks.validateTemplateBody.mockResolvedValue({ errors, warnings: [], issues: [
+      { message: errors[0], step_id: "a", field: "extra_inputs" },
+      { message: errors[1], step_id: "a", field: "routing", rule_index: 0 },
+    ] });
+    const current = { ...template, body: { name: template.name, entry: "a", steps: {
+      a: { provider: "fake", config: "Read", extra_inputs: ["missing.step_response"], routing: [{ when: true, to: "end" }] },
+    } } };
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template: current, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Locate" }));
+    expect(screen.getByText("Inputs")).toBeTruthy();
+    expect(reactFlowSpy.fitView).toHaveBeenCalledWith({ nodes: [{ id: "a" }], maxZoom: 1, duration: 200 });
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getByText("Transition")).toBeTruthy();
+    expect(screen.getByTitle(errors[1]).textContent).toContain("2 / 2");
+  });
+});
