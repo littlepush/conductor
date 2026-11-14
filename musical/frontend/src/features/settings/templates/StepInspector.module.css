@@ -40,6 +40,14 @@
   box-sizing: border-box;
 }
 
+/* 两段式补充输入的枚举值勾选 chips（Issue #219）：与 RuleEditor 的值域
+   chips 同一排布（flex wrap + gap 4），列表类内容不受字段行 34px 高约束。 */
+.valueChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .seg {
   display: flex;
   width: 100%;

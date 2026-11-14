@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
-import { IoTab, StepInspector, type InspectorTab } from "./StepInspector";
+import { BasicTab, IoTab, StepInspector, type InspectorTab } from "./StepInspector";
 
 function stepDraft(id: string, outputs: OutputEntry[] = []): StepDraft {
   return {
@@ -491,5 +491,70 @@ describe("Providers 候选区（列表写法）", () => {
     expect(reorderCandidates(rows, 1, 1)).toBe(rows);
     expect(reorderCandidates(rows, -1, 0)).toBe(rows);
     expect(reorderCandidates(rows, 0, 9)).toBe(rows);
+  });
+});
+
+// 两段式补充输入（Issue #219）：human 步骤声明了 enum 条目时，Basic 出
+// Follow-up input 勾选区（chips 取值域 = 第一个 enum 条目）+ Follow-up prompt
+// 输入框；无 enum 条目的纯文本 human 步骤不渲染该区。
+describe("human 两段式补充输入区（Issue #219）", () => {
+  const enumOutput: OutputEntry = {
+    name: "decision",
+    format: { type: "enum", values: ["通过", "驳回"] },
+    updateMode: "overwrite",
+  };
+
+  it("有 enum 条目的 human 步骤渲染勾选区；点选值切换 input_values", () => {
+    const onPatchStep = vi.fn();
+    render(
+      <BasicTab
+        draft={draftWith([humanDraft("gate", [enumOutput])])}
+        step={humanDraft("gate", [enumOutput])}
+        isHuman
+        metadata={null}
+        onPatchStep={onPatchStep}
+      />,
+    );
+    expect(screen.getByText("Follow-up input")).toBeTruthy();
+    expect(screen.getByText("Follow-up prompt")).toBeTruthy();
+    // 点选「驳回」chip = 加入 input_values
+    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputValues: ["驳回"] });
+  });
+
+  it("已勾选的值再点一次 = 移出 input_values", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...humanDraft("gate", [enumOutput]), inputValues: ["通过", "驳回"] };
+    render(
+      <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputValues: ["通过"] });
+  });
+
+  it("prompt 输入框绑定 input_config", () => {
+    const onPatchStep = vi.fn();
+    const step = { ...humanDraft("gate", [enumOutput]), inputValues: ["驳回"], inputConfig: "请补充意见" };
+    render(
+      <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
+    );
+    const input = screen.getByLabelText("follow-up prompt") as HTMLInputElement;
+    expect(input.value).toBe("请补充意见");
+    fireEvent.change(input, { target: { value: "请写下驳回理由" } });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputConfig: "请写下驳回理由" });
+  });
+
+  it("无 enum 条目的纯文本 human 步骤不渲染该区（没有可标记的值）", () => {
+    render(
+      <BasicTab
+        draft={draftWith([humanDraft("note")])}
+        step={humanDraft("note")}
+        isHuman
+        metadata={null}
+        onPatchStep={() => undefined}
+      />,
+    );
+    expect(screen.queryByText("Follow-up input")).toBeNull();
+    expect(screen.queryByText("Follow-up prompt")).toBeNull();
   });
 });

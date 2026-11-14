@@ -76,7 +76,9 @@ import {
 //   [INTERRUPT][SUBMIT]（SUBMIT 复用 sendActive 实心 accent 形态；INTERRUPT
 //   取消整轮，补回被 SUBMIT 占掉的 STOP 通路）。提交 {text} 走 human-input
 //   端点，等待随 job 帧解除后自动恢复排队消息输入。verdict 形态（enum 步骤）
-//   不接管：点选在横幅内一步完成，主输入区保持 STOP / 排队。
+//   不接管：点选在横幅内一步完成，主输入区保持 STOP / 排队。两段式 human
+//   步骤（Issue #219）的选择段点选 input_values 里的值后，等待切为 input 段，
+//   本组件零改动接管（形态判定仍只看 options 有无）。
 
 interface ComposerProps {
   server: ServerEntry;

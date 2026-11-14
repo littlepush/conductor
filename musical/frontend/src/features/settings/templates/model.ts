@@ -184,6 +184,11 @@ export interface StepDraft {
   workdir?: string;
   timeoutSeconds?: number | null;
   defaultValue?: string | null;
+  /** 两段式补充输入（Issue #219，human 步骤专属）：input_values = 选中后继续
+   *  等待补充文本的枚举值（属于第一个 enum 条目的取值域）；input_config = 第二段
+   *  等待的提示文案。缺省 / 空 = 单段模式（现状行为）。 */
+  inputValues?: string[];
+  inputConfig?: string;
   /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
   detector?: LoopDetectorSpec;
   /** for_each 读取的 list 产物。 */
@@ -459,7 +464,7 @@ function parseProviderCandidate(raw: unknown): ProviderCandidate {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, step_response, ...rest } =
+  const { type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_values, input_config, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
@@ -491,6 +496,8 @@ function parseStep(id: string, raw: unknown): StepDraft {
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     defaultValue: typeof default_value === "string" ? default_value : null,
+    inputValues: Array.isArray(input_values) ? asStringList(input_values) : undefined,
+    inputConfig: typeof input_config === "string" ? input_config : undefined,
     detector:
       stepType === "loop_count_detector"
         ? parseDetector({ watch, limit })
@@ -621,6 +628,14 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.type === "agent" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   if (step.type === "human" && step.defaultValue != null) record.default_value = step.defaultValue;
+  // 两段式补充输入（Issue #219）：只在 human 步骤写这两个键；勾选值为空时不写
+  // input_values（缺省 = 单段模式），input_config 空串不写（服务端要求两键成对）。
+  if (step.type === "human" && step.inputValues !== undefined && step.inputValues.length > 0) {
+    record.input_values = [...step.inputValues];
+  }
+  if (step.type === "human" && step.inputConfig !== undefined && step.inputConfig !== "") {
+    record.input_config = step.inputConfig;
+  }
   if (step.type === "loop_count_detector" && step.detector) {
     record.watch = step.detector.watch;
     record.limit = step.detector.limit;
@@ -696,7 +711,13 @@ export function stepTargets(step: StepDraft | undefined): string[] {
  * 旧格式不加标记）；human 步骤显示 type: human。
  */
 export function stepTargetLine(step: StepDraft): string {
-  if (step.type === "human") return "type: human";
+  if (step.type === "human") {
+    // 两段式（Issue #219）：声明了 input_values 的 human 步骤在选择后还会收
+    // 补充文本，画布节点行加标记区分单段 / 两段形态。
+    return step.inputValues && step.inputValues.length > 0
+      ? "type: human · choice+input"
+      : "type: human";
+  }
   if (step.type === "loop_count_detector") return `Loop detector · ${step.detector?.watch ?? "—"}`;
   if (step.type === "for_each") return `For each · ${step.items ?? "—"}`;
   const first = step.providers?.[0];

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { Button } from "../../../components/Button";
+import { Chip } from "../../../components/Chip";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
@@ -226,6 +227,10 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
               model: null,
               providers: undefined,
               defaultValue: nextType === "human" ? step.defaultValue : null,
+              // 两段式补充输入只对 human 合法（服务端校验拒收其他类型），切走时
+              // 清掉，避免序列化把残留键带进模板体
+              inputValues: nextType === "human" ? step.inputValues : undefined,
+              inputConfig: nextType === "human" ? step.inputConfig : undefined,
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
@@ -293,8 +298,51 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
           />
         </Field>
       )}
+
+      {isHuman && firstEnumValues(step).length > 0 && (
+        <>
+          {/* 两段式补充输入（Issue #219）：勾选的枚举值在被选中后，同一个等待
+              会切到补充文本段（提交体 {text}），文本写入 StepResponse；未勾选任何
+              值 = 单段模式（现状）。值域 = 第一个 enum 条目的取值（与横幅选项、
+              提交写入、default_value 同一条目）。 */}
+          <Field label="Follow-up input">
+            <div className={styles.valueChips}>
+              {firstEnumValues(step).map((value) => (
+                <Chip
+                  key={value}
+                  label={value}
+                  selected={(step.inputValues ?? []).includes(value)}
+                  onClick={() => {
+                    const current = step.inputValues ?? [];
+                    const next = current.includes(value)
+                      ? current.filter((item) => item !== value)
+                      : [...current, value];
+                    onPatchStep({ inputValues: next });
+                  }}
+                />
+              ))}
+            </div>
+          </Field>
+          <Field label="Follow-up prompt">
+            <Input
+              className={styles.box}
+              value={step.inputConfig ?? ""}
+              onChange={(inputConfig) => onPatchStep({ inputConfig })}
+              placeholder="required when a value is marked"
+              ariaLabel="follow-up prompt"
+            />
+          </Field>
+        </>
+      )}
     </div>
   );
+}
+
+/** 第一个 enum 输出条目的取值域（两段式补充输入的勾选值域；与横幅选项、提交
+ *  写入、default_value 使用的同一条目，podium 口径）。 */
+function firstEnumValues(step: StepDraft): string[] {
+  const entry = step.outputs.find((item) => item.format.type === "enum");
+  return entry ? (entry.format.values ?? []) : [];
 }
 
 // ---------- Providers 候选区（多 provider 顺序切换） ----------

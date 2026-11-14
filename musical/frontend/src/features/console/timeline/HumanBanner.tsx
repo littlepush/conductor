@@ -17,6 +17,10 @@
 // - declared · input（默认步骤，C-Human_Banner-Declared_Input 定稿）：**只读
 //   信息条**——标题 + inputs 快照 + 提示行，提交入口在主输入区（Composer
 //   接管多行输入 + SUBMIT，Issue #204）；老服务端缺请求原文同此形态。
+//   两段式 human 步骤（Issue #219）的第二段复用同一形态：选择段点选
+//   input_values 里的值后，服务端把同一 job 的等待切换为 input 段（标题 =
+//   input_config，inputs 尾部多一块所选值），横幅随 job 帧自动变形，meta
+//   行多一个 phase=input 标记；单段等待无 phase 字段（旧服务端兼容）。
 // DECLINE：{decline: true}——语义是"用户拒绝做选择，请用推荐答案继续"
 //   （Issue #102：baton 合成固定文本应答，不是取消提问），不携带其他字段；
 // INTERRUPT：提问本身跑偏了——终止当前 turn（等价输入区 STOP，同一
@@ -332,6 +336,7 @@ function HumanBannerInner({
         <span className={styles.meta}>
           {requestId && <span>request_id {requestId} · </span>}
           {waitKind ? `wait_kind=${waitKind}` : ""}
+          {request?.phase ? ` · phase=${request.phase}` : ""}
         </span>
       </div>
       {request?.title && <div className={styles.title}>{request.title}</div>}

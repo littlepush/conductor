@@ -106,7 +106,11 @@ export function S331AnatomyPage() {
 
 // ---------- S3.3.2：human 步骤差异（三列 + 模板级设置抽屉） ----------
 
-// v4：human 步骤 outputs 只允许 enum；原文由内置条目（提交文本）承载
+// v4：human 步骤 outputs 只允许 enum；原文由内置条目（提交文本）承载。
+// 2026-11-15（Issue #219）：Basic 增两段式补充输入区（Follow-up input 勾选 +
+// Follow-up prompt 输入，human 步骤有 enum 条目时显示）；基准画板 483 高的
+// 定稿框装不下新区，fixture 维持单段形态对齐现基准，两段态由单元测试覆盖
+// （S3.3.2 画板待 Penpot 加高重出后一并更新 fixture 与视口）。
 const HUMAN_STEP_FIXTURE = {
   name: "db-confirm",
   entry: "db_confirm",

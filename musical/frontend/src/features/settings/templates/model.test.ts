@@ -538,6 +538,56 @@ describe("human 默认值", () => {
   });
 });
 
+describe("human 两段式补充输入（Issue #219）", () => {
+  const twoPhaseBody = {
+    name: "two-phase",
+    entry: "confirm",
+    steps: {
+      confirm: {
+        type: "human",
+        config: "请确认",
+        input_values: ["驳回"],
+        input_config: "请补充驳回意见",
+        outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
+      },
+    },
+  };
+
+  it("读取并保存 input_values / input_config（human 步骤）", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    expect(draft.steps[0].inputValues).toEqual(["驳回"]);
+    expect(draft.steps[0].inputConfig).toBe("请补充驳回意见");
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step.input_values).toEqual(["驳回"]);
+    expect(step.input_config).toBe("请补充驳回意见");
+  });
+
+  it("空勾选不写 input_values；input_config 空串不写键（两键成对交给服务端校验点名）", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    draft.steps[0].inputValues = [];
+    draft.steps[0].inputConfig = "";
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step).not.toHaveProperty("input_values");
+    expect(step).not.toHaveProperty("input_config");
+  });
+
+  it("非 human 步骤即使草稿残留也不写这两个键（服务端拒收其他类型声明）", () => {
+    const draft = parseTemplateBody({
+      name: "agent-only",
+      entry: "a",
+      steps: { a: { provider: "p", config: "x" } },
+    });
+    draft.steps[0].inputValues = ["通过"];
+    draft.steps[0].inputConfig = "残留";
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).a;
+    expect(step).not.toHaveProperty("input_values");
+    expect(step).not.toHaveProperty("input_config");
+  });
+});
+
 describe("firstIssue（服务端校验结果的展示取值）", () => {
   it("error 优先于 warning；空结果返回 null", () => {
     expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a: config 必填");
@@ -862,6 +912,16 @@ describe("stepTargetLine（画布节点执行者行）", () => {
 
   it("human 步骤显示 type: human", () => {
     expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
+  });
+
+  it("两段式 human 步骤（勾选了 input_values）节点行加 choice+input 标记", () => {
+    expect(
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: ["驳回"] }),
+    ).toBe("type: human · choice+input");
+    // 勾选清空后回到单段标记
+    expect(
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: [] }),
+    ).toBe("type: human");
   });
 });
 

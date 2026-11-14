@@ -134,6 +134,9 @@ export interface WaitingRequest {
   questions?: RequestQuestion[];
   /** 声明等待的输入快照（进入等待时读到的 key 与值，人工确认时直接看到） */
   inputs?: { name: string; content: string }[];
+  /** 两段式 human 步骤的等待阶段（Issue #219）：choice = 选择段（点选项提交
+   *  verdict），input = 补充文本段（主输入区接管提交 text）。单段等待缺省。 */
+  phase?: string;
 }
 
 /** job 条目（api.md §4.2c；列表与 WS job 帧同源）。 */

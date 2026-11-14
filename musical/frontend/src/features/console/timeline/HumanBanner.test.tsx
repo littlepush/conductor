@@ -450,3 +450,34 @@ describe("HumanBanner declared · input 形态（Issue #204：只读信息条，
     });
   });
 });
+
+// 两段式 human 步骤（Issue #219）：第二段复用 declared·input 只读形态（提交
+// 走主输入区），头部 meta 行多一个 phase=input 标记；inputs 尾部多一块所选值。
+describe("HumanBanner 两段式等待的第二段（Issue #219）", () => {
+  it("declared·input 带 phase 时 meta 行显示 phase 标记，inputs 块含所选值", () => {
+    renderBanner(
+      {
+        kind: "input",
+        title: "请补充驳回意见",
+        description: "",
+        options: [],
+        phase: "input",
+        inputs: [{ name: "verdict", content: "驳回" }],
+      },
+      "declared",
+    );
+    expect(screen.getByText("wait_kind=declared · phase=input")).toBeTruthy();
+    expect(screen.getByText("请补充驳回意见")).toBeTruthy();
+    expect(screen.getByText("verdict")).toBeTruthy();
+    expect(screen.getByText("驳回")).toBeTruthy();
+    // 只读信息条：提交入口在主输入区（本横幅无提交控件）
+    expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
+  });
+
+  it("单段 declared 等待无 phase 字段时 meta 行不带 phase 标记", () => {
+    renderBanner({ ...verdictRequest }, "declared");
+    expect(screen.getByText("wait_kind=declared")).toBeTruthy();
+    expect(screen.queryByText(/phase=/)).toBeNull();
+  });
+});
