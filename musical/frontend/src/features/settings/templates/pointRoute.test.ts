@@ -116,3 +116,75 @@ describe("point route editing", () => {
     expect(visiblePoints(moveSegment(drag, 65))).toHaveLength(6);
   });
 });
+
+describe("orthogonal guarantees for snapped reversal bands (Issue #215)", () => {
+  const orthogonal = (points: { x: number; y: number }[]) => {
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      expect(
+        Math.abs(a.x - b.x) < 0.01 || Math.abs(a.y - b.y) < 0.01,
+        `segment ${index}: (${a.x},${a.y})->(${b.x},${b.y})`,
+      ).toBe(true);
+    }
+  };
+
+  it("keeps the route orthogonal when a snapped drag produced a same-line reversal", () => {
+    // Step 0 (the snap that creates the band): drag the long horizontal flush with the
+    // source anchor row. The committed shape keeps the reversal peak visible.
+    const start = [
+      { x: 500, y: 164 }, { x: 595, y: 164 }, { x: 595, y: 193 }, { x: 112, y: 193 },
+    ];
+    const snap = prepareSegmentDrag(start, 2, { x: 400, y: 180 })!;
+    const banded = visiblePoints(moveSegment(snap, 164));
+    expect(banded).toEqual([
+      { x: 500, y: 164 }, { x: 595, y: 164 }, { x: 400, y: 164 }, { x: 400, y: 193 }, { x: 112, y: 193 },
+    ]);
+    // Step 1 (the previously broken drag): grab the reversed horizontal and move it down.
+    // Before the fix this sheared the anchor segment into a diagonal.
+    const drag = prepareSegmentDrag(banded, 1, { x: 550, y: 170 });
+    expect(drag).not.toBeNull();
+    const moved = visiblePoints(moveSegment(drag!, 176));
+    orthogonal(moved);
+    expect(moved[0]).toEqual(banded[0]);
+    expect(moved[moved.length - 1]).toEqual(banded[banded.length - 1]);
+  });
+
+  it("keeps an anchor-stub drag orthogonal when the next segment doubled back on the same line", () => {
+    const points = [
+      { x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 100 },
+    ];
+    const drag = prepareSegmentDrag(points, 0, { x: 40, y: 0 })!;
+    const moved = moveSegment(drag, 25);
+    orthogonal(moved);
+    expect(moved[0]).toEqual(points[0]);
+    expect(moved[moved.length - 1]).toEqual(points[points.length - 1]);
+  });
+
+  it("bends a parallel band near the target anchor instead of shearing it", () => {
+    // The last horizontal segment shares its row with two predecessor segments (a band);
+    // grabbing it must move the whole band and split near the fixed target anchor.
+    const points = [
+      { x: 0, y: 0 }, { x: 0, y: 60 }, { x: 120, y: 60 }, { x: 60, y: 60 }, { x: 150, y: 60 },
+    ];
+    const drag = prepareSegmentDrag(points, 3, { x: 100, y: 60 })!;
+    const moved = moveSegment(drag, 80);
+    expect(moved).toEqual([
+      { x: 0, y: 0 }, { x: 0, y: 80 }, { x: 120, y: 80 }, { x: 60, y: 80 }, { x: 100, y: 80 }, { x: 100, y: 60 }, { x: 150, y: 60 },
+    ]);
+    orthogonal(moved);
+  });
+
+  it("moves a whole parallel band together when the grabbed segment is part of it", () => {
+    const points = [
+      { x: 0, y: 0 }, { x: 0, y: 100 }, { x: 200, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 200 }, { x: 300, y: 200 },
+    ];
+    const drag = prepareSegmentDrag(points, 2, { x: 150, y: 100 })!;
+    expect(drag.pair).toEqual([1, 3]);
+    const moved = visiblePoints(moveSegment(drag, 60));
+    orthogonal(moved);
+    expect(moved).toEqual([
+      { x: 0, y: 0 }, { x: 0, y: 60 }, { x: 200, y: 60 }, { x: 100, y: 60 }, { x: 100, y: 200 }, { x: 300, y: 200 },
+    ]);
+  });
+});

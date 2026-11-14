@@ -452,7 +452,10 @@ function TemplateEdgeBase({
     const mapped = [...gripIndices].map((index) => {
       if (index === segmentIndex) return drag.segmentIndex;
       if (fullPoints.length === 2) return drag.segmentIndex;
-      return segmentIndex === 0 && index > 0 ? index + 2 : index;
+      // An anchor-side split inserts two points at index 1 (Issue #215: any grab whose
+      // parallel band reaches the source anchor splits there, not only grabbing segment 0),
+      // so every grip past index 0 shifts by two.
+      return index > 0 && drag.splitAtStart ? index + 2 : index;
     });
     edgeData.onPointDragStart?.(id, drag, { x: event.clientX, y: event.clientY }, [...new Set(mapped)]);
   };

@@ -4,11 +4,14 @@ export type Axis = "x" | "y";
 
 export interface SegmentDrag {
   points: Pt[];
+  /** Contiguous index range of the points that move together (the grabbed segment plus any parallel band absorbed into it). */
   pair: [number, number];
   normal: Axis;
   start: number;
   segmentIndex: number;
   handleAlong: number;
+  /** True when two split points were inserted right after index 0 (anchor-side split); grip indices past 0 shift by 2. */
+  splitAtStart: boolean;
 }
 
 const SAME_POINT = 0.01;
@@ -47,7 +50,13 @@ export function nearestSegment(points: Pt[], pointer: Pt): number {
   return best;
 }
 
-/** Insert two coincident turning points for each fixed endpoint of the grabbed segment. */
+/** Insert two coincident turning points for each fixed endpoint of the grabbed segment,
+ *  and grow the moving range over parallel neighbor segments (Issue #215). A snapped drag
+ *  can leave a same-line reversal (the path goes right, then back left on the same row);
+ *  moving only the grabbed segment's endpoints there would shear the parallel neighbor
+ *  into a diagonal. Points on the same parallel band move together, and when the band
+ *  reaches a fixed endpoint (anchor), a split pair is inserted so the band bends near the
+ *  anchor instead of tearing away from it. */
 export function prepareSegmentDrag(points: Pt[], segmentIndex: number, pointer: Pt): SegmentDrag | null {
   if (segmentIndex < 0 || segmentIndex >= points.length - 1) return null;
   const a = points[segmentIndex];
@@ -56,8 +65,11 @@ export function prepareSegmentDrag(points: Pt[], segmentIndex: number, pointer: 
   const horizontal = equal(a.y, b.y);
   if (!horizontal && !equal(a.x, b.x)) return null;
   const normal: Axis = horizontal ? "y" : "x";
+  const along: Axis = horizontal ? "x" : "y";
+  const last = points.length - 1;
   const next = copy(points);
   let pair: [number, number];
+  let splitAtStart = false;
   if (points.length === 2) {
     const length = horizontal ? b.x - a.x : b.y - a.y;
     const position = horizontal ? pointer.x - a.x : pointer.y - a.y;
@@ -66,31 +78,50 @@ export function prepareSegmentDrag(points: Pt[], segmentIndex: number, pointer: 
     const second = between(a, b, Math.min(0.9, Math.max(0.55, t + 0.15)));
     next.splice(1, 0, first, { ...first }, second, { ...second });
     pair = [2, 3];
-  } else if (segmentIndex === 0) {
-    const length = horizontal ? b.x - a.x : b.y - a.y;
-    const position = horizontal ? pointer.x - a.x : pointer.y - a.y;
-    const split = between(a, b, Math.max(0.2, Math.min(0.8, position / length)));
-    next.splice(1, 0, split, { ...split });
-    pair = [2, 3];
-  } else if (segmentIndex === points.length - 2) {
-    const length = horizontal ? b.x - a.x : b.y - a.y;
-    const position = horizontal ? pointer.x - a.x : pointer.y - a.y;
-    const split = between(a, b, Math.max(0.2, Math.min(0.8, position / length)));
-    next.splice(segmentIndex + 1, 0, split, { ...split });
-    pair = [segmentIndex, segmentIndex + 1];
+    splitAtStart = true;
   } else {
-    pair = [segmentIndex, segmentIndex + 1];
+    // Segment i runs on the grabbed segment's axis when its endpoints share the normal coordinate.
+    const parallel = (i: number) => equal(points[i][normal], points[i + 1][normal]);
+    // Index 0 and index last are fixed anchors and never move.
+    let lo = segmentIndex === 0 ? 1 : segmentIndex;
+    let hi = segmentIndex === last - 1 ? last - 1 : segmentIndex + 1;
+    while (lo - 1 >= 1 && parallel(lo - 1)) lo -= 1;
+    while (hi + 1 <= last - 1 && parallel(hi)) hi += 1;
+    const splitStart = lo === 1 && parallel(0);
+    const splitEnd = hi === last - 1 && parallel(last - 1);
+    if (splitEnd) {
+      const endA = points[last - 1];
+      const endB = points[last];
+      const length = horizontal ? endB.x - endA.x : endB.y - endA.y;
+      const position = horizontal ? pointer.x - endA.x : pointer.y - endA.y;
+      const split = between(endA, endB, Math.max(0.2, Math.min(0.8, position / length)));
+      next.splice(last, 0, split, { ...split });
+    }
+    if (splitStart) {
+      const startA = points[0];
+      const startB = points[1];
+      const length = horizontal ? startB.x - startA.x : startB.y - startA.y;
+      const position = horizontal ? pointer.x - startA.x : pointer.y - startA.y;
+      const split = between(startA, startB, Math.max(0.2, Math.min(0.8, position / length)));
+      next.splice(1, 0, split, { ...split });
+      splitAtStart = true;
+    }
+    const shift = splitAtStart ? 2 : 0;
+    pair = [splitStart ? 2 : lo + shift, (splitEnd ? last : hi) + shift];
   }
-  const along: Axis = horizontal ? "x" : "y";
-  const lower = Math.min(next[pair[0]][along], next[pair[1]][along]);
-  const upper = Math.max(next[pair[0]][along], next[pair[1]][along]);
-  return { points: next, pair, normal, start: next[pair[0]][normal], segmentIndex: pair[0], handleAlong: Math.max(lower, Math.min(upper, pointer[along])) };
+  let lower = Number.POSITIVE_INFINITY;
+  let upper = Number.NEGATIVE_INFINITY;
+  for (let index = pair[0]; index <= pair[1]; index += 1) {
+    lower = Math.min(lower, next[index][along]);
+    upper = Math.max(upper, next[index][along]);
+  }
+  return { points: next, pair, normal, start: next[pair[0]][normal], segmentIndex: pair[0], handleAlong: Math.max(lower, Math.min(upper, pointer[along])), splitAtStart };
 }
 
-/** Move only the two turning points that bound the grabbed segment. */
+/** Move the contiguous turning-point range that bounds the grabbed segment (plus its parallel band). */
 export function moveSegment(drag: SegmentDrag, position: number): Pt[] {
   return drag.points.map((point, index) =>
-    index === drag.pair[0] || index === drag.pair[1]
+    index >= drag.pair[0] && index <= drag.pair[1]
       ? { ...point, [drag.normal]: position }
       : { ...point },
   );
