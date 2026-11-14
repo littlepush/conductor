@@ -39,10 +39,9 @@ from baton.metadata.model import (
     AGENT_KIND_PRIMARY,
     AgentEntry,
     ChannelResult,
-    CommandEntry,
     ModelEntry,
     ThoughtLevelEntry,
-    normalize_text,
+    parse_named_commands,
 )
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
@@ -139,7 +138,7 @@ class ZcodeRpcCollector:
             channel=self.channel,
             models=models,
             agents=_parse_agents(settings),
-            commands=_parse_slash_commands(
+            commands=parse_named_commands(
                 result.get("slashCommands") if isinstance(result, dict) else None
             ),
             thought_levels=thought_levels,
@@ -248,26 +247,3 @@ def _parse_agents(settings: object) -> list[AgentEntry]:
         )
         for mode_id in MODE_VOCABULARY
     ]
-
-
-def _parse_slash_commands(items: object) -> list[CommandEntry]:
-    """create 应答的 slashCommands → commands（name / description，inputHint 丢弃）。"""
-    commands: list[CommandEntry] = []
-    if not isinstance(items, list):
-        return commands
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        raw_name = item.get("name")
-        if not isinstance(raw_name, str) or not raw_name:
-            continue
-        raw_description = item.get("description")
-        commands.append(
-            CommandEntry(
-                name=normalize_text(raw_name),
-                description=normalize_text(raw_description)
-                if isinstance(raw_description, str)
-                else "",
-            )
-        )
-    return commands

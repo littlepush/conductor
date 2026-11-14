@@ -32,11 +32,13 @@ from baton.events import (
     BatonEvent,
     make_event,
 )
+from baton.protocol.prompt import prompt_text
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.toolmap import clean_targets
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
 from baton.providers.base import Binding, TurnContext
 from baton.providers.exec_mode.parsers import KIND_ERROR, KIND_TEXT, KIND_TOOL, build_parser
+from baton.providers.process_io import drain_stderr_lines
 from baton.turn import _preexec_set_pdeathsig
 
 _PROMPT_PLACEHOLDER = "{prompt}"
@@ -179,12 +181,12 @@ class ExecSession:
             preexec_fn=_preexec_set_pdeathsig,
         )
         if self._entry.prompt_via == "stdin" and self._proc.stdin is not None:
-            self._proc.stdin.write(_prompt_text(blocks).encode("utf-8"))
+            self._proc.stdin.write(prompt_text(blocks).encode("utf-8"))
             await self._proc.stdin.drain()
             self._proc.stdin.close()
 
         stderr_tail: list[str] = []
-        stderr_task = asyncio.create_task(self._drain_stderr(stderr_tail))
+        stderr_task = asyncio.create_task(drain_stderr_lines(self._proc.stderr, stderr_tail))
         queue: asyncio.Queue = asyncio.Queue()
         stdout_task = asyncio.create_task(self._read_stdout(queue, parser))
 
@@ -289,7 +291,7 @@ class ExecSession:
         """渲染 argv：argv 模式下 {prompt} 占位替换（无占位则追加为最后一个参数）。"""
         if self._entry.prompt_via != "argv":
             return list(self._entry.args)
-        prompt = _prompt_text(blocks)
+        prompt = prompt_text(blocks)
         rendered = [arg.replace(_PROMPT_PLACEHOLDER, prompt) for arg in self._entry.args]
         if not any(_PROMPT_PLACEHOLDER in arg for arg in self._entry.args):
             rendered.append(prompt)
@@ -310,16 +312,6 @@ class ExecSession:
             raise
         finally:
             queue.put_nowait(None)  # EOF 哨兵
-
-    async def _drain_stderr(self, tail: list[str]) -> None:
-        """收 stderr 尾巴（非零退出时的诊断信息）。"""
-        proc = self._proc
-        assert proc is not None and proc.stderr is not None
-        try:
-            async for raw in proc.stderr:
-                tail.append(raw.decode("utf-8", errors="replace").rstrip())
-        except asyncio.CancelledError:
-            pass
 
     def _kill(self) -> None:
         proc = self._proc
@@ -399,19 +391,6 @@ class ExecSession:
             provider=self._entry.name,
             baton_instance=self._baton_instance,
         )
-
-
-def _prompt_text(blocks: list[dict]) -> str:
-    """prompt 块 → 文本：text 原样、resource_link 取其本地地址（§2.9 输入方向）。"""
-    parts: list[str] = []
-    for block in blocks:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "text":
-            parts.append(str(block.get("text", "")))
-        elif block.get("type") == "resource_link":
-            parts.append(str(block.get("uri", "")))
-    return "\n".join(parts)
 
 
 def _prompt_summary(blocks: list[dict]) -> str:

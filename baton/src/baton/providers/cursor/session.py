@@ -48,6 +48,7 @@ from baton.events import (
     BatonEvent,
     make_event,
 )
+from baton.protocol.prompt import prompt_text
 from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, build_turn_usage
@@ -56,6 +57,7 @@ from baton.providers.cursor.events import (
     CursorEventTranslator,
     TurnOutcome,
 )
+from baton.providers.process_io import drain_stderr_lines
 from baton.turn import _preexec_set_pdeathsig
 
 if TYPE_CHECKING:
@@ -213,7 +215,7 @@ class CursorSession:
             agent_session_id=self.agent_session_id or None,
             workdir=self._workdir,
         )
-        content = _prompt_text(blocks)
+        content = prompt_text(blocks)
         yield make_event(
             EVENT_TURN_STARTED,
             {"prompt_summary": content[:_SUMMARY_MAX], "block_count": len(blocks)},
@@ -246,7 +248,7 @@ class CursorSession:
         self._proc.stdin.close()
 
         stderr_tail: list[str] = []
-        stderr_task = asyncio.create_task(self._drain_stderr(stderr_tail))
+        stderr_task = asyncio.create_task(drain_stderr_lines(self._proc.stderr, stderr_tail))
         queue: asyncio.Queue = asyncio.Queue()
         stdout_task = asyncio.create_task(self._read_stdout(queue))
         proc = self._proc
@@ -422,16 +424,6 @@ class CursorSession:
         finally:
             queue.put_nowait(None)  # EOF 哨兵
 
-    async def _drain_stderr(self, tail: list[str]) -> None:
-        """收 stderr 尾巴（失败诊断用；print 模式正常路径 stderr 为空）。"""
-        proc = self._proc
-        assert proc is not None and proc.stderr is not None
-        try:
-            async for raw in proc.stderr:
-                tail.append(raw.decode("utf-8", errors="replace").rstrip())
-        except asyncio.CancelledError:
-            pass
-
     def _kill(self) -> None:
         proc = self._proc
         if proc is not None and proc.returncode is None:
@@ -446,16 +438,3 @@ class CursorSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id or None,
         )
-
-
-def _prompt_text(blocks: list[dict]) -> str:
-    """prompt 块 → 文本：text 原样、resource_link 取其本地地址（§2.9 输入方向）。"""
-    parts: list[str] = []
-    for block in blocks:
-        if not isinstance(block, dict):
-            continue
-        if block.get("type") == "text":
-            parts.append(str(block.get("text", "")))
-        elif block.get("type") == "resource_link":
-            parts.append(str(block.get("uri", "")))
-    return "\n".join(parts)

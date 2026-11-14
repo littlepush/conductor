@@ -45,16 +45,10 @@ from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
-    DECISION_CLOSED,
     ZCODE_REQUEST_PERMISSION,
     ZCODE_REQUEST_USER_INPUT,
-    AnswerTranslator,
-    DeclineTranslator,
     HumanRequest,
-    HumanRequestAnswerInvalid,
     HumanRequestGate,
-    HumanRequestTerminated,
-    decline_answer_decision,
     decline_zcode_permission,
     decline_zcode_user_input,
     is_zcode_mode_switch_request,
@@ -382,13 +376,19 @@ class ZcodeSession:
             if self._decline_mode_switch and is_zcode_mode_switch_request(params):
                 return self._auto_decline_mode_switch()
             request = normalize_zcode_user_input(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(
-                request, translate_zcode_user_input_answer, decline_zcode_user_input
+            return await self._human_gate.await_decision(
+                request,
+                translate_zcode_user_input_answer,
+                decline_zcode_user_input,
+                turn_active=self._turn_active,
             )
         if method == ZCODE_REQUEST_PERMISSION:
             request = normalize_zcode_permission(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(
-                request, translate_zcode_permission_answer, decline_zcode_permission
+            return await self._human_gate.await_decision(
+                request,
+                translate_zcode_permission_answer,
+                decline_zcode_permission,
+                turn_active=self._turn_active,
             )
         return _serve_zcode_builtin(
             method, params, self._builtin_path, self._home, self._cli_version
@@ -455,52 +455,6 @@ class ZcodeSession:
         表示找到了对应的挂起请求；False 表示找不到（迟到的决定，幂等回绝）。
         """
         return self._human_gate.resolve(request_id, action, choice, text, answers)
-
-    async def _await_human_decision(
-        self,
-        request: HumanRequest,
-        translate: AnswerTranslator,
-        decline_translate: DeclineTranslator,
-    ) -> dict:
-        """挂起等 server 的决定命令，再按决定应答 agent。
-
-        五条出路：
-        - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行
-          （单问题与逐问 answers 都支持自由文本，见 translate 的说明）；
-        - 决定是 decline：合成成 DECLINE_TEXT 的文本应答（Issue #102：拒绝的
-          语义是「用户拒绝做选择，请用推荐答案继续」，不是放弃提问），再走
-          answer 的翻译路径（单问题进 content.answer，多问题逐问填该文本）；
-        - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
-        - 请求被 agent 自行结束（DECISION_CLOSED）：agent 在决定到达前已放弃
-          该调用（如旧版 zcode 的内置计时器到点自动作答），按拒绝形态干净
-          退出——写回什么都会被 agent 丢弃，形态本身无语义；
-        - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
-          语义应答——agent 不悬挂。
-
-        同一个底层请求在等待决定期间重发时共用同一个挂起（未决去重，Issue
-        #106 恢复——zcode 对未应答的 requestUserInput 每 10 秒重发，2 分钟
-        17 条）；决定下来所有底层请求一起得到应答。决定做出之后的同键重放
-        不复用（决定复用维持删除，Issue #102）。
-        """
-        if not self._human_gate.waiting:
-            self._human_gate.report(request)
-            raise HumanRequestTerminated()
-        if not self._turn_active:
-            raise HumanRequestTerminated()
-        future = self._human_gate.register(request)
-        try:
-            decision = await future
-        finally:
-            self._human_gate.unregister(request.request_id)
-        if decision.action == "terminate":
-            raise HumanRequestTerminated()
-        if decision.action == DECISION_CLOSED:
-            return decline_translate(request)
-        if decision.action == "decline":
-            decision = decline_answer_decision(request)
-        if decision.action != "answer":
-            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
-        return translate(request, decision)
 
     # ---- 会话建立 ----
 

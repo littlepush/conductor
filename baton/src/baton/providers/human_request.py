@@ -1232,6 +1232,40 @@ class HumanRequestGate:
         """排队一条待上报的人工请求通知（不挂起等待）。"""
         self._notices.put_nowait(request)
 
+    async def await_decision(
+        self,
+        request: HumanRequest,
+        translate: AnswerTranslator,
+        decline_translate: DeclineTranslator,
+        *,
+        turn_active: bool,
+    ) -> dict:
+        """Wait for a human decision, then use the provider's response translator.
+
+        Example: await gate.await_decision(request, answer, decline, turn_active=True)
+        Duplicate pending requests share one decision. Finished requests are
+        unregistered even when waiting is cancelled or the translator fails.
+        """
+        if not self.waiting:
+            self.report(request)
+            raise HumanRequestTerminated()
+        if not turn_active:
+            raise HumanRequestTerminated()
+        future = self.register(request)
+        try:
+            decision = await future
+        finally:
+            self.unregister(request.request_id)
+        if decision.action == "terminate":
+            raise HumanRequestTerminated()
+        if decision.action == DECISION_CLOSED:
+            return decline_translate(request)
+        if decision.action == "decline":
+            decision = decline_answer_decision(request)
+        if decision.action != "answer":
+            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
+        return translate(request, decision)
+
     def register(self, request: HumanRequest) -> asyncio.Future:
         """登记一条挂起中的请求，返回等待决定的 Future。
 

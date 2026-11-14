@@ -316,3 +316,29 @@ def build_envelope(
         "generated_at": generated_at if generated_at is not None else now_local_ts(),
         "providers": [item.to_dict() for item in providers],
     }
+
+
+def parse_named_commands(items: object) -> list[CommandEntry]:
+    """Parse command entries that share name and description fields.
+
+    Example: parse_named_commands([{"name": "review", "description": "Review code"}])
+    """
+    commands: list[CommandEntry] = []
+    if not isinstance(items, list):
+        return commands
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str) or not raw_name:
+            continue
+        raw_description = item.get("description")
+        commands.append(
+            CommandEntry(
+                name=normalize_text(raw_name),
+                description=normalize_text(raw_description)
+                if isinstance(raw_description, str)
+                else "",
+            )
+        )
+    return commands

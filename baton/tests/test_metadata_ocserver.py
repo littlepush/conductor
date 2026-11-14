@@ -20,11 +20,10 @@ from aiohttp import web
 from baton.catalog import ProviderEntry
 from baton.metadata.collector import MetadataCollectError
 from baton.metadata.merge import merge_results
-from baton.metadata.model import AGENT_KIND_PRIMARY, AGENT_KIND_SUBAGENT
+from baton.metadata.model import AGENT_KIND_PRIMARY, AGENT_KIND_SUBAGENT, parse_named_commands
 from baton.metadata.opencode_server import (
     OpencodeServerCollector,
     _parse_agents,
-    _parse_commands,
     _parse_models,
     _parse_skills,
 )
@@ -423,8 +422,8 @@ def test_parse_endpoints_tolerate_malformed_payloads() -> None:
     ]
     assert _parse_agents([None, {"id": "a"}, {"id": "b", "mode": "weird"}]) == []
     assert _parse_skills([None, {"name": "缺 id"}]) == []
-    assert _parse_commands([None, {"description": "缺 name"}, {"name": "ok"}]) == [
-        c for c in _parse_commands([{"name": "ok"}])
+    assert parse_named_commands([None, {"description": "缺 name"}, {"name": "ok"}]) == [
+        c for c in parse_named_commands([{"name": "ok"}])
     ]
     # variants 里的非字符串项被丢弃
     models = _parse_models([{"providerID": "p", "id": "m", "variants": ["a", 1, None]}])

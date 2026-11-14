@@ -73,10 +73,7 @@ from baton.providers.codex.patch import CodexPatch
 from baton.providers.human_request import (
     DECISION_CLOSED,
     DECLINE_TEXT,
-    AnswerTranslator,
-    DeclineTranslator,
     HumanRequest,
-    HumanRequestAnswerInvalid,
     HumanRequestDecision,
     HumanRequestGate,
     HumanRequestTerminated,
@@ -312,13 +309,19 @@ class CodexSession:
         """
         if method == "item/tool/requestUserInput":
             request = normalize_codex_user_input(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(
-                request, translate_codex_user_input_answer, decline_codex_user_input
+            return await self._human_gate.await_decision(
+                request,
+                translate_codex_user_input_answer,
+                decline_codex_user_input,
+                turn_active=self._turn_active,
             )
         if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
             request = normalize_codex_permission(method, params, self._human_gate.next_request_id())
-            return await self._await_human_decision(
-                request, translate_codex_permission_answer, decline_codex_permission
+            return await self._human_gate.await_decision(
+                request,
+                translate_codex_permission_answer,
+                decline_codex_permission,
+                turn_active=self._turn_active,
             )
         # 其余方法（含 permissions / elicitation）：本环境不允许等待人工
         raise HumanRequestTerminated()
@@ -337,33 +340,6 @@ class CodexSession:
         幂等回绝）。
         """
         return self._human_gate.resolve(request_id, action, choice, text, answers)
-
-    async def _await_human_decision(
-        self,
-        request: HumanRequest,
-        translate: AnswerTranslator,
-        decline_translate: DeclineTranslator,
-    ) -> dict:
-        """挂起等 server 的决定命令，再按决定应答 agent（与 zcode 同一五条出路）。"""
-        if not self._human_gate.waiting:
-            self._human_gate.report(request)
-            raise HumanRequestTerminated()
-        if not self._turn_active:
-            raise HumanRequestTerminated()
-        future = self._human_gate.register(request)
-        try:
-            decision = await future
-        finally:
-            self._human_gate.unregister(request.request_id)
-        if decision.action == "terminate":
-            raise HumanRequestTerminated()
-        if decision.action == DECISION_CLOSED:
-            return decline_translate(request)
-        if decision.action == "decline":
-            decision = decline_answer_decision(request)
-        if decision.action != "answer":
-            raise HumanRequestAnswerInvalid(f"unknown decision action: {decision.action}")
-        return translate(request, decision)
 
     # ---- 会话建立 ----
 

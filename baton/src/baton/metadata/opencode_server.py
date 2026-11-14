@@ -42,10 +42,10 @@ from baton.metadata.model import (
     AGENT_KIND_SUBAGENT,
     AgentEntry,
     ChannelResult,
-    CommandEntry,
     ModelEntry,
     SkillEntry,
     normalize_text,
+    parse_named_commands,
 )
 from baton.turn import _preexec_set_pdeathsig
 
@@ -131,7 +131,7 @@ class OpencodeServerCollector:
             models=_parse_models(models_raw),
             agents=_parse_agents(agents_raw),
             skills=_parse_skills(skills_raw),
-            commands=_parse_commands(commands_raw),
+            commands=parse_named_commands(commands_raw),
             warnings=warnings,
         )
 
@@ -393,26 +393,3 @@ def _parse_skills(items: object) -> list[SkillEntry]:
             )
         )
     return skills
-
-
-def _parse_commands(items: object) -> list[CommandEntry]:
-    """/api/command：每项含 name / description；name 也过公共归一（§4.7.6 不豁免）。"""
-    commands: list[CommandEntry] = []
-    if not isinstance(items, list):
-        return commands
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        raw_name = item.get("name")
-        if not isinstance(raw_name, str) or not raw_name:
-            continue
-        raw_description = item.get("description")
-        commands.append(
-            CommandEntry(
-                name=normalize_text(raw_name),
-                description=normalize_text(raw_description)
-                if isinstance(raw_description, str)
-                else "",
-            )
-        )
-    return commands

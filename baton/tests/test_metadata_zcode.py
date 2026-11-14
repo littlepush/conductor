@@ -591,9 +591,9 @@ def ZcodeFsChannelResult():
     )
 
 
-def test_parse_slash_commands() -> None:
+def test_parse_named_commands() -> None:
     """create 应答的 slashCommands → commands（inputHint 丢弃，文本归一）。"""
-    from baton.metadata.zcode_rpc import _parse_slash_commands
+    from baton.metadata.model import parse_named_commands
 
     items = [
         {
@@ -605,9 +605,9 @@ def test_parse_slash_commands() -> None:
         {"name": "", "description": "无名条目跳过"},
         "not-a-dict",
     ]
-    commands = _parse_slash_commands(items)
+    commands = parse_named_commands(items)
     assert [(c.name, c.description) for c in commands] == [("goal", "显示或设置目标。")]
-    assert _parse_slash_commands(None) == []
+    assert parse_named_commands(None) == []
 
 
 def test_merge_thought_levels_filled_when_primary_empty() -> None:
