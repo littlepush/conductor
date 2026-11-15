@@ -271,6 +271,11 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
   server_restarted（job 同形，等待信息清空），启动自动接续与强杀重启走
   同一条路。此前优雅停机把这些 turn 写成 cancelled——与用户主动取消无法
   区分，恢复与自动接续都无从下手。
+- 简单 turn（无编排句柄）同样落 interrupted（Issue #242）：停机时 ctx 带
+  `shutdown_requested`，收尾把 baton 退出上报的 cancelled（优雅取消）或
+  信号杀出的 incomplete 统一覆写为 incomplete + server_restarted——优雅
+  停机与强杀对一切 turn 形态留下相同数据；用户已在取消中的 turn 不覆写
+  （stop_cause=user_cancel 优先）。
 
 启动自动接续（2026-11-15，Issue #225 / #231；接续语义修订 Issue #234；Task
 #235 起 parallel 波全分支接续）：启动恢复的批量标记完成后，选取「incomplete +

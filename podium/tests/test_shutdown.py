@@ -182,17 +182,158 @@ async def test_t2_cleanup_with_in_flight_turn(podium_config, monkeypatch) -> Non
         assert elapsed < 15, f"cleanup took {elapsed:.1f}s"
         assert ctx.process.returncode is not None, "the baton process survived the shutdown"
         assert pod.turn_manager.active_count == 0
-        # the terminal state is persisted and the database file is readable after the close
+        # the terminal state is persisted and the database file is readable after the close.
+        # Issue #242: a shutdown-stopped simple turn lands the interrupted state —
+        # never cancelled (a cancelled turn reads as a user decision and is never
+        # picked up by the startup auto-continue)
         async with (
             aiosqlite.connect(config.db_path) as conn,
-            conn.execute("SELECT status FROM turns WHERE turn_id = ?", (ctx.turn_id,)) as cursor,
+            conn.execute(
+                "SELECT status, error_code FROM turns WHERE turn_id = ?", (ctx.turn_id,)
+            ) as cursor,
         ):
             row = await cursor.fetchone()
         assert row is not None, "the turn row is missing after the shutdown"
-        assert row[0] in ("incomplete", "cancelled"), row[0]
+        assert row[0] == "incomplete", row
+        assert row[1] == "server_restarted", row
     finally:
         if not exited:
             await cm.__aexit__(None, None, None)
+
+
+# ---- T2b: the graceful-report shape and the flag policy (Issue #242) ----
+
+
+class _StubRunner:
+    """Returns a scripted JobOutcome without spawning anything."""
+
+    def __init__(self, outcome) -> None:
+        self._outcome = outcome
+
+    async def run_job(self, ctx):  # noqa: ARG002 - stub
+        return self._outcome
+
+
+async def _run_simple_turn_with_outcome(pod, ctx, outcome) -> None:
+    """Drive _run_turn with a stubbed runner (no process, no engine)."""
+    from podium.conductor.jobs import JobOutcome  # noqa: F401 - shape reference
+
+    pod.turn_manager._runner = _StubRunner(outcome)  # noqa: SLF001 - unit wiring
+    await pod.turn_manager._run_turn(ctx)  # noqa: SLF001 - unit wiring
+
+
+def _simple_ctx(session_id: str, turn_id: str) -> ActiveTurn:
+    """A minimal simple-turn context (no orchestration handle)."""
+    return ActiveTurn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp",
+        prompt_blocks=[{"type": "text", "text": "hi"}],
+        token="tk",
+        created_at=now_ts(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_t2b_shutdown_report_cancelled_lands_interrupted(podium_config, monkeypatch) -> None:
+    """Issue #242: the real baton's graceful exit report (turn_finished(cancelled),
+    exit 0) on a shutdown-stopped simple turn lands incomplete + server_restarted."""
+    from podium.conductor.jobs import JobOutcome
+
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+    config = _fake_config(podium_config)
+    async with running_podium(config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = _simple_ctx(session_id, new_turn_id())
+        await pod.store.insert_turn(
+            turn_id=ctx.turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp",
+            prompt_blocks=ctx.prompt_blocks,
+            status="running",
+            created_at=now_ts(),
+        )
+        pod.turn_manager._active.setdefault(session_id, set()).add(ctx)  # noqa: SLF001
+        ctx.shutdown_requested = True  # what shutdown_gracefully sets for simple turns
+        await _run_simple_turn_with_outcome(pod, ctx, JobOutcome(status="cancelled", exit_code=0))
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "incomplete"
+        assert row["error_code"] == "server_restarted"
+
+
+@pytest.mark.asyncio
+async def test_t2b_user_cancel_keeps_cancelled(podium_config, monkeypatch) -> None:
+    """A user cancel in flight keeps its user-decision cancel even while the
+    shutdown flag races in (stop_cause=user_cancel wins the override)."""
+    from podium.conductor.jobs import JobOutcome
+
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+    config = _fake_config(podium_config)
+    async with running_podium(config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = _simple_ctx(session_id, new_turn_id())
+        ctx.stop_cause = "user_cancel"
+        ctx.shutdown_requested = True  # the race: shutdown flags right after the user did
+        await pod.store.insert_turn(
+            turn_id=ctx.turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp",
+            prompt_blocks=ctx.prompt_blocks,
+            status="running",
+            created_at=now_ts(),
+        )
+        await _run_simple_turn_with_outcome(pod, ctx, JobOutcome(status="cancelled", exit_code=0))
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "cancelled"
+        assert row["error_code"] is None
+
+
+@pytest.mark.asyncio
+async def test_t2b_plain_cancel_without_flag_keeps_cancelled(podium_config, monkeypatch) -> None:
+    """Without the shutdown flag (the normal user-cancel path never sets it), a
+    cancelled outcome stays a plain user-decision cancel."""
+    from podium.conductor.jobs import JobOutcome
+
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+    config = _fake_config(podium_config)
+    async with running_podium(config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = _simple_ctx(session_id, new_turn_id())
+        await pod.store.insert_turn(
+            turn_id=ctx.turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp",
+            prompt_blocks=ctx.prompt_blocks,
+            status="running",
+            created_at=now_ts(),
+        )
+        await _run_simple_turn_with_outcome(pod, ctx, JobOutcome(status="cancelled", exit_code=0))
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_t2b_shutdown_flags_simple_turns_but_not_user_cancelled(podium_config) -> None:
+    """shutdown_gracefully marks simple-turn contexts (no handle) with
+    shutdown_requested; a turn the user is already cancelling is left alone."""
+    config = _fake_config(podium_config)
+    async with running_podium(config) as pod:
+        session_id = await make_session(pod.store)
+        plain = _simple_ctx(session_id, new_turn_id())
+        cancelling = _simple_ctx(session_id, new_turn_id())
+        cancelling.stop_requested = True  # the user cancel already began
+        pod.turn_manager._active.setdefault(session_id, set()).update({plain, cancelling})  # noqa: SLF001
+        await pod.turn_manager.shutdown_gracefully()
+        assert plain.shutdown_requested is True
+        assert cancelling.shutdown_requested is False
 
 
 # ---- T3 ----

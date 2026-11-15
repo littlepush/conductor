@@ -1213,10 +1213,25 @@ class TurnManager:
                 ),
             )
             return
+        status, error_code = outcome.status, outcome.error_code
+        if (
+            getattr(ctx, "shutdown_requested", False)
+            and getattr(ctx, "stop_cause", None) != "user_cancel"
+            and status in ("cancelled", "incomplete")
+        ):
+            # Issue #242: the graceful shutdown stopped this simple turn — the
+            # baton's exit report reads cancelled (graceful) or the exit lands
+            # incomplete (signal-killed), but a restart is not a user decision.
+            # Land the interrupted state either way so graceful shutdowns and
+            # hard kills leave identical data, and the startup auto-continue
+            # picks the turn up exactly like orchestrated turns (the engine's
+            # shutdown_requested branch). A user cancel in flight (stop_cause
+            # user_cancel) keeps its user-decision cancel.
+            status, error_code = "incomplete", "server_restarted"
         await self._finalize(
             ctx,
-            status=outcome.status,
-            error_code=outcome.error_code,
+            status=status,
+            error_code=error_code,
             error_message=outcome.error_message,
             exit_code=outcome.exit_code,
         )
@@ -1456,6 +1471,10 @@ class TurnManager:
         (incomplete + error_code=server_restarted, Issue #231) — a restart is
         not a user decision, so it must never read as one, and the startup
         auto-continue picks these turns up exactly like hard-kill recoveries.
+        Simple turns carry the same intent on their context (shutdown_requested,
+        Issue #242): their finalize overrides the baton's cancelled exit report
+        with the identical interrupted state, so graceful shutdowns and hard
+        kills leave the same data for every turn kind.
         Exception (Issue #225): a turn whose only in-flight jobs are declared
         human-step waits is left untouched — it survives the restart still
         waiting (the documented §4.10.3 behavior), continued by a human submit.
@@ -1504,6 +1523,12 @@ class TurnManager:
                 ctx.orchestration.shutdown_requested = True
                 interrupted.add(ctx.turn_id)
                 self._engine.abandon_human_waiters(ctx.turn_id)
+            elif ctx.orchestration is None and not ctx.stop_requested:
+                # Issue #242: a simple turn has no orchestration handle to carry
+                # the shutdown flag — mark the context, so its finalize overrides
+                # the baton's cancelled exit report with the interrupted state.
+                # A turn the user is already cancelling keeps its user cancel.
+                ctx.shutdown_requested = True
         try:
             async with asyncio.timeout(timeout):
                 await asyncio.gather(*(proc.wait() for proc in procs))
