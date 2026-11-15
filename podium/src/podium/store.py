@@ -340,19 +340,22 @@ class Store:
         """
         dedicated = self._txn_conn is not self._conn
         conn = self._txn_conn
+        await self._txn_lock.acquire()
         if not dedicated:
             # Legacy mode: the flag makes ordinary writes of parallel branches
             # skip their commit while this group runs (closed by the group's
             # COMMIT; rollback revokes them with it — accepted there, gone in
-            # the dedicated mode)
+            # the dedicated mode). Set only after acquiring the lock: two
+            # groups waiting on the same lock each set it for their own
+            # window, and the group that leaves cannot clear the flag out
+            # from under the group that runs next.
             self._in_explicit_txn = True
-        await self._txn_lock.acquire()
         try:
             await conn.execute("BEGIN IMMEDIATE")
         except BaseException:
-            self._txn_lock.release()
             if not dedicated:
                 self._in_explicit_txn = False
+            self._txn_lock.release()
             raise
         try:
             yield conn
@@ -1863,10 +1866,15 @@ class Store:
                             created_at=now_ts(),
                         )
                     if record_payload is not None:
+                        # The next index is taken from the current maximum
+                        # inside the transaction, so the follow-up question
+                        # always continues the job's sequence without gaps —
+                        # with or without the answer record in between
+                        followup_index = await self.max_execution_record_index(job_id, conn=txn) + 1
                         await self._insert_execution_record_row(
                             conn=txn,
                             job_id=job_id,
-                            record_index=question_index + 2,
+                            record_index=followup_index,
                             record_type="human_requested",
                             payload=record_payload,
                             created_at=now_ts(),

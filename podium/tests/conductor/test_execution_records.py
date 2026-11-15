@@ -842,3 +842,101 @@ async def test_atomic_groups_work_end_to_end_on_dedicated_connection(tmp_path) -
         assert qa[1]["payload"]["request_record_index"] == 1
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_followup_without_answer_keeps_the_sequence_gap_free(store) -> None:
+    """A switch that appends only the follow-up question (no answer record in
+    between) still numbers it as the job's next record — never question + 2
+    with the middle index unused."""
+    await make_job(store)
+    await store.insert_job(
+        job_id="jb_gap",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+        record_type="human_requested",
+        record_payload=requested_payload(),
+    )
+    followup_payload = {"phase": "input", "title": "say more", "options": [], "inputs": []}
+    assert await store.switch_waiting_human_request(
+        "jb_gap",
+        waiting_request_json=json.dumps(followup_payload, ensure_ascii=False),
+        record_payload=followup_payload,
+    )
+    records = await store.list_execution_records("jb_gap")
+    assert [(r["record_index"], r["record_type"]) for r in records] == [
+        (1, "human_requested"),
+        (2, "human_requested"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fallback_flag_is_set_under_the_lock(tmp_path) -> None:
+    """Fallback (single-connection) groups set the explicit-transaction flag
+    only while holding the lock: when two groups wait on the same lock, the
+    group that runs after the first one left still runs with the flag set, so
+    an ordinary write landing in its window joins its transaction (and its
+    rollback revokes the write) instead of committing itself early."""
+    db = Database(tmp_path / "flag.db")
+    await db.connect()
+    await db.init_schema()
+    single = Store(db.connection)
+
+    async def group(job_id: str, hold: float, fail: bool = False) -> None:
+        async with single._atomic_write() as txn:  # noqa: SLF001 - the group primitive under test
+            await single._insert_execution_record_row(
+                conn=txn,
+                job_id=job_id,
+                record_index=999,
+                record_type="builtin_completed",
+                payload=builtin_payload(),
+                created_at=now_ts(),
+            )
+            await asyncio.sleep(hold)
+            if fail:
+                raise RuntimeError("boom")
+
+    async def interleave() -> None:
+        # Lands inside the second group's window (after the first group left
+        # the lock): with the flag correctly set it joins that group's open
+        # transaction; with the flag missing it would commit itself. The
+        # index continues the job's sequence as the group's marker left it
+        # (999 inside the open transaction).
+        await asyncio.sleep(0.3)
+        await single.insert_execution_record(
+            job_id="jb_flag_b",
+            record_index=1000,
+            record_type="builtin_completed",
+            payload=builtin_payload(),
+            created_at=now_ts(),
+        )
+
+    try:
+        await make_job(single, job_id="jb_flag_a", session_id="cs_flag", turn_id="tn_flag_a")
+        await make_job(single, job_id="jb_flag_b", session_id="cs_flag", turn_id="tn_flag_b")
+        first = asyncio.create_task(group("jb_flag_a", 0.2))
+        second = asyncio.create_task(group("jb_flag_b", 0.15, fail=True))
+        interleave_task = asyncio.create_task(interleave())
+        await first
+        with pytest.raises(RuntimeError, match="boom"):
+            await second
+        await interleave_task
+        # The first group's marker committed and stays
+        first_records = await single.list_execution_records("jb_flag_a")
+        assert [r["record_index"] for r in first_records] == [999]
+        # The second group's marker and the interleaved write were revoked
+        # together (the flag was set during the second group's window)
+        assert await single.list_execution_records("jb_flag_b") == []
+    finally:
+        await db.close()
