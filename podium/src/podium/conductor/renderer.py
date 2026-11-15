@@ -405,6 +405,22 @@ def append_environment_hint(
 REDACTED_TEXT = "[redacted]"
 
 
+def redact_display_text(value: str, secrets: list[tuple[str, str]]) -> str:
+    """Hide the known injected values in one text string (the same exact-match rule as the block copy).
+
+    The display form of summaries and legacy corrections: values whose source
+    is known where the text is handled (the loopback server address) are
+    replaced with [redacted]; unknown content is left untouched.
+
+    Usage examples:
+        text = redact_display_text(title, [("server_address", base_url)])
+    """
+    for _, needle in secrets:
+        if needle and needle in value:
+            value = value.replace(needle, REDACTED_TEXT)
+    return value
+
+
 def build_prompt_display_copy(
     blocks: list[dict],
     secrets: list[tuple[str, str]],

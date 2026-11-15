@@ -1691,6 +1691,8 @@ async def test_prompt_dispatch_recorded_for_template_jobs(podium_config) -> None
         address = pod.base_url
         ctx.prompt_blocks = [{"type": "text", "text": f"review; the server is {address}"}]
         ctx.prompt_redaction_secrets = [("server_address", address)]
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_exec_frames")
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -1721,6 +1723,27 @@ async def test_prompt_dispatch_recorded_for_template_jobs(podium_config) -> None
         assert "[redacted]" in prepared["blocks"][0]["text"]
         assert prepared["redactions"] == [{"kind": "server_address", "occurrences": 1}]
         assert records[1]["payload"] == {"prepared_record_index": 1}
+        # The dispatch published a job frame carrying the execution fields:
+        # the summary moved (prompt state / revision) without a status change
+        job_frames = []
+        for _ in range(100):
+            job_frames = [
+                frame
+                for frame in collector.frames
+                if frame.get("frame") == "job"
+                and frame["job"]["job_id"] == ctx.job_id
+                and frame["job"].get("execution_revision") == 2
+            ]
+            if job_frames:
+                break
+            await asyncio.sleep(0.02)
+        assert job_frames, "the summary job frame did not arrive"
+        view = job_frames[-1]["job"]
+        assert view["step_type"] == "agent"
+        assert view["input_availability"] == "recorded"
+        assert view["execution_summary"]["prompt_state"] == "dispatch_attempted"
+        assert view["execution_summary"]["latest_prompt_record_index"] == 1
+        assert view["execution_summary"]["repair_count"] == 0
 
 
 @pytest.mark.asyncio

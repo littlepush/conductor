@@ -95,7 +95,11 @@ from podium.conductor.templates import (
 )
 from podium.ids import new_job_id, now_ts
 from podium.llm_title import load_llm_config
-from podium.serializers import job_to_api, turn_to_api
+from podium.serializers import (
+    HUMAN_STEP_PROMPT_PLACEHOLDER,
+    job_api_view,
+    turn_to_api,
+)
 from podium.store import Store, duration_ms
 from podium.textutil import attachment_hint_blocks
 
@@ -721,7 +725,7 @@ class Engine:
                         workdir=step.get("workdir") or workdir,
                         conversation=current_step,
                         thought_level=None,
-                        prompt_json="(human confirmation step: waiting for a human to submit via the human-input endpoint)",
+                        prompt_json=HUMAN_STEP_PROMPT_PLACEHOLDER,
                         status="waiting_human",
                         created_at=now,
                         inputs_json=json.dumps(human_inputs_snapshot, ensure_ascii=False),
@@ -2975,11 +2979,20 @@ class Engine:
         )
 
     async def _publish_job_frame(self, job_id: str) -> None:
-        """The job frame (§8.4 C3): pushed as soon as it is created (pending); running / terminal states are pushed by JobRunner."""
+        """The job frame (§8.4 C3): pushed as soon as it is created (pending); running / terminal states are pushed by JobRunner.
+
+        The frame carries the execution fields (summary and revision)."""
         row = await self._store.get_job(job_id)
         if row is not None:
+            view = await job_api_view(
+                self._store,
+                row,
+                redaction_secrets=[
+                    ("server_address", getattr(self._runner, "server_base_url", ""))
+                ],
+            )
             self._bus.publish(
                 session_id=row["session_id"],
                 turn_id=row["turn_id"],
-                frame={"frame": "job", "turn_id": row["turn_id"], "job": job_to_api(row)},
+                frame={"frame": "job", "turn_id": row["turn_id"], "job": view},
             )

@@ -1697,6 +1697,63 @@ class Store:
             )
         return records
 
+    async def execution_summary_inputs(self, job_id: str) -> dict[str, Any]:
+        """The record facts the execution summary is built from, in targeted reads.
+
+        Reads only what the summary needs: the prompt-record counts and the
+        latest indexes per type (the per-purpose split comes from a
+        json_extract over the small purpose field, never the prompt text),
+        plus the latest human question / answer / built-in result payloads
+        (small records). The full prompt blocks stay on the detail endpoint.
+        Returns revision (0 when the job has no records), prepared_count,
+        format_retry_count, latest_prepared_index, latest_attempted_index,
+        latest_requested, latest_answered, latest_builtin — the *_latest
+        entries as {"index", "payload"} or None.
+        """
+        async with self._conn.execute(
+            "SELECT"
+            " COALESCE(MAX(CASE WHEN record_type = 'prompt_prepared' THEN record_index END), 0),"
+            " COALESCE(MAX(CASE WHEN record_type = 'prompt_dispatch_attempted'"
+            "  THEN record_index END), 0),"
+            " COALESCE(SUM(CASE WHEN record_type = 'prompt_prepared'"
+            "  AND json_extract(payload_json, '$.purpose') = 'format_retry'"
+            "  THEN 1 ELSE 0 END), 0),"
+            " COALESCE(MAX(record_index), 0)"
+            " FROM job_execution_records WHERE job_id = ?",
+            (job_id,),
+        ) as cursor:
+            (
+                latest_prepared,
+                latest_attempted,
+                format_retry_count,
+                revision,
+            ) = await cursor.fetchone()
+        facts: dict[str, Any] = {
+            "revision": int(revision),
+            "prepared_count": 0,
+            "format_retry_count": int(format_retry_count),
+            "latest_prepared_index": int(latest_prepared) or None,
+            "latest_attempted_index": int(latest_attempted) or None,
+            "latest_requested": None,
+            "latest_answered": None,
+            "latest_builtin": None,
+        }
+        if revision:
+            async with self._conn.execute(
+                "SELECT COUNT(*) FROM job_execution_records"
+                " WHERE job_id = ? AND record_type = 'prompt_prepared'",
+                (job_id,),
+            ) as cursor:
+                facts["prepared_count"] = (await cursor.fetchone())[0]
+        for key, record_type in (
+            ("latest_requested", "human_requested"),
+            ("latest_answered", "human_answered"),
+            ("latest_builtin", "builtin_completed"),
+        ):
+            latest = await self._latest_execution_record(job_id, record_type)
+            facts[key] = {"index": latest[0], "payload": latest[1]} if latest is not None else None
+        return facts
+
     async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
         """The session's most recent turn (for the bridge decision; None when absent)."""
         async with self._conn.execute(

@@ -45,7 +45,7 @@ from typing import Any, Protocol
 from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
 from podium.bus import Bus
 from podium.ids import now_ts
-from podium.serializers import job_to_api, turn_to_api
+from podium.serializers import job_api_view, turn_to_api
 from podium.store import Store
 
 logger = logging.getLogger("podium.jobs")
@@ -609,15 +609,25 @@ class JobRunner:
             )
 
     async def _publish_job_frame(self, ctx) -> None:
-        """The job frame broadcast (§8.4 C3: a full snapshot pushed on every job status change, including formatter jobs)."""
+        """The job frame broadcast (§8.4 C3: a full snapshot pushed on every job status change, including formatter jobs).
+
+        The frame carries the execution fields (summary and revision), so a
+        summary change alone is worth a frame — the dispatch recorder publishes
+        after appending records for exactly that reason.
+        """
         if ctx.job_id is None:
             return
         row = await self._store.get_job(ctx.job_id)
         if row is not None:
+            view = await job_api_view(
+                self._store,
+                row,
+                redaction_secrets=[("server_address", self.server_base_url)],
+            )
             self._bus.publish(
                 session_id=ctx.session_id,
                 turn_id=ctx.turn_id,
-                frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
+                frame={"frame": "job", "turn_id": ctx.turn_id, "job": view},
             )
 
     def _publish_message_frame(self, ctx, row_id: int, msg: AggregatedMessage) -> None:

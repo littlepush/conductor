@@ -56,7 +56,7 @@ from podium.conductor.human_request import (
 from podium.conductor.renderer import build_prompt_display_copy
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
-from podium.serializers import job_to_api, message_to_api
+from podium.serializers import job_api_view, message_to_api
 from podium.turn_manager import ActiveTurn
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
@@ -394,7 +394,6 @@ async def _enter_human_wait(
     exit), and the session stays occupied as usual.
     """
     store = app[KEY_STORE]
-    bus = app[KEY_BUS]
     payload = waiting_request_payload(
         request_id=request_id,
         kind=kind,
@@ -429,11 +428,35 @@ async def _enter_human_wait(
         return
     row = await store.get_job(ctx.job_id)
     if row is not None:
-        bus.publish(
-            session_id=ctx.session_id,
-            turn_id=ctx.turn_id,
-            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
-        )
+        await _publish_job_frame(app, ctx, row)
+
+
+def _redaction_secrets(turn_manager) -> list[tuple[str, str]]:
+    """The known injected values of this deployment's prompts (the loopback server address).
+
+    A runner without a known address (some test doubles) simply yields no
+    secret: nothing is redacted and nothing breaks."""
+    return [("server_address", getattr(turn_manager, "server_base_url", "") or "")]
+
+
+async def _publish_job_frame(app: web.Application, ctx: ActiveTurn, row: dict) -> None:
+    """Broadcast one job frame carrying the execution fields (summary and revision).
+
+    The frame is a full snapshot: a summary change alone is worth a frame —
+    the prompt dispatch recorder publishes right after appending its records.
+    """
+    bus = app[KEY_BUS]
+    turn_manager = app[KEY_TURN_MANAGER]
+    view = await job_api_view(
+        store=app[KEY_STORE],
+        row=row,
+        redaction_secrets=_redaction_secrets(turn_manager),
+    )
+    bus.publish(
+        session_id=ctx.session_id,
+        turn_id=ctx.turn_id,
+        frame={"frame": "job", "turn_id": ctx.turn_id, "job": view},
+    )
 
 
 async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
@@ -446,18 +469,13 @@ async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
     waiting forever after the wave has already closed.
     """
     store = app[KEY_STORE]
-    bus = app[KEY_BUS]
     if ctx.job_id is None:
         return
     if not await store.leave_waiting_agent_job(ctx.job_id):
         return
     row = await store.get_job(ctx.job_id)
     if row is not None:
-        bus.publish(
-            session_id=ctx.session_id,
-            turn_id=ctx.turn_id,
-            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
-        )
+        await _publish_job_frame(app, ctx, row)
 
 
 async def _auto_answer_question(
@@ -672,14 +690,9 @@ async def _handle_human_request_closed(app: web.Application, ctx: ActiveTurn, da
             ctx.turn_id,
             request_id,
         )
-    bus = app[KEY_BUS]
     row = await store.get_job(ctx.job_id)
     if row is not None:
-        bus.publish(
-            session_id=ctx.session_id,
-            turn_id=ctx.turn_id,
-            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
-        )
+        await _publish_job_frame(app, ctx, row)
 
 
 async def _apply_event(
@@ -761,6 +774,11 @@ async def _apply_event(
                     redactions=prompt_redactions,
                     created_at=now_ts(),
                 )
+                # The summary moved (prompt state / revision): the clients get
+                # the fresh snapshot without waiting for a status change
+                dispatched_job = await store.get_job(ctx.job_id)
+                if dispatched_job is not None:
+                    await _publish_job_frame(app, ctx, dispatched_job)
         prompt_frame = {
             "frame": "command",
             "cmd": "prompt",

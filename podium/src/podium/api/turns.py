@@ -40,7 +40,8 @@ from podium.conductor.human_request import (
 from podium.ids import now_ts
 from podium.serializers import (
     artifact_to_api,
-    job_to_api,
+    build_legacy_input,
+    job_api_view,
     job_transition_to_api,
     waiting_request_to_api,
 )
@@ -156,11 +157,16 @@ async def get_turn(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    redaction_secrets = _job_redaction_secrets(turn_manager)
     row = await owned_turn(store, session_id, turn_id)
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     detail = turn_to_api(row)
-    detail["jobs"] = [job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)]
+    detail["jobs"] = [
+        await job_api_view(store, job, redaction_secrets=redaction_secrets)
+        for job in await store.list_jobs_by_turn(turn_id)
+    ]
     waiting = await store.get_waiting_human_job(turn_id)
     detail["wait_kind"] = (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting else None
     detail["waiting_request"] = (
@@ -199,8 +205,11 @@ async def list_jobs(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     if await owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    redaction_secrets = [("server_address", turn_manager.server_base_url)]
     jobs = await store.list_jobs_by_turn(turn_id)
-    return web.json_response({"items": [job_to_api(job) for job in jobs], "total": len(jobs)})
+    items = [await job_api_view(store, job, redaction_secrets=redaction_secrets) for job in jobs]
+    return web.json_response({"items": items, "total": len(items)})
 
 
 async def get_job(request: web.Request) -> web.Response:
@@ -219,7 +228,14 @@ async def get_job(request: web.Request) -> web.Response:
     if job is None or job["turn_id"] != turn_id:
         return not_found(f"job not found: {job_id}")
     include_prompt_history = request.query.get("include") == "prompt_history"
-    return web.json_response(job_to_api(job, include_prompt_history=include_prompt_history))
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    view = await job_api_view(
+        store,
+        job,
+        include_prompt_history=include_prompt_history,
+        redaction_secrets=[("server_address", turn_manager.server_base_url)],
+    )
+    return web.json_response(view)
 
 
 async def list_artifacts(request: web.Request) -> web.Response:
@@ -370,22 +386,90 @@ def _has_content(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-async def _publish_job_frame(bus, store, session_id: str, turn_id: str, job_id: str) -> None:
-    """Broadcast a job frame to web clients after a human answer lands in the database (the full job_to_api row).
+def _job_redaction_secrets(turn_manager) -> list[tuple[str, str]]:
+    """The known injected values of this deployment's prompts (the loopback server address).
+
+    A runner without a known address (some test doubles) simply yields no
+    secret: nothing is redacted and nothing breaks."""
+    return [("server_address", getattr(turn_manager, "server_base_url", "") or "")]
+
+
+async def _publish_job_frame(
+    bus,
+    store,
+    session_id: str,
+    turn_id: str,
+    job_id: str,
+    redaction_secrets: list[tuple[str, str]] | None = None,
+) -> None:
+    """Broadcast a job frame to web clients after a human answer lands in the database (the full job view).
 
     baton_ws broadcasts a job frame when the wait starts; leaving the wait /
     completion after the answer must be broadcast too — the web client's human
     request banner visibility follows the job state, and without the broadcast
     the banner stays up and the user cannot tell whether the submit took effect
-    (user feedback, 2026-11-04).
+    (user feedback, 2026-11-04). The frame carries the execution fields (the
+    summary and revision), so a summary change alone is enough to broadcast.
     """
     row = await store.get_job(job_id)
     if row is not None:
+        view = await job_api_view(store, row, redaction_secrets=redaction_secrets)
         bus.publish(
             session_id=session_id,
             turn_id=turn_id,
-            frame={"frame": "job", "turn_id": turn_id, "job": job_to_api(row)},
+            frame={"frame": "job", "turn_id": turn_id, "job": view},
         )
+
+
+async def list_execution_records(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records: the recorded execution facts of one job (api §4.2).
+
+    Read-only: consumes nothing and recomputes nothing. `after` is the last
+    seen record_index (0 on the first page); `limit` caps the page (at most
+    100; higher values are clamped). The response carries the page (items in
+    ascending record_index), `next_after` (the cursor to continue from, the
+    request's `after` on an empty page), `has_more` (within this response's
+    snapshot), `revision` (the snapshot's largest persisted record_index, 0
+    when the job has no records) and `legacy` — the historical input from the
+    job's own columns, served only on the first page of a job without
+    records (never mixed into items).
+    """
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    job_id = request.match_info["job_id"]
+    store = request.app[KEY_STORE]
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    if await owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
+    job = await store.get_job(job_id)
+    if job is None or job["turn_id"] != turn_id:
+        return not_found(f"job not found: {job_id}")
+    try:
+        after = int(request.query.get("after", "0"))
+        limit = int(request.query.get("limit", "50"))
+    except ValueError:
+        return bad_request("after and limit must be integers")
+    if after < 0 or limit < 1:
+        return bad_request("after must be at least 0 and limit at least 1")
+    limit = min(limit, 100)
+    # One extra row answers has_more without a second query
+    rows = await store.list_execution_records(job_id, after=after, limit=limit + 1)
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    revision = await store.max_execution_record_index(job_id)
+    legacy = None
+    if revision == 0 and after == 0:
+        legacy = build_legacy_input(job, redaction_secrets=_job_redaction_secrets(turn_manager))
+    next_after = items[-1]["record_index"] if items else after
+    return web.json_response(
+        {
+            "items": items,
+            "next_after": next_after,
+            "has_more": has_more,
+            "revision": revision,
+            "legacy": legacy,
+        }
+    )
 
 
 async def _submit_declared_human_input(
@@ -542,7 +626,14 @@ async def _submit_declared_human_input(
             ended_at=now,
             job_id=job["job_id"],
         )
-        await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
+        await _publish_job_frame(
+            bus,
+            store,
+            session_id,
+            turn_id,
+            job["job_id"],
+            redaction_secrets=_job_redaction_secrets(turn_manager),
+        )
         return web.json_response({"job_id": job["job_id"], "status": "waiting_input"}, status=202)
 
     if not await store.complete_human_job(
@@ -560,7 +651,14 @@ async def _submit_declared_human_input(
         return error_response(
             409, "not_waiting", "this human confirmation has already been submitted"
         )
-    await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
+    await _publish_job_frame(
+        bus,
+        store,
+        session_id,
+        turn_id,
+        job["job_id"],
+        redaction_secrets=_job_redaction_secrets(turn_manager),
+    )
     # The human input materialization (§4.10.3): the submitted body is written into the message record attributed to the human job —
     # the text for a non-enum step, the chosen verdict value for an enum step (Issue #204:
     # step_response and the timeline display take the submitted content, whichever form it came in);
@@ -636,7 +734,14 @@ async def _submit_declared_followup_text(
         return error_response(
             409, "not_waiting", "this human confirmation has already been submitted"
         )
-    await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
+    await _publish_job_frame(
+        bus,
+        store,
+        session_id,
+        turn_id,
+        job["job_id"],
+        redaction_secrets=_job_redaction_secrets(turn_manager),
+    )
     await store.insert_message(
         turn_id=turn_id,
         session_id=session_id,
@@ -857,7 +962,14 @@ async def _submit_agent_answer(
     # Land: the wait is released and the job goes back to running (a state guard — only one of concurrent submits takes effect)
     if not await store.resume_waiting_agent_job(job["job_id"]):
         return error_response(409, "not_waiting", "this human request has already been handled")
-    await _publish_job_frame(bus, store, request.match_info["session_id"], turn_id, job["job_id"])
+    await _publish_job_frame(
+        bus,
+        store,
+        request.match_info["session_id"],
+        turn_id,
+        job["job_id"],
+        redaction_secrets=_job_redaction_secrets(turn_manager),
+    )
     answer = {
         "request_id": request_id,
         "action": action,
@@ -998,6 +1110,10 @@ def register_routes(app: web.Application) -> None:
     )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs", list_jobs)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}", get_job)
+    app.router.add_get(
+        "/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records",
+        list_execution_records,
+    )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts", list_artifacts)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts/{name}", get_artifact)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/transitions", list_transitions)

@@ -1,0 +1,293 @@
+"""The execution-records endpoint and the execution fields of the job views (api §4.2 / §4.3).
+
+Coverage: the paginated detail endpoint (after / limit / has_more /
+next_after / revision, parameter validation, the ownership 404s), the legacy
+fallback (the redacted historical agent prompt on the first page, the
+withheld formatter prompt, legacy staying null for recorded jobs), and the
+execution fields of the jobs list (step_type derived from the turn snapshot
+for an old row, availability, summary).
+"""
+
+from __future__ import annotations
+
+import json
+
+import aiohttp
+import pytest
+
+from conftest import make_session, running_podium
+
+SERVER_ADDRESS = "http://127.0.0.1:4099"
+
+
+async def make_turn(store, session_id: str, *, template_json: str | None = None) -> str:
+    from podium.ids import new_turn_id, now_ts
+
+    turn_id = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        status="running",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="t",
+        template_json=template_json,
+    )
+    return turn_id
+
+
+async def make_job(
+    store,
+    turn_id: str,
+    session_id: str,
+    *,
+    job_id: str,
+    step_id: str = "s1",
+    seq: int = 1,
+    kind: str = "step",
+    step_type: str | None = "agent",
+    provider: str = "fake",
+    status: str = "completed",
+    prompt_json: str = "[]",
+    prompt_history_json: str | None = None,
+    template_json: str | None = None,
+    waiting_request: dict | None = None,
+) -> str:
+    from podium.ids import now_ts
+
+    await store.insert_job(
+        job_id=job_id,
+        turn_id=turn_id,
+        session_id=session_id,
+        kind=kind,
+        step_id=step_id,
+        iteration=1,
+        seq=seq,
+        provider=provider,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json=prompt_json,
+        status=status,
+        created_at=now_ts(),
+        step_type=step_type,
+        wait_kind="declared" if waiting_request is not None else None,
+        waiting_request_json=(
+            json.dumps(waiting_request, ensure_ascii=False) if waiting_request else None
+        ),
+    )
+    if prompt_history_json is not None:
+        # The correction hints are a job column written after creation (the
+        # updatable whitelist), same as the runtime's format-retry path
+        await store.update_job(job_id, prompt_history_json=prompt_history_json)
+    return job_id
+
+
+async def get_json(pod, path: str) -> tuple[int, dict]:
+    async with aiohttp.ClientSession() as session, session.get(f"{pod.base_url}{path}") as resp:
+        return resp.status, await resp.json()
+
+
+@pytest.mark.asyncio
+async def test_execution_records_pagination(podium_config) -> None:
+    """after is the last seen index: pages continue ascending, has_more marks
+    the snapshot, next_after continues from the last row (an empty page keeps
+    the cursor), and revision is the snapshot's largest index."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        job_id = await make_job(pod.store, turn_id, session_id, job_id="jb_page")
+        for index in range(1, 6):
+            await pod.store.insert_execution_record(
+                job_id=job_id,
+                record_index=index,
+                record_type="builtin_completed",
+                payload={"step_type": "for_each", "inputs": [], "output": None, "n": index},
+                created_at="t",
+            )
+        status, page = await get_json(
+            pod,
+            f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records?after=0&limit=2",
+        )
+        assert status == 200
+        assert [item["record_index"] for item in page["items"]] == [1, 2]
+        assert page["next_after"] == 2
+        assert page["has_more"] is True
+        assert page["revision"] == 5
+        assert page["legacy"] is None  # a recorded job never serves legacy
+        status, page = await get_json(
+            pod,
+            f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records?after=2&limit=2",
+        )
+        assert [item["record_index"] for item in page["items"]] == [3, 4]
+        assert page["next_after"] == 4
+        assert page["has_more"] is True
+        status, page = await get_json(
+            pod,
+            f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records?after=4&limit=2",
+        )
+        assert [item["record_index"] for item in page["items"]] == [5]
+        assert page["next_after"] == 5
+        assert page["has_more"] is False
+        status, page = await get_json(
+            pod,
+            f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records?after=5&limit=2",
+        )
+        assert page["items"] == []
+        assert page["next_after"] == 5
+        assert page["has_more"] is False
+
+
+@pytest.mark.asyncio
+async def test_execution_records_parameter_and_ownership_errors(podium_config) -> None:
+    """Bad cursors are rejected; the session / turn / job ownership checks
+    answer 404 like every other endpoint."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        job_id = await make_job(pod.store, turn_id, session_id, job_id="jb_err")
+        base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records"
+        status, _ = await get_json(pod, f"{base}?after=-1")
+        assert status == 400
+        status, _ = await get_json(pod, f"{base}?limit=0")
+        assert status == 400
+        status, _ = await get_json(pod, f"{base}?after=abc")
+        assert status == 400
+        status, _ = await get_json(
+            pod, f"/api/sessions/cs_ghost/turns/{turn_id}/jobs/{job_id}/execution-records"
+        )
+        assert status == 404
+        status, _ = await get_json(
+            pod, f"/api/sessions/{session_id}/turns/tn_ghost/jobs/{job_id}/execution-records"
+        )
+        assert status == 404
+        status, _ = await get_json(
+            pod, f"/api/sessions/{session_id}/turns/{turn_id}/jobs/jb_ghost/execution-records"
+        )
+        assert status == 404
+
+
+@pytest.mark.asyncio
+async def test_execution_records_legacy_fallback(podium_config) -> None:
+    """A job without records serves its historical input from the columns on
+    the first page: the agent prompt arrives redacted, the formatter prompt is
+    withheld with a reason, the hints become hint-only corrections; a
+    recorded job and a later page serve no legacy."""
+    async with running_podium(podium_config) as pod:
+        # The deployment knows its loopback address after serve(); set it here
+        # so the endpoint's known-value redaction has its real secret
+        pod.turn_manager.server_base_url = pod.base_url
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        agent_job = await make_job(
+            pod.store,
+            turn_id,
+            session_id,
+            job_id="jb_old_agent",
+            step_id="review",
+            seq=1,
+            step_type=None,  # an old row: the kind comes from the turn snapshot
+            prompt_json=json.dumps(
+                [{"type": "text", "text": f"review; results at {pod.base_url}/api"}]
+            ),
+            prompt_history_json=json.dumps(["fix the format"]),
+        )
+        formatter_job = await make_job(
+            pod.store,
+            turn_id,
+            session_id,
+            job_id="jb_old_fmt",
+            step_id="review",
+            seq=2,
+            kind="formatter",
+            step_type=None,
+            prompt_json=f"submit to {SERVER_ADDRESS}/submit?token=abc123",
+        )
+        base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs"
+        status, body = await get_json(pod, f"{base}/{agent_job}/execution-records")
+        assert status == 200
+        assert body["revision"] == 0
+        legacy = body["legacy"]
+        assert legacy["source"] == "job_columns"
+        block_text = legacy["initial_prompt"]["blocks"][0]["text"]
+        assert SERVER_ADDRESS not in block_text and "[redacted]" in block_text
+        assert legacy["corrections"][0] == {
+            "ordinal": 1,
+            "text": "fix the format",
+            "completeness": "hint_only",
+            "redactions": [],
+        }
+        # A later page serves no legacy (first page only)
+        status, body = await get_json(pod, f"{base}/{agent_job}/execution-records?after=1")
+        assert body["legacy"] is None
+        status, body = await get_json(pod, f"{base}/{formatter_job}/execution-records")
+        legacy = body["legacy"]
+        assert legacy["initial_prompt"] is None
+        assert "credential" in legacy["initial_prompt_unavailable_reason"]
+        assert "abc123" not in json.dumps(legacy)
+
+
+@pytest.mark.asyncio
+async def test_jobs_list_carries_execution_fields(podium_config) -> None:
+    """The jobs list (and the turn detail's embedded jobs) carry step_type,
+    execution_revision, input_availability and execution_summary; an old row's
+    step_type is derived from the turn's saved snapshot, never from the
+    provider."""
+    template = {
+        "name": "t",
+        "entry": "gate",
+        "steps": {"gate": {"type": "human", "config": "确认"}, "run": {"provider": "fake"}},
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id, template_json=json.dumps(template))
+        await make_job(
+            pod.store,
+            turn_id,
+            session_id,
+            job_id="jb_view_human",
+            step_id="gate",
+            seq=1,
+            step_type=None,  # an old human row
+            provider="opencode",  # a provider that must NOT be read as the type
+            status="waiting_human",
+            prompt_json="(human confirmation step: waiting for a human to submit via the human-input endpoint)",
+            waiting_request={
+                "kind": "verdict",
+                "title": "确认",
+                "description": "",
+                "options": ["通过"],
+            },
+        )
+        await make_job(
+            pod.store,
+            turn_id,
+            session_id,
+            job_id="jb_view_agent",
+            step_id="run",
+            seq=2,
+            step_type="agent",
+            prompt_json=json.dumps([{"type": "text", "text": "the task"}]),
+        )
+        status, body = await get_json(pod, f"/api/sessions/{session_id}/turns/{turn_id}/jobs")
+        assert status == 200
+        jobs = {job["job_id"]: job for job in body["items"]}
+        human = jobs["jb_view_human"]
+        assert human["step_type"] == "human"  # from the snapshot, not the provider
+        assert human["input_availability"] == "unavailable"
+        assert human["execution_summary"]["type"] == "human"
+        assert human["execution_summary"]["outcome"] == "waiting_choice"
+        assert human["execution_revision"] == 0
+        agent = jobs["jb_view_agent"]
+        assert agent["step_type"] == "agent"
+        assert agent["input_availability"] == "legacy"
+        assert agent["execution_summary"]["prompt_state"] == "legacy"
+        assert agent["execution_summary"]["type"] == "agent"
+        # The turn detail's embedded jobs carry the same fields
+        status, detail = await get_json(pod, f"/api/sessions/{session_id}/turns/{turn_id}")
+        embedded = {job["job_id"]: job for job in detail["jobs"]}
+        assert embedded["jb_view_human"]["execution_summary"]["type"] == "human"
+        assert embedded["jb_view_agent"]["input_availability"] == "legacy"
