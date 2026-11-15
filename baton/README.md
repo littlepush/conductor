@@ -54,9 +54,13 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
     发出的反向请求，baton 直接按该 provider 的拒绝形态应答，不挂起、不上报
     人工请求，agent 收到拒绝后按自己的路径继续（与无人值守的自动化执行
     不符，默认对所有会话关闭该审批交互；详见协议文档 §7.1.1 的例外说明）。
+    ExitPlanMode 的工具帧也整体不上报（Issue #237：被拒的调用永远不会再有
+    终态帧，报出去就是一行永远 pending 的调用；按调用 id 抑制全部帧，
+    `turn_finished.open_tool_calls` 不收录，且与开关无关）。
     传 `--decline-mode-switch=false` 恢复人工审批（现状行为）。**zcode 与
     ACP（kimi / opencode 等）生效**，其余 provider（cursor 无人工请求能力，
-    codex / exec 未实测到该请求）传入无效果。
+    codex / exec 未实测到该请求）传入无效果（工具帧抑制在归一层实现，
+    对全部 provider 的工具帧生效）。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）

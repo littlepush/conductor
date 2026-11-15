@@ -12,6 +12,10 @@
 - tool_call 补丁式字段合并：update 只带变化字段，按 tool_call_id 记忆合并后再
   上报完整快照；action / targets / background 一旦判定为非 other 即固定，仅
   other 状态可在带来新的完整输入时升级一次，绝不降级。
+- ExitPlanMode 的工具帧整体不上报（Issue #237 定稿行为）：计划审批的调用
+  被 --decline-mode-switch 自动拒绝后永远不会再有终态帧，上报出去就是一行
+  永远 pending 的调用；按调用 id 登记，首帧命中后该 id 的所有帧一并忽略
+  （update 帧可能不带 title，逐帧按 title 匹配会漏）。
 - 工具行为归一化：action / targets 经 toolmap 解析；targets 与 ACP locations
   合并去重。
 - 未建模的 ACP 变体（config_option_update、compaction_*、
@@ -48,6 +52,7 @@ from baton.events import (
 from baton.providers.acp.patches import AgentCompatibilityPatch
 from baton.providers.acp.toolmap import clean_targets, to_absolute
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
+from baton.providers.human_request import MODE_SWITCH_TOOL_NAME
 
 if TYPE_CHECKING:
     from baton.providers.base import TurnContext
@@ -110,6 +115,9 @@ class Normalizer:
 
         # tool_call 记忆：id → 上报快照（含 action 固定 / background 标注）
         self._tools: dict[str, dict] = {}
+        # 已抑制的 tool_call id（ExitPlanMode，Issue #237）：首帧命中后登记，
+        # 该 id 的后续帧（含不带 title 的 update 帧）一并忽略
+        self._suppressed_tools: set[str] = set()
         self._message_seq = itertools.count(1)
         # turn 期间最后一条 usage_update 的原始值（turn_finished.usage 的
         # used / size / cost 来源；usage_update 本身是累计值，取最后一条即汇总）
@@ -242,6 +250,16 @@ class Normalizer:
             logger.warning(
                 "the tool_call has no toolCallId; dropping the frame: title=%s", update.get("title")
             )
+            return []
+        # ExitPlanMode 的工具帧整体不上报（Issue #237 定稿行为，与
+        # --decline-mode-switch 开关无关）：审批被自动拒绝后该调用永远不会再
+        # 有终态帧，报出去就是一行永远 pending 的调用。update 帧可能不带
+        # title（补丁式合并，title 记在首帧），所以按调用 id 登记。
+        if tool_call_id in self._suppressed_tools or MODE_SWITCH_TOOL_NAME in (
+            update.get("title"),
+            update.get("name"),
+        ):
+            self._suppressed_tools.add(tool_call_id)
             return []
         memory = self._tools.get(tool_call_id)
 

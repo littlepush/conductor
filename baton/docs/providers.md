@@ -355,15 +355,24 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
     `ExitPlanMode`（真机实测于 kimi 2.4.x，现场
     cs_01m7d8erpw4kke8snh9qg17bvx；选项是「修订 / 进入实施」这类语义选项），
     拒绝形态是 ACP 规范的取消 `{"outcome": {"outcome": "cancelled"}}`。
-  轨迹：baton 日志一行 + `notice` 事件一条；AskUserQuestion 的真实提问、
+  轨迹：baton 日志一行 + `notice` 事件一条；**工具帧同步抑制（2026-11-15，
+  Issue #237）**：ExitPlanMode 的工具帧（zcode `tool.updated` / ACP
+  `session/update` 的 tool_call）也不上报——被拒的调用永远不会再有终态帧，
+  报出去就是一行永远 pending 的调用；normalizer 按调用 id 整体忽略该调用的
+  全部帧（含不带 title 的 update 帧），`turn_finished.open_tool_calls`
+  不收录。该抑制与 `--decline-mode-switch` 开关无关（人工审批路径本来就是
+  固定文案盲批，不需要工具行）。AskUserQuestion 的真实提问、
   提问类与普通授权类不命中，照常挂起上报；`--decline-mode-switch=false`
   恢复人工审批；其余 provider（cursor 无人工请求能力，codex / exec 未实测到
-  该请求）忽略该参数。agent 改文案 / 工具名时识别失效，行为退回挂起上报
+  该请求）忽略该参数（工具帧抑制在 normalizer 一处，对全部 provider 生效）。
+  agent 改文案 / 工具名时识别失效，行为退回挂起上报
   （现状），不会错误拒绝（实现：providers/human_request.py 的
   `ZCODE_MODE_SWITCH_PROMPT` / `is_zcode_mode_switch_request` /
-  `ACP_MODE_SWITCH_TOOL_TITLE` / `is_acp_mode_switch_permission`，
-  providers/zcode/session.py 与 providers/acp/session.py 的拦截分支；测试
-  tests/test_decline_mode_switch.py）。
+  `ACP_MODE_SWITCH_TOOL_TITLE` / `is_acp_mode_switch_permission` /
+  `MODE_SWITCH_TOOL_NAME`，
+  providers/zcode/session.py 与 providers/acp/session.py 的拦截分支，
+  providers/acp/normalizer.py 的工具帧抑制；测试 tests/test_decline_mode_switch.py
+  与 tests/test_normalizer.py）。
   去重与归属的两条口径（Issue #51 阶段 C）：zcode 的 `tool_call_id` 恒为
   null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；决定
   还没下来（未决期间）agent 就重发同一问题时同样只报一次（协议文档 §7.1.6
