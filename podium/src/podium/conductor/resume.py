@@ -221,6 +221,20 @@ def same_template_snapshot(prev_turn: dict[str, Any], template: dict) -> bool:
     return old == template
 
 
+def template_has_parallel_step(template: dict) -> bool:
+    """Whether any step of the template declares mode=parallel.
+
+    Fan-out rounds break several branches at once, so no single broken step
+    can be derived and the resume semantics are not designed for them (the
+    same conclusion the static validation draws for the declared attribute,
+    templates.py). Used as an objective no-resume condition in decide_resume.
+    """
+    steps = template.get("steps")
+    if not isinstance(steps, dict):
+        return False
+    return any(isinstance(step, dict) and step.get("mode") == "parallel" for step in steps.values())
+
+
 async def find_disconnected_step(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
 ) -> str | None:
@@ -266,6 +280,7 @@ async def decide_resume(
     template: dict,
     prev_turn: dict[str, Any] | None,
     new_turn_id: str,
+    ignore_mode_declaration: bool = False,
 ) -> tuple[ResumePlan | None, str]:
     """Decide whether this new input continues or restarts.
 
@@ -278,14 +293,31 @@ async def decide_resume(
     2. the most recent turn in the session ended abnormally;
     3. a broken step exists (goal not reached and still has outgoing transitions);
     4. the template snapshot is fully identical to the previous link turn;
-    5. the continuation chain length has not exceeded the cap.
+    5. the continuation chain length has not exceeded the cap;
+    6. the template has no parallel steps (fan-out resume is not designed).
+
+    ignore_mode_declaration=True skips condition 1: it is set by the startup
+    auto-continue (Issue #234), where the input is not a user decision — a
+    service restart is an infrastructure event, and recovery must try to
+    continue from the broken step regardless of how the template wants USER
+    re-entry handled. The remaining conditions stay objective: a template
+    revised across the restart, a missing broken step, an over-long chain, or
+    a parallel fan-out still falls back to restart, with the reason logged.
 
     The former "the artifact keys declared by the broken step all have values"
     guard is gone: since the omit-if-missing rule, a key without a value is a
     legal prompt (a first run / rework entry), not a broken continuation.
     """
-    if resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME:
+    if (
+        not ignore_mode_declaration
+        and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME
+    ):
         return None, "the template does not declare on_abnormal_exit=resume"
+    if template_has_parallel_step(template):
+        return None, (
+            "the template has parallel steps (several branches breaking at once have no "
+            "single broken step to continue from); handled as restart"
+        )
     if not prev_turn:
         return None, "the session has no previous link turn"
     exit_kind = classify_turn_exit(prev_turn)

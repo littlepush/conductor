@@ -644,6 +644,7 @@ class TurnManager:
         template_row: dict,
         default_provider: str | None = None,
         auto_choose_enabled: bool = False,
+        startup_recovery: bool = False,
     ) -> ActiveTurn:
         """Publish an orchestration turn (§4.5 / §6.1, the conductor_template publish body).
 
@@ -662,7 +663,12 @@ class TurnManager:
         the new turn keeps running from the broken step (`resumed_from` points
         at the previous link turn), with artifacts and loop budgets inherited
         along the continuation chain; whenever the conditions are not met, it is
-        handled as restart.
+        handled as restart. startup_recovery=True (the startup auto-continue of
+        a restart-interrupted turn, Issue #234) skips the declaration gate: a
+        service restart is an infrastructure event, so recovery always tries to
+        continue from the broken step regardless of the template's user-re-entry
+        mode; the objective conditions (snapshot / broken step / chain cap / no
+        parallel steps) still fall back to restart.
         """
         self._raise_if_shutting_down()
         validate_prompt_blocks(prompt_blocks)
@@ -675,6 +681,7 @@ class TurnManager:
                 template_row=template_row,
                 default_provider=default_provider,
                 auto_choose_enabled=auto_choose_enabled,
+                startup_recovery=startup_recovery,
             )
 
     async def _publish_orchestrated_locked(
@@ -687,6 +694,7 @@ class TurnManager:
         default_provider: str | None = None,
         turn_id: str | None = None,
         auto_choose_enabled: bool = False,
+        startup_recovery: bool = False,
     ) -> ActiveTurn:
         """The lock-free kernel of publish_orchestrated_turn (the caller must already hold the session's publish lock, D13).
 
@@ -696,7 +704,8 @@ class TurnManager:
         publish entry can reuse the registration logic within the same lock
         (this phase changes no external behavior). turn_id may be pre-generated
         by the caller (a queue dequeue broadcasts the dequeue frame with the
-        turn_id first); generated in-process by default.
+        turn_id first); generated in-process by default. startup_recovery is
+        forwarded to decide_resume as ignore_mode_declaration (Issue #234).
         """
         if not await self._store.session_exists(session_id):
             raise SessionNotFound(f"session not found: {session_id}")
@@ -734,9 +743,16 @@ class TurnManager:
             or default_provider
             or ""
         )
-        # Continuation decision (dimension two): when the conditions are not met, handle as restart (reason written to the log)
+        # Continuation decision (dimension two): when the conditions are not met, handle as restart (reason written to the log).
+        # startup_recovery (the startup auto-continue) skips the on_abnormal_exit gate: a
+        # service restart is not a user decision, so recovery tries to resume regardless
+        # of the template's user-re-entry mode (Issue #234)
         resume_plan, resume_reason = await decide_resume(
-            self._store, template=body, prev_turn=prev, new_turn_id=turn_id
+            self._store,
+            template=body,
+            prev_turn=prev,
+            new_turn_id=turn_id,
+            ignore_mode_declaration=startup_recovery,
         )
         logger.info("turn %s continuation decision: %s", turn_id, resume_reason)
         await self._store.insert_turn(
@@ -842,6 +858,7 @@ class TurnManager:
         template_row: dict | None = None,
         default_provider: str | None = None,
         auto_choose_enabled: bool = False,
+        startup_recovery: bool = False,
     ) -> PublishStarted | PublishEnqueued:
         """The unified publish entry (design §4.3): run directly when idle; enqueue when busy or the queue is non-empty.
 
@@ -869,7 +886,11 @@ class TurnManager:
                 raise SessionNotFound(f"session not found: {session_id}")
             active = await self._store.get_active_turn(session_id)
             if active is None and await self._store.count_queued_tasks(session_id) == 0:
-                # Idle and the queue empty: direct publish (the existing path, behavior unchanged)
+                # Idle and the queue empty: direct publish (the existing path, behavior unchanged).
+                # startup_recovery only reaches this branch: the startup auto-continue skips
+                # busy / queued sessions beforehand, and a queued row does not carry the
+                # resume intent — a rare race-enqueued continuation then follows the normal
+                # declaration semantics (logged by the continuation decision)
                 if template_row is not None:
                     ctx = await self._publish_orchestrated_locked(
                         session_id=session_id,
@@ -878,6 +899,7 @@ class TurnManager:
                         template_row=template_row,
                         default_provider=default_provider,
                         auto_choose_enabled=auto_choose_enabled,
+                        startup_recovery=startup_recovery,
                     )
                 else:
                     ctx = await self._open_turn_locked(
@@ -1331,10 +1353,13 @@ class TurnManager:
 
         For each session whose turn the recovery just marked incomplete
         (server_restarted), publish one explicit "continue" input through the
-        normal publish path — a template turn then continues per its
-        on_abnormal_exit declaration (resume from the broken step / restart from
-        the entry), a simple turn re-invokes the agent on the same conversation.
-        The input is a real user turn, visible in the timeline.
+        normal publish path — a template turn always tries to continue from the
+        broken step (startup_recovery skips the on_abnormal_exit declaration:
+        a service restart is an infrastructure event, not a user decision,
+        Issue #234; the objective conditions — snapshot unchanged, a broken
+        step, the chain cap, no parallel steps — still fall back to restart),
+        a simple turn re-invokes the agent on the same conversation. The input
+        is a real user turn, visible in the timeline.
 
         Skip conditions: a session that is busy again (a preserved declared wait
         from this restart, or a queue row the startup drain just started) gets
@@ -1380,6 +1405,10 @@ class TurnManager:
                     template_row=template_row,
                     default_provider=row.get("provider"),
                     auto_choose_enabled=bool(row.get("auto_choose_enabled")),
+                    # A service restart is an infrastructure event, not a user decision:
+                    # recovery always tries to continue from the broken step regardless of
+                    # the template's on_abnormal_exit declaration (Issue #234)
+                    startup_recovery=True,
                 )
                 started += 1
                 logger.info(

@@ -352,6 +352,79 @@ async def test_decide_resume_requires_template_declaration(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_decide_resume_ignore_mode_declaration_resumes_restart_template(store) -> None:
+    """The startup auto-continue (ignore_mode_declaration, Issue #234): a restart-mode
+    template still resumes from the broken step — a service restart is an
+    infrastructure event and must not follow the user-re-entry attribute."""
+    await make_session(store)
+    template = make_template(on_abnormal_exit="restart")
+    prev = await make_turn(store, "t1", template=template)
+    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
+    await add_job(store, "t1", step_id="b", seq=2, status="incomplete")
+    # Without the flag: restart semantics (user input path keeps its behavior)
+    plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is None
+    # With the flag: resume from the broken step
+    plan, reason = await decide_resume(
+        store,
+        template=template,
+        prev_turn=prev,
+        new_turn_id="t3",
+        ignore_mode_declaration=True,
+    )
+    assert plan is not None
+    assert plan.start_step == "b"
+    assert "b" in reason
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_ignore_mode_declaration_still_needs_snapshot(store) -> None:
+    """The forced path keeps the objective conditions: a template revised across the
+    restart still falls back to restart (the snapshot is the reproducibility basis)."""
+    await make_session(store)
+    template = make_template(on_abnormal_exit="restart")
+    prev = await make_turn(store, "t1", template=template)
+    await add_job(store, "t1", step_id="a", status="failed")
+    revised = make_template(on_abnormal_exit="restart", version=2)
+    plan, reason = await decide_resume(
+        store,
+        template=revised,
+        prev_turn=prev,
+        new_turn_id="t2",
+        ignore_mode_declaration=True,
+    )
+    assert plan is None
+    assert "snapshot" in reason
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_rejects_parallel_template(store) -> None:
+    """Parallel fan-out has no single broken step to continue from: not resumable —
+    for user inputs (the declaration is also statically rejected) and for the
+    startup recovery alike (an objective no-resume condition, Issue #234)."""
+    await make_session(store)
+    template = make_template()
+    template["steps"]["b"]["mode"] = "parallel"
+    prev = await make_turn(store, "t1", template=template)
+    await add_job(store, "t1", step_id="a", status="failed")
+    plan, reason = await decide_resume(
+        store,
+        template=template,
+        prev_turn=prev,
+        new_turn_id="t2",
+        ignore_mode_declaration=True,
+    )
+    assert plan is None
+    assert "parallel" in reason
+    # The declared path is rejected the same way (belt and braces: legacy rows
+    # that predate the static validation get the same protection)
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t3")
+    assert plan is None
+    assert "parallel" in reason
+
+
+@pytest.mark.asyncio
 async def test_decide_resume_requires_abnormal_exit(store) -> None:
     """The previous turn wrapped up normally: not resumable."""
     await make_session(store)

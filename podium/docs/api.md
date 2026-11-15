@@ -1091,7 +1091,7 @@ podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
 | --- | --- | --- | --- |
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录 |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源 |
-| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续（2026-11-15 增补，Issue #225 / #231）：启动后对每个「最新 turn 为 incomplete + server_restarted」的会话（强杀由恢复写入、优雅停机由停机路径写入，来路不限）自动发布一条 `continue` 输入（模板 turn 按其 `on_abnormal_exit` 接续或从头跑）；取值 `0` / `false` / `no` / `off`（不区分大小写）关闭 |
+| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续（2026-11-15 增补，Issue #225 / #231；接续语义修订 Issue #234）：启动后对每个「最新 turn 为 incomplete + server_restarted」的会话（强杀由恢复写入、优雅停机由停机路径写入，来路不限）自动发布一条 `continue` 输入（模板 turn 一律尝试从断开步骤接续，不读 `on_abnormal_exit`——服务重启是基础设施事件、不是用户决定；快照变化 / 无断开步骤 / 链超限 / 含 parallel 步骤时退回从头跑）；取值 `0` / `false` / `no` / `off`（不区分大小写）关闭 |
 
 webroot 推导顺序：
 

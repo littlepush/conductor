@@ -913,6 +913,22 @@ AUTO_CONTINUE_TEMPLATE = {
     },
 }
 
+# Issue #234: a restart-mode template must resume after a service restart all
+# the same — the on_abnormal_exit attribute governs user re-entry only
+AUTO_CONTINUE_RESTART_TEMPLATE = {
+    "name": "auto-continue-restart-mode",
+    "entry": "design",
+    "on_abnormal_exit": "restart",
+    "steps": {
+        "design": {
+            "provider": "fake",
+            "config": "do the work",
+            "routing": [{"when": True, "to": "review"}],
+        },
+        "review": {"provider": "fake", "config": "review it"},
+    },
+}
+
 
 @pytest.mark.asyncio
 async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_path) -> None:
@@ -920,7 +936,8 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
     startup auto-continue republishes each session with one explicit "continue"
     turn — a template session with an unchanged snapshot resumes from the broken
     step (resumed_from set); sessions with a queue row or a deleted template are
-    skipped."""
+    skipped. Issue #234: a restart-mode template resumes exactly the same way —
+    the startup recovery does not consult on_abnormal_exit."""
     from podium.db import Database
 
     config = replace(podium_config, baton_exec="/nonexistent-baton-for-test")
@@ -931,12 +948,19 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
     store = Database_store_wrapper(db)
     simple_session = await make_session(store)
     tmpl_session = await make_session(store)
+    restart_session = await make_session(store)
     ghost_session = await make_session(store)
     queued_session = await make_session(store)
     now = now_ts()
     await store.insert_template(
         name="auto-continue-pipeline",
         body_json=json.dumps(AUTO_CONTINUE_TEMPLATE, ensure_ascii=False),
+        created_at=now,
+        updated_at=now,
+    )
+    await store.insert_template(
+        name="auto-continue-restart-mode",
+        body_json=json.dumps(AUTO_CONTINUE_RESTART_TEMPLATE, ensure_ascii=False),
         created_at=now,
         updated_at=now,
     )
@@ -981,6 +1005,36 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
         status="running",
         created_at=now,
     )
+    restart_turn = new_turn_id()
+    await store.insert_turn(
+        turn_id=restart_turn,
+        session_id=restart_session,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "do work"}],
+        status="running",
+        created_at=now,
+        mode="orchestrated",
+        template_name="auto-continue-restart-mode",
+        template_json=json.dumps(AUTO_CONTINUE_RESTART_TEMPLATE, ensure_ascii=False),
+    )
+    await store.insert_job(
+        job_id=new_job_id(),
+        turn_id=restart_turn,
+        session_id=restart_session,
+        kind="step",
+        step_id="design",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="design",
+        prompt_json="[]",
+        status="running",
+        created_at=now,
+    )
     ghost_turn = new_turn_id()
     await store.insert_turn(
         turn_id=ghost_turn,
@@ -1007,7 +1061,7 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
             prompt_blocks=[{"type": "text", "text": "user typed this"}],
         )
         started = await pod.turn_manager.auto_continue_restarted()
-        assert started == 2  # simple + template; ghost and queued skipped
+        assert started == 3  # simple + resume-mode template + restart-mode template
         simple_row = await pod.store.get_last_turn(simple_session)
         assert simple_row["turn_id"] != simple_turn
         assert "continue" in simple_row["prompt_json"]
@@ -1017,6 +1071,12 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
         assert "continue" in tmpl_row["prompt_json"]
         # the snapshot is unchanged -> the continuation resumes from the broken step
         assert tmpl_row["resumed_from"] == tmpl_turn
+        # Issue #234: the restart-mode template resumes identically — a service
+        # restart is an infrastructure event and does not consult on_abnormal_exit
+        restart_row = await pod.store.get_last_turn(restart_session)
+        assert restart_row["turn_id"] != restart_turn
+        assert restart_row["template_name"] == "auto-continue-restart-mode"
+        assert restart_row["resumed_from"] == restart_turn
         ghost_row = await pod.store.get_last_turn(ghost_session)
         assert ghost_row["turn_id"] == ghost_turn, "a deleted template must not be auto-continued"
 
