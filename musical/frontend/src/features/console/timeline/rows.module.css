@@ -303,8 +303,10 @@
 .formatterRow {
   display: flex;
   align-items: center;
+  /* 窄屏换行形态（C/Input Detail Drawer · Mobile formatter row 定稿）：
+     换行后的行间距取间距变量 --space-6 */
   flex-wrap: wrap;
-  gap: 4px 7px;
+  gap: var(--space-6) 7px;
   min-height: 11px;
   font-family: var(--font-mono);
   font-size: 10.5px;
