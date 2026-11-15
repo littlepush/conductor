@@ -80,7 +80,8 @@ JOB_UPDATABLE_COLUMNS = frozenset(
 
 # The record types of job_execution_records (the write entry rejects anything
 # else; readers consume what was saved without re-checking). The payload shape
-# per type is owned by the capture sites that append the records.
+# per type is validated at this single write entry by
+# _validate_execution_payload.
 EXECUTION_RECORD_TYPES = frozenset(
     {
         "prompt_prepared",
@@ -90,6 +91,85 @@ EXECUTION_RECORD_TYPES = frozenset(
         "builtin_completed",
     }
 )
+
+# The template step kinds (jobs.step_type domain; also the step_type field of a
+# builtin_completed record).
+TEMPLATE_STEP_TYPES = frozenset({"agent", "human", "for_each", "loop_count_detector"})
+
+
+def _validate_execution_payload(record_type: str, payload: Any) -> None:
+    """Check the payload shape the record type requires (write-entry only; readers consume).
+
+    The shapes follow the design contract: a prepared prompt carries the
+    display purpose, the display block copy and the redaction notes; a send
+    attempt references the prepared record it tried to deliver; a human
+    request carries the phase, the full question, the options and the input
+    snapshot; a human answer references its question and carries the phase,
+    the chosen value or the free text, and the answer source; a builtin result
+    carries the step kind, the actual input parameters and the computed
+    output.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("execution record payload must be a JSON object")
+    if record_type == "prompt_prepared":
+        if payload.get("purpose") not in ("initial", "format_retry"):
+            raise ValueError(
+                "prompt_prepared payload needs purpose set to 'initial' or 'format_retry'"
+            )
+        blocks = payload.get("blocks")
+        if not isinstance(blocks, list) or not all(
+            isinstance(block, dict) and isinstance(block.get("type"), str) for block in blocks
+        ):
+            raise ValueError(
+                "prompt_prepared payload needs blocks as a list of block objects with a 'type'"
+            )
+        redactions = payload.get("redactions")
+        if not isinstance(redactions, list) or not all(
+            isinstance(entry, dict) for entry in redactions
+        ):
+            raise ValueError("prompt_prepared payload needs redactions as a list of objects")
+    elif record_type == "prompt_dispatch_attempted":
+        index = payload.get("prepared_record_index")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+            raise ValueError(
+                "prompt_dispatch_attempted payload needs a positive integer prepared_record_index"
+            )
+    elif record_type == "human_requested":
+        if payload.get("phase") not in ("choice", "input"):
+            raise ValueError("human_requested payload needs phase set to 'choice' or 'input'")
+        if not isinstance(payload.get("title"), str):
+            raise ValueError("human_requested payload needs title as a string")
+        options = payload.get("options")
+        if not isinstance(options, list) or not all(isinstance(option, str) for option in options):
+            raise ValueError("human_requested payload needs options as a list of strings")
+        inputs = payload.get("inputs")
+        if not isinstance(inputs, list) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in inputs
+        ):
+            raise ValueError(
+                "human_requested payload needs inputs as a list of objects with a 'name'"
+            )
+    elif record_type == "human_answered":
+        index = payload.get("request_record_index")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 1:
+            raise ValueError("human_answered payload needs a positive integer request_record_index")
+        if payload.get("phase") not in ("choice", "input"):
+            raise ValueError("human_answered payload needs phase set to 'choice' or 'input'")
+        if payload.get("source") not in ("user", "default"):
+            raise ValueError("human_answered payload needs source set to 'user' or 'default'")
+        if not isinstance(payload.get("value"), str) and not isinstance(payload.get("text"), str):
+            raise ValueError(
+                "human_answered payload needs the chosen 'value' or the free 'text' as a string"
+            )
+    elif record_type == "builtin_completed":
+        if payload.get("step_type") not in TEMPLATE_STEP_TYPES:
+            raise ValueError(
+                "builtin_completed payload needs step_type set to a template step kind"
+            )
+        if not isinstance(payload.get("inputs"), list):
+            raise ValueError("builtin_completed payload needs inputs as a list")
+        if "output" not in payload:
+            raise ValueError("builtin_completed payload needs the computed 'output' field")
 
 
 def _parse_iso_ts(value: str) -> datetime:
@@ -715,12 +795,11 @@ class Store:
         )
         # job_execution_records hangs off jobs and has no session_id column:
         # cascade-clean by this session's job rows before the jobs table is
-        # emptied (the orphan sweep also clears rows whose job is already gone,
-        # same pattern as job_transitions below)
+        # emptied. The foreign key keeps every record attached to an existing
+        # job, so no separate orphan pass is needed.
         await self._conn.execute(
             "DELETE FROM job_execution_records WHERE job_id IN"
-            " (SELECT job_id FROM jobs WHERE session_id = ?)"
-            " OR job_id NOT IN (SELECT job_id FROM jobs)",
+            " (SELECT job_id FROM jobs WHERE session_id = ?)",
             (session_id,),
         )
         for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
@@ -1224,19 +1303,44 @@ class Store:
     ) -> None:
         """Append one execution record to a job (the only write entry of job_execution_records).
 
-        record_index is the strictly increasing positive integer the caller
-        maintains within one job, starting at 1 (the unique key rejects a
-        duplicate). record_type must be one of EXECUTION_RECORD_TYPES — the
-        validation lives here, at the write entry, and nowhere else; readers
-        consume what was saved. payload is stored as its JSON text
-        (ensure_ascii=False, so user and agent text stay verbatim).
+        record_index must continue the job's record sequence exactly: records
+        number strictly from 1 without gaps, so each insert is
+        max(existing) + 1 (the first insert must be 1). record_type must be
+        one of EXECUTION_RECORD_TYPES, and the payload must match the shape
+        that type requires (_validate_execution_payload); a send attempt must
+        reference an earlier prompt_prepared record of the same job, and a
+        human answer must reference an earlier human_requested record of the
+        same job. All of these checks live here, at the write entry, and
+        nowhere else; readers consume what was saved. The job must exist (the
+        table's foreign key enforces that at insert time). payload is stored
+        as its JSON text (ensure_ascii=False, so user and agent text stay
+        verbatim).
         """
-        if record_index < 1:
-            raise ValueError("record_index must be a positive integer starting at 1")
         if record_type not in EXECUTION_RECORD_TYPES:
             raise ValueError(
                 f"unknown execution record type: {record_type!r}"
                 f" (expected one of {sorted(EXECUTION_RECORD_TYPES)})"
+            )
+        _validate_execution_payload(record_type, payload)
+        expected_index = await self.max_execution_record_index(job_id) + 1
+        if record_index != expected_index:
+            raise ValueError(
+                "record_index must continue the job's record sequence strictly from 1"
+                f" without gaps: expected {expected_index}, got {record_index}"
+            )
+        if record_type == "prompt_dispatch_attempted" and not await self._execution_record_exists(
+            job_id, payload["prepared_record_index"], "prompt_prepared"
+        ):
+            raise ValueError(
+                "prepared_record_index must reference an earlier prompt_prepared"
+                " record of the same job"
+            )
+        if record_type == "human_answered" and not await self._execution_record_exists(
+            job_id, payload["request_record_index"], "human_requested"
+        ):
+            raise ValueError(
+                "request_record_index must reference an earlier human_requested"
+                " record of the same job"
             )
         await self._conn.execute(
             "INSERT INTO job_execution_records(job_id, record_index, record_type,"
@@ -1250,6 +1354,17 @@ class Store:
             ),
         )
         await self._commit()
+
+    async def _execution_record_exists(
+        self, job_id: str, record_index: int, record_type: str
+    ) -> bool:
+        """Whether the job has a record with this index and type (the reference target of a send attempt / human answer)."""
+        async with self._conn.execute(
+            "SELECT 1 FROM job_execution_records"
+            " WHERE job_id = ? AND record_index = ? AND record_type = ?",
+            (job_id, record_index, record_type),
+        ) as cursor:
+            return await cursor.fetchone() is not None
 
     async def max_execution_record_index(self, job_id: str) -> int:
         """The job's largest persisted record_index (0 when the job has no records).

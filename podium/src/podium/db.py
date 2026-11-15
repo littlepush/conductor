@@ -255,17 +255,20 @@ CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(tu
 
 -- schema v23: the append-only execution record of one job (the input facts and
 -- results captured at execution time). record_index is a strictly increasing
--- positive integer within one job, starting at 1; the unique key makes the
--- (job_id, record_index) addressing exact. record_type selects the payload
--- shape stored in payload_json (prompt_prepared / prompt_dispatch_attempted /
--- human_requested / human_answered / builtin_completed). Records are written
--- next to the job row they belong to; this table is not a scheduler state —
--- job status and waits stay owned by the jobs table. No session_id column:
--- cascade deletion follows the owning job rows (same pattern as
--- job_transitions).
+-- positive integer within one job, starting at 1 — the write entry enforces
+-- the sequence (each insert must be exactly max(existing) + 1); the unique key
+-- makes the (job_id, record_index) addressing exact. record_type selects the
+-- payload shape stored in payload_json (prompt_prepared /
+-- prompt_dispatch_attempted / human_requested / human_answered /
+-- builtin_completed), also validated at the write entry. job_id carries a real
+-- foreign key to jobs: every record belongs to an existing job and follows its
+-- session's retention. Records are written next to the job row they belong to;
+-- this table is not a scheduler state — job status and waits stay owned by the
+-- jobs table. No session_id column: cascade deletion follows the owning job
+-- rows (same pattern as job_transitions).
 CREATE TABLE IF NOT EXISTS job_execution_records (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id       TEXT NOT NULL,
+    job_id       TEXT NOT NULL REFERENCES jobs(job_id),
     record_index INTEGER NOT NULL,
     record_type  TEXT NOT NULL,
     created_at   TEXT NOT NULL,
@@ -668,6 +671,13 @@ class Database:
         # 丢最近一小段提交——对事件通道无害：baton 在连接断开后整体重发暂存事件，
         # podium 按 event_id 去重补齐（协议 v1 §2.11 的可靠性模型）。
         await self._conn.execute("PRAGMA synchronous = NORMAL")
+        # Enforce declared foreign keys (schema v23: job_execution_records.job_id
+        # -> jobs.job_id). SQLite keeps them off by default on every connection;
+        # podium runs one process with this single connection, so one pragma
+        # here covers every write, and a record can never outlive a job row
+        # that does not exist. Deletion order already removes a session's
+        # records before its jobs (delete_session_cascade).
+        await self._conn.execute("PRAGMA foreign_keys = ON")
 
     async def init_schema(self) -> None:
         """Create all tables and indexes; v1 / v2 / v3 legacy databases get the corresponding migrations (the version guard runs them only once)."""

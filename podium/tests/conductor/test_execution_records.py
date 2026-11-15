@@ -1,13 +1,14 @@
 """Store-level tests for job execution records and the jobs.step_type column (schema v23).
 
 job_execution_records is the append-only record of one job's execution facts
-(what was prepared, asked, answered, computed). Coverage: the append entry
-validates the record index and the record type (the only place that validates
-— readers consume what was saved), the (job_id, record_index) unique key
-rejects a duplicate, pagination reads ascending pages after a cursor without
-consuming anything, max_execution_record_index returns 0 for "no records",
-step_type round-trips on insert_job, and a session cascade delete removes the
-records of the session's jobs (including orphans).
+(what was prepared, asked, answered, computed). Coverage: the single write
+entry enforces the record sequence (strictly from 1, no gaps), the payload
+shape per record type, and the same-job reference from a send attempt to its
+prepared prompt and from a human answer to its question; the table's foreign
+key keeps every record attached to an existing job; pagination reads ascending
+pages after a cursor without consuming anything; max_execution_record_index
+returns 0 for "no records"; step_type round-trips on insert_job; a session
+cascade delete removes the records of the session's jobs.
 """
 
 from __future__ import annotations
@@ -75,6 +76,61 @@ async def make_job(
     return job_id
 
 
+def prepared_payload() -> dict:
+    """A shape-correct prompt_prepared payload (display copy plus redaction notes)."""
+    return {
+        "purpose": "initial",
+        "blocks": [{"type": "text", "text": "hello"}],
+        "redactions": [],
+    }
+
+
+def dispatch_payload(index: int) -> dict:
+    """A shape-correct prompt_dispatch_attempted payload referencing its prepared record."""
+    return {"prepared_record_index": index}
+
+
+def requested_payload() -> dict:
+    """A shape-correct human_requested payload (phase, question, options, input snapshot)."""
+    return {
+        "phase": "choice",
+        "title": "Continue?",
+        "options": ["yes", "no"],
+        "inputs": [],
+    }
+
+
+def answered_payload(index: int) -> dict:
+    """A shape-correct human_answered payload referencing its question record."""
+    return {
+        "request_record_index": index,
+        "phase": "choice",
+        "value": "yes",
+        "source": "user",
+    }
+
+
+def builtin_payload() -> dict:
+    """A shape-correct builtin_completed payload (step kind, actual inputs, computed output)."""
+    return {
+        "step_type": "for_each",
+        "inputs": [{"name": "items", "present": True}],
+        "output": {"index": 0, "total": 1, "has_item": True},
+    }
+
+
+async def append(store: Store, job_id: str, record_type: str, payload: dict) -> None:
+    """Append the next record of the job (the index is always max + 1)."""
+    index = await store.max_execution_record_index(job_id) + 1
+    await store.insert_execution_record(
+        job_id=job_id,
+        record_index=index,
+        record_type=record_type,
+        payload=payload,
+        created_at=now_ts(),
+    )
+
+
 # ---- the append entry ----
 
 
@@ -86,61 +142,123 @@ async def test_append_and_read_back_records(store) -> None:
         job_id=job_id,
         record_index=1,
         record_type="prompt_prepared",
-        payload={"purpose": "initial", "blocks": [{"type": "text", "text": "你好"}]},
+        payload=prepared_payload(),
         created_at=now_ts(),
     )
     await store.insert_execution_record(
         job_id=job_id,
         record_index=2,
         record_type="prompt_dispatch_attempted",
-        payload={"prepared_record_index": 1},
+        payload=dispatch_payload(1),
         created_at=now_ts(),
     )
     records = await store.list_execution_records(job_id)
     assert [r["record_index"] for r in records] == [1, 2]
     assert [r["record_type"] for r in records] == ["prompt_prepared", "prompt_dispatch_attempted"]
     # The payload round-trips as data (user and agent text stay verbatim)
-    assert records[0]["payload"]["blocks"][0]["text"] == "你好"
+    assert records[0]["payload"]["blocks"][0]["text"] == "hello"
     assert records[1]["payload"] == {"prepared_record_index": 1}
     assert records[0]["job_id"] == job_id
 
 
 @pytest.mark.asyncio
-async def test_append_rejects_duplicate_index_bad_index_and_unknown_type(store) -> None:
-    """The unique (job_id, record_index) key rejects a duplicate; the write entry
-    rejects a non-positive index and a record type outside the fixed set."""
+async def test_record_sequence_is_strict_from_one(store) -> None:
+    """record_index numbers strictly from 1 without gaps: the first record of an
+    empty job must be 1, and each next one must be max + 1 (a skipped or repeated
+    index is rejected, not just a non-positive one)."""
     job_id = await make_job(store)
+    with pytest.raises(ValueError, match="expected 1, got 3"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=3,
+            record_type="builtin_completed",
+            payload=builtin_payload(),
+            created_at=now_ts(),
+        )
     await store.insert_execution_record(
         job_id=job_id,
         record_index=1,
-        record_type="human_requested",
-        payload={"phase": "choice"},
+        record_type="prompt_prepared",
+        payload=prepared_payload(),
         created_at=now_ts(),
     )
-    with pytest.raises(aiosqlite.IntegrityError):
+    with pytest.raises(ValueError, match="expected 2, got 3"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=3,
+            record_type="prompt_dispatch_attempted",
+            payload=dispatch_payload(1),
+            created_at=now_ts(),
+        )
+    with pytest.raises(ValueError, match="expected 2, got 1"):
         await store.insert_execution_record(
             job_id=job_id,
             record_index=1,
-            record_type="human_answered",
-            payload={"value": "通过"},
-            created_at=now_ts(),
-        )
-    with pytest.raises(ValueError, match="record_index"):
-        await store.insert_execution_record(
-            job_id=job_id,
-            record_index=0,
             record_type="prompt_prepared",
-            payload={},
+            payload=prepared_payload(),
             created_at=now_ts(),
         )
-    with pytest.raises(ValueError, match="unknown execution record type"):
-        await store.insert_execution_record(
-            job_id=job_id,
-            record_index=2,
-            record_type="made_up_record",
-            payload={},
-            created_at=now_ts(),
-        )
+    await store.insert_execution_record(
+        job_id=job_id,
+        record_index=2,
+        record_type="prompt_dispatch_attempted",
+        payload=dispatch_payload(1),
+        created_at=now_ts(),
+    )
+    assert await store.max_execution_record_index(job_id) == 2
+
+
+@pytest.mark.asyncio
+async def test_payload_shape_is_validated_at_the_write_entry(store) -> None:
+    """Each record type checks its required fields at the append entry; a record
+    missing a reference index or a required field never reaches the table."""
+    job_id = await make_job(store)
+    cases = [
+        # Not a JSON object at all
+        ("prompt_prepared", ["not", "an", "object"], "JSON object"),
+        # prompt_prepared: purpose, display blocks, redaction notes
+        ("prompt_prepared", {"blocks": [], "redactions": []}, "purpose"),
+        ("prompt_prepared", {**prepared_payload(), "purpose": "rerun"}, "purpose"),
+        ("prompt_prepared", {**prepared_payload(), "blocks": "text"}, "blocks"),
+        ("prompt_prepared", {**prepared_payload(), "blocks": [{"text": "no type"}]}, "blocks"),
+        ("prompt_prepared", {**prepared_payload(), "redactions": "none"}, "redactions"),
+        # prompt_dispatch_attempted: the prepared record it tried to deliver
+        ("prompt_dispatch_attempted", {}, "prepared_record_index"),
+        ("prompt_dispatch_attempted", {"prepared_record_index": 0}, "prepared_record_index"),
+        ("prompt_dispatch_attempted", {"prepared_record_index": "1"}, "prepared_record_index"),
+        # human_requested: phase, question, options, input snapshot
+        ("human_requested", {"title": "t", "options": [], "inputs": []}, "phase"),
+        ("human_requested", {**requested_payload(), "phase": "text"}, "phase"),
+        ("human_requested", {**requested_payload(), "title": None}, "title"),
+        ("human_requested", {**requested_payload(), "options": "yes"}, "options"),
+        ("human_requested", {**requested_payload(), "inputs": ["x"]}, "inputs"),
+        ("human_requested", {**requested_payload(), "inputs": [{"present": True}]}, "inputs"),
+        # human_answered: question reference, phase, source, the answer itself
+        (
+            "human_answered",
+            {"phase": "choice", "value": "yes", "source": "user"},
+            "request_record_index",
+        ),
+        ("human_answered", {**answered_payload(1), "phase": "reply"}, "phase"),
+        ("human_answered", {**answered_payload(1), "source": "auto"}, "source"),
+        ("human_answered", {**answered_payload(1), "value": None}, "value"),
+        # builtin_completed: step kind, actual inputs, computed output
+        ("builtin_completed", {"inputs": [], "output": None}, "step_type"),
+        ("builtin_completed", {**builtin_payload(), "step_type": "formatter"}, "step_type"),
+        ("builtin_completed", {**builtin_payload(), "inputs": {}}, "inputs"),
+        ("builtin_completed", {"step_type": "for_each", "inputs": []}, "output"),
+    ]
+    for record_type, payload, expected_match in cases:
+        with pytest.raises(ValueError, match=expected_match):
+            await store.insert_execution_record(
+                job_id=job_id,
+                record_index=1,
+                record_type=record_type,
+                payload=payload,
+                created_at=now_ts(),
+            )
+    # Nothing was written by the rejected inserts
+    assert await store.max_execution_record_index(job_id) == 0
     # The fixed record type set is exactly the five contract shapes
     assert (
         frozenset(
@@ -156,6 +274,90 @@ async def test_append_rejects_duplicate_index_bad_index_and_unknown_type(store) 
     )
 
 
+@pytest.mark.asyncio
+async def test_unknown_record_type_is_rejected(store) -> None:
+    """A record type outside the fixed set is rejected before the payload is read."""
+    job_id = await make_job(store)
+    with pytest.raises(ValueError, match="unknown execution record type"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=1,
+            record_type="made_up_record",
+            payload={},
+            created_at=now_ts(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_references_must_target_earlier_records_of_the_same_job(store) -> None:
+    """A send attempt must reference a prompt_prepared record of the same job; a
+    human answer must reference a human_requested record of the same job."""
+    job_id = await make_job(store)
+    with pytest.raises(ValueError, match="prompt_prepared"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=1,
+            record_type="prompt_dispatch_attempted",
+            payload=dispatch_payload(1),
+            created_at=now_ts(),
+        )
+    with pytest.raises(ValueError, match="human_requested"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=1,
+            record_type="human_answered",
+            payload=answered_payload(1),
+            created_at=now_ts(),
+        )
+    # The correct order lands: prepared -> dispatch attempt, requested -> answered
+    await append(store, job_id, "prompt_prepared", prepared_payload())
+    await append(store, job_id, "prompt_dispatch_attempted", dispatch_payload(1))
+    await append(store, job_id, "human_requested", requested_payload())
+    await append(store, job_id, "human_answered", answered_payload(3))
+    records = await store.list_execution_records(job_id)
+    assert [r["record_type"] for r in records] == [
+        "prompt_prepared",
+        "prompt_dispatch_attempted",
+        "human_requested",
+        "human_answered",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_unique_job_and_index_key_still_holds_at_db_level(store) -> None:
+    """The (job_id, record_index) unique key is the database-level backstop: a
+    raw duplicate insert is rejected even though the write entry already
+    enforces the sequence."""
+    job_id = await make_job(store)
+    await append(store, job_id, "builtin_completed", builtin_payload())
+    with pytest.raises(aiosqlite.IntegrityError):
+        await store._conn.execute(  # noqa: SLF001 - the key is pinned at the table level
+            "INSERT INTO job_execution_records(job_id, record_index, record_type,"
+            " created_at, payload_json) VALUES (?, 1, 'builtin_completed', ?, '{}')",
+            (job_id, now_ts()),
+        )
+        await store._conn.commit()  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_record_requires_an_existing_job(store) -> None:
+    """The foreign key keeps every record owned by an existing job: a record for
+    an unknown job is rejected at insert time, so it can never outlive its
+    session as an unowned row."""
+    job_id = await make_job(store)
+    with pytest.raises(aiosqlite.IntegrityError):
+        await store.insert_execution_record(
+            job_id="jb_missing",
+            record_index=1,
+            record_type="builtin_completed",
+            payload=builtin_payload(),
+            created_at=now_ts(),
+        )
+    # The real job still takes its record
+    await append(store, job_id, "builtin_completed", builtin_payload())
+    assert await store.max_execution_record_index(job_id) == 1
+
+
 # ---- pagination ----
 
 
@@ -164,14 +366,8 @@ async def test_pagination_reads_pages_after_cursor(store) -> None:
     """`after` is the last seen index: pages continue from there, ascending, at
     most `limit` rows; reading twice returns the same rows (no consumption)."""
     job_id = await make_job(store)
-    for index in range(1, 6):
-        await store.insert_execution_record(
-            job_id=job_id,
-            record_index=index,
-            record_type="builtin_completed",
-            payload={"n": index},
-            created_at=now_ts(),
-        )
+    for _ in range(5):
+        await append(store, job_id, "builtin_completed", builtin_payload())
     first_page = await store.list_execution_records(job_id, after=0, limit=2)
     assert [r["record_index"] for r in first_page] == [1, 2]
     second_page = await store.list_execution_records(job_id, after=2, limit=2)
@@ -192,14 +388,8 @@ async def test_max_record_index_is_zero_without_records(store) -> None:
     job_id = await make_job(store)
     other_id = await make_job(store, job_id="jb_other")
     assert await store.max_execution_record_index(job_id) == 0
-    await store.insert_execution_record(
-        job_id=job_id,
-        record_index=3,
-        record_type="prompt_prepared",
-        payload={},
-        created_at=now_ts(),
-    )
-    assert await store.max_execution_record_index(job_id) == 3
+    await append(store, job_id, "prompt_prepared", prepared_payload())
+    assert await store.max_execution_record_index(job_id) == 1
     assert await store.max_execution_record_index(other_id) == 0
 
 
@@ -240,37 +430,14 @@ async def test_insert_job_persists_step_type(store) -> None:
 @pytest.mark.asyncio
 async def test_delete_session_cascade_removes_execution_records(store) -> None:
     """Deleting a session removes its jobs' execution records (the records
-    follow the session's retention); an orphan record (job already gone) is
-    swept too, and other sessions' records survive."""
+    follow the session's retention); other sessions' records survive."""
     job_id = await make_job(store, session_id="cs_r")
     await make_job(store, job_id="jb_keep", session_id="cs_keep", turn_id="tn_keep")
-    await store.insert_execution_record(
-        job_id=job_id,
-        record_index=1,
-        record_type="prompt_prepared",
-        payload={"kept": False},
-        created_at=now_ts(),
-    )
-    await store.insert_execution_record(
-        job_id="jb_keep",
-        record_index=1,
-        record_type="prompt_prepared",
-        payload={"kept": True},
-        created_at=now_ts(),
-    )
-    # An orphan: its job row is deleted directly underneath it
-    await store.insert_execution_record(
-        job_id="jb_orphan",
-        record_index=1,
-        record_type="builtin_completed",
-        payload={},
-        created_at=now_ts(),
-    )
-    await store._conn.execute("DELETE FROM jobs WHERE job_id = 'jb_orphan'")  # noqa: SLF001
-    await store._conn.commit()  # noqa: SLF001
+    await append(store, job_id, "prompt_prepared", prepared_payload())
+    await append(store, "jb_keep", "builtin_completed", builtin_payload())
     await store.delete_session_cascade("cs_r")
     assert await store.list_execution_records(job_id) == []
-    assert await store.max_execution_record_index("jb_orphan") == 0
+    assert await store.max_execution_record_index(job_id) == 0
     kept = await store.list_execution_records("jb_keep")
     assert [r["record_index"] for r in kept] == [1]
-    assert kept[0]["payload"] == {"kept": True}
+    assert kept[0]["payload"] == builtin_payload()

@@ -986,7 +986,11 @@ async def test_v23_migration_adds_step_type_and_execution_records(tmp_path: Path
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'job_execution_records'"
     ) as cursor:
         ddl = (await cursor.fetchone())[0]
+    # The unique key makes the (job_id, record_index) addressing exact; the
+    # foreign key keeps every record owned by an existing job (so a record
+    # always follows its job's session retention)
     assert "UNIQUE" in ddl and "job_id" in ddl and "record_index" in ddl
+    assert "REFERENCES jobs" in ddl
     # The column is writable and readable (used by later phases at job creation)
     await conn.execute("UPDATE jobs SET step_type = 'human' WHERE job_id = 'jb_v22'")
     await conn.commit()
