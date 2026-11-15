@@ -1350,7 +1350,7 @@ export interface FileRow {
   /** 增删行数（可从 tool content 推导时才有） */
   added: number | null;
   removed: number | null;
-  /** 根外路径：置灰不可点（api.md §13.4） */
+  /** 根外路径（api.md §13.4）：以所在目录为浏览根打开（Issue #232），行上显示绝对路径 */
   outsideRoot: boolean;
 }
 
@@ -1363,42 +1363,11 @@ export const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "
 // 都不可能是真实文件路径。baton 的语义分析（fix/shell-targets-sniffing）已彻底
 // 解决新事件的误报，这里挡的是历史事件（已写入数据库）里存在的垃圾 targets
 // ——数据不可重写，展示时必须自行过滤。
-const IMPLAUSIBLE_PATH = /[;|&<>(){}$*?[\]'"`\\\s]/;
-const SCHEME_LIKE = /^[A-Za-z][A-Za-z0-9+.-]*:$/;
-const HOST_PORT_LIKE = /^[A-Za-z0-9.-]+:[0-9]+$/;
-const NUMBER_LIKE = /^[0-9][0-9.,]*$/;
+// 实现已抽到 lib/filePaths（Issue #232：与消息区 Markdown 文件链接共用同一
+// 份实现），此处 re-export 维持时间线内部既有 import 路径不变。
+import { isPlausibleFilePath } from "../../../lib/filePaths";
 
-/** targets / 文件链接候选的展示过滤：明显不是文件路径的返回 false。 */
-export function isPlausibleFilePath(path: string): boolean {
-  if (!path || path === "." || path === "..") {
-    return false;
-  }
-  if (IMPLAUSIBLE_PATH.test(path)) {
-    return false;
-  }
-  // normpath 之后不会留双斜杠——有就是 URL（http://）被拼进路径的痕迹
-  if (path.includes("//") || path.startsWith("~")) {
-    return false;
-  }
-  if (path === "/dev/null" || path.endsWith("/dev/null")) {
-    return false;
-  }
-  // URL 分段：绝对路径里混进的 `http:` / `localhost:5173` 段（真文件名不含 :）；
-  // `~` 段是旧版 ~ 未展开拼进 workdir 的痕迹（新版 baton 已展开）
-  const segments = path.split("/");
-  const basename = segments[segments.length - 1];
-  if (NUMBER_LIKE.test(basename)) {
-    return false;
-  }
-  return segments.every(
-    (segment) =>
-      segment === "" ||
-      (segment !== "~" &&
-        !segment.includes("::") &&
-        !SCHEME_LIKE.test(segment) &&
-        !HOST_PORT_LIKE.test(segment)),
-  );
-}
+export { isPlausibleFilePath };
 
 /**
  * FILES 行计算：取 turn 内 file 类 tool_call 的 targets（绝对路径），

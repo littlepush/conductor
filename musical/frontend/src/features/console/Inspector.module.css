@@ -549,16 +549,13 @@
   background: var(--bg-elevated);
 }
 
-.fileRow:hover:not(.fileRowOutside) {
-  background: var(--bg-elevated);
-}
-
+/* 根外行（Issue #232 起可点，走所在目录为浏览根）：保留弱化色区分根内外；
+   not-allowed 光标已删（旧行为），悬浮提亮走上面的 fileRowButton:hover */
 .fileRowOutside,
 .fileRowOutside .filePath,
 .fileRowOutside .fileIcon {
   color: var(--text-dim);
   opacity: 0.6;
-  cursor: not-allowed;
 }
 
 .fileIcon {

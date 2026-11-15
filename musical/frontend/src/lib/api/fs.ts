@@ -1,5 +1,7 @@
-// api.md §13 文件接口（workdir 只读）：根目录 = 会话 default_workdir，
-// 只允许根内相对路径（根外 400 path_outside_workdir，前端置灰不渲染为可点链接）。
+// api.md §13 文件接口（只读）：会话级根目录 = 会话 default_workdir，只允许根内
+// 相对路径（越出浏览根 400 path_outside_workdir）。workdir 级端点（§13.6）按
+// workdir 参数取数：空白草稿页的已选目录，或根外文件的所在目录（Issue #232，
+// §13.4——根外 agent 路径同样可看，浏览根由前端 makePathTarget 统一拆分）。
 
 import { get, getBlob } from "./request";
 import { mimeForImageName } from "../imageTypes";

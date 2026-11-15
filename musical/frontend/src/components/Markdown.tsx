@@ -18,9 +18,10 @@
 
 import { memo } from "react";
 import type { ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { filePathFromHref } from "../lib/filePaths";
 import { highlightCode } from "../lib/highlight";
 import { HorizontalScroll } from "./HorizontalScroll";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -63,6 +64,11 @@ interface MarkdownProps {
   text: string;
   /** 流式态行尾光标（CSS ::after 挂在最后一个顶层块行尾） */
   trailingCursor?: boolean;
+  /** 文件路径链接点击（Issue #232）：传入时，指向服务器文件的链接（`/` 绝对、
+   *  `~` 家目录写法、`file://` 本地 URI）渲染为打开文件查看抽屉的链接，其余
+   *  链接维持默认 `<a>` 行为；不传（用户消息、抽屉内文件预览）全部默认渲染。
+   *  回调引用需保持稳定——本组件 memo，引用变化即整体重新解析重渲染。 */
+  onFileLink?: (path: string) => void;
 }
 
 /** react-markdown code 元素的分流渲染（消息区与文件查看器共用，2026-11-06
@@ -90,20 +96,49 @@ export function renderCodeElement(
 }
 
 /** memo 隔离（2026-11-09 Issue #86 性能项）：props 是原始值，text 不变就跳过
-    重渲染——react-markdown 每次重渲染都会全量重新解析文本、重建元素树，是时
-    间线流式增量的最贵隐藏成本之一。上层（行组件）已按引用隔离，这一层是保护
-    性补充，也覆盖行级 memo 未触及的调用路径。 */
-export const Markdown = memo(function Markdown({ text, trailingCursor = false }: MarkdownProps) {
+ *  重渲染——react-markdown 每次重渲染都会全量重新解析文本、重建元素树，是
+ *  时间线流式增量的最贵隐藏成本之一。上层（行组件）已按引用隔离，这一层是保护
+ *  性补充，也覆盖行级 memo 未触及的调用路径。 */
+export const Markdown = memo(function Markdown({ text, trailingCursor = false, onFileLink }: MarkdownProps) {
   return (
     <div className={`${styles.body} ${trailingCursor ? styles.cursorTrailing : ""}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        // file:// 本地链接放行（Issue #232：文件链接判定需要原始 href；默认
+        // 清洗只留 http(s) 等协议，file:// 会被清成空串）。其余 URL 仍走
+        // react-markdown 默认的安全清洗
+        urlTransform={(url) => (url.startsWith("file://") ? url : defaultUrlTransform(url))}
         components={{
           pre({ children }) {
             return <HorizontalScroll className={styles.codeBlock}>{children}</HorizontalScroll>;
           },
           code({ className, children }) {
             return renderCodeElement(className, children, styles.inlineCode);
+          },
+          // Issue #232：指向服务器文件的链接改开文件查看抽屉（不写 href，避免
+          // 浏览器按同源相对路径跳 404）；判定与过滤见 lib/filePaths。键盘可达
+          // （role=button + Enter/Space），与 toolFileLink 同一交互口径。
+          a({ href, children }) {
+            const path = onFileLink ? filePathFromHref(href) : null;
+            if (path !== null) {
+              return (
+                <a
+                  className={styles.fileLink}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onFileLink?.(path)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      onFileLink?.(path);
+                    }
+                  }}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return <a href={href}>{children}</a>;
           },
         }}
       >

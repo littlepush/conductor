@@ -48,11 +48,14 @@ Security boundaries (all handled in this module):
   carry ``Content-Security-Policy: default-src 'none'`` so an SVG opened as a
   document cannot run scripts.
 
-The degradation reading for paths outside the root: an agent's tool_call
-target can be any absolute path on the server (outside the workdir); such
-paths are always rejected with 400 path_outside_workdir through these
-endpoints, and the frontend greys out targets outside the root or does not
-render them as clickable links.
+Reading for paths outside the root (Issue #232, api.md §13.4): an agent's
+tool_call target can be any absolute path on the server (outside the
+workdir, e.g. temp screenshots under ~/.agents/tmp). Session endpoints still
+reject escapes with 400 path_outside_workdir; the frontend opens such files
+through the workdir-level endpoints below with the file's containing
+directory as the browse root (any directory is accepted there, same
+argument as §13.5 — /ws/terminal already gives a full shell under the same
+auth).
 """
 
 from __future__ import annotations

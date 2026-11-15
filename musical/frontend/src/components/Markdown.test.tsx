@@ -5,7 +5,7 @@
 // - ```mermaid``` 围栏走 MermaidDiagram（jsdom 渲染不了 → 回退原文代码块 +
 //   错误提示，断言回退形态完整）。
 
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 // mermaid 在 jsdom 里渲染不了（无布局），mock 成拒绝，走回退分支
@@ -75,5 +75,43 @@ describe("Markdown 消息渲染", () => {
     expect((withCursor.container.firstElementChild as HTMLElement).className).toContain("cursorTrailing");
     const without = render(<Markdown text="已完成" />);
     expect((without.container.firstElementChild as HTMLElement).className).not.toContain("cursorTrailing");
+  });
+});
+
+// ---------- 文件路径链接（Issue #232） ----------
+
+describe("Markdown 文件路径链接", () => {
+  it("绝对 / ~ / file:// 链接渲染为文件链接并回调路径（不写 href，避免同源 404 跳转）", () => {
+    const onFileLink = vi.fn();
+    const text =
+      "看截图：[shot](/Users/me/.agents/tmp/x/a.png)、[home](~/.agents/tmp/b.png)、[local](file:///Users/me/c.md)";
+    const { container } = render(<Markdown text={text} onFileLink={onFileLink} />);
+
+    const links = container.querySelectorAll("a[class*='fileLink']");
+    expect(links).toHaveLength(3);
+    links.forEach((link) => expect(link.getAttribute("href")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "shot" }));
+    expect(onFileLink).toHaveBeenCalledWith("/Users/me/.agents/tmp/x/a.png");
+    fireEvent.click(screen.getByRole("button", { name: "home" }));
+    expect(onFileLink).toHaveBeenCalledWith("~/.agents/tmp/b.png");
+    fireEvent.click(screen.getByRole("button", { name: "local" }));
+    expect(onFileLink).toHaveBeenCalledWith("/Users/me/c.md");
+  });
+
+  it("http 链接维持默认 <a href>，不进文件链接分支", () => {
+    const onFileLink = vi.fn();
+    const { container } = render(<Markdown text="[docs](https://example.com)" onFileLink={onFileLink} />);
+    const link = container.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://example.com");
+    expect(link?.className || "").not.toContain("fileLink");
+    expect(onFileLink).not.toHaveBeenCalled();
+  });
+
+  it("不传 onFileLink（用户消息 / 抽屉预览）时路径链接也是默认 <a>", () => {
+    const { container } = render(<Markdown text="[shot](/Users/me/a.png)" />);
+    const link = container.querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/Users/me/a.png");
+    expect(link?.className || "").not.toContain("fileLink");
   });
 });

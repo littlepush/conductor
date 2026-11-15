@@ -58,6 +58,8 @@
 
 消息区一行工具调用：glyph 字符 + 名称 + 标题 + 分隔空白 + 耗时 + 折叠箭头。用在 S2 时间线。悬停行头 1.5 秒后下方弹多行 tooltip（bg-elevated 底、border-strong 描边，同全局 Tooltip 规范）：id（tool_call_id）+ started（开始时间）+ duration（耗时；在途显示 running…）——2026-11-04 用户反馈定稿，行头本身只放耗时，调用 id 与开始时间只在 tooltip 呈现。
 
+（2026-11-15 根外目标可点增补（Issue #232）：文件类动作（read / write / edit / delete / move）的目标路径在 turn workdir 之外时（典型如 `$HOME/.agents/tmp/` 下的临时产物），行头路径同样渲染为可点链接（toolFileLink 同款：正文同色浅下划线），点击打开文件查看抽屉、以文件所在目录为浏览根（取数走 podium api.md §13.6，chip 显示该目录，不能向上一级）；行上显示绝对路径。右栏 FILES 行的根外条目同口径：可点、显示绝对路径、文字保留弱化色区分根内外。另新增**正文文件路径链接**形态：agent 正文（think / message / 最终回复）markdown 里指向服务器文件的链接（`/` 绝对、`~` 家目录、`file://` 本地写法）渲染为文件链接——颜色与正文链接同源（`--info`）+ 常显浅下划线（55% 透明度）、hover 提亮下划线，键盘可点（role=button + Enter/Space）；URL / glob / shell 元字符路径按可信度过滤不渲染为链接，用户消息与抽屉内预览不接此形态。Penpot 画板待补画上述形态后重导出。）
+
 ### C / Thinking Row（推理块行）— 400 × 25
 
 消息区一行推理块：标签 + 分隔空白 + 说明文字 + 折叠箭头。用在 S2 时间线。

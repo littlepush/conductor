@@ -8,10 +8,10 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Job, Turn } from "../../lib/api/types";
-import type { TurnTimeline } from "./timeline/model";
+import type { Job, ToolCall, Turn } from "../../lib/api/types";
+import type { SessionTimeline, TurnTimeline } from "./timeline/model";
 import { useTimelineStore } from "./timeline/store";
-import { TurnAccordion } from "./Inspector";
+import { FilesList, TurnAccordion } from "./Inspector";
 
 function makeTurn(overrides: Partial<Turn> = {}): Turn {
   return {
@@ -232,5 +232,71 @@ describe("右栏 turn 行终态渲染（Issue #136）", () => {
     expect(item.querySelector('[class*="dotErr"]')).toBeNull();
     // 终态固定耗时：60s → 01:00
     expect(item.textContent).toContain("01:00");
+  });
+});
+
+// ---------- FILES 行根外目标可点（Issue #232，api.md §13.4 新口径） ----------
+
+const filesListOpen = vi.fn();
+
+vi.mock("../../stores/fileViewer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../stores/fileViewer")>();
+  return {
+    ...actual,
+    useFileViewerStore: (selector: (s: { open: typeof filesListOpen }) => unknown) =>
+      selector({ open: filesListOpen }),
+  };
+});
+
+describe("FilesList 根外目标", () => {
+  it("根外行可点，以所在目录为浏览根打开；workdir 内行为不变", () => {
+    const tool: ToolCall = {
+      turn_id: "tn_a",
+      tool_call_id: "tc1",
+      subagent: null,
+      session_id: "cs_1",
+      title: null,
+      name: null,
+      kind: "write",
+      action: "write_file",
+      targets: ["/repo/src/a.ts", "/Users/me/.agents/tmp/mock/shots/b.png"],
+      status: "completed",
+      background: false,
+      content: "line",
+      locations: null,
+      started_at: "2026-11-07T10:00:00",
+      ended_at: "2026-11-07T10:00:01",
+    };
+    const entry = makeEntry(makeTurn());
+    entry.toolCalls = [tool];
+    const timeline: SessionTimeline = { turns: { tn_a: entry }, order: ["tn_a"], queue: [] };
+
+    const { container } = render(<FilesList timeline={timeline} serverId="srv_local" sessionId="cs_1" />);
+
+    // 根外行：显示绝对路径、可点、无会话取数形态（sessionId=null + 所在目录为浏览根）
+    const outside = container.querySelector('[class*="fileRowOutside"]')!;
+    expect(outside).not.toBeNull();
+    expect(outside.textContent).toContain("/Users/me/.agents/tmp/mock/shots/b.png");
+    fireEvent.click(outside);
+    expect(filesListOpen).toHaveBeenCalledWith({
+      kind: "path",
+      serverId: "srv_local",
+      sessionId: null,
+      path: "b.png",
+      workdir: "/Users/me/.agents/tmp/mock/shots",
+      diff: null,
+    });
+
+    // workdir 内行为不变：会话端点 + 相对路径
+    const inside = container.querySelector('[class*="fileRowButton"]:not([class*="fileRowOutside"])')!;
+    fireEvent.click(inside);
+    expect(filesListOpen).toHaveBeenCalledWith({
+      kind: "path",
+      serverId: "srv_local",
+      sessionId: "cs_1",
+      path: "src/a.ts",
+      workdir: "/repo",
+      diff: null,
+    });
   });
 });

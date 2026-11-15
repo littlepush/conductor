@@ -5,6 +5,8 @@
 
 import { create } from "zustand";
 
+import { splitViewerRoot } from "../lib/filePaths";
+
 /** 编辑类 tool_call 携带的 before/after diff（tool content 文本）。 */
 export interface FileViewerDiff {
   toolCallId: string;
@@ -13,15 +15,16 @@ export interface FileViewerDiff {
 }
 
 /** 从会话 workdir 内路径打开（fs 接口取数）。path = 相对根目录的 posix 路径。
- *  sessionId 为 null = 空白草稿态（尚无会话）：按 workdir 走服务器级
- *  /api/fs/browse 与 /api/fs/content 取数（api.md §13.6），浏览能力不变。 */
+ *  sessionId 为 null = 无会话取数形态，按 workdir 走服务器级 /api/fs/browse
+ *  与 /api/fs/content 取数（api.md §13.6）：空白草稿态（尚无会话），或
+ *  workdir 外文件（Issue #232，浏览根 = 文件所在目录），浏览能力不变。 */
 export interface PathTarget {
   kind: "path";
   serverId: string;
   sessionId: string | null;
   /** 相对根目录路径（根为 ""） */
   path: string;
-  /** 会话 workdir（抽屉头 chip 展示与根外判定口径） */
+  /** 浏览根：会话 workdir 内文件 = 会话 workdir；根外文件 = 所在目录（chip 展示同源） */
   workdir: string;
   /** 编辑类 tool_call 进入时携带的 diff；普通入口为 null（DIFF 页签禁用） */
   diff: FileViewerDiff | null;
@@ -49,6 +52,27 @@ export interface AttachmentTarget {
 }
 
 export type FileViewerTarget = PathTarget | ArtifactTarget | AttachmentTarget;
+
+/** 绝对路径（或 `~` 写法）→ PathTarget（Issue #232 三个入口共用：tool 行 /
+ *  FILES 行 / 消息正文 Markdown 链接）。workdir 内 = 会话相对路径；workdir 外
+ *  = 无会话取数形态（sessionId=null，浏览根 = 文件所在目录，取数走 api.md
+ *  §13.6 workdir 级端点；`~` 写法的目录部分原样传递，服务端 expanduser 展开）。 */
+export function makePathTarget(
+  absolutePath: string,
+  workdir: string,
+  base: { serverId: string; sessionId: string | null },
+  diff: FileViewerDiff | null = null,
+): PathTarget {
+  const { inside, root, rel } = splitViewerRoot(absolutePath, workdir);
+  return {
+    kind: "path",
+    serverId: base.serverId,
+    sessionId: inside ? base.sessionId : null,
+    path: rel,
+    workdir: inside ? workdir : root,
+    diff,
+  };
+}
 
 interface FileViewerState {
   target: FileViewerTarget | null;
