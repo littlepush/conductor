@@ -148,8 +148,9 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
       created_at: "2026-11-14T10:00:00",
       payload: { purpose: "initial", blocks: [{ type: "text", text: `record ${i + 1}` }], redactions: [] },
     }));
+    // revision 与 has_more 同快照：快照里有第 51 条 → revision 至少 51
     listExecutionRecords.mockResolvedValueOnce(
-      page({ items: firstPageItems, next_after: 50, has_more: true, revision: 50 }),
+      page({ items: firstPageItems, next_after: 50, has_more: true, revision: 51 }),
     );
     renderDrawer(localJob);
     // 等首页渲染出现 Load more，再为翻页准备第二页的桩
@@ -479,8 +480,9 @@ describe("InputDetailDrawer 增量链式补读", () => {
       created_at: "2026-11-14T10:00:00",
       payload: { purpose: "initial", blocks: [{ type: "text", text: `record ${i + 1}` }], redactions: [] },
     }));
+    // revision 与 has_more 同快照：快照里有第 51 条 → revision 至少 51
     listExecutionRecords
-      .mockResolvedValueOnce(page({ items: firstPageItems, next_after: 50, has_more: true, revision: 50 }));
+      .mockResolvedValueOnce(page({ items: firstPageItems, next_after: 50, has_more: true, revision: 51 }));
     renderDrawer(localJob);
     await waitFor(() => { expect(screen.getByText("Load more")).toBeTruthy(); });
     listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
