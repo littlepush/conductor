@@ -881,17 +881,18 @@ export interface SummaryLine {
 /** 一个模板步骤 job 的摘要行组（执行摘要行组件的数据；null = 无摘要可画）。
  *  文案口径与 podium execution_summary（api.md §4.2）一致：
  *  - agent / formatter：`◆ Prompt ready · N inputs` / `◆ Historical prompt` /
- *    `◆ Prompt unavailable`，formatter 前缀 `{n} repair ·`；有输入记录或
- *    legacy 输入时附 View prompt 操作。
- *  - human：`HUMAN REQUEST · {phase}` 小节标签 + 提问预览 + 结局行
- *    （Answered / Auto-answered / Waiting / Cancelled / Failed）。
- *  - loop_count_detector：`{count} / {limit} · reached|watching`。
+ *    `◆ Prompt unavailable`，formatter 前缀 `{n} repair ·`；
+ *  - human：`HUMAN REQUEST` 小节标签 + 提问预览 + 结局行
+ *    （Answered / Auto-answered / Waiting / Cancelled / Failed）；
+ *  - loop_count_detector：`{count} / {limit} · reached|watching`；
  *  - for_each：`{index} / {total} · {source_name}`。
- *  - unknown / 缺摘要：null（时间线不画摘要行，job 保持既有形态）。 */
+ *  - unknown / 缺摘要：null（时间线不画摘要行，job 保持既有形态）。
+ *  每个有摘要的类型都给打开详情抽屉的操作，文案随类型（prompt / 问答 /
+ *  输入与结果），human 不误标 View prompt。 */
 export interface ExecutionRow {
   lines: SummaryLine[];
-  /** 是否提供 View prompt 操作（抽屉可打开） */
-  viewPrompt: boolean;
+  /** 打开详情抽屉的操作文案（null = 无操作） */
+  detailAction: string | null;
 }
 
 /** 人工步骤结局行文案（outcome 的直白说法）。 */
@@ -926,11 +927,7 @@ export function executionRow(job: Job): ExecutionRow | null {
     if (summary.type === "agent" && summary.input_count != null) {
       lines.push({ text: `· ${summary.input_count} inputs`, tone: "dim" });
     }
-    const viewPrompt =
-      summary.prompt_state === "prepared" ||
-      summary.prompt_state === "dispatch_attempted" ||
-      summary.prompt_state === "legacy";
-    return { lines, viewPrompt };
+    return { lines, detailAction: "View prompt" };
   }
   if (summary.type === "human") {
     const lines: SummaryLine[] = [];
@@ -945,7 +942,7 @@ export function executionRow(job: Job): ExecutionRow | null {
         lines.push({ text: summary.answer_preview, tone: "primary" });
       }
     }
-    return { lines, viewPrompt: true };
+    return { lines, detailAction: "View request and response" };
   }
   if (summary.type === "loop_count_detector") {
     const verdict = summary.reached ? "reached" : "watching";
@@ -953,7 +950,7 @@ export function executionRow(job: Job): ExecutionRow | null {
       lines: [
         { text: `${summary.count ?? "?"} / ${summary.limit ?? "?"} · ${verdict}`, tone: "primary" },
       ],
-      viewPrompt: false,
+      detailAction: "View inputs and result",
     };
   }
   if (summary.type === "for_each") {
@@ -965,7 +962,7 @@ export function executionRow(job: Job): ExecutionRow | null {
           tone: "primary",
         },
       ],
-      viewPrompt: false,
+      detailAction: "View inputs and result",
     };
   }
   return null;

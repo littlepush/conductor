@@ -548,6 +548,7 @@ function FormatterRowInner({ job, ordinal, onOpenDrawer }: FormatterRowProps) {
       <span>JOB #{ordinal}</span>
       <span className={styles.formatterName}>{job.step_id ?? job.job_id}</span>
       <span className={styles.formatterKind}>· kind=formatter</span>
+      {job.provider && <span className={styles.formatterProvider}>· {job.provider}</span>}
       {row?.lines.map((line) => (
         <span key={line.text} className={styles.formatterSummary}>
           {line.text}
@@ -558,7 +559,7 @@ function FormatterRowInner({ job, ordinal, onOpenDrawer }: FormatterRowProps) {
         {job.status}
         {duration && <span>· {duration}</span>}
       </span>
-      {row?.viewPrompt && onOpenDrawer && (
+      {row?.detailAction && onOpenDrawer && (
         <button
           type="button"
           className={styles.formatterAction}
@@ -567,7 +568,7 @@ function FormatterRowInner({ job, ordinal, onOpenDrawer }: FormatterRowProps) {
             onOpenDrawer(job);
           }}
         >
-          View prompt
+          {row.detailAction}
         </button>
       )}
     </div>

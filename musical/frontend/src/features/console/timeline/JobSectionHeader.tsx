@@ -22,6 +22,25 @@ function formatElapsed(ms: number): string {
   return `${mm}:${ss}`;
 }
 
+/** 分段头的执行者文案：human / 内置步骤显示步骤类型（引擎或人工执行，
+ *  无 provider），agent / formatter 显示实际 provider · agent。 */
+function executorText(job: Job): string {
+  if (job.kind === "formatter") {
+    const agent = job.agent ? ` · ${job.agent}` : "";
+    return `${job.provider ?? ""}${agent}`;
+  }
+  if (job.step_type === "human") {
+    return "human";
+  }
+  if (job.step_type === "for_each") {
+    return "for_each";
+  }
+  if (job.step_type === "loop_count_detector") {
+    return "loop_count_detector";
+  }
+  return `${job.provider ?? ""}${job.agent ? ` · ${job.agent}` : ""}`;
+}
+
 function jobDurationText(job: Job, now: number): string | null {
   if (job.duration_ms != null) {
     return `${(job.duration_ms / 1000).toFixed(1)}s`;
@@ -59,6 +78,9 @@ function JobSectionInner({ header, nodes, renderNode, onOpenDrawer }: JobSection
   // 多 provider 候选的尝试序号（第 1 次尝试不标，与 iteration 同口径）：
   // 时间线上每次尝试是独立 job 行，provider 显示该次尝试的实际执行者
   const attempt = job.attempt_no != null && job.attempt_no > 1 ? ` · a${job.attempt_no}` : "";
+  // 执行者展示规则（模板执行可见性定稿）：human / 内置步骤由引擎或人工执行，
+  // 没有 provider —— 显示步骤类型；agent / formatter 才显示 provider · agent
+  const executor = executorText(job);
   const row = executionRow(job);
 
   return (
@@ -77,10 +99,7 @@ function JobSectionInner({ header, nodes, renderNode, onOpenDrawer }: JobSection
           {iteration}
           {attempt}
         </span>
-        <span className={styles.agent}>
-          {job.provider}
-          {job.agent ? ` · ${job.agent}` : ""}
-        </span>
+        <span className={styles.agent}>{executor}</span>
         {!open && <span className={styles.count}>· {nodes.length} events</span>}
         <span className={styles.spacer} />
         <span className={`${styles.status} ${statusToneClass(job.status)}`}>
@@ -97,7 +116,7 @@ function JobSectionInner({ header, nodes, renderNode, onOpenDrawer }: JobSection
               {line.text}
             </span>
           ))}
-          {row.viewPrompt && onOpenDrawer && (
+          {row.detailAction && onOpenDrawer && (
             <button
               type="button"
               className={styles.summaryAction}
@@ -106,7 +125,7 @@ function JobSectionInner({ header, nodes, renderNode, onOpenDrawer }: JobSection
                 onOpenDrawer(job);
               }}
             >
-              View prompt
+              {row.detailAction}
             </button>
           )}
         </div>

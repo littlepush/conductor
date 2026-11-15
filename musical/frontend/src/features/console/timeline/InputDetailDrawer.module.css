@@ -12,7 +12,8 @@
 }
 
 .drawer {
-  width: min(720px, calc(100% - 24px));
+  /* 移动端全屏（定稿：390 宽全屏形态 → 窄视口占满 100%，不留边隙） */
+  width: min(720px, 100%);
   height: 100%;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);

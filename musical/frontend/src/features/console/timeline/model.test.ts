@@ -1639,7 +1639,7 @@ describe("executionRow 各类型执行摘要行", () => {
       },
     });
     const row = executionRow(job);
-    expect(row?.viewPrompt).toBe(true);
+    expect(row?.detailAction).toBe("View prompt");
     expect(row?.lines.map((line) => line.text)).toEqual(["◆ Prompt ready", "· 2 inputs"]);
     expect(row?.lines[0].tone).toBe("accent");
   });
@@ -1658,7 +1658,7 @@ describe("executionRow 各类型执行摘要行", () => {
     });
     const row = executionRow(job);
     expect(row?.lines[0].text).toBe("1 repair · ◆ Prompt ready");
-    expect(row?.viewPrompt).toBe(true);
+    expect(row?.detailAction).toBe("View prompt");
   });
 
   it("agent legacy：Historical prompt + View prompt", () => {
@@ -1674,7 +1674,7 @@ describe("executionRow 各类型执行摘要行", () => {
     });
     const row = executionRow(job);
     expect(row?.lines[0].text).toBe("◆ Historical prompt");
-    expect(row?.viewPrompt).toBe(true);
+    expect(row?.detailAction).toBe("View prompt");
   });
 
   it("agent 不可用：Prompt unavailable，不给 View prompt", () => {
@@ -1690,7 +1690,7 @@ describe("executionRow 各类型执行摘要行", () => {
     });
     const row = executionRow(job);
     expect(row?.lines[0].text).toBe("◆ Prompt unavailable");
-    expect(row?.viewPrompt).toBe(false);
+    expect(row?.detailAction).toBe("View prompt");
   });
 
   it("human 已回答：小节标签 + 提问预览 + 结局 + 回答预览", () => {
@@ -1753,7 +1753,7 @@ describe("executionRow 各类型执行摘要行", () => {
     });
     const row = executionRow(job);
     expect(row?.lines[0].text).toBe("3 / 3 · reached");
-    expect(row?.viewPrompt).toBe(false);
+    expect(row?.detailAction).toBe("View inputs and result");
   });
 
   it("loop_count_detector 未达上限：watching", () => {

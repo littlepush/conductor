@@ -158,10 +158,13 @@ const TurnItems = memo(function TurnItems({
   // thinking 默认展开集合（测试数据按定稿图固定展开的演示块；真实态恒空 = 全部收起）
   const expandedThinking = useTimelineStore((s) => s.uiHints.expandedThinking);
   const segments = assembleSegments(entry);
-  // 输入详情抽屉的打开目标（摘要行 View prompt 触发；同一时刻至多一个）
-  const [drawerJob, setDrawerJob] = useState<Job | null>(null);
-  const openDrawer = useCallback((job: Job) => setDrawerJob(job), []);
-  const closeDrawer = useCallback(() => setDrawerJob(null), []);
+  // 输入详情抽屉的打开目标（摘要行操作触发；同一时刻至多一个）。只记
+  // job_id：job 帧更新 entry.jobs 后按 id 取最新对象，抽屉里的
+  // execution_revision / 摘要 / 状态随帧更新（增量续读依赖这一点）
+  const [drawerJobId, setDrawerJobId] = useState<string | null>(null);
+  const openDrawer = useCallback((job: Job) => setDrawerJobId(job.job_id), []);
+  const closeDrawer = useCallback(() => setDrawerJobId(null), []);
+  const drawerJob = drawerJobId ? (entry.jobs.find((item) => item.job_id === drawerJobId) ?? null) : null;
   // 引用固定：viewer 以内联对象字面量传给 memo 化的 ArtifactRow / FinalResponse
   // 时每次渲染都是新引用，memo 失效
   const viewer = useMemo(

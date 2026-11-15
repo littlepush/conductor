@@ -130,7 +130,9 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
     renderDrawer(makeJob());
     await waitFor(() => { expect(screen.getByText("first prompt")).toBeTruthy(); });
     expect(screen.getByText("Initial input")).toBeTruthy();
-    expect(screen.getAllByText("◆ Dispatch attempted · repair 1 of 1").length).toBe(2);
+    // 初次发送不带修复序号；修复发送按 prepared_record_index 关联序号
+    expect(screen.getByText("◆ Dispatch attempted")).toBeTruthy();
+    expect(screen.getByText("◆ Dispatch attempted · repair 1 of 1")).toBeTruthy();
     expect(screen.getByText("Repair 1")).toBeTruthy();
     expect(screen.getByText("repaired prompt")).toBeTruthy();
   });
@@ -307,5 +309,131 @@ describe("InputDetailDrawer 其他类型与页签", () => {
     render(<InputDetailDrawer job={makeJob()} server={server} sessionId="cs_1" turnId="tn_1" onClose={onClose} />);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("InputDetailDrawer 记录正文细节（执行时记录口径）", () => {
+  it("prompt 块按原文渲染：首尾空白保留，非文本块给类型占位行", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 1,
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: {
+              purpose: "initial",
+              blocks: [
+                { type: "text", text: "  keeps leading and trailing spaces  " },
+                { type: "image", name: "screenshot" },
+              ],
+              redactions: [],
+            },
+          },
+        ],
+      }),
+    );
+    renderDrawer(makeJob());
+    await waitFor(() => {
+      expect(screen.getByText(/keeps leading and trailing spaces/)).toBeTruthy();
+    });
+    expect(screen.getByText(/\[block · image · screenshot\]/)).toBeTruthy();
+  });
+
+  it("human_requested：选项与输入快照一起显示", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 1,
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "human_requested",
+            created_at: "2026-11-14T10:00:00",
+            payload: {
+              phase: "choice",
+              title: "请确认数据库类型",
+              options: ["PostgreSQL", "MySQL"],
+              inputs: [{ name: "db_type", present: false }],
+            },
+          },
+        ],
+      }),
+    );
+    renderDrawer(makeJob({ step_type: "human" }));
+    await waitFor(() => { expect(screen.getByText(/请确认数据库类型/)).toBeTruthy(); });
+    expect(screen.getByText(/options: PostgreSQL \/ MySQL/)).toBeTruthy();
+    expect(screen.getByText(/input · db_type · missing/)).toBeTruthy();
+  });
+
+  it("builtin_completed：输入与输出都显示", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 1,
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "builtin_completed",
+            created_at: "2026-11-14T10:00:00",
+            payload: {
+              inputs: [{ watch: "archer", limit: 3, round_base: 0 }],
+              output: { count: 2, limit: 3, reached: false },
+            },
+          },
+        ],
+      }),
+    );
+    renderDrawer(makeJob({ step_type: "loop_count_detector" }));
+    await waitFor(() => { expect(screen.getByText(/input · watch: archer/)).toBeTruthy(); });
+    expect(screen.getByText(/input · limit: 3/)).toBeTruthy();
+    expect(screen.getByText(/input · round_base: 0/)).toBeTruthy();
+    expect(screen.getByText(/count: 2/)).toBeTruthy();
+    expect(screen.getByText(/reached: false/)).toBeTruthy();
+  });
+
+  it("dispatch 标题按 prepared_record_index 关联：初次发送无修复序号", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 2,
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "first" }], redactions: [] },
+          },
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_dispatch_attempted",
+            created_at: "2026-11-14T10:00:01",
+            payload: { prepared_record_index: 1 },
+          },
+        ],
+      }),
+    );
+    renderDrawer(makeJob());
+    await waitFor(() => { expect(screen.getByText("◆ Dispatch attempted")).toBeTruthy(); });
+  });
+});
+
+describe("InputDetailDrawer 关闭与焦点", () => {
+  it("Esc 关闭抽屉并把焦点还给打开前的元素", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    const onClose = vi.fn();
+    const opener = document.createElement("button");
+    opener.textContent = "opener";
+    document.body.appendChild(opener);
+    opener.focus();
+    render(<InputDetailDrawer job={makeJob()} server={server} sessionId="cs_1" turnId="tn_1" onClose={onClose} />);
+    await waitFor(() => { expect(screen.getByRole("dialog")).toBeTruthy(); });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    document.body.removeChild(opener);
   });
 });

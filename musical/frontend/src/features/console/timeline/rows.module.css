@@ -451,3 +451,8 @@
 .formatterAction:hover {
   text-decoration: underline;
 }
+
+.formatterProvider {
+  flex: none;
+  color: var(--text-dim);
+}

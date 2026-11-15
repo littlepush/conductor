@@ -73,14 +73,53 @@ function mergePage(state: DrawerState, page: ExecutionRecordsPage): DrawerState 
   };
 }
 
-/** 记录类型的人类说法（INPUT 页签的条目标题）。 */
-function recordTitle(record: ExecutionRecord, repairOrdinal: number, retryTotal: number): string {
+/** 一条准备记录的 repair 序号（1 起）：它之前（含自身）purpose=format_retry
+ *  的 prepared 数；initial prepared 返回 null（无修复序号）。 */
+function preparedRepairOrdinal(items: ExecutionRecord[], index: number): number | null {
+  let retry = 0;
+  let isRetry = false;
+  for (let order = 0; order <= index && order < items.length; order += 1) {
+    const item = items[order];
+    if (item.record_type !== "prompt_prepared") {
+      continue;
+    }
+    isRetry = (item.payload as { purpose?: unknown }).purpose === "format_retry";
+    if (isRetry) {
+      retry += 1;
+    }
+  }
+  return isRetry ? retry : null;
+}
+
+/** 一次发送尝试的标题：按 prepared_record_index 关联到它引用的准备记录——
+ *  初次发送显示 `◆ Dispatch attempted`，修复发送显示修复序号与总数。 */
+function dispatchTitle(items: ExecutionRecord[], index: number): string {
+  const record = items[index];
+  const preparedIndex = (record.payload as { prepared_record_index?: unknown }).prepared_record_index;
+  const preparedOrder = items.findIndex(
+    (item) => item.record_type === "prompt_prepared" && item.record_index === preparedIndex,
+  );
+  if (preparedOrder < 0) {
+    return "◆ Dispatch attempted";
+  }
+  const ordinal = preparedRepairOrdinal(items, preparedOrder);
+  if (ordinal === null) {
+    return "◆ Dispatch attempted";
+  }
+  const total = preparedRepairOrdinal(items, items.length - 1) ?? 0;
+  return `◆ Dispatch attempted · repair ${ordinal} of ${total}`;
+}
+
+/** INPUT 页签一个记录条目的标题。 */
+function recordTitle(items: ExecutionRecord[], index: number): string {
+  const record = items[index];
   if (record.record_type === "prompt_prepared") {
     const purpose = (record.payload as { purpose?: unknown }).purpose;
-    return purpose === "format_retry" ? `Repair ${repairOrdinal}` : "Initial input";
+    const ordinal = preparedRepairOrdinal(items, index);
+    return purpose === "format_retry" && ordinal !== null ? `Repair ${ordinal}` : "Initial input";
   }
   if (record.record_type === "prompt_dispatch_attempted") {
-    return `◆ Dispatch attempted · repair ${repairOrdinal} of ${retryTotal}`;
+    return dispatchTitle(items, index);
   }
   if (record.record_type === "human_requested") {
     return "Question";
@@ -94,68 +133,104 @@ function recordTitle(record: ExecutionRecord, repairOrdinal: number, retryTotal:
   return record.record_type;
 }
 
-/** repair 序号：当前记录之前（含自身）purpose=format_retry 的 prepared 数。 */
-function repairState(items: ExecutionRecord[], index: number): { ordinal: number; total: number } {
-  let retry = 0;
-  let initial = 0;
-  let currentOrdinal = 1;
-  let currentRetry = false;
-  for (let order = 0; order < items.length; order += 1) {
-    const item = items[order];
-    if (item.record_type !== "prompt_prepared") {
-      continue;
-    }
-    const isRetry = (item.payload as { purpose?: unknown }).purpose === "format_retry";
-    if (isRetry) {
-      retry += 1;
-    } else {
-      initial += 1;
-    }
-    if (order === index) {
-      currentOrdinal = isRetry ? retry : initial;
-      currentRetry = isRetry;
-    }
-  }
-  return { ordinal: currentOrdinal || 1, total: currentRetry ? retry : currentOrdinal };
+/** 非文本块的展示行：显示块的类型（有名字带上名字），不静默丢弃。 */
+function nonTextBlockLine(block: Record<string, unknown>): string {
+  const type = typeof block.type === "string" && block.type !== "" ? block.type : "unknown";
+  const name = typeof block.name === "string" && block.name !== "" ? ` · ${block.name}` : "";
+  return `[block · ${type}${name}]`;
 }
 
-/** 记录 payload 里的可读文本（blocks 数组 / text 字段 / 输出对象）。 */
-function recordBody(record: ExecutionRecord): string | null {
+/** 人工请求记录的选项与输入快照行（declared 绑定哪些输入 / 可选项）。 */
+function humanRequestedLines(payload: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const options = payload.options;
+  if (Array.isArray(options) && options.length > 0) {
+    lines.push(`options: ${options.filter((o) => typeof o === "string").join(" / ")}`);
+  }
+  const inputs = payload.inputs;
+  if (Array.isArray(inputs) && inputs.length > 0) {
+    for (const input of inputs) {
+      if (input && typeof input === "object") {
+        const record = input as Record<string, unknown>;
+        const name = typeof record.name === "string" ? record.name : "input";
+        const state = typeof record.present === "boolean" ? (record.present ? "present" : "missing") : "";
+        lines.push(`input · ${name}${state ? ` · ${state}` : ""}`);
+      }
+    }
+  }
+  return lines;
+}
+
+/** 内置步骤记录的输入与输出行（实际计算参数与结果）。 */
+function builtinLines(payload: Record<string, unknown>): string[] {
+  const lines: string[] = [];
+  const inputs = payload.inputs;
+  if (Array.isArray(inputs)) {
+    for (const input of inputs) {
+      if (input && typeof input === "object") {
+        for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+          lines.push(`input · ${key}: ${String(value)}`);
+        }
+      }
+    }
+  }
+  const output = payload.output;
+  if (output && typeof output === "object") {
+    for (const [key, value] of Object.entries(output as Record<string, unknown>)) {
+      lines.push(`${key}: ${String(value)}`);
+    }
+  } else if (output !== null && output !== undefined) {
+    lines.push(String(output));
+  }
+  return lines;
+}
+
+/** 记录条目的正文行：blocks 按原文渲染（不 trim，非文本块给类型占位行），
+ *  human 带选项与输入快照，内置步骤带输入与输出。返回 null = 无正文。 */
+function recordBodyLines(record: ExecutionRecord): string[] | null {
   const payload = record.payload as {
     blocks?: unknown;
     text?: unknown;
     title?: unknown;
+    options?: unknown;
+    inputs?: unknown;
     output?: unknown;
     value?: unknown;
   };
+  if (record.record_type === "human_requested") {
+    const lines: string[] = [];
+    if (typeof payload.title === "string" && payload.title !== "") {
+      lines.push(payload.title);
+    }
+    lines.push(...humanRequestedLines(payload));
+    return lines.length > 0 ? lines : null;
+  }
+  if (record.record_type === "builtin_completed") {
+    const lines = builtinLines(payload);
+    return lines.length > 0 ? lines : null;
+  }
   if (Array.isArray(payload.blocks)) {
-    return payload.blocks
-      .map((block) =>
-        block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string"
-          ? (block as { text: string }).text
-          : "",
-      )
-      .join("\n")
-      .trim();
-  }
-  if (typeof payload.text === "string" && payload.text.trim()) {
-    return payload.text;
-  }
-  // human_requested 的提问文本在 title 字段（requested 记录的载荷契约）
-  if (typeof payload.title === "string" && payload.title.trim()) {
-    return payload.title;
-  }
-  if (payload.output != null && typeof payload.output === "object") {
-    const parts: string[] = [];
-    for (const [key, value] of Object.entries(payload.output as Record<string, unknown>)) {
-      parts.push(`${key}: ${String(value)}`);
+    const lines: string[] = [];
+    for (const block of payload.blocks) {
+      if (block && typeof block === "object") {
+        const record = block as Record<string, unknown>;
+        if (record.type === "text" && typeof record.text === "string") {
+          // 文本块按原文渲染：首尾空白是实际发送内容的一部分，不 trim
+          lines.push(record.text);
+        } else {
+          lines.push(nonTextBlockLine(record));
+        }
+      }
     }
-    if (parts.length > 0) {
-      return parts.join("\n");
-    }
+    // 只保留非空行之间的原文（块文本内部换行原样保留）
+    const filtered = lines.filter((line) => line !== "");
+    return filtered.length > 0 ? filtered : null;
+  }
+  if (typeof payload.text === "string" && payload.text !== "") {
+    return [payload.text];
   }
   if (payload.value != null && typeof payload.value !== "object") {
-    return String(payload.value);
+    return [String(payload.value)];
   }
   return null;
 }
@@ -220,6 +295,25 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
     })();
   }, [fetchPage, revision]);
 
+  // 焦点管理（可访问性）：打开时把焦点移进抽屉（关闭按钮），关闭 / 卸载时
+  // 还给打开前聚焦的元素；Esc 关闭。监听器随卸载清理。
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [onClose]);
+
   const summary = job.execution_summary ?? null;
   const title = drawerTitle(job);
 
@@ -230,7 +324,13 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
       <div className={styles.drawer} role="dialog" aria-label={`Input detail · ${title}`}>
         <div className={styles.header}>
           <span className={styles.title}>{title}</span>
-          <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            ref={closeButtonRef}
+            className={styles.close}
+            aria-label="Close"
+            onClick={onClose}
+          >
             <Icon name="x" size={12} />
           </button>
         </div>
@@ -416,14 +516,15 @@ function InputTab({
   return (
     <div className={styles.sectionBody}>
       {state.items.map((record, index) => {
-        const repairs = repairState(state.items, index);
-        const title = recordTitle(record, repairs.ordinal, repairs.total);
-        const body = recordBody(record);
+        const title = recordTitle(state.items, index);
+        const bodyLines = recordBodyLines(record);
         const accent = record.record_type === "prompt_dispatch_attempted";
         return (
           <div key={record.record_index} className={styles.record}>
             <p className={accent ? styles.accentLine : styles.primaryLine}>{title}</p>
-            {body && <pre className={styles.blocks}>{body}</pre>}
+            {bodyLines && (
+              <pre className={styles.blocks}>{bodyLines.join("\n")}</pre>
+            )}
           </div>
         );
       })}
