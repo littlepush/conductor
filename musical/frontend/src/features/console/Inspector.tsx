@@ -244,8 +244,9 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
       <div className={`${styles.blockTitle} text-section-title`}>ARTIFACTS · {artifacts.length}</div>
       {artifacts.map((artifact) => {
         const size = artifact.content?.length ?? 0;
+        // 长名省略号截断后全名挂 title 悬停可见（Issue #236，同 fileRow 的 title 口径）
         return (
-          <div key={artifact.name} className={styles.artifactRowWrap}>
+          <div key={artifact.name} className={styles.artifactRowWrap} title={artifact.name}>
             <div className={styles.artifactRow}>
               <span className={styles.artifactIcon}>
                 <Icon name="database" size={11} />

@@ -75,10 +75,14 @@
 /* 内容区起始与字段块位置（S2/S2.4 定稿图 U10 重导出扫描，逻辑 px）：
    分隔线 49.5 → 芯片盒 62 起（内容区上内边距 12）→
    字段行 pitch 21、页签行 48（U10 改版定标） */
+/* 只做纵向滚动：显式关掉横向。overflow-y: auto 会让未声明的横向 visible
+   被计算成 auto，任何行内超宽（如修复前的长产物名）都会让右栏出现
+   隐藏滚动条的横向滚动（Issue #236），这里从规则上封死 */
 .content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px 14px;
 }
 
@@ -489,8 +493,15 @@
   display: inline-flex;
 }
 
+/* 产物名（Issue #236）：点连接的长变量名是整体词，必须可收缩 + 省略号截断，
+   全名挂 title 悬停可见——口径同 .filePath / .turnPrompt；
+   此前 flex:none 不收缩不截断，长名把行顶宽，右栏内容区被顶出横向滚动 */
 .artifactName {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-primary);
 }
 

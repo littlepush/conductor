@@ -300,3 +300,36 @@ describe("FilesList 根外目标", () => {
     });
   });
 });
+
+describe("ARTIFACTS 行长产物名（Issue #236）", () => {
+  it("长产物名行挂 title 全名：CSS 省略号截断后悬停仍能看到全名", () => {
+    const longName = "human_review_design.step_response";
+    const a = makeEntry(makeTurn({ turn_id: "tn_a", created_at: "2026-11-07T10:00:00" }), [
+      makeJob({ job_id: "jb_a", turn_id: "tn_a" }),
+    ]);
+    a.artifacts = [
+      {
+        turn_id: "tn_a",
+        session_id: "cs_1",
+        name: longName,
+        job_id: "jb_a",
+        formatted: true,
+        format: null,
+        update_mode: "overwrite",
+        consume: "always",
+        content: "x".repeat(148),
+        created_at: "2026-11-07T10:00:42",
+      },
+    ];
+    a.collapsed = true;
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [a], []);
+    useTimelineStore.getState().selectTurn("srv_local", "cs_1", "tn_a");
+
+    const { container } = renderAccordion();
+
+    const wrap = container.querySelector(`[title="${longName}"]`);
+    expect(wrap).not.toBeNull();
+    expect(wrap?.textContent).toContain(longName);
+    expect(wrap?.textContent).toContain("148 B");
+  });
+});
