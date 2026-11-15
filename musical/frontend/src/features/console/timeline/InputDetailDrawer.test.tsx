@@ -139,7 +139,7 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
 
   it("has_more 时给出 Load more 并在点击后翻页追加（record_index 去重）", async () => {
     // job.execution_revision 与首页 revision 一致：不触发自动链式补读
-    const localJob = makeJob({ execution_revision: 2 });
+    const localJob = makeJob({ execution_revision: 1 });
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [
@@ -184,7 +184,7 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
 
   it("拉取失败：Could not load input. + Retry 重拉成功", async () => {
     listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
-    renderDrawer(makeJob());
+    renderDrawer(makeJob({ execution_revision: 1 }));
     await waitFor(() => { expect(screen.getByText("Could not load input.")).toBeTruthy(); });
     listExecutionRecords.mockResolvedValueOnce(
       page({
@@ -241,10 +241,11 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
 
 describe("InputDetailDrawer 其他类型与页签", () => {
   it("human：提问与回答（outcome 驱动）", async () => {
-    listExecutionRecords.mockResolvedValue(page({ revision: 2 }));
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
     renderDrawer(
       makeJob({
         step_type: "human",
+        execution_revision: 0,
         status: "completed",
         execution_summary: {
           type: "human",
@@ -287,7 +288,7 @@ describe("InputDetailDrawer 其他类型与页签", () => {
 
   it("OVERVIEW 页签：类型事实", async () => {
     listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
-    renderDrawer(makeJob());
+    renderDrawer(makeJob({ execution_revision: 0 }));
     fireEvent.click(screen.getByText("OVERVIEW"));
     expect(screen.getByText(/Type: agent/)).toBeTruthy();
     expect(screen.getByText("Prompt state: dispatch_attempted")).toBeTruthy();
@@ -462,18 +463,18 @@ describe("InputDetailDrawer 增量链式补读", () => {
           ],
           next_after: 3,
           has_more: false,
-          revision: 5,
+          revision: 3,
         }),
       );
-    // job.execution_revision = 5：首页（revision 1）落定后自动补读新记录
-    renderDrawer(makeJob({ execution_revision: 5 }));
+    // job.execution_revision = 3：首页（revision 1）落定后自动补读新记录
+    renderDrawer(makeJob({ execution_revision: 3 }));
     await waitFor(() => { expect(screen.getByText("record three")).toBeTruthy(); });
     expect(screen.getByText("record one")).toBeTruthy();
     expect(screen.getByText("record two")).toBeTruthy();
   });
 
   it("追加分页失败：提示错误并可重试", async () => {
-    const localJob = makeJob({ execution_revision: 2 });
+    const localJob = makeJob({ execution_revision: 1 });
     listExecutionRecords
       .mockResolvedValueOnce(
         page({
@@ -488,7 +489,7 @@ describe("InputDetailDrawer 增量链式补读", () => {
           ],
           next_after: 1,
           has_more: true,
-          revision: 2,
+          revision: 1,
         }),
       );
     renderDrawer(localJob);
@@ -598,8 +599,8 @@ describe("InputDetailDrawer execution_revision 增量更新", () => {
   });
 
   it("重连恢复（jobs REST 重读）后抽屉拿到更高修订的 job 对象并补读", async () => {
-    // 首次打开：旧对象 revision 2（重连前），首页只返回到 revision 2
-    const staleJob = makeJob({ execution_revision: 2 });
+    // 首次打开：重连前服务端只有记录 1（首页 revision = 最大索引 = 1）
+    const staleJob = makeJob({ execution_revision: 1 });
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [
@@ -613,15 +614,16 @@ describe("InputDetailDrawer execution_revision 增量更新", () => {
         ],
         next_after: 1,
         has_more: false,
-        revision: 2,
+        revision: 1,
       }),
     );
     const { rerender } = render(
       <InputDetailDrawer job={staleJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
     );
     await waitFor(() => { expect(screen.getByText("before reconnect")).toBeTruthy(); });
-    // 重连恢复：jobs 重读返回更高修订的 job（含 execution_revision 6）
-    const recoveredJob = makeJob({ execution_revision: 6 });
+    // 重连恢复：jobs 重读返回更高修订的 job（execution_revision 2），
+    // 增量读取补回重连期间写入的记录 2（该页 revision = 最大索引 = 2）
+    const recoveredJob = makeJob({ execution_revision: 2 });
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [
@@ -635,7 +637,7 @@ describe("InputDetailDrawer execution_revision 增量更新", () => {
         ],
         next_after: 2,
         has_more: false,
-        revision: 6,
+        revision: 2,
       }),
     );
     rerender(

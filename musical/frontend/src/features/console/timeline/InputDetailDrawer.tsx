@@ -310,27 +310,36 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
   // 还有未读页就翻下一页；已经追平就按本地最大索引增量取新记录（去重合并）。
   // 依赖里带上 phase / revision / hasMore：首页仍在拉取时到达的新修订号，
   // 会在首页落定后的重跑里接上（此前的实现会在 loading 时退出且不再触发）。
+  //
+  // execution_revision 恒为 0 的 job（旧服务端 / 历史作业没有记录）：靠
+  // job 对象本身的变化（状态更新、重连恢复的 jobs 重读）重读 after=0，
+  // 刷新状态驱动的抽屉内容；无新记录时重读只是幂等刷新。
   const revision = job.execution_revision ?? 0;
+  const lastJobRef = useRef(job);
   useEffect(() => {
-    // revision = 0 的 job（还没有记录）不跳过：状态更新 / 重连恢复会让它
-    // 长出第一条记录（0 → 1），已打开的抽屉要照常增量读取；纯状态变化
-    // （revision 不变）由 job 对象更新驱动正文重渲染
     void (async () => {
       const current = stateRef.current;
+      const jobChanged = lastJobRef.current !== job;
+      lastJobRef.current = job;
       if (current.phase !== "ready") {
         return;
       }
-      if (revision <= current.revision) {
+      if (revision > current.revision) {
+        if (current.hasMore) {
+          await fetchPage(current.nextAfter, "append");
+          return;
+        }
+        const last = current.items[current.items.length - 1];
+        await fetchPage(last ? last.record_index : 0, "append");
         return;
       }
-      if (current.hasMore) {
-        await fetchPage(current.nextAfter, "append");
-        return;
+      // 修订号不变且 job 对象更新（状态翻转 / 重连恢复）：无记录的 job
+      // 重读一次首页刷新内容
+      if (jobChanged && current.revision === 0) {
+        await fetchPage(0, "replace");
       }
-      const last = current.items[current.items.length - 1];
-      await fetchPage(last ? last.record_index : 0, "append");
     })();
-  }, [fetchPage, revision, state.phase, state.revision, state.hasMore]);
+  }, [fetchPage, revision, job, state.phase, state.revision, state.hasMore]);
 
   // 焦点管理（可访问性）：打开时把焦点移进抽屉（关闭按钮），关闭 / 卸载时
   // 还给打开前聚焦的元素；Esc 关闭。监听器随卸载清理。

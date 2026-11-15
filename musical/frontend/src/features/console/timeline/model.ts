@@ -783,14 +783,10 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
       return existing;
     }
     // 同版快照仍可能落后于 WS（状态变化不产生执行记录）：终态不被旧快照
-    // 改回非终态（completed / failed / cancelled 的等待字段一并保留）
+    // 改回非终态。保留整个 WS 侧对象——只回填 status 会把旧快照的
+    // duration_ms / error_message 等混进已完成的 job，形成混合对象
     if (isJobTerminal(existing.status) && !isJobTerminal(incoming.status)) {
-      return {
-        ...incoming,
-        status: existing.status,
-        wait_kind: existing.wait_kind,
-        waiting_request: existing.waiting_request,
-      };
+      return existing;
     }
     return incoming;
   });
