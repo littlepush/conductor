@@ -219,6 +219,8 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 
 正文文字一律 mono 10–11px：header 标题、human 提问与回答、builtin 结果行、provider 切换的 prompt 首行用 `text-primary`（#D8E6D8）；状态行、小节标签与元信息用 `text-dim`（#54684F）；`Retry`、`← Previous attempt` 与记录条前缀 `◆` 用 accent（#4AFF8A）。Dispatch attempted / Historical input 横幅共用 accent / warn 语义色，不新增色彩。
 
+时间线 Formatter 行（`⌞ JOB #n … · View prompt`）在 390 宽（移动端）下的换行形态见看板末尾的 `C / Input Detail Drawer · Mobile formatter row` 段：行内容在窄屏内换行后 `View prompt` 保持可见；换行后的行间距取间距变量 `--space-6`。
+
 ## 交互组件
 
 ### C / Confirm Modal（危险确认弹窗）
