@@ -303,7 +303,8 @@
 .formatterRow {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 4px 7px;
   min-height: 11px;
   font-family: var(--font-mono);
   font-size: 10.5px;
