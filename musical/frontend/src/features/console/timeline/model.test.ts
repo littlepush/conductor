@@ -1784,7 +1784,23 @@ describe("executionRow 各类型执行摘要行", () => {
         has_item: true,
       },
     });
-    expect(executionRow(job)?.lines[0].text).toBe("2 / 3 · todos");
+    expect(executionRow(job)?.lines[0].text).toBe("3 / 3 · todos");
+  });
+
+  it("for_each 耗尽：List exhausted 与总数", () => {
+    const job = makeJob({
+      step_type: "for_each",
+      execution_summary: {
+        type: "for_each",
+        availability: "recorded",
+        source_name: "todos",
+        source_version: "1",
+        index: 2,
+        total: 3,
+        has_item: false,
+      },
+    });
+    expect(executionRow(job)?.lines[0].text).toBe("List exhausted · 3 items");
   });
 
   it("unknown / 缺摘要：不画摘要行", () => {

@@ -41,6 +41,8 @@ interface DrawerState {
   hasMore: boolean;
   nextAfter: number;
   revision: number;
+  /** 追加分页失败（首页正常）：提示重试，已加载的记录保留 */
+  appendError: boolean;
 }
 
 const EMPTY_STATE: DrawerState = {
@@ -50,6 +52,7 @@ const EMPTY_STATE: DrawerState = {
   hasMore: false,
   nextAfter: 0,
   revision: 0,
+  appendError: false,
 };
 
 /** 从一页结果合并进已有条目（record_index 去重，保持升序——服务端每页
@@ -70,6 +73,7 @@ function mergePage(state: DrawerState, page: ExecutionRecordsPage): DrawerState 
     hasMore: page.has_more,
     nextAfter: page.next_after,
     revision: page.revision,
+    appendError: false,
   };
 }
 
@@ -177,7 +181,9 @@ function builtinLines(payload: Record<string, unknown>): string[] {
   const output = payload.output;
   if (output && typeof output === "object") {
     for (const [key, value] of Object.entries(output as Record<string, unknown>)) {
-      lines.push(`${key}: ${String(value)}`);
+      // 对象值 JSON 序列化（列表条目是对象，String 会变成 [object Object]）
+      const text = value && typeof value === "object" ? JSON.stringify(value) : String(value);
+      lines.push(`${key}: ${text}`);
     }
   } else if (output !== null && output !== undefined) {
     lines.push(String(output));
@@ -210,21 +216,22 @@ function recordBodyLines(record: ExecutionRecord): string[] | null {
     return lines.length > 0 ? lines : null;
   }
   if (Array.isArray(payload.blocks)) {
+    // 按原始块序列渲染：文本块原样保留（首尾空白是实际发送内容的一部分，
+    // 空文本块也不剔除）；非文本块给类型占位行
     const lines: string[] = [];
+    let sawBlock = false;
     for (const block of payload.blocks) {
+      sawBlock = true;
       if (block && typeof block === "object") {
         const record = block as Record<string, unknown>;
         if (record.type === "text" && typeof record.text === "string") {
-          // 文本块按原文渲染：首尾空白是实际发送内容的一部分，不 trim
           lines.push(record.text);
         } else {
           lines.push(nonTextBlockLine(record));
         }
       }
     }
-    // 只保留非空行之间的原文（块文本内部换行原样保留）
-    const filtered = lines.filter((line) => line !== "");
-    return filtered.length > 0 ? filtered : null;
+    return sawBlock ? lines : null;
   }
   if (typeof payload.text === "string" && payload.text !== "") {
     return [payload.text];
@@ -245,11 +252,23 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
     stateRef.current = state;
   }, [state]);
 
+  // 同一时刻至多一个分页请求在飞：并发触发（revision 连续跳变）时把游标
+  // 排队，当前请求收尾后续读，不丢任何一页
+  const inflightRef = useRef(false);
+  const queuedAfterRef = useRef<number | null>(null);
+  const fetchPageRef = useRef<(after: number, mode: "replace" | "append") => Promise<void>>(undefined);
+
   // 单次分页拉取：状态更新全部在 await 之后的续体里（不在 effect 体内
   // 同步 setState）。mode = replace 整页替换（首次打开 / Retry）；append
-  // 按 record_index 去重增量合并（翻页 / revision 续读）。
+  // 按 record_index 去重增量合并（翻页 / revision 续读）。append 失败
+  // 不清已加载内容，只置 appendError 提示重试。
   const fetchPage = useCallback(
     async (after: number, mode: "replace" | "append") => {
+      if (inflightRef.current) {
+        queuedAfterRef.current = after;
+        return;
+      }
+      inflightRef.current = true;
       // 先让出一步微任务：状态更新只发生在 await 之后的续体里（effect 体内
       // 不做同步 setState，见 react-hooks/set-state-in-effect）
       await Promise.resolve();
@@ -261,11 +280,24 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
             : mergePage(current, page),
         );
       } catch {
-        setState((current) => (mode === "replace" ? { ...current, phase: "error" } : current));
+        setState((current) =>
+          mode === "replace" ? { ...current, phase: "error" } : { ...current, appendError: true },
+        );
+      } finally {
+        inflightRef.current = false;
+        const queued = queuedAfterRef.current;
+        queuedAfterRef.current = null;
+        if (queued !== null) {
+          void fetchPageRef.current?.(queued, "append");
+        }
       }
     },
     [server, sessionId, turnId, job.job_id],
   );
+
+  useEffect(() => {
+    fetchPageRef.current = fetchPage;
+  }, [fetchPage]);
 
   // 首次打开：整页重拉（初始状态即 loading，不需要在 effect 里再置）
   useEffect(() => {
@@ -276,6 +308,8 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
 
   // job.execution_revision 变大（job 帧到达）：已打开的抽屉增量续读——
   // 还有未读页就翻下一页；已经追平就按本地最大索引增量取新记录（去重合并）。
+  // 依赖里带上 phase / revision / hasMore：首页仍在拉取时到达的新修订号，
+  // 会在首页落定后的重跑里接上（此前的实现会在 loading 时退出且不再触发）。
   const revision = job.execution_revision ?? 0;
   useEffect(() => {
     if (revision <= 0) {
@@ -283,7 +317,10 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
     }
     void (async () => {
       const current = stateRef.current;
-      if (current.phase !== "ready" || revision <= current.revision) {
+      if (current.phase !== "ready") {
+        return;
+      }
+      if (revision <= current.revision) {
         return;
       }
       if (current.hasMore) {
@@ -293,7 +330,7 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
       const last = current.items[current.items.length - 1];
       await fetchPage(last ? last.record_index : 0, "append");
     })();
-  }, [fetchPage, revision]);
+  }, [fetchPage, revision, state.phase, state.revision, state.hasMore]);
 
   // 焦点管理（可访问性）：打开时把焦点移进抽屉（关闭按钮），关闭 / 卸载时
   // 还给打开前聚焦的元素；Esc 关闭。监听器随卸载清理。
@@ -528,6 +565,14 @@ function InputTab({
           </div>
         );
       })}
+      {state.appendError && (
+        <>
+          <p className={styles.dimLine}>Could not load the next page.</p>
+          <button type="button" className={styles.action} onClick={onLoadMore}>
+            Retry
+          </button>
+        </>
+      )}
       {state.hasMore && (
         <button type="button" className={styles.action} onClick={onLoadMore}>
           Load more

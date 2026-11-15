@@ -955,12 +955,20 @@ export function executionRow(job: Job): ExecutionRow | null {
   }
   if (summary.type === "for_each") {
     const source = summary.source_name ?? "items";
+    // 展示规则（api.md §4.2）：has_item=true 显示 index+1 / total（第几条，
+    // 从 1 起数）；false 列表耗尽，明确给出耗尽状态与总数
+    if (summary.has_item === false) {
+      return {
+        lines: [
+          { text: `List exhausted · ${summary.total ?? "?"} items`, tone: "primary" },
+        ],
+        detailAction: "View inputs and result",
+      };
+    }
+    const index = summary.index != null ? summary.index + 1 : "?";
     return {
       lines: [
-        {
-          text: `${summary.index ?? "?"} / ${summary.total ?? "?"} · ${source}`,
-          tone: "primary",
-        },
+        { text: `${index} / ${summary.total ?? "?"} · ${source}`, tone: "primary" },
       ],
       detailAction: "View inputs and result",
     };
@@ -971,7 +979,7 @@ export function executionRow(job: Job): ExecutionRow | null {
 /** 抽屉 header 标题（`步骤类型 · 步骤名 · 标识`）：formatter 标识 = job_id
  *  （区分同一步骤的多次格式修复 job），其余步骤 = `a{尝试序号}`（单次尝试
  *  也标 a1，与定稿图一致）。 */
-const STEP_TYPE_LABELS: Record<string, string> = {
+export const STEP_TYPE_LABELS: Record<string, string> = {
   agent: "Agent",
   human: "Human",
   for_each: "For each",

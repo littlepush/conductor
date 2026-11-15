@@ -9,7 +9,7 @@ import { memo, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import type { Job } from "../../../lib/api/types";
-import { executionRow, type TimelineNode } from "./model";
+import { STEP_TYPE_LABELS, executionRow, type TimelineNode } from "./model";
 import { StatusMark, statusToneClass } from "./rows";
 import { useTimelineStore, timelineNow } from "./store";
 import { useElapsed } from "./useElapsed";
@@ -29,14 +29,11 @@ function executorText(job: Job): string {
     const agent = job.agent ? ` · ${job.agent}` : "";
     return `${job.provider ?? ""}${agent}`;
   }
-  if (job.step_type === "human") {
-    return "human";
-  }
-  if (job.step_type === "for_each") {
-    return "for_each";
-  }
-  if (job.step_type === "loop_count_detector") {
-    return "loop_count_detector";
+  // 人工 / 内置步骤的可见文案用定稿图标签（Human / For each / Loop count
+  // detector），不显示原始枚举值
+  const typeLabel = job.step_type != null ? STEP_TYPE_LABELS[job.step_type] : null;
+  if (typeLabel) {
+    return typeLabel;
   }
   return `${job.provider ?? ""}${job.agent ? ` · ${job.agent}` : ""}`;
 }

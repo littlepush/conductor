@@ -138,6 +138,8 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
   });
 
   it("has_more 时给出 Load more 并在点击后翻页追加（record_index 去重）", async () => {
+    // job.execution_revision 与首页 revision 一致：不触发自动链式补读
+    const localJob = makeJob({ execution_revision: 2 });
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [
@@ -154,7 +156,7 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
         revision: 2,
       }),
     );
-    renderDrawer(makeJob());
+    renderDrawer(localJob);
     // 等首页渲染出现 Load more，再为翻页准备第二页的桩
     await waitFor(() => { expect(screen.getByText("Load more")).toBeTruthy(); });
     listExecutionRecords.mockResolvedValueOnce(
@@ -418,6 +420,102 @@ describe("InputDetailDrawer 记录正文细节（执行时记录口径）", () =
     );
     renderDrawer(makeJob());
     await waitFor(() => { expect(screen.getByText("◆ Dispatch attempted")).toBeTruthy(); });
+  });
+});
+
+describe("InputDetailDrawer 增量链式补读", () => {
+  it("首页落定后按 job 修订号补读新增记录（首页在拉取中时修订已变大）", async () => {
+    listExecutionRecords
+      .mockResolvedValueOnce(
+        page({
+          items: [
+            {
+              job_id: "jb_1",
+              record_index: 1,
+              record_type: "prompt_prepared",
+              created_at: "2026-11-14T10:00:00",
+              payload: { purpose: "initial", blocks: [{ type: "text", text: "record one" }], redactions: [] },
+            },
+          ],
+          next_after: 1,
+          has_more: false,
+          revision: 3,
+        }),
+      )
+      .mockResolvedValueOnce(
+        page({
+          items: [
+            {
+              job_id: "jb_1",
+              record_index: 2,
+              record_type: "prompt_prepared",
+              created_at: "2026-11-14T10:00:10",
+              payload: { purpose: "initial", blocks: [{ type: "text", text: "record two" }], redactions: [] },
+            },
+            {
+              job_id: "jb_1",
+              record_index: 3,
+              record_type: "prompt_prepared",
+              created_at: "2026-11-14T10:00:20",
+              payload: { purpose: "initial", blocks: [{ type: "text", text: "record three" }], redactions: [] },
+            },
+          ],
+          next_after: 3,
+          has_more: false,
+          revision: 5,
+        }),
+      );
+    // job.execution_revision = 5：首页（revision 3）落定后自动补读新记录
+    renderDrawer(makeJob({ execution_revision: 5 }));
+    await waitFor(() => { expect(screen.getByText("record three")).toBeTruthy(); });
+    expect(screen.getByText("record one")).toBeTruthy();
+    expect(screen.getByText("record two")).toBeTruthy();
+  });
+
+  it("追加分页失败：提示错误并可重试", async () => {
+    const localJob = makeJob({ execution_revision: 2 });
+    listExecutionRecords
+      .mockResolvedValueOnce(
+        page({
+          items: [
+            {
+              job_id: "jb_1",
+              record_index: 1,
+              record_type: "prompt_prepared",
+              created_at: "2026-11-14T10:00:00",
+              payload: { purpose: "initial", blocks: [{ type: "text", text: "page one" }], redactions: [] },
+            },
+          ],
+          next_after: 1,
+          has_more: true,
+          revision: 2,
+        }),
+      );
+    renderDrawer(localJob);
+    await waitFor(() => { expect(screen.getByText("Load more")).toBeTruthy(); });
+    listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
+    fireEvent.click(screen.getByText("Load more"));
+    await waitFor(() => { expect(screen.getByText("Could not load the next page.")).toBeTruthy(); });
+    expect(screen.getByText("page one")).toBeTruthy();
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:20",
+            payload: { purpose: "format_retry", blocks: [{ type: "text", text: "page two" }], redactions: [] },
+          },
+        ],
+        next_after: 2,
+        has_more: false,
+        revision: 3,
+      }),
+    );
+    fireEvent.click(screen.getByText("Retry"));
+    await waitFor(() => { expect(screen.getByText("page two")).toBeTruthy(); });
+    expect(screen.queryByText("Could not load the next page.")).toBeNull();
   });
 });
 
