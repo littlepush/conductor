@@ -1864,3 +1864,8 @@ async def test_prompt_dispatch_recorded_for_formatter_job(podium_config) -> None
         assert records[0]["payload"]["redactions"] == [{"kind": "submit_token", "occurrences": 1}]
         # The delivered prompt frame keeps the raw token (only the record copy hides it)
         assert submit_token in prompt["prompt"][0]["text"]
+        # The contract: the display copy equals the delivered prompt with only
+        # the marked values replaced — everything else is byte-identical
+        delivered_text = prompt["prompt"][0]["text"]
+        expected_copy = delivered_text.replace(f"token={submit_token}", "token=[redacted]")
+        assert copy_text == expected_copy

@@ -968,3 +968,135 @@ async def test_execution_records_page_snapshot_fields(store) -> None:
     empty_job = await make_job(store, job_id="jb_page_empty")
     page = await store.execution_records_page(empty_job, after=0, limit=2)
     assert page["items"] == [] and page["revision"] == 0 and page["has_more"] is False
+
+
+# ---- contract tests (todo: provider switching / cancel / restart) ----
+
+
+@pytest.mark.asyncio
+async def test_provider_switch_attempts_keep_independent_views(store) -> None:
+    """A provider switch is its own job (previous_job_id points at the failed
+    attempt): each attempt carries its own dispatch records, and the views do
+    not bleed into each other — per-job revision, prompt state and sequence."""
+    from podium.ids import now_ts as _now
+    from podium.serializers import job_api_view
+
+    await store.insert_session(session_id="cs_att", created_at=_now())
+    await store.insert_turn(
+        turn_id="tn_att",
+        session_id="cs_att",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "input"}],
+        status="running",
+        created_at=_now(),
+        template_name="t",
+        template_json=json.dumps({"name": "t", "steps": {"s1": {"provider": "fake"}}}),
+    )
+    await store.insert_job(
+        job_id="jb_att1",
+        turn_id="tn_att",
+        session_id="cs_att",
+        kind="step",
+        step_id="s1",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="[]",
+        status="failed",
+        created_at=_now(),
+        step_type="agent",
+    )
+    # The replacement attempt is created with its link to the failed attempt
+    # (previous_job_id is a creation fact, not an updatable column)
+    await store.insert_job(
+        job_id="jb_att2",
+        turn_id="tn_att",
+        session_id="cs_att",
+        kind="step",
+        step_id="s1",
+        iteration=1,
+        seq=2,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="[]",
+        status="pending",
+        created_at=now_ts(),
+        attempt_no=2,
+        previous_job_id="jb_att1",
+        step_type="agent",
+    )
+    for job_id in ("jb_att1", "jb_att2"):
+        await store.append_prompt_dispatch_records(
+            job_id,
+            purpose="initial",
+            blocks=[{"type": "text", "text": f"prompt of {job_id}"}],
+            redactions=[],
+            created_at=now_ts(),
+        )
+    view1 = await job_api_view(store, await store.get_job("jb_att1"))
+    view2 = await job_api_view(store, await store.get_job("jb_att2"))
+    assert view1["previous_job_id"] is None and view2["previous_job_id"] == "jb_att1"
+    # Each attempt's revision counts its own records only (one pair each)
+    assert view1["execution_revision"] == 2
+    assert view2["execution_revision"] == 2
+    assert view1["execution_summary"]["latest_prompt_record_index"] == 1
+    assert view2["execution_summary"]["latest_prompt_record_index"] == 1
+    # The prompts do not bleed across attempts
+    assert view1["job_id"] != view2["job_id"]
+    records2 = await store.list_execution_records("jb_att2")
+    assert records2[0]["payload"]["blocks"][0]["text"] == "prompt of jb_att2"
+
+
+@pytest.mark.asyncio
+async def test_records_survive_cancel_and_restart_marks(store) -> None:
+    """Execution records are append-only facts: a cancelled wait and the
+    startup recovery's incomplete marks change job states, never the records —
+    a restart keeps the history readable."""
+    await make_job(store, job_id="jb_surv_base", session_id="cs_surv")
+    # The cancel guard only lands on a waiting job, so this one waits first
+    await store.insert_job(
+        job_id="jb_cancel_wait",
+        turn_id="tn_surv",
+        session_id="cs_surv",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+    )
+    await store.insert_execution_record(
+        job_id="jb_cancel_wait",
+        record_index=1,
+        record_type="prompt_prepared",
+        payload=prepared_payload(),
+        created_at=now_ts(),
+    )
+    assert await store.cancel_waiting_human_job("jb_cancel_wait", finished_at=now_ts())
+    await make_job(store, job_id="jb_restart", session_id="cs_surv", turn_id="tn_surv2")
+    await store.insert_execution_record(
+        job_id="jb_restart",
+        record_index=1,
+        record_type="prompt_prepared",
+        payload=prepared_payload(),
+        created_at=now_ts(),
+    )
+    await store.mark_nonterminal_jobs_incomplete("restart_recovery", finished_at=now_ts())
+    cancelled_records = await store.list_execution_records("jb_cancel_wait")
+    assert [r["record_type"] for r in cancelled_records] == ["prompt_prepared"]
+    job = await store.get_job("jb_cancel_wait")
+    assert job["status"] == "cancelled"
+    restart_records = await store.list_execution_records("jb_restart")
+    assert [r["record_type"] for r in restart_records] == ["prompt_prepared"]
+    restarted = await store.get_job("jb_restart")
+    assert restarted["status"] == "incomplete"

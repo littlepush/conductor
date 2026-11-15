@@ -16,6 +16,7 @@ import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
+from podium.conductor.renderer import build_prompt_display_copy
 
 SERVER_ADDRESS = "http://127.0.0.1:4099"
 
@@ -291,3 +292,193 @@ async def test_jobs_list_carries_execution_fields(podium_config) -> None:
         embedded = {job["job_id"]: job for job in detail["jobs"]}
         assert embedded["jb_view_human"]["execution_summary"]["type"] == "human"
         assert embedded["jb_view_agent"]["input_availability"] == "legacy"
+
+
+# ---- contract tests (todo: recording / redaction / legacy / pagination / summaries) ----
+
+
+async def make_formatter_with_repairs(store, turn_id: str, session_id: str) -> tuple[str, str]:
+    """A formatter job with the initial dispatch plus two format-repair reruns
+    (six records: prepared + attempted per round), the submit credential
+    embedded in every prepared prompt like the real formatter prompt does."""
+    from podium.ids import now_ts
+
+    job_id = await make_job(
+        store,
+        turn_id,
+        session_id,
+        job_id="jb_fmt_repairs",
+        step_id="review",
+        seq=3,
+        kind="formatter",
+        step_type=None,
+        status="completed",
+        prompt_json=f"submit to {SERVER_ADDRESS}/submit?token=tok-abc123",
+    )
+    token = "tok-abc123"
+    secrets = [("submit_token", token), ("server_address", SERVER_ADDRESS)]
+    rounds = [
+        ("initial", f"submit to {SERVER_ADDRESS}/submit?token={token}"),
+        (
+            "format_retry",
+            f"no result was submitted; submit to {SERVER_ADDRESS}/submit?token={token}",
+        ),
+        (
+            "format_retry",
+            f"the submitted value was invalid; submit to {SERVER_ADDRESS}/submit?token={token}",
+        ),
+    ]
+    for purpose, text in rounds:
+        # The capture site builds the display copy before appending (the store
+        # stores what the capture hands it), so the helper does the same
+        blocks, redactions = build_prompt_display_copy([{"type": "text", "text": text}], secrets)
+        await store.append_prompt_dispatch_records(
+            job_id,
+            purpose=purpose,
+            blocks=blocks,
+            redactions=redactions,
+            created_at=now_ts(),
+        )
+    return job_id, token
+
+
+@pytest.mark.asyncio
+async def test_formatter_repairs_viewable_separately_with_credential_hidden(podium_config) -> None:
+    """The formatter's initial input and both repair reruns are viewable
+    separately (each round's prepared record names its purpose), and the
+    submit credential is hidden in every round — no read surface carries it."""
+    async with running_podium(podium_config) as pod:
+        pod.turn_manager.server_base_url = pod.base_url
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        job_id, token = await make_formatter_with_repairs(pod.store, turn_id, session_id)
+        base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records"
+        collected: list[dict] = []
+        after = 0
+        while True:
+            status, body = await get_json(pod, f"{base}?after={after}&limit=2")
+            assert status == 200
+            collected.extend(body["items"])
+            if not body["has_more"]:
+                break
+            after = body["next_after"]
+        # Six records, three prepared rounds each with its own purpose
+        prepared = [item for item in collected if item["record_type"] == "prompt_prepared"]
+        assert [item["payload"]["purpose"] for item in prepared] == [
+            "initial",
+            "format_retry",
+            "format_retry",
+        ]
+        attempts = [
+            item for item in collected if item["record_type"] == "prompt_dispatch_attempted"
+        ]
+        assert [item["payload"]["prepared_record_index"] for item in attempts] == [1, 3, 5]
+        # The credential is hidden in every round's display copy
+        for item in prepared:
+            text = item["payload"]["blocks"][0]["text"]
+            assert token not in text
+            assert "[redacted]" in text
+        # No read surface carries the credential
+        status, detail = await get_json(pod, f"{base.rsplit('/execution-records', 1)[0]}/{job_id}")
+        assert token not in json.dumps(detail)
+        status, listing = await get_json(pod, f"{base.rsplit('/execution-records', 1)[0]}")
+        assert token not in json.dumps(listing)
+        assert token not in json.dumps(collected)
+
+
+@pytest.mark.asyncio
+async def test_repeat_reads_are_identical_and_consume_nothing(podium_config) -> None:
+    """GET never consumes: two reads return byte-identical bodies, and a once
+    entry the records reference stays unconsumed (its consumption mark never
+    moves)."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        job_id = await make_job(pod.store, turn_id, session_id, job_id="jb_repeat")
+        await pod.store.insert_execution_record(
+            job_id=job_id,
+            record_index=1,
+            record_type="builtin_completed",
+            payload={"step_type": "for_each", "inputs": [], "output": None},
+            created_at="t",
+        )
+        from podium.conductor.artifacts import write_artifact
+
+        await write_artifact(
+            pod.store,
+            turn_id=turn_id,
+            session_id=session_id,
+            name="todos",
+            job_id=job_id,
+            content=json.dumps(["one", "two"]),
+            formatted=False,
+            format_spec=None,
+            update_mode="overwrite",
+            consume="once",
+            created_at="t",
+        )
+        base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"{pod.base_url}{base}") as first:
+                first_body = await first.read()
+            async with session.get(f"{pod.base_url}{base}") as second:
+                second_body = await second.read()
+        assert first_body == second_body
+        artifact = await pod.store.get_artifact(turn_id, "todos")
+        assert artifact["consumed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_cross_session_job_access_is_404(podium_config) -> None:
+    """A job of one session is not reachable through another session's path
+    (the ownership checks answer 404, not the data)."""
+    async with running_podium(podium_config) as pod:
+        session_a = await make_session(pod.store)
+        session_b = await make_session(pod.store)
+        turn_b = await make_turn(pod.store, session_b)
+        job_b = await make_job(pod.store, turn_b, session_b, job_id="jb_of_b")
+        status, _ = await get_json(
+            pod, f"/api/sessions/{session_a}/turns/{turn_b}/jobs/{job_b}/execution-records"
+        )
+        assert status == 404
+        status, _ = await get_json(pod, f"/api/sessions/{session_a}/turns/{turn_b}/jobs/{job_b}")
+        assert status == 404
+        status, body = await get_json(
+            pod, f"/api/sessions/{session_b}/turns/{turn_b}/jobs/{job_b}/execution-records"
+        )
+        assert status == 200
+
+
+@pytest.mark.asyncio
+async def test_pagination_pages_are_gap_free_and_duplicate_free(podium_config) -> None:
+    """Walking every page collects each record exactly once: the (job_id,
+    record_index) identifiers never repeat across pages and together cover the
+    job's whole sequence 1..N."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = await make_turn(pod.store, session_id)
+        job_id = await make_job(pod.store, turn_id, session_id, job_id="jb_walk")
+        for _ in range(7):
+            await pod.store.append_prompt_dispatch_records(
+                job_id,
+                purpose="initial",
+                blocks=[{"type": "text", "text": "round"}],
+                redactions=[],
+                created_at="t",
+            )
+        base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records"
+        seen: list[tuple[str, int]] = []
+        after = 0
+        while True:
+            status, body = await get_json(pod, f"{base}?after={after}&limit=3")
+            assert status == 200
+            for item in body["items"]:
+                seen.append((item["job_id"], item["record_index"]))
+            if not body["has_more"]:
+                break
+            after = body["next_after"]
+        identifiers = [index for _, index in seen]
+        # Seven rounds of prepared + attempted = fourteen records, each
+        # appearing exactly once across the walk, covering 1..14 without gaps
+        assert len(seen) == len(set(seen)) == 14
+        assert identifiers == list(range(1, 15))
