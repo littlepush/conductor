@@ -894,7 +894,9 @@ async def test_shutdown_still_cancels_turns_with_processes_or_agent_questions(
         pod.turn_manager.adopt_job_context(mixed_ctx)
         await pod.turn_manager.shutdown_gracefully(timeout=0.5)
         assert plain_ctx.orchestration.user_cancel_requested is True
+        assert plain_ctx.orchestration.shutdown_requested is True
         assert mixed_ctx.orchestration.user_cancel_requested is True
+        assert mixed_ctx.orchestration.shutdown_requested is True
 
 
 AUTO_CONTINUE_TEMPLATE = {
@@ -1017,3 +1019,117 @@ async def test_auto_continue_restarted_publishes_continue(podium_config, tmp_pat
         assert tmpl_row["resumed_from"] == tmpl_turn
         ghost_row = await pod.store.get_last_turn(ghost_session)
         assert ghost_row["turn_id"] == ghost_turn, "a deleted template must not be auto-continued"
+
+
+@pytest.mark.asyncio
+async def test_select_interrupted_turns_scopes_to_newest_and_skips_moved_on_sessions(
+    podium_config, tmp_path
+) -> None:
+    """Issue #231: the post-recovery selection covers turns the graceful
+    shutdown already wrote itself (terminal incomplete + server_restarted),
+    only the session's newest turn counts, and a session that already sent a
+    newer turn after its interruption is left alone."""
+    from podium.db import Database
+
+    config = podium_config
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Database_store_wrapper(db)
+    fresh_session = await make_session(store)
+    moved_on_session = await make_session(store)
+    waiting_session = await make_session(store)
+
+    async def insert(session_id: str, *, status: str, error_code: str | None) -> str:
+        turn_id = new_turn_id()
+        await store.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "x"}],
+            status=status,
+            created_at=now_ts(),
+        )
+        if error_code is not None:
+            await store.update_turn(turn_id, error_code=error_code, finished_at=now_ts())
+        return turn_id
+
+    # fresh_session: the shape a graceful shutdown wrote (terminal, interrupted)
+    await insert(fresh_session, status="incomplete", error_code="server_restarted")
+    # moved_on_session: interrupted once, then the user sent a newer (completed) turn
+    await insert(moved_on_session, status="incomplete", error_code="server_restarted")
+    await insert(moved_on_session, status="completed", error_code=None)
+    # waiting_session: a declared wait surviving the restart (stays running, no auto-continue)
+    await _insert_declared_waiting_turn(store, waiting_session)
+    await db.close()
+
+    async with running_podium(config) as pod:
+        # the recovery ran at setup: nothing non-terminal except the declared wait
+        rows = pod.turn_manager._restarted_turns
+        sessions = {row["session_id"] for row in rows}
+        assert sessions == {fresh_session}, "only the newest interrupted turn per session counts"
+        started = await pod.turn_manager.auto_continue_restarted()
+        assert started == 1
+        moved_on_row = await pod.store.get_last_turn(moved_on_session)
+        assert moved_on_row["status"] == "completed"
+        waiting_jobs = [
+            job
+            for job in await pod.store.list_jobs_by_turn(
+                (await pod.store.get_last_turn(waiting_session))["turn_id"]
+            )
+            if job["status"] == "waiting_human"
+        ]
+        assert waiting_jobs, "the preserved declared wait must stay waiting"
+
+
+@pytest.mark.asyncio
+async def test_mark_interrupted_jobs_error_code_is_scoped(podium_config) -> None:
+    """The shutdown job error-code fix-up only touches this shutdown's turns and
+    only incomplete jobs without an error code (Issue #231)."""
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        session_a = await make_session(store)
+        session_b = await make_session(store)
+        turn_a, job_a = new_turn_id(), new_job_id()
+        turn_b, job_b = new_turn_id(), new_job_id()
+        for turn_id, session_id in ((turn_a, session_a), (turn_b, session_b)):
+            await store.insert_turn(
+                turn_id=turn_id,
+                session_id=session_id,
+                provider="fake",
+                agent=None,
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "x"}],
+                status="incomplete",
+                created_at=now_ts(),
+            )
+        for job_id, turn_id, session_id in (
+            (job_a, turn_a, session_a),
+            (job_b, turn_b, session_b),
+        ):
+            await store.insert_job(
+                job_id=job_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                kind="step",
+                step_id="work",
+                iteration=1,
+                seq=1,
+                provider="fake",
+                agent=None,
+                workdir="/tmp/x",
+                conversation="work",
+                prompt_json="[]",
+                status="incomplete",
+                created_at=now_ts(),
+            )
+        await store.update_job(job_b, error_code="spawn_failed")
+        updated = await store.mark_interrupted_jobs_error_code(
+            [turn_a], error_code="server_restarted"
+        )
+        assert updated == 1
+        assert (await store.get_job(job_a))["error_code"] == "server_restarted"
+        assert (await store.get_job(job_b))["error_code"] == "spawn_failed"
