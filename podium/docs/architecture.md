@@ -260,20 +260,27 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | `declared`（模板声明的人工步骤等待） | 没有 | job 与 turn 保持等待（turn 继续 `running`），人工仍可提交 |
 | `agent_question`（agent 提问触发的等待） | 有 | job 与 turn 置 `incomplete`（error_code=server_restarted） |
 
-优雅停机同样不动 declared 等待（2026-11-15，Issue #225）：`shutdown_gracefully`
-按等待类型分流——turn 在途 job 全是 declared 等待（无进程、无对账）时整体跳过
-（不置取消标记、不唤醒等待者），行原样存活到下一次启动，由上表的恢复例外接着
-保持等待；其余 turn（有进程或 agent_question 等待）维持原收尾路径。此前优雅
-停机一律取消全部等待，导致「重启后保持等待、人工仍可提交」只在进程被强杀时
-成立、正常重启（SIGTERM）反而永远走不到。
+优雅停机按等待类型分流，且一律写「中断」不写「取消」（2026-11-15，Issue
+#225 / #231——服务重启不是用户决定，落库形态与强杀后重启完全一致）：
 
-启动自动接续（2026-11-15，Issue #225）：启动恢复把中断 turn 置 incomplete 后，
-监听就绪且启动排空完成时，对每个受影响会话自动发布一条 `continue` 输入（与
-用户手打「继续」同一通路）——模板 turn 按其 `on_abnormal_exit` 接续（快照一致
-时从断开步骤起跑）或从头跑，简单 turn 在同一会话上继续。跳过条件：会话重新
-忙碌（保留下来的 declared 等待、或启动排空刚接手的排队行）、模板已删除；
-单会话失败只记日志不中断循环。`PODIUM_AUTO_CONTINUE` 环境变量（`0` / `false`
-/ `no` / `off`）整体关闭。
+- turn 在途 job 全是 declared 等待（无进程、无对账）时整体跳过（不置停止
+  标记、不唤醒等待者），行原样存活到下一次启动，由上表的恢复例外接着保持
+  等待，人工照常提交；
+- 其余 turn（有进程或 agent_question 等待）通过取消标记停住引擎推进，但
+  句柄同时带 `shutdown_requested`：终态写 incomplete + error_code=
+  server_restarted（job 同形，等待信息清空），启动自动接续与强杀重启走
+  同一条路。此前优雅停机把这些 turn 写成 cancelled——与用户主动取消无法
+  区分，恢复与自动接续都无从下手。
+
+启动自动接续（2026-11-15，Issue #225 / #231）：启动恢复的批量标记完成后，
+选取「incomplete + server_restarted 且为该会话最新一条 turn」的记录（同时
+覆盖强杀后由恢复写入的、与优雅停机自行写入的两种来路；更早的中断 turn 用户
+已发过新输入的不再接续）。监听就绪且启动排空完成时，对每个受影响会话自动
+发布一条 `continue` 输入（与用户手打「继续」同一通路）——模板 turn 按其
+`on_abnormal_exit` 接续（快照一致时从断开步骤起跑）或从头跑，简单 turn 在
+同一会话上继续。跳过条件：会话重新忙碌（保留下来的 declared 等待、或启动
+排空刚接手的排队行）、模板已删除；单会话失败只记日志不中断循环。
+`PODIUM_AUTO_CONTINUE` 环境变量（`0` / `false` / `no` / `off`）整体关闭。
 
 异常收尾后的接续（模板声明 `on_abnormal_exit: "resume"`）：用户在会话内再次
 输入时，podium 先判定能不能接续（模板声明 / 上一环 turn 异常收尾 / 有断开

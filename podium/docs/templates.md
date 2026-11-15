@@ -665,7 +665,8 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   接续推进（转移评估起，不重放已执行步骤）。优雅停机同样不取消该形态
   （2026-11-15，Issue #225）：在途 job 全是 declared 等待的 turn 在停机时
   整体跳过，与强杀后重启走同一条恢复例外——正常重启不再把等待中的人工
-  确认步骤整轮取消。
+  确认步骤整轮取消。其余形态（运行中 / agent_question 等待）在优雅停机时
+  落 incomplete + server_restarted（Issue #231，见 §8.4），不再是 cancelled。
 
 ### 7.2 与 manual_review（turn 边界模式）的选型
 
@@ -915,7 +916,7 @@ agent 的提问」（透传）：**不**产生 origin=human 消息、**不**做�
 | --- | --- | --- |
 | `cancelled` | 取消 | 用户取消 |
 | `failed` | 机制失败（步骤 job 失败 / 超时取消等，§4.3 情形 1/2） | 流程走不下去 |
-| `incomplete` | 未完成 | 进程重启导致 |
+| `incomplete` | 未完成 | 进程重启导致（强杀后由启动恢复写入；优雅停机时由停机路径自行写入同一形态，Issue #231——服务重启不是用户决定，不落 cancelled） |
 | `completed` + `stop_reason=human_request` | 人工请求收尾 | §8.2 |
 
 v3 不再产生 `error_code=terminated`（显式失败终止目标已删除）；历史行的
