@@ -246,7 +246,12 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
 
 
 async def open_orchestrated_job_turn(
-    pod, session_id: str, template: dict, step_id: str = "a", auto_choose_enabled: bool = False
+    pod,
+    session_id: str,
+    template: dict,
+    step_id: str = "a",
+    auto_choose_enabled: bool = False,
+    step_type: str | None = None,
 ):
     """Register an in-flight job context of an orchestrated turn (for WS channel tests).
 
@@ -290,6 +295,7 @@ async def open_orchestrated_job_turn(
         prompt_json="[]",
         status="running",
         created_at=now,
+        step_type=step_type,
     )
     ctx = ActiveTurn(
         turn_id=turn_id,
@@ -1669,3 +1675,169 @@ async def test_session_title_event_applies_and_notifies(podium_config) -> None:
                 "source": "generated",
             }
         ]
+
+
+@pytest.mark.asyncio
+async def test_prompt_dispatch_recorded_for_template_jobs(podium_config) -> None:
+    """The common send entry records the prepared display copy plus the send
+    attempt before the prompt frame goes out: the delivered frame keeps the
+    raw text while the record's copy hides the known injected server address."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+
+        # An orchestrated step job whose ctx carries the injected secret
+        template = {"name": "t", "entry": "a", "steps": {"a": {"provider": "fake"}}}
+        ctx = await open_orchestrated_job_turn(pod, session_id, template, step_type="agent")
+        address = pod.base_url
+        ctx.prompt_blocks = [{"type": "text", "text": f"review; the server is {address}"}]
+        ctx.prompt_redaction_secrets = [("server_address", address)]
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/bbbbbb")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "session_started",
+                    event_id="ev_start_rec",
+                    session_id=session_id,
+                    agent_session_id="sess_rec_1",
+                ),
+            )
+            prompt = await receive_command(ws, "prompt")
+        finally:
+            await close_ws(ws_session)
+        records = await pod.store.list_execution_records(ctx.job_id)
+        assert [(r["record_index"], r["record_type"]) for r in records] == [
+            (1, "prompt_prepared"),
+            (2, "prompt_dispatch_attempted"),
+        ]
+        prepared = records[0]["payload"]
+        assert prepared["purpose"] == "initial"
+        # The delivered frame keeps the raw address; the record copy hides it
+        assert address in prompt["prompt"][0]["text"]
+        assert address not in prepared["blocks"][0]["text"]
+        assert "[redacted]" in prepared["blocks"][0]["text"]
+        assert prepared["redactions"] == [{"kind": "server_address", "occurrences": 1}]
+        assert records[1]["payload"] == {"prepared_record_index": 1}
+
+
+@pytest.mark.asyncio
+async def test_prompt_dispatch_not_recorded_for_simple_turn(podium_config) -> None:
+    """The simple turn's _main job stays record-free (its prompt dispatch is
+    delivered unchanged and no execution record appears)."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/cccccc")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "session_started",
+                    event_id="ev_start_main",
+                    session_id=session_id,
+                    agent_session_id="sess_main_1",
+                ),
+            )
+            await receive_command(ws, "prompt")
+        finally:
+            await close_ws(ws_session)
+        records = await pod.store.list_execution_records(ctx.job_id)
+        assert records == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_dispatch_recorded_for_formatter_job(podium_config) -> None:
+    """A formatter job records its dispatch (kind=formatter gates the capture
+    together with step_type), and the submit token embedded in its prompt is
+    hidden in the record's display copy."""
+    from podium.conductor.jobs import ActiveTurn
+    from podium.ids import new_turn_id, now_ts
+
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        turn_id = new_turn_id()
+        now = now_ts()
+        await pod.store.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "x"}],
+            status="running",
+            created_at=now,
+            mode="orchestrated",
+            template_name="t",
+            template_json=json.dumps({"name": "t"}),
+        )
+        job_id = "jb_fmt_ws"
+        submit_token = "formatter-submit-token"
+        await pod.store.insert_job(
+            job_id=job_id,
+            turn_id=turn_id,
+            session_id=session_id,
+            kind="formatter",
+            step_id="a",
+            iteration=1,
+            seq=1,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_json="[]",
+            status="running",
+            created_at=now,
+        )
+        ctx = ActiveTurn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[
+                {
+                    "type": "text",
+                    "text": f"POST the result to http://127.0.0.1:1/submit?token={submit_token}",
+                }
+            ],
+            token=secrets.token_urlsafe(32),
+            created_at=now,
+            job_id=job_id,
+            job_provider="fake",
+            conversation="a__formatter",
+            prompt_redaction_secrets=[("submit_token", submit_token)],
+        )
+        pod.turn_manager.adopt_job_context(ctx)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/dddddd")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "session_started",
+                    event_id="ev_start_fmt",
+                    session_id=session_id,
+                    agent_session_id="sess_fmt_1",
+                ),
+            )
+            prompt = await receive_command(ws, "prompt")
+        finally:
+            await close_ws(ws_session)
+        records = await pod.store.list_execution_records(job_id)
+        assert [(r["record_index"], r["record_type"]) for r in records] == [
+            (1, "prompt_prepared"),
+            (2, "prompt_dispatch_attempted"),
+        ]
+        copy_text = records[0]["payload"]["blocks"][0]["text"]
+        assert submit_token not in copy_text
+        assert "[redacted]" in copy_text
+        assert records[0]["payload"]["redactions"] == [{"kind": "submit_token", "occurrences": 1}]
+        # The delivered prompt frame keeps the raw token (only the record copy hides it)
+        assert submit_token in prompt["prompt"][0]["text"]

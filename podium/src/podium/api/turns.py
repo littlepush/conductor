@@ -512,7 +512,16 @@ async def _submit_declared_human_input(
             step, verdict=verdict, previous_inputs=waiting_payload.get("inputs")
         )
         if not await store.switch_waiting_human_request(
-            job["job_id"], waiting_request_json=json.dumps(followup, ensure_ascii=False)
+            job["job_id"],
+            waiting_request_json=json.dumps(followup, ensure_ascii=False),
+            # The follow-up question is its own record: the same job asked
+            # twice, and the second ask never overwrites the first
+            record_payload={
+                "phase": followup.get("phase") or "input",
+                "title": str(followup.get("title") or ""),
+                "options": list(followup.get("options") or []),
+                "inputs": list(followup.get("inputs") or []),
+            },
         ):
             return error_response(
                 409, "not_waiting", "this human confirmation has already been submitted"
@@ -532,7 +541,18 @@ async def _submit_declared_human_input(
         await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
         return web.json_response({"job_id": job["job_id"], "status": "waiting_input"}, status=202)
 
-    if not await store.complete_human_job(job["job_id"], finished_at=now):
+    if not await store.complete_human_job(
+        job["job_id"],
+        finished_at=now,
+        # The answer lands with the completed state: the chosen value for an
+        # enum step, the submitted text otherwise (the question's phase and
+        # reference come from the job's question record)
+        answer=(
+            {"value": verdict, "source": "user"}
+            if enum_entry is not None
+            else {"text": text, "source": "user"}
+        ),
+    ):
         return error_response(
             409, "not_waiting", "this human confirmation has already been submitted"
         )
@@ -602,7 +622,13 @@ async def _submit_declared_followup_text(
             " already been recorded)"
         )
     now = now_ts()
-    if not await store.complete_human_job(job["job_id"], finished_at=now):
+    if not await store.complete_human_job(
+        job["job_id"],
+        finished_at=now,
+        # The follow-up answer lands with the completed state; the choice of
+        # the first phase keeps its own earlier record
+        answer={"text": text, "source": "user"},
+    ):
         return error_response(
             409, "not_waiting", "this human confirmation has already been submitted"
         )

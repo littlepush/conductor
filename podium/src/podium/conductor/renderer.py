@@ -39,6 +39,7 @@ Usage examples:
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from podium import __version__ as CONDUCTOR_VERSION
@@ -398,3 +399,63 @@ def append_environment_hint(
             step_id=step_id,
         ),
     ]
+
+
+# The placeholder the display copy shows in place of a hidden known-injected value
+REDACTED_TEXT = "[redacted]"
+
+
+def build_prompt_display_copy(
+    blocks: list[dict],
+    secrets: list[tuple[str, str]],
+) -> tuple[list[dict], list[dict]]:
+    """Build the display copy of the delivered prompt blocks with known injected values hidden.
+
+    The execution record stores a display copy, not the raw delivered text:
+    the formatter prompt embeds the submit credential, and the environment
+    hint embeds the loopback server address. Both values are known where the
+    prompt is assembled, so they are hidden here by exact value match —
+    nothing else is scanned or guessed (the copy must not pretend to catch
+    secrets the assembly did not inject). Every occurrence is replaced with
+    [redacted]; redactions reports what was hidden as {"kind", "occurrences"}
+    entries (kinds with zero occurrences are omitted).
+
+    Returns (display_blocks, redactions); the input list is deep-copied and
+    never modified.
+
+    Usage examples:
+        display, redactions = build_prompt_display_copy(
+            blocks,
+            [("server_address", "http://127.0.0.1:4099"), ("submit_token", token)],
+        )
+    """
+    display = copy.deepcopy(blocks)
+    occurrences: dict[str, int] = {}
+    for kind, value in secrets:
+        if not value:
+            continue
+        count = _hide_value_everywhere(display, value)
+        if count:
+            occurrences[kind] = occurrences.get(kind, 0) + count
+    redactions = [{"kind": kind, "occurrences": count} for kind, count in occurrences.items()]
+    return display, redactions
+
+
+def _hide_value_everywhere(node: Any, value: str) -> int:
+    """Replace every occurrence of the value in nested dict / list / string structures, returning the replacement count."""
+    total = 0
+    if isinstance(node, dict):
+        for key, item in node.items():
+            if isinstance(item, str) and value in item:
+                total += item.count(value)
+                node[key] = item.replace(value, REDACTED_TEXT)
+            else:
+                total += _hide_value_everywhere(item, value)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            if isinstance(item, str) and value in item:
+                total += item.count(value)
+                node[index] = item.replace(value, REDACTED_TEXT)
+            else:
+                total += _hide_value_everywhere(item, value)
+    return total

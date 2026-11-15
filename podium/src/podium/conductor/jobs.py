@@ -159,6 +159,13 @@ class ActiveTurn:
     # it; cleared at each execution so a same-job format-repair rerun is guarded
     # again (Issue #229: a live-but-silent baton must not stay running forever).
     session_started: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+    # The known injected values to hide in the execution record's display copy of
+    # this job's prompts, as (kind, value) pairs: the formatter's submit token and
+    # the loopback server address from the environment hint. Set where the prompt
+    # is assembled (the engine) and applied at the dispatch capture (baton_ws);
+    # the real delivered prompt stays verbatim, only the recorded display copy is
+    # masked. Empty for jobs without a prompt dispatch record (the simple turn).
+    prompt_redaction_secrets: list[tuple[str, str]] = field(default_factory=list, repr=False)
 
 
 def reconcile_exit(

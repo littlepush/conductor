@@ -53,6 +53,7 @@ from podium.conductor.human_request import (
     resolve_on_human_request,
     waiting_request_payload,
 )
+from podium.conductor.renderer import build_prompt_display_copy
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
 from podium.serializers import job_to_api, message_to_api
@@ -737,6 +738,29 @@ async def _apply_event(
                 now_ts(),
                 conversation=ctx.conversation or "main",
             )
+        # The execution record of this dispatch (the common send entry): the
+        # prepared display copy plus the send attempt land before the prompt
+        # frame goes out — the facts are saved first, the dispatch starts
+        # after. Only template jobs record (a step with step_type, or a
+        # formatter); the simple turn's _main job stays record-free. A record
+        # save failure surfaces the same way as any ingest write failure (the
+        # connection's error path) — an input that cannot be recorded is not
+        # sent.
+        if ctx.job_id is not None:
+            dispatched_job = await store.get_job(ctx.job_id)
+            if dispatched_job is not None and (
+                dispatched_job["step_type"] is not None or dispatched_job["kind"] == "formatter"
+            ):
+                display_blocks, prompt_redactions = build_prompt_display_copy(
+                    ctx.prompt_blocks, ctx.prompt_redaction_secrets
+                )
+                await store.append_prompt_dispatch_records(
+                    ctx.job_id,
+                    purpose="format_retry" if ctx.format_retry_count else "initial",
+                    blocks=display_blocks,
+                    redactions=prompt_redactions,
+                    created_at=now_ts(),
+                )
         prompt_frame = {
             "frame": "command",
             "cmd": "prompt",

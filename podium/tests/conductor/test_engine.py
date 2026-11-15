@@ -3464,3 +3464,116 @@ async def test_step_type_marks_loop_count_detector_jobs(store) -> None:
     assert step_types[("review", "formatter")] is None
     assert step_types[("loop_check", "step")] == "loop_count_detector"
     assert step_types[("manual", "step")] == "agent"
+
+
+@pytest.mark.asyncio
+async def test_builtin_jobs_record_their_computation(store) -> None:
+    """A for_each / loop_count_detector job writes its computation as a
+    builtin_completed record together with the completed state: the actual
+    input parameters and the computed output (for_each keeps the current item
+    only, the detector keeps the count it computed)."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.submit_value = {"plan": ["one"]}
+    runner.script("step", "plan", (["tasks"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    template = {
+        "name": "items",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "列出任务",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "echo"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "echo": {
+                "provider": "fake",
+                "config": "处理当前项",
+                "routing": [{"when": True, "to": "each"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    each_records = []
+    for job in jobs:
+        if job["step_id"] != "each":
+            continue
+        records = await store.list_execution_records(job["job_id"])
+        assert [(r["record_index"], r["record_type"]) for r in records] == [
+            (1, "builtin_completed")
+        ]
+        each_records.append(records[0]["payload"])
+    # Two list entries: the first has the item, the last is exhausted
+    assert [p["step_type"] for p in each_records] == ["for_each", "for_each"]
+    assert [p["inputs"] for p in each_records] == [
+        [{"name": "todos", "version": each_records[0]["inputs"][0]["version"]}],
+        [{"name": "todos", "version": each_records[0]["inputs"][0]["version"]}],
+    ]
+    assert [p["output"]["has_item"] for p in each_records] == [True, False]
+    assert each_records[0]["output"]["item"] == "one"
+    assert each_records[0]["output"]["index"] == 0
+    assert each_records[1]["output"]["index"] == 1
+
+
+@pytest.mark.asyncio
+async def test_detector_job_records_the_actual_count(store) -> None:
+    """The loop_count_detector's builtin_completed record keeps the watch
+    parameters and the count this entry computed — reads never recompute it."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "review", (["V1"], "completed"), (["V2"], "completed"))
+    runner.script("step", "manual", (["human report"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"review": "需修改"}
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "review", "manual"),
+            "manual": {"provider": "fake", "config": "人工汇报"},
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    checks = [job for job in jobs if job["step_id"] == "loop_check"]
+    assert len(checks) == 2
+    payloads = []
+    for job in checks:
+        records = await store.list_execution_records(job["job_id"])
+        assert len(records) == 1 and records[0]["record_type"] == "builtin_completed"
+        payloads.append(records[0]["payload"])
+    assert all(p["step_type"] == "loop_count_detector" for p in payloads)
+    assert all(p["inputs"] == [{"watch": "review", "limit": 2, "round_base": 0}] for p in payloads)
+    assert [p["output"]["count"] for p in payloads] == [1, 2]
+    assert [p["output"]["reached"] for p in payloads] == [False, True]

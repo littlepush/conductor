@@ -1195,6 +1195,8 @@ class Store:
         attempt_no: int | None = None,
         previous_job_id: str | None = None,
         step_type: str | None = None,
+        record_type: str | None = None,
+        record_payload: dict[str, Any] | None = None,
     ) -> None:
         """Insert the job row (starting at pending; the prompt original text is stored as JSON, the reproduction basis).
 
@@ -1215,7 +1217,117 @@ class Store:
         loop_count_detector); NULL on jobs that are not a template step (the
         simple turn's _main job, formatter jobs) — the row's kind column stays
         the first-hand identification for those.
+
+        record_type / record_payload (both set or both absent) append the
+        job's first execution record — the human request of a human step, the
+        computation of a built-in step — committed in the same transaction as
+        the job row, so the record can never lag the status it explains (the
+        fresh job's record is always index 1).
         """
+        if (record_type is None) != (record_payload is None):
+            raise ValueError("record_type and record_payload must be given together")
+        if record_type is not None:
+            _validate_execution_payload(record_type, record_payload)
+            async with self._txn_lock:
+                self._in_explicit_txn = True
+                try:
+                    await self._conn.execute("BEGIN IMMEDIATE")
+                except BaseException:
+                    self._in_explicit_txn = False
+                    raise
+                try:
+                    await self._insert_job_row(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind=kind,
+                        step_id=step_id,
+                        iteration=iteration,
+                        seq=seq,
+                        provider=provider,
+                        agent=agent,
+                        workdir=workdir,
+                        conversation=conversation,
+                        thought_level=thought_level,
+                        model=model,
+                        prompt_json=prompt_json,
+                        status=status,
+                        created_at=created_at,
+                        wait_kind=wait_kind,
+                        waiting_request_json=waiting_request_json,
+                        inputs_json=inputs_json,
+                        attempt_no=attempt_no,
+                        previous_job_id=previous_job_id,
+                        step_type=step_type,
+                    )
+                    await self._insert_execution_record_row(
+                        job_id=job_id,
+                        record_index=1,
+                        record_type=record_type,
+                        payload=record_payload or {},
+                        created_at=created_at,
+                    )
+                except BaseException:
+                    self._in_explicit_txn = False
+                    with contextlib.suppress(Exception):
+                        await self._conn.execute("ROLLBACK")
+                    raise
+                self._in_explicit_txn = False
+                await self._conn.execute("COMMIT")
+            return
+        await self._insert_job_row(
+            job_id=job_id,
+            turn_id=turn_id,
+            session_id=session_id,
+            kind=kind,
+            step_id=step_id,
+            iteration=iteration,
+            seq=seq,
+            provider=provider,
+            agent=agent,
+            workdir=workdir,
+            conversation=conversation,
+            thought_level=thought_level,
+            model=model,
+            prompt_json=prompt_json,
+            status=status,
+            created_at=created_at,
+            wait_kind=wait_kind,
+            waiting_request_json=waiting_request_json,
+            inputs_json=inputs_json,
+            attempt_no=attempt_no,
+            previous_job_id=previous_job_id,
+            step_type=step_type,
+        )
+        await self._commit()
+
+    async def _insert_job_row(
+        self,
+        *,
+        job_id: str,
+        turn_id: str,
+        session_id: str,
+        kind: str,
+        step_id: str,
+        iteration: int,
+        seq: int,
+        provider: str,
+        agent: str | None,
+        workdir: str,
+        conversation: str | None,
+        thought_level: str | None,
+        model: str | None,
+        prompt_json: str,
+        status: str,
+        created_at: str,
+        wait_kind: str | None,
+        waiting_request_json: str | None,
+        inputs_json: str | None,
+        attempt_no: int | None,
+        previous_job_id: str | None,
+        step_type: str | None,
+    ) -> None:
+        """The raw job insert (no commit; shared by the plain and the transactional paths)."""
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
@@ -1247,7 +1359,32 @@ class Store:
                 step_type,
             ),
         )
-        await self._commit()
+
+    async def _insert_execution_record_row(
+        self,
+        *,
+        job_id: str,
+        record_index: int,
+        record_type: str,
+        payload: dict[str, Any],
+        created_at: str,
+    ) -> None:
+        """The raw execution record insert (no commit; shared by the transactional paths).
+
+        The caller has validated the record type and the payload at the write
+        entry (insert_execution_record / the transactional methods).
+        """
+        await self._conn.execute(
+            "INSERT INTO job_execution_records(job_id, record_index, record_type,"
+            " created_at, payload_json) VALUES (?, ?, ?, ?, ?)",
+            (
+                job_id,
+                record_index,
+                record_type,
+                created_at,
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         """Take the job row by id (None when absent)."""
@@ -1392,6 +1529,78 @@ class Store:
             row = await cursor.fetchone()
         return json.loads(row[0]) if row is not None else None
 
+    async def _latest_execution_record(
+        self, job_id: str, record_type: str
+    ) -> tuple[int, dict[str, Any]] | None:
+        """The job's latest record of this type as (record_index, payload); None when absent.
+
+        The question actually being answered (the latest human_requested), not
+        the first one — a two-phase wait asks twice and each answer matches its
+        own question.
+        """
+        async with self._conn.execute(
+            "SELECT record_index, payload_json FROM job_execution_records"
+            " WHERE job_id = ? AND record_type = ?"
+            " ORDER BY record_index DESC LIMIT 1",
+            (job_id, record_type),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return int(row[0]), json.loads(row[1])
+
+    async def append_prompt_dispatch_records(
+        self,
+        job_id: str,
+        *,
+        purpose: str,
+        blocks: list[dict[str, Any]],
+        redactions: list[dict[str, Any]],
+        created_at: str,
+    ) -> None:
+        """Record one prompt dispatch of a job: the prepared display copy plus the send attempt, in one transaction.
+
+        Written at the common send entry, before the prompt frame goes out —
+        first the facts are saved, then the dispatch starts. The prepared
+        record carries purpose (initial / format_retry), the display block
+        copy and the redaction notes; the attempted record references the
+        prepared one. An attempt does not mean the provider received anything.
+        A crash before this call leaves no records (nothing was sent either);
+        a crash after it leaves the known facts without any reception claim.
+        """
+        prepared_payload = {"purpose": purpose, "blocks": blocks, "redactions": redactions}
+        _validate_execution_payload("prompt_prepared", prepared_payload)
+        prepared_index = await self.max_execution_record_index(job_id) + 1
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await self._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                await self._insert_execution_record_row(
+                    job_id=job_id,
+                    record_index=prepared_index,
+                    record_type="prompt_prepared",
+                    payload=prepared_payload,
+                    created_at=created_at,
+                )
+                await self._insert_execution_record_row(
+                    job_id=job_id,
+                    record_index=prepared_index + 1,
+                    record_type="prompt_dispatch_attempted",
+                    payload={"prepared_record_index": prepared_index},
+                    created_at=created_at,
+                )
+            except BaseException:
+                self._in_explicit_txn = False
+                with contextlib.suppress(Exception):
+                    await self._conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await self._conn.execute("COMMIT")
+
     async def max_execution_record_index(self, job_id: str) -> int:
         """The job's largest persisted record_index (0 when the job has no records).
 
@@ -1469,21 +1678,73 @@ class Store:
         ) as cursor:
             return await cursor.fetchone() is not None
 
-    async def complete_human_job(self, job_id: str, *, finished_at: str) -> bool:
+    async def complete_human_job(
+        self, job_id: str, *, finished_at: str, answer: dict[str, Any] | None = None
+    ) -> bool:
         """A human submit lands: waiting_human -> completed (a state guard against duplicate submits).
 
         The submit endpoint has already written the enum entry value into the artifacts
         table; the job row no longer carries an output_json column.
         Returns False when the job is no longer waiting (a duplicate / late submit).
+
+        answer (the submitted value or text plus the answer source, e.g.
+        {"value": "通过", "source": "user"} / {"text": "...", "source":
+        "default"}) appends the human_answered execution record in the same
+        transaction as the completion — the answer and the state it explains
+        land together. The record's question reference and phase come from the
+        job's latest human_requested record (the question actually answered);
+        when the job has no such record (a wait that started before recording
+        existed), only the completion is written.
         """
-        cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'completed', finished_at = ?,"
-            " wait_kind = NULL, waiting_request_json = NULL"
-            " WHERE job_id = ? AND status = 'waiting_human'",
-            (finished_at, job_id),
-        )
-        await self._commit()
-        return bool(cursor.rowcount)
+        if answer is None:
+            cursor = await self._conn.execute(
+                "UPDATE jobs SET status = 'completed', finished_at = ?,"
+                " wait_kind = NULL, waiting_request_json = NULL"
+                " WHERE job_id = ? AND status = 'waiting_human'",
+                (finished_at, job_id),
+            )
+            await self._commit()
+            return bool(cursor.rowcount)
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await self._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                cursor = await self._conn.execute(
+                    "UPDATE jobs SET status = 'completed', finished_at = ?,"
+                    " wait_kind = NULL, waiting_request_json = NULL"
+                    " WHERE job_id = ? AND status = 'waiting_human'",
+                    (finished_at, job_id),
+                )
+                applied = bool(cursor.rowcount)
+                if applied:
+                    question = await self._latest_execution_record(job_id, "human_requested")
+                    if question is not None:
+                        question_index, question_payload = question
+                        record_payload = {
+                            "request_record_index": question_index,
+                            "phase": question_payload.get("phase"),
+                            **answer,
+                        }
+                        _validate_execution_payload("human_answered", record_payload)
+                        await self._insert_execution_record_row(
+                            job_id=job_id,
+                            record_index=question_index + 1,
+                            record_type="human_answered",
+                            payload=record_payload,
+                            created_at=finished_at,
+                        )
+            except BaseException:
+                self._in_explicit_txn = False
+                with contextlib.suppress(Exception):
+                    await self._conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await self._conn.execute("COMMIT")
+            return applied
 
     async def cancel_waiting_human_job(self, job_id: str, *, finished_at: str) -> bool:
         """A wait cancellation lands: waiting_human -> cancelled (a state guard, §4.10.3).
@@ -1501,21 +1762,69 @@ class Store:
         await self._commit()
         return bool(cursor.rowcount)
 
-    async def switch_waiting_human_request(self, job_id: str, *, waiting_request_json: str) -> bool:
+    async def switch_waiting_human_request(
+        self,
+        job_id: str,
+        *,
+        waiting_request_json: str,
+        record_payload: dict[str, Any] | None = None,
+    ) -> bool:
         """The follow-up phase of a two-phase human step: replace the wait payload of a still-waiting job.
 
         The verdict submit picked an input_values member, so the same job keeps
         waiting — now for the follow-up text (the new payload carries phase
         = "input"). The status guard makes a concurrent submit / cancel lose
         the race cleanly. Returns False when the job is no longer waiting.
+
+        record_payload (the new question's phase / title / options / inputs)
+        appends the second human_requested execution record in the same
+        transaction — the follow-up question is its own record, it never
+        overwrites the first one. Appended only when the job already has a
+        human_requested record (a wait that started before recording existed
+        keeps its record-free history; half a question pair is never written).
         """
-        cursor = await self._conn.execute(
-            "UPDATE jobs SET waiting_request_json = ?"
-            " WHERE job_id = ? AND status = 'waiting_human'",
-            (waiting_request_json, job_id),
-        )
-        await self._commit()
-        return bool(cursor.rowcount)
+        if record_payload is None:
+            cursor = await self._conn.execute(
+                "UPDATE jobs SET waiting_request_json = ?"
+                " WHERE job_id = ? AND status = 'waiting_human'",
+                (waiting_request_json, job_id),
+            )
+            await self._commit()
+            return bool(cursor.rowcount)
+        _validate_execution_payload("human_requested", record_payload)
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await self._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                cursor = await self._conn.execute(
+                    "UPDATE jobs SET waiting_request_json = ?"
+                    " WHERE job_id = ? AND status = 'waiting_human'",
+                    (waiting_request_json, job_id),
+                )
+                applied = bool(cursor.rowcount)
+                if applied:
+                    question = await self._latest_execution_record(job_id, "human_requested")
+                    if question is not None:
+                        question_index, _ = question
+                        await self._insert_execution_record_row(
+                            job_id=job_id,
+                            record_index=question_index + 1,
+                            record_type="human_requested",
+                            payload=record_payload,
+                            created_at=now_ts(),
+                        )
+            except BaseException:
+                self._in_explicit_txn = False
+                with contextlib.suppress(Exception):
+                    await self._conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await self._conn.execute("COMMIT")
+            return applied
 
     async def resume_waiting_agent_job(self, job_id: str) -> bool:
         """The wait of an agent question is answered: waiting_human -> running (a state guard).

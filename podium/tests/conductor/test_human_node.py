@@ -144,7 +144,15 @@ async def materialize_submission(
             created_at=now_ts(),
             chain_turn_ids=[turn_id],
         )
-    assert await store.complete_human_job(job["job_id"], finished_at=now_ts())
+    # The endpoint's answer record: the chosen value for an enum step, the
+    # submitted text otherwise (source user; the question's phase and
+    # reference come from the job's question record inside the store)
+    answer = (
+        {"value": verdict, "source": "user"}
+        if contract is not None and verdict is not None
+        else {"text": text, "source": "user"}
+    )
+    assert await store.complete_human_job(job["job_id"], finished_at=now_ts(), answer=answer)
     await store.insert_message(
         turn_id=turn_id,
         session_id="cs_h",
@@ -615,3 +623,69 @@ async def test_human_job_records_step_type(store) -> None:
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_human_wait_records_its_question(store) -> None:
+    """The question lands with the job row (one human_requested record): the
+    phase is filled even for the single question form (a wait with options is
+    a choice), and the answer lands with the completion (the answer's source
+    and the question's phase included)."""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template()
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    assert job["step_type"] == "human"
+    records = await store.list_execution_records(job["job_id"])
+    assert [(r["record_index"], r["record_type"]) for r in records] == [(1, "human_requested")]
+    request = records[0]["payload"]
+    assert request["phase"] == "choice"
+    assert request["title"] == "等待人工确认"
+    assert request["options"] == ["通过", "驳回"]
+    # Wrap up: the answer record references the question and carries its phase
+    await materialize_submission(
+        store,
+        turn_id,
+        text="同意发布",
+        verdict="通过",
+        contract=template["steps"]["gate"]["outputs"][0],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    await asyncio.wait_for(task, timeout=5)
+    records = await store.list_execution_records(job["job_id"])
+    assert [r["record_type"] for r in records] == ["human_requested", "human_answered"]
+    answered = records[1]["payload"]
+    assert answered["request_record_index"] == 1
+    assert answered["phase"] == "choice"
+    assert answered["value"] == "通过"
+    assert answered["source"] == "user"
+
+
+@pytest.mark.asyncio
+async def test_free_text_wait_records_input_phase(store) -> None:
+    """A human step without an enum entry asks a free input question: the
+    record's phase is input (filled, never left unset)."""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template(
+        entry="note",
+        steps={"note": {"type": "human", "config": "请写明诉求"}},
+        transitions=[{"from": "note", "when": {"status": "completed"}, "to": None}],
+    )
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    records = await store.list_execution_records(job["job_id"])
+    assert len(records) == 1 and records[0]["record_type"] == "human_requested"
+    assert records[0]["payload"]["phase"] == "input"
+    assert records[0]["payload"]["options"] == []
+    await materialize_submission(
+        store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "请自动修复登录问题", "verdict": None})
+    await asyncio.wait_for(task, timeout=5)
+    records = await store.list_execution_records(job["job_id"])
+    answered = records[1]["payload"]
+    assert answered["phase"] == "input"
+    assert answered["text"] == "请自动修复登录问题"
+    assert answered["source"] == "user"

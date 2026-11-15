@@ -694,6 +694,20 @@ class Engine:
                     # jobs.provider is always set (NOT NULL): a human step declares no provider,
                     # so the session default provider is stored (or an empty string as a placeholder)
                     human_provider = default_provider or ""
+                    # The request fact is composed once and saved twice in the same
+                    # shape: the banner payload (waiting_request_json) and the
+                    # job's first execution record (the question asked). A wait
+                    # with options is a choice question, one without is a free
+                    # input; the phase field is filled even for the single
+                    # question form.
+                    waiting_payload = declared_waiting_request(step, inputs=banner_inputs)
+                    request_record_payload = {
+                        "phase": waiting_payload.get("phase")
+                        or ("choice" if waiting_payload.get("options") else "input"),
+                        "title": str(waiting_payload.get("title") or ""),
+                        "options": list(waiting_payload.get("options") or []),
+                        "inputs": list(waiting_payload.get("inputs") or []),
+                    }
                     await self._store.insert_job(
                         job_id=job_id,
                         turn_id=turn_id,
@@ -719,15 +733,15 @@ class Engine:
                         # client renders the full banner from it; see
                         # human_request.declared_waiting_request
                         wait_kind=WAIT_KIND_DECLARED,
-                        waiting_request_json=json.dumps(
-                            declared_waiting_request(step, inputs=banner_inputs),
-                            ensure_ascii=False,
-                        ),
+                        waiting_request_json=json.dumps(waiting_payload, ensure_ascii=False),
                         # The template branch is the type fact: a human step never
                         # spawns, so the branch condition itself fixes step_type
                         # (jobs.provider stays the session-default placeholder and
                         # must not be read as the step type)
                         step_type="human",
+                        # The question lands with the job row, never after it
+                        record_type="human_requested",
+                        record_payload=request_record_payload,
                     )
                     # the turn stays running (§4.10.3: the session-occupied semantics during the wait)
                     await self._store.update_turn(turn_id, status="running")
@@ -773,7 +787,13 @@ class Engine:
                             created_at=now_ts(),
                             chain_turn_ids=[turn_id],
                         )
-                        await self._store.complete_human_job(job_id, finished_at=now_ts())
+                        # The answer fact lands with the completed state: the
+                        # auto-picked choice is an answer with its own source
+                        await self._store.complete_human_job(
+                            job_id,
+                            finished_at=now_ts(),
+                            answer={"value": default_value, "source": "default"},
+                        )
                         await self._store.insert_message(
                             turn_id=turn_id,
                             session_id=session_id,
@@ -961,6 +981,16 @@ class Engine:
                             [{"name": step["items"], "present": True}], ensure_ascii=False
                         ),
                         step_type=FOR_EACH_TYPE,
+                        # The computation lands with the completed state: the
+                        # actual input source (list entry and its version) plus
+                        # this entry's output — the current item only, never
+                        # the whole list
+                        record_type="builtin_completed",
+                        record_payload={
+                            "step_type": FOR_EACH_TYPE,
+                            "inputs": [{"name": step["items"], "version": str(saved["version"])}],
+                            "output": output,
+                        },
                     )
                     await self._publish_job_frame(job_id)
                     await _mark_entered(item, merged_ids)
@@ -1042,6 +1072,25 @@ class Engine:
                         created_at=now,
                         inputs_json="[]",
                         step_type=LOOP_COUNT_DETECTOR_TYPE,
+                        # The computation lands with the completed state: the
+                        # watch parameters plus the actual count this entry
+                        # computed (the count is never recalculated on read)
+                        record_type="builtin_completed",
+                        record_payload={
+                            "step_type": LOOP_COUNT_DETECTOR_TYPE,
+                            "inputs": [
+                                {
+                                    "watch": watch,
+                                    "limit": limit,
+                                    "round_base": bases.get(current_step, 0),
+                                }
+                            ],
+                            "output": {
+                                "count": round_count,
+                                "total": iterations.get(watch, 0),
+                                "reached": reached,
+                            },
+                        },
                     )
                     await self._publish_job_frame(job_id)
                     # Entry backfill mark (same as the other step kinds: the job row exists)
@@ -1306,6 +1355,13 @@ class Engine:
                             job_provider=provider,
                             conversation=conversation,
                             orchestration=handle,
+                            # The dispatch record hides the injected server
+                            # address (the environment hint / the continuation
+                            # note embed it); nothing else in a step prompt is
+                            # a known-injected secret
+                            prompt_redaction_secrets=[
+                                ("server_address", getattr(self._runner, "server_base_url", ""))
+                            ],
                         )
                         handle.contexts.append(jctx)
                         info["jctx"] = jctx
@@ -2274,6 +2330,13 @@ class Engine:
             job_provider=provider,
             conversation=f"{step_id}__formatter",
             orchestration=orchestration,
+            # The dispatch record hides the two values the formatter prompt
+            # embeds: the receiving endpoint's submit credential and the
+            # injected server address
+            prompt_redaction_secrets=[
+                ("submit_token", submit_token),
+                ("server_address", getattr(self._runner, "server_base_url", "")),
+            ],
         )
         orchestration.contexts.append(jctx)
         branch_ctxs.append(jctx)

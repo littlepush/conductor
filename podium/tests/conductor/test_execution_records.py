@@ -13,6 +13,8 @@ cascade delete removes the records of the session's jobs.
 
 from __future__ import annotations
 
+import json
+
 import aiosqlite
 import pytest
 import pytest_asyncio
@@ -498,3 +500,232 @@ async def test_delete_session_cascade_removes_execution_records(store) -> None:
     kept = await store.list_execution_records("jb_keep")
     assert [r["record_index"] for r in kept] == [1]
     assert kept[0]["payload"] == builtin_payload()
+
+
+# ---- the recording layer (todo: capture at the send entry / atomic job records) ----
+
+
+@pytest.mark.asyncio
+async def test_insert_job_with_record_lands_both_in_one_call(store) -> None:
+    """insert_job with record_type / record_payload writes the job row and its
+    first record together; a bad payload leaves neither (one transaction)."""
+    await make_job(store, job_id="jb_plain")
+    with pytest.raises(ValueError, match="phase"):
+        await store.insert_job(
+            job_id="jb_h1",
+            turn_id="tn_r",
+            session_id="cs_r",
+            kind="step",
+            step_id="gate",
+            iteration=1,
+            seq=2,
+            provider="",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_json="",
+            status="waiting_human",
+            created_at=now_ts(),
+            step_type="human",
+            record_type="human_requested",
+            record_payload={"title": "no phase", "options": [], "inputs": []},
+        )
+    assert await store.get_job("jb_h1") is None
+    await store.insert_job(
+        job_id="jb_h2",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=3,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+        record_type="human_requested",
+        record_payload=requested_payload(),
+    )
+    job = await store.get_job("jb_h2")
+    assert job is not None and job["status"] == "waiting_human"
+    records = await store.list_execution_records("jb_h2")
+    assert [(r["record_index"], r["record_type"]) for r in records] == [(1, "human_requested")]
+    assert records[0]["payload"]["phase"] == "choice"
+
+
+@pytest.mark.asyncio
+async def test_prompt_dispatch_pair_is_recorded_atomically(store) -> None:
+    """append_prompt_dispatch_records writes the prepared record and the send
+    attempt referencing it as one unit; the next dispatch continues the
+    sequence; a bad payload writes nothing."""
+    job_id = await make_job(store)
+    await store.append_prompt_dispatch_records(
+        job_id,
+        purpose="initial",
+        blocks=[{"type": "text", "text": "hello"}],
+        redactions=[{"kind": "server_address", "occurrences": 1}],
+        created_at=now_ts(),
+    )
+    await store.append_prompt_dispatch_records(
+        job_id,
+        purpose="format_retry",
+        blocks=[{"type": "text", "text": "corrected"}],
+        redactions=[],
+        created_at=now_ts(),
+    )
+    records = await store.list_execution_records(job_id)
+    assert [(r["record_index"], r["record_type"]) for r in records] == [
+        (1, "prompt_prepared"),
+        (2, "prompt_dispatch_attempted"),
+        (3, "prompt_prepared"),
+        (4, "prompt_dispatch_attempted"),
+    ]
+    assert records[0]["payload"]["purpose"] == "initial"
+    assert records[1]["payload"] == {"prepared_record_index": 1}
+    assert records[2]["payload"]["purpose"] == "format_retry"
+    assert records[3]["payload"] == {"prepared_record_index": 3}
+    # A bad purpose fails validation and leaves nothing behind
+    with pytest.raises(ValueError, match="purpose"):
+        await store.append_prompt_dispatch_records(
+            job_id,
+            purpose="resend",
+            blocks=[],
+            redactions=[],
+            created_at=now_ts(),
+        )
+    assert await store.max_execution_record_index(job_id) == 4
+
+
+@pytest.mark.asyncio
+async def test_human_completion_writes_answer_record(store) -> None:
+    """complete_human_job with an answer writes the answered record referencing
+    the latest question, with the question's phase; the sequence continues."""
+    await make_job(store)
+    await store.insert_job(
+        job_id="jb_q",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+        record_type="human_requested",
+        record_payload=requested_payload(),
+    )
+    question_job = "jb_q"
+    assert await store.complete_human_job(
+        question_job,
+        finished_at=now_ts(),
+        answer={"value": "yes", "source": "default"},
+    )
+    records = await store.list_execution_records(question_job)
+    assert [(r["record_index"], r["record_type"]) for r in records] == [
+        (1, "human_requested"),
+        (2, "human_answered"),
+    ]
+    answered = records[1]["payload"]
+    assert answered == {
+        "request_record_index": 1,
+        "phase": "choice",
+        "value": "yes",
+        "source": "default",
+    }
+
+
+@pytest.mark.asyncio
+async def test_human_completion_without_question_records_nothing_extra(store) -> None:
+    """A wait that started before recording existed completes cleanly: the job
+    completes and no half answer record is written."""
+    await make_job(store)
+    await store.insert_job(
+        job_id="jb_legacy_answer",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+    )
+    assert await store.complete_human_job(
+        "jb_legacy_answer", finished_at=now_ts(), answer={"text": "late", "source": "user"}
+    )
+    job = await store.get_job("jb_legacy_answer")
+    assert job is not None and job["status"] == "completed"
+    assert await store.list_execution_records("jb_legacy_answer") == []
+
+
+@pytest.mark.asyncio
+async def test_followup_phase_appends_second_question(store) -> None:
+    """The two-phase switch appends the second human_requested record; a wait
+    without a first question (legacy) switches without writing half a pair."""
+    await make_job(store)
+    await store.insert_job(
+        job_id="jb_2p",
+        turn_id="tn_r",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+        record_type="human_requested",
+        record_payload=requested_payload(),
+    )
+    followup_payload = {"phase": "input", "title": "say more", "options": [], "inputs": []}
+    assert await store.switch_waiting_human_request(
+        "jb_2p",
+        waiting_request_json=json.dumps(followup_payload, ensure_ascii=False),
+        record_payload=followup_payload,
+    )
+    records = await store.list_execution_records("jb_2p")
+    assert [(r["record_index"], r["record_type"]) for r in records] == [
+        (1, "human_requested"),
+        (2, "human_requested"),
+    ]
+    assert records[1]["payload"]["phase"] == "input"
+    # Legacy: no first question -> the switch lands but no record is written
+    await make_job(store, job_id="jb_legacy_switch", turn_id="tn_legacy")
+    await store.insert_job(
+        job_id="jb_legacy_wait",
+        turn_id="tn_legacy",
+        session_id="cs_r",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=2,
+        provider="",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="",
+        status="waiting_human",
+        created_at=now_ts(),
+        step_type="human",
+    )
+    assert await store.switch_waiting_human_request(
+        "jb_legacy_wait",
+        waiting_request_json=json.dumps(followup_payload, ensure_ascii=False),
+        record_payload=followup_payload,
+    )
+    assert await store.list_execution_records("jb_legacy_wait") == []
