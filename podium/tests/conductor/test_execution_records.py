@@ -165,8 +165,25 @@ async def test_append_and_read_back_records(store) -> None:
 async def test_record_sequence_is_strict_from_one(store) -> None:
     """record_index numbers strictly from 1 without gaps: the first record of an
     empty job must be 1, and each next one must be max + 1 (a skipped or repeated
-    index is rejected, not just a non-positive one)."""
+    index is rejected, not just a non-positive one). The index must be a true
+    positive integer: True (equal to 1) and 1.0 (equal to 1) are rejected."""
     job_id = await make_job(store)
+    with pytest.raises(ValueError, match="record_index must be a positive integer"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=True,  # bool is not a record index, even though True == 1
+            record_type="builtin_completed",
+            payload=builtin_payload(),
+            created_at=now_ts(),
+        )
+    with pytest.raises(ValueError, match="record_index must be a positive integer"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=1.0,  # float is not a record index, even though 1.0 == 1
+            record_type="builtin_completed",
+            payload=builtin_payload(),
+            created_at=now_ts(),
+        )
     with pytest.raises(ValueError, match="expected 1, got 3"):
         await store.insert_execution_record(
             job_id=job_id,
@@ -242,9 +259,11 @@ async def test_payload_shape_is_validated_at_the_write_entry(store) -> None:
         ("human_answered", {**answered_payload(1), "phase": "reply"}, "phase"),
         ("human_answered", {**answered_payload(1), "source": "auto"}, "source"),
         ("human_answered", {**answered_payload(1), "value": None}, "value"),
-        # builtin_completed: step kind, actual inputs, computed output
+        # builtin_completed: built-in step kind, actual inputs, computed output
         ("builtin_completed", {"inputs": [], "output": None}, "step_type"),
         ("builtin_completed", {**builtin_payload(), "step_type": "formatter"}, "step_type"),
+        ("builtin_completed", {**builtin_payload(), "step_type": "agent"}, "step_type"),
+        ("builtin_completed", {**builtin_payload(), "step_type": "human"}, "step_type"),
         ("builtin_completed", {**builtin_payload(), "inputs": {}}, "inputs"),
         ("builtin_completed", {"step_type": "for_each", "inputs": []}, "output"),
     ]
@@ -320,6 +339,44 @@ async def test_references_must_target_earlier_records_of_the_same_job(store) -> 
         "prompt_dispatch_attempted",
         "human_requested",
         "human_answered",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_answered_phase_must_match_its_question(store) -> None:
+    """A human answer's phase must equal the referenced question's phase: a
+    free-input answer cannot claim a choice question (and the other way around);
+    a matching answer lands, and a two-phase wait records both stages."""
+    job_id = await make_job(store)
+    await append(store, job_id, "human_requested", requested_payload())  # phase choice
+    with pytest.raises(ValueError, match="must match the referenced question's phase"):
+        await store.insert_execution_record(
+            job_id=job_id,
+            record_index=2,
+            record_type="human_answered",
+            payload={**answered_payload(1), "phase": "input", "text": "free text"},
+            created_at=now_ts(),
+        )
+    # Matching phase lands
+    await append(store, job_id, "human_answered", answered_payload(1))
+    # The input stage of a two-phase wait: a new question, then its own answer
+    await append(
+        store, job_id, "human_requested", {**requested_payload(), "phase": "input", "options": []}
+    )
+    await append(
+        store,
+        job_id,
+        "human_answered",
+        {"request_record_index": 3, "phase": "input", "text": "details", "source": "user"},
+    )
+    answers = [
+        r
+        for r in await store.list_execution_records(job_id)
+        if r["record_type"] == "human_answered"
+    ]
+    assert [(r["record_index"], r["payload"]["phase"]) for r in answers] == [
+        (2, "choice"),
+        (4, "input"),
     ]
 
 

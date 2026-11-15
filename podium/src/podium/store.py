@@ -92,9 +92,14 @@ EXECUTION_RECORD_TYPES = frozenset(
     }
 )
 
-# The template step kinds (jobs.step_type domain; also the step_type field of a
-# builtin_completed record).
+# The template step kinds (the jobs.step_type domain written at job creation).
 TEMPLATE_STEP_TYPES = frozenset({"agent", "human", "for_each", "loop_count_detector"})
+
+# The built-in step kinds: the engine evaluates them without a provider. A
+# builtin_completed record is the computation result of one of these, so its
+# step_type field accepts only these two (an agent or human step has no
+# engine-side computation to record).
+BUILTIN_STEP_TYPES = frozenset({"for_each", "loop_count_detector"})
 
 
 def _validate_execution_payload(record_type: str, payload: Any) -> None:
@@ -162,9 +167,9 @@ def _validate_execution_payload(record_type: str, payload: Any) -> None:
                 "human_answered payload needs the chosen 'value' or the free 'text' as a string"
             )
     elif record_type == "builtin_completed":
-        if payload.get("step_type") not in TEMPLATE_STEP_TYPES:
+        if payload.get("step_type") not in BUILTIN_STEP_TYPES:
             raise ValueError(
-                "builtin_completed payload needs step_type set to a template step kind"
+                "builtin_completed payload needs step_type set to a built-in step kind"
             )
         if not isinstance(payload.get("inputs"), list):
             raise ValueError("builtin_completed payload needs inputs as a list")
@@ -1303,19 +1308,22 @@ class Store:
     ) -> None:
         """Append one execution record to a job (the only write entry of job_execution_records).
 
-        record_index must continue the job's record sequence exactly: records
+        record_index must be a true positive integer (bool and float are
+        rejected) and must continue the job's record sequence exactly: records
         number strictly from 1 without gaps, so each insert is
         max(existing) + 1 (the first insert must be 1). record_type must be
         one of EXECUTION_RECORD_TYPES, and the payload must match the shape
         that type requires (_validate_execution_payload); a send attempt must
         reference an earlier prompt_prepared record of the same job, and a
         human answer must reference an earlier human_requested record of the
-        same job. All of these checks live here, at the write entry, and
-        nowhere else; readers consume what was saved. The job must exist (the
-        table's foreign key enforces that at insert time). payload is stored
-        as its JSON text (ensure_ascii=False, so user and agent text stay
-        verbatim).
+        same job whose phase matches the answer's phase. All of these checks
+        live here, at the write entry, and nowhere else; readers consume what
+        was saved. The job must exist (the table's foreign key enforces that
+        at insert time). payload is stored as its JSON text
+        (ensure_ascii=False, so user and agent text stay verbatim).
         """
+        if not isinstance(record_index, int) or isinstance(record_index, bool):
+            raise ValueError("record_index must be a positive integer")
         if record_type not in EXECUTION_RECORD_TYPES:
             raise ValueError(
                 f"unknown execution record type: {record_type!r}"
@@ -1328,20 +1336,32 @@ class Store:
                 "record_index must continue the job's record sequence strictly from 1"
                 f" without gaps: expected {expected_index}, got {record_index}"
             )
-        if record_type == "prompt_dispatch_attempted" and not await self._execution_record_exists(
-            job_id, payload["prepared_record_index"], "prompt_prepared"
+        if (
+            record_type == "prompt_dispatch_attempted"
+            and await self._execution_record_payload(
+                job_id, payload["prepared_record_index"], "prompt_prepared"
+            )
+            is None
         ):
             raise ValueError(
                 "prepared_record_index must reference an earlier prompt_prepared"
                 " record of the same job"
             )
-        if record_type == "human_answered" and not await self._execution_record_exists(
-            job_id, payload["request_record_index"], "human_requested"
-        ):
-            raise ValueError(
-                "request_record_index must reference an earlier human_requested"
-                " record of the same job"
+        if record_type == "human_answered":
+            request_payload = await self._execution_record_payload(
+                job_id, payload["request_record_index"], "human_requested"
             )
+            if request_payload is None:
+                raise ValueError(
+                    "request_record_index must reference an earlier human_requested"
+                    " record of the same job"
+                )
+            if request_payload.get("phase") != payload["phase"]:
+                raise ValueError(
+                    "the answered phase must match the referenced question's phase"
+                    f" ({payload['phase']!r} answered a"
+                    f" {request_payload.get('phase')!r} question)"
+                )
         await self._conn.execute(
             "INSERT INTO job_execution_records(job_id, record_index, record_type,"
             " created_at, payload_json) VALUES (?, ?, ?, ?, ?)",
@@ -1355,16 +1375,22 @@ class Store:
         )
         await self._commit()
 
-    async def _execution_record_exists(
+    async def _execution_record_payload(
         self, job_id: str, record_index: int, record_type: str
-    ) -> bool:
-        """Whether the job has a record with this index and type (the reference target of a send attempt / human answer)."""
+    ) -> dict[str, Any] | None:
+        """The stored payload of the job's record with this index and type (None when absent).
+
+        The reference target of a send attempt / human answer: existence proves
+        the reference points at an earlier record of the same job, and the
+        payload carries the question's phase for the answer match.
+        """
         async with self._conn.execute(
-            "SELECT 1 FROM job_execution_records"
+            "SELECT payload_json FROM job_execution_records"
             " WHERE job_id = ? AND record_index = ? AND record_type = ?",
             (job_id, record_index, record_type),
         ) as cursor:
-            return await cursor.fetchone() is not None
+            row = await cursor.fetchone()
+        return json.loads(row[0]) if row is not None else None
 
     async def max_execution_record_index(self, job_id: str) -> int:
         """The job's largest persisted record_index (0 when the job has no records).
