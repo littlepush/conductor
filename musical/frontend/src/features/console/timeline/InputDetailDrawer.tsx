@@ -11,6 +11,7 @@
 // job.execution_revision 变大时增量续读（已打开才读，按 record_index 去重）。
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Icon } from "../../../components/icons";
 import { listExecutionRecords } from "../../../lib/api/turns";
@@ -123,6 +124,7 @@ function recordBody(record: ExecutionRecord): string | null {
   const payload = record.payload as {
     blocks?: unknown;
     text?: unknown;
+    title?: unknown;
     output?: unknown;
     value?: unknown;
   };
@@ -138,6 +140,10 @@ function recordBody(record: ExecutionRecord): string | null {
   }
   if (typeof payload.text === "string" && payload.text.trim()) {
     return payload.text;
+  }
+  // human_requested 的提问文本在 title 字段（requested 记录的载荷契约）
+  if (typeof payload.title === "string" && payload.title.trim()) {
+    return payload.title;
   }
   if (payload.output != null && typeof payload.output === "object") {
     const parts: string[] = [];
@@ -217,7 +223,9 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
   const summary = job.execution_summary ?? null;
   const title = drawerTitle(job);
 
-  return (
+  // 渲染到 document.body：抽屉挂在时间线子树里会被上级的层叠上下文困住
+  // （文件查看器等后绘制的面板盖在抽屉上面），门户逃出所有祖先层叠上下文。
+  return createPortal(
     <div className={styles.overlay}>
       <div className={styles.drawer} role="dialog" aria-label={`Input detail · ${title}`}>
         <div className={styles.header}>
@@ -259,7 +267,8 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
