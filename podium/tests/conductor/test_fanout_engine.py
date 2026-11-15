@@ -1164,3 +1164,190 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)
+
+
+@pytest.mark.asyncio
+async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> None:
+    """Task #235: an interrupted parallel wave continues ALL its broken branches.
+    plan_a and plan_b were entered (jobs in flight) when the turn was interrupted —
+    both re-run whole in their original wave, judge receives one arrival per branch,
+    and the turn converges. Completed branches (brief) never re-run."""
+    from podium.conductor.resume import decide_resume
+
+    template = compete_template()
+    template["on_abnormal_exit"] = "resume"
+    template["steps"]["brief"]["mode"] = "parallel"
+    # The previous turn: brief completed, the fan-out entered plan_a / plan_b
+    # (activation rows entered, jobs in flight), then the interruption
+    prev_turn_id = new_turn_id()
+    await store.insert_turn(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        status="failed",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    await store.update_turn(prev_turn_id, error_code="user_cancel", finished_at=now_ts())
+    await store.insert_job(
+        job_id="job_brief",
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        kind="step",
+        step_id="brief",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="brief",
+        thought_level=None,
+        prompt_json="p",
+        status="completed",
+        created_at=now_ts(),
+    )
+    await store.insert_message(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        message_id="m_brief",
+        role="assistant",
+        origin="agent",
+        content_blocks=[{"type": "text", "text": "任务书全文"}],
+        content_text="任务书全文",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id="job_brief",
+    )
+    await store.upsert_artifact(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        name="brief.step_response",
+        job_id="job_brief",
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        content="任务书全文",
+        created_at=now_ts(),
+    )
+    await store.record_transition_with_activations(
+        turn_id=prev_turn_id,
+        from_job_id="job_brief",
+        step_id="brief",
+        matched=0,
+        detail_json="{}",
+        next_step_id="plan_a",
+        created_at=now_ts(),
+        activations=[
+            {
+                "seq": 1,
+                "wave_seq": 1,
+                "source_job_id": "job_brief",
+                "target_step_id": "plan_a",
+                "state": "entered",
+                "created_at": now_ts(),
+            },
+            {
+                "seq": 2,
+                "wave_seq": 1,
+                "source_job_id": "job_brief",
+                "target_step_id": "plan_b",
+                "state": "entered",
+                "created_at": now_ts(),
+            },
+        ],
+    )
+    # The two in-flight branch jobs the interruption left incomplete
+    await store.insert_job(
+        job_id="job_plan_a",
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        kind="step",
+        step_id="plan_a",
+        iteration=1,
+        seq=2,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="plan_a",
+        thought_level=None,
+        prompt_json="p",
+        status="incomplete",
+        created_at=now_ts(),
+    )
+    await store.insert_job(
+        job_id="job_plan_b",
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        kind="step",
+        step_id="plan_b",
+        iteration=1,
+        seq=3,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="plan_b",
+        thought_level=None,
+        prompt_json="p",
+        status="incomplete",
+        created_at=now_ts(),
+    )
+    prev_row = await store.get_turn(prev_turn_id)
+    plan, reason = await decide_resume(
+        store, template=template, prev_turn=prev_row, new_turn_id=new_turn_id()
+    )
+    assert plan is not None, reason
+    # The last broken job is plan_b (primary); plan_a rides along as an extra start
+    assert plan.start_step == "plan_b"
+    assert plan.extra_starts == ["plan_a"]
+
+    # The new turn resumes: BOTH broken branches re-run and judge converges
+    new_turn_id_row = new_turn_id()
+    await store.insert_turn(
+        turn_id=new_turn_id_row,
+        session_id="cs_f",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_json=json.dumps(template, ensure_ascii=False),
+        resumed_from=prev_turn_id,
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "plan_a", (["方案 A"], "completed"))
+    runner.script("step", "plan_b", (["方案 B"], "completed"))
+    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
+    await engine.run_turn(
+        turn_id=new_turn_id_row,
+        session_id="cs_f",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row = await store.get_turn(new_turn_id_row)
+    assert row is not None and row["status"] == "completed"
+    step_ids = [
+        j["step_id"] for j in await store.list_jobs_by_turn(new_turn_id_row) if j["kind"] == "step"
+    ]
+    # brief does NOT re-run; both broken branches do; judge runs exactly once
+    assert sorted(step_ids) == ["judge", "plan_a", "plan_b"]
+    # Both re-entered branches read the brief artifact (snapshot, non-consuming)
+    assert "## brief.step_response\n任务书全文" in step_execution(runner, "plan_a")["prompt"]
+    assert "## brief.step_response\n任务书全文" in step_execution(runner, "plan_b")["prompt"]
+    # judge sees both branches' outputs — one arrival per branch, none duplicated
+    judge_prompt = step_execution(runner, "judge")["prompt"]
+    assert judge_prompt.count("## plan_a.step_response") == 1
+    assert judge_prompt.count("## plan_b.step_response") == 1
+    # The old entered activation rows stay entered (re-entry registers no rows)
+    old_rows = await store.list_job_activations_by_turn(prev_turn_id)
+    assert all(a["state"] == "entered" for a in old_rows)

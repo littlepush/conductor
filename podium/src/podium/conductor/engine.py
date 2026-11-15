@@ -1640,12 +1640,12 @@ class Engine:
                 None  # the first settled terminal state (the first-finishing branch wins)
             )
             activation_rows: list[dict] = []
-            start_step: str = template["entry"]
+            start_steps: list[str] = [template["entry"]]
             resume_job = None
             if resume_job_id is not None:
                 # C5 recovery: continue from the submitted waiting_human job (transition evaluation onward, no replay)
                 resume_row = await self._store.get_job(resume_job_id)
-                start_step = resume_row["step_id"]
+                start_steps = [resume_row["step_id"]]
                 jobs.extend(await self._store.list_jobs_by_turn(turn_id))
                 seq_box["value"] = max((j["seq"] for j in jobs), default=0)
                 resume_job = resume_job_id
@@ -1653,8 +1653,12 @@ class Engine:
                 # Dimension-two continuation: start running from the broken step; the
                 # "previous step output" section is rebuilt from the activation
                 # registrations (multi-source list or single-source output; a broken
-                # entry step has no source and the whole section is omitted)
-                start_step = resume_plan.start_step
+                # entry step has no source and the whole section is omitted).
+                # Task #235: an interrupted parallel wave continues ALL its broken
+                # branches — extra_starts become their own start items below
+                start_steps = [resume_plan.start_step, *resume_plan.extra_starts]
+                seen: set[str] = set()
+                start_steps = [s for s in start_steps if not (s in seen or seen.add(s))]
             if resume_job is not None or resume_plan is not None:
                 # Iteration counts are rebuilt along the continuation chain
                 # (accumulated over every link; the loop-check steps read them)
@@ -1683,39 +1687,51 @@ class Engine:
                         else await self._store.list_job_activations_by_turn(stale_turn_id)
                     )
                     stale_pending.extend(row for row in rows if row["state"] == ACTIVATION_PENDING)
-            # Enqueue the start item (entry step / continuation start step): no
-            # activation registration; the continuation start step reuses the wave
+            # Enqueue the start item(s) (entry step / continuation start steps): no
+            # activation registration; a continuation start step reuses the wave
             # number of its activation row (including pending activation rows of the
-            # old run); an ordinary entry is wave 0
-            start_wave = 0
-            for row in reversed(activation_rows + stale_pending):
-                if row["target_step_id"] == start_step and row["state"] in (
-                    ACTIVATION_PENDING,
-                    ACTIVATION_ENTERED,
-                ):
-                    start_wave = row["wave_seq"]
-                    break
-            wave_modes.setdefault(start_wave, "serial")
-            start_item: dict = {
-                "activation_id": None,
-                "step": start_step,
-                "wave_seq": start_wave,
-                "apply_bridge": bridge is not None,
-                # The continuation start entry reads its declared inputs non-consuming
-                # (the broken step gets back exactly what it saw in the previous link
-                # turn; see _run_branch snapshot_inputs)
-                "snapshot_inputs": resume_plan is not None,
-            }
-            if resume_job is not None:
-                start_item["resume_job"] = resume_job
-            queue.append(start_item)
+            # old run); an ordinary entry is wave 0. Task #235: every broken branch
+            # of an interrupted parallel wave gets its own start item, attributed to
+            # its original wave; the wave's mode is seeded from the fan-out source
+            # step's mode (the same seeding the pending restore below uses)
+            for start_index, start_step in enumerate(start_steps):
+                start_wave = 0
+                start_wave_mode = "serial"
+                for row in reversed(activation_rows + stale_pending):
+                    if row["target_step_id"] == start_step and row["state"] in (
+                        ACTIVATION_PENDING,
+                        ACTIVATION_ENTERED,
+                    ):
+                        start_wave = row["wave_seq"]
+                        source_job = (
+                            await self._store.get_job(row["source_job_id"])
+                            if row["source_job_id"]
+                            else None
+                        )
+                        start_wave_mode = _step_mode(str((source_job or {}).get("step_id") or ""))
+                        break
+                wave_modes.setdefault(start_wave, start_wave_mode)
+                start_item: dict = {
+                    "activation_id": None,
+                    "step": start_step,
+                    "wave_seq": start_wave,
+                    "apply_bridge": bridge is not None,
+                    # The continuation start entry reads its declared inputs non-consuming
+                    # (the broken step gets back exactly what it saw in the previous link
+                    # turn; see _run_branch snapshot_inputs)
+                    "snapshot_inputs": resume_plan is not None,
+                }
+                if resume_job is not None and start_index == 0:
+                    start_item["resume_job"] = resume_job
+                queue.append(start_item)
             # All old pending activations are restored (decision #21: the ready
             # queue and the wait sets are rebuilt from the activation registrations):
-            # the start step's old activation rows are consumed by the start item
+            # the start steps' old activation rows are consumed by the start items
             # (backfilled entered, not enqueued again); the other targets are
             # enqueued in restoration order, with the arrival payloads and the
             # activation set back-queried from the source job (the forward-join
             # wait decision's view)
+            start_set = set(start_steps)
             for row in stale_pending:
                 target = row["target_step_id"]
                 source_job = (
@@ -1736,8 +1752,8 @@ class Engine:
                 # incomplete cancellation scope); see the plan document "Known
                 # approximations" R2/R5
                 wave_parent.setdefault(row["wave_seq"], None)
-                if target == start_step:
-                    # The start step's old activation rows are consumed by the start item: backfill entered to
+                if target in start_set:
+                    # The start steps' old activation rows are consumed by the start items: backfill entered to
                     # avoid being misjudged as unconsumed on a later continuation
                     await self._store.update_job_activation_state(row["id"], ACTIVATION_ENTERED)
                     continue

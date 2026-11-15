@@ -71,7 +71,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`pause`（缺省，挂起等待人工应答，同一 turn 从等待处继续，§8.3）/ `terminate`（问题直接作为回复交付给用户，不等待应答）。缺省值由 terminate 改为 pause（Issue #91）：一次提问不该静默终止整个编排，且简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧默认 terminate 的模板请显式声明该属性。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
-| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤路由评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
+| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤路由评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。parallel 模板可声明 `on_abnormal_exit: "resume"`（Task #235 起支持：中断的分流轮按断开步骤组全分支接续，§8.5.2） |
 | `routing` | 规则列表 | 否 | 该步骤唯一的出向规则表（§4.1）：有序规则列表，每条 `{"when": true / "otherwise" / [routingCondition, …], "to": …, "continue": bool?}`，routingCondition 按名引用本步骤声明的类型化条目（合取）；无路由表 = 终态步骤 |
 
 ### 2.3 agent 步骤的 providers 候选列表（多 provider 顺序切换；已交付）
@@ -947,8 +947,10 @@ turn 异常收尾（§8.4）之后，用户在同一个会话里再输入一次�
 3. 存在**断开步骤**；
 4. **模板快照一致**：新输入解析出的模板与上一环 turn 存的模板快照完全一致
    （模板被修订过就不接续——旧流程不接续，避免快照可复现性被破坏）；
-5. 接续链长度未超上限（`max_resume_depth`，缺省 3）；
-6. 断开步骤声明的产物 key 在接续链上都有值。
+5. 接续链长度未超上限（`max_resume_depth`，缺省 3）。
+
+（历史上还有第 6 条「断开步骤声明的产物 key 在链上都有值」；该守卫已随
+omit-if-missing 规则移除——没有值的 key 是合法提示词，不是坏接续。）
 
 #### 8.5.2 断开步骤
 
@@ -961,6 +963,12 @@ job 完成但因人工请求终止（产出只是问题原文，步骤的业务�
 - 停在终态步骤（没有路由表）的 turn 不可接续；
 - job 正常完成、只是全部路由表未命中（`no_transition`）而失败的 turn，
   目标已达成，同样不可接续。
+
+**断开步骤组（Task #235）**：parallel 分流轮被中断时，轮内**所有**目标未
+达成且尚有后续路径的分支都是断开步骤——接续计划携带主断开步骤（推导优先
+级不变）加其余断开分支（extra starts），引擎把它们全部重新放入就绪队列、
+各归原波。已完成的分支绝不重跑；被中断分支的部分 agent 输出不可恢复，该分
+支整体重跑（与串行接续同语义）。
 
 T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步骤**（voided
 忽略）——分支间隙中断（全部 job 已终态，但分流轮里还有未进入的分支激活）
@@ -986,21 +994,26 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
   - 上一环 turn 里**全部未消费的 pending 激活都恢复进就绪队列**（按登记
     顺序，等待集合一并按激活登记重建）：起跑步骤自己的旧激活行由起跑项
     消费（补标 entered），兄弟分支的旧激活逐条恢复执行——不会只恢复第一
-    条而静默丢掉其余分支。
+    条而静默丢掉其余分支；
+  - **已进入但未完成的分支按断开步骤组全部重入**（Task #235）：每个断开
+    分支各得一个起跑项、归属原波（波模式按分流来源步骤推导），输入同样
+    非消费快照读取；重入不登记新激活行，for_each 游标不受影响。已知近似
+    （沿用 T3 移交结论 R2/R5）：重建波的父子关系记为空，接续后再触发
+    join=any 的子树取消时，取消范围不含这些重建波——结果仍正确收尾，仅
+    取消范围不完整。
 
 #### 8.5.4 产物与循环预算的继承
 
 - **产物跨 turn 继承**（仅限接续链内）：断开步骤声明的 key 取接续链上最近一次
-  写入的值；某个声明的 key 在链上确实没有值时，接续条件不满足，按 restart
-  处理（防御性检查，正常不会发生）。
+  写入的值；链上没有值的 key 按 omit-if-missing 规则省略（首跑 / 返工入口的
+  合法形态，不是坏接续——旧版「缺值即 restart」的防御检查已随该规则移除）。
 - **append 的累积范围是「本接续链内」**（原先是「本 turn 内」）：接续链是同一
   逻辑流程的分段执行，append 产物在链上连续累积。
 - **循环预算跨接续连续消耗**：预算按接续链上**全部环节**的转移审计累计重建
   （与既有恢复路径同一机制：按 `step_id + matched` 重建计数）。逐环只取最近
   一环会丢掉更早环节的计数，因此必须累计。
 - **「路径必经」的静态保证在接续场景下依然成立**：模板结构未变，写入者仍在
-  本模板内，只是实际执行发生在链上的前一个 turn；运行期由「声明的 key 在链
-  上没有值 → 按 restart 处理」这条防御检查补上。
+  本模板内，只是实际执行发生在链上的前一个 turn。
 
 #### 8.5.5 接续链长度上限
 
@@ -1055,7 +1068,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（内置布尔条目 loop）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制）；模板级 `max_parallel` 必须是 1–8 的整数；同一分流轮的目标之间（同表规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
+| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（内置布尔条目 loop）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；模板级 `max_parallel` 必须是 1–8 的整数；同一分流轮的目标之间（同表规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
 | 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 

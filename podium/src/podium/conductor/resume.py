@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from podium.conductor.turn_exit import ABNORMAL_EXIT_HUMAN_REQUEST, classify_turn_exit
@@ -85,7 +85,7 @@ def resolve_max_resume_depth(template: dict) -> int:
 
 @dataclass
 class ResumePlan:
-    """The continuation plan: from which step the new turn starts.
+    """The continuation plan: from which step(s) the new turn starts.
 
     Artifacts and loop budgets do not travel with the plan — the engine reads
     them on the fly along the continuation chain, and the chain's composition
@@ -96,10 +96,17 @@ class ResumePlan:
     continuation start entry reads the declared keys non-consuming (the step
     gets back exactly what it saw in the previous link turn, including values
     it consumed back then).
+
+    extra_starts (Task #235): the remaining broken branches of the same
+    interrupted parallel wave. An entered-but-unfinished branch re-runs whole
+    (its partial agent output died with the process); the engine re-enters
+    every extra step in its original wave. Empty for serial flows — the
+    primary start_step alone reproduces the previous behavior exactly.
     """
 
     start_step: str
     reason: str = ""
+    extra_starts: list[str] = field(default_factory=list)
 
 
 async def chain_turn_ids(store, turn_id: str) -> list[str]:
@@ -221,57 +228,75 @@ def same_template_snapshot(prev_turn: dict[str, Any], template: dict) -> bool:
     return old == template
 
 
-def template_has_parallel_step(template: dict) -> bool:
-    """Whether any step of the template declares mode=parallel.
-
-    Fan-out rounds break several branches at once, so no single broken step
-    can be derived and the resume semantics are not designed for them (the
-    same conclusion the static validation draws for the declared attribute,
-    templates.py). Used as an objective no-resume condition in decide_resume.
-    """
-    steps = template.get("steps")
-    if not isinstance(steps, dict):
-        return False
-    return any(isinstance(step, dict) and step.get("mode") == "parallel" for step in steps.values())
-
-
-async def find_disconnected_step(
+async def find_disconnected_steps(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
-) -> str | None:
-    """Derive the broken step (None when there is none = not continuable).
+) -> tuple[list[str], list[str]]:
+    """Derive the broken steps: (start steps, extra start steps) — ([], []) when not continuable.
 
-    The T2-split extension (§4.2.4): the broken step = the step that is
-    unfinished (goal not reached) ∪ the target steps of unconsumed pending
-    activations. The latter covers "interrupted in a branch gap" — the last
-    step job has finished its evaluation, but there are still unentered branch
-    activations in its fan-out wave (voided ignored), the flow is parked on
-    these branches, can still be continued as usual, and is not misjudged as
-    restart.
+    The primary reading (unchanged behavior): the start step = the first
+    continuable target of unconsumed pending activations (registration order),
+    else the last step job whose goal was not reached and that still has a
+    follow-up path (the T2-split extension and the for_each same-entry rule
+    live here). The remaining pending targets are NOT part of the plan — the
+    engine's pending-activation restore path re-enters them with their
+    arrival payloads (decision #21).
+
+    extra_starts (Task #235): the OTHER steps whose last job did not reach its
+    goal — the entered-but-unfinished branches of an interrupted parallel
+    wave. Each of them re-runs whole in its original wave; steps whose goal
+    was reached never re-run. for_each steps only ever enter through the
+    primary rule (their same-entry / cursor semantics are a last-job rule),
+    so they never become extra starts.
     """
-    # 1) Targets of unconsumed pending activations (voided ignored; take the first continuable one in registration order)
     rows = await store.list_job_activations_by_turn(prev_turn["turn_id"])
+    start: str | None = None
+    # 1) Targets of unconsumed pending activations (voided ignored; the first continuable one in registration order)
     for row in rows:
         if row.get("state") != "pending":
             continue
         step_id = str(row.get("target_step_id") or "")
         if step_id and has_outgoing_transition(template, step_id):
-            return step_id
-    # 2) The existing reading: a step whose goal was not reached at the abnormal ending and that still has a follow-up path
+            start = step_id
+            break
     jobs = await store.list_jobs_by_turn(prev_turn["turn_id"])
-    if not jobs:
-        return None
     step_jobs = [job for job in jobs if job.get("kind") == "step"] or jobs
-    last = step_jobs[-1]
-    if (template.get("steps") or {}).get(last.get("step_id"), {}).get("type") == "for_each":
-        return str(last["step_id"])
-    step_id = str(last.get("step_id") or "")
-    if not step_id:
-        return None
-    if not has_outgoing_transition(template, step_id):
-        return None
-    if goal_reached(last, exit_kind):
-        return None
-    return step_id
+    if start is None and step_jobs:
+        # 2) The existing reading: the last step job's goal was not reached and it
+        # still has a follow-up path (the for_each same-entry rule short-circuits
+        # the goal / follow-up checks)
+        last = step_jobs[-1]
+        last_sid = str(last.get("step_id") or "")
+        if (template.get("steps") or {}).get(last_sid, {}).get("type") == "for_each" or (
+            last_sid
+            and has_outgoing_transition(template, last_sid)
+            and not goal_reached(last, exit_kind)
+        ):
+            start = last_sid
+    if start is None:
+        # Not continuable at all (no broken step): restart, exactly as before —
+        # extras alone never rescue a turn the primary reading gave up on
+        return [], []
+    # 3) The other broken branches (Task #235): last job per step, not completed,
+    # follow-up path still declared; order follows job seq. The criterion is the
+    # plain completed status — NOT goal_reached: the human-request special case
+    # (completed but the goal was not reached) belongs to the asking job, which
+    # the primary reading already picks as the start; applying it to siblings
+    # would re-run every step that had finished before the question
+    last_by_step: dict[str, dict[str, Any]] = {}
+    for job in step_jobs:
+        sid = str(job.get("step_id") or "")
+        if sid:
+            last_by_step[sid] = job
+    extras: list[str] = []
+    for sid, job in last_by_step.items():
+        if sid == start or not has_outgoing_transition(template, sid):
+            continue
+        if (template.get("steps") or {}).get(sid, {}).get("type") == "for_each":
+            continue
+        if str(job.get("status") or "") == "completed":
+            continue
+        extras.append(sid)
+    return [start], extras
 
 
 async def decide_resume(
@@ -293,16 +318,20 @@ async def decide_resume(
     2. the most recent turn in the session ended abnormally;
     3. a broken step exists (goal not reached and still has outgoing transitions);
     4. the template snapshot is fully identical to the previous link turn;
-    5. the continuation chain length has not exceeded the cap;
-    6. the template has no parallel steps (fan-out resume is not designed).
+    5. the continuation chain length has not exceeded the cap.
+
+    Parallel waves are continuable since Task #235: the plan carries the
+    entered-but-unfinished branches as extra_starts and the engine re-enters
+    every broken branch of the interrupted wave (completed branches never
+    re-run; pending siblings keep the pending-activation restore path).
 
     ignore_mode_declaration=True skips condition 1: it is set by the startup
     auto-continue (Issue #234), where the input is not a user decision — a
     service restart is an infrastructure event, and recovery must try to
     continue from the broken step regardless of how the template wants USER
     re-entry handled. The remaining conditions stay objective: a template
-    revised across the restart, a missing broken step, an over-long chain, or
-    a parallel fan-out still falls back to restart, with the reason logged.
+    revised across the restart, a missing broken step, or an over-long chain
+    still falls back to restart, with the reason logged.
 
     The former "the artifact keys declared by the broken step all have values"
     guard is gone: since the omit-if-missing rule, a key without a value is a
@@ -313,11 +342,6 @@ async def decide_resume(
         and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME
     ):
         return None, "the template does not declare on_abnormal_exit=resume"
-    if template_has_parallel_step(template):
-        return None, (
-            "the template has parallel steps (several branches breaking at once have no "
-            "single broken step to continue from); handled as restart"
-        )
     if not prev_turn:
         return None, "the session has no previous link turn"
     exit_kind = classify_turn_exit(prev_turn)
@@ -335,9 +359,11 @@ async def decide_resume(
         return None, (
             f"the continuation chain is too long: it would have {prospective_length} turns, limit is {limit}"
         )
-    step_id = await find_disconnected_step(store, prev_turn, template, exit_kind)
-    if step_id is None:
+    starts, extras = await find_disconnected_steps(store, prev_turn, template, exit_kind)
+    if not starts:
         return None, "the previous link turn has no broken step to continue from"
-    reason = f"continue from broken step {step_id} (previous link turn {prev_turn['turn_id']})"
+    step_ids = [*starts, *extras]
+    listing = ", ".join(step_ids)
+    reason = f"continue from broken step(s) {listing} (previous link turn {prev_turn['turn_id']})"
     logger.info("turn %s decided as continuation: %s", new_turn_id, reason)
-    return ResumePlan(start_step=step_id, reason=reason), reason
+    return ResumePlan(start_step=starts[0], extra_starts=extras, reason=reason), reason

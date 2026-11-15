@@ -399,15 +399,42 @@ async def test_decide_resume_ignore_mode_declaration_still_needs_snapshot(store)
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_rejects_parallel_template(store) -> None:
-    """Parallel fan-out has no single broken step to continue from: not resumable —
-    for user inputs (the declaration is also statically rejected) and for the
-    startup recovery alike (an objective no-resume condition, Issue #234)."""
+async def test_decide_resume_continues_all_broken_parallel_branches(store) -> None:
+    """Task #235: an interrupted parallel wave continues ALL its broken branches —
+    the plan carries every entered-but-unfinished step; completed branches never
+    re-run. Both paths (declared resume and the startup recovery) get the same
+    multi-branch plan."""
     await make_session(store)
-    template = make_template()
-    template["steps"]["b"]["mode"] = "parallel"
+    # a -> b -> c -> d with the wave around b/c parallel: b and c both have a
+    # follow-up path, so both broken branches are continuable
+    template = {
+        "name": "t",
+        "version": 1,
+        "entry": "a",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": "c"}],
+            },
+            "c": {
+                "provider": "fake",
+                "config": "做 C",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": "d"}],
+            },
+            "d": {"provider": "fake", "config": "做 D"},
+        },
+    }
     prev = await make_turn(store, "t1", template=template)
-    await add_job(store, "t1", step_id="a", status="failed")
+    # a completed (goal reached, never re-runs); b and c entered-but-unfinished
+    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
+    await add_job(store, "t1", step_id="b", seq=2, status="incomplete")
+    await add_job(store, "t1", step_id="c", seq=3, status="incomplete")
     plan, reason = await decide_resume(
         store,
         template=template,
@@ -415,13 +442,32 @@ async def test_decide_resume_rejects_parallel_template(store) -> None:
         new_turn_id="t2",
         ignore_mode_declaration=True,
     )
-    assert plan is None
-    assert "parallel" in reason
-    # The declared path is rejected the same way (belt and braces: legacy rows
-    # that predate the static validation get the same protection)
-    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t3")
-    assert plan is None
-    assert "parallel" in reason
+    assert plan is not None
+    # c is the last broken job -> primary; b is the other broken branch -> extra
+    assert plan.start_step == "c"
+    assert plan.extra_starts == ["b"]
+    assert "b" in reason and "c" in reason
+    # The declared path yields the same multi-branch plan
+    plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t3")
+    assert plan is not None
+    assert plan.start_step == "c"
+    assert plan.extra_starts == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_serial_flow_has_no_extra_starts(store) -> None:
+    """Serial flows keep the exact previous shape: a single start step, no extras
+    (a completed earlier step is never an extra; the primary is the broken last job)."""
+    await make_session(store)
+    template = make_template()
+    prev = await make_turn(store, "t1", template=template)
+    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
+    await add_job(store, "t1", step_id="b", seq=2, status="failed")
+    plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None
+    assert plan.start_step == "b"
+    assert plan.extra_starts == []
 
 
 @pytest.mark.asyncio
