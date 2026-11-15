@@ -314,17 +314,24 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
   // execution_revision 恒为 0 的 job（旧服务端 / 历史作业没有记录）：靠
   // job 对象本身的变化（状态更新、重连恢复的 jobs 重读）重读 after=0，
   // 刷新状态驱动的抽屉内容；无新记录时重读只是幂等刷新。
+  // 首页仍在拉取时 job 更新：挂起一次重读（挂起标记），首页落定后消费——
+  // 否则 effect 先记下 job 变化又因 loading 退出，落定后不再触发。
   const revision = job.execution_revision ?? 0;
   const lastJobRef = useRef(job);
+  const pendingZeroRefreshRef = useRef(false);
   useEffect(() => {
     void (async () => {
       const current = stateRef.current;
       const jobChanged = lastJobRef.current !== job;
       lastJobRef.current = job;
       if (current.phase !== "ready") {
+        if (jobChanged && revision === 0) {
+          pendingZeroRefreshRef.current = true;
+        }
         return;
       }
       if (revision > current.revision) {
+        pendingZeroRefreshRef.current = false;
         if (current.hasMore) {
           await fetchPage(current.nextAfter, "append");
           return;
@@ -333,9 +340,12 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
         await fetchPage(last ? last.record_index : 0, "append");
         return;
       }
-      // 修订号不变且 job 对象更新（状态翻转 / 重连恢复）：无记录的 job
-      // 重读一次首页刷新内容
-      if (jobChanged && current.revision === 0) {
+      // 修订号不变且 job 对象更新（状态翻转 / 重连恢复 / 首页拉取期间
+      // 挂起的更新）：无记录的 job 重读一次首页刷新内容
+      const needsRefresh =
+        (jobChanged || pendingZeroRefreshRef.current) && current.revision === 0;
+      pendingZeroRefreshRef.current = false;
+      if (needsRefresh) {
         await fetchPage(0, "replace");
       }
     })();

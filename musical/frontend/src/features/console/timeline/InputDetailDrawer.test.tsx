@@ -138,23 +138,18 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
   });
 
   it("has_more 时给出 Load more 并在点击后翻页追加（record_index 去重）", async () => {
-    // job.execution_revision 与首页 revision 一致：不触发自动链式补读
-    const localJob = makeJob({ execution_revision: 1 });
+    // 首页按接口上限填满 50 条（revision = 最大索引 50），has_more 指向 51；
+    // job.execution_revision 与首页一致：不触发自动链式补读
+    const localJob = makeJob({ execution_revision: 50 });
+    const firstPageItems = Array.from({ length: 50 }, (_, i) => ({
+      job_id: "jb_1",
+      record_index: i + 1,
+      record_type: "prompt_prepared",
+      created_at: "2026-11-14T10:00:00",
+      payload: { purpose: "initial", blocks: [{ type: "text", text: `record ${i + 1}` }], redactions: [] },
+    }));
     listExecutionRecords.mockResolvedValueOnce(
-      page({
-        items: [
-          {
-            job_id: "jb_1",
-            record_index: 1,
-            record_type: "prompt_prepared",
-            created_at: "2026-11-14T10:00:00",
-            payload: { purpose: "initial", blocks: [{ type: "text", text: "page one" }], redactions: [] },
-          },
-        ],
-        next_after: 1,
-        has_more: true,
-        revision: 2,
-      }),
+      page({ items: firstPageItems, next_after: 50, has_more: true, revision: 50 }),
     );
     renderDrawer(localJob);
     // 等首页渲染出现 Load more，再为翻页准备第二页的桩
@@ -164,21 +159,21 @@ describe("InputDetailDrawer 记录平铺（agent）", () => {
         items: [
           {
             job_id: "jb_1",
-            record_index: 2,
+            record_index: 51,
             record_type: "prompt_prepared",
             created_at: "2026-11-14T10:00:20",
             payload: { purpose: "format_retry", blocks: [{ type: "text", text: "page two" }], redactions: [] },
           },
         ],
-        next_after: 2,
+        next_after: 51,
         has_more: false,
-        revision: 2,
+        revision: 51,
       }),
     );
     fireEvent.click(screen.getByText("Load more"));
     await waitFor(() => { expect(screen.getByText("page two")).toBeTruthy(); });
     // 首页的重复记录不重复渲染
-    expect(screen.getAllByText("page one")).toHaveLength(1);
+    expect(screen.getAllByText("record 1")).toHaveLength(1);
     expect(screen.queryByText("Load more")).toBeNull();
   });
 
@@ -474,24 +469,18 @@ describe("InputDetailDrawer 增量链式补读", () => {
   });
 
   it("追加分页失败：提示错误并可重试", async () => {
-    const localJob = makeJob({ execution_revision: 1 });
+    // 首页按接口上限填满 50 条（revision = 最大索引 50），has_more 指向 51；
+    // job.execution_revision 与首页一致：不触发自动链式补读
+    const localJob = makeJob({ execution_revision: 50 });
+    const firstPageItems = Array.from({ length: 50 }, (_, i) => ({
+      job_id: "jb_1",
+      record_index: i + 1,
+      record_type: "prompt_prepared",
+      created_at: "2026-11-14T10:00:00",
+      payload: { purpose: "initial", blocks: [{ type: "text", text: `record ${i + 1}` }], redactions: [] },
+    }));
     listExecutionRecords
-      .mockResolvedValueOnce(
-        page({
-          items: [
-            {
-              job_id: "jb_1",
-              record_index: 1,
-              record_type: "prompt_prepared",
-              created_at: "2026-11-14T10:00:00",
-              payload: { purpose: "initial", blocks: [{ type: "text", text: "page one" }], redactions: [] },
-            },
-          ],
-          next_after: 1,
-          has_more: true,
-          revision: 1,
-        }),
-      );
+      .mockResolvedValueOnce(page({ items: firstPageItems, next_after: 50, has_more: true, revision: 50 }));
     renderDrawer(localJob);
     await waitFor(() => { expect(screen.getByText("Load more")).toBeTruthy(); });
     listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
@@ -499,21 +488,21 @@ describe("InputDetailDrawer 增量链式补读", () => {
     await waitFor(() => { expect(screen.getByText("Could not load the next page.")).toBeTruthy(); });
     // 追加失败后 Retry 顶替 Load more（同一请求不重复给两个按钮）
     expect(screen.queryByText("Load more")).toBeNull();
-    expect(screen.getByText("page one")).toBeTruthy();
+    expect(screen.getByText("record 1")).toBeTruthy();
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [
           {
             job_id: "jb_1",
-            record_index: 2,
+            record_index: 51,
             record_type: "prompt_prepared",
             created_at: "2026-11-14T10:00:20",
             payload: { purpose: "format_retry", blocks: [{ type: "text", text: "page two" }], redactions: [] },
           },
         ],
-        next_after: 2,
+        next_after: 51,
         has_more: false,
-        revision: 3,
+        revision: 51,
       }),
     );
     fireEvent.click(screen.getByText("Retry"));
@@ -646,5 +635,32 @@ describe("InputDetailDrawer execution_revision 增量更新", () => {
     await waitFor(() => { expect(screen.getByText(/after reconnect/)).toBeTruthy(); });
     const lastCall = listExecutionRecords.mock.calls[listExecutionRecords.mock.calls.length - 1];
     expect(lastCall[4]).toBe(1);
+  });
+});
+
+describe("InputDetailDrawer 修订 0 的时序竞态", () => {
+  it("首页拉取期间 job 更新：首页落定后消费挂起的 after=0 重读", async () => {
+    // 第一次请求挂起（首页尚未落定）；期间 job 对象更新（状态翻转 /
+    // 重连恢复）——挂起的重读要在首页落定后消费
+    let resolveFirst: ((value: ExecutionRecordsPage) => void) | null = null;
+    listExecutionRecords.mockImplementationOnce(
+      () => new Promise<ExecutionRecordsPage>((resolve) => { resolveFirst = resolve; }),
+    );
+    listExecutionRecords.mockResolvedValueOnce(page({ revision: 0 }));
+    const runningJob = makeJob({ status: "running", execution_revision: 0 });
+    const { rerender } = render(
+      <InputDetailDrawer job={runningJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    // 等首次请求发出（resolveFirst 已被捕获），job 更新发生在拉取期间
+    await waitFor(() => { expect(listExecutionRecords).toHaveBeenCalledTimes(1); });
+    const updatedJob = makeJob({ status: "cancelled", execution_revision: 0 });
+    rerender(
+      <InputDetailDrawer job={updatedJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    // 首页落定：挂起的重读触发第二次请求
+    resolveFirst!(page({ revision: 0 }));
+    await waitFor(() => { expect(listExecutionRecords).toHaveBeenCalledTimes(2); });
+    const secondCall = listExecutionRecords.mock.calls[1];
+    expect(secondCall[4]).toBe(0);
   });
 });
