@@ -537,3 +537,112 @@ describe("InputDetailDrawer 关闭与焦点", () => {
     document.body.removeChild(opener);
   });
 });
+
+describe("InputDetailDrawer execution_revision 增量更新", () => {
+  it("job 帧更新 execution_revision 后增量补读（after=本地最大索引，去重合并）", async () => {
+    const baseJob = makeJob({ execution_revision: 3 });
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "record one" }], redactions: [] },
+          },
+        ],
+        next_after: 1,
+        has_more: false,
+        revision: 3,
+      }),
+    );
+    const { rerender } = render(
+      <InputDetailDrawer job={baseJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    await waitFor(() => { expect(screen.getByText("record one")).toBeTruthy(); });
+    // job 帧到达：execution_revision 3 → 5（对象随 entry.jobs 更新）
+    const updatedJob = { ...baseJob, execution_revision: 5 };
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:10",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "record two" }], redactions: [] },
+          },
+          {
+            job_id: "jb_1",
+            record_index: 3,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:20",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "record three" }], redactions: [] },
+          },
+        ],
+        next_after: 3,
+        has_more: false,
+        revision: 5,
+      }),
+    );
+    rerender(
+      <InputDetailDrawer job={updatedJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    await waitFor(() => { expect(screen.getByText("record two")).toBeTruthy(); });
+    expect(screen.getByText("record three")).toBeTruthy();
+    expect(screen.getByText("record one")).toBeTruthy();
+    // 增量读取从本地最大索引起（after = 1，本地最大 record_index）
+    const lastCall = listExecutionRecords.mock.calls[listExecutionRecords.mock.calls.length - 1];
+    expect(lastCall[4]).toBe(1);
+  });
+
+  it("重连恢复（jobs REST 重读）后抽屉拿到更高修订的 job 对象并补读", async () => {
+    // 首次打开：旧对象 revision 2（重连前），首页只返回到 revision 2
+    const staleJob = makeJob({ execution_revision: 2 });
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "before reconnect" }], redactions: [] },
+          },
+        ],
+        next_after: 1,
+        has_more: false,
+        revision: 2,
+      }),
+    );
+    const { rerender } = render(
+      <InputDetailDrawer job={staleJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    await waitFor(() => { expect(screen.getByText("before reconnect")).toBeTruthy(); });
+    // 重连恢复：jobs 重读返回更高修订的 job（含 execution_revision 6）
+    const recoveredJob = makeJob({ execution_revision: 6 });
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:30",
+            payload: { purpose: "format_retry", blocks: [{ type: "text", text: "after reconnect" }], redactions: [] },
+          },
+        ],
+        next_after: 2,
+        has_more: false,
+        revision: 6,
+      }),
+    );
+    rerender(
+      <InputDetailDrawer job={recoveredJob} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    await waitFor(() => { expect(screen.getByText(/after reconnect/)).toBeTruthy(); });
+    const lastCall = listExecutionRecords.mock.calls[listExecutionRecords.mock.calls.length - 1];
+    expect(lastCall[4]).toBe(1);
+  });
+});

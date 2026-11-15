@@ -1820,3 +1820,59 @@ describe("drawerTitle 抽屉标题", () => {
     expect(drawerTitle(job)).toBe("Human · gate · a1");
   });
 });
+
+describe("setJobs 重连恢复的修订保护", () => {
+  const turn = makeTurn({ template_name: "FeatureDevelop" });
+
+  function jobWithRevision(jobId: string, revision: number, overrides: Partial<Job> = {}): Job {
+    return makeJob({
+      job_id: jobId,
+      step_id: "gate",
+      status: "running",
+      execution_revision: revision,
+      input_availability: "recorded",
+      execution_summary: {
+        type: "agent",
+        availability: "recorded",
+        latest_prompt_record_index: 2,
+        prompt_state: "dispatch_attempted",
+        repair_count: 0,
+        input_count: 2,
+      },
+      ...overrides,
+    });
+  }
+
+  it("REST 快照的旧修订不覆盖 WS 帧先送到的更高修订（含摘要）", () => {
+    const liveJob = jobWithRevision("jb_1", 5);
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [liveJob] }));
+    const staleSnapshot = [jobWithRevision("jb_1", 3)];
+    const next = setJobs(timeline, turn.turn_id, staleSnapshot);
+    const kept = next.turns[turn.turn_id].jobs.find((item) => item.job_id === "jb_1");
+    expect(kept?.execution_revision).toBe(5);
+    expect(kept?.execution_summary?.availability).toBe("recorded");
+    expect(kept?.input_availability).toBe("recorded");
+  });
+
+  it("REST 快照的更高修订正常替换（重连恢复拿到新数据）", () => {
+    const liveJob = jobWithRevision("jb_1", 3, { status: "running" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [liveJob] }));
+    const freshSnapshot = [
+      jobWithRevision("jb_1", 5, { status: "completed", duration_ms: 1200 }),
+      jobWithRevision("jb_2", 1),
+    ];
+    const next = setJobs(timeline, turn.turn_id, freshSnapshot);
+    const jobs = next.turns[turn.turn_id].jobs;
+    expect(jobs).toHaveLength(2);
+    expect(jobs.find((item) => item.job_id === "jb_1")?.execution_revision).toBe(5);
+    expect(jobs.find((item) => item.job_id === "jb_1")?.status).toBe("completed");
+  });
+
+  it("旧服务端（无 execution_revision）维持整批替换", () => {
+    const liveJob = makeJob({ job_id: "jb_1", status: "running" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [liveJob] }));
+    const snapshot = [makeJob({ job_id: "jb_1", status: "completed", duration_ms: 5 })];
+    const next = setJobs(timeline, turn.turn_id, snapshot);
+    expect(next.turns[turn.turn_id].jobs[0].status).toBe("completed");
+  });
+});

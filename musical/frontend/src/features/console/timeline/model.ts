@@ -760,13 +760,31 @@ function applyQueueFrame(state: SessionTimeline, frame: QueueFrame): SessionTime
 // ---------- REST 补齐（store 调用） ----------
 
 /** 整批替换某 turn 的 jobs（历史拉取）。 */
+/**
+ * 整批替换某 turn 的 jobs（历史拉取 / 重连恢复的 REST 快照）。
+ * 修订保护（api.md §4.2：前端不得用旧 REST 响应覆盖更高 revision）：按
+ * job_id 对齐合并，存量 job 的 execution_revision 高于快照同名 job（WS 帧
+ * 先把新记录送到了）时保留存量对象——摘要与记录读取不被旧快照回退；旧
+ * 服务端不发 execution_revision（两侧 undefined）时维持整批替换。
+ */
 export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): SessionTimeline {
   const entry = state.turns[turnId];
   if (!entry) {
     return state;
   }
-  const sorted = [...jobs].sort(compareJobs);
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: sorted } } };
+  const merged = [...jobs].sort(compareJobs).map((incoming) => {
+    const existing = entry.jobs.find((item) => item.job_id === incoming.job_id);
+    if (!existing) {
+      return incoming;
+    }
+    const existingRevision = existing.execution_revision;
+    const incomingRevision = incoming.execution_revision;
+    if (existingRevision != null && incomingRevision != null && existingRevision > incomingRevision) {
+      return existing;
+    }
+    return incoming;
+  });
+  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: merged } } };
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */
