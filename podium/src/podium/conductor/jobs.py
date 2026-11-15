@@ -457,6 +457,17 @@ class JobRunner:
                 f"{STARTUP_TIMEOUT_SECONDS:.0f}s and the job was terminated; retry the "
                 f"turn, and if it repeats check the provider CLI",
             )
+        if (
+            status == "cancelled"
+            and getattr(ctx, "orchestration", None) is not None
+            and ctx.orchestration.shutdown_requested
+        ):
+            # A restart is not a user decision (Issue #231): a suspended baton
+            # reports a cancelled stop_reason as the server kills it — land the
+            # interrupted state instead, so the shutdown leaves exactly the
+            # data a hard kill + recovery would and the startup auto-continue
+            # picks the turn up.
+            status, error_code, error_message = "incomplete", "server_restarted", None
         logger.info(
             "job %s process exited: exit=%s -> %s (stop_reason=%s)",
             ctx.job_id,

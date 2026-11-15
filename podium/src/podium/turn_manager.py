@@ -1306,13 +1306,16 @@ class TurnManager:
     async def recover_on_startup(self) -> int:
         """Startup recovery (D14): mark all non-terminal turns and non-terminal jobs as incomplete.
 
-        Must be called before listening starts. The turn rows found non-terminal
-        are remembered (same predicate as the batch mark) — auto_continue_restarted
-        republishes those sessions after the server is ready.
+        Must be called before listening starts. After the batch mark, the
+        interrupted turns are selected (incomplete + server_restarted, the
+        newest per session — this covers both the turns the mark just wrote and
+        the ones a graceful shutdown already wrote itself, Issue #231) and
+        remembered — auto_continue_restarted republishes those sessions after
+        the server is ready.
         """
-        self._restarted_turns = await self._store.select_interrupted_turns()
         count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
         job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
+        self._restarted_turns = await self._store.select_interrupted_turns()
         # 工具调用的启动结算随 tool_calls 表移除：客户端按 turn 终态帧结算
         if count or job_count:
             logger.warning(
@@ -1420,12 +1423,13 @@ class TurnManager:
         next startup drain) and makes a second call return immediately
         (idempotent). Orchestration turns additionally get user_cancel_requested
         on their handles: after the current job's reconciliation the engine stops
-        evaluating transitions and the turn ends as cancelled (the existing cancel
-        path, zero engine changes). Exception (Issue #225): a turn whose only
-        in-flight jobs are declared human-step waits is left untouched — it
-        survives the restart still waiting (the documented §4.10.3 behavior,
-        which a shutdown-time cancel used to make unreachable for every normal
-        restart).
+        evaluating transitions. The stop lands as the interrupted state
+        (incomplete + error_code=server_restarted, Issue #231) — a restart is
+        not a user decision, so it must never read as one, and the startup
+        auto-continue picks these turns up exactly like hard-kill recoveries.
+        Exception (Issue #225): a turn whose only in-flight jobs are declared
+        human-step waits is left untouched — it survives the restart still
+        waiting (the documented §4.10.3 behavior), continued by a human submit.
 
         After the processes exit, the reconciliation tasks must still finish
         (the finalize write must complete before the database closes), joined
@@ -1452,21 +1456,24 @@ class TurnManager:
         # designed to survive a restart (templates.md §8.3 startup-recovery
         # exception). Such turns are left untouched at shutdown — the turn stays
         # running, the job stays waiting_human, and after the restart the human
-        # can still submit (the engine's no-waiter resume path). Turns with a
-        # live process or an agent_question wait keep the previous close-out:
-        # waiters do not wake by themselves, so wake them with None and each
-        # engine closes per its own path (the waiting job lands cancelled / a
-        # submitted one continues with the submit result), keeping the close-out
-        # wait below bounded; the same loop sets the user-cancel flag on the
-        # orchestration handles so the engine stops advancing after the current
-        # jobs reach their terminal states
+        # can still submit (the engine's no-waiter resume path). Every other
+        # turn (a live process or an agent_question wait) is stopped and lands
+        # the interrupted state, not a user cancel (Issue #231): the engine
+        # stops advancing through the same cancel flag, but shutdown_requested
+        # makes the terminal write incomplete + server_restarted, so a restart
+        # leaves identical data whether the process died gracefully or was
+        # killed, and the startup auto-continue picks every interrupted session
+        # up (a cancelled turn reads as a user decision and is never continued)
         preserved: set[str] = set()
         for turn_id in {ctx.turn_id for ctx in active if ctx.orchestration is not None}:
             if await self._is_pure_declared_wait(turn_id):
                 preserved.add(turn_id)
+        interrupted: set[str] = set()
         for ctx in active:
             if ctx.orchestration is not None and ctx.turn_id not in preserved:
                 ctx.orchestration.user_cancel_requested = True
+                ctx.orchestration.shutdown_requested = True
+                interrupted.add(ctx.turn_id)
                 self._engine.abandon_human_waiters(ctx.turn_id)
         try:
             async with asyncio.timeout(timeout):
@@ -1503,6 +1510,15 @@ class TurnManager:
                     self._reconcile_task_timeout,
                     ", ".join(unfinished),
                 )
+        # Uniform interrupted-state bookkeeping (Issue #231): jobs of the
+        # shutdown-interrupted turns that the process-exit reconciliation landed
+        # as incomplete carry no error code — give them server_restarted so the
+        # shutdown path leaves exactly the data a hard kill + recovery would
+        # (scoped to this shutdown's turn ids, never touching history rows)
+        if interrupted:
+            await self._store.mark_interrupted_jobs_error_code(
+                sorted(interrupted), error_code="server_restarted"
+            )
 
     # ---- queries ----
 

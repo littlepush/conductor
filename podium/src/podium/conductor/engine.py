@@ -181,6 +181,12 @@ class OrchestrationHandle:
     def __init__(self) -> None:
         self.user_cancel_requested = False
         self.deadline_exceeded = False
+        # Issue #231: the stop came from the server shutting down, not from the
+        # user. The engine stops advancing exactly like a user cancel, but the
+        # terminal write is the interrupted state (incomplete +
+        # error_code=server_restarted) so the restart recovery / auto-continue
+        # treat it as interrupted work instead of a user decision.
+        self.shutdown_requested = False
         self.contexts: list[ActiveTurn] = []
 
 
@@ -794,10 +800,19 @@ class Engine:
                     if payload is None:
                         # The wait was terminated (cancel API / wave cancellation /
                         # turn-level timeout wake): guardedly land cancelled — if a
-                        # submit landed concurrently, continue as completed
-                        applied = await self._store.cancel_waiting_human_job(
-                            job_id, finished_at=now_ts()
-                        )
+                        # submit landed concurrently, continue as completed.
+                        # A shutdown wake lands the interrupted state instead
+                        # (Issue #231): a restart is not a user decision, so the
+                        # wait must survive into the recovery / auto-continue world
+                        # as server_restarted, never as cancelled.
+                        if handle.shutdown_requested:
+                            applied = await self._store.interrupt_waiting_human_job(
+                                job_id, error_code="server_restarted", finished_at=now_ts()
+                            )
+                        else:
+                            applied = await self._store.cancel_waiting_human_job(
+                                job_id, finished_at=now_ts()
+                            )
                         if applied:
                             await self._publish_job_frame(job_id)
                     job_row = await self._store.get_job(job_id)
@@ -1869,11 +1884,17 @@ class Engine:
                             active_steps.discard(info["step"])
                         continue
                     if halt["kind"] == "cancel":
+                        # A shutdown stop lands the interrupted state, not a user
+                        # cancel (Issue #231): the restart recovery and the startup
+                        # auto-continue only pick up incomplete + server_restarted,
+                        # and a turn the server itself stopped must never read as a
+                        # user decision.
                         await self._finalize_turn(
                             handle=handle,
                             turn_id=turn_id,
                             session_id=session_id,
-                            status="cancelled",
+                            status="incomplete" if handle.shutdown_requested else "cancelled",
+                            error_code="server_restarted" if handle.shutdown_requested else None,
                             jobs=jobs,
                             template=template,
                         )

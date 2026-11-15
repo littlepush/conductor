@@ -1043,20 +1043,49 @@ class Store:
         await self._commit()
         return cursor.rowcount or 0
 
-    async def select_interrupted_turns(self) -> list[dict[str, Any]]:
-        """Read the non-terminal turns a restart interrupted, before the batch mark.
+    async def mark_interrupted_jobs_error_code(
+        self, turn_ids: list[str], *, error_code: str
+    ) -> int:
+        """Give the shutdown-reconciled incomplete jobs of these turns the interrupted error code (Issue #231).
 
-        Same predicate as mark_nonterminal_incomplete (declared-waiting turns
-        excluded — they stay running and are continued by a human submit, not by
-        a new input). The startup auto-continue (Issue #225) republishes these
-        sessions with an explicit "continue" input.
+        Scoped to the given turn ids (this shutdown's turns only — history
+        rows are never touched); only incomplete jobs without an error code
+        are updated, so a job that already carries a reason keeps it.
+        """
+        if not turn_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in turn_ids)
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET error_code = ?"
+            f" WHERE turn_id IN ({placeholders})"
+            " AND status = 'incomplete' AND error_code IS NULL",
+            (error_code, *turn_ids),
+        )
+        await self._commit()
+        return cursor.rowcount or 0
+
+    async def select_interrupted_turns(self) -> list[dict[str, Any]]:
+        """Read the turns a restart interrupted: incomplete + server_restarted, the newest per session.
+
+        Called after the batch mark (Issue #225 / #231), so one query covers
+        both interruption shapes: turns the recovery just marked (a hard kill)
+        and turns the previous graceful shutdown already wrote itself. Only the
+        session's newest turn counts — an older interrupted turn the user
+        already moved past (a newer turn exists) is not auto-continued.
+        Declared-waiting turns never appear (they stay running and are
+        continued by a human submit, not by a new input).
         """
         async with self._conn.execute(
-            "SELECT * FROM turns WHERE status IN (?, ?)"
-            " AND turn_id NOT IN"
-            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
-            "  AND (wait_kind IS NULL OR wait_kind = ?))",
-            (*NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
+            "SELECT t.* FROM turns t"
+            " JOIN (SELECT session_id, MAX(rowid) AS max_rowid FROM turns"
+            "       GROUP BY session_id) latest"
+            "   ON latest.session_id = t.session_id AND latest.max_rowid = t.rowid"
+            " WHERE t.status = 'incomplete' AND t.error_code = 'server_restarted'"
+            " AND NOT EXISTS ("
+            "   SELECT 1 FROM jobs j WHERE j.turn_id = t.turn_id"
+            "    AND j.status = 'waiting_human'"
+            "    AND (j.wait_kind IS NULL OR j.wait_kind = ?))",
+            (WAIT_KIND_DECLARED,),
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
@@ -1225,6 +1254,26 @@ class Store:
             " wait_kind = NULL, waiting_request_json = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
             (finished_at, job_id),
+        )
+        await self._commit()
+        return bool(cursor.rowcount)
+
+    async def interrupt_waiting_human_job(
+        self, job_id: str, *, error_code: str, finished_at: str
+    ) -> bool:
+        """A shutdown wake lands the interrupted state: waiting_human -> incomplete (Issue #231).
+
+        Same shape the startup recovery writes for an agent_question wait
+        (status incomplete + error_code, wait information cleared), so a
+        graceful shutdown and a hard kill leave identical data and the
+        startup auto-continue can pick the session up. Returns False when the
+        job is no longer waiting (a concurrent submit won the race).
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
+            " wait_kind = NULL, waiting_request_json = NULL"
+            " WHERE job_id = ? AND status = 'waiting_human'",
+            (error_code, finished_at, job_id),
         )
         await self._commit()
         return bool(cursor.rowcount)
