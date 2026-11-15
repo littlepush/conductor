@@ -585,6 +585,9 @@ async def test_fresh_db_is_latest(tmp_path: Path) -> None:
     assert "model" in queue_columns
     assert "default_model" in session_columns
     assert "step_id" in event_columns
+    # schema v23: the step kind column and the execution record table
+    assert "step_type" in job_columns
+    assert "job_execution_records" in names
     await db.close()
 
 
@@ -896,6 +899,107 @@ async def test_migrated_db_columns_match_fresh_db(tmp_path: Path) -> None:
     await migrated.close()
 
 
+# v22 DDL of the jobs table (without the step_type column — schema v23 adds it;
+# the remaining tables are created by init_schema's full schema with IF NOT EXISTS)
+_V22_JOBS_DDL = """
+CREATE TABLE jobs (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'step',
+    step_id             TEXT NOT NULL,
+    iteration           INTEGER NOT NULL DEFAULT 1,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    agent               TEXT,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    prompt_history_json TEXT,
+    format_retry_count  INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL,
+    stop_reason         TEXT,
+    exit_code           INTEGER,
+    error_code          TEXT,
+    error_message       TEXT,
+    baton_instance      TEXT,
+    baton_version       TEXT,
+    agent_session_id    TEXT,
+    usage_json          TEXT,
+    duration_ms         INTEGER,
+    created_at          TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT,
+    wait_kind           TEXT,
+    waiting_request_json TEXT,
+    model               TEXT,
+    inputs_json        TEXT,
+    attempt_no         INTEGER,
+    previous_job_id    TEXT
+);
+"""
+
+
+async def _make_v22_db(path: Path) -> None:
+    """Build a v22-shaped database (jobs without the step_type column, no
+    job_execution_records table) with existing data."""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(_V22_JOBS_DDL)
+        await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '22')")
+        await conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
+            " seq, provider, workdir, prompt_json, status, created_at)"
+            " VALUES ('jb_v22', 'tn_v22', 'cs_v22', 'step', 's1', 1, 1, 'fake', '/w',"
+            " '[]', 'completed', 't1')"
+        )
+        await conn.commit()
+
+
+@pytest.mark.asyncio
+async def test_v23_migration_adds_step_type_and_execution_records(tmp_path: Path) -> None:
+    """v22 -> v23: jobs gains the nullable step_type column and the
+    job_execution_records table is created; existing rows keep step_type NULL
+    (the reader falls back to the turn's template snapshot), and a second
+    startup is idempotent."""
+    path = tmp_path / "v22.db"
+    await _make_v22_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == SCHEMA_VERSION
+    # The column exists and the legacy row reads NULL (never guessed from the provider)
+    assert "step_type" in await _columns(conn, "jobs")
+    async with conn.execute(
+        "SELECT kind, step_id, step_type FROM jobs WHERE job_id = 'jb_v22'"
+    ) as cursor:
+        assert await cursor.fetchone() == ("step", "s1", None)
+    # The record table exists with the contract shape (the unique key on
+    # (job_id, record_index) makes the addressing exact)
+    assert "job_execution_records" in await _table_names(conn)
+    columns = await _columns(conn, "job_execution_records")
+    for name in ("id", "job_id", "record_index", "record_type", "created_at", "payload_json"):
+        assert name in columns
+    async with conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'job_execution_records'"
+    ) as cursor:
+        ddl = (await cursor.fetchone())[0]
+    assert "UNIQUE" in ddl and "job_id" in ddl and "record_index" in ddl
+    # The column is writable and readable (used by later phases at job creation)
+    await conn.execute("UPDATE jobs SET step_type = 'human' WHERE job_id = 'jb_v22'")
+    await conn.commit()
+    async with conn.execute("SELECT step_type FROM jobs WHERE job_id = 'jb_v22'") as cursor:
+        assert (await cursor.fetchone())[0] == "human"
+    # Idempotent: a second init_schema changes nothing
+    await db.init_schema()
+    assert await read_schema_version(path) == SCHEMA_VERSION
+    job_columns = await _columns(conn, "jobs")
+    assert len(job_columns) == len(set(job_columns))
+    await db.close()
+
+
 @pytest.mark.asyncio
 async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     """v16 -> v17: artifacts 补 consume / consumed_wave / consumed_at 三列、jobs 补 inputs_json；存量行数据保留、消费标记为空（按 always 行为）。"""
@@ -940,7 +1044,7 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == SCHEMA_VERSION == 22
+    assert await read_schema_version(path) == SCHEMA_VERSION
     artifact_columns = await _columns(conn, "artifacts")
     assert {"consume", "consumed_cohort", "consumed_at", "version"} <= set(artifact_columns)
     assert "inputs_json" in (await _columns(conn, "jobs"))

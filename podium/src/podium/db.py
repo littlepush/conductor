@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -198,7 +198,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- jobs (human / detector / for_each / formatter / the simple turn's _main) and
     -- on rows written before this schema.
     attempt_no         INTEGER,
-    previous_job_id    TEXT
+    previous_job_id    TEXT,
+    -- schema v23: the kind of template step this job executes (agent / human /
+    -- for_each / loop_count_detector), taken from the turn's template snapshot
+    -- at job creation. NULL on jobs that are not a template step (the simple
+    -- turn's implicit _main job) and on formatter jobs (kind='formatter'
+    -- already identifies them; the serializer prefers kind over step_type),
+    -- and on rows written before this schema.
+    step_type          TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -245,6 +252,26 @@ CREATE TABLE IF NOT EXISTS job_activations (
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(turn_id, target_step_id);
+
+-- schema v23: the append-only execution record of one job (the input facts and
+-- results captured at execution time). record_index is a strictly increasing
+-- positive integer within one job, starting at 1; the unique key makes the
+-- (job_id, record_index) addressing exact. record_type selects the payload
+-- shape stored in payload_json (prompt_prepared / prompt_dispatch_attempted /
+-- human_requested / human_answered / builtin_completed). Records are written
+-- next to the job row they belong to; this table is not a scheduler state —
+-- job status and waits stay owned by the jobs table. No session_id column:
+-- cascade deletion follows the owning job rows (same pattern as
+-- job_transitions).
+CREATE TABLE IF NOT EXISTS job_execution_records (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id       TEXT NOT NULL,
+    record_index INTEGER NOT NULL,
+    record_type  TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    UNIQUE (job_id, record_index)
+);
 
 CREATE TABLE IF NOT EXISTS queued_tasks (
     queue_id        TEXT PRIMARY KEY,   -- qu_ + lowercase ULID
@@ -843,6 +870,19 @@ class Database:
             # 任务行两列为 NULL，读取方按"NULL = 非候选尝试（等价第 1 次）"消费。
             await self._add_column_if_missing("jobs", "attempt_no", "INTEGER")
             await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
+        if version is not None and version < 23:
+            # v22 -> v23: two additions for execution visibility, both non-destructive.
+            # 1) jobs.step_type: the template step kind written at job creation
+            #    (agent / human / for_each / loop_count_detector); nullable — NULL
+            #    on the simple turn's _main job, on formatter jobs, and on rows
+            #    written before this schema (the reader falls back to the turn's
+            #    saved template snapshot, then to "unknown").
+            # 2) job_execution_records: the append-only per-job execution record
+            #    table. A pure new table created by the full schema above
+            #    (IF NOT EXISTS, harmless when run repeatedly); only the column
+            #    needs an explicit idempotent ALTER here, and the version number
+            #    is written back at the end of the function.
+            await self._add_column_if_missing("jobs", "step_type", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

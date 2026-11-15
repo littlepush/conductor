@@ -723,6 +723,11 @@ class Engine:
                             declared_waiting_request(step, inputs=banner_inputs),
                             ensure_ascii=False,
                         ),
+                        # The template branch is the type fact: a human step never
+                        # spawns, so the branch condition itself fixes step_type
+                        # (jobs.provider stays the session-default placeholder and
+                        # must not be read as the step type)
+                        step_type="human",
                     )
                     # the turn stays running (§4.10.3: the session-occupied semantics during the wait)
                     await self._store.update_turn(turn_id, status="running")
@@ -955,6 +960,7 @@ class Engine:
                         inputs_json=json.dumps(
                             [{"name": step["items"], "present": True}], ensure_ascii=False
                         ),
+                        step_type=FOR_EACH_TYPE,
                     )
                     await self._publish_job_frame(job_id)
                     await _mark_entered(item, merged_ids)
@@ -1035,6 +1041,7 @@ class Engine:
                         status="completed",
                         created_at=now,
                         inputs_json="[]",
+                        step_type=LOOP_COUNT_DETECTOR_TYPE,
                     )
                     await self._publish_job_frame(job_id)
                     # Entry backfill mark (same as the other step kinds: the job row exists)
@@ -1277,6 +1284,11 @@ class Engine:
                             inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
                             attempt_no=attempt_no,
                             previous_job_id=previous_job_id,
+                            # The engine's fall-through branch is the agent step
+                            # (every non-human / for_each / detector step spawns);
+                            # provider-switch attempts belong to the same step, so
+                            # every attempt row carries the same step_type
+                            step_type="agent",
                         )
                         jctx = ActiveTurn(
                             turn_id=turn_id,

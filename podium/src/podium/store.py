@@ -78,6 +78,19 @@ JOB_UPDATABLE_COLUMNS = frozenset(
     }
 )
 
+# The record types of job_execution_records (the write entry rejects anything
+# else; readers consume what was saved without re-checking). The payload shape
+# per type is owned by the capture sites that append the records.
+EXECUTION_RECORD_TYPES = frozenset(
+    {
+        "prompt_prepared",
+        "prompt_dispatch_attempted",
+        "human_requested",
+        "human_answered",
+        "builtin_completed",
+    }
+)
+
 
 def _parse_iso_ts(value: str) -> datetime:
     """Parse an ISO 8601 timestamp (with the Z suffix) into an aware datetime (for TTL judgments)."""
@@ -700,6 +713,16 @@ class Store:
             " SELECT kind, created_at FROM jobs WHERE session_id = ?",
             (session_id,),
         )
+        # job_execution_records hangs off jobs and has no session_id column:
+        # cascade-clean by this session's job rows before the jobs table is
+        # emptied (the orphan sweep also clears rows whose job is already gone,
+        # same pattern as job_transitions below)
+        await self._conn.execute(
+            "DELETE FROM job_execution_records WHERE job_id IN"
+            " (SELECT job_id FROM jobs WHERE session_id = ?)"
+            " OR job_id NOT IN (SELECT job_id FROM jobs)",
+            (session_id,),
+        )
         for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         # job_transitions has no session_id column (§7); cascade-clean by this session's turn rows
@@ -1087,6 +1110,7 @@ class Store:
         inputs_json: str | None = None,
         attempt_no: int | None = None,
         previous_job_id: str | None = None,
+        step_type: str | None = None,
     ) -> None:
         """Insert the job row (starting at pending; the prompt original text is stored as JSON, the reproduction basis).
 
@@ -1102,14 +1126,18 @@ class Store:
         saw; NULL for jobs without an assembly). attempt_no / previous_job_id
         record the multi-candidate attempts of an agent step (1-based position
         within one step entry; the failed job this attempt replaced; NULL
-        elsewhere).
+        elsewhere). step_type is the template step kind taken from the turn's
+        template snapshot at creation (agent / human / for_each /
+        loop_count_detector); NULL on jobs that are not a template step (the
+        simple turn's _main job, formatter jobs) — the row's kind column stays
+        the first-hand identification for those.
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
             " status, created_at, wait_kind, waiting_request_json, inputs_json,"
-            " attempt_no, previous_job_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " attempt_no, previous_job_id, step_type)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -1132,6 +1160,7 @@ class Store:
                 inputs_json,
                 attempt_no,
                 previous_job_id,
+                step_type,
             ),
         )
         await self._commit()
@@ -1179,6 +1208,92 @@ class Store:
         )
         await self._commit()
         return cursor.rowcount or 0
+
+    # ---- job execution records (job_execution_records; the per-job execution
+    # facts captured at execution time — what was prepared, asked, answered,
+    # computed — design §4.1) ----
+
+    async def insert_execution_record(
+        self,
+        *,
+        job_id: str,
+        record_index: int,
+        record_type: str,
+        payload: dict[str, Any],
+        created_at: str,
+    ) -> None:
+        """Append one execution record to a job (the only write entry of job_execution_records).
+
+        record_index is the strictly increasing positive integer the caller
+        maintains within one job, starting at 1 (the unique key rejects a
+        duplicate). record_type must be one of EXECUTION_RECORD_TYPES — the
+        validation lives here, at the write entry, and nowhere else; readers
+        consume what was saved. payload is stored as its JSON text
+        (ensure_ascii=False, so user and agent text stay verbatim).
+        """
+        if record_index < 1:
+            raise ValueError("record_index must be a positive integer starting at 1")
+        if record_type not in EXECUTION_RECORD_TYPES:
+            raise ValueError(
+                f"unknown execution record type: {record_type!r}"
+                f" (expected one of {sorted(EXECUTION_RECORD_TYPES)})"
+            )
+        await self._conn.execute(
+            "INSERT INTO job_execution_records(job_id, record_index, record_type,"
+            " created_at, payload_json) VALUES (?, ?, ?, ?, ?)",
+            (
+                job_id,
+                record_index,
+                record_type,
+                created_at,
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+        await self._commit()
+
+    async def max_execution_record_index(self, job_id: str) -> int:
+        """The job's largest persisted record_index (0 when the job has no records).
+
+        The 0 start matches the pagination and revision conventions: both treat
+        "no records" as 0, never as an absent value.
+        """
+        async with self._conn.execute(
+            "SELECT COALESCE(MAX(record_index), 0) FROM job_execution_records WHERE job_id = ?",
+            (job_id,),
+        ) as cursor:
+            return (await cursor.fetchone())[0]
+
+    async def list_execution_records(
+        self, job_id: str, *, after: int = 0, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        """The job's execution records after `after`, ascending by record_index, at most `limit` rows.
+
+        `after` is the record_index already seen (0 on the first page); the
+        page contains the next `limit` rows by index order. Each row is a dict
+        with the stored columns plus the parsed payload (payload_json ->
+        payload). Reading neither consumes nor rewrites anything: repeated
+        reads return the same rows.
+        """
+        async with self._conn.execute(
+            "SELECT id, job_id, record_index, record_type, created_at, payload_json"
+            " FROM job_execution_records WHERE job_id = ? AND record_index > ?"
+            " ORDER BY record_index LIMIT ?",
+            (job_id, after, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        records: list[dict[str, Any]] = []
+        for id_value, job, index, record_type, created_at, payload_json in rows:
+            records.append(
+                {
+                    "id": id_value,
+                    "job_id": job,
+                    "record_index": index,
+                    "record_type": record_type,
+                    "created_at": created_at,
+                    "payload": json.loads(payload_json),
+                }
+            )
+        return records
 
     async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
         """The session's most recent turn (for the bridge decision; None when absent)."""

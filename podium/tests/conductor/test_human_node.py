@@ -589,3 +589,29 @@ async def test_cancel_after_submission_completed_wins(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_human_job_records_step_type(store) -> None:
+    """schema v23: the human wait job carries step_type='human' at creation
+    (jobs.provider stays the session-default placeholder and is never the type
+    source)."""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template()
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    assert job["kind"] == "step"
+    assert job["step_type"] == "human"
+    # Wrap up cleanly so no engine task dangles
+    await materialize_submission(
+        store,
+        turn_id,
+        text="同意发布",
+        verdict="通过",
+        contract=template["steps"]["gate"]["outputs"][0],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    await asyncio.wait_for(task, timeout=5)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"

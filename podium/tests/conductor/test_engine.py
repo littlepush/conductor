@@ -3323,3 +3323,144 @@ async def test_formatter_checks_every_attempt_and_keeps_one_job(
     if success_at is None:
         assert formatter["error_code"] == "output_format_error"
     assert not engine._submit_waiters
+
+
+# ---- step_type persistence (schema v23: the template step kind at creation) ----
+
+
+@pytest.mark.asyncio
+async def test_step_type_marks_agent_and_leaves_formatter_unset(store) -> None:
+    """An agent step job carries step_type='agent'; the formatter job stays NULL
+    (kind='formatter' already identifies it, and the serializer prefers kind)."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "solo", (["answer"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = "通过"
+    template = make_template(
+        entry="solo",
+        steps={
+            "solo": {
+                "provider": "fake",
+                "config": "回答",
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
+            }
+        },
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [(j["step_id"], j["kind"], j["step_type"]) for j in jobs] == [
+        ("solo", "step", "agent"),
+        ("solo", "formatter", None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_step_type_marks_for_each_jobs(store) -> None:
+    """Every entry of a for_each step writes step_type='for_each' (each entry is
+    its own job row; the type comes from the template branch, not the provider)."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.submit_value = {"plan": ["one", "two"]}
+    runner.script("step", "plan", (["tasks"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    template = {
+        "name": "items",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "列出任务",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "echo"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "echo": {
+                "provider": "fake",
+                "config": "处理当前项",
+                "routing": [{"when": True, "to": "each"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # The plan step's list output runs its formatter (kind identifies it, no
+    # step_type); two list items: each runs twice with an item and once
+    # exhausted (N+1 evaluations), echo runs once per item
+    assert [(j["step_id"], j["kind"], j["step_type"]) for j in jobs] == [
+        ("plan", "step", "agent"),
+        ("plan", "formatter", None),
+        ("each", "step", "for_each"),
+        ("echo", "step", "agent"),
+        ("each", "step", "for_each"),
+        ("echo", "step", "agent"),
+        ("each", "step", "for_each"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_step_type_marks_loop_count_detector_jobs(store) -> None:
+    """A loop_count_detector job writes step_type='loop_count_detector' (the
+    engine-side evaluation branch is the type fact, same as its provider)."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "review", (["V1"], "completed"), (["V2"], "completed"))
+    runner.script("step", "manual", (["human report"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"review": "需修改"}
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": verdict_review_step(),
+            "loop_check": detector_step("review", 2, "review", "manual"),
+            "manual": {"provider": "fake", "config": "人工汇报"},
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", (row.get("error_code"), row.get("error_message"))
+    jobs = await store.list_jobs_by_turn(turn_id)
+    step_types = {(j["step_id"], j["kind"]): j["step_type"] for j in jobs}
+    assert step_types[("review", "step")] == "agent"
+    assert step_types[("review", "formatter")] is None
+    assert step_types[("loop_check", "step")] == "loop_count_detector"
+    assert step_types[("manual", "step")] == "agent"
