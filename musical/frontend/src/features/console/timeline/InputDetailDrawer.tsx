@@ -312,9 +312,9 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
   // 会在首页落定后的重跑里接上（此前的实现会在 loading 时退出且不再触发）。
   const revision = job.execution_revision ?? 0;
   useEffect(() => {
-    if (revision <= 0) {
-      return;
-    }
+    // revision = 0 的 job（还没有记录）不跳过：状态更新 / 重连恢复会让它
+    // 长出第一条记录（0 → 1），已打开的抽屉要照常增量读取；纯状态变化
+    // （revision 不变）由 job 对象更新驱动正文重渲染
     void (async () => {
       const current = stateRef.current;
       if (current.phase !== "ready") {

@@ -1876,3 +1876,64 @@ describe("setJobs 重连恢复的修订保护", () => {
     expect(next.turns[turn.turn_id].jobs[0].status).toBe("completed");
   });
 });
+
+describe("setJobs 请求期间的新增作业与终态保护", () => {
+  const turn = makeTurn({ template_name: "FeatureDevelop" });
+
+  it("REST 快照里没有的 WS 新增作业不被删除", () => {
+    const snapshotted = makeJob({ job_id: "jb_1", step_id: "gate", execution_revision: 1 });
+    const wsAdded = makeJob({
+      job_id: "jb_2",
+      step_id: "todos",
+      step_type: "for_each",
+      seq: 2,
+      execution_revision: 1,
+    });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [snapshotted, wsAdded] }));
+    // 快照只含 jb_1（请求期间 jb_2 由 WS 帧送到了）
+    const next = setJobs(timeline, turn.turn_id, [snapshotted]);
+    const jobs = next.turns[turn.turn_id].jobs;
+    expect(jobs.map((item) => item.job_id).sort()).toEqual(["jb_1", "jb_2"]);
+    expect(jobs.find((item) => item.job_id === "jb_2")?.step_type).toBe("for_each");
+  });
+
+  it("同版快照不把 WS 已更新的终态 job 改回非终态（等待字段保留）", () => {
+    const waitingFields = { wait_kind: "declared" as const, waiting_request: null };
+    const terminalJob = makeJob({
+      job_id: "jb_clara",
+      step_id: "clara_review",
+      step_type: "human",
+      status: "cancelled",
+      ...waitingFields,
+      execution_revision: 2,
+    });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [terminalJob] }));
+    // 同版（revision 2）快照把 job 写回 running（旧快照的滞后状态）
+    const staleSnapshot = [
+      makeJob({
+        job_id: "jb_clara",
+        step_id: "clara_review",
+        step_type: "human",
+        status: "running",
+        wait_kind: "declared",
+        waiting_request: null,
+        execution_revision: 2,
+      }),
+    ];
+    const next = setJobs(timeline, turn.turn_id, staleSnapshot);
+    const job = next.turns[turn.turn_id].jobs[0];
+    expect(job.status).toBe("cancelled");
+    expect(job.wait_kind).toBe("declared");
+  });
+
+  it("非同版的正常进度不受终态保护影响（running → completed 照常替换）", () => {
+    const runningJob = makeJob({ job_id: "jb_1", status: "running", execution_revision: 1 });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [runningJob] }));
+    const snapshot = [
+      makeJob({ job_id: "jb_1", status: "completed", duration_ms: 800, execution_revision: 2 }),
+    ];
+    const next = setJobs(timeline, turn.turn_id, snapshot);
+    expect(next.turns[turn.turn_id].jobs[0].status).toBe("completed");
+    expect(next.turns[turn.turn_id].jobs[0].execution_revision).toBe(2);
+  });
+});

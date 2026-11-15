@@ -439,7 +439,7 @@ describe("InputDetailDrawer 增量链式补读", () => {
           ],
           next_after: 1,
           has_more: false,
-          revision: 3,
+          revision: 1,
         }),
       )
       .mockResolvedValueOnce(
@@ -465,7 +465,7 @@ describe("InputDetailDrawer 增量链式补读", () => {
           revision: 5,
         }),
       );
-    // job.execution_revision = 5：首页（revision 3）落定后自动补读新记录
+    // job.execution_revision = 5：首页（revision 1）落定后自动补读新记录
     renderDrawer(makeJob({ execution_revision: 5 }));
     await waitFor(() => { expect(screen.getByText("record three")).toBeTruthy(); });
     expect(screen.getByText("record one")).toBeTruthy();
@@ -540,7 +540,7 @@ describe("InputDetailDrawer 关闭与焦点", () => {
 
 describe("InputDetailDrawer execution_revision 增量更新", () => {
   it("job 帧更新 execution_revision 后增量补读（after=本地最大索引，去重合并）", async () => {
-    const baseJob = makeJob({ execution_revision: 3 });
+    const baseJob = makeJob({ execution_revision: 1 });
     listExecutionRecords.mockResolvedValueOnce(
       page({
         items: [

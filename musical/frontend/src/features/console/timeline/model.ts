@@ -782,9 +782,23 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
     if (existingRevision != null && incomingRevision != null && existingRevision > incomingRevision) {
       return existing;
     }
+    // 同版快照仍可能落后于 WS（状态变化不产生执行记录）：终态不被旧快照
+    // 改回非终态（completed / failed / cancelled 的等待字段一并保留）
+    if (isJobTerminal(existing.status) && !isJobTerminal(incoming.status)) {
+      return {
+        ...incoming,
+        status: existing.status,
+        wait_kind: existing.wait_kind,
+        waiting_request: existing.waiting_request,
+      };
+    }
     return incoming;
   });
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: merged } } };
+  // 请求期间 WS 新增的作业（快照里没有）保留在时间线上，不被旧快照删除
+  const snapshotIds = new Set(merged.map((item) => item.job_id));
+  const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
+  const all = [...merged, ...added].sort(compareJobs);
+  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: all } } };
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */
