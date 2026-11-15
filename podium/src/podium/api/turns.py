@@ -37,6 +37,7 @@ from podium.conductor.human_request import (
     event_questions,
     step_input_values,
 )
+from podium.conductor.resume import ResumeUnavailable
 from podium.ids import now_ts
 from podium.serializers import (
     artifact_to_api,
@@ -112,6 +113,8 @@ async def append_turn(request: web.Request) -> web.Response:
         StagingFileMissing,
     ) as exc:
         return bad_request(str(exc))
+    except ResumeUnavailable as exc:
+        return error_response(409, "resume_unavailable", str(exc))
     except ServerShuttingDown as exc:
         # The shutdown marker is set: no new turn is accepted (the uniform 503 shape, design §5.2)
         return error_response(503, "server_shutting_down", str(exc))

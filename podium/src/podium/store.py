@@ -830,6 +830,9 @@ class Store:
         thought_level: str | None = None,
         model: str | None = None,
         auto_choose_enabled: bool = False,
+        template_name: str | None = None,
+        template_json: str | None = None,
+        resumed_from: str | None = None,
     ) -> None:
         """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
@@ -856,8 +859,9 @@ class Store:
             try:
                 await conn.execute(
                     "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level,"
-                    " model, workdir, prompt_json, status, error_code, error_message, created_at, auto_choose_enabled)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " model, workdir, prompt_json, status, error_code, error_message, created_at, auto_choose_enabled,"
+                    " mode, template_name, template_json, resumed_from)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         turn_id,
                         session_id,
@@ -872,6 +876,10 @@ class Store:
                         error_message,
                         created_at,
                         int(auto_choose_enabled),
+                        "orchestrated" if template_name else "single",
+                        template_name,
+                        template_json,
+                        resumed_from,
                     ),
                 )
                 # A terminal-state turn is established directly: refresh the session per the "most recent task activity" reading

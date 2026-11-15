@@ -22,6 +22,7 @@ from podium.bus import Bus
 from podium.conductor.engine import Engine
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.resume import (
+    ResumeUnavailable,
     chain_turn_ids,
     decide_resume,
     rebuild_bases,
@@ -379,9 +380,8 @@ async def test_decide_resume_ignore_mode_declaration_resumes_restart_template(st
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_ignore_mode_declaration_still_needs_snapshot(store) -> None:
-    """The forced path keeps the objective conditions: a template revised across the
-    restart still falls back to restart (the snapshot is the reproducibility basis)."""
+async def test_decide_resume_ignore_mode_declaration_uses_original_snapshot(store) -> None:
+    """Startup recovery uses the execution snapshot even after catalog edits."""
     await make_session(store)
     template = make_template(on_abnormal_exit="restart")
     prev = await make_turn(store, "t1", template=template)
@@ -394,8 +394,9 @@ async def test_decide_resume_ignore_mode_declaration_still_needs_snapshot(store)
         new_turn_id="t2",
         ignore_mode_declaration=True,
     )
-    assert plan is None
-    assert "snapshot" in reason
+    assert plan is not None
+    assert plan.template == template
+    assert plan.start_step == "a"
 
 
 @pytest.mark.asyncio
@@ -483,16 +484,17 @@ async def test_decide_resume_requires_abnormal_exit(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_rejects_changed_template_snapshot(store) -> None:
-    """The template was revised (a different version) -> snapshot mismatch -> treated as restart."""
+async def test_decide_resume_uses_original_template_snapshot(store) -> None:
+    """Catalog revisions do not replace the running execution's declarations."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
     await add_job(store, "t1", step_id="a", status="failed")
     revised = make_template(version=2)
     plan, reason = await decide_resume(store, template=revised, prev_turn=prev, new_turn_id="t2")
-    assert plan is None
-    assert "snapshot" in reason
+    assert plan is not None
+    assert plan.template == template
+    assert plan.start_step == "a"
 
 
 @pytest.mark.asyncio
@@ -560,16 +562,15 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_chain_over_limit(store) -> None:
-    """A resume chain beyond the length limit: treated as restart."""
+    """A resume chain beyond the length limit stops without starting over."""
     await make_session(store)
     template = make_template(max_resume_depth=2)
     await make_turn(store, "t1", template=template)
     await make_turn(store, "t2", template=template, resumed_from="t1")
     prev = await make_turn(store, "t3", template=template, resumed_from="t2")
     await add_job(store, "t3", step_id="a", status="failed")
-    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t4")
-    assert plan is None
-    assert "limit is" in reason
+    with pytest.raises(ResumeUnavailable, match="limit is"):
+        await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t4")
 
 
 @pytest.mark.asyncio
@@ -1025,3 +1026,25 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert step_a_jobs[0]["attempt_no"] == 1
     assert step_a_jobs[0]["previous_job_id"] is None
     assert "## a.step_response\nA 由第一家完成" in runner.prompts[1][1]
+
+
+@pytest.mark.asyncio
+async def test_different_template_starts_new_execution(store) -> None:
+    """Selecting a different template must not reuse the previous execution."""
+    await make_session(store)
+    original = make_template()
+    prev = await make_turn(store, "t1", template=original)
+    plan, reason = await decide_resume(
+        store, template=make_template(name="other"), prev_turn=prev, new_turn_id="t2"
+    )
+    assert plan is None
+    assert "different template" in reason
+
+
+@pytest.mark.asyncio
+async def test_original_restart_policy_is_not_changed_by_catalog_edit(store) -> None:
+    """Changing the catalog to resume does not alter an existing restart execution."""
+    await make_session(store)
+    prev = await make_turn(store, "t1", template=make_template(on_abnormal_exit="restart"))
+    plan, _ = await decide_resume(store, template=make_template(), prev_turn=prev, new_turn_id="t2")
+    assert plan is None

@@ -2,9 +2,8 @@
 
 Coverage: resume after cancel, resume after failure, resume after restart, the full terminate -> answer -> resume
 chain, a `to:"failed"` termination not being resumable, the disconnected step being the entry step (the previous
-step output omitted), the disconnected step being a human step (re-waiting), a template-snapshot mismatch refusing
-the resume and falling back to restart, a declared key with no value falling back to restart, resume-chain budgets
-accumulating across multiple links, the resume chain beyond the limit falling back to restart, same-template slot
+step output omitted), the disconnected step being a human step (re-waiting), catalog edits preserving the original execution snapshot, a declared key with no value falling back to restart, resume-chain budgets
+accumulating across multiple links, the resume chain beyond the limit refusing to start over, same-template slot
 continuation, and append artifacts accumulating consecutively on the chain.
 
 Also includes one leftover from the previous phase (P3): an answer submitted during a WS disconnect -> redelivered
@@ -589,37 +588,78 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["gate", "next"]
 
 
-# ---- Template snapshot mismatch -> restart ----
+# ---- Catalog edits do not change a resumed execution ----
 
 
 @pytest.mark.asyncio
-async def test_template_change_blocks_resume(podium_config, tmp_path) -> None:
-    """The template was revised (a different version) -> snapshot mismatch -> the resume is refused and treated as restart."""
+@pytest.mark.parametrize("publish_mode", ["manual", "startup", "queued"])
+async def test_template_change_preserves_execution_snapshot(
+    podium_config, tmp_path, publish_mode
+) -> None:
+    """Resume a later step with the original declarations after editing the catalog."""
     script_dir = tmp_path / "orch-scripts"
+    prompt_dir = tmp_path / "prompts"
     write_scripts(
         script_dir,
         {
-            "ask": [{"exit_code": 2, "stderr": "启动自检失败"}, {"texts": ["A 做完了"]}],
-            "next": [{"texts": ["做完了"]}],
+            "prep": [{"texts": ["Original artifact"]}],
+            "ask": [{"exit_code": 2, "stderr": "Failed"}, {"texts": ["Recovered"]}],
+            "next": [{"texts": ["Done"]}],
         },
     )
     podium_config = orch_config(podium_config)
-    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        await create_template(pod, RESUME_PIPELINE)
+    async with running_podium(
+        podium_config,
+        spawn_env={"ORCH_SCRIPT_DIR": str(script_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
+    ) as pod:
+        await create_template(pod, ASK_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
-        turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline")
+        turn_id = await publish(pod, session_id, tmp_path, "ask-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "failed"
-        # Revise the template (the version increments -> the snapshot differs)
-        revised = {**RESUME_PIPELINE, "steps": {**RESUME_PIPELINE["steps"]}}
-        revised["steps"]["ask"] = {**RESUME_PIPELINE["steps"]["ask"], "config": "换个说法"}
-        await update_template(pod, "resume-pipeline", revised)
-        # The new input -> treated as restart
-        turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
+        original = json.loads((await pod.store.get_turn(turn_id))["template_json"])
+        revised = {
+            **ASK_PIPELINE,
+            "on_abnormal_exit": "restart",
+            "max_resume_depth": 1,
+            "steps": {**ASK_PIPELINE["steps"]},
+        }
+        revised["steps"]["ask"] = {**ASK_PIPELINE["steps"]["ask"], "config": "Revised instructions"}
+        await update_template(pod, "ask-pipeline", revised)
+        if publish_mode == "startup":
+            await pod.store.update_turn(turn_id, status="incomplete", error_code="server_restarted")
+            await pod.turn_manager.recover_on_startup()
+            assert await pod.turn_manager.auto_continue_restarted() == 1
+            turn2 = (await pod.store.get_last_turn(session_id))["turn_id"]
+        elif publish_mode == "queued":
+            await pod.turn_manager.queue_manager.enqueue(
+                session_id=session_id,
+                provider="fake",
+                workdir=str(tmp_path),
+                prompt_blocks=[{"type": "text", "text": "Continue"}],
+                template_row=await pod.store.get_template("ask-pipeline"),
+            )
+            await pod.turn_manager.drain_session_queue(session_id)
+            turn2 = (await pod.store.get_last_turn(session_id))["turn_id"]
+        else:
+            turn2 = await publish(pod, session_id, tmp_path, "ask-pipeline", text="Continue")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
-        assert detail2["resumed_from"] is None
+        assert detail2["status"] == "completed"
+        assert detail2["resumed_from"] == turn_id
+        assert json.loads((await pod.store.get_turn(turn2))["template_json"]) == original
         jobs = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
+        prompt = read_prompt(prompt_dir, "ask")
+        assert "Original artifact" in prompt
+        assert "Revised instructions" not in prompt
+        # A new session still receives the edited catalog entry.
+        fresh_session = await make_session(pod.store, default_provider="fake")
+        fresh_turn = await publish(pod, fresh_session, tmp_path, "ask-pipeline")
+        await wait_turn_terminal(pod, fresh_session, fresh_turn)
+        assert (
+            json.loads((await pod.store.get_turn(fresh_turn))["template_json"])["on_abnormal_exit"]
+            == "restart"
+        )
 
 
 # ---- A declared key with no value -> restart ----
@@ -697,14 +737,15 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
 
 @pytest.mark.asyncio
 async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None:
-    """A resume chain beyond the length limit: treated as restart (the limit = the number of turns on the chain,
-    including the new
-    turn）。"""
+    """Exceeding the chain limit rejects the request without executing another step."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
-            "ask": [{"exit_code": 2, "stderr": "启动自检失败"}, {"texts": ["A 做完了"]}],
+            "ask": [
+                {"exit_code": 2, "stderr": "First failure"},
+                {"exit_code": 2, "stderr": "Second failure"},
+            ],
             "next": [{"texts": ["做完了"]}],
         },
     )
@@ -719,12 +760,38 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] == turn1
-        # Link 3: the chain would have 3 turns, beyond the limit -> treated as restart
-        turn3 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
-        detail3 = await wait_turn_terminal(pod, session_id, turn3)
-        assert detail3["resumed_from"] is None
-        jobs = await get_jobs(pod, session_id, turn3)
-        assert [j["step_id"] for j in jobs] == ["ask", "next"]
+        # Exceeding the limit does not create another turn or execute the entry.
+        status, payload = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "resume-pipeline",
+                "text": "Continue",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert status == 409
+        assert "resume_unavailable" in str(payload)
+        assert "limit is 2" in str(payload)
+        assert (await pod.store.get_last_turn(session_id))["turn_id"] == turn2
+        # Multiple queued requests must not bypass the same limit after refusal.
+        for _ in range(2):
+            await pod.turn_manager.queue_manager.enqueue(
+                session_id=session_id,
+                provider="fake",
+                workdir=str(tmp_path),
+                prompt_blocks=[{"type": "text", "text": "Continue"}],
+                template_row=await pod.store.get_template("resume-pipeline"),
+            )
+        await pod.turn_manager.drain_session_queue(session_id)
+        latest = await pod.store.get_last_turn(session_id)
+        assert latest["error_code"] == "resume_unavailable"
+        assert latest["resumed_from"] != turn2
+        previous = await pod.store.get_turn(latest["resumed_from"])
+        assert previous["error_code"] == "resume_unavailable"
+        assert previous["resumed_from"] == turn2
+        assert await get_jobs(pod, session_id, latest["turn_id"]) == []
+        assert await get_jobs(pod, session_id, previous["turn_id"]) == []
 
 
 # ---- Same-template slot continuation ----

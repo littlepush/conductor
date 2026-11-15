@@ -32,7 +32,7 @@ Terminology (consistent with the design doc):
   pointing at the previous link turn. The newest turn on the chain comes
   first. The continuation chain length = the number of turns on the chain
   (including the new turn); the template-level cap `max_resume_depth`
-  defaults to 3, and exceeding it is handled as restart.
+  defaults to 3, and exceeding it stops continuation without restarting.
 
 Usage examples:
     plan, reason = await decide_resume(
@@ -83,9 +83,13 @@ def resolve_max_resume_depth(template: dict) -> int:
     return DEFAULT_MAX_RESUME_DEPTH
 
 
+class ResumeUnavailable(Exception):
+    """The existing execution cannot continue; starting over requires a new session."""
+
+
 @dataclass
 class ResumePlan:
-    """The continuation plan: from which step(s) the new turn starts.
+    """The continuation plan: original declarations and the steps to restart.
 
     Artifacts and loop budgets do not travel with the plan — the engine reads
     them on the fly along the continuation chain, and the chain's composition
@@ -105,6 +109,7 @@ class ResumePlan:
     """
 
     start_step: str
+    template: dict
     reason: str = ""
     extra_starts: list[str] = field(default_factory=list)
 
@@ -207,27 +212,6 @@ def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
     return str(job.get("status") or "") == "completed"
 
 
-def same_template_snapshot(prev_turn: dict[str, Any], template: dict) -> bool:
-    """Whether the template snapshot is fully identical to the previous link turn.
-
-    What is stored in the previous link turn row is the template snapshot at
-    publish time (the template body + the version number). Once the template
-    has been revised (the version auto-increments), it is treated as
-    inconsistent — the old flow is not continued, avoiding the snapshot
-    reproducibility being broken.
-    """
-    raw = prev_turn.get("template_json")
-    if not raw:
-        return False
-    try:
-        old = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return False
-    if not isinstance(old, dict):
-        return False
-    return old == template
-
-
 async def find_disconnected_steps(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
 ) -> tuple[list[str], list[str]]:
@@ -307,57 +291,45 @@ async def decide_resume(
     new_turn_id: str,
     ignore_mode_declaration: bool = False,
 ) -> tuple[ResumePlan | None, str]:
-    """Decide whether this new input continues or restarts.
+    """Continue the previous execution using its saved template declarations.
 
-    Returns (plan, explanation). A None plan means handling as restart (the
-    reason is spelled out in the explanation for troubleshooting). The trigger
-    conditions (a continuation requires all of them; any unmet one means
-    restart):
+    Return (plan, explanation). A plan includes the original template for the
+    caller to persist and execute. A different template or a normally finished
+    execution starts a new flow using the supplied catalog entry.
 
-    1. the template declares `on_abnormal_exit: "resume"`;
-    2. the most recent turn in the session ended abnormally;
-    3. a broken step exists (goal not reached and still has outgoing transitions);
-    4. the template snapshot is fully identical to the previous link turn;
-    5. the continuation chain length has not exceeded the cap.
+    The saved policy controls user continuation; startup recovery ignores that
+    policy. Exceeding the saved chain limit raises ResumeUnavailable, so callers
+    must report the failure instead of running the entry step.
 
-    Parallel waves are continuable since Task #235: the plan carries the
-    entered-but-unfinished branches as extra_starts and the engine re-enters
-    every broken branch of the interrupted wave (completed branches never
-    re-run; pending siblings keep the pending-activation restore path).
-
-    ignore_mode_declaration=True skips condition 1: it is set by the startup
-    auto-continue (Issue #234), where the input is not a user decision — a
-    service restart is an infrastructure event, and recovery must try to
-    continue from the broken step regardless of how the template wants USER
-    re-entry handled. The remaining conditions stay objective: a template
-    revised across the restart, a missing broken step, or an over-long chain
-    still falls back to restart, with the reason logged.
-
-    The former "the artifact keys declared by the broken step all have values"
-    guard is gone: since the omit-if-missing rule, a key without a value is a
-    legal prompt (a first run / rework entry), not a broken continuation.
+    Example: plan, reason = await decide_resume(
+        store, template=body, prev_turn=previous, new_turn_id=turn_id
+    )
     """
-    if (
-        not ignore_mode_declaration
-        and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME
-    ):
-        return None, "the template does not declare on_abnormal_exit=resume"
     if not prev_turn:
         return None, "the session has no previous link turn"
     exit_kind = classify_turn_exit(prev_turn)
     if exit_kind is None:
         return None, "the previous link turn did not end abnormally"
-    if not same_template_snapshot(prev_turn, template):
-        return (
-            None,
-            "the template snapshot does not match the previous link turn (the template was revised)",
-        )
+    if prev_turn.get("template_name") != template.get("name"):
+        return None, "a different template was selected"
+    raw = prev_turn.get("template_json")
+    if not raw:
+        raise ResumeUnavailable("The previous turn has no template snapshot. Start a new session.")
+    # Saved declarations already passed write-time validation. Continuation uses
+    # the execution's copy, including its resume policy, never the edited catalog entry.
+    template = json.loads(raw)
+    if (
+        not ignore_mode_declaration
+        and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME
+    ):
+        return None, "the template does not declare on_abnormal_exit=resume"
     chain = await chain_turn_ids(store, prev_turn["turn_id"])
     limit = resolve_max_resume_depth(template)
     prospective_length = len(chain) + 1
     if prospective_length > limit:
-        return None, (
-            f"the continuation chain is too long: it would have {prospective_length} turns, limit is {limit}"
+        raise ResumeUnavailable(
+            f"The continuation chain would have {prospective_length} turns; the limit is {limit}. "
+            "Start a new session to run the latest template from the beginning."
         )
     starts, extras = await find_disconnected_steps(store, prev_turn, template, exit_kind)
     if not starts:
@@ -366,4 +338,6 @@ async def decide_resume(
     listing = ", ".join(step_ids)
     reason = f"continue from broken step(s) {listing} (previous link turn {prev_turn['turn_id']})"
     logger.info("turn %s decided as continuation: %s", new_turn_id, reason)
-    return ResumePlan(start_step=starts[0], extra_starts=extras, reason=reason), reason
+    return ResumePlan(
+        start_step=starts[0], template=template, extra_starts=extras, reason=reason
+    ), reason

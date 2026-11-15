@@ -925,7 +925,7 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
     turn_id, row = await run_engine(store, template, runner)
     _ = row
     # A manual-cancel scenario is hard to construct, so build the previous turn with "pending activations" directly
-    # (the template snapshot must be identical to the new turn's template for the resume decision to pass)
+    # Resume uses the saved execution template.
     prev_turn_id = new_turn_id()
     await store._conn.execute(  # noqa: SLF001 - test direct access: skip if the session already exists
         "INSERT OR IGNORE INTO sessions(session_id, created_at) VALUES (?, ?)",
@@ -942,6 +942,7 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
+        template_name=template["name"],
         template_json=json.dumps(template, ensure_ascii=False),
     )
     await store.insert_job(
@@ -1036,6 +1037,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
+        template_name=template["name"],
         template_json=json.dumps(template, ensure_ascii=False),
     )
     await store.update_turn(prev_turn_id, error_code="user_cancel", finished_at=now_ts())
@@ -1126,6 +1128,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
+        template_name=template["name"],
         template_json=json.dumps(template, ensure_ascii=False),
         resumed_from=prev_turn_id,
     )
@@ -1190,6 +1193,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         status="failed",
         created_at=now_ts(),
         mode="orchestrated",
+        template_name=template["name"],
         template_json=json.dumps(template, ensure_ascii=False),
     )
     await store.update_turn(prev_turn_id, error_code="user_cancel", finished_at=now_ts())
@@ -1316,6 +1320,7 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
+        template_name=template["name"],
         template_json=json.dumps(template, ensure_ascii=False),
         resumed_from=prev_turn_id,
     )

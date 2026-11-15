@@ -712,21 +712,25 @@ class TurnManager:
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session already has an in-flight turn: {active['turn_id']}")
-        # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
-        # After the in-flight check and before the row insertion — a busy session
-        # does not move files; a missing staging entry (cleaned up by timeout or
-        # already taken) raises StagingFileMissing for the API layer to turn into
-        # 400, and no row is written.
-        # From here on, insert_turn / insert_message / the engine's initial blocks
-        # and the delivered blocks are same-source, consistent in all three places;
-        # the rewrite precedes the W3 attachment assembly (the attachment section references the final paths).
-        if self._uploads is not None:
-            prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         turn_id = turn_id or new_turn_id()
         now = now_ts()
         # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
         body: dict = json.loads(template_row["body_json"])
+        # Select the saved execution template before resolving providers or claiming uploads.
+        # startup_recovery (the startup auto-continue) skips the on_abnormal_exit gate: a
+        # service restart is not a user decision, so recovery tries to resume regardless
+        # of the template's user-re-entry mode (Issue #234)
+        resume_plan, resume_reason = await decide_resume(
+            self._store,
+            template=body,
+            prev_turn=prev,
+            new_turn_id=turn_id,
+            ignore_mode_declaration=startup_recovery,
+        )
+        logger.info("turn %s continuation decision: %s", turn_id, resume_reason)
+        if resume_plan is not None:
+            body = resume_plan.template
         # The entry provider recorded on the turn row (C6): the entry agent step's first
         # provider candidate (the old single format reads as its own single candidate), or an
         # empty-string placeholder for built-in entry steps. Publishing does not validate
@@ -743,18 +747,16 @@ class TurnManager:
             or default_provider
             or ""
         )
-        # Continuation decision (dimension two): when the conditions are not met, handle as restart (reason written to the log).
-        # startup_recovery (the startup auto-continue) skips the on_abnormal_exit gate: a
-        # service restart is not a user decision, so recovery tries to resume regardless
-        # of the template's user-re-entry mode (Issue #234)
-        resume_plan, resume_reason = await decide_resume(
-            self._store,
-            template=body,
-            prev_turn=prev,
-            new_turn_id=turn_id,
-            ignore_mode_declaration=startup_recovery,
-        )
-        logger.info("turn %s continuation decision: %s", turn_id, resume_reason)
+        # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
+        # After the in-flight check and before the row insertion — a busy session
+        # does not move files; a missing staging entry (cleaned up by timeout or
+        # already taken) raises StagingFileMissing for the API layer to turn into
+        # 400, and no row is written.
+        # From here on, insert_turn / insert_message / the engine's initial blocks
+        # and the delivered blocks are same-source, consistent in all three places;
+        # the rewrite precedes the W3 attachment assembly (the attachment section references the final paths).
+        if self._uploads is not None:
+            prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         await self._store.insert_turn(
             turn_id=turn_id,
             session_id=session_id,
@@ -1371,8 +1373,8 @@ class TurnManager:
         normal publish path — a template turn always tries to continue from the
         broken step (startup_recovery skips the on_abnormal_exit declaration:
         a service restart is an infrastructure event, not a user decision,
-        Issue #234; the objective conditions — snapshot unchanged, a broken
-        step, the chain cap, no parallel steps — still fall back to restart),
+        Issue #234; the saved template is reused and exceeding its chain cap
+        stops recovery without starting over),
         a simple turn re-invokes the agent on the same conversation. The input
         is a real user turn, visible in the timeline.
 
