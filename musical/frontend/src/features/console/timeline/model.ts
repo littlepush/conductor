@@ -228,8 +228,19 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
   }
 }
 
-function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
-  const existing = state.turns[turn.turn_id];
+function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
+  const existing = state.turns[raw.turn_id];
+  // Turn list rows and WS turn frames are serialized straight from the turns
+  // table, which has no wait_kind / waiting_request columns: the payload
+  // omits both keys and they read as undefined at runtime (only the turn
+  // detail endpoint fills them, and the timeline never calls it). Fold
+  // undefined to null here so render logic never reads a property on
+  // undefined (Issue #233: waiting_request.request_id crashed the page).
+  const turn: Turn = {
+    ...raw,
+    wait_kind: raw.wait_kind ?? null,
+    waiting_request: raw.waiting_request ?? null,
+  };
   const entry: TurnTimeline = existing
     ? { ...existing, turn }
     : {
@@ -766,7 +777,11 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
     return state;
   }
   const sorted = [...jobs].sort(compareJobs);
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: sorted } } };
+  // Recompute the turn-level wait mirror from the loaded jobs, same as the
+  // live job-frame path (upsertJob): turn frames from the list endpoint
+  // never carry waiting_request, so without this the mirror kept its raw
+  // list value until some live job frame happened to arrive (Issue #233).
+  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: sorted } } }, turnId);
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */
@@ -1186,7 +1201,11 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     // 的真实表单）。declared 等待没有 baton 侧编号（request_id 恒为空串），
     // 与任何记录编号都不一致，永远不会把 agent_question 记录判成等待中；
     // 旧版 podium 的镜像不带 request_id 字段（undefined），退回旧判据。
-    const mirror = entry.turn.waiting_request;
+    // `?? null` folds the list-endpoint shape (key absent → undefined) into
+    // the null branch, so the guard below cannot read .request_id on
+    // undefined (Issue #233 page crash; upsertTurn already normalizes, this
+    // keeps the reader safe on its own).
+    const mirror = entry.turn.waiting_request ?? null;
     const pendingId =
       mirror !== null
         ? mirror.request_id !== undefined
