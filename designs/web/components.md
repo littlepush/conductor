@@ -199,6 +199,23 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 
 几何对齐消息区 SEND 规格：高 29、圆角 radius-ctl、mono 10.5 700、字距 1px，宽度按内容自适应（SEND 的 88 定宽是单槽变形按钮的专属约束，不照搬）。配色语义沿用公共 Button 变体：SAVE primary（accent 实心 / 禁用 bg-inset）、ADD STEP ghost（描边）。
 
+## C / Input Detail Drawer（模板步骤输入详情抽屉）— 720 宽
+
+时间线上模板步骤 job 行点 `View prompt` 后打开的只读抽屉（2026-11-15 定稿，模板执行可见性；定稿图 [C-Input_Detail_Drawer.png](components/C-Input_Detail_Drawer.png) 一图含八种形态，自上而下）。抽屉贴时间线右栏右缘，宽 720；顶部 header（标题 `步骤类型 · 步骤名 · a{尝试序号}` + 右上关闭 ×，高 48，`bg-elevated` 底），其下 OVERVIEW / INPUT 页签行（高 36，当前页签 accent 下划线），正文随步骤类型与数据状态变化：
+
+| 形态 | header 标题 | 正文 |
+|---|---|---|
+| agent 已记录（Formatter 示例） | `Formatter · review · a1` | Initial input / Repair 1 / Repair 2 页签胶囊 + `◆ Dispatch attempted · repair 1 of 2` 记录条 + 等宽 prompt 正文（注入的提交令牌与服务器地址一律显示 `[redacted]`）+ `Attachments · plan.md` 与 `[redacted] hides the submit credential and the server address` 说明行 |
+| agent legacy 回退（无逐条记录） | `Agent · run · a1` | `◆ Historical input · completeness: text only` 横幅（warn 底）+ `Initial input · from job columns` + Corrections 编号列表 |
+| for each 未记录 | `For each · each · a1` | 单行 `Input was not recorded.`（text-secondary） |
+| 输入未就绪 | `Agent · run · a1` | `Input is not ready yet.` + 次行 `The prompt appears here once the step dispatches.` |
+| 执行记录加载失败 | `Agent · run · a1` | `Execution records failed to load.` + 次行 `Reopen the drawer to try again.` |
+| human 问答 | `Human · verdict · a2` | `Request and response` 小节 + 提问 `Publish now or hold the release?` + 回答 `Publish now.` + 元信息 `Answered · from input` |
+| builtin 输入与结果 | `Loop count detector · count · a3` | `Inputs and result` 小节 + `expect · 3 turns` / `reached · 2 of 3` + 结果行 `2 / 3 · reached` |
+| 移动端全屏 | `Human · verdict · a2` | 390 宽全屏形态，内容与 human 问答一致；关闭 × 位于 x≈356 |
+
+正文文字一律 mono 10–11px：标题与问答行 `text-primary`（d8e6d8），状态行与元信息 `text-secondary`（54684f），记录条文字 accent。记录条前缀 `◆` 与 Dispatch attempted / Historical input 横幅共用 accent / warn 语义色，不新增色彩。
+
 ## 交互组件
 
 ### C / Confirm Modal（危险确认弹窗）
