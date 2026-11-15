@@ -72,7 +72,7 @@ export function ControlsPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} overlay-scroll`}>
       <Section title="SKIN (switch applies immediately)">
         <SkinBar />
       </Section>

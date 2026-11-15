@@ -56,6 +56,7 @@ const scrollExceptionReasons = {
   "src/mobile/home/MobileHomePage.module.css": "mobile pattern: overlay-scroll in TSX, touch scrolling (design-spec §三 mobile note)",
   "src/mobile/sessions/OpenSessionSheet.module.css": "mobile pattern: overlay-scroll in TSX, touch scrolling (design-spec §三 mobile note)",
   "src/mobile/templates/MobileTemplateCanvasPage.module.css": "mobile pattern: overlay-scroll in TSX, touch scrolling (design-spec §三 mobile note)",
+  "src/dev/ControlsPage.module.css": "dev-only controls preview scrolls inside itself (document locked, Issue #240); page pairs overlay-scroll in ControlsPage.tsx",
 };
 
 function listCssModules(dir) {
