@@ -1,0 +1,311 @@
+// InputDetailDrawer 的组件测试：数据驱动的抽屉状态（记录平铺 / legacy 历史视图 /
+// 未就绪 / 拉取失败 Retry / 分页 / OVERVIEW 页签 / 修订号增量续读）。
+// listExecutionRecords 以 vi.mock 打桩——抽屉只按契约消费分页形状。
+
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ExecutionRecordsPage, Job, ServerEntry } from "../../../lib/api/types";
+import { InputDetailDrawer } from "./InputDetailDrawer";
+
+const listExecutionRecords = vi.hoisted(() => vi.fn());
+
+vi.mock("../../../lib/api/turns", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../lib/api/turns")>();
+  return {
+    ...original,
+    listExecutionRecords: listExecutionRecords,
+  };
+});
+
+function makeJob(overrides: Partial<Job> = {}): Job {
+  return {
+    job_id: "jb_1",
+    turn_id: "tn_1",
+    session_id: "cs_1",
+    kind: "step",
+    step_id: "design",
+    iteration: 1,
+    seq: 1,
+    provider: "kimi",
+    agent: null,
+    conversation: "design",
+    status: "completed",
+    exit_code: 0,
+    error_code: null,
+    error_message: null,
+    output: null,
+    usage: null,
+    format_retry_count: null,
+    duration_ms: 1000,
+    started_at: "2026-11-14T10:00:00",
+    finished_at: "2026-11-14T10:00:01",
+    created_at: "2026-11-14T10:00:00",
+    wait_kind: null,
+    waiting_request: null,
+    inputs: null,
+    attempt_no: 1,
+    previous_job_id: null,
+    step_type: "agent",
+    execution_revision: 3,
+    input_availability: "recorded",
+    execution_summary: {
+      type: "agent",
+      availability: "recorded",
+      latest_prompt_record_index: 3,
+      prompt_state: "dispatch_attempted",
+      repair_count: 1,
+      input_count: 2,
+    },
+    ...overrides,
+  };
+}
+
+function page(overrides: Partial<ExecutionRecordsPage> = {}): ExecutionRecordsPage {
+  return {
+    items: [],
+    next_after: 0,
+    has_more: false,
+    revision: 0,
+    legacy: null,
+    ...overrides,
+  };
+}
+
+const server = {
+  id: "srv1",
+  name: "local",
+  baseUrl: "http://127.0.0.1:4099",
+  auth: null,
+  createdAt: "2026-11-15T00:00:00",
+} as unknown as ServerEntry;
+
+function renderDrawer(job: Job): void {
+  render(<InputDetailDrawer job={job} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />);
+}
+
+beforeEach(() => {
+  listExecutionRecords.mockReset();
+});
+
+describe("InputDetailDrawer 记录平铺（agent）", () => {
+  it("prepared 与 dispatch_attempted 记录按序平铺，修复序号按 purpose 计数", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "first prompt" }], redactions: [] },
+          },
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_dispatch_attempted",
+            created_at: "2026-11-14T10:00:05",
+            payload: { prepared_record_index: 1 },
+          },
+          {
+            job_id: "jb_1",
+            record_index: 3,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:10",
+            payload: { purpose: "format_retry", blocks: [{ type: "text", text: "repaired prompt" }], redactions: [] },
+          },
+          {
+            job_id: "jb_1",
+            record_index: 4,
+            record_type: "prompt_dispatch_attempted",
+            created_at: "2026-11-14T10:00:15",
+            payload: { prepared_record_index: 3 },
+          },
+        ],
+        next_after: 4,
+        has_more: false,
+        revision: 4,
+      }),
+    );
+    renderDrawer(makeJob());
+    await waitFor(() => { expect(screen.getByText("first prompt")).toBeTruthy(); });
+    expect(screen.getByText("Initial input")).toBeTruthy();
+    expect(screen.getAllByText("◆ Dispatch attempted · repair 1 of 1").length).toBe(2);
+    expect(screen.getByText("Repair 1")).toBeTruthy();
+    expect(screen.getByText("repaired prompt")).toBeTruthy();
+  });
+
+  it("has_more 时给出 Load more 并在点击后翻页追加（record_index 去重）", async () => {
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "page one" }], redactions: [] },
+          },
+        ],
+        next_after: 1,
+        has_more: true,
+        revision: 2,
+      }),
+    );
+    renderDrawer(makeJob());
+    // 等首页渲染出现 Load more，再为翻页准备第二页的桩
+    await waitFor(() => { expect(screen.getByText("Load more")).toBeTruthy(); });
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 2,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:20",
+            payload: { purpose: "format_retry", blocks: [{ type: "text", text: "page two" }], redactions: [] },
+          },
+        ],
+        next_after: 2,
+        has_more: false,
+        revision: 2,
+      }),
+    );
+    fireEvent.click(screen.getByText("Load more"));
+    await waitFor(() => { expect(screen.getByText("page two")).toBeTruthy(); });
+    // 首页的重复记录不重复渲染
+    expect(screen.getAllByText("page one")).toHaveLength(1);
+    expect(screen.queryByText("Load more")).toBeNull();
+  });
+
+  it("拉取失败：Could not load input. + Retry 重拉成功", async () => {
+    listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
+    renderDrawer(makeJob());
+    await waitFor(() => { expect(screen.getByText("Could not load input.")).toBeTruthy(); });
+    listExecutionRecords.mockResolvedValueOnce(
+      page({
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "prompt_prepared",
+            created_at: "2026-11-14T10:00:00",
+            payload: { purpose: "initial", blocks: [{ type: "text", text: "recovered" }], redactions: [] },
+          },
+        ],
+        next_after: 1,
+        has_more: false,
+        revision: 1,
+      }),
+    );
+    fireEvent.click(screen.getByText("Retry"));
+    await waitFor(() => { expect(screen.getByText("recovered")).toBeTruthy(); });
+  });
+
+  it("无记录且 job 未到终态：输入未就绪", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    renderDrawer(makeJob({ status: "running", input_availability: "unavailable", execution_revision: 0 }));
+    expect(await screen.findByText("Input is not ready.")).toBeTruthy();
+    expect(
+      screen.getByText("The prompt appears here once the step dispatches."),
+    ).toBeTruthy();
+  });
+
+  it("无记录且已终态：Input was not recorded.", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    renderDrawer(makeJob({ status: "completed", input_availability: "unavailable", execution_revision: 0 }));
+    expect(await screen.findByText("Input was not recorded.")).toBeTruthy();
+  });
+
+  it("旧数据走 legacy 历史输入视图（初次 prompt + hint 纠正）", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 0,
+        legacy: {
+          source: "job_columns",
+          initial_prompt: { blocks: [{ type: "text", text: "old prompt" }], redactions: [] },
+          corrections: [{ ordinal: 1, text: "must be JSON", completeness: "hint_only", redactions: [] }],
+        },
+      }),
+    );
+    renderDrawer(makeJob({ input_availability: "legacy", execution_revision: 0, execution_summary: { type: "agent", availability: "legacy", latest_prompt_record_index: null, prompt_state: "legacy", repair_count: 1, input_count: null } }));
+    expect(await screen.findByText("old prompt")).toBeTruthy();
+    expect(screen.getByText("Corrections")).toBeTruthy();
+    expect(screen.getByText(/1 · must be JSON/)).toBeTruthy();
+  });
+});
+
+describe("InputDetailDrawer 其他类型与页签", () => {
+  it("human：提问与回答（outcome 驱动）", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 2 }));
+    renderDrawer(
+      makeJob({
+        step_type: "human",
+        status: "completed",
+        execution_summary: {
+          type: "human",
+          availability: "recorded",
+          request_record_index: 1,
+          phase: "choice",
+          request_preview: "请确认发布方式",
+          request_preview_truncated: false,
+          answer_source: "user",
+          answer_preview: "通过",
+          answer_preview_truncated: false,
+          outcome: "answered",
+        },
+      }),
+    );
+    await waitFor(() => { expect(screen.getByText("请确认发布方式")).toBeTruthy(); });
+    expect(screen.getByText("通过")).toBeTruthy();
+  });
+
+  it("loop_count_detector：结果行", async () => {
+    listExecutionRecords.mockResolvedValue(
+      page({
+        revision: 1,
+        items: [
+          {
+            job_id: "jb_1",
+            record_index: 1,
+            record_type: "builtin_completed",
+            created_at: "2026-11-14T10:00:00",
+            payload: { inputs: [{ watch: "review", limit: 3 }], output: { count: 3, limit: 3, reached: true } },
+          },
+        ],
+      }),
+    );
+    renderDrawer(makeJob({ step_type: "loop_count_detector", execution_summary: { type: "loop_count_detector", availability: "recorded", watch: "review", limit: 3, count: 3, reached: true } }));
+    await waitFor(() => { expect(screen.getByText(/reached: true/)).toBeTruthy(); });
+    expect(screen.getByText(/count: 3/)).toBeTruthy();
+    expect(screen.getByText(/limit: 3/)).toBeTruthy();
+  });
+
+  it("OVERVIEW 页签：类型事实", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    renderDrawer(makeJob());
+    fireEvent.click(screen.getByText("OVERVIEW"));
+    expect(screen.getByText(/Type: agent/)).toBeTruthy();
+    expect(screen.getByText("Prompt state: dispatch_attempted")).toBeTruthy();
+    expect(screen.getByText("Inputs present: 2")).toBeTruthy();
+  });
+
+  it("抽屉标题：formatter 用 job_id，普通步骤用 a{尝试序号}", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    const { unmount } = render(
+      <InputDetailDrawer job={makeJob({ kind: "formatter", step_id: "review", job_id: "jb_fmt1", attempt_no: null, step_type: null, execution_revision: 0 })} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
+    );
+    expect(screen.getByRole("dialog", { name: "Input detail · Formatter · review · jb_fmt1" })).toBeTruthy();
+    unmount();
+    render(<InputDetailDrawer job={makeJob({ job_id: "jb_2", attempt_no: 2 })} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />);
+    expect(screen.getByRole("dialog", { name: "Input detail · Agent · design · a2" })).toBeTruthy();
+  });
+
+  it("关闭按钮触发 onClose", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    const onClose = vi.fn();
+    render(<InputDetailDrawer job={makeJob()} server={server} sessionId="cs_1" turnId="tn_1" onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});

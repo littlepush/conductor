@@ -1,0 +1,471 @@
+// InputDetailDrawer：模板步骤输入详情抽屉（C/Input Detail Drawer 定稿，
+// 2026-11-15，模板执行可见性）。只读：打开后按 job 拉取执行记录分页
+// （GET …/execution-records），INPUT 页签按记录类型平铺，OVERVIEW 页签
+// 画 execution_summary 的类型事实。状态全部由数据推导：
+// - agent / formatter：prepared / dispatch_attempted 记录平铺（旧数据走
+//   legacy 历史输入视图）；无记录且 job 未到终态 → 输入未就绪；
+// - 拉取失败 → Could not load input. + Retry；
+// - human：提问预览 + 回答（outcome 驱动）；
+// - 内置步骤：输入与结果行；
+// - 无记录：Input was not recorded.
+// job.execution_revision 变大时增量续读（已打开才读，按 record_index 去重）。
+
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { Icon } from "../../../components/icons";
+import { listExecutionRecords } from "../../../lib/api/turns";
+import type {
+  ExecutionRecord,
+  ExecutionRecordsPage,
+  ExecutionSummary,
+  Job,
+  ServerEntry,
+} from "../../../lib/api/types";
+import { drawerTitle } from "./model";
+import styles from "./InputDetailDrawer.module.css";
+
+interface DrawerProps {
+  job: Job;
+  server: ServerEntry;
+  sessionId: string;
+  turnId: string;
+  onClose: () => void;
+}
+
+/** 抽屉的记录载入状态（一页缓存 + 游标；revision 刷新往里增量合并）。 */
+interface DrawerState {
+  phase: "loading" | "ready" | "error";
+  items: ExecutionRecord[];
+  legacy: ExecutionRecordsPage["legacy"];
+  hasMore: boolean;
+  nextAfter: number;
+  revision: number;
+}
+
+const EMPTY_STATE: DrawerState = {
+  phase: "loading",
+  items: [],
+  legacy: null,
+  hasMore: false,
+  nextAfter: 0,
+  revision: 0,
+};
+
+/** 从一页结果合并进已有条目（record_index 去重，保持升序——服务端每页
+ *  升序、增量续读的起点就是本地最大索引，直接尾部拼接即可）。 */
+function mergePage(state: DrawerState, page: ExecutionRecordsPage): DrawerState {
+  const seen = new Set(state.items.map((item) => item.record_index));
+  const items = [...state.items];
+  for (const record of page.items) {
+    if (!seen.has(record.record_index)) {
+      items.push(record);
+      seen.add(record.record_index);
+    }
+  }
+  return {
+    phase: "ready",
+    items,
+    legacy: items.length === 0 && page.legacy ? page.legacy : state.legacy,
+    hasMore: page.has_more,
+    nextAfter: page.next_after,
+    revision: page.revision,
+  };
+}
+
+/** 记录类型的人类说法（INPUT 页签的条目标题）。 */
+function recordTitle(record: ExecutionRecord, repairOrdinal: number, retryTotal: number): string {
+  if (record.record_type === "prompt_prepared") {
+    const purpose = (record.payload as { purpose?: unknown }).purpose;
+    return purpose === "format_retry" ? `Repair ${repairOrdinal}` : "Initial input";
+  }
+  if (record.record_type === "prompt_dispatch_attempted") {
+    return `◆ Dispatch attempted · repair ${repairOrdinal} of ${retryTotal}`;
+  }
+  if (record.record_type === "human_requested") {
+    return "Question";
+  }
+  if (record.record_type === "human_answered") {
+    return "Answer";
+  }
+  if (record.record_type === "builtin_completed") {
+    return "Result";
+  }
+  return record.record_type;
+}
+
+/** repair 序号：当前记录之前（含自身）purpose=format_retry 的 prepared 数。 */
+function repairState(items: ExecutionRecord[], index: number): { ordinal: number; total: number } {
+  let retry = 0;
+  let initial = 0;
+  let currentOrdinal = 1;
+  let currentRetry = false;
+  for (let order = 0; order < items.length; order += 1) {
+    const item = items[order];
+    if (item.record_type !== "prompt_prepared") {
+      continue;
+    }
+    const isRetry = (item.payload as { purpose?: unknown }).purpose === "format_retry";
+    if (isRetry) {
+      retry += 1;
+    } else {
+      initial += 1;
+    }
+    if (order === index) {
+      currentOrdinal = isRetry ? retry : initial;
+      currentRetry = isRetry;
+    }
+  }
+  return { ordinal: currentOrdinal || 1, total: currentRetry ? retry : currentOrdinal };
+}
+
+/** 记录 payload 里的可读文本（blocks 数组 / text 字段 / 输出对象）。 */
+function recordBody(record: ExecutionRecord): string | null {
+  const payload = record.payload as {
+    blocks?: unknown;
+    text?: unknown;
+    output?: unknown;
+    value?: unknown;
+  };
+  if (Array.isArray(payload.blocks)) {
+    return payload.blocks
+      .map((block) =>
+        block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string"
+          ? (block as { text: string }).text
+          : "",
+      )
+      .join("\n")
+      .trim();
+  }
+  if (typeof payload.text === "string" && payload.text.trim()) {
+    return payload.text;
+  }
+  if (payload.output != null && typeof payload.output === "object") {
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(payload.output as Record<string, unknown>)) {
+      parts.push(`${key}: ${String(value)}`);
+    }
+    if (parts.length > 0) {
+      return parts.join("\n");
+    }
+  }
+  if (payload.value != null && typeof payload.value !== "object") {
+    return String(payload.value);
+  }
+  return null;
+}
+
+function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: DrawerProps) {
+  const [tab, setTab] = useState<"input" | "overview">("input");
+  const [state, setState] = useState<DrawerState>(EMPTY_STATE);
+  // state 的引用镜像：revision 刷新的异步续读要读「当前」状态决定从哪续
+  // （不读闭包旧值）；镜像在每次状态落定后更新。
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  // 单次分页拉取：状态更新全部在 await 之后的续体里（不在 effect 体内
+  // 同步 setState）。mode = replace 整页替换（首次打开 / Retry）；append
+  // 按 record_index 去重增量合并（翻页 / revision 续读）。
+  const fetchPage = useCallback(
+    async (after: number, mode: "replace" | "append") => {
+      // 先让出一步微任务：状态更新只发生在 await 之后的续体里（effect 体内
+      // 不做同步 setState，见 react-hooks/set-state-in-effect）
+      await Promise.resolve();
+      try {
+        const page = await listExecutionRecords(server, sessionId, turnId, job.job_id, after);
+        setState((current) =>
+          mode === "replace"
+            ? mergePage({ ...EMPTY_STATE, phase: "ready" }, page)
+            : mergePage(current, page),
+        );
+      } catch {
+        setState((current) => (mode === "replace" ? { ...current, phase: "error" } : current));
+      }
+    },
+    [server, sessionId, turnId, job.job_id],
+  );
+
+  // 首次打开：整页重拉（初始状态即 loading，不需要在 effect 里再置）
+  useEffect(() => {
+    void (async () => {
+      await fetchPage(0, "replace");
+    })();
+  }, [fetchPage]);
+
+  // job.execution_revision 变大（job 帧到达）：已打开的抽屉增量续读——
+  // 还有未读页就翻下一页；已经追平就按本地最大索引增量取新记录（去重合并）。
+  const revision = job.execution_revision ?? 0;
+  useEffect(() => {
+    if (revision <= 0) {
+      return;
+    }
+    void (async () => {
+      const current = stateRef.current;
+      if (current.phase !== "ready" || revision <= current.revision) {
+        return;
+      }
+      if (current.hasMore) {
+        await fetchPage(current.nextAfter, "append");
+        return;
+      }
+      const last = current.items[current.items.length - 1];
+      await fetchPage(last ? last.record_index : 0, "append");
+    })();
+  }, [fetchPage, revision]);
+
+  const summary = job.execution_summary ?? null;
+  const title = drawerTitle(job);
+
+  return (
+    <div className={styles.overlay}>
+      <div className={styles.drawer} role="dialog" aria-label={`Input detail · ${title}`}>
+        <div className={styles.header}>
+          <span className={styles.title}>{title}</span>
+          <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+            <Icon name="x" size={12} />
+          </button>
+        </div>
+        <div className={styles.tabs}>
+          <button
+            type="button"
+            className={`${styles.tab} ${tab === "overview" ? styles.tabActive : ""}`}
+            onClick={() => setTab("overview")}
+          >
+            OVERVIEW
+          </button>
+          <button
+            type="button"
+            className={`${styles.tab} ${tab === "input" ? styles.tabActive : ""}`}
+            onClick={() => setTab("input")}
+          >
+            INPUT
+          </button>
+        </div>
+        <div className={`${styles.body} overlay-scroll`}>
+          {tab === "overview" ? (
+            <OverviewTab summary={summary} availability={job.input_availability ?? null} />
+          ) : (
+            <InputTab
+              job={job}
+              summary={summary}
+              state={state}
+              onRetry={() => {
+                setState((current) => ({ ...current, phase: "loading" }));
+                void fetchPage(0, "replace");
+              }}
+              onLoadMore={() => void fetchPage(state.nextAfter, "append")}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** OVERVIEW 页签：execution_summary 的类型事实（无摘要时退可用性一句话）。 */
+function OverviewTab({
+  summary,
+  availability,
+}: {
+  summary: ExecutionSummary | null;
+  availability: string | null;
+}) {
+  if (!summary) {
+    return (
+      <div className={styles.sectionBody}>
+        <p className={styles.dimLine}>
+          Execution summary unavailable · availability {availability ?? "unavailable"}.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.sectionBody}>
+      <p className={styles.dimLine}>
+        Type: {summary.type} · availability: {summary.availability}
+      </p>
+      {summary.type === "agent" || summary.type === "formatter" ? (
+        <>
+          <p className={styles.primaryLine}>Prompt state: {summary.prompt_state}</p>
+          {summary.repair_count != null && <p className={styles.dimLine}>Repairs: {summary.repair_count}</p>}
+          {summary.input_count != null && (
+            <p className={styles.dimLine}>Inputs present: {summary.input_count}</p>
+          )}
+        </>
+      ) : null}
+      {summary.type === "human" ? (
+        <>
+          {summary.request_preview && <p className={styles.primaryLine}>{summary.request_preview}</p>}
+          {summary.answer_preview && <p className={styles.primaryLine}>{summary.answer_preview}</p>}
+          {summary.outcome && <p className={styles.dimLine}>Outcome: {summary.outcome}</p>}
+        </>
+      ) : null}
+      {summary.type === "loop_count_detector" ? (
+        <p className={styles.primaryLine}>
+          {summary.watch ?? "—"}: {summary.count ?? "?"} / {summary.limit ?? "?"} ·{" "}
+          {summary.reached ? "reached" : "watching"}
+        </p>
+      ) : null}
+      {summary.type === "for_each" ? (
+        <p className={styles.primaryLine}>
+          {summary.source_name ?? "items"}: {summary.index ?? "?"} / {summary.total ?? "?"}
+          {summary.has_item != null ? (summary.has_item ? " · has item" : " · no item") : ""}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** 该 job 是否还在等输入（未就绪态的判据：job 未到终态——等待中的步骤
+ *  尚未装配 prompt，记录区显示未就绪而不是空记录）。 */
+function waitingForInput(job: Job): boolean {
+  return job.status !== "completed" && job.status !== "failed" && job.status !== "cancelled";
+}
+
+/** INPUT 页签：记录平铺 + 空态 + 失败态 + 分页。 */
+function InputTab({
+  job,
+  summary,
+  state,
+  onRetry,
+  onLoadMore,
+}: {
+  job: Job;
+  summary: ExecutionSummary | null;
+  state: DrawerState;
+  onRetry: () => void;
+  onLoadMore: () => void;
+}) {
+  if (state.phase === "loading") {
+    return (
+      <div className={styles.sectionBody}>
+        <p className={styles.dimLine}>Loading input…</p>
+      </div>
+    );
+  }
+  if (state.phase === "error") {
+    return (
+      <div className={styles.sectionBody}>
+        <p className={styles.dimLine}>Could not load input.</p>
+        <button type="button" className={styles.action} onClick={onRetry}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (state.items.length === 0) {
+    if (state.legacy) {
+      return <LegacyView legacy={state.legacy} />;
+    }
+    // human / 内置步骤的摘要即数据本体（无记录可平铺时直接画摘要内容，
+    // 与定稿图一致：human 问答与内置结果不依赖记录存在）
+    if (summary && (summary.type === "human" || summary.type === "loop_count_detector" || summary.type === "for_each")) {
+      return (
+        <div className={styles.sectionBody}>
+          {summary.type === "human" && summary.request_preview && (
+            <p className={styles.primaryLine}>{summary.request_preview}</p>
+          )}
+          {summary.type === "human" && summary.answer_preview && (
+            <p className={styles.primaryLine}>{summary.answer_preview}</p>
+          )}
+          {summary.type === "human" && summary.outcome && (
+            <p className={styles.dimLine}>Outcome: {summary.outcome}</p>
+          )}
+          {summary.type === "loop_count_detector" && (
+            <p className={styles.primaryLine}>
+              {summary.watch ?? "—"}: {summary.count ?? "?"} / {summary.limit ?? "?"} ·{" "}
+              {summary.reached ? "reached" : "watching"}
+            </p>
+          )}
+          {summary.type === "for_each" && (
+            <p className={styles.primaryLine}>
+              {summary.source_name ?? "items"}: {summary.index ?? "?"} / {summary.total ?? "?"}
+              {summary.has_item != null ? (summary.has_item ? " · has item" : " · no item") : ""}
+            </p>
+          )}
+        </div>
+      );
+    }
+    if (waitingForInput(job)) {
+      return (
+        <div className={styles.sectionBody}>
+          <p className={styles.dimLine}>Input is not ready.</p>
+          <p className={styles.dimLine}>The prompt appears here once the step dispatches.</p>
+        </div>
+      );
+    }
+    const availability = job.input_availability ?? "unavailable";
+    return (
+      <div className={styles.sectionBody}>
+        <p className={styles.dimLine}>
+          {availability === "unavailable" ? "Input was not recorded." : `Input unavailable (${availability}).`}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className={styles.sectionBody}>
+      {state.items.map((record, index) => {
+        const repairs = repairState(state.items, index);
+        const title = recordTitle(record, repairs.ordinal, repairs.total);
+        const body = recordBody(record);
+        const accent = record.record_type === "prompt_dispatch_attempted";
+        return (
+          <div key={record.record_index} className={styles.record}>
+            <p className={accent ? styles.accentLine : styles.primaryLine}>{title}</p>
+            {body && <pre className={styles.blocks}>{body}</pre>}
+          </div>
+        );
+      })}
+      {state.hasMore && (
+        <button type="button" className={styles.action} onClick={onLoadMore}>
+          Load more
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** legacy 历史输入视图（旧数据：初次 prompt + hint 纠正）。 */
+function LegacyView({ legacy }: { legacy: NonNullable<ExecutionRecordsPage["legacy"]> }) {
+  const initialText = useMemo(() => {
+    const blocks = legacy.initial_prompt?.blocks;
+    if (!Array.isArray(blocks)) {
+      return null;
+    }
+    return blocks
+      .map((block) =>
+        block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string"
+          ? (block as { text: string }).text
+          : "",
+      )
+      .join("\n")
+      .trim();
+  }, [legacy.initial_prompt]);
+  return (
+    <div className={styles.sectionBody}>
+      <p className={styles.accentLine}>◆ Historical input · corrections carry their text only</p>
+      {initialText ? (
+        <>
+          <p className={styles.primaryLine}>Initial input</p>
+          <pre className={styles.blocks}>{initialText}</pre>
+        </>
+      ) : legacy.initial_prompt_unavailable_reason ? (
+        <p className={styles.dimLine}>Initial input unavailable: {legacy.initial_prompt_unavailable_reason}</p>
+      ) : null}
+      {legacy.corrections.length > 0 && (
+        <>
+          <p className={styles.primaryLine}>Corrections</p>
+          {legacy.corrections.map((correction) => (
+            <pre key={correction.ordinal} className={styles.blocks}>
+              {correction.ordinal} · {correction.text}
+            </pre>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+export const InputDetailDrawer = memo(InputDetailDrawerInner);

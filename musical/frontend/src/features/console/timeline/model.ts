@@ -870,6 +870,125 @@ export function stepProgress(turn: Turn, jobs: Job[]): { n: number; m: number } 
   return { n: seen.size, m: Math.max(turn.steps_total, 1) };
 }
 
+// ---------- 派生：模板步骤执行摘要行（C/Job Execution Summary 定稿） ----------
+
+/** 摘要行的一行文字（tone 决定颜色：primary = 主文字、dim = 次要、accent = 记录标记）。 */
+export interface SummaryLine {
+  text: string;
+  tone: "primary" | "dim" | "accent";
+}
+
+/** 一个模板步骤 job 的摘要行组（执行摘要行组件的数据；null = 无摘要可画）。
+ *  文案口径与 podium execution_summary（api.md §4.2）一致：
+ *  - agent / formatter：`◆ Prompt ready · N inputs` / `◆ Historical prompt` /
+ *    `◆ Prompt unavailable`，formatter 前缀 `{n} repair ·`；有输入记录或
+ *    legacy 输入时附 View prompt 操作。
+ *  - human：`HUMAN REQUEST · {phase}` 小节标签 + 提问预览 + 结局行
+ *    （Answered / Auto-answered / Waiting / Cancelled / Failed）。
+ *  - loop_count_detector：`{count} / {limit} · reached|watching`。
+ *  - for_each：`{index} / {total} · {source_name}`。
+ *  - unknown / 缺摘要：null（时间线不画摘要行，job 保持既有形态）。 */
+export interface ExecutionRow {
+  lines: SummaryLine[];
+  /** 是否提供 View prompt 操作（抽屉可打开） */
+  viewPrompt: boolean;
+}
+
+/** 人工步骤结局行文案（outcome 的直白说法）。 */
+const HUMAN_OUTCOME_LABELS: Record<string, string> = {
+  answered: "Answered",
+  selected_automatically: "Auto-answered",
+  waiting_choice: "Waiting · choice",
+  waiting_input: "Waiting · input",
+  cancelled: "Cancelled",
+  terminated: "Terminated",
+  unavailable: "Outcome unavailable",
+};
+
+export function executionRow(job: Job): ExecutionRow | null {
+  const summary = job.execution_summary;
+  if (!summary) {
+    return null;
+  }
+  if (summary.type === "agent" || summary.type === "formatter") {
+    const label =
+      summary.prompt_state === "dispatch_attempted" || summary.prompt_state === "prepared"
+        ? "Prompt ready"
+        : summary.prompt_state === "legacy"
+          ? "Historical prompt"
+          : "Prompt unavailable";
+    const lines: SummaryLine[] = [];
+    const repair =
+      summary.type === "formatter" && summary.repair_count != null
+        ? `${summary.repair_count} repair · `
+        : "";
+    lines.push({ text: `${repair}◆ ${label}`, tone: "accent" });
+    if (summary.type === "agent" && summary.input_count != null) {
+      lines.push({ text: `· ${summary.input_count} inputs`, tone: "dim" });
+    }
+    const viewPrompt =
+      summary.prompt_state === "prepared" ||
+      summary.prompt_state === "dispatch_attempted" ||
+      summary.prompt_state === "legacy";
+    return { lines, viewPrompt };
+  }
+  if (summary.type === "human") {
+    const lines: SummaryLine[] = [];
+    lines.push({ text: "HUMAN REQUEST", tone: "accent" });
+    if (summary.request_preview) {
+      lines.push({ text: summary.request_preview, tone: "primary" });
+    }
+    const outcome = summary.outcome;
+    if (outcome) {
+      lines.push({ text: HUMAN_OUTCOME_LABELS[outcome] ?? outcome, tone: "dim" });
+      if (outcome === "answered" && summary.answer_preview) {
+        lines.push({ text: summary.answer_preview, tone: "primary" });
+      }
+    }
+    return { lines, viewPrompt: true };
+  }
+  if (summary.type === "loop_count_detector") {
+    const verdict = summary.reached ? "reached" : "watching";
+    return {
+      lines: [
+        { text: `${summary.count ?? "?"} / ${summary.limit ?? "?"} · ${verdict}`, tone: "primary" },
+      ],
+      viewPrompt: false,
+    };
+  }
+  if (summary.type === "for_each") {
+    const source = summary.source_name ?? "items";
+    return {
+      lines: [
+        {
+          text: `${summary.index ?? "?"} / ${summary.total ?? "?"} · ${source}`,
+          tone: "primary",
+        },
+      ],
+      viewPrompt: false,
+    };
+  }
+  return null;
+}
+
+/** 抽屉 header 标题（`步骤类型 · 步骤名 · 标识`）：formatter 标识 = job_id
+ *  （区分同一步骤的多次格式修复 job），其余步骤 = `a{尝试序号}`（单次尝试
+ *  也标 a1，与定稿图一致）。 */
+const STEP_TYPE_LABELS: Record<string, string> = {
+  agent: "Agent",
+  human: "Human",
+  for_each: "For each",
+  loop_count_detector: "Loop count detector",
+};
+
+export function drawerTitle(job: Job): string {
+  if (job.kind === "formatter") {
+    return `Formatter · ${job.step_id ?? job.job_id} · ${job.job_id}`;
+  }
+  const type = (job.step_type != null ? STEP_TYPE_LABELS[job.step_type] : null) ?? "Step";
+  return `${type} · ${job.step_id ?? job.job_id} · a${job.attempt_no ?? 1}`;
+}
+
 // ---------- 派生：时间线事件流装配（有序事件实例列表模型） ----------
 //
 // 渲染模型（Issue #51 方案 v2 §4.1）：时间线是一个按时间排序的事件实例列表，
@@ -1101,13 +1220,18 @@ export interface TimelineSegment {
 /**
  * 装配 + 分段：多 job 的编排轮次按 job_header 切段（决策 D5：单 job 的直接
  * 对话轮次不渲染分段头，全部条目落在一个无头分段里）。终态且分段内没有任何
- * 条目、也没有失败信息的分段头不渲染（对应旧模型"空卡不渲染"口径）。
+ * 条目、也没有失败信息的分段头不渲染（对应旧模型"空卡不渲染"口径）——
+ * 例外：模板轮次（template_name 非空）的步骤分段一律渲染（模板执行可见性，
+ * 2026-11-15 定稿）：每个模板步骤 job 都保持可见，分段头下有执行摘要行
+ * （executionSummaryRow），分段不再因为引擎侧步骤没有工具调用 / 消息而整体
+ * 消失。单 job 的模板轮次同样保留分段头（旧口径只对非模板轮次生效）。
  */
 export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
   const nodes = assemble(entry);
+  const templateTurn = entry.turn.template_name != null;
   const stepJobs = entry.jobs.filter((job) => job.kind === "step");
-  if (stepJobs.length <= 1) {
-    // 决策 D5：单 job 轮次不渲染分段头（job_header 事件剥离）
+  if (!templateTurn && stepJobs.length <= 1) {
+    // 决策 D5：非模板轮次的单 job 不渲染分段头（job_header 事件剥离）
     return [{ header: null, nodes: nodes.filter((node) => node.type !== "job_header") }];
   }
   const segments: TimelineSegment[] = [{ header: null, nodes: [] }];
@@ -1123,6 +1247,9 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
       return segment.nodes.length > 0;
     }
     const job = segment.header.job;
+    if (templateTurn && job.kind === "step") {
+      return true;
+    }
     return segment.nodes.length > 0 || !isJobTerminal(job.status) || Boolean(job.error_message);
   });
 }

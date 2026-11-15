@@ -21,7 +21,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Icon } from "../../../components/icons";
-import type { ServerEntry } from "../../../lib/api/types";
+import type { Job, ServerEntry } from "../../../lib/api/types";
 import {
   flushScroll,
   saveScrollThrottled,
@@ -40,6 +40,7 @@ import {
 } from "./model";
 import { HumanBanner } from "./HumanBanner";
 import { HumanRequestRow } from "./HumanRequestRow";
+import { InputDetailDrawer } from "./InputDetailDrawer";
 import { JobSection } from "./JobSectionHeader";
 import { MsgUser } from "./MsgUser";
 import { QueueSection } from "./QueueSection";
@@ -157,6 +158,10 @@ const TurnItems = memo(function TurnItems({
   // thinking 默认展开集合（测试数据按定稿图固定展开的演示块；真实态恒空 = 全部收起）
   const expandedThinking = useTimelineStore((s) => s.uiHints.expandedThinking);
   const segments = assembleSegments(entry);
+  // 输入详情抽屉的打开目标（摘要行 View prompt 触发；同一时刻至多一个）
+  const [drawerJob, setDrawerJob] = useState<Job | null>(null);
+  const openDrawer = useCallback((job: Job) => setDrawerJob(job), []);
+  const closeDrawer = useCallback(() => setDrawerJob(null), []);
   // 引用固定：viewer 以内联对象字面量传给 memo 化的 ArtifactRow / FinalResponse
   // 时每次渲染都是新引用，memo 失效
   const viewer = useMemo(
@@ -220,7 +225,7 @@ const TurnItems = memo(function TurnItems({
         );
       }
       case "formatter":
-        return <FormatterRow key={node.key} job={node.job} ordinal={node.ordinal} />;
+        return <FormatterRow key={node.key} job={node.job} ordinal={node.ordinal} onOpenDrawer={openDrawer} />;
       case "artifact": {
         const note = typeof node.artifact.format === "string" ? node.artifact.format : null;
         return (
@@ -252,10 +257,20 @@ const TurnItems = memo(function TurnItems({
             header={segment.header}
             nodes={segment.nodes}
             renderNode={renderNode}
+            onOpenDrawer={openDrawer}
           />
         ) : (
           <div key={`plain-${index}`}>{segment.nodes.map(renderNode)}</div>
         ),
+      )}
+      {drawerJob && (
+        <InputDetailDrawer
+          job={drawerJob}
+          server={server}
+          sessionId={sessionId}
+          turnId={entry.turn.turn_id}
+          onClose={closeDrawer}
+        />
       )}
       {/* 回复与时间线已渲染的最后一条 assistant 消息重复时省略终态卡
           （简单轮次服务端回复就取那条消息全文，finalResponseRedundant 判定） */}

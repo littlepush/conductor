@@ -14,6 +14,7 @@ import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
 import { formatDateTimeWithSeconds, formatTokenCount } from "../../../lib/format";
 import {
+  executionRow,
   extractContentText,
   FILE_ACTIONS,
   isPlausibleFilePath,
@@ -534,21 +535,41 @@ export const ArtifactRow = memo(ArtifactRowInner);
 interface FormatterRowProps {
   job: Job;
   ordinal: number;
+  /** 打开输入详情抽屉（格式修复摘要行 View prompt 触发；Timeline 提供） */
+  onOpenDrawer?: (job: Job) => void;
 }
 
-function FormatterRowInner({ job, ordinal }: FormatterRowProps) {
+function FormatterRowInner({ job, ordinal, onOpenDrawer }: FormatterRowProps) {
   const duration = formatSeconds(job.duration_ms);
+  const row = executionRow(job);
   return (
     <div className={`${styles.card} ${styles.formatterRow}`}>
       <span className={styles.formatterGlyph}>⌞</span>
       <span>JOB #{ordinal}</span>
       <span className={styles.formatterName}>{job.step_id ?? job.job_id}</span>
       <span className={styles.formatterKind}>· kind=formatter</span>
+      {row?.lines.map((line) => (
+        <span key={line.text} className={styles.formatterSummary}>
+          {line.text}
+        </span>
+      ))}
       <span className={`${styles.formatterStatus} ${statusToneClass(job.status)}`}>
         <StatusMark status={job.status} />
         {job.status}
         {duration && <span>· {duration}</span>}
       </span>
+      {row?.viewPrompt && onOpenDrawer && (
+        <button
+          type="button"
+          className={styles.formatterAction}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenDrawer(job);
+          }}
+        >
+          View prompt
+        </button>
+      )}
     </div>
   );
 }

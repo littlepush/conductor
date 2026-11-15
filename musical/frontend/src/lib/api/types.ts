@@ -177,6 +177,99 @@ export interface Job {
    */
   attempt_no: number | null;
   previous_job_id: string | null;
+  /**
+   * 模板步骤类型（agent / human / for_each / loop_count_detector）。旧数据
+   * 该列为 null；formatter job 的 kind 即类型（恒 null）。旧服务端不发该字段
+   * （undefined）。
+   */
+  step_type?: string | null;
+  /**
+   * 该 job 的执行记录最大 record_index（旧数据为 0；旧服务端不发）。时间线
+   * 抽屉据此做增量刷新：数值变大才有新记录可读。
+   */
+  execution_revision?: number;
+  /** 输入可用性：recorded / legacy / unavailable（旧服务端不发）。 */
+  input_availability?: string;
+  /** 各类型的执行摘要（旧服务端不发；字段契约见 podium api.md §4.2）。 */
+  execution_summary?: ExecutionSummary | null;
+}
+
+/** 执行摘要（api.md §4.2）：按 summary.type 分形的只读事实，不含输入全文。
+ *  无历史证据的字段为 null，不用 0 / false 顶替未知值。 */
+export type ExecutionSummary =
+  | (ExecutionSummaryBase & {
+      type: "agent" | "formatter";
+      latest_prompt_record_index: number | null;
+      prompt_state: "prepared" | "dispatch_attempted" | "unavailable" | "legacy";
+      repair_count: number | null;
+      input_count: number | null;
+    })
+  | (ExecutionSummaryBase & {
+      type: "human";
+      request_record_index: number | null;
+      phase: "choice" | "input" | null;
+      request_preview: string | null;
+      request_preview_truncated: boolean;
+      answer_source: string | null;
+      answer_preview: string | null;
+      answer_preview_truncated: boolean;
+      outcome:
+        | "answered"
+        | "selected_automatically"
+        | "waiting_choice"
+        | "waiting_input"
+        | "cancelled"
+        | "terminated"
+        | "unavailable"
+        | null;
+    })
+  | (ExecutionSummaryBase & {
+      type: "for_each";
+      source_name: string | null;
+      source_version: string | null;
+      index: number | null;
+      total: number | null;
+      has_item: boolean | null;
+    })
+  | (ExecutionSummaryBase & {
+      type: "loop_count_detector";
+      watch: string | null;
+      limit: number | null;
+      count: number | null;
+      reached: boolean | null;
+    })
+  | (ExecutionSummaryBase & { type: "unknown" });
+
+/** 执行摘要公共字段。 */
+export interface ExecutionSummaryBase {
+  /** agent / formatter / human / for_each / loop_count_detector / unknown */
+  type: string;
+  /** recorded / legacy / unavailable */
+  availability: string;
+}
+
+/** 一条执行记录（api.md §4.2；payload 形状随 record_type 变化，原样透传）。 */
+export interface ExecutionRecord {
+  job_id: string;
+  record_index: number;
+  record_type: string;
+  created_at: string;
+  payload: Record<string, unknown>;
+}
+
+/** 执行记录分页（api.md §4.2）。legacy 仅在无记录 job 的首页出现。 */
+export interface ExecutionRecordsPage {
+  items: ExecutionRecord[];
+  next_after: number;
+  has_more: boolean;
+  revision: number;
+  /** 历史输入（job 列表的初次 prompt + hint 纠正；仅旧数据首页非 null）。 */
+  legacy: {
+    source: string;
+    initial_prompt: { blocks: unknown[]; redactions: unknown[] } | null;
+    initial_prompt_unavailable_reason?: string;
+    corrections: { ordinal: number; text: string; completeness: string; redactions: unknown[] }[];
+  } | null;
 }
 
 /** 产物条目（api.md §4.2c）。 */

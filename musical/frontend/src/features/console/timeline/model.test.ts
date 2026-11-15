@@ -10,6 +10,8 @@ import {
   applyFrame,
   assemble,
   assembleSegments,
+  drawerTitle,
+  executionRow,
   buildTranscript,
   declaredWaitView,
   emptyTimeline,
@@ -1591,5 +1593,214 @@ describe("latestActiveTurn / declaredWaitView（Issue #204）", () => {
     };
     expect(latestActiveTurn(merged)?.turn.turn_id).toBe("tn_wait");
     expect(declaredWaitView(merged)?.turnId).toBe("tn_wait");
+  });
+});
+
+// ---------- 模板执行可见性（2026-11-15）：分段可见性 + 各类型执行摘要行 ----------
+
+describe("assembleSegments 模板步骤分段可见性", () => {
+  const templateTurn = makeTurn({ template_name: "FeatureDevelop", steps_total: 2 });
+
+  it("模板轮次的步骤分段即使没有任何内部条目也保持可见（引擎侧步骤无事件可挂）", () => {
+    const job = makeJob({ kind: "step", step_id: "gate", status: "completed" });
+    const entry = makeEntry(templateTurn, { jobs: [job] });
+    const segments = assembleSegments(entry);
+    // 分段头不被「空分段不渲染」过滤掉
+    expect(segments.some((segment) => segment.header?.job.job_id === job.job_id)).toBe(true);
+  });
+
+  it("单步骤的模板轮次同样渲染分段头（D5 只对非模板轮次生效）", () => {
+    const job = makeJob({ kind: "step", step_id: "gate", status: "running" });
+    const entry = makeEntry(templateTurn, { jobs: [job] });
+    const segments = assembleSegments(entry);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].header?.job.job_id).toBe(job.job_id);
+  });
+
+  it("非模板轮次的空终态分段头仍被隐藏（既有口径不变）", () => {
+    const job = makeJob({ kind: "step", step_id: "step_a", status: "completed" });
+    const entry = makeEntry(makeTurn({ template_name: null }), { jobs: [job] });
+    const segments = assembleSegments(entry);
+    expect(segments.every((segment) => segment.header === null)).toBe(true);
+  });
+});
+
+describe("executionRow 各类型执行摘要行", () => {
+  it("agent 已记录：Prompt ready + 输入数 + View prompt", () => {
+    const job = makeJob({
+      step_type: "agent",
+      execution_summary: {
+        type: "agent",
+        availability: "recorded",
+        latest_prompt_record_index: 3,
+        prompt_state: "dispatch_attempted",
+        repair_count: 1,
+        input_count: 2,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.viewPrompt).toBe(true);
+    expect(row?.lines.map((line) => line.text)).toEqual(["◆ Prompt ready", "· 2 inputs"]);
+    expect(row?.lines[0].tone).toBe("accent");
+  });
+
+  it("formatter：修复次数前缀 + Prompt ready", () => {
+    const job = makeJob({
+      kind: "formatter",
+      execution_summary: {
+        type: "formatter",
+        availability: "recorded",
+        latest_prompt_record_index: 3,
+        prompt_state: "prepared",
+        repair_count: 1,
+        input_count: null,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("1 repair · ◆ Prompt ready");
+    expect(row?.viewPrompt).toBe(true);
+  });
+
+  it("agent legacy：Historical prompt + View prompt", () => {
+    const job = makeJob({
+      execution_summary: {
+        type: "agent",
+        availability: "legacy",
+        latest_prompt_record_index: null,
+        prompt_state: "legacy",
+        repair_count: 2,
+        input_count: null,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("◆ Historical prompt");
+    expect(row?.viewPrompt).toBe(true);
+  });
+
+  it("agent 不可用：Prompt unavailable，不给 View prompt", () => {
+    const job = makeJob({
+      execution_summary: {
+        type: "agent",
+        availability: "unavailable",
+        latest_prompt_record_index: null,
+        prompt_state: "unavailable",
+        repair_count: null,
+        input_count: null,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("◆ Prompt unavailable");
+    expect(row?.viewPrompt).toBe(false);
+  });
+
+  it("human 已回答：小节标签 + 提问预览 + 结局 + 回答预览", () => {
+    const job = makeJob({
+      step_type: "human",
+      execution_summary: {
+        type: "human",
+        availability: "recorded",
+        request_record_index: 1,
+        phase: "choice",
+        request_preview: "请确认发布方式",
+        request_preview_truncated: false,
+        answer_source: "user",
+        answer_preview: "通过",
+        answer_preview_truncated: false,
+        outcome: "answered",
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines.map((line) => line.text)).toEqual([
+      "HUMAN REQUEST",
+      "请确认发布方式",
+      "Answered",
+      "通过",
+    ]);
+  });
+
+  it("human 等待中：结局行显示等待阶段", () => {
+    const job = makeJob({
+      status: "waiting_human",
+      step_type: "human",
+      execution_summary: {
+        type: "human",
+        availability: "recorded",
+        request_record_index: 1,
+        phase: "choice",
+        request_preview: "请确认发布方式",
+        request_preview_truncated: false,
+        answer_source: null,
+        answer_preview: null,
+        answer_preview_truncated: false,
+        outcome: "waiting_choice",
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines.some((line) => line.text === "Waiting · choice")).toBe(true);
+  });
+
+  it("loop_count_detector：count / limit · reached", () => {
+    const job = makeJob({
+      step_type: "loop_count_detector",
+      execution_summary: {
+        type: "loop_count_detector",
+        availability: "recorded",
+        watch: "review",
+        limit: 3,
+        count: 3,
+        reached: true,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("3 / 3 · reached");
+    expect(row?.viewPrompt).toBe(false);
+  });
+
+  it("loop_count_detector 未达上限：watching", () => {
+    const job = makeJob({
+      step_type: "loop_count_detector",
+      execution_summary: {
+        type: "loop_count_detector",
+        availability: "recorded",
+        watch: "review",
+        limit: 3,
+        count: 2,
+        reached: false,
+      },
+    });
+    expect(executionRow(job)?.lines[0].text).toBe("2 / 3 · watching");
+  });
+
+  it("for_each：index / total · 来源列表名", () => {
+    const job = makeJob({
+      step_type: "for_each",
+      execution_summary: {
+        type: "for_each",
+        availability: "recorded",
+        source_name: "todos",
+        source_version: "1",
+        index: 2,
+        total: 3,
+        has_item: true,
+      },
+    });
+    expect(executionRow(job)?.lines[0].text).toBe("2 / 3 · todos");
+  });
+
+  it("unknown / 缺摘要：不画摘要行", () => {
+    expect(executionRow(makeJob({ execution_summary: { type: "unknown", availability: "unavailable" } }))).toBeNull();
+    expect(executionRow(makeJob({ execution_summary: undefined }))).toBeNull();
+  });
+});
+
+describe("drawerTitle 抽屉标题", () => {
+  it("formatter 标识 = job_id（区分同一步骤的多次格式修复）", () => {
+    const job = makeJob({ kind: "formatter", step_id: "review", job_id: "jb_fmt1" });
+    expect(drawerTitle(job)).toBe("Formatter · review · jb_fmt1");
+  });
+
+  it("普通步骤标识 = a{尝试序号}（单次尝试也标 a1）", () => {
+    const job = makeJob({ kind: "step", step_id: "gate", step_type: "human", attempt_no: null });
+    expect(drawerTitle(job)).toBe("Human · gate · a1");
   });
 });

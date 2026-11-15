@@ -9,7 +9,7 @@ import { memo, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import type { Job } from "../../../lib/api/types";
-import type { TimelineNode } from "./model";
+import { executionRow, type TimelineNode } from "./model";
 import { StatusMark, statusToneClass } from "./rows";
 import { useTimelineStore, timelineNow } from "./store";
 import { useElapsed } from "./useElapsed";
@@ -38,9 +38,11 @@ interface JobSectionProps {
   nodes: TimelineNode[];
   /** 分段内条目渲染器（Timeline 提供，避免本组件反向依赖全部行组件） */
   renderNode: (node: TimelineNode) => React.ReactNode;
+  /** 打开输入详情抽屉（摘要行 / View prompt 操作触发；Timeline 提供） */
+  onOpenDrawer?: (job: Job) => void;
 }
 
-function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
+function JobSectionInner({ header, nodes, renderNode, onOpenDrawer }: JobSectionProps) {
   const { job, ordinal } = header;
   const hints = useTimelineStore((s) => s.uiHints);
   const [openOverride, setOpenOverride] = useState<boolean | null>(null);
@@ -57,6 +59,7 @@ function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
   // 多 provider 候选的尝试序号（第 1 次尝试不标，与 iteration 同口径）：
   // 时间线上每次尝试是独立 job 行，provider 显示该次尝试的实际执行者
   const attempt = job.attempt_no != null && job.attempt_no > 1 ? ` · a${job.attempt_no}` : "";
+  const row = executionRow(job);
 
   return (
     <div className={styles.section} data-job-id={job.job_id}>
@@ -86,6 +89,28 @@ function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
           {durationText && <span>· {durationText}</span>}
         </span>
       </div>
+
+      {row && (
+        <div className={styles.summary}>
+          {row.lines.map((line) => (
+            <span key={line.text} className={styles[`summary_${line.tone}`]}>
+              {line.text}
+            </span>
+          ))}
+          {row.viewPrompt && onOpenDrawer && (
+            <button
+              type="button"
+              className={styles.summaryAction}
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenDrawer(job);
+              }}
+            >
+              View prompt
+            </button>
+          )}
+        </div>
+      )}
 
       {job.error_message && (
         <div className={styles.errorRow}>

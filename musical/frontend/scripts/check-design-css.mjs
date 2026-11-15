@@ -45,6 +45,7 @@ const scrollExceptionReasons = {
   "src/components/prompt-input/promptInput.module.css": "composer textarea per design-spec §三 textarea exception; skill menu pairs overlay-scroll in SkillMenu.tsx",
   "src/components/Select.module.css": "panel pairs overlay-scroll in Select.tsx",
   "src/features/console/timeline/Timeline.module.css": "timeline pairs overlay-scroll in Timeline.tsx",
+  "src/features/console/timeline/InputDetailDrawer.module.css": "drawer body pairs overlay-scroll in InputDetailDrawer.tsx",
   "src/pages/SessionConsolePage.module.css": "timeline pairs overlay-scroll in SessionConsolePage.tsx",
   "src/features/console/Sidebar.module.css": "session list pairs overlay-scroll in Sidebar.tsx",
   "src/features/console/Inspector.module.css": "content pairs overlay-scroll in Inspector.tsx",

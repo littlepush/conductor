@@ -4,6 +4,7 @@
 import { get, send } from "./request";
 import type {
   Artifact,
+  ExecutionRecordsPage,
   Job,
   MessageItem,
   Paged,
@@ -243,6 +244,26 @@ export function getJob(
   return get<Job & { prompt_history?: string[] }>(
     server,
     `/api/sessions/${sessionId}/turns/${turnId}/jobs/${jobId}${includePromptHistory ? "?include=prompt_history" : ""}`,
+  );
+}
+
+/**
+ * GET …/jobs/{job_id}/execution-records：一个 job 的执行记录分页
+ * （api.md §4.2）。after = 已看到的最大 record_index（首页传 0）；limit
+ * 服务端截到 100。legacy 只在「job 没有任何新表记录」的首页返回
+ * （旧数据的历史输入），与 items 互斥。
+ */
+export function listExecutionRecords(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  jobId: string,
+  after = 0,
+  limit = 50,
+): Promise<ExecutionRecordsPage> {
+  return get<ExecutionRecordsPage>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/jobs/${jobId}/execution-records?after=${after}&limit=${limit}`,
   );
 }
 

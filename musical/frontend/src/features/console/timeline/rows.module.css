@@ -428,3 +428,26 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* 格式修复行摘要（C/Job Execution Summary 定稿）：accent 摘要文本 + View
+   prompt 文字操作（有输入记录或 legacy 输入时出现）。 */
+.formatterSummary {
+  flex: none;
+  color: var(--accent);
+}
+
+.formatterAction {
+  flex: none;
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.formatterAction:hover {
+  text-decoration: underline;
+}

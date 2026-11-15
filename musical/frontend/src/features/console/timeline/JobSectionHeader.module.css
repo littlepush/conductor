@@ -87,3 +87,44 @@
 .body {
   /* 分段内条目自然垂直排布，行间距由各行自带 */
 }
+
+/* 执行摘要行（C/Job Execution Summary 定稿）：分段头之下的只读事实行。
+   多段文字横排（accent 标记 + 主文字 + 次要数字），尾随 View prompt 文字
+   操作（有输入记录 / legacy 输入时出现）。 */
+.summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 3px;
+  padding: 4px 10px 4px 24px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  flex-wrap: wrap;
+}
+
+.summary_primary {
+  color: var(--text-primary);
+}
+
+.summary_dim {
+  color: var(--text-dim);
+}
+
+.summary_accent {
+  color: var(--accent);
+}
+
+.summaryAction {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.summaryAction:hover {
+  text-decoration: underline;
+}
