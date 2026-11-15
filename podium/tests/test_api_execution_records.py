@@ -378,10 +378,16 @@ async def test_formatter_repairs_viewable_separately_with_credential_hidden(podi
             text = item["payload"]["blocks"][0]["text"]
             assert token not in text
             assert "[redacted]" in text
-        # No read surface carries the credential
-        status, detail = await get_json(pod, f"{base.rsplit('/execution-records', 1)[0]}/{job_id}")
+        # No read surface carries the credential (each URL checked for a
+        # successful response — a 404 body carries no token and would pass
+        # the absence assertion silently otherwise)
+        job_detail_url = base.rsplit("/execution-records", 1)[0]  # .../jobs/{job_id}
+        jobs_list_url = job_detail_url.rsplit(f"/{job_id}", 1)[0]  # .../jobs
+        status, detail = await get_json(pod, job_detail_url)
+        assert status == 200
         assert token not in json.dumps(detail)
-        status, listing = await get_json(pod, f"{base.rsplit('/execution-records', 1)[0]}")
+        status, listing = await get_json(pod, jobs_list_url)
+        assert status == 200
         assert token not in json.dumps(listing)
         assert token not in json.dumps(collected)
 
@@ -390,18 +396,12 @@ async def test_formatter_repairs_viewable_separately_with_credential_hidden(podi
 async def test_repeat_reads_are_identical_and_consume_nothing(podium_config) -> None:
     """GET never consumes: two reads return byte-identical bodies, and a once
     entry the records reference stays unconsumed (its consumption mark never
-    moves)."""
+    moves) — the record cites the artifact the way a built-in step's inputs
+    do."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         turn_id = await make_turn(pod.store, session_id)
         job_id = await make_job(pod.store, turn_id, session_id, job_id="jb_repeat")
-        await pod.store.insert_execution_record(
-            job_id=job_id,
-            record_index=1,
-            record_type="builtin_completed",
-            payload={"step_type": "for_each", "inputs": [], "output": None},
-            created_at="t",
-        )
         from podium.conductor.artifacts import write_artifact
 
         await write_artifact(
@@ -417,13 +417,30 @@ async def test_repeat_reads_are_identical_and_consume_nothing(podium_config) -> 
             consume="once",
             created_at="t",
         )
+        artifact = await pod.store.get_artifact(turn_id, "todos")
+        await pod.store.insert_execution_record(
+            job_id=job_id,
+            record_index=1,
+            record_type="builtin_completed",
+            # The record cites the once entry by name and version, the same
+            # shape a for_each computation record carries
+            payload={
+                "step_type": "for_each",
+                "inputs": [{"name": "todos", "version": artifact["version"]}],
+                "output": {"index": 0, "total": 2, "has_item": True, "item": "one"},
+            },
+            created_at="t",
+        )
         base = f"/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}/execution-records"
         async with aiohttp.ClientSession() as session:
             async with session.get(f"{pod.base_url}{base}") as first:
+                assert first.status == 200
                 first_body = await first.read()
             async with session.get(f"{pod.base_url}{base}") as second:
+                assert second.status == 200
                 second_body = await second.read()
         assert first_body == second_body
+        # Reading the records that cite the once entry did not consume it
         artifact = await pod.store.get_artifact(turn_id, "todos")
         assert artifact["consumed_at"] is None
 
