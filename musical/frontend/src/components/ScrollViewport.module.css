@@ -12,6 +12,8 @@
 .scroller {
   height: 100%;
   overflow: auto;
+  /* overscroll-behavior: contain comes with the global overlay-scroll class
+     applied in this component's TSX (base.css, Issue #240). */
 }
 
 /* max-height mode (maxHeight prop): the viewport grows with its content up to

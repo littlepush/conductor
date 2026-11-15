@@ -19,7 +19,12 @@ import pytest
 
 from baton.catalog import ProviderEntry
 from baton.cli import build_parser
-from baton.events import EVENT_HUMAN_REQUEST, EVENT_NOTICE, EVENT_TURN_FINISHED
+from baton.events import (
+    EVENT_HUMAN_REQUEST,
+    EVENT_NOTICE,
+    EVENT_TOOL_CALL,
+    EVENT_TURN_FINISHED,
+)
 from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding, TurnContext
 from baton.providers.human_request import (
@@ -244,6 +249,35 @@ async def test_mode_switch_flag_off_suspends_as_before(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_mode_switch_tool_frame_not_reported(tmp_path: Path) -> None:
+    """ExitPlanMode 的工具帧不上报（Issue #237）。
+
+    真实顺序复刻（现场 cs_01m7dvmn9aa73dr868vd3sqy6d）：tool.updated scheduled
+    帧先于审批请求到达。帧被整体抑制——事件流里没有该调用的 tool_call 事件，
+    turn_finished.open_tool_calls 不收录；自动拒绝照常生效。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("zcode_mode_switch_tool_frame.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    # 工具帧整体抑制：没有 tool_call 事件
+    assert [event for event in events if event.event == EVENT_TOOL_CALL] == []
+    # open_tool_calls 不收录该调用（此前它会以「永远 pending」留在里面）
+    finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
+    assert finished[-1].data["open_tool_calls"] == []
+    # 拒绝与收尾照常
+    assert [event for event in events if event.event == EVENT_NOTICE]
+    records = _read_capture(capture)
+    assert records[0]["response"]["result"] == {"action": "decline"}
+    assert finished[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
 async def test_ask_user_question_not_intercepted(tmp_path: Path) -> None:
     """默认开启下 AskUserQuestion 的真实提问不拦截：照常挂起上报。"""
     capture = tmp_path / "capture.jsonl"
@@ -352,6 +386,32 @@ async def test_acp_mode_switch_flag_off_suspends_as_before(tmp_path: Path) -> No
     assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_mode_switch_tool_frame_not_reported(tmp_path: Path) -> None:
+    """ACP 的 ExitPlanMode 工具帧不上报（Issue #237）。
+
+    真实顺序复刻（现场 cs_01m7d8erpw4kke8snh9qg17bvx）：session/update 的
+    tool_call 帧先于授权请求到达（kimi 真机形态：帧里没有 rawInput）。帧被
+    整体抑制，取消应答照常生效。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_mode_switch_tool_frame.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    assert [event for event in events if event.event == EVENT_TOOL_CALL] == []
+    finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
+    assert finished[-1].data["open_tool_calls"] == []
+    assert [event for event in events if event.event == EVENT_NOTICE]
+    records = _read_capture(capture)
+    assert records[0]["response"]["result"] == {"outcome": {"outcome": "cancelled"}}
+    assert finished[-1].data["stop_reason"] == "end_turn"
 
 
 @pytest.mark.asyncio

@@ -764,3 +764,69 @@ async def test_pause_wait_agent_finishes_by_itself(podium_config, tmp_path) -> N
             json={"choice": "PostgreSQL"},
         )
         assert status == 409
+
+
+@pytest.mark.asyncio
+async def test_graceful_shutdown_lands_interrupted_state_and_boot_auto_continues(
+    podium_config, tmp_path
+) -> None:
+    """Issue #231: a restart is not a user decision.
+
+    A graceful shutdown while an agent_question wait is parked must leave
+    exactly the data a hard kill + recovery would (turn and job incomplete +
+    server_restarted, wait information cleared — never cancelled), and the
+    next boot's startup auto-continue must pick the session up without anyone
+    typing anything.
+    """
+    script_dir = tmp_path / "orch-scripts"
+    resolve_dir = tmp_path / "resolves"
+    write_scripts(
+        script_dir,
+        {
+            # two entries: the auto-continue turn re-enters the entry step
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["拿到答案了"],
+                },
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["拿到答案了"],
+                },
+            ],
+            "next": [{"texts": ["继续做完了"]}, {"texts": ["继续做完了"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    spawn_env = {
+        "ORCH_SCRIPT_DIR": str(script_dir),
+        "ORCH_RESOLVE_DIR": str(resolve_dir),
+    }
+    async with running_podium(podium_config, spawn_env=spawn_env) as pod:
+        await create_template(pod, PAUSE_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
+        await wait_job_status(pod, session_id, turn_id, "waiting_human")
+        # The server stops the way a restart stops it (SIGTERM path)
+        await pod.turn_manager.shutdown_gracefully(timeout=5)
+        detail = await get_turn_detail(pod, session_id, turn_id)
+        assert detail["status"] == "incomplete"
+        assert detail["error_code"] == "server_restarted"
+        ask_job = next(
+            job for job in await get_jobs(pod, session_id, turn_id) if job["step_id"] == "ask"
+        )
+        assert ask_job["status"] == "incomplete"
+        assert ask_job["error_code"] == "server_restarted"
+        assert ask_job["wait_kind"] is None
+        assert ask_job["waiting_request"] is None
+    # Second boot on the same home: the recovery selection covers the turn the
+    # shutdown itself wrote (not only the ones the batch mark produces)
+    async with running_podium(podium_config, spawn_env=spawn_env) as pod:
+        started = await pod.turn_manager.auto_continue_restarted()
+        assert started == 1
+        row = await pod.store.get_last_turn(session_id)
+        assert row["turn_id"] != turn_id
+        assert "continue" in row["prompt_json"]
+        assert row["template_name"] == "pause-pipeline"

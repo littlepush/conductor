@@ -9,7 +9,7 @@ import { useFixture } from "../../lib/fixture";
 import { formatDateTimeWithSeconds, formatTokenCount } from "../../lib/format";
 import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
-import { useFileViewerStore } from "../../stores/fileViewer";
+import { makePathTarget, useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { useUiStore } from "../../stores/ui";
 import {
@@ -244,8 +244,9 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
       <div className={`${styles.blockTitle} text-section-title`}>ARTIFACTS · {artifacts.length}</div>
       {artifacts.map((artifact) => {
         const size = artifact.content?.length ?? 0;
+        // 长名省略号截断后全名挂 title 悬停可见（Issue #236，同 fileRow 的 title 口径）
         return (
-          <div key={artifact.name} className={styles.artifactRowWrap}>
+          <div key={artifact.name} className={styles.artifactRowWrap} title={artifact.name}>
             <div className={styles.artifactRow}>
               <span className={styles.artifactIcon}>
                 <Icon name="database" size={11} />
@@ -297,10 +298,14 @@ export function FilesList({ timeline, serverId, sessionId }: { timeline: Session
       <div className={`${styles.blockNote} text-note`}>files changed this session (from tool_call targets, aggregated across turns)</div>
       {rows.map((row, index) =>
         row.outsideRoot ? (
-          <div
+          // 根外行同样可点（Issue #232，api.md §13.4）：以所在目录为浏览根打开，
+          // 走 §13.6 workdir 级端点；fileRowOutside 保留弱化色区分根内外
+          <button
             key={`${row.path}-${index}`}
-            className={`${styles.fileRow} ${styles.fileRowOutside}`}
-            title="outside workdir · file viewer unavailable"
+            type="button"
+            className={`${styles.fileRow} ${styles.fileRowButton} ${styles.fileRowOutside}`}
+            title={row.path}
+            onClick={() => openFile(makePathTarget(row.path, workdir, { serverId, sessionId }))}
           >
             <span className={styles.fileIcon}>
               <Icon name="file-text" size={11} />
@@ -313,7 +318,7 @@ export function FilesList({ timeline, serverId, sessionId }: { timeline: Session
               </span>
             )}
             {row.jobOrdinal !== null && <span className={styles.fileJob}>#{row.jobOrdinal}</span>}
-          </div>
+          </button>
         ) : (
           <button
             key={`${row.path}-${index}`}

@@ -9,10 +9,15 @@ import type { ToolCall } from "../../../lib/api/types";
 
 const openFile = vi.fn();
 
-vi.mock("../../../stores/fileViewer", () => ({
-  useFileViewerStore: (selector: (s: { open: typeof openFile }) => unknown) =>
-    selector({ open: openFile }),
-}));
+vi.mock("../../../stores/fileViewer", async (importOriginal) => {
+  // makePathTarget 保持真实实现（Issue #232 打开目标的统一拆分），只桩 store
+  const actual = await importOriginal<typeof import("../../../stores/fileViewer")>();
+  return {
+    ...actual,
+    useFileViewerStore: (selector: (s: { open: typeof openFile }) => unknown) =>
+      selector({ open: openFile }),
+  };
+});
 
 vi.mock("./store", () => ({
   useTimelineStore: (selector: (s: unknown) => unknown) =>
@@ -311,5 +316,48 @@ describe("ThinkingBlock 默认态", () => {
     // 其他块 / 无 persistKey 的块不受影响：仍按 defaultOpen 初始化
     const third = render(<ThinkingBlock text="另一块" durationSec={6.8} live={false} />);
     expect(third.container.querySelector('[class*="thinkingBody"]')).toBeNull();
+  });
+});
+
+// ---------- 根外目标可点（Issue #232，api.md §13.4 新口径） ----------
+
+describe("ToolCallRow 根外目标", () => {
+  it("根外目标渲染为可点链接，点击以所在目录为浏览根打开（无会话取数形态）", () => {
+    openFile.mockClear();
+    const tool = readFileTool();
+    tool.targets = ["/Users/me/.agents/tmp/mock/shots/a.png"];
+    const { container } = renderRow(tool);
+
+    // 显示绝对路径（相对 workdir 的口径对根外目标没有意义）
+    const link = screen.getByRole("button", { name: "/Users/me/.agents/tmp/mock/shots/a.png" });
+    fireEvent.click(link);
+
+    expect(openFile).toHaveBeenCalledTimes(1);
+    expect(openFile).toHaveBeenCalledWith({
+      kind: "path",
+      serverId: "srv_1",
+      sessionId: null,
+      path: "a.png",
+      workdir: "/Users/me/.agents/tmp/mock/shots",
+      diff: null,
+    });
+    // 行头点击展开行为不受影响
+    expect(container.querySelector('[class*="toolDetail"]')).toBeNull();
+  });
+
+  it("workdir 内目标点击行为不变（会话端点 + 相对路径）", () => {
+    openFile.mockClear();
+    const { container } = renderRow(readFileTool());
+
+    fireEvent.click(screen.getByRole("button", { name: "src/a/b.ts" }));
+    expect(openFile).toHaveBeenCalledWith({
+      kind: "path",
+      serverId: "srv_1",
+      sessionId: "s1",
+      path: "src/a/b.ts",
+      workdir: "/home/u/proj",
+      diff: null,
+    });
+    expect(container.querySelector('[class*="toolDetail"]')).toBeNull();
   });
 });

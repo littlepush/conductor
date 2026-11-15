@@ -123,6 +123,11 @@ class ActiveTurn:
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
     stop_cause: str | None = None
+    # Set by shutdown_gracefully on contexts without an orchestration handle
+    # (simple turns, Issue #242): their finalize must override the baton's
+    # cancelled exit report with the interrupted state — a restart is not a
+    # user decision. Orchestration turns carry the same flag on their handle.
+    shutdown_requested: bool = False
     stop_reason: str | None = None  # the turn_finished event sets the state first
     task: asyncio.Task | None = field(default=None, repr=False)
     # The active WS connection (hung by baton_ws after a /ws/baton attach)
@@ -464,6 +469,17 @@ class JobRunner:
                 f"{STARTUP_TIMEOUT_SECONDS:.0f}s and the job was terminated; retry the "
                 f"turn, and if it repeats check the provider CLI",
             )
+        if (
+            status == "cancelled"
+            and getattr(ctx, "orchestration", None) is not None
+            and ctx.orchestration.shutdown_requested
+        ):
+            # A restart is not a user decision (Issue #231): a suspended baton
+            # reports a cancelled stop_reason as the server kills it — land the
+            # interrupted state instead, so the shutdown leaves exactly the
+            # data a hard kill + recovery would and the startup auto-continue
+            # picks the turn up.
+            status, error_code, error_message = "incomplete", "server_restarted", None
         logger.info(
             "job %s process exited: exit=%s -> %s (stop_reason=%s)",
             ctx.job_id,

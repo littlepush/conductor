@@ -61,7 +61,6 @@ from podium.conductor.human_request import (
 )
 from podium.conductor.resume import (
     MAX_RESUME_DEPTH_RANGE,
-    ON_ABNORMAL_EXIT_RESUME,
     SUPPORTED_ON_ABNORMAL_EXIT_MODES,
 )
 
@@ -2126,16 +2125,8 @@ def validate_template(
             f"on_abnormal_exit must be one of"
             f" {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}, got {exit_mode!r}"
         )
-    has_parallel_step = any(
-        (step or {}).get("mode") == "parallel" for step in steps.values() if isinstance(step, dict)
-    )
-    if has_parallel_step and exit_mode == ON_ABNORMAL_EXIT_RESUME:
-        errors.append(
-            'templates with mode="parallel" do not support on_abnormal_exit="resume" yet'
-            " (several branches breaking at once create several checkpoints; the resume"
-            ' semantics are still to be designed); use on_abnormal_exit="restart" instead,'
-            " or make the fan-out source step serial"
-        )
+    # parallel + resume is allowed since Task #235: an interrupted wave continues
+    # ALL its broken branches (the plan carries them as extra starts)
     depth = body.get("max_resume_depth")
     if depth is not None:
         low, high = MAX_RESUME_DEPTH_RANGE

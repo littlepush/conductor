@@ -28,6 +28,7 @@ import {
   selectInstanceUi,
   useInstanceUiStore,
 } from "../../../stores/instanceUi";
+import { makePathTarget, useFileViewerStore } from "../../../stores/fileViewer";
 import {
   assembleSegments,
   finalResponseRedundant,
@@ -171,6 +172,13 @@ const TurnItems = memo(function TurnItems({
     () => ({ serverId: server.id, sessionId, workdir: entry.turn.workdir }),
     [server.id, sessionId, entry.turn.workdir],
   );
+  // 正文文件路径链接点击（Issue #232）：makePathTarget 统一判定 workdir 内外，
+  // 引用稳定（依赖固定），供 memo 化的 ThinkingBlock / AssistantProse 使用
+  const openFile = useFileViewerStore((s) => s.open);
+  const onFileLink = useCallback(
+    (path: string) => openFile(makePathTarget(path, entry.turn.workdir, viewer)),
+    [openFile, viewer, entry.turn.workdir],
+  );
 
   // spawn_subagent 说明行条件（C/Subagent Group Row 定稿）：该 turn 没有任何
   // 子代理归属条目时，spawn_subagent 工具行展开区附说明文字
@@ -189,12 +197,13 @@ const TurnItems = memo(function TurnItems({
             text={node.text}
             durationSec={node.durationSec}
             live={node.live}
+            onFileLink={onFileLink}
             defaultOpen={expandedThinking.includes(node.key)}
             persistKey={liveKey(node.messageId, "reasoning", node.subagent)}
           />
         );
       case "message":
-        return <AssistantProse key={node.key} text={node.text} live={node.live} />;
+        return <AssistantProse key={node.key} text={node.text} live={node.live} onFileLink={onFileLink} />;
       case "tool_call": {
         const note =
           !hasSubagent && (node.tool.name === "spawn_subagent" || node.tool.action === "spawn_subagent")

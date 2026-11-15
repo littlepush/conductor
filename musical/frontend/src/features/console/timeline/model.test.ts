@@ -946,6 +946,69 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
     expect(humanRequestOutcome(entry, rq1)).toBe("answered");
     expect(humanRequestOutcome(entry, rq2)).toBe("cancelled");
   });
+
+  it("mirror absent entirely (key missing) no longer throws — Issue #233 page crash regression", () => {
+    // Turn objects hydrated from the list endpoint carry no waiting_request
+    // key at all; the old guard only checked null and crashed the render.
+    const entry = makeEntry(stripWaitFields(makeTurn({ turn_id: "tn_1", status: "running" })), {
+      humanRequestId: "rq_1",
+    });
+    expect(() => humanRequestOutcome(entry, record("rq_1"))).not.toThrow();
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
+  });
+});
+
+/** Turn shape as delivered by the list endpoint / WS turn frames: the wait
+ *  fields are genuinely absent (the turns table has no such columns). */
+function stripWaitFields(turn: Turn): Turn {
+  const copy = { ...turn } as Partial<Turn>;
+  delete copy.wait_kind;
+  delete copy.waiting_request;
+  return copy as Turn;
+}
+
+describe("turn ingestion without wait fields — Issue #233 (list endpoint shape)", () => {
+  const listShapedTurn = (): Turn => stripWaitFields(makeTurn({ turn_id: "tn_1", status: "running" }));
+  const questionEvent = { frame: "event" as const, turn_id: "tn_1", event: envelope("human_request", { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] }) };
+
+  it("upsertTurn folds the missing wait fields to null and the outcome check no longer crashes", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
+    state = applyFrame(state, questionEvent);
+    const entry = state.turns["tn_1"];
+    expect(entry.turn.wait_kind).toBeNull();
+    expect(entry.turn.waiting_request).toBeNull();
+    expect(entry.humanRequests).toHaveLength(1);
+    // Jobs not loaded yet: no mirror → the record reads as answered until the
+    // waiting job arrives (same reading as an answered-and-cleared mirror).
+    expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
+  });
+
+  it("setJobs recomputes the wait mirror, so hydration restores the waiting state", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
+    state = applyFrame(state, questionEvent);
+    state = setJobs(state, "tn_1", [
+      makeJob({
+        job_id: "jb_1",
+        turn_id: "tn_1",
+        status: "waiting_human",
+        wait_kind: "agent_question",
+        waiting_request: { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] },
+        finished_at: null,
+      }),
+    ]);
+    const entry = state.turns["tn_1"];
+    expect(entry.turn.waiting_request?.request_id).toBe("rq_1");
+    expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("waiting");
+  });
+
+  it("setJobs with no waiting_human job clears the mirror (answer already submitted)", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
+    state = applyFrame(state, questionEvent);
+    state = setJobs(state, "tn_1", [makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" })]);
+    const entry = state.turns["tn_1"];
+    expect(entry.turn.waiting_request).toBeNull();
+    expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
+  });
 });
 
 describe("摄取层：human_request 事件登记与 tool_call subagent", () => {

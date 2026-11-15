@@ -1,13 +1,14 @@
 // S2.6 / S2.8 文件查看抽屉（design-spec §一.5 + §二：顶层右侧全高抽屉、宽 720、
 // scrim-soft 背板；Explorer 目录树 + 内容区；只读）。
 //
-// 数据来源（podium api.md §13，workdir 只读）：
+// 数据来源（podium api.md §13，只读）：
 // - 列目录 GET …/fs?path=          → Explorer 树（目录在前、同类型按名排序；
 //   单层 2000 条截断置 truncated）
 // - 读内容 GET …/fs/content?path=  → 内容区（2 MiB 截断置 truncated 不报错；
 //   前 8 KiB 含 NUL 判 binary，content 为 null 不预览）
-// - 根外路径服务端一律 400 path_outside_workdir（§13.4）——入口侧置灰不渲染为
-//   可点链接（与时序线 FILES 行同一口径），抽屉内正常撞不到
+// - 根外文件同样进抽屉（Issue #232，§13.4）：入口以文件所在目录为浏览根
+//   （makePathTarget），sessionId=null 走 §13.6 workdir 级端点取数，形态
+//   与空白草稿态一致；越出浏览根的相对路径仍 400 path_outside_workdir
 //
 // 形态（design-spec §语法高亮）：
 // - md 文件 = PREVIEW / SOURCE 双模式；PREVIEW = react-markdown + remark-gfm
@@ -90,7 +91,8 @@ export function formatSize(size: number): string {
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === "path_outside_workdir") {
-      return "path outside workdir — only files inside the session workdir are viewable";
+      // Issue #232 起浏览根可以是根外文件的所在目录（不再只会话 workdir），按根表述
+      return "path outside the browse root — only files inside the root directory are viewable";
     }
     if (error.code === "not_found") {
       return "file not found";

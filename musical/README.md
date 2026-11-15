@@ -54,7 +54,7 @@ musical/
 │       │   │   ├── turns.ts      #   §5 turn 操作（消息 / 工具调用 / 事件 / jobs / artifacts / transitions）
 │       │   │   ├── providers.ts  #   §6 provider metadata 三接口（带 X-Podium-Cache 缓存头）
 │       │   │   ├── templates.ts  #   §11 模板 CRUD
-│       │   │   ├── fs.ts         #   §13 文件接口（workdir 只读）
+│       │   │   ├── fs.ts         #   §13 文件接口（只读：会话 workdir 会话级 + 根外文件所在目录 workdir 级，Issue #232）
 │       │   │   ├── stats.ts      #   §14 用量统计
 │       │   │   └── uploads.ts    #   §15 附件上传
 │       │   ├── ws/               # 实时数据通道
@@ -234,6 +234,7 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 | S3.3.1 / S3.3.2 定稿图待重导出 | 步骤检查面板 2026-11-07 再次改版（Template 页面重设计：页签 Basic/I/O/Advanced + 堆叠字段行 + 底部删除 footer + Inputs/Deliverables 产物多选 + 规则取值组件 + 文案白话化；画布三类节点连接点统一四边中心）；2026-11-09 ROUTES 页签收敛为只读清单（Issue #97：行点击定位画布连线，编辑唯一入口是转移规则面板）；2026-11-10 ROUTES 页签整体删除（Issue #110：连线可直接选中编辑后清单页签没有独有功能，页签恢复 Basic/I/O/Advanced 三项——S3.3 系基准图里的四页签 / ROUTES 清单形态全部过期）。S3.3 / S3.3.1 / S3.3.2 / S3.3.3 基准 PNG 仍是旧设计，**待 Penpot 按 GitLab Wiki《Template 页面重设计方案（2026-11-07）》重出后重定基线与偏差线，替换定稿图须经用户确认**；visual:self 三皮肤基线已随实现刷新 | 2026-11-07 登记；设计方案见 GitLab Wiki《Template 页面重设计方案（2026-11-07）》；2026-11-09 / 2026-11-10 增补见 navigation.md 修订记录（Issue #97 / #110） |
 | S3.3.1 / C-Step_Node 多 provider 候选区待改板重导出 | agent 步骤新增 providers 候选列表（多 provider 顺序切换，feat/agent-step-provider-list）：Basic 页签的 Provider / Agent / Thought / Model 四个平铺字段升级为候选区——旧单候选格式维持原四个字段 + Add provider 入口（未改动继续按旧格式保存），加第二行起切列表写法（候选卡片：grip 拖拽调优先级、首行 default 标记、行删除，每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点 / 移动端节点执行者行在列表写法下显示第一家与候选总数 ×N；时间线 job 芯片对切换后的尝试追加 a{n} 标记（分段头 provider 即该次尝试的实际执行者）。**Penpot 的 S3.3 / S3.3.1 / C-Step_Node 画板更新与定稿图重导出待 Penpot 连接后补做**（MCP 插件本轮未连接，走查用户确认改板优先级后补），此前以本条目与 components.md「Providers 候选区」规格为准；新增形态不触既有基准图（旧格式界面除新增 Add provider 按钮外零变化），visual:self 三皮肤基线随实现刷新 | 2026-11-14 登记（providers 候选列表功能） |
 | S3.3.2 Follow-up input 区待改板重导出 | human 步骤新增两段式补充输入区（选择后按需收文本，Issue #219）：Basic 页签 Default value 之后新增 Follow-up input 勾选 chips（值域 = 第一个 enum 条目取值，勾选值写入 `input_values`）+ Follow-up prompt 输入框（`input_config`）；画布 human 节点执行者行对声明了 input_values 的步骤显示 `type: human · choice+input`；运行台两段式第二段横幅复用 declared·input 形态（meta 行加 phase=input 标记）。**Penpot 的 S3.3.2 画板待加高补画本区后重导出**（MCP 插件本轮未连接；现基准 483 高装不下新区，走查用户确认改板优先级后补），此前以 components.md「Follow-up input 区」规格为准；S3.3.2 解剖 fixture 维持单段形态对齐现基准（两段态由 StepInspector 单元测试覆盖），其余基准图零变化，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整 | 2026-11-15 登记（两段式 human 步骤，Issue #219） |
+| S2 消息区根外文件链接与正文文件链接无定稿图 | 文件查看器放开根外路径（Issue #232，api.md §13.4 新口径）：tool 行 / FILES 行的根外目标改为可点，以文件所在目录为浏览根打开抽屉（取数走 api.md §13.6 workdir 级端点，chip 显示该目录）；agent 正文（think / message / 最终回复）markdown 里指向服务器文件的链接（`/` 绝对、`~` 家目录、`file://` 本地）渲染为文件链接进同一抽屉，用户消息与抽屉内预览不链接。**Penpot 的 S2 系消息区画板待补画根外行可点态与正文文件链接形态后重导出**（MCP 插件本轮未连接），此前以 components.md「C / ToolCall Row」2026-11-15 增补为准；既有 fixture 不含根外链接与正文文件链接，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整 | 2026-11-15 登记（根外文件查看，Issue #232） |
 
 ### DEV 控制台句柄
 

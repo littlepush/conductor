@@ -11,7 +11,7 @@ import { Icon } from "../../../components/icons";
 import tipStyles from "../../../components/Tooltip.module.css";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
-import { useFileViewerStore } from "../../../stores/fileViewer";
+import { makePathTarget, useFileViewerStore } from "../../../stores/fileViewer";
 import { formatDateTimeWithSeconds, formatTokenCount } from "../../../lib/format";
 import {
   executionRow,
@@ -143,8 +143,9 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   }, [tool.raw]);
 
   // 文件类 tool_call 的标题 = 文件查看抽屉入口（navigation.md「S2 消息区」：
-  // 文件路径链接 → 顶层右抽屉；根外目标置灰不可点，与 FILES 行同一口径 §13.4）。
-  // 可点动作 = 读取 + 改动（FILES 行只列改动，读文件从消息链接进——同一抽屉）。
+  // 文件路径链接 → 顶层右抽屉）。根外目标同样可点——以所在目录为浏览根打开
+  // （Issue #232，api.md §13.4），与 FILES 行同一口径。可点动作 = 读取 + 改动
+  // （FILES 行只列改动，读文件从消息链接进——同一抽屉）。
   const openFile = useFileViewerStore((s) => s.open);
   const absoluteTarget =
     Array.isArray(tool.targets) && tool.targets.length > 0 ? String(tool.targets[0]) : null;
@@ -156,6 +157,17 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
     (tool.action === "read_file" || FILE_ACTIONS.has(tool.action));
   const fileTarget = viewableAction && absoluteTarget ? relativizePath(absoluteTarget, workdir) : null;
   const diffText = tool.kind === "edit" ? coerceDiffText(extractContentText(tool.content)) : "";
+  // 打开目标（Issue #232 统一入口 makePathTarget）：workdir 内 = 会话相对路径；
+  // 根外 = 以所在目录为浏览根的无会话取数形态，fileTarget 只管显示口径
+  const pathTarget =
+    viewableAction && absoluteTarget
+      ? makePathTarget(
+          absoluteTarget,
+          workdir,
+          { serverId: server.id, sessionId },
+          diffText ? { toolCallId: tool.tool_call_id, text: diffText } : null,
+        )
+      : null;
 
   const duration = toolDuration(tool);
   const running = tool.status === "in_progress" || tool.status === "pending";
@@ -266,30 +278,29 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
           {failed ? "✗" : running ? "●" : <Icon name="check" size={11} />}
         </span>
         <span className={styles.toolName}>{nameText}</span>
-        {fileTarget && !fileTarget.outsideRoot ? (
+        {fileTarget ? (
           <>
             <button
             type="button"
             className={styles.toolFileLink}
             onClick={(event) => {
               event.stopPropagation();
-              openFile({
-                kind: "path",
-                serverId: server.id,
-                sessionId,
-                path: fileTarget.display,
-                workdir,
-                diff: diffText ? { toolCallId: tool.tool_call_id, text: diffText } : null,
-              });
+              if (pathTarget) {
+                openFile(pathTarget);
+              }
             }}
           >
             {/* 部分 provider（zcode）的 title 只给工具名（"Read"）——title 不像
-                路径时回退到相对路径，链接必须有明确去向（design-spec §一） */}
-            {(() => {
-              const base = fileTarget.display.split("/").pop() ?? "";
-              const useful = tool.title && (tool.title.includes("/") || (base !== "" && tool.title.endsWith(base)));
-              return useful ? tool.title : fileTarget.display;
-            })()}
+                路径时回退到相对路径，链接必须有明确去向（design-spec §一）。
+                根外目标（Issue #232）一律显示绝对路径：相对 workdir 的展示口径
+                对它没有意义，点击后抽屉 chip 显示所在目录 */}
+            {fileTarget.outsideRoot
+              ? fileTarget.display
+              : (() => {
+                  const base = fileTarget.display.split("/").pop() ?? "";
+                  const useful = tool.title && (tool.title.includes("/") || (base !== "" && tool.title.endsWith(base)));
+                  return useful ? tool.title : fileTarget.display;
+                })()}
           </button>
           {/* 纯占位弹性元素：把耗时/箭头推到行右缘。行头整体点击展开，
               只有上面这段文件路径文字可点开文件，因此路径之外的空白不进链接 */}
@@ -297,11 +308,8 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
           </>
         ) : (
           // 行内不放原生 title：悬停信息统一走外层 1.5s 的行级 tooltip，
-          // 原生 title 会跟它叠在一起（2026-11-06 用户反馈）；根外目标
-          // 不可点这一点由置灰 + not-allowed 光标表达
-          <span
-            className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
-          >
+          // 原生 title 会跟它叠在一起（2026-11-06 用户反馈）
+          <span className={styles.toolTitle}>
             {/* provider 可能让 name 与 title 完全相同（kimi 的 "Invoke skill X"
                 两行逐字一致）：再渲染一遍是纯重复，置空只留名字——flex:1 的空
                 占位仍把耗时/箭头推到行右缘 */}
@@ -405,6 +413,8 @@ interface ThinkingBlockProps {
    * 三元组为键，重建挂载时读回。只登记用户点过的块，内存占用可忽略。
    */
   persistKey?: string;
+  /** 正文文件路径链接点击（Issue #232）：引用需稳定（本组件 memo） */
+  onFileLink?: (path: string) => void;
 }
 
 /** 用户点过的 thinking 开关状态（persistKey → open）。模块级：重建挂载时读回，
@@ -415,7 +425,7 @@ const thinkingOpenOverrides = new Map<string, boolean>();
     平级事件行（thinking 与 tool_call / message 同级）。memo 隔离（2026-11-09
     Issue #86 性能项）：props 全是原始值与稳定引用，流式增量只该重渲染正在
     变化的行——未变化行的 markdown 全量重新解析是最贵的隐藏成本。 */
-const ThinkingBlockInner = function ThinkingBlock({ text, durationSec, live, defaultOpen = false, persistKey }: ThinkingBlockProps) {
+const ThinkingBlockInner = function ThinkingBlock({ text, durationSec, live, defaultOpen = false, persistKey, onFileLink }: ThinkingBlockProps) {
   const [open, setOpen] = useState(() =>
     persistKey ? (thinkingOpenOverrides.get(persistKey) ?? defaultOpen) : defaultOpen,
   );
@@ -433,7 +443,7 @@ const ThinkingBlockInner = function ThinkingBlock({ text, durationSec, live, def
       <ThinkingRow durationSec={durationSec} live={live} open={open} onToggle={toggle} />
       {open && (
         <div className={styles.thinkingBody}>
-          <Markdown text={text} trailingCursor={live} />
+          <Markdown text={text} trailingCursor={live} onFileLink={onFileLink} />
         </div>
       )}
     </div>
@@ -444,11 +454,20 @@ export const ThinkingBlock = memo(ThinkingBlockInner);
 // ---------- Assistant 正文（平级事件：散文不套卡） ----------
 
 /** assistant 正文散文行（design-spec §一.3：正文散文不套卡）。markdown 渲染
-    （2026-11-03 用户反馈），流式态带行尾光标。memo 隔离依据同 ThinkingBlock。 */
-const AssistantProseInner = function AssistantProse({ text, live }: { text: string; live: boolean }) {
+    （2026-11-03 用户反馈），流式态带行尾光标。memo 隔离依据同 ThinkingBlock。
+    onFileLink：正文文件路径链接点击（Issue #232），引用需稳定。 */
+const AssistantProseInner = function AssistantProse({
+  text,
+  live,
+  onFileLink,
+}: {
+  text: string;
+  live: boolean;
+  onFileLink?: (path: string) => void;
+}) {
   return (
     <div className={styles.assistantProse}>
-      <Markdown text={text} trailingCursor={live} />
+      <Markdown text={text} trailingCursor={live} onFileLink={onFileLink} />
     </div>
   );
 };

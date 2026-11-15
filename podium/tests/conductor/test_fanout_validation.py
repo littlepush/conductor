@@ -337,14 +337,16 @@ def test_max_parallel_range() -> None:
         assert_rejected(body, "max_parallel")
 
 
-def test_parallel_resume_combination_rejected() -> None:
+def test_parallel_resume_combination_accepted() -> None:
+    """Task #235: parallel fan-out templates may declare on_abnormal_exit=resume —
+    an interrupted wave continues all its broken branches (extra starts)."""
     body = valid_fanout_body()
     body["steps"]["brief"]["mode"] = "parallel"
     validate_template(body)
     body["on_abnormal_exit"] = "restart"
     validate_template(body)
     body["on_abnormal_exit"] = "resume"
-    assert_rejected(body, "resume")
+    validate_template(body)
     body = valid_fanout_body()
     body["on_abnormal_exit"] = "resume"
     validate_template(body)

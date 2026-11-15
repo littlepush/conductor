@@ -118,13 +118,24 @@
 
 /* ---------- 消息流 ---------- */
 
+/* The page wrapper must NOT be the scroller: Timeline brings its own scrolling
+   viewport (scroll follow, back-to-bottom, lazy loading all hang off that
+   element). Passing the height chain down (flex column + min-height:0 at every
+   level) keeps Timeline's viewport scrollable; scrolling here instead left the
+   Timeline viewport overflow-free, so opening a session hydrated every turn at
+   once and never followed new output (Issue #244). */
 .timeline {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
 }
 
 .contentCol {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   max-width: 100%;
   padding: 10px 8px 16px;
 }

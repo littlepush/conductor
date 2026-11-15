@@ -228,8 +228,19 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
   }
 }
 
-function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
-  const existing = state.turns[turn.turn_id];
+function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
+  const existing = state.turns[raw.turn_id];
+  // Turn list rows and WS turn frames are serialized straight from the turns
+  // table, which has no wait_kind / waiting_request columns: the payload
+  // omits both keys and they read as undefined at runtime (only the turn
+  // detail endpoint fills them, and the timeline never calls it). Fold
+  // undefined to null here so render logic never reads a property on
+  // undefined (Issue #233: waiting_request.request_id crashed the page).
+  const turn: Turn = {
+    ...raw,
+    wait_kind: raw.wait_kind ?? null,
+    waiting_request: raw.waiting_request ?? null,
+  };
   const entry: TurnTimeline = existing
     ? { ...existing, turn }
     : {
@@ -759,7 +770,6 @@ function applyQueueFrame(state: SessionTimeline, frame: QueueFrame): SessionTime
 
 // ---------- REST 补齐（store 调用） ----------
 
-/** 整批替换某 turn 的 jobs（历史拉取）。 */
 /**
  * 整批替换某 turn 的 jobs（历史拉取 / 重连恢复的 REST 快照）。
  * 修订保护（api.md §4.2：前端不得用旧 REST 响应覆盖更高 revision）：按
@@ -794,7 +804,11 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   const snapshotIds = new Set(merged.map((item) => item.job_id));
   const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
   const all = [...merged, ...added].sort(compareJobs);
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: all } } };
+  // Recompute the turn-level wait mirror from the loaded jobs, same as the
+  // live job-frame path (upsertJob): turn frames from the list endpoint
+  // never carry waiting_request, so without this the mirror kept its raw
+  // list value until some live job frame happened to arrive (Issue #233).
+  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: all } } }, turnId);
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */
@@ -1346,7 +1360,11 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     // 的真实表单）。declared 等待没有 baton 侧编号（request_id 恒为空串），
     // 与任何记录编号都不一致，永远不会把 agent_question 记录判成等待中；
     // 旧版 podium 的镜像不带 request_id 字段（undefined），退回旧判据。
-    const mirror = entry.turn.waiting_request;
+    // `?? null` folds the list-endpoint shape (key absent → undefined) into
+    // the null branch, so the guard below cannot read .request_id on
+    // undefined (Issue #233 page crash; upsertTurn already normalizes, this
+    // keeps the reader safe on its own).
+    const mirror = entry.turn.waiting_request ?? null;
     const pendingId =
       mirror !== null
         ? mirror.request_id !== undefined
@@ -1491,7 +1509,7 @@ export interface FileRow {
   /** 增删行数（可从 tool content 推导时才有） */
   added: number | null;
   removed: number | null;
-  /** 根外路径：置灰不可点（api.md §13.4） */
+  /** 根外路径（api.md §13.4）：以所在目录为浏览根打开（Issue #232），行上显示绝对路径 */
   outsideRoot: boolean;
 }
 
@@ -1504,42 +1522,11 @@ export const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "
 // 都不可能是真实文件路径。baton 的语义分析（fix/shell-targets-sniffing）已彻底
 // 解决新事件的误报，这里挡的是历史事件（已写入数据库）里存在的垃圾 targets
 // ——数据不可重写，展示时必须自行过滤。
-const IMPLAUSIBLE_PATH = /[;|&<>(){}$*?[\]'"`\\\s]/;
-const SCHEME_LIKE = /^[A-Za-z][A-Za-z0-9+.-]*:$/;
-const HOST_PORT_LIKE = /^[A-Za-z0-9.-]+:[0-9]+$/;
-const NUMBER_LIKE = /^[0-9][0-9.,]*$/;
+// 实现已抽到 lib/filePaths（Issue #232：与消息区 Markdown 文件链接共用同一
+// 份实现），此处 re-export 维持时间线内部既有 import 路径不变。
+import { isPlausibleFilePath } from "../../../lib/filePaths";
 
-/** targets / 文件链接候选的展示过滤：明显不是文件路径的返回 false。 */
-export function isPlausibleFilePath(path: string): boolean {
-  if (!path || path === "." || path === "..") {
-    return false;
-  }
-  if (IMPLAUSIBLE_PATH.test(path)) {
-    return false;
-  }
-  // normpath 之后不会留双斜杠——有就是 URL（http://）被拼进路径的痕迹
-  if (path.includes("//") || path.startsWith("~")) {
-    return false;
-  }
-  if (path === "/dev/null" || path.endsWith("/dev/null")) {
-    return false;
-  }
-  // URL 分段：绝对路径里混进的 `http:` / `localhost:5173` 段（真文件名不含 :）；
-  // `~` 段是旧版 ~ 未展开拼进 workdir 的痕迹（新版 baton 已展开）
-  const segments = path.split("/");
-  const basename = segments[segments.length - 1];
-  if (NUMBER_LIKE.test(basename)) {
-    return false;
-  }
-  return segments.every(
-    (segment) =>
-      segment === "" ||
-      (segment !== "~" &&
-        !segment.includes("::") &&
-        !SCHEME_LIKE.test(segment) &&
-        !HOST_PORT_LIKE.test(segment)),
-  );
-}
+export { isPlausibleFilePath };
 
 /**
  * FILES 行计算：取 turn 内 file 类 tool_call 的 targets（绝对路径），

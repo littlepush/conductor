@@ -70,13 +70,19 @@ def is_zcode_mode_switch_request(params: dict) -> bool:
     return str(params.get("prompt") or "") == ZCODE_MODE_SWITCH_PROMPT
 
 
+# 模式切换审批的工具名（各通道同一字面量，单一出处）：下面 ACP 请求识别的
+# toolCall.title，以及 normalizer 对工具帧的整体抑制（Issue #237：审批被
+# 自动拒绝后该调用永远不会再有终态帧，帧上报出去就是一行永远 pending 的
+# 调用），都用它做精确匹配。
+MODE_SWITCH_TOOL_NAME = "ExitPlanMode"
+
 # ACP 模式切换审批请求的 toolCall.title（session/request_permission 的
-# toolCall 字段）：kimi 调用 ExitPlanMode 工具（plan 模式切到执行模式前的
+# toolCall 字段）：kimi 调用 ExitPlanMode 工具（plan 模式切换到执行模式前的
 # 计划审批）时发出，真机实测于 kimi 2.4.x（现场 cs_01m7d8erpw4kke8snh9qg17bvx，
 # Issue #220）；提问类的 title 是 "AskUserQuestion"、授权类是工具名（如
 # "Bash"），精确匹配不会命中。agent 改工具名时识别失效，行为退回挂起上报
 # （现状），不会错误拒绝。
-ACP_MODE_SWITCH_TOOL_TITLE = "ExitPlanMode"
+ACP_MODE_SWITCH_TOOL_TITLE = MODE_SWITCH_TOOL_NAME
 
 
 def is_acp_mode_switch_permission(params: dict) -> bool:

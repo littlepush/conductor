@@ -173,6 +173,58 @@ def test_open_tool_calls_tracking() -> None:
     assert normalizer.open_tool_calls() == ["t2"]
 
 
+def test_mode_switch_tool_frames_suppressed() -> None:
+    """ExitPlanMode 的工具帧整体不上报（Issue #237 定稿行为）。
+
+    首帧按 title 命中后按调用 id 登记：后续不带 title 的 update 帧一并忽略，
+    open_tool_calls 不收录；其他工具不受影响。
+    """
+    turn = TurnContext(session_id="cs_1", provider="kimi")
+    normalizer = Normalizer("cs_1", "kimi", "baton@test/01", "sess_x", WORKDIR)
+    collected: list = []
+    # kimi 真机形态：首帧带 title、没有 rawInput
+    collected += normalizer.handle_update(
+        {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "ExitPlanMode"}, turn
+    )
+    # 后续 update 帧不带 title（补丁式合并），按已登记的 id 忽略
+    collected += normalizer.handle_update(
+        {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress"}, turn
+    )
+    collected += normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "t1",
+            "status": "completed",
+            "rawOutput": "approved",
+        },
+        turn,
+    )
+    # zcode 翻译形态（rawInput 带 plan）同样命中
+    collected += normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "t2",
+            "title": "ExitPlanMode",
+            "rawInput": {"allowedPrompts": [], "plan": "# p"},
+        },
+        turn,
+    )
+    assert collected == []
+    assert normalizer.open_tool_calls() == []
+    # 其他工具不受影响
+    kept = normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "t3",
+            "title": "Bash",
+            "rawInput": {"command": "ls"},
+        },
+        turn,
+    )
+    assert [event.event for event in kept] == [EVENT_TOOL_CALL]
+    assert normalizer.open_tool_calls() == ["t3"]
+
+
 def test_end_turn_switches_message() -> None:
     """turn 结束即切换：下一 chunk 拿到全新合成 id，绝不跨 turn 复用。"""
     turn = TurnContext(session_id="cs_1", provider="opencode")

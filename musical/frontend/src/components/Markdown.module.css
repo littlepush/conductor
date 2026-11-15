@@ -69,6 +69,18 @@
   color: var(--info);
 }
 
+/* 正文里的文件路径链接（Issue #232）：颜色与正文链接同源（.body a 的 --info），
+   常显浅下划线表达"这里能点"（toolFileLink 同一口径），hover 提亮下划线 */
+.fileLink {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--info) 55%, transparent);
+}
+
+.fileLink:hover {
+  text-decoration-color: var(--info);
+}
+
 .body strong {
   font-weight: 600;
 }
