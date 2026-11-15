@@ -287,6 +287,31 @@ S2 时间线的渲染模型是**按时间排序的事件实例列表**（代码�
 - `human_request_closed` 事件（2026-11-07 增补，Issue #66）在对应提问记录上登记结束时间：agent 对提问有内置计时器（旧版 zcode 300 秒自动作答并继续执行）时，流程继续但答案没有送达，该行显示「agent 已自行继续」（灰色弱化）而不是「已回答」，横幅随等待态撤除而隐藏；
 - Export Transcript 按同一事件序列输出 markdown。
 
+### 模板步骤执行摘要与输入详情抽屉（模板执行可见性，2026-11-15，api.md §4.2c-1）
+
+编排轮次的每个模板步骤分段在分段头下方渲染一条**执行摘要行**（`executionRow`，
+`features/console/timeline/model.ts`），数据来自 job 条目的 `execution_summary` /
+`step_type` / `input_availability`，客户端不推导执行事实：
+
+- agent / formatter：显示 prompt 状态（`Prompt ready` / `Historical prompt` /
+  `Prompt unavailable`，来自 `prompt_state`）与 `View prompt` 动作；formatter 行
+  provider 跨度与摘要行在 390px 宽度下换行成两行（间距用 `--space-6`，形态见
+  `designs/web/components/C-Input_Detail_Drawer.png` 底部段落）；
+- human：显示请求预览与 `View request and response` 动作；
+- loop_count_detector：显示 `count / limit` 与 reached/watching 状态，动作
+  `View inputs and result`；for_each：显示 `index+1 / total` 与清单来源
+  （耗尽显示 `List exhausted · N items`），动作同上；
+- 摘要行动作打开**输入详情抽屉**（`InputDetailDrawer.tsx`）：只读，分 OVERVIEW
+  （job 概要）与 INPUT（执行记录）两页签；INPUT 按 execution-records 端点分页
+  加载（50/页，`has_more` 续拉），各记录按 `record_type` 呈现（装配 prompt
+  原样块、发送动作、人工请求与应答、内置步骤输入输出），`[redacted]` 值照实显示；
+  无记录的存量 job 走 `legacy` 输入形态；`unavailable` 显示不可用说明；
+- 增量更新：抽屉按 job_id 解析**实时 job 对象**（不保存打开时刻的快照），
+  job 帧带来的 `execution_revision` 变大时对已读部分按 `after = 已读最大
+  record_index` 拉增量；修订号为 0（尚无记录）的 job 在 job 对象变更时整页
+  重读一次（等待转运行的首条记录经此补上）；jobs 列表回填带修订号守卫——
+  旧 REST 响应不覆盖更高 `execution_revision` 的 job（`setJobs` 并集合并）。
+
 ## 图形资产
 
 Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不看图临摹：

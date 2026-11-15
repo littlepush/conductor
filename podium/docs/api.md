@@ -177,16 +177,94 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 ```
 GET /api/sessions/{sid}/turns/{tid}/jobs           # {"items": […], "total": N}，seq 升序
 GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}  # 单个 job（含 kind=step|formatter、format_retry_count、output、usage；?include=prompt_history 附加纠正提示历史，W10）
+GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records   # 该 job 的执行记录分页 + legacy（模板执行可见性，见下方「执行记录」条）
 GET /api/sessions/{sid}/turns/{tid}/artifacts      # 产物列表（按名排序）
 GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。**执行可见性四字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`version` 每次写入都更新；`consumed_at` 只在 once 值已被消费时携带）；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
+
+### 4.2c-1 执行摘要与执行记录（模板执行可见性，2026-11-15，schema v23）
+
+模板每个步骤 job 的「到底发生了什么」按事实落库为执行记录（`job_execution_records`
+表），并在 job 条目上给出摘要与可用性标记，供前端时间线渲染。读路径只消费已写入
+的事实，不做任何校验；所有形状校验只存在于唯一写入口（`append_execution_record`），
+`record_index` 从 1 起严格连续（无空洞），发送动作必须引用同 job 更早的装配记录、
+人工应答必须引用同 job 更早的请求且 phase 一致。记录在写入时已定型，端点对旧库
+（schema v22 前）存量 job 自动降级到 legacy 输入。
+
+```
+GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records?after=0&limit=50
+→ 200 {"items": […], "next_after": <下一页起点 record_index>,
+        "has_more": <同一快照内是否还有更多>, "revision": <快照最大 record_index>,
+        "legacy": <legacy 输入对象或 null>}
+```
+
+**分页与快照**：`after` 取上一页最后一条的 `record_index`（0 = 从头），`limit` 缺省
+50、超过 100 的值收敛到 100，`items` 按 `record_index` 升序。`revision` 与 `has_more`
+在同一次读取（同一事务）里得出——`revision` 是该 job 当时的最大持久 record_index
+（与 job 条目 `execution_revision` 同源），翻页期间新写入的记录落在快照之后，不会
+混进当次分页。`next_after` 在空页时回显请求的 `after`。`job.execution_revision` 是
+增量订阅的依据：WS job 帧带来更大的修订号时，客户端按 `after = 已读最大
+record_index` 拉增量页即可。
+
+**`input_availability` 三态**：`recorded` = 该 job 有执行记录，输入详情走记录；
+`legacy` = 无记录但可从 job 行恢复（见下）；`unavailable` = 两者皆无（如 agent
+步骤尚未装配 prompt；formatter 的原始 prompt 落库时嵌了提交凭证、事后不可恢复，
+legacy 只给 unavailable 原因、不提供原文）。
+
+**`execution_summary`**（只读事实摘要，`summary.type` 分形，无任何证据的 job 为
+null；证据缺失的字段一律 null，不用 0 / false 冒充）。公共字段 `type` 与
+`availability`；未知类型（`unknown`）只有公共字段。按类型：
+
+- agent / formatter：`latest_prompt_record_index`、`prompt_state`（`prepared` =
+  装配待发送；`dispatch_attempted` = 发送动作已发生（≠ provider 收到了）；
+  `legacy` = 只有旧库 prompt 落库（可显示历史 prompt）；`unavailable` = 装配证据
+  不存在）、`repair_count`（格式修复次数）、`input_count`（装配时齐备的输入数）；
+- human：`request_record_index` / `phase` / `request_preview`（+`request_preview_truncated`）、
+  `answer_source` / `answer_preview`（+`answer_preview_truncated`，只统计对当前
+  问题的应答——两段式切换后旧段的选择不算）、`outcome`（`waiting_choice` /
+  `waiting_input` / `answered` / `selected_automatically`（source=default 的自动
+  选择）/ `cancelled` / `unavailable`）；
+- loop_count_detector：`watch`（被观察步骤的 step_id）、`limit`、`count`、`reached`；
+- for_each：`source_name` / `source_version`（清单产物名与快照版本）、`index` /
+  `total` / `has_item`（当前项下标从 0 起计，前端显示 +1）。
+
+**记录条目**：`{id, job_id, record_index, record_type, created_at, payload}`，
+`record_index` 在 job 内从 1 起单调递增。各 `record_type` 的 payload（写入口定型）：
+
+- `prompt_prepared`：`{purpose: "initial"|"format_retry", blocks: [{type, …}],
+    redactions: [对象…]}`——装配好的下发 prompt 的**显示副本**：块文本原样保留
+    （含换行），`redactions` 是脱敏注记对象列表（哪些注入值被替换为 `[redacted]`）；
+- `prompt_dispatch_attempted`：`{prepared_record_index}`——指向同 job 更早的
+    `prompt_prepared` 记录；「装配过 ≠ provider 收到了」，该记录只表示发送动作发生；
+- `human_requested`：`{phase: "choice"|"input", title, options: [字符串…],
+    inputs: [{name, content}…]}`——进入等待时的人工请求快照（与 §4.2f
+    `waiting_request` 同形）；
+- `human_answered`：`{request_record_index, phase, source: "user"|"default",
+    value|text}`——`request_record_index` 指向被应答的 `human_requested` 记录
+    （phase 必须与该请求一致），枚举段载荷是 `value`、文本段是 `text`；
+    `source = default` 表示引擎自动选择的缺省值；
+- `builtin_completed`：`{step_type: "for_each"|"loop_count_detector",
+    inputs: […], output}`——内置步骤的输入参数快照与计算结果输出（仅这两个内置
+    类型有引擎侧计算可记录）。
+
+**显示副本与脱敏**：记录中的 prompt 文本是「显示副本」——装配时把注入值（提交
+token、服务器地址等）替换为 `[redacted]` 后落库，与实际下发给 provider 的原文不是
+同一份字符串；因此记录文本可安全展示，但不能当作下发原文复现。
+
+**legacy 输入（`legacy` 非 null，仅 `after = 0` 的首页携带）**：无记录的存量 job
+从 job 自身历史列恢复，形状恒为 `{"source": "job_columns",
+"initial_prompt": {blocks, redactions} | null, "corrections": [{ordinal, text,
+completeness: "hint_only", redactions}…]}`，纠正提示不完整（`completeness =
+"hint_only"`：只存了纠正文本、不是完整输入）；formatter 的原始 prompt 不服务
+（`initial_prompt` 为 null，附 `initial_prompt_unavailable_reason` 说明原因）。
+翻页（`after > 0`）一律不带 legacy。
 
 ### 4.2d 人工确认节点（human 步骤，C5）
 
@@ -657,7 +735,7 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
 | S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
 | S→C | `event` | `turn_id`, `event`（baton envelope 原样；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
-| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
+| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 帧均推；快照含 §4.2c-1 的执行可见性四字段（`step_type` / `execution_revision` / `input_availability` / `execution_summary`），记录写入推帧即修订号变大——客户端以此作为增量拉取 execution-records 的信号 |
 | S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
 | S→C | `session_title` | `session_id`, `title`, `source`（generated / custom / llm / user） | 会话标题被更新且**实际落库**后才发（**会话作用域**）。`generated` / `custom` 来源是 baton 的 `session_title` 事件（zcode 后端生成的语义化标题：turn 内推送 + resume 兜底补报）；`llm` 来源是 podium 自建 LLM 端点在创建会话时后台生成的标题（2026-11-06，§4.1）；`user` 来源是手动改名（2026-11-08，§4.3，服务器作用域帧、只送达 server 订阅连接）；`first_input` / `default` 来源与服务端自己的截断派生重复，忽略不发；手动改过名的会话（schema v12 `title_source='user'`）不被 agent 侧标题覆盖；标题未变幂等不发。前端把该帧作为标题实时更新的唯一通知源（通用 `event` 帧虽也透传 baton 事件，但前段来源过滤只在服务端做一次） |
 | S→C | `sessions_changed` | `action`（created / deleted）, `session_id` | 会话出现 / 消失的列表变更通知（**服务器作用域**，2026-11-08：只送达持有 `scope:"server"` 订阅的连接）。会话行插入成功后发 created（§4.1）；级联删除生效后发 deleted（§4.4）。**通知帧不携带条目快照**——客户端以重新拉取 `GET /api/sessions` 为准（重拉幂等，乱序安全） |

@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1）；2026-11-15 更新（Issue #219）：human 步骤两段式补充输入（`input_values` / `input_config`，选择后按需收文本，§7.5） |
+| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1）；2026-11-15 更新（Issue #219）：human 步骤两段式补充输入（`input_values` / `input_config`，选择后按需收文本，§7.5）；2026-11-15 更新（模板执行可见性）：模板 DSL 无变化——各步骤 job 的执行事实（装配 prompt、人工请求与应答、内置步骤输入输出）与摘要经 api.md §4.2c-1 对外提供（`execution-records` 端点与 job 条目 `execution_summary`），前端时间线的摘要行与输入详情抽屉消费该数据 |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
