@@ -13,6 +13,7 @@ cascade delete removes the records of the session's jobs.
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import aiosqlite
@@ -671,9 +672,12 @@ async def test_human_completion_without_question_records_nothing_extra(store) ->
 
 
 @pytest.mark.asyncio
-async def test_followup_phase_appends_second_question(store) -> None:
-    """The two-phase switch appends the second human_requested record; a wait
-    without a first question (legacy) switches without writing half a pair."""
+async def test_followup_phase_records_answer_and_second_question(store) -> None:
+    """The two-phase switch writes both facts of the choice submit in one
+    transaction: the answered record for the question just answered (the
+    committed choice survives a later cancellation of the text phase) and the
+    follow-up question as its own record, after the answer. A wait without a
+    first question (legacy) switches without writing half a pair."""
     await make_job(store)
     await store.insert_job(
         job_id="jb_2p",
@@ -697,14 +701,23 @@ async def test_followup_phase_appends_second_question(store) -> None:
     assert await store.switch_waiting_human_request(
         "jb_2p",
         waiting_request_json=json.dumps(followup_payload, ensure_ascii=False),
+        answer={"value": "yes", "source": "user"},
         record_payload=followup_payload,
     )
     records = await store.list_execution_records("jb_2p")
     assert [(r["record_index"], r["record_type"]) for r in records] == [
         (1, "human_requested"),
-        (2, "human_requested"),
+        (2, "human_answered"),
+        (3, "human_requested"),
     ]
-    assert records[1]["payload"]["phase"] == "input"
+    answered = records[1]["payload"]
+    assert answered == {
+        "request_record_index": 1,
+        "phase": "choice",
+        "value": "yes",
+        "source": "user",
+    }
+    assert records[2]["payload"]["phase"] == "input"
     # Legacy: no first question -> the switch lands but no record is written
     await make_job(store, job_id="jb_legacy_switch", turn_id="tn_legacy")
     await store.insert_job(
@@ -729,3 +742,103 @@ async def test_followup_phase_appends_second_question(store) -> None:
         record_payload=followup_payload,
     )
     assert await store.list_execution_records("jb_legacy_wait") == []
+
+
+# ---- the dedicated transaction connection (atomic groups vs ordinary writes) ----
+
+
+@pytest.mark.asyncio
+async def test_rollback_on_dedicated_connection_spares_interleaved_writes(tmp_path) -> None:
+    """With the dedicated transaction connection, an ordinary write that lands
+    while an atomic group is open commits on its own connection: when the
+    group rolls back afterwards, only the group's own statements are revoked —
+    the interleaved write survives, and it was never committed on the group's
+    behalf (its commit is never skipped). The interleaved write comes from a
+    concurrent task, exactly like a parallel engine branch would."""
+    db = Database(tmp_path / "isolated.db")
+    await db.connect()
+    await db.init_schema()
+    isolated = Store(db.connection, db.txn_connection)
+
+    async def interleave_ordinary_write() -> None:
+        # Land inside the group's open window: the group holds the write lock,
+        # so the update waits on SQLite's busy handler until the rollback
+        # releases it, then commits on its own connection
+        await asyncio.sleep(0.1)
+        await isolated._conn.execute("UPDATE jobs SET status = 'running' WHERE job_id = 'jb_iso'")
+        await isolated._conn.commit()
+
+    try:
+        await make_job(isolated, job_id="jb_iso")
+        interleave = asyncio.create_task(interleave_ordinary_write())
+        with pytest.raises(RuntimeError, match="boom"):
+            async with isolated._atomic_write() as txn:  # noqa: SLF001 - the group primitive under test
+                await isolated._insert_execution_record_row(
+                    conn=txn,
+                    job_id="jb_iso",
+                    record_index=1,
+                    record_type="builtin_completed",
+                    payload=builtin_payload(),
+                    created_at=now_ts(),
+                )
+                await asyncio.sleep(0.3)  # the group's open window
+                raise RuntimeError("boom")
+        await interleave
+        # The group's own statement is rolled back...
+        assert await isolated.list_execution_records("jb_iso") == []
+        # ...the interleaved write survived on its own connection
+        job = await isolated.get_job("jb_iso")
+        assert job is not None and job["status"] == "running"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_atomic_groups_work_end_to_end_on_dedicated_connection(tmp_path) -> None:
+    """The production wiring (Store with the dedicated transaction connection)
+    runs the recording paths end to end: the dispatch pair, the job + question
+    insert and the answer at completion all land with the right sequence."""
+    db = Database(tmp_path / "dedicated.db")
+    await db.connect()
+    await db.init_schema()
+    isolated = Store(db.connection, db.txn_connection)
+    try:
+        job_id = await make_job(isolated, job_id="jb_dedi")
+        await isolated.append_prompt_dispatch_records(
+            job_id,
+            purpose="initial",
+            blocks=[{"type": "text", "text": "hello"}],
+            redactions=[],
+            created_at=now_ts(),
+        )
+        await isolated.insert_job(
+            job_id="jb_dedi_q",
+            turn_id="tn_r",
+            session_id="cs_r",
+            kind="step",
+            step_id="gate",
+            iteration=1,
+            seq=2,
+            provider="",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_json="",
+            status="waiting_human",
+            created_at=now_ts(),
+            step_type="human",
+            record_type="human_requested",
+            record_payload=requested_payload(),
+        )
+        assert await isolated.complete_human_job(
+            "jb_dedi_q", finished_at=now_ts(), answer={"value": "yes", "source": "user"}
+        )
+        dispatch = await isolated.list_execution_records(job_id)
+        assert [r["record_type"] for r in dispatch] == [
+            "prompt_prepared",
+            "prompt_dispatch_attempted",
+        ]
+        qa = await isolated.list_execution_records("jb_dedi_q")
+        assert [r["record_type"] for r in qa] == ["human_requested", "human_answered"]
+        assert qa[1]["payload"]["request_record_index"] == 1
+    finally:
+        await db.close()

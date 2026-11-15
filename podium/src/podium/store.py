@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
@@ -292,21 +294,77 @@ def _folded_tool_call_row(row: dict[str, Any], first_ts: str) -> dict[str, Any]:
 
 
 class Store:
-    """The SQL read/write collection: holds one aiosqlite connection; every method is a thin SQL wrapper."""
+    """The SQL read/write collection: holds the aiosqlite connections; every method is a thin SQL wrapper."""
 
-    def __init__(self, conn: aiosqlite.Connection) -> None:
+    def __init__(
+        self, conn: aiosqlite.Connection, txn_conn: aiosqlite.Connection | None = None
+    ) -> None:
         self._conn = conn
+        # The dedicated connection of the atomic write groups (_atomic_write):
+        # statements there never join a main-connection write and the other way
+        # around, so a rollback only touches the group's own statements.
+        # Falls back to the main connection when only one was provided (test
+        # flows; production wires Database.txn_connection).
+        self._txn_conn = txn_conn if txn_conn is not None else conn
         # The serialization lock of explicit transactions (T3: parallel branches finishing evaluations at the same time do not nest BEGIN)
         self._txn_lock = asyncio.Lock()
-        # The in-flight flag of an explicit transaction: every other commit inside the transaction is skipped
-        # (preventing ordinary writes of parallel branches from committing the grouped audit + activation transaction early)
+        # The in-flight flag of an explicit transaction on the MAIN connection
+        # (the legacy pattern of the transition audit; skipped by _commit so
+        # ordinary writes do not commit the group early). The dedicated
+        # transaction connection needs no flag: its transactions are invisible
+        # to main-connection commits.
         self._in_explicit_txn = False
 
     async def _commit(self) -> None:
-        """Commit (skipped while an explicit transaction is in flight — closed by the transaction's own COMMIT)."""
+        """Commit (skipped while an explicit transaction on the main connection is in flight — closed by the transaction's own COMMIT)."""
         if self._in_explicit_txn:
             return
         await self._conn.commit()
+
+    @asynccontextmanager
+    async def _atomic_write(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Run one group of statements atomically (either all in or all out), isolated from concurrent ordinary writes.
+
+        On the dedicated transaction connection the group runs inside BEGIN
+        IMMEDIATE … COMMIT of its own: a main-connection write executes into
+        nothing, its commit is never skipped, and a rollback of this group
+        cannot revoke it. The record sequence numbers are read inside the
+        transaction (after BEGIN), so two concurrent groups cannot take the
+        same next index. Without a dedicated connection (tests) the group
+        falls back to the main connection under the legacy flag pattern: the
+        flag keeps parallel-branch writes from committing the group early.
+
+        Usage examples:
+            async with self._atomic_write() as conn:
+                await self._insert_execution_record_row(conn=conn, ...)
+        """
+        dedicated = self._txn_conn is not self._conn
+        conn = self._txn_conn
+        if not dedicated:
+            # Legacy mode: the flag makes ordinary writes of parallel branches
+            # skip their commit while this group runs (closed by the group's
+            # COMMIT; rollback revokes them with it — accepted there, gone in
+            # the dedicated mode)
+            self._in_explicit_txn = True
+        await self._txn_lock.acquire()
+        try:
+            await conn.execute("BEGIN IMMEDIATE")
+        except BaseException:
+            self._txn_lock.release()
+            if not dedicated:
+                self._in_explicit_txn = False
+            raise
+        try:
+            yield conn
+            await conn.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await conn.execute("ROLLBACK")
+            raise
+        finally:
+            self._txn_lock.release()
+            if not dedicated:
+                self._in_explicit_txn = False
 
     # ---- sessions ----
 
@@ -1228,54 +1286,43 @@ class Store:
             raise ValueError("record_type and record_payload must be given together")
         if record_type is not None:
             _validate_execution_payload(record_type, record_payload)
-            async with self._txn_lock:
-                self._in_explicit_txn = True
-                try:
-                    await self._conn.execute("BEGIN IMMEDIATE")
-                except BaseException:
-                    self._in_explicit_txn = False
-                    raise
-                try:
-                    await self._insert_job_row(
-                        job_id=job_id,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        kind=kind,
-                        step_id=step_id,
-                        iteration=iteration,
-                        seq=seq,
-                        provider=provider,
-                        agent=agent,
-                        workdir=workdir,
-                        conversation=conversation,
-                        thought_level=thought_level,
-                        model=model,
-                        prompt_json=prompt_json,
-                        status=status,
-                        created_at=created_at,
-                        wait_kind=wait_kind,
-                        waiting_request_json=waiting_request_json,
-                        inputs_json=inputs_json,
-                        attempt_no=attempt_no,
-                        previous_job_id=previous_job_id,
-                        step_type=step_type,
-                    )
-                    await self._insert_execution_record_row(
-                        job_id=job_id,
-                        record_index=1,
-                        record_type=record_type,
-                        payload=record_payload or {},
-                        created_at=created_at,
-                    )
-                except BaseException:
-                    self._in_explicit_txn = False
-                    with contextlib.suppress(Exception):
-                        await self._conn.execute("ROLLBACK")
-                    raise
-                self._in_explicit_txn = False
-                await self._conn.execute("COMMIT")
+            async with self._atomic_write() as txn:
+                await self._insert_job_row(
+                    conn=txn,
+                    job_id=job_id,
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    kind=kind,
+                    step_id=step_id,
+                    iteration=iteration,
+                    seq=seq,
+                    provider=provider,
+                    agent=agent,
+                    workdir=workdir,
+                    conversation=conversation,
+                    thought_level=thought_level,
+                    model=model,
+                    prompt_json=prompt_json,
+                    status=status,
+                    created_at=created_at,
+                    wait_kind=wait_kind,
+                    waiting_request_json=waiting_request_json,
+                    inputs_json=inputs_json,
+                    attempt_no=attempt_no,
+                    previous_job_id=previous_job_id,
+                    step_type=step_type,
+                )
+                await self._insert_execution_record_row(
+                    conn=txn,
+                    job_id=job_id,
+                    record_index=1,
+                    record_type=record_type,
+                    payload=record_payload or {},
+                    created_at=created_at,
+                )
             return
         await self._insert_job_row(
+            conn=self._conn,
             job_id=job_id,
             turn_id=turn_id,
             session_id=session_id,
@@ -1304,6 +1351,7 @@ class Store:
     async def _insert_job_row(
         self,
         *,
+        conn: aiosqlite.Connection,
         job_id: str,
         turn_id: str,
         session_id: str,
@@ -1328,7 +1376,7 @@ class Store:
         step_type: str | None,
     ) -> None:
         """The raw job insert (no commit; shared by the plain and the transactional paths)."""
-        await self._conn.execute(
+        await conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
             " status, created_at, wait_kind, waiting_request_json, inputs_json,"
@@ -1363,6 +1411,7 @@ class Store:
     async def _insert_execution_record_row(
         self,
         *,
+        conn: aiosqlite.Connection,
         job_id: str,
         record_index: int,
         record_type: str,
@@ -1374,7 +1423,7 @@ class Store:
         The caller has validated the record type and the payload at the write
         entry (insert_execution_record / the transactional methods).
         """
-        await self._conn.execute(
+        await conn.execute(
             "INSERT INTO job_execution_records(job_id, record_index, record_type,"
             " created_at, payload_json) VALUES (?, ?, ?, ?, ?)",
             (
@@ -1530,15 +1579,18 @@ class Store:
         return json.loads(row[0]) if row is not None else None
 
     async def _latest_execution_record(
-        self, job_id: str, record_type: str
+        self, job_id: str, record_type: str, *, conn: aiosqlite.Connection | None = None
     ) -> tuple[int, dict[str, Any]] | None:
         """The job's latest record of this type as (record_index, payload); None when absent.
 
         The question actually being answered (the latest human_requested), not
         the first one — a two-phase wait asks twice and each answer matches its
-        own question.
+        own question. Pass the transaction's connection when reading inside an
+        atomic write group (the reads must see the group's own earlier
+        statements).
         """
-        async with self._conn.execute(
+        read_conn = conn if conn is not None else self._conn
+        async with read_conn.execute(
             "SELECT record_index, payload_json FROM job_execution_records"
             " WHERE job_id = ? AND record_type = ?"
             " ORDER BY record_index DESC LIMIT 1",
@@ -1567,47 +1619,44 @@ class Store:
         prepared one. An attempt does not mean the provider received anything.
         A crash before this call leaves no records (nothing was sent either);
         a crash after it leaves the known facts without any reception claim.
+        The sequence numbers are taken inside the transaction (after BEGIN),
+        so two concurrent dispatches of the same job can never take the same
+        next index.
         """
         prepared_payload = {"purpose": purpose, "blocks": blocks, "redactions": redactions}
         _validate_execution_payload("prompt_prepared", prepared_payload)
-        prepared_index = await self.max_execution_record_index(job_id) + 1
-        async with self._txn_lock:
-            self._in_explicit_txn = True
-            try:
-                await self._conn.execute("BEGIN IMMEDIATE")
-            except BaseException:
-                self._in_explicit_txn = False
-                raise
-            try:
-                await self._insert_execution_record_row(
-                    job_id=job_id,
-                    record_index=prepared_index,
-                    record_type="prompt_prepared",
-                    payload=prepared_payload,
-                    created_at=created_at,
-                )
-                await self._insert_execution_record_row(
-                    job_id=job_id,
-                    record_index=prepared_index + 1,
-                    record_type="prompt_dispatch_attempted",
-                    payload={"prepared_record_index": prepared_index},
-                    created_at=created_at,
-                )
-            except BaseException:
-                self._in_explicit_txn = False
-                with contextlib.suppress(Exception):
-                    await self._conn.execute("ROLLBACK")
-                raise
-            self._in_explicit_txn = False
-            await self._conn.execute("COMMIT")
+        async with self._atomic_write() as txn:
+            prepared_index = await self.max_execution_record_index(job_id, conn=txn) + 1
+            await self._insert_execution_record_row(
+                conn=txn,
+                job_id=job_id,
+                record_index=prepared_index,
+                record_type="prompt_prepared",
+                payload=prepared_payload,
+                created_at=created_at,
+            )
+            await self._insert_execution_record_row(
+                conn=txn,
+                job_id=job_id,
+                record_index=prepared_index + 1,
+                record_type="prompt_dispatch_attempted",
+                payload={"prepared_record_index": prepared_index},
+                created_at=created_at,
+            )
 
-    async def max_execution_record_index(self, job_id: str) -> int:
+    async def max_execution_record_index(
+        self, job_id: str, *, conn: aiosqlite.Connection | None = None
+    ) -> int:
         """The job's largest persisted record_index (0 when the job has no records).
 
         The 0 start matches the pagination and revision conventions: both treat
-        "no records" as 0, never as an absent value.
+        "no records" as 0, never as an absent value. Pass the transaction's
+        connection when reading inside an atomic write group: the sequence
+        number must be taken after the group's BEGIN, so two concurrent groups
+        can never take the same next index.
         """
-        async with self._conn.execute(
+        read_conn = conn if conn is not None else self._conn
+        async with read_conn.execute(
             "SELECT COALESCE(MAX(record_index), 0) FROM job_execution_records WHERE job_id = ?",
             (job_id,),
         ) as cursor:
@@ -1705,46 +1754,33 @@ class Store:
             )
             await self._commit()
             return bool(cursor.rowcount)
-        async with self._txn_lock:
-            self._in_explicit_txn = True
-            try:
-                await self._conn.execute("BEGIN IMMEDIATE")
-            except BaseException:
-                self._in_explicit_txn = False
-                raise
-            try:
-                cursor = await self._conn.execute(
-                    "UPDATE jobs SET status = 'completed', finished_at = ?,"
-                    " wait_kind = NULL, waiting_request_json = NULL"
-                    " WHERE job_id = ? AND status = 'waiting_human'",
-                    (finished_at, job_id),
-                )
-                applied = bool(cursor.rowcount)
-                if applied:
-                    question = await self._latest_execution_record(job_id, "human_requested")
-                    if question is not None:
-                        question_index, question_payload = question
-                        record_payload = {
-                            "request_record_index": question_index,
-                            "phase": question_payload.get("phase"),
-                            **answer,
-                        }
-                        _validate_execution_payload("human_answered", record_payload)
-                        await self._insert_execution_record_row(
-                            job_id=job_id,
-                            record_index=question_index + 1,
-                            record_type="human_answered",
-                            payload=record_payload,
-                            created_at=finished_at,
-                        )
-            except BaseException:
-                self._in_explicit_txn = False
-                with contextlib.suppress(Exception):
-                    await self._conn.execute("ROLLBACK")
-                raise
-            self._in_explicit_txn = False
-            await self._conn.execute("COMMIT")
-            return applied
+        async with self._atomic_write() as txn:
+            cursor = await txn.execute(
+                "UPDATE jobs SET status = 'completed', finished_at = ?,"
+                " wait_kind = NULL, waiting_request_json = NULL"
+                " WHERE job_id = ? AND status = 'waiting_human'",
+                (finished_at, job_id),
+            )
+            applied = bool(cursor.rowcount)
+            if applied:
+                question = await self._latest_execution_record(job_id, "human_requested", conn=txn)
+                if question is not None:
+                    question_index, question_payload = question
+                    record_payload = {
+                        "request_record_index": question_index,
+                        "phase": question_payload.get("phase"),
+                        **answer,
+                    }
+                    _validate_execution_payload("human_answered", record_payload)
+                    await self._insert_execution_record_row(
+                        conn=txn,
+                        job_id=job_id,
+                        record_index=question_index + 1,
+                        record_type="human_answered",
+                        payload=record_payload,
+                        created_at=finished_at,
+                    )
+        return applied
 
     async def cancel_waiting_human_job(self, job_id: str, *, finished_at: str) -> bool:
         """A wait cancellation lands: waiting_human -> cancelled (a state guard, §4.10.3).
@@ -1768,6 +1804,7 @@ class Store:
         *,
         waiting_request_json: str,
         record_payload: dict[str, Any] | None = None,
+        answer: dict[str, Any] | None = None,
     ) -> bool:
         """The follow-up phase of a two-phase human step: replace the wait payload of a still-waiting job.
 
@@ -1776,14 +1813,20 @@ class Store:
         = "input"). The status guard makes a concurrent submit / cancel lose
         the race cleanly. Returns False when the job is no longer waiting.
 
+        The phase switch is one transaction carrying both execution facts:
+        answer (the submitted value plus the answer source, e.g.
+        {"value": "通过", "source": "user"}) appends the human_answered record
+        for the question just answered — the committed choice stays on record
+        even when the follow-up text phase is later cancelled — and
         record_payload (the new question's phase / title / options / inputs)
-        appends the second human_requested execution record in the same
-        transaction — the follow-up question is its own record, it never
-        overwrites the first one. Appended only when the job already has a
-        human_requested record (a wait that started before recording existed
-        keeps its record-free history; half a question pair is never written).
+        appends the second human_requested record. The follow-up question is
+        its own record; it never overwrites the first one, and the answer
+        lands before the new question (chronological). Both records are
+        appended only when the job already has a human_requested record (a
+        wait that started before recording existed keeps its record-free
+        history; half a question pair is never written).
         """
-        if record_payload is None:
+        if record_payload is None and answer is None:
             cursor = await self._conn.execute(
                 "UPDATE jobs SET waiting_request_json = ?"
                 " WHERE job_id = ? AND status = 'waiting_human'",
@@ -1791,40 +1834,44 @@ class Store:
             )
             await self._commit()
             return bool(cursor.rowcount)
-        _validate_execution_payload("human_requested", record_payload)
-        async with self._txn_lock:
-            self._in_explicit_txn = True
-            try:
-                await self._conn.execute("BEGIN IMMEDIATE")
-            except BaseException:
-                self._in_explicit_txn = False
-                raise
-            try:
-                cursor = await self._conn.execute(
-                    "UPDATE jobs SET waiting_request_json = ?"
-                    " WHERE job_id = ? AND status = 'waiting_human'",
-                    (waiting_request_json, job_id),
-                )
-                applied = bool(cursor.rowcount)
-                if applied:
-                    question = await self._latest_execution_record(job_id, "human_requested")
-                    if question is not None:
-                        question_index, _ = question
+        if record_payload is not None:
+            _validate_execution_payload("human_requested", record_payload)
+        async with self._atomic_write() as txn:
+            cursor = await txn.execute(
+                "UPDATE jobs SET waiting_request_json = ?"
+                " WHERE job_id = ? AND status = 'waiting_human'",
+                (waiting_request_json, job_id),
+            )
+            applied = bool(cursor.rowcount)
+            if applied:
+                question = await self._latest_execution_record(job_id, "human_requested", conn=txn)
+                if question is not None:
+                    question_index, question_payload = question
+                    if answer is not None:
+                        answered_payload = {
+                            "request_record_index": question_index,
+                            "phase": question_payload.get("phase"),
+                            **answer,
+                        }
+                        _validate_execution_payload("human_answered", answered_payload)
                         await self._insert_execution_record_row(
+                            conn=txn,
                             job_id=job_id,
                             record_index=question_index + 1,
+                            record_type="human_answered",
+                            payload=answered_payload,
+                            created_at=now_ts(),
+                        )
+                    if record_payload is not None:
+                        await self._insert_execution_record_row(
+                            conn=txn,
+                            job_id=job_id,
+                            record_index=question_index + 2,
                             record_type="human_requested",
                             payload=record_payload,
                             created_at=now_ts(),
                         )
-            except BaseException:
-                self._in_explicit_txn = False
-                with contextlib.suppress(Exception):
-                    await self._conn.execute("ROLLBACK")
-                raise
-            self._in_explicit_txn = False
-            await self._conn.execute("COMMIT")
-            return applied
+        return applied
 
     async def resume_waiting_agent_job(self, job_id: str) -> bool:
         """The wait of an agent question is answered: waiting_human -> running (a state guard).

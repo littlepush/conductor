@@ -514,6 +514,10 @@ async def _submit_declared_human_input(
         if not await store.switch_waiting_human_request(
             job["job_id"],
             waiting_request_json=json.dumps(followup, ensure_ascii=False),
+            # The committed choice is an answer: it lands with the switch, so
+            # the execution history keeps it even when the follow-up text
+            # phase is later cancelled
+            answer={"value": verdict, "source": "user"},
             # The follow-up question is its own record: the same job asked
             # twice, and the second ask never overwrites the first
             record_payload={

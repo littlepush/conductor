@@ -640,11 +640,24 @@ ALTER TABLE bindings_v2 RENAME TO bindings;
 
 
 class Database:
-    """A thin wrapper over the aiosqlite connection: connect -> init_schema -> use -> close."""
+    """A thin wrapper over the aiosqlite connections: connect -> init_schema -> use -> close.
+
+    Two connections share the file: `connection` serves every ordinary read
+    and write; `txn_connection` serves the store's explicit multi-statement
+    transactions. Keeping the two apart is what makes those transactions
+    sound under concurrency: an ordinary write can never execute into a
+    transaction's open BEGIN..COMMIT window (a statement on the other
+    connection joins nothing), so a rollback only ever touches the
+    transaction's own statements, and ordinary writes keep committing on
+    their own while a transaction runs. WAL balances the two connections;
+    BEGIN IMMEDIATE takes the write lock up front, so the brief contention
+    window resolves through SQLite's busy wait instead of interleaving.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
         self._conn: aiosqlite.Connection | None = None
+        self._txn_conn: aiosqlite.Connection | None = None
 
     @property
     def connection(self) -> aiosqlite.Connection:
@@ -653,16 +666,24 @@ class Database:
             raise RuntimeError("the database is not connected yet (call connect() first)")
         return self._conn
 
+    @property
+    def txn_connection(self) -> aiosqlite.Connection:
+        """The dedicated transaction connection (the store's atomic write groups; raises RuntimeError when not connected)."""
+        if self._txn_conn is None:
+            raise RuntimeError("the database is not connected yet (call connect() first)")
+        return self._txn_conn
+
     async def connect(self) -> None:
-        """Open the connection and enable WAL (a single-process local service; WAL balances read/write concurrency).
+        """Open both connections (WAL; a single-process local service; WAL balances read/write concurrency).
 
         isolation_level=None (autocommit mode): every statement lands
-        immediately; explicit transactions (the audit + activation transaction
-        of record_transition_with_activations) are controlled via BEGIN
-        IMMEDIATE … COMMIT. T3 parallel branches interleave repository calls —
-        under implicit transactions, a commit() elsewhere would commit the
-        in-flight explicit transaction along; autocommit mode eliminates this
-        interleaving.
+        immediately; explicit transactions are controlled via BEGIN
+        IMMEDIATE … COMMIT on their own connection. T3 parallel branches
+        interleave repository calls — under implicit transactions, a commit()
+        elsewhere would commit the in-flight explicit transaction along;
+        autocommit mode eliminates this interleaving, and the dedicated
+        transaction connection keeps it eliminated for the multi-statement
+        groups too.
         """
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         await self._conn.execute("PRAGMA journal_mode = WAL")
@@ -673,11 +694,16 @@ class Database:
         await self._conn.execute("PRAGMA synchronous = NORMAL")
         # Enforce declared foreign keys (schema v23: job_execution_records.job_id
         # -> jobs.job_id). SQLite keeps them off by default on every connection;
-        # podium runs one process with this single connection, so one pragma
-        # here covers every write, and a record can never outlive a job row
-        # that does not exist. Deletion order already removes a session's
-        # records before its jobs (delete_session_cascade).
+        # podium runs one process, so one pragma per connection covers every
+        # write, and a record can never outlive a job row that does not exist.
+        # Deletion order already removes a session's records before its jobs
+        # (delete_session_cascade).
         await self._conn.execute("PRAGMA foreign_keys = ON")
+        # The transaction connection: same pragmas (journal_mode is a property
+        # of the database file and is already WAL from the main connection).
+        self._txn_conn = await aiosqlite.connect(self._path, isolation_level=None)
+        await self._txn_conn.execute("PRAGMA synchronous = NORMAL")
+        await self._txn_conn.execute("PRAGMA foreign_keys = ON")
 
     async def init_schema(self) -> None:
         """Create all tables and indexes; v1 / v2 / v3 legacy databases get the corresponding migrations (the version guard runs them only once)."""
@@ -952,10 +978,13 @@ class Database:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     async def close(self) -> None:
-        """Close the connection (idempotent)."""
+        """Close both connections (idempotent; an unclosed aiosqlite worker thread keeps the process alive)."""
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
+        if self._txn_conn is not None:
+            await self._txn_conn.close()
+            self._txn_conn = None
 
 
 async def read_schema_version(path: Path) -> int | None:

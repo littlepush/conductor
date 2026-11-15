@@ -218,7 +218,7 @@ async def _lifecycle(app: web.Application) -> None:
     db = Database(config.db_path)
     await db.connect()
     await db.init_schema()
-    store = Store(db.connection)
+    store = Store(db.connection, db.txn_connection)
     bus = Bus()
     metadata_service = MetadataService(store=store, baton_exec=config.baton_exec, bus=bus)
     extensions = ExtensionStore(config.home)
