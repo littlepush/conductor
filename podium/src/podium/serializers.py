@@ -289,7 +289,13 @@ def _human_outcome(row: dict[str, Any], facts: dict[str, Any], waiting_payload: 
         return "unavailable"
     if status == "completed":
         answered = facts.get("latest_answered")
-        if answered is None:
+        requested = facts.get("latest_requested")
+        # The completion counts only with an answer to the CURRENT question:
+        # an answer referencing an earlier question (the first stage of a
+        # two-phase step) is not evidence that the current one was answered
+        if answered is None or requested is None:
+            return "unavailable"
+        if answered["payload"].get("request_record_index") != requested["index"]:
             return "unavailable"
         source = answered["payload"].get("source")
         return "selected_automatically" if source == "default" else "answered"
@@ -369,7 +375,15 @@ def build_execution_summary(
             summary["request_preview"], summary["request_preview_truncated"] = _text_preview(
                 waiting_payload.get("title") if waiting_payload else None, secrets
             )
-        if answered is not None:
+        # Only an answer to the CURRENT question counts: after a two-phase
+        # switch the first stage's choice answers an older question, and the
+        # follow-up question has no answer yet — showing the old choice as the
+        # current answer would fake a completion that did not happen
+        if (
+            answered is not None
+            and requested is not None
+            and answered["payload"].get("request_record_index") == requested["index"]
+        ):
             summary["answer_source"] = answered["payload"].get("source")
             answer_text = answered["payload"].get("value") or answered["payload"].get("text")
             summary["answer_preview"], summary["answer_preview_truncated"] = _text_preview(

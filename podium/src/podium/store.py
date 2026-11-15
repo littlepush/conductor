@@ -1697,6 +1697,50 @@ class Store:
             )
         return records
 
+    async def execution_records_page(
+        self, job_id: str, *, after: int = 0, limit: int = 50
+    ) -> dict[str, Any]:
+        """One page of the job's execution records together with its snapshot facts.
+
+        The page (ascending record_index, at most `limit` rows after `after`),
+        `has_more`, `next_after` and `revision` are read inside one
+        transaction on the dedicated connection, so the response cannot mix a
+        page from one moment with a revision from a later one (a concurrent
+        append lands after the snapshot, not inside it). One extra row
+        answers has_more without a second query.
+        """
+        async with self._atomic_write() as txn:
+            async with txn.execute(
+                "SELECT id, job_id, record_index, record_type, created_at, payload_json"
+                " FROM job_execution_records WHERE job_id = ? AND record_index > ?"
+                " ORDER BY record_index LIMIT ?",
+                (job_id, after, limit + 1),
+            ) as cursor:
+                rows = await cursor.fetchall()
+            async with txn.execute(
+                "SELECT COALESCE(MAX(record_index), 0) FROM job_execution_records WHERE job_id = ?",
+                (job_id,),
+            ) as cursor:
+                revision = (await cursor.fetchone())[0]
+        records: list[dict[str, Any]] = []
+        for id_value, job, index, record_type, created_at, payload_json in rows[:limit]:
+            records.append(
+                {
+                    "id": id_value,
+                    "job_id": job,
+                    "record_index": index,
+                    "record_type": record_type,
+                    "created_at": created_at,
+                    "payload": json.loads(payload_json),
+                }
+            )
+        return {
+            "items": records,
+            "has_more": len(rows) > limit,
+            "next_after": records[-1]["record_index"] if records else after,
+            "revision": int(revision),
+        }
+
     async def execution_summary_inputs(self, job_id: str) -> dict[str, Any]:
         """The record facts the execution summary is built from, in targeted reads.
 

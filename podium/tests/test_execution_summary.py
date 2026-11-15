@@ -353,3 +353,63 @@ def test_preview_cap_is_160_code_points() -> None:
     assert len(preview) == 160
     short_preview, truncated = _text_preview("short", SECRETS)
     assert (short_preview, truncated) == ("short", False)
+
+
+def test_two_phase_answer_must_reference_the_current_question() -> None:
+    """After the phase switch the first stage's choice answers an older
+    question: the summary keeps answer_source / answer_preview null for the
+    follow-up question (the switch did not complete anything), and a
+    completion without an answer to the current question stays unavailable."""
+    waiting_row = agent_row(step_type="human", status="waiting_human")
+    switch_facts = recorded_facts(
+        revision=3,
+        latest_requested={"index": 3, "payload": {"phase": "input", "title": "say more"}},
+        latest_answered={
+            "index": 2,
+            "payload": {
+                "request_record_index": 1,
+                "phase": "choice",
+                "value": "go",
+                "source": "user",
+            },
+        },
+    )
+    summary = build_execution_summary(
+        waiting_row, switch_facts, availability="recorded", legacy_hint_count=0
+    )
+    assert summary["outcome"] == "waiting_input"
+    assert summary["request_record_index"] == 3
+    assert summary["phase"] == "input"
+    assert summary["answer_source"] is None
+    assert summary["answer_preview"] is None
+    assert summary["answer_preview_truncated"] is False
+    # The same mismatch at completion time is no completion evidence
+    completed = build_execution_summary(
+        agent_row(step_type="human", status="completed"),
+        switch_facts,
+        availability="recorded",
+        legacy_hint_count=0,
+    )
+    assert completed["outcome"] == "unavailable"
+    # An answer referencing the current question counts
+    matching = build_execution_summary(
+        agent_row(step_type="human", status="completed"),
+        recorded_facts(
+            revision=4,
+            latest_requested={"index": 3, "payload": {"phase": "input", "title": "say more"}},
+            latest_answered={
+                "index": 4,
+                "payload": {
+                    "request_record_index": 3,
+                    "phase": "input",
+                    "text": "details",
+                    "source": "user",
+                },
+            },
+        ),
+        availability="recorded",
+        legacy_hint_count=0,
+    )
+    assert matching["outcome"] == "answered"
+    assert matching["answer_source"] == "user"
+    assert matching["answer_preview"] == "details"

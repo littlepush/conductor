@@ -940,3 +940,31 @@ async def test_fallback_flag_is_set_under_the_lock(tmp_path) -> None:
         assert await single.list_execution_records("jb_flag_b") == []
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_execution_records_page_snapshot_fields(store) -> None:
+    """execution_records_page returns the page, the continuation cursor and the
+    snapshot revision from one read: has_more is true only while rows remain
+    past the page, next_after tracks the last row (the cursor on an empty
+    page), and revision is the job's largest index in the same snapshot."""
+    job_id = await make_job(store)
+    for _ in range(5):
+        await append(store, job_id, "builtin_completed", builtin_payload())
+    first = await store.execution_records_page(job_id, after=0, limit=2)
+    assert [r["record_index"] for r in first["items"]] == [1, 2]
+    assert first["has_more"] is True
+    assert first["next_after"] == 2
+    assert first["revision"] == 5
+    last = await store.execution_records_page(job_id, after=4, limit=2)
+    assert [r["record_index"] for r in last["items"]] == [5]
+    assert last["has_more"] is False
+    assert last["next_after"] == 5
+    past_end = await store.execution_records_page(job_id, after=5, limit=2)
+    assert past_end["items"] == []
+    assert past_end["has_more"] is False
+    assert past_end["next_after"] == 5
+    assert past_end["revision"] == 5
+    empty_job = await make_job(store, job_id="jb_page_empty")
+    page = await store.execution_records_page(empty_job, after=0, limit=2)
+    assert page["items"] == [] and page["revision"] == 0 and page["has_more"] is False

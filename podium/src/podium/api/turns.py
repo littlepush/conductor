@@ -452,20 +452,20 @@ async def list_execution_records(request: web.Request) -> web.Response:
     if after < 0 or limit < 1:
         return bad_request("after must be at least 0 and limit at least 1")
     limit = min(limit, 100)
-    # One extra row answers has_more without a second query
-    rows = await store.list_execution_records(job_id, after=after, limit=limit + 1)
-    has_more = len(rows) > limit
-    items = rows[:limit]
-    revision = await store.max_execution_record_index(job_id)
+    # The page and its snapshot facts come from one read: a concurrent append
+    # cannot split has_more and revision across two moments (the contract has
+    # both come from the same snapshot)
+    page = await store.execution_records_page(job_id, after=after, limit=limit)
+    items = page["items"]
+    revision = page["revision"]
     legacy = None
     if revision == 0 and after == 0:
         legacy = build_legacy_input(job, redaction_secrets=_job_redaction_secrets(turn_manager))
-    next_after = items[-1]["record_index"] if items else after
     return web.json_response(
         {
             "items": items,
-            "next_after": next_after,
-            "has_more": has_more,
+            "next_after": page["next_after"],
+            "has_more": page["has_more"],
             "revision": revision,
             "legacy": legacy,
         }
