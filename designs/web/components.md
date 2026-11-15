@@ -201,7 +201,7 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 
 ## C / Input Detail Drawer（模板步骤输入详情抽屉）— 720 宽
 
-时间线上模板步骤 job 行点 `View prompt` 后打开的只读抽屉（2026-11-15 定稿，模板执行可见性；定稿图 [C-Input_Detail_Drawer.png](components/C-Input_Detail_Drawer.png) 一图含八种形态，自上而下）。抽屉贴时间线右栏右缘，宽 720；顶部 header（标题 `步骤类型 · 步骤名 · 标识` + 右上关闭 ×，高 48，`bg-elevated` 底；formatter 抽屉的标识 = job_id，其余步骤为 `a{尝试序号}`），其下 OVERVIEW / INPUT 页签行（高 36，当前页签 accent 下划线），正文随步骤类型与数据状态变化：
+时间线上模板步骤 job 行点 `View prompt` 后打开的只读抽屉（2026-11-15 定稿，模板执行可见性；定稿图 [C-Input_Detail_Drawer.png](components/C-Input_Detail_Drawer.png) 一图含十一种形态，自上而下）。抽屉贴时间线右栏右缘，宽 720；顶部 header（标题 `步骤类型 · 步骤名 · 标识` + 右上关闭 ×，高 48，`bg-elevated` 底；formatter 抽屉的标识 = job_id，其余步骤为 `a{尝试序号}`），其下 OVERVIEW / INPUT 页签行（高 36，当前页签 accent 下划线），正文随步骤类型与数据状态变化：
 
 | 形态 | header 标题 | 正文 |
 |---|---|---|
@@ -212,9 +212,12 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 | 执行记录加载失败 | `Agent · run · a1` | `Could not load input.`（text-dim）+ 次行 `Retry`（accent 文字操作，重新拉取执行记录） |
 | human 问答 | `Human · verdict · a2` | `Request and response` 小节（text-dim）+ 提问 `Publish now or hold the release?`（text-primary）+ 回答 `Publish now.`（text-primary）+ 元信息 `Answered · from input`（text-dim） |
 | builtin 输入与结果 | `Loop count detector · count · a3` | `Inputs and result` 小节（text-dim）+ `expect · 3 turns` / `reached · 3 turns`（text-dim）+ 结果行 `3 / 3 · reached`（text-primary；示例数字与实际计数一致—— reached 即次数达到 limit） |
-| 移动端全屏 | `Human · verdict · a2` | 390 宽全屏形态，内容与 human 问答一致；关闭 × 位于 x≈356 |
+| 移动端全屏 | `Human · verdict · a2` | 390 宽全屏形态，内容与 human 问答一致（提问与回答 text-primary）；关闭 × 位于 x≈356 |
+| human 两段式问答 | `Human · continue · a2` | `Request and response` 小节 + 第一段问答 `Publish now or hold the release?` → `Publish now.` + 次段标签 `Phase 2 · text`（text-dim）+ 第二段问答 `Any notes for the next step?` → `Keep the retry short.`（text-primary）+ 元信息 `Answered · from input` |
+| agent provider 切换 | `Agent · code · a2` | `← Previous attempt · jb_01m7f3h2k4m6p8q0r2t4v6x8z`（accent 链接，经 previous_job_id 跳转前次尝试）+ `◆ Dispatch attempted · attempt 1 of 1` + prompt 首行 `Review the login flow and summarize the failures`（text-primary）+ 元信息 `Provider · kimi · switched from opencode` |
+| human 并行等待 | `Human · continue · a2` | `Waiting for input`（text-dim）+ 分支上下文 `Branch · 1 of 2 · fix docs`（text-dim）+ 提问 `Publish now or hold the release?`（text-primary）+ 元信息 `Asked · 14:02:11`（text-dim）；两个分支同时等待时各自抽屉都带分支标识，回答目标以 job 为准 |
 
-正文文字一律 mono 10–11px：header 标题、human 提问与回答、builtin 结果行用 `text-primary`（#D8E6D8）；状态行、小节标签与元信息用 `text-dim`（#54684F）；`Retry` 与记录条前缀 `◆` 用 accent（#4AFF8A）。Dispatch attempted / Historical input 横幅共用 accent / warn 语义色，不新增色彩。
+正文文字一律 mono 10–11px：header 标题、human 提问与回答、builtin 结果行、provider 切换的 prompt 首行用 `text-primary`（#D8E6D8）；状态行、小节标签与元信息用 `text-dim`（#54684F）；`Retry`、`← Previous attempt` 与记录条前缀 `◆` 用 accent（#4AFF8A）。Dispatch attempted / Historical input 横幅共用 accent / warn 语义色，不新增色彩。
 
 ## 交互组件
 

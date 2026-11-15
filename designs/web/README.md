@@ -78,7 +78,7 @@
 | `C-Job_Section_Header.png` | 800 × 114 | 消息区 job 分段头（一图含展开 / 收起进行中 / 错误附属行三个状态，行高 28 / 26；多 job 编排轮次用，单 job 直接对话轮次不渲染） |
 | `C-Subagent_Group_Row.png` | 760 × 294 | 消息区子代理分组行（一图含收起进行中 / 收起已完成 / 展开 / 内部不可见说明行四个状态，行高 32 / 156 / 26） |
 | `C-Human_Request_Row.png` | 760 × 483 | 消息区提问记录行（一图含等待应答 / 已回答 / 已拒绝 / 已取消四个状态，行高 123 / 104） |
-| `C-Input_Detail_Drawer.png` | 720 × 2610 | 模板步骤输入详情抽屉（一图含八种形态：agent 已记录 / legacy 回退 / for each 未记录 / 输入未就绪 / 记录加载失败 / human 问答 / builtin 输入与结果 / 移动端全屏；规格见 components.md「C / Input Detail Drawer」） |
+| `C-Input_Detail_Drawer.png` | 720 × 3600 | 模板步骤输入详情抽屉（一图含十一种形态：agent 已记录 / legacy 回退 / for each 未记录 / 输入未就绪 / 记录加载失败 / human 问答 / builtin 输入与结果 / 移动端全屏 / human 两段式问答 / agent provider 切换 / human 并行等待；规格见 components.md「C / Input Detail Drawer」） |
 | `C-Logo_Conductor.png` | 400 × 400 | 主 Logo（展示用） |
 | `C-List_Editor.png` | 320 × 85 | 列表值编辑器 |
 | `C-Logo_Mark_17.png` | 17 × 17 | 顶栏用图标 |
