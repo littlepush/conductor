@@ -576,7 +576,7 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
         workdir="/tmp/x",
         prompt_blocks=[{"type": "text", "text": "继续"}],
         default_provider="fake",
-        resume_plan=ResumePlan(start_step="code"),
+        resume_plan=ResumePlan(start_step="code", template=template),
     )
     assert (await store.get_turn(second_turn))["status"] == "completed"
     assert [

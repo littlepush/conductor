@@ -34,6 +34,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from podium.bus import Bus
+from podium.conductor.resume import ResumeUnavailable
 from podium.ids import new_queue_id, new_turn_id, now_ts
 from podium.serializers import queued_task_to_api
 from podium.store import Store
@@ -174,7 +175,12 @@ class QueueManager:
                 # swallowed into a dequeue_failed with no way to investigate); the
                 # failure reason is still written into the failed turn's error_message
                 logger.exception("queued task %s failed to publish on dequeue", queue_id)
-                await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
+                await self._finalize_dequeue_failure(
+                    item,
+                    turn_id=turn_id,
+                    reason=str(exc),
+                    resume_unavailable=isinstance(exc, ResumeUnavailable),
+                )
                 continue  # the queue has shrunk, keep going with the next item
             return True
 
@@ -238,7 +244,7 @@ class QueueManager:
         return ctx
 
     async def _finalize_dequeue_failure(
-        self, item: dict[str, Any], *, turn_id: str, reason: str
+        self, item: dict[str, Any], *, turn_id: str, reason: str, resume_unavailable: bool = False
     ) -> None:
         """The explicit close-out of a failed dequeue publish (§4.7): construct a failed turn without going through the publish path.
 
@@ -246,6 +252,10 @@ class QueueManager:
         user message, and broadcast the turn's failed frame — the failure is
         visible in history instead of disappearing silently.
         """
+        # Preserve the execution on refusal so later queue items cannot bypass its limit.
+        previous = (
+            await self._store.get_last_turn(item["session_id"]) if resume_unavailable else None
+        )
         await self._store.create_failed_turn(
             turn_id=turn_id,
             session_id=item["session_id"],
@@ -255,10 +265,13 @@ class QueueManager:
             model=item["model"],
             workdir=item["workdir"],
             prompt_blocks=json.loads(item["prompt_json"]),
-            error_code="dequeue_failed",
+            error_code="resume_unavailable" if resume_unavailable else "dequeue_failed",
             error_message=reason,
             created_at=now_ts(),
             auto_choose_enabled=bool(item["auto_choose_enabled"]),
+            template_name=previous["template_name"] if previous else None,
+            template_json=previous["template_json"] if previous else None,
+            resumed_from=previous["turn_id"] if previous else None,
         )
         row = await self._store.get_turn(turn_id)
         if row is not None:
@@ -317,7 +330,12 @@ class QueueManager:
                     # drain — report the failed shape faithfully instead of a
                     # misleading pending
                     logger.exception("queued task %s failed to run now", queue_id)
-                    await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
+                    await self._finalize_dequeue_failure(
+                        item,
+                        turn_id=turn_id,
+                        reason=str(exc),
+                        resume_unavailable=isinstance(exc, ResumeUnavailable),
+                    )
                     await self.drain_locked(session_id)
                     return {"status": "failed", "queue_id": queue_id, "turn_id": turn_id}
                 return {"status": "pending", "queue_id": queue_id, "turn_id": ctx.turn_id}

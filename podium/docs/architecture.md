@@ -285,8 +285,7 @@ server_restarted 且为该会话最新一条 turn」的记录（同时覆盖强�
 输入（与用户手打「继续」同一通路）——模板 turn **一律尝试接续**：发布带
 `startup_recovery` 标记，`decide_resume` 不读 `on_abnormal_exit`（服务重启是
 基础设施事件，不是用户决定；该属性只管用户再次输入的处理）。接续的客观条件
-仍生效——快照一致 / 存在断开步骤 / 接续链未超上限，任一不满足退回从入口
-从头跑（原因写日志）；被中断的 parallel 分流轮按断开步骤组**全分支接续**
+改为使用原执行快照：存在断开步骤时继续，接续链超限或快照缺失时记录错误并跳过；被中断的 parallel 分流轮按断开步骤组**全分支接续**
 （Task #235）。简单 turn 在同一会话上继续。跳过条件：会话重新忙碌（保留下
 来的 declared 等待、或启动排空刚接手的排队行）、模板已删除；单会话失败只记
 日志不中断循环。`PODIUM_AUTO_CONTINUE` 环境变量（`0` / `false` / `no` /
@@ -294,11 +293,9 @@ server_restarted 且为该会话最新一条 turn」的记录（同时覆盖强�
 
 异常收尾后的接续（模板声明 `on_abnormal_exit: "resume"`，Task #235 起
 parallel 模板同样可声明）：用户在会话内再次输入时，podium 先判定能不能接续
-（模板声明 / 上一环 turn 异常收尾 / 有断开步骤 / 模板快照一致 / 接续链未超
-上限，全部满足才接续），接续则新 turn 记 `resumed_from` 指向上一环 turn、
+（原快照声明 / 上一环 turn 异常收尾 / 有断开步骤 / 选择同一模板 / 接续链未超原快照上限，全部满足才接续），接续则新 turn 记 `resumed_from` 指向上一环 turn、
 引擎从断开步骤起跑（parallel 波从断开步骤组全分支起跑），
-产物与循环预算按接续链继承；任一不满足即按 restart 处理（从入口步骤从头
-跑）。判定与语义见 templates.md §8.5 与 api.md §4.2g。
+产物与循环预算按接续链继承。当前模板的修改不影响该流程；超限或原快照缺失时拒绝继续，不自动重跑。新 session、不同模板或已正常结束的流程使用本次请求的模板。判定与语义见 templates.md §8.5 与 api.md §4.2g。
 
 ## 5. 数据模型与写入时机
 
@@ -407,7 +404,7 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 | C6 | **single 归一与编排切换桥接** | simple turn 实现为糖化的隐式单步模板（标识 `__single__:<provider>`）：同 provider 连续 single 的 prompt 块原样下发（与既有 single 对话逐字等价）；跨编排切换（编排标识 = 模板名 + 版本 + entry provider，标识不同）时入口 prompt 经桥接段获得上一轮交付（用户输入 + 上一轮任务的结果 + 背景说明含历史查询指引，权威原文见 templates.md §7.4）；编排 turn 的 provider 列统一记 entry provider（消除 NULL）；?provider= 过滤对全部 turn 生效；mode 字段废弃标注（迁移期保留） |
 | P1.5 | **schema v4：加三列可空字段** | `jobs.wait_kind` / `jobs.waiting_request_json` / `turns.resumed_from`——agent 发起的人工请求与异常收尾后的接续共用（P3 写前两列、P4 写第三列）；存量库启动时按版本号守卫自动加列，旧行 NULL 即缺省值，无破坏性迁移；本阶段只建列结构不写数据，取值随 P3 / P4 阶段写入 |
 | P3 | **pause 等待落地（两类等待按 wait_kind 分流）** | 步骤属性 `on_human_request` 放开 `pause`（静态校验只允许 terminate / pause；提问不设次数上限，`max_human_requests` 已废除，重发只做去重不重复进等待）；job 进 `waiting_human`（`wait_kind=agent_question`，请求原文写 `waiting_request_json`），等待期间进程不退出、turn 保持 running；human-input 端点按 `wait_kind` 分成两条路径（declared 现状路径 / agent_question 透传路径：choice ∈ options 校验 + job 回写 running + 下发 action=answer）；已处理请求按 turn + job 登记（重发不重复进等待，不计数）；启动恢复按 `wait_kind` 分流（declared 保持等待，agent_question 置 incomplete）；序列化层加 `waiting_request_json` → `waiting_request` 的解析映射 |
-| P4 | **异常收尾后的接续（resume）落地** | 新增 `conductor/resume.py`：模板属性 `on_abnormal_exit`（restart 缺省 / resume）与 `max_resume_depth`（接续链长度上限，缺省 3）；断开步骤推导（目标未达成且尚有出向转移，`to:"failed"` 的显式失败终止不列入）；接续判定六条（模板声明 / 上一环 turn 异常收尾 / 有断开步骤 / 模板快照一致 / 接续链未超上限 / 断开步骤声明的 key 有值）；`turns.resumed_from` 写上一环 turn；引擎支持从断开步骤起跑（四段拼接的用户输入取本次新输入，上一步骤输出取进入断开步骤那条规则的来源 job 输出，额外补充的信息按声明的 key 取链上的继承值）；产物跨 turn 继承与 append 的累积范围修订为「本接续链内」；Task #235 扩展：parallel 分流轮中断后按断开步骤组全分支接续（计划携带 extra starts，引擎逐分支重入原波），parallel+resume 的静态校验禁令解除 |
+| P4 | **异常收尾后的接续（resume）落地** | 新增 `conductor/resume.py`：模板属性 `on_abnormal_exit`（restart 缺省 / resume）与 `max_resume_depth`（接续链长度上限，缺省 3）；断开步骤推导（目标未达成且尚有出向转移，`to:"failed"` 的显式失败终止不列入）；接续使用原执行快照（原快照声明 / 上一环 turn 异常收尾 / 有断开步骤 / 选择同一模板 / 接续链未超上限；超限拒绝接续，不重跑）；`turns.resumed_from` 写上一环 turn；引擎支持从断开步骤起跑（四段拼接的用户输入取本次新输入，上一步骤输出取进入断开步骤那条规则的来源 job 输出，额外补充的信息按声明的 key 取链上的继承值）；产物跨 turn 继承与 append 的累积范围修订为「本接续链内」；Task #235 扩展：parallel 分流轮中断后按断开步骤组全分支接续（计划携带 extra starts，引擎逐分支重入原波），parallel+resume 的静态校验禁令解除 |
 | Q1 | **schema v6：新增 queued_tasks 表** | 会话内任务排队队列的存储层（纯新增表，不碰存量数据）；`ids.py` 加 `new_queue_id`（qu_ 前缀）；store 加排队 CRUD（FIFO：created_at + rowid 稳定序）与级联删除扩展 |
 | Q2 | **发布入口拆无锁内核（行为保持）** | `open_turn` / `publish_orchestrated_turn` 拆出 `_open_turn_locked` / `_publish_orchestrated_locked`（公开方法取 D13 锁后调用，登记逻辑逐字迁移）；内核支持预生成 turn_id（dequeue 帧先于 pending 帧）；全量既有测试零修改通过 |
 | Q3 | **QueueManager 与调度完整链路** | 新增 `queue_manager.py`（入队 / 排空 / run_now 抢占 / withdraw / 优先标记生命周期 / 出队失败经 create_failed_turn 收尾）；`publish_or_enqueue` 统一发布入口（含「空闲但队列非空」的 FIFO 竞态分支）；`_finalize` 与 `Engine._finalize_turn` 末尾终态钩子；启动排空（server_base_url 就绪后，出队桥接载荷需要它——设计字面为「起监听之前」，实现为 base_url 就绪后的次优位置，语义等价且与锁串行不引入竞态）；DELETE 会话清除优先标记；bus 的 turn_id 改可选（会话作用域 queue 帧扇出） |
