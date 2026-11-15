@@ -34,6 +34,7 @@
 | 401 | `unauthorized` | 鉴权失败 |
 | 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
 | 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
+| 409 | `resume_unavailable` | 接续链超限或原执行快照缺失；未创建新 turn，使用新 session 才会启动最新模板 |
 | 409 | `turn_not_cancellable` | 取消已终态 turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（**仅单 provider 接口**；全量接口改为缓存拼装恒 200，边界见 §6，Issue #184） |
 | 503 | `server_shutting_down` | 服务关停窗口内的发布 / 立刻执行 / 人工接续提交（§4.2 / §4.2h / §5） |
@@ -355,20 +356,21 @@ agent_question 记录判成等待中。
 接着跑；被中断的 parallel 分流轮从断开步骤组全分支接着跑），而不是从入口
 步骤从头跑。DSL 与完整语义见 templates.md §8.5。
 
-接口上的表现只有一个字段：turn 详情的 `resumed_from`——接续出来的 turn 指向
+接续成功时，turn 详情的 `resumed_from`——接续出来的 turn 指向
 上一环 turn 标识（`null` = 不是接续出来的 turn）。接续链因此可查：顺着
 `resumed_from` 一路往回就是这条链。
 
 | 情形 | 结果 |
 | --- | --- |
-| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 模板快照一致 + 接续链未超上限） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤（组）起跑 |
+| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 选择同一模板 + 接续链未超原快照上限） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤（组）起跑 |
 | 模板没声明 `on_abnormal_exit`（或声明为 `restart`） | 新 turn 从入口步骤从头跑，`resumed_from` 为 `null` |
 | 上一个 turn 不是异常收尾（含 `to:"failed"` 的显式失败终止） | 同上 |
-| 模板被修订过（快照不一致） | 同上 |
-| 接续链长度超上限 | 同上 |
+| 模板被修订过 | 沿用原执行快照；配置变更仅影响新流程 |
+| 接续链长度超上限或原快照缺失 | 409 `resume_unavailable`，不创建新 turn 或入口 job |
 
-客户端不需要额外区分：看 `resumed_from` 是否为空即可知道这次输入是接续还是
-重来。
+客户端通过 `resumed_from` 区分成功发布的接续与新流程；409 时显示返回的错误原因。排队请求出队时若无法接续，记录 `resume_unavailable` 失败 turn（无 job），保留原快照和接续关系，避免后续排队请求绕过限制。
+
+例如：同一 session 继续失败流程时，即使模板已改为其他 provider，也使用原 provider；在新 session 发布同名模板才使用最新配置。
 
 ### 4.2h 排队队列（queued tasks）
 
