@@ -193,10 +193,14 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
 
 模板每个步骤 job 的「到底发生了什么」按事实落库为执行记录（`job_execution_records`
 表），并在 job 条目上给出摘要与可用性标记，供前端时间线渲染。读路径只消费已写入
-的事实，不做任何校验；所有形状校验只存在于唯一写入口（`append_execution_record`），
-`record_index` 从 1 起严格连续（无空洞），发送动作必须引用同 job 更早的装配记录、
-人工应答必须引用同 job 更早的请求且 phase 一致。记录在写入时已定型，端点对旧库
-（schema v22 前）存量 job 自动降级到 legacy 输入。
+的事实，不做任何校验；形状与引用校验只存在于写入入口——独立入口
+`insert_execution_record`，以及几个事务性写入方法（`insert_job` 的 job 行 + 首条
+记录同事务、`append_prompt_dispatch_records` 的装配 + 发送记录对、
+`complete_human_job` 的完成 + 应答记录、`switch_waiting_human_request` 的两段式
+切换记录对），校验通过后经共享的原始插入落行。各入口共同保证：`record_index`
+从 1 起严格连续（无空洞），发送动作必须引用同 job 更早的装配记录，人工应答必须
+引用同 job 更早的请求且 phase 一致。记录在写入时已定型，端点对旧库（schema v22
+前）存量 job 自动降级到 legacy 输入。
 
 ```
 GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records?after=0&limit=50
@@ -218,9 +222,10 @@ record_index` 拉增量页即可。
 步骤尚未装配 prompt；formatter 的原始 prompt 落库时嵌了提交凭证、事后不可恢复，
 legacy 只给 unavailable 原因、不提供原文）。
 
-**`execution_summary`**（只读事实摘要，`summary.type` 分形，无任何证据的 job 为
-null；证据缺失的字段一律 null，不用 0 / false 冒充）。公共字段 `type` 与
-`availability`；未知类型（`unknown`）只有公共字段。按类型：
+**`execution_summary`**（只读事实摘要，`summary.type` 分形）。该字段恒为对象、
+不返回 null——至少携带公共字段 `type` 与 `availability`；`type` 无法定型的步骤
+（如快照缺失的存量 job）为 `unknown`，只有公共字段。各类型里证据缺失的具体字段
+一律 null，不用 0 / false 冒充。按类型：
 
 - agent / formatter：`latest_prompt_record_index`、`prompt_state`（`prepared` =
   装配待发送；`dispatch_attempted` = 发送动作已发生（≠ provider 收到了）；
