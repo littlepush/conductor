@@ -25,15 +25,21 @@ function formatElapsed(ms: number): string {
 /** 分段头的执行者文案：human / 内置步骤显示步骤类型（引擎或人工执行，
  *  无 provider），agent / formatter 显示实际 provider · agent。 */
 function executorText(job: Job): string {
+  // agent / formatter 显示真实执行者（provider · agent）
   if (job.kind === "formatter") {
     const agent = job.agent ? ` · ${job.agent}` : "";
     return `${job.provider ?? ""}${agent}`;
   }
-  // 人工 / 内置步骤的可见文案用定稿图标签（Human / For each / Loop count
-  // detector），不显示原始枚举值
-  const typeLabel = job.step_type != null ? STEP_TYPE_LABELS[job.step_type] : null;
-  if (typeLabel) {
-    return typeLabel;
+  // 人工 / 内置步骤由引擎或人工执行、没有 provider：显示定稿图标签
+  //（Human / For each / Loop count detector）；agent 步骤仍显示真实执行者
+  if (job.step_type === "human") {
+    return STEP_TYPE_LABELS.human;
+  }
+  if (job.step_type === "for_each") {
+    return STEP_TYPE_LABELS.for_each;
+  }
+  if (job.step_type === "loop_count_detector") {
+    return STEP_TYPE_LABELS.loop_count_detector;
   }
   return `${job.provider ?? ""}${job.agent ? ` · ${job.agent}` : ""}`;
 }

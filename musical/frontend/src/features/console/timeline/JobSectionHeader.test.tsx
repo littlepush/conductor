@@ -67,3 +67,28 @@ describe("JobSectionHeader 尝试标记（providers 候选切换）", () => {
     expect(screen.getByText("codex")).toBeTruthy();
   });
 });
+
+describe("JobSectionHeader 执行者展示（模板执行可见性）", () => {
+  it("agent 步骤显示真实执行者 provider · agent，不显示类型标签", () => {
+    render(
+      <JobSection
+        header={headerNode(makeJob({ step_type: "agent", provider: "opencode", agent: "archer" }))}
+        nodes={[]}
+        renderNode={() => null}
+      />,
+    );
+    expect(screen.getByText(/opencode · archer/)).toBeTruthy();
+    expect(screen.queryByText(/^Agent$/)).toBeNull();
+  });
+
+  it("human / 内置步骤显示类型标签，不显示 provider", () => {
+    const { unmount } = render(
+      <JobSection header={headerNode(makeJob({ step_type: "human", provider: "kimi" }))} nodes={[]} renderNode={() => null} />);
+    expect(screen.getByText("Human")).toBeTruthy();
+    expect(screen.queryByText(/kimi/)).toBeNull();
+    unmount();
+    render(
+      <JobSection header={headerNode(makeJob({ step_type: "loop_count_detector", provider: "loop_count_detector" }))} nodes={[]} renderNode={() => null} />);
+    expect(screen.getByText("Loop count detector")).toBeTruthy();
+  });
+});

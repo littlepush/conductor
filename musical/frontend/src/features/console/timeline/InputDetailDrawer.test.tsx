@@ -496,6 +496,8 @@ describe("InputDetailDrawer 增量链式补读", () => {
     listExecutionRecords.mockRejectedValueOnce(new Error("network down"));
     fireEvent.click(screen.getByText("Load more"));
     await waitFor(() => { expect(screen.getByText("Could not load the next page.")).toBeTruthy(); });
+    // 追加失败后 Retry 顶替 Load more（同一请求不重复给两个按钮）
+    expect(screen.queryByText("Load more")).toBeNull();
     expect(screen.getByText("page one")).toBeTruthy();
     listExecutionRecords.mockResolvedValueOnce(
       page({

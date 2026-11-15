@@ -565,18 +565,19 @@ function InputTab({
           </div>
         );
       })}
-      {state.appendError && (
+      {state.appendError ? (
         <>
           <p className={styles.dimLine}>Could not load the next page.</p>
           <button type="button" className={styles.action} onClick={onLoadMore}>
             Retry
           </button>
         </>
-      )}
-      {state.hasMore && (
-        <button type="button" className={styles.action} onClick={onLoadMore}>
-          Load more
-        </button>
+      ) : (
+        state.hasMore && (
+          <button type="button" className={styles.action} onClick={onLoadMore}>
+            Load more
+          </button>
+        )
       )}
     </div>
   );
