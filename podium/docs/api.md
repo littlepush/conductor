@@ -224,8 +224,10 @@ legacy 只给 unavailable 原因、不提供原文）。
 
 **`execution_summary`**（只读事实摘要，`summary.type` 分形）。该字段恒为对象、
 不返回 null——至少携带公共字段 `type` 与 `availability`；`type` 无法定型的步骤
-（如快照缺失的存量 job）为 `unknown`，只有公共字段。各类型里证据缺失的具体字段
-一律 null，不用 0 / false 冒充。按类型：
+（如快照缺失的存量 job）为 `unknown`，只有公共字段。各类型里证据缺失的事实字段
+（值本身）一律 null，不用 0 / false 冒充；两个 `*_truncated` 字段例外——它们是
+恒为布尔的截断标记，无内容时即 `false`（没有截断发生），是否「无答案」看对应的
+preview 值是否为 null。按类型：
 
 - agent / formatter：`latest_prompt_record_index`、`prompt_state`（`prepared` =
   装配待发送；`dispatch_attempted` = 发送动作已发生（≠ provider 收到了）；
