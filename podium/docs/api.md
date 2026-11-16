@@ -110,7 +110,11 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     turn 为**编排 turn**（`mode=orchestrated`）：`provider` 可省略——agent 步骤
     的 provider 由模板步骤声明（保存时必填校验，Issue #201），发布路径不校验
     模板步骤、步骤也不再回退会话缺省值；发布时对模板做完整快照
-    保存到 turn 行（`template_json`，不对接口返回）。C6 收敛：编排 turn 的
+    保存到 turn 行（`template_json`，不对接口返回）。快照内的
+    `sub_template` 步骤（templates.md §4.4.2）携带内嵌模板副本（引用读取
+    与快照写入在同一读事务内完成）；任一名称引用无法解析（被引用模板
+    已删除）时拒绝接受任务：`400 template_ref_missing`。异常接续的新
+    turn 沿用上一 turn 的原快照，不重新读取模板表。C6 收敛：编排 turn 的
     `provider` 字段统一记录**入口（entry）步骤解析出的 provider**（不再为
     null）；多 provider 候选的入口步骤取**第一个候选**（2026-11-14，
     templates.md §2.3——执行中切换不改变本值，跨编排身份稳定）；simple turn（无 `conductor_template`）实现为糖化的隐式单步模板
@@ -500,8 +504,9 @@ item 形态（`GET …/queue` 的元素）：
 - `prompt`：完整块数组（用户原始输入，回填输入框的数据源）；
 - `model`：解析后的模型（单一任务；编排任务为 null——入队冻结，出队不重解析，Issue #21）；
 - `conductor_template`：编排任务为快照标识 `{name}`（模板本体不外露；
-  入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务），
-  简单任务为 null；
+  入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务；
+  含 `sub_template` 步骤的模板在入队时即把名称引用展开为内嵌副本，templates.md
+  §4.4.2），简单任务为 null；
 - `preferred`：是否被「立刻执行」选中（忙时抢占标记，仅查询与帧中呈现）。
 
 `POST …/queue/{queue_id}/run` 的三种 202 响应形态：
@@ -1054,7 +1059,11 @@ Content-Type: application/json
 ```
 
 - 201 → `{"name": "demo", "body": {…}, "created_at": "…", "updated_at": "…"}`
-- 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例）
+- 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例；含子模板引用
+  检查与**父模板复检**——创建 / 更新一个被（直接或间接）引用的模板时，所有
+  引用它的父模板按写入后的状态重新校验，破坏输入映射、产生循环或超出展开
+  上限的写入被拒绝，message 列出具体父模板；`sub_template` / 模板级 `inputs`
+  规则见 templates.md §4.4.2）
 - 409 → `template_exists`（重名；更新走 PUT）
 
 ### 11.2 模板列表
@@ -1081,6 +1090,18 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 ### 11.4 校验模板（不保存）
 
 模板可声明 `type: "for_each"` 的步骤，其 `items` 指向 list 输出条目，`routing` 按内置布尔值 `has_item` 分别连接逐项处理步骤与列表结束后的步骤或 `end`。列表结束后的路径可以返回同一个 `for_each`；输入版本不变时，它继续输出 `has_item=false`。处理步骤通过 `extra_inputs: ["<for_each步骤>.item"]` 读取当前元素；agent 可设 `conversation_scope: "item"`，使每项使用独立的对话槽位。列表来源或路由不合法时，校验接口在 `errors` 数组返回逐项说明，保存接口会返回 `400 template_invalid`。执行记录中的 for_each job 使用 `provider: "for_each"`，`prompt_json` 保存列表来源；`<步骤>.index`、`<步骤>.total`、`<步骤>.has_item` 和 `<步骤>.item` 可通过 turn 的 artifacts 接口读取。完整模板示例见 [templates.md](templates.md#441-for_each-步骤按列表逐项处理)。
+
+模板可声明 `type: "sub_template"` 的步骤（2026-11-16，Issue #247；规则全文见
+[templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
+`template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
+到本模板的 artifact key。校验接口检查引用存在、映射键一致、引用链无循环与
+展开数量上限；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
+被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
+模板修改或删除不影响该任务及其接续，接受新任务时引用无法解析则
+`400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
+命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
+`provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
+`final_response` 值。
 
 ```
 POST /api/templates/validate
