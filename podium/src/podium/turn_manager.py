@@ -58,6 +58,7 @@ from podium.conductor.jobs import (
 )
 from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
+from podium.conductor.subtemplate import has_name_references
 from podium.conductor.templates import step_provider_candidates
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
@@ -730,7 +731,15 @@ class TurnManager:
         )
         logger.info("turn %s continuation decision: %s", turn_id, resume_reason)
         if resume_plan is not None:
+            # A continuation keeps executing the previous link turn's snapshot
+            # (already expanded at its own accept time), so a referenced
+            # template being edited or deleted in between cannot affect it
             body = resume_plan.template
+        elif has_name_references(body):
+            # A fresh flow accepts the task now: every sub-template name
+            # reference is resolved into an embedded copy (TemplateRefMissing
+            # rejects the accept when a referenced template no longer exists)
+            body = json.loads(await self._store.expand_template_snapshot(json.dumps(body)))
         # The entry provider recorded on the turn row (C6): the entry agent step's first
         # provider candidate (the old single format reads as its own single candidate), or an
         # empty-string placeholder for built-in entry steps. Publishing does not validate
@@ -930,6 +939,18 @@ class TurnManager:
                 raise ProviderMissing(
                     "provider is missing (neither the publish parameters nor the session default has one)"
                 )
+            if template_row is not None and has_name_references(
+                json.loads(template_row["body_json"])
+            ):
+                # The queue freezes the snapshot at enqueue time, so the name
+                # references are resolved into embedded copies right here (a
+                # dequeue never reads the templates table again)
+                template_row = {
+                    **template_row,
+                    "body_json": await self._store.expand_template_snapshot(
+                        template_row["body_json"]
+                    ),
+                }
             queue_id = await self.queue_manager.enqueue(
                 session_id=session_id,
                 provider=resolved_provider,

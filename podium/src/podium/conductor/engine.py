@@ -82,12 +82,20 @@ from podium.conductor.resume import ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_bases as resume_rebuild_bases
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
+from podium.conductor.subtemplate import (
+    SUB_NS_SEP,
+    SUB_TEMPLATE_TYPE,
+    namespaced,
+    parse_step_path,
+    rewrite_sub_template,
+)
 from podium.conductor.templates import (
     BUILTIN_RESPONSE_KEY_SUFFIX,
     DEFAULT_MAX_PARALLEL,
     DETECTOR_LOOP_ENTRY,
     END_LITERAL,
     FOR_EACH_TYPE,
+    FORMATTER_SLOT_SUFFIX,
     LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
     step_provider_candidates,
@@ -443,7 +451,11 @@ class Engine:
         bridge: dict | None = None,
         resume_plan: ResumePlan | None = None,
     ) -> None:
-        steps: dict = template.get("steps", {})
+        # The runtime step registry starts as a copy of the template's own
+        # steps: entries join when sub-template calls are injected (a rewritten
+        # child body's steps enter the same scheduling machinery under
+        # namespaced ids, so the engine below never distinguishes them)
+        steps: dict = dict(template.get("steps") or {})
         turn_row = await self._store.get_turn(turn_id)
         auto_choose_enabled = bool(turn_row and turn_row.get("auto_choose_enabled"))
         # The v4 routing tables (protocol of Issue #151): one ordered rule
@@ -456,6 +468,77 @@ class Engine:
             step_tables = step_routing_tables(step_id, step)
             if step_tables:
                 tables_by_step[step_id] = step_tables
+        # The live sub-template calls of this run: namespace -> call info
+        # (parent step / rewritten child body / the synthetic return step /
+        # the parent step's job row and wave). return_steps keys the synthetic
+        # completion steps; template_of_step remembers which rewritten child
+        # template owns an injected step, so formatter fallbacks and detector
+        # reset lookups stay scoped to the child body they belong to
+        sub_calls: dict[str, dict] = {}
+        return_steps: dict[str, dict] = {}
+        template_of_step: dict[str, dict] = {}
+
+        def _register_sub_call(call: dict) -> None:
+            """Inject one rewritten sub-template call into the runtime step tables."""
+            namespace = call["namespace"]
+            if namespace in sub_calls:
+                return
+            sub_calls[namespace] = call
+            rewritten = call["template"]
+            for step_id, step_def in rewritten["steps"].items():
+                steps[step_id] = step_def
+                template_of_step[step_id] = rewritten
+                step_tables = step_routing_tables(step_id, step_def)
+                if step_tables:
+                    tables_by_step[step_id] = step_tables
+            return_steps[call["return_step"]] = call
+
+        def _ensure_step_present(step_id: str) -> None:
+            """Inject the sub-template calls a namespaced step id walks through (resume restore).
+
+            The start items and restored activations of a continuation turn may
+            name child steps before any sub-template branch has run in this
+            run; the namespace path pins the exact calls (parent step + entry
+            ordinal, both persisted in the activation rows), so the same
+            rewrite reproduces the same step ids, artifacts and conversation
+            identities as the interrupted run.
+            """
+            if not isinstance(step_id, str) or step_id in steps or SUB_NS_SEP not in step_id:
+                return
+            parts = parse_step_path(step_id)
+            if parts is None:
+                return
+            holder = parts[0]
+            index = 1
+            while index < len(parts):
+                step_def = steps.get(holder)
+                if not isinstance(step_def, dict) or step_def.get("type") != SUB_TEMPLATE_TYPE:
+                    return
+                namespace = f"{holder}{SUB_NS_SEP}{parts[index]}"
+                if namespace not in sub_calls:
+                    child = step_def.get("template")
+                    if not isinstance(child, dict):
+                        return
+                    rewritten, return_id = rewrite_sub_template(child, namespace)
+                    _register_sub_call(
+                        {
+                            "namespace": namespace,
+                            "parent_step": holder,
+                            "template": rewritten,
+                            "source": child,
+                            "return_step": return_id,
+                            # The parent step's job row and wave are unknown
+                            # here (the entry ran in a previous link turn); the
+                            # return step completes the row left on the chain
+                            "job_id": None,
+                            "wave": None,
+                        }
+                    )
+                index += 2
+                if index >= len(parts):
+                    break
+                holder = f"{namespace}{SUB_NS_SEP}{parts[index]}"
+
         user_text = blocks_to_user_text(prompt_blocks)
         seq_box = {"value": 0}
         iterations: dict[str, int] = {}
@@ -558,6 +641,26 @@ class Engine:
             if item.get("force_ready"):
                 return True
             step_id = item["step"]
+            if step_id in return_steps:
+                # A call's completion step waits until every other step of the
+                # call has left the schedule (nothing of the namespace running,
+                # queued or still activated): the sub-template's completion
+                # event is produced only after all of its due branches ended
+                prefix = namespaced(return_steps[step_id]["namespace"], "")
+                for other in active_steps:
+                    if other != step_id and str(other).startswith(prefix):
+                        return False
+                for queued_item in queue:
+                    if queued_item["step"] != step_id and str(queued_item["step"]).startswith(
+                        prefix
+                    ):
+                        return False
+                for branch_info in running.values():
+                    if branch_info["step"] != step_id and str(branch_info["step"]).startswith(
+                        prefix
+                    ):
+                        return False
+                return True
             for source in active_steps:
                 if source == step_id:
                     continue
@@ -673,6 +776,63 @@ class Engine:
                     extracted_output = await self._extracted_from_outputs(
                         turn_id, steps[current_step]
                     )
+                elif current_step in return_steps:
+                    # ---- the call's completion step (the rewritten child flow
+                    # reached its successful ending): complete the parent step
+                    # with the sub-template's final_response value and fall
+                    # through to the shared completion path (the built-in
+                    # step_response write + the parent step's routing) ----
+                    call = return_steps[current_step]
+                    parent_step = call["parent_step"]
+                    final_text = await self._sub_template_final_response(chain, call)
+                    job_id = call.get("job_id")
+                    if job_id is None:
+                        # A call continued after an interruption: complete the
+                        # row the interrupted run left open on the chain (its
+                        # interruption close was provisional; the row represents
+                        # the call as a whole)
+                        job_id = await self._locate_open_sub_job(chain, parent_step)
+                    if job_id is None:
+                        # Defensive: no open row exists; write a fresh completed row
+                        seq_box["value"] += 1
+                        job_id = new_job_id()
+                        await self._store.insert_job(
+                            job_id=job_id,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            kind="step",
+                            step_id=parent_step,
+                            iteration=iterations.get(parent_step, 1),
+                            seq=seq_box["value"],
+                            provider=SUB_TEMPLATE_TYPE,
+                            agent=None,
+                            workdir=workdir,
+                            conversation=parent_step,
+                            prompt_json="[]",
+                            status="completed",
+                            created_at=now_ts(),
+                            step_type=SUB_TEMPLATE_TYPE,
+                        )
+                    else:
+                        await self._store.update_job(
+                            job_id, status="completed", finished_at=now_ts()
+                        )
+                    await self._publish_job_frame(job_id)
+                    iterations[parent_step] = iterations.get(parent_step, 1)
+                    current_step = parent_step
+                    status = "completed"
+                    prev_output = final_text
+                    extracted_output = None
+                    provider = None
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    # The parent step's transition continues its own wave (the
+                    # return item rode a wave inside the call)
+                    call_wave = call.get("wave")
+                    if call_wave is not None:
+                        item["wave_seq"] = call_wave
+                    await _mark_entered(item, merged_ids)
                 elif steps[current_step].get("type") == "human":
                     # ---- human step (§4.10): no spawn, waits for a human submit ----
                     step = steps[current_step]
@@ -1137,10 +1297,200 @@ class Engine:
                         chain_turn_ids=chain,
                     )
                     extracted_output = {DETECTOR_LOOP_ENTRY: reached}
+                elif steps[current_step].get("type") == SUB_TEMPLATE_TYPE:
+                    # ---- sub-template call entry (the parent step starts one
+                    # call of the referenced template): resolve the call
+                    # identity from the persistent entry count, inject the
+                    # rewritten child body, snapshot the mapped inputs into the
+                    # call's namespace and activate the child entry. The parent
+                    # step's completion (job row / step_response / routing)
+                    # belongs to the synthetic return step once the child flow
+                    # ends ----
+                    step = steps[current_step]
+                    child_template = step.get("template")
+                    if not isinstance(child_template, dict):
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=(
+                                "failed",
+                                "sub_template_snapshot_missing",
+                                f"step {current_step}: the embedded sub-template copy is missing"
+                                " from the execution snapshot",
+                            ),
+                        )
+                    entries = await self._store.count_activations_to_step(chain, current_step)
+                    namespace = f"{current_step}{SUB_NS_SEP}{entries}"
+                    rewritten, return_id = rewrite_sub_template(child_template, namespace)
+                    seq_box["value"] += 1
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
+                    job_id = new_job_id()
+                    now = now_ts()
+                    # Input snapshot: each mapped key is read once at call
+                    # entry (the same consume-honoring read a step's
+                    # extra_inputs use); the values are fixed for the whole
+                    # call. A key without a value is omitted (the
+                    # omit-if-missing rule; a missing key never fails the call)
+                    inputs_snapshot: list[dict] = []
+                    input_values: list[tuple[str, str]] = []
+                    for input_name, source_key in (step.get("inputs") or {}).items():
+                        content = await artifacts_mod.read_artifact_for_prompt(
+                            self._store,
+                            chain,
+                            source_key,
+                            reader_activation_id=item["activation_id"],
+                            live_activation_ids=live_activation_ids,
+                        )
+                        inputs_snapshot.append({"name": input_name, "present": content is not None})
+                        if content is not None:
+                            input_values.append((input_name, content))
+                    await self._store.insert_job(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind="step",
+                        step_id=current_step,
+                        iteration=iterations[current_step],
+                        seq=seq_box["value"],
+                        provider=SUB_TEMPLATE_TYPE,
+                        agent=None,
+                        workdir=workdir,
+                        conversation=current_step,
+                        thought_level=None,
+                        model=None,
+                        prompt_json=json.dumps(
+                            [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        f"sub-template call {step.get('template_ref') or ''}:"
+                                        f" {namespace}"
+                                    ),
+                                }
+                            ],
+                            ensure_ascii=False,
+                        ),
+                        status="running",
+                        created_at=now,
+                        inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
+                        step_type=SUB_TEMPLATE_TYPE,
+                    )
+                    _register_sub_call(
+                        {
+                            "namespace": namespace,
+                            "parent_step": current_step,
+                            "template": rewritten,
+                            "source": child_template,
+                            "return_step": return_id,
+                            "job_id": job_id,
+                            "wave": item["wave_seq"],
+                            "iteration": iterations[current_step],
+                        }
+                    )
+                    for input_name, content in input_values:
+                        await artifacts_mod.write_artifact(
+                            self._store,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            name=namespaced(namespace, input_name),
+                            job_id=job_id,
+                            content=content,
+                            formatted=False,
+                            format_spec=None,
+                            update_mode="overwrite",
+                            consume="always",
+                            created_at=now_ts(),
+                            chain_turn_ids=chain,
+                        )
+                    # The entry transition into the child's entry step: the
+                    # audit row and the activation row land in the same
+                    # transaction, exactly like a rule hit
+                    entry_target = str(rewritten["entry"])
+                    activation_seq_box["value"] += 1
+                    activation_ids = await self._store.record_transition_with_activations(
+                        turn_id=turn_id,
+                        from_job_id=job_id,
+                        step_id=current_step,
+                        matched=0,
+                        detail_json=json.dumps(
+                            {
+                                "job_status": "running",
+                                "sub_call": namespace,
+                                "rules": [
+                                    {
+                                        "index": 0,
+                                        "when": True,
+                                        "to": entry_target,
+                                        "matched": True,
+                                    }
+                                ],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        next_step_id=entry_target,
+                        created_at=now_ts(),
+                        activations=[
+                            {
+                                "seq": activation_seq_box["value"],
+                                "wave_seq": item["wave_seq"],
+                                "source_job_id": job_id,
+                                "target_step_id": entry_target,
+                                "state": ACTIVATION_PENDING,
+                                "created_at": now_ts(),
+                            }
+                        ],
+                    )
+                    for activation_id in activation_ids:
+                        ledger.register(
+                            activation_id,
+                            wave_seq=item["wave_seq"],
+                            target=entry_target,
+                            state=ACTIVATION_PENDING,
+                        )
+                        live_activation_ids.add(activation_id)
+                    await _mark_entered(item, merged_ids)
+                    await self._publish_job_frame(job_id)
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    # The branch result mirrors a transition evaluation: the
+                    # child entry is the single activation produced; the parent
+                    # step itself is not completed (not a turn-level success)
+                    return {
+                        "step": current_step,
+                        "wave": item["wave_seq"],
+                        "status": "completed",
+                        "job_id": job_id,
+                        "prev_output": None,
+                        "iteration": iterations[current_step],
+                        "human_request": None,
+                        "skipped": False,
+                        "finish": None,
+                        "success": False,
+                        "targets": [entry_target],
+                        "waves": {entry_target: item["wave_seq"]},
+                        "activation_ids": activation_ids,
+                        "extracted_output": None,
+                    }
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
-                    conversation = current_step
+                    if SUB_NS_SEP in current_step:
+                        # A child step of a sub-template call: the slot derives
+                        # from the chain anchor and the namespaced step id (the
+                        # parent step position + the call ordinal + the internal
+                        # step id), hashed to fit the slot naming rule — steps
+                        # of one call keep their histories, the next call starts
+                        # fresh ones
+                        identity = f"{chain[-1]}:{current_step}"
+                        conversation = (
+                            "sub_" + hashlib.blake2s(identity.encode(), digest_size=12).hexdigest()
+                        )
+                    else:
+                        conversation = current_step
                     if step.get("conversation_scope") == "item":
                         source_step = next(
                             key[:-5]
@@ -1528,7 +1878,10 @@ class Engine:
                 result = await self._run_completed_path(
                     turn_id=turn_id,
                     session_id=session_id,
-                    template=template,
+                    # A child step of a sub-template call completes against its
+                    # own rewritten body (the formatter fallback and the
+                    # detector reset lookups stay scoped to the child)
+                    template=template_of_step.get(current_step, template),
                     workdir=workdir,
                     default_provider=default_provider,
                     step=steps[current_step],
@@ -1622,6 +1975,11 @@ class Engine:
             """
             for index, item in enumerate(queue):
                 step = item["step"]
+                # A namespaced step id arriving before its call's injection (a
+                # restored activation): the namespace path carries everything
+                # needed to reproduce the call's rewritten steps
+                if step not in steps and SUB_NS_SEP in step:
+                    _ensure_step_present(step)
                 # Cancelled waves admit nothing more (except force_ready any-triggered items: they are the ones kept for entry after the cancellation they triggered)
                 if item["wave_seq"] in cancelled_waves and not item.get("force_ready"):
                     continue
@@ -1767,6 +2125,10 @@ class Engine:
             # its original wave; the wave's mode is seeded from the fan-out source
             # step's mode (the same seeding the pending restore below uses)
             for start_index, start_step in enumerate(start_steps):
+                # A continuation may start inside a sub-template call (the
+                # broken step is a child step): inject the call before the
+                # start item can be scheduled
+                _ensure_step_present(start_step)
                 start_wave = 0
                 start_wave_mode = "serial"
                 for row in reversed(activation_rows + stale_pending):
@@ -1806,6 +2168,10 @@ class Engine:
             start_set = set(start_steps)
             for row in stale_pending:
                 target = row["target_step_id"]
+                # Restored activations may target child steps of sub-template
+                # calls; inject the calls they walk through
+                if isinstance(target, str):
+                    _ensure_step_present(target)
                 source_job = (
                     await self._store.get_job(row["source_job_id"])
                     if row["source_job_id"]
@@ -2201,6 +2567,7 @@ class Engine:
         iteration,
         seq_box,
         jobs,
+        conversation: str | None = None,
     ) -> tuple[str | None, str | None]:
         """Process one structured output entry of a completed step (the semantic formatter, protocol v4).
 
@@ -2240,6 +2607,7 @@ class Engine:
             iteration=iteration,
             seq_box=seq_box,
             jobs=jobs,
+            conversation=conversation,
         )
 
     async def _extract_via_llm_endpoint(
@@ -2294,6 +2662,7 @@ class Engine:
         iteration,
         seq_box,
         jobs,
+        conversation: str | None = None,
     ) -> tuple[str | None, str | None]:
         """The formatter_job channel: an ordinary baton job (baton is unaware of the submit); the agent POSTs the extracted result back to the receiving endpoint.
 
@@ -2305,6 +2674,10 @@ class Engine:
         branch info — what a branch cancellation terminates is the formatter process.
         """
         format_spec = entry["format"]
+        # The formatter conversation slot (the caller resolves it: a child step
+        # of a sub-template call needs the hashed form)
+        if conversation is None:
+            conversation = f"{step_id}{FORMATTER_SLOT_SUFFIX}"
         fmt_config = template.get("formatter") or {}
         # The template-level formatter declares its provider (required at write time); a step-level
         # format without one reuses the step's own provider — the one that actually succeeded
@@ -2352,7 +2725,7 @@ class Engine:
             provider=provider,
             agent=agent,
             workdir=step.get("workdir") or workdir,
-            conversation=f"{step_id}__formatter",
+            conversation=conversation,
             thought_level=None,
             prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
             status="pending",
@@ -2369,7 +2742,7 @@ class Engine:
             created_at=now_ts(),
             job_id=job_id,
             job_provider=provider,
-            conversation=f"{step_id}__formatter",
+            conversation=conversation,
             orchestration=orchestration,
             # The dispatch record hides the two values the formatter prompt
             # embeds: the receiving endpoint's submit credential and the
@@ -2510,6 +2883,18 @@ class Engine:
             }
 
         outputs = step.get("outputs") or []
+        # The formatter conversation slot: the plain suffix form for the
+        # template's own steps; a child step of a sub-template call cannot use
+        # its namespaced id as a slot (the slot naming rule), so the slot is
+        # hashed from the chain anchor and the namespaced id
+        formatter_conversation = (
+            f"{current_step}{FORMATTER_SLOT_SUFFIX}"
+            if SUB_NS_SEP not in current_step
+            else "sub_"
+            + hashlib.blake2s(
+                f"{chain[-1]}:{current_step}{FORMATTER_SLOT_SUFFIX}".encode(), digest_size=12
+            ).hexdigest()
+        )
         # The built-in execution-output entry (protocol v4): every completed
         # step's executor output (the job's final message; a human step's
         # submitted text) is written as the reserved <step_id>.step_response
@@ -2568,6 +2953,7 @@ class Engine:
                     iteration=iteration,
                     seq_box=seq_box,
                     jobs=jobs,
+                    conversation=formatter_conversation,
                 )
                 if error is not None:
                     # A cancellation / turn timeout during the formatter takes precedence over the failure
@@ -2915,6 +3301,33 @@ class Engine:
             )
             if job_row.get("duration_ms"):
                 duration += job_row["duration_ms"]
+        # Sub-template call jobs are engine-owned (no runner process reconciles
+        # them): a call still open when the turn ends is closed to match the
+        # turn's terminal state (completed calls are closed by their return
+        # step; an open call on a completed turn means a human-request
+        # terminate stopped the flow mid-call)
+        open_sub_close = (
+            "incomplete"
+            if status == "incomplete"
+            else "failed"
+            if status == "failed"
+            else "cancelled"
+        )
+        for row in jobs:
+            if row.get("step_type") != SUB_TEMPLATE_TYPE:
+                continue
+            # The in-memory rows are stale (a call completed by its return step
+            # appended a fresh row next to the entry-time one): the current
+            # database state decides whether the call is still open
+            current = await self._store.get_job(row["job_id"])
+            if current is None or current.get("status") not in ("pending", "running"):
+                continue
+            await self._store.update_job(
+                row["job_id"],
+                status=open_sub_close,
+                error_message=f"the sub-template call ended with the turn ({status})",
+                finished_at=fields["finished_at"],
+            )
         fields["usage_json"] = json.dumps(usage, ensure_ascii=False) if usage else None
         if duration:
             fields["duration_ms"] = duration
@@ -2982,6 +3395,53 @@ class Engine:
         assistant = await self._job_response_text(turn_id, job_id) if job_id else None
         return question_reply(assistant, title, description)
 
+    async def _sub_template_final_response(self, chain: list[str], call: dict) -> str | None:
+        """The reply of a finished sub-template call: the child's own final_response rule.
+
+        A configured key is read from the call's isolated (namespaced)
+        artifacts along the continuation chain; the default rule takes the
+        output of the last executed step of the call (max seq, kind=step;
+        formatters do not count) — the same shape as the turn-level rule,
+        scoped to the call. The step jobs are read from the store along the
+        chain (a call finished by a continuation's return step has its last
+        child jobs in a previous link turn, not in this run's memory).
+        """
+        cfg = call["source"].get("final_response")
+        if isinstance(cfg, dict) and isinstance(cfg.get("artifact"), str) and cfg["artifact"]:
+            return await artifacts_mod.read_artifact_chain(
+                self._store, chain, namespaced(call["namespace"], cfg["artifact"])
+            )
+        prefix = namespaced(call["namespace"], "")
+        last_call_job: dict | None = None
+        for prior_turn_id in reversed(chain):
+            rows = await self._store.list_jobs_by_turn(prior_turn_id)
+            for row in rows:
+                if row.get("kind") == "step" and str(row.get("step_id") or "").startswith(prefix):
+                    last_call_job = row
+        if last_call_job is None:
+            return None
+        return await self._job_response_text(str(last_call_job["turn_id"]), last_call_job["job_id"])
+
+    async def _locate_open_sub_job(self, chain: list[str], parent_step: str) -> str | None:
+        """The newest still-open sub-template call job of a parent step along the chain.
+
+        A call continued after an interruption completes the row the
+        interrupted run opened (that run's terminal close was provisional; the
+        row represents the call as a whole). None when no open row exists.
+        """
+        for prior_turn_id in chain:
+            rows = await self._store.list_jobs_by_turn(prior_turn_id)
+            candidates = [
+                row
+                for row in rows
+                if row.get("step_id") == parent_step
+                and row.get("step_type") == SUB_TEMPLATE_TYPE
+                and row.get("status") != "completed"
+            ]
+            if candidates:
+                return str(candidates[-1]["job_id"])
+        return None
+
     async def _final_response_text(
         self, turn_id: str, jobs: list[dict], template: dict, chain: list[str]
     ):
@@ -2994,13 +3454,28 @@ class Engine:
         cfg = template.get("final_response")
         if isinstance(cfg, dict) and "artifact" in cfg:
             return await artifacts_mod.read_artifact_chain(self._store, chain, cfg["artifact"])
+        # The flow-level steps only: a child step of a sub-template call is
+        # internal to its call and surfaces through the call step's reply
         step_jobs = sorted(
-            (job for job in jobs if job.get("kind") == "step"),
+            (
+                job
+                for job in jobs
+                if job.get("kind") == "step" and SUB_NS_SEP not in str(job.get("step_id") or "")
+            ),
             key=lambda job: job.get("seq", 0),
         )
         if not step_jobs:
             return None
-        return await self._job_response_text(turn_id, step_jobs[-1]["job_id"])
+        last_step_job = step_jobs[-1]
+        if last_step_job.get("step_type") == SUB_TEMPLATE_TYPE:
+            # A sub-template step's response text is the referenced template's
+            # final_response value (written as its built-in step_response)
+            return await artifacts_mod.read_artifact_chain(
+                self._store,
+                chain,
+                f"{last_step_job['step_id']}{BUILTIN_RESPONSE_KEY_SUFFIX}",
+            )
+        return await self._job_response_text(turn_id, last_step_job["job_id"])
 
     async def _append_prompt_history(self, job_id: str, hint: str) -> None:
         """Append the correction hint into prompt_history_json (§4.3: reproduction and audit)."""

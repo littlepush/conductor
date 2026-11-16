@@ -177,24 +177,54 @@ async def rebuild_bases(store, chain: list[str]) -> dict[str, int]:
     return bases
 
 
+def _continuable_step(template: dict, step_id: str) -> tuple[dict, dict] | None:
+    """Resolve a step id (possibly a sub-template child step) to (owner body, step definition).
+
+    A namespaced id (a child step of a sub-template call) walks the embedded
+    copies: the routing targets of a child step live in its own body. An id
+    naming a call's synthetic return step resolves to the parent sub-template
+    step instead — its routing is exactly what runs after the return step, so
+    the continuation start re-enters the completion of the parent step. None
+    when nothing resolves.
+    """
+    # Import inside the function: the templates module references this module's
+    # constants back, and a top-level import would form a cycle
+    from podium.conductor.subtemplate import SUB_NS_SEP, resolve_step
+
+    owner, step = resolve_step(template, step_id)
+    if isinstance(owner, dict) and isinstance(step, dict):
+        return owner, step
+    if SUB_NS_SEP in step_id:
+        parts = step_id.split(SUB_NS_SEP)
+        if len(parts) >= 3:
+            # A call's return step: the parent step id drops the call ordinal
+            # and the return segment
+            parent_id = SUB_NS_SEP.join(parts[:-2])
+            owner, step = resolve_step(template, parent_id)
+            if isinstance(owner, dict) and isinstance(step, dict):
+                return owner, step
+    return None
+
+
 def has_outgoing_transition(template: dict, step_id: str) -> bool:
     """Whether the step still has a follow-up path (at least one branch of its routing tables entering a step).
 
     A to:"end" branch is not a follow-up path (the successful ending is not a
     step); a fan-out source step being interrupted is not a terminal state
-    (target-list branches also produce outgoing edges).
+    (target-list branches also produce outgoing edges). Namespaced step ids
+    (sub-template child steps and call return steps) resolve through the
+    embedded copies.
     """
-    steps = template.get("steps") or {}
-    # Import inside the function: the templates module references this module's
-    # constants back, and a top-level import would form a cycle
     from podium.conductor.templates import branch_step_targets, step_routing_tables
 
-    step = steps.get(step_id)
-    if not isinstance(step, dict):
+    resolved = _continuable_step(template, step_id)
+    if resolved is None:
         return False
+    owner, step = resolved
+    owner_steps = owner.get("steps") or {}
     for table in step_routing_tables(step_id, step):
         for branch in table["rules"]:
-            if any(target in steps for target in branch_step_targets(branch)):
+            if any(target in owner_steps for target in branch_step_targets(branch)):
                 return True
     return False
 
@@ -250,7 +280,9 @@ async def find_disconnected_steps(
         # the goal / follow-up checks)
         last = step_jobs[-1]
         last_sid = str(last.get("step_id") or "")
-        if (template.get("steps") or {}).get(last_sid, {}).get("type") == "for_each" or (
+        last_resolved = _continuable_step(template, last_sid)
+        last_type = last_resolved[1].get("type") if last_resolved else None
+        if last_type == "for_each" or (
             last_sid
             and has_outgoing_transition(template, last_sid)
             and not goal_reached(last, exit_kind)
@@ -275,9 +307,32 @@ async def find_disconnected_steps(
     for sid, job in last_by_step.items():
         if sid == start or not has_outgoing_transition(template, sid):
             continue
-        if (template.get("steps") or {}).get(sid, {}).get("type") == "for_each":
+        resolved = _continuable_step(template, sid)
+        if resolved is not None and resolved[1].get("type") == "for_each":
             continue
         if str(job.get("status") or "") == "completed":
+            continue
+        if (
+            resolved is not None
+            and resolved[1].get("type") == "sub_template"
+            and (
+                any(
+                    other != sid
+                    and other.startswith(f"{sid}#")
+                    and str(last_by_step[other].get("status") or "") != "completed"
+                    for other in last_by_step
+                )
+                or any(
+                    row.get("state") == "pending"
+                    and str(row.get("target_step_id") or "").startswith(f"{sid}#")
+                    for row in rows
+                )
+            )
+        ):
+            # A sub-template step whose call broke inside is continued through
+            # its broken child step or its still-pending completion step (the
+            # primary start or another extra); re-entering the step would
+            # restart the call on top of it
             continue
         extras.append(sid)
     return [start], extras

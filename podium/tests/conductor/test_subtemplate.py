@@ -1,0 +1,463 @@
+"""Sub-template module and write-time validation tests (the protocol extension).
+
+Covers: the namespace rewrite (step ids / artifact keys / routing targets /
+the synthetic return step), namespaced resolution, snapshot expansion, the
+reference cycle and expansion-total checks, and the validate_template rules
+for sub_template steps and template-level declared inputs.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from podium.conductor.subtemplate import (
+    SUB_NS_SEP,
+    TemplateRefMissing,
+    expand_template_refs,
+    expansion_totals,
+    find_reference_cycle,
+    namespaced,
+    parse_step_path,
+    resolve_step,
+    rewrite_sub_template,
+)
+from podium.conductor.templates import TemplateInvalid, validate_template
+
+
+def child_body() -> dict:
+    """A referenced template declaring one input and an internal rework loop."""
+    return {
+        "name": "CodeReview",
+        "inputs": ["task"],
+        "entry": "coding",
+        "steps": {
+            "coding": {
+                "provider": "fake",
+                "config": "code the task",
+                "extra_inputs": ["task"],
+                "routing": [{"when": True, "to": "review"}],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "review the code",
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approved", "needs_changes"]},
+                    }
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approved"}],
+                        "to": "end",
+                    },
+                    {"when": "otherwise", "to": "coding"},
+                ],
+            },
+        },
+        "final_response": {"artifact": "review.step_response"},
+    }
+
+
+def parent_body() -> dict:
+    """The FeatureDevelop shape: one sub-template step inside a for_each loop."""
+    return {
+        "name": "FeatureDevelop",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "list the todos",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "work"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "mr"},
+                ],
+            },
+            "work": {
+                "type": "sub_template",
+                "template_ref": "CodeReview",
+                "inputs": {"task": "each.item"},
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "mr": {
+                "provider": "fake",
+                "config": "open the merge request",
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+        "final_response": {"artifact": "mr.step_response"},
+    }
+
+
+def loader_of(**bodies: dict) -> dict:
+    return {name: body for name, body in bodies.items()}
+
+
+# ---- the runtime rewrite ----
+
+
+def test_rewrite_prefixes_ids_keys_and_targets() -> None:
+    rewritten, return_id = rewrite_sub_template(child_body(), "work#1")
+    assert rewritten["entry"] == "work#1#coding"
+    assert set(rewritten["steps"]) == {"work#1#coding", "work#1#review"}
+    coding = rewritten["steps"]["work#1#coding"]
+    assert coding["extra_inputs"] == ["work#1#task"]
+    assert coding["routing"] == [{"when": True, "to": "work#1#review"}]
+    review = rewritten["steps"]["work#1#review"]
+    assert review["outputs"][0]["name"] == "work#1#verdict"
+    assert review["routing"][0]["when"][0]["output"] == "work#1#verdict"
+    # the successful ending routes to the synthetic return step
+    assert review["routing"][0]["to"] == return_id == "work#1#return"
+    assert review["routing"][1]["to"] == "work#1#coding"
+    assert rewritten["final_response"] == {"artifact": "work#1#review.step_response"}
+
+
+def test_rewrite_gives_terminal_steps_a_return_rule() -> None:
+    body = {
+        "name": "solo",
+        "entry": "only",
+        "steps": {"only": {"provider": "fake", "config": "do it"}},
+    }
+    rewritten, return_id = rewrite_sub_template(body, "call#3")
+    assert rewritten["steps"]["call#3#only"]["routing"] == [{"when": True, "to": return_id}]
+
+
+def test_rewrite_keeps_bare_signals_and_nested_templates() -> None:
+    inner = child_body()
+    body = {
+        "name": "outer",
+        "entry": "each",
+        "steps": {
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "call"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "writer": {
+                "provider": "fake",
+                "config": "list",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "call": {
+                "type": "sub_template",
+                "template_ref": "CodeReview",
+                "inputs": {"task": "each.item"},
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+        "final_response": {"artifact": "writer.step_response"},
+    }
+    body["steps"]["call"]["template"] = inner
+    body["entry"] = "writer"
+    rewritten, _return_id = rewrite_sub_template(body, "outer#1")
+    each = rewritten["steps"]["outer#1#each"]
+    # has_item is a bare signal, never prefixed
+    assert each["routing"][0]["when"][0]["output"] == "has_item"
+    assert each["routing"][0]["to"] == "outer#1#call"
+    assert each["routing"][1]["to"] == "outer#1#return"
+    call = rewritten["steps"]["outer#1#call"]
+    # the mapping value (this body's artifact key) is prefixed; the embedded
+    # copy stays verbatim (it is rewritten with its own namespace at its call)
+    assert call["inputs"] == {"task": "outer#1#each.item"}
+    assert call["template"] == inner
+
+
+def test_rewrite_does_not_mutate_the_source_body() -> None:
+    body = child_body()
+    rewrite_sub_template(body, "work#1")
+    assert body["entry"] == "coding"
+    assert set(body["steps"]) == {"coding", "review"}
+    assert body["steps"]["coding"]["extra_inputs"] == ["task"]
+
+
+# ---- namespaced resolution ----
+
+
+def test_resolve_step_walks_embedded_copies() -> None:
+    body = parent_body()
+    body["steps"]["work"]["template"] = child_body()
+    owner, step = resolve_step(body, "work")
+    assert owner is body and step is body["steps"]["work"]
+    owner, step = resolve_step(body, "work#1#coding")
+    assert owner is body["steps"]["work"]["template"]
+    assert step is owner["steps"]["coding"]
+    # a call namespace (even segment count) is not a step id
+    assert resolve_step(body, "work#1")[1] is None
+    assert resolve_step(body, "work#1#ghost")[1] is None
+    assert resolve_step(body, "ghost")[1] is None
+
+
+def test_parse_step_path() -> None:
+    assert parse_step_path("work") is None
+    assert parse_step_path("work#1") is None  # a call namespace
+    assert parse_step_path("work#1#coding") == ["work", "1", "coding"]
+    assert parse_step_path("a#1#b#2#c") == ["a", "1", "b", "2", "c"]
+    assert parse_step_path("work#one#coding") is None  # the ordinal must be digits
+    assert parse_step_path("work#1#") is None
+
+
+# ---- snapshot expansion ----
+
+
+def test_expand_embeds_references_recursively() -> None:
+    inner = child_body()
+    middle = {
+        "name": "Middle",
+        "entry": "call",
+        "steps": {
+            "call": {
+                "type": "sub_template",
+                "template_ref": "CodeReview",
+                "inputs": {"task": "middle_input"},
+                "routing": [{"when": True, "to": "end"}],
+            }
+        },
+        "inputs": ["middle_input"],
+        "final_response": {"artifact": "call.step_response"},
+    }
+    # middle's own input must have a writer: declare it as the template input
+    middle["inputs"] = ["middle_input"]
+    outer = {
+        "name": "Outer",
+        "entry": "call",
+        "steps": {
+            "call": {
+                "type": "sub_template",
+                "template_ref": "Middle",
+                "inputs": {"middle_input": "todo.item"},
+                "routing": [{"when": True, "to": "end"}],
+            }
+        },
+        "final_response": {"artifact": "call.step_response"},
+    }
+    expanded = expand_template_refs(
+        outer, lambda name: {"Middle": middle, "CodeReview": inner}.get(name)
+    )
+    embedded_middle = expanded["steps"]["call"]["template"]
+    assert embedded_middle["name"] == "Middle"
+    assert embedded_middle["steps"]["call"]["template"] == inner
+    # the original body is untouched
+    assert "template" not in outer["steps"]["call"]
+
+
+def test_expand_rejects_missing_references() -> None:
+    with pytest.raises(TemplateRefMissing, match="does not exist"):
+        expand_template_refs(parent_body(), lambda name: None)
+
+
+def test_expand_keeps_already_embedded_copies() -> None:
+    body = parent_body()
+    body["steps"]["work"]["template"] = child_body()
+    expanded = expand_template_refs(body, lambda name: None)
+    assert expanded["steps"]["work"]["template"] == body["steps"]["work"]["template"]
+
+
+def test_reference_cycle_detection() -> None:
+    body = parent_body()
+    # a chain back to the root name is a cycle
+    other = dict(child_body())
+    other["steps"]["back"] = {
+        "type": "sub_template",
+        "template_ref": "FeatureDevelop",
+        "routing": [{"when": True, "to": "end"}],
+    }
+    other["steps"]["review"]["routing"] = [
+        {"when": True, "to": "back"},
+    ]
+    cycle = find_reference_cycle(
+        body, "FeatureDevelop", lambda name: other if name == "CodeReview" else None
+    )
+    assert cycle is not None and cycle[0] == "FeatureDevelop" and cycle[-1] == "FeatureDevelop"
+    # a self reference is a cycle too
+    self_ref = {
+        "name": "self",
+        "entry": "call",
+        "steps": {
+            "call": {
+                "type": "sub_template",
+                "template_ref": "self",
+                "routing": [{"when": True, "to": "end"}],
+            }
+        },
+    }
+    assert find_reference_cycle(self_ref, "self", lambda name: self_ref) is not None
+    # the healthy chain has none
+    assert (
+        find_reference_cycle(
+            body, "FeatureDevelop", lambda name: child_body() if name == "CodeReview" else None
+        )
+        is None
+    )
+
+
+def test_expansion_totals_count_every_occurrence() -> None:
+    body = parent_body()
+    loader = lambda name: child_body() if name == "CodeReview" else None  # noqa: E731
+    steps, rules = expansion_totals(body, loader)
+    # 4 parent steps (5 rules) + the child's 2 steps (3 rules)
+    assert steps == 6
+    assert rules == 8
+    # two references count twice
+    body["steps"]["work2"] = {
+        "type": "sub_template",
+        "template_ref": "CodeReview",
+        "inputs": {"task": "each.item"},
+        "routing": [{"when": True, "to": "end"}],
+    }
+    steps, _rules = expansion_totals(body, loader)
+    assert steps == 9
+    # an unresolvable reference stops its branch
+    steps, rules = expansion_totals(body, lambda name: None)
+    assert steps == 5 and rules == 6
+
+
+# ---- write-time validation ----
+
+
+def _validate(body: dict, loader=None) -> list[str]:
+    ref_loader = loader.get if isinstance(loader, dict) else loader
+    try:
+        validate_template(body, ref_loader=ref_loader)
+        return []
+    except TemplateInvalid as exc:
+        return exc.errors
+
+
+def test_valid_parent_with_references_passes() -> None:
+    loader = loader_of(CodeReview=child_body())
+    assert _validate(parent_body(), loader) == []
+
+
+def test_sub_template_step_field_rules() -> None:
+    body = parent_body()
+    step = body["steps"]["work"]
+    for field, value in (
+        ("config", "do things"),
+        ("provider", "fake"),
+        ("outputs", [{"name": "out", "format": {"type": "string"}}]),
+        ("extra_inputs", ["each.item"]),
+        ("conversation_scope", "item"),
+        ("timeout_seconds", 5),
+    ):
+        broken = parent_body()
+        broken["steps"]["work"] = {**step, field: value}
+        errors = _validate(broken, loader_of(CodeReview=child_body()))
+        assert any(f"a sub_template step must not declare {field}" in error for error in errors), (
+            field
+        )
+    # template_ref is required
+    broken = parent_body()
+    del broken["steps"]["work"]["template_ref"]
+    assert any("template_ref is required" in error for error in _validate(broken))
+
+
+def test_reference_must_exist_and_mapping_must_match() -> None:
+    errors = _validate(parent_body(), loader_of())
+    assert any("the referenced template 'CodeReview' does not exist" in error for error in errors)
+
+    # a declared input the mapping does not provide
+    child = child_body()
+    child["inputs"] = ["task", "extra"]
+    errors = _validate(parent_body(), loader_of(CodeReview=child))
+    assert any("does not provide extra" in error for error in errors)
+
+    # a mapping name the child does not declare
+    child = child_body()
+    child["inputs"] = []
+    errors = _validate(parent_body(), loader_of(CodeReview=child))
+    assert any("does not declare" in error for error in errors)
+
+
+def test_mapping_source_key_needs_a_writer() -> None:
+    body = parent_body()
+    body["steps"]["work"]["inputs"] = {"task": "nowhere.key"}
+    errors = _validate(body, loader_of(CodeReview=child_body()))
+    assert any("nowhere.key" in error and "extra_inputs" in error for error in errors)
+
+
+def test_reference_cycle_rejected_at_write_time() -> None:
+    body = parent_body()
+    child = child_body()
+    child["steps"]["back"] = {
+        "type": "sub_template",
+        "template_ref": "FeatureDevelop",
+        "routing": [{"when": True, "to": "end"}],
+    }
+    child["steps"]["review"]["routing"] = [{"when": True, "to": "back"}]
+    errors = _validate(body, loader_of(CodeReview=child))
+    assert any("form a cycle" in error for error in errors)
+
+
+def test_expanded_totals_are_capped() -> None:
+    ids = [f"s{i}" for i in range(13)]
+    child = {
+        "name": "big",
+        "entry": ids[0],
+        "steps": {
+            step_id: (
+                {"provider": "fake", "config": "work", "routing": [{"when": True, "to": nxt}]}
+                if nxt
+                else {"provider": "fake", "config": "work"}
+            )
+            for step_id, nxt in zip(ids, ids[1:] + [None], strict=True)
+        },
+    }
+    assert _validate(child) == []
+    body = parent_body()
+    body["steps"]["work"]["template_ref"] = "big"
+    # 4 parent steps + 13 child steps exceed the 16-step cap
+    errors = _validate(body, loader_of(big=child))
+    assert any("must not exceed 16 steps" in error for error in errors)
+
+
+def test_template_inputs_declaration_rules() -> None:
+    # valid declaration already covered by test_valid_parent_with_references_passes
+    # duplicates rejected
+    broken = child_body()
+    broken["inputs"] = ["task", "task"]
+    assert any("duplicate" in error for error in _validate(broken))
+    # illegal names rejected
+    broken = child_body()
+    broken["inputs"] = ["not legal"]
+    assert any("inputs must be a non-empty list" in error for error in _validate(broken))
+    # a declared input colliding with an outputs name of the same template
+    broken = child_body()
+    broken["steps"]["review"]["outputs"][0]["name"] = "task"
+    assert any("collides with the outputs name" in error for error in _validate(broken))
+    # internal steps may read a declared input (the existence check accepts it)
+    ok = child_body()
+    ok["steps"]["coding"]["extra_inputs"] = ["task", "ghost_key"]
+    assert any("ghost_key" in error for error in _validate(ok))
+
+
+def test_validation_without_loader_checks_shape_only() -> None:
+    """Without a loader only the body-own shape is checked (the engine reads embedded copies and never re-validates)."""
+    assert _validate(parent_body()) == []
+
+
+def test_namespaced_helper() -> None:
+    assert namespaced("work#1", "coding") == f"work#1{SUB_NS_SEP}coding"
+
+
+def test_user_supplied_embedded_template_rejected() -> None:
+    """The embedded copy is written by task acceptance; a body carrying it is rejected at write time."""
+    body = parent_body()
+    body["steps"]["work"]["template"] = {"name": "garbage"}
+    errors = _validate(body, loader_of(CodeReview=child_body()))
+    assert any(
+        "embedded template copy is written when a task is accepted" in error for error in errors
+    )

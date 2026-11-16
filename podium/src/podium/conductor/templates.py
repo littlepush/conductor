@@ -80,7 +80,7 @@ FORMAT_RETRIES_RANGE = (0, 2)
 
 # ---- value domains ----
 
-STEP_TYPES = ("agent", "human", "loop_count_detector", "for_each")
+STEP_TYPES = ("agent", "human", "loop_count_detector", "for_each", "sub_template")
 UPDATE_MODES = ("overwrite", "append")
 # The two consume behaviors of an output entry (declared by the writer): always = readable
 # long-term (default); once = consumed by one scheduling wave (the prompt read marks it)
@@ -1580,12 +1580,22 @@ def _check_final_response(
 
 
 def validate_template(
-    body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
+    body: Any,
+    *,
+    agent_ids_by_provider: dict[str, list[str]] | None = None,
+    ref_loader: Any = None,
 ) -> None:
     """Validate a v4 template or raise TemplateInvalid with all static errors.
 
     agent_ids_by_provider is retained for source compatibility. Environment
     availability is reported only by validate_template_report as warnings.
+
+    ref_loader (an optional name -> body callable backed by the template
+    store) enables the sub-template reference checks: the referenced template
+    exists, the inputs mapping matches its declared inputs, the reference
+    chain has no cycle, and the expanded step / rule totals stay within the
+    caps. Without a loader only the body-own shape is checked (the engine
+    reads embedded copies and never re-validates).
     """
     errors: list[str] = []
     if not isinstance(body, dict):
@@ -1611,6 +1621,29 @@ def validate_template(
             " directly (extra_inputs / final_response reference artifact keys)"
         )
 
+    # ---- template-level declared inputs (the sub-template contract) ----
+    # The names a caller maps when referencing this template as a sub-template
+    # step; a direct run simply sees them missing (the omit-if-missing rule)
+    template_input_names: set[str] = set()
+    declared_inputs = body.get("inputs")
+    if declared_inputs is not None:
+        if (
+            not isinstance(declared_inputs, list)
+            or not declared_inputs
+            or any(
+                not isinstance(name, str) or not STEP_ID_PATTERN.match(name)
+                for name in declared_inputs
+            )
+        ):
+            errors.append(
+                "inputs must be a non-empty list of names matching the step name pattern"
+                " (the input names callers map onto this template)"
+            )
+        elif len(set(declared_inputs)) != len(declared_inputs):
+            errors.append("inputs must not contain duplicate names")
+        else:
+            template_input_names = set(declared_inputs)
+
     entry = body.get("entry")
 
     # ---- steps ----
@@ -1625,6 +1658,10 @@ def validate_template(
     artifact_owner: dict[str, str] = {}  # key -> first declaring step
     readers: dict[str, list[str]] = {}  # key -> reader step list
     rule_total = 0
+    # The sub-template references of this body: (step id, ref name, mapping or
+    # None, error prefix) — checked after the graph section (needs the writers
+    # map and, when a ref_loader is given, the referenced bodies)
+    sub_refs: list[tuple[str, str, dict | None, str]] = []
 
     for step_id, step in steps.items():
         if not isinstance(step_id, str) or not STEP_ID_PATTERN.match(step_id):
@@ -1691,6 +1728,10 @@ def validate_template(
                     )
                 if step.get("watch") is not None or step.get("limit") is not None:
                     errors.append(f"{where}: for_each must not declare watch / limit")
+        elif step_type == "sub_template":
+            # A sub-template step has no prompt of its own; its shape is owned
+            # by the dedicated branch in the kind chain below
+            pass
         else:
             # config is required and non-blank
             if _is_blank(step.get("config")):
@@ -1783,6 +1824,72 @@ def validate_template(
                         f"{where}: input_config is required when input_values is declared"
                         " (the prompt of the follow-up text phase) and must not be blank"
                     )
+        elif step_type == "sub_template":
+            # ---- the sub-template step: one saved template called as a step ----
+            # The call runs the referenced template's whole flow; the parent
+            # only sees the step's built-in step_response (the referenced
+            # template's final_response value), so everything an agent / human
+            # step would declare is meaningless here
+            if step.get("template") is not None:
+                errors.append(
+                    f"{where}: the embedded template copy is written when a task is accepted;"
+                    " declare template_ref (the stored template keeps only the name)"
+                )
+            for field in (
+                "config",
+                "provider",
+                "providers",
+                "agent",
+                "thought_level",
+                "model",
+                "workdir",
+                "timeout_seconds",
+                "format_retries",
+                "on_human_request",
+                "conversation_scope",
+                "outputs",
+                "extra_inputs",
+                "items",
+                "watch",
+                "limit",
+                "default_value",
+                "input_values",
+                "input_config",
+            ):
+                if step.get(field) is not None:
+                    errors.append(f"{where}: a sub_template step must not declare {field}")
+            join = step.get("join")
+            if join is not None and join not in JOIN_VALUES:
+                errors.append(f"{where}: join must be one of {'/'.join(JOIN_VALUES)}, got {join!r}")
+            step_mode = step.get("mode")
+            if step_mode is not None and step_mode not in MODE_VALUES:
+                errors.append(
+                    f"{where}: mode must be one of {'/'.join(MODE_VALUES)}, got {step_mode!r}"
+                )
+            template_ref = step.get("template_ref")
+            if not isinstance(template_ref, str) or not template_ref:
+                errors.append(f"{where}: template_ref is required (the name of a saved template)")
+                template_ref = None
+            inputs_map = step.get("inputs")
+            inputs_invalid = inputs_map is not None and (
+                not isinstance(inputs_map, dict)
+                or not inputs_map
+                or any(not isinstance(key, str) or key == "" for key in inputs_map)
+                or any(not isinstance(value, str) or value == "" for value in inputs_map.values())
+            )
+            if inputs_invalid:
+                errors.append(
+                    f"{where}: inputs must be a non-empty object mapping the referenced"
+                    " template's input names to this template's artifact keys"
+                )
+                inputs_map = None
+            if template_ref is not None:
+                sub_refs.append((step_id, template_ref, inputs_map, where))
+            if inputs_map is not None:
+                # The mapped source keys are reads of this template's pool (the
+                # existence check runs with the other key readers below)
+                for source_key in inputs_map.values():
+                    readers.setdefault(source_key, []).append(step_id)
         elif step_type == "agent":
             if step.get("providers") is not None:
                 # New format: the ordered candidate list replaces the four single
@@ -1928,6 +2035,20 @@ def validate_template(
                         " declared outputs name"
                     )
                 artifact_writers.setdefault(output_key, []).append(step_id)
+
+    # Declared inputs are written by the caller (at call time) or the publish
+    # entry (a direct run provides no values, the names simply stay missing),
+    # so they count as writers for the read-existence checks; a name that a
+    # step also writes as an output would shadow the input value, so it is a
+    # collision error
+    for input_name in sorted(template_input_names):
+        if input_name in artifact_owner:
+            errors.append(
+                f"the declared input {input_name!r} collides with the outputs name declared"
+                f" by step {artifact_owner[input_name]}"
+            )
+        else:
+            artifact_writers.setdefault(input_name, []).append("template inputs")
 
     for step_id, step in steps.items():
         if not isinstance(step, dict) or step.get("type") != FOR_EACH_TYPE:
@@ -2104,6 +2225,51 @@ def validate_template(
                 errors=errors,
             )
 
+    # ---- sub-template reference checks (need the referenced bodies) ----
+    # Function-level import: the subtemplate module imports this module's
+    # constants, and a top-level import would form a cycle
+    from podium.conductor.subtemplate import (
+        declared_input_names,
+        expansion_totals,
+        find_reference_cycle,
+    )
+
+    if sub_refs and ref_loader is not None:
+        for _step_id, ref, inputs_map, where in sub_refs:
+            child = ref_loader(ref) if ref else None
+            if child is None:
+                errors.append(f"{where}: the referenced template {ref!r} does not exist")
+                continue
+            expected = declared_input_names(child)
+            provided = set(inputs_map or {})
+            missing = sorted(expected - provided)
+            unexpected = sorted(provided - expected)
+            if missing:
+                errors.append(
+                    f"{where}: the inputs mapping does not provide {', '.join(missing)}"
+                    f" (declared by the referenced template {ref!r})"
+                )
+            if unexpected:
+                errors.append(
+                    f"{where}: the inputs mapping provides {', '.join(unexpected)}, which the"
+                    f" referenced template {ref!r} does not declare"
+                )
+        if isinstance(name, str) and name:
+            cycle = find_reference_cycle(body, name, ref_loader)
+            if cycle is not None:
+                errors.append("the sub-template references form a cycle: " + " -> ".join(cycle))
+        expanded_steps, expanded_rules = expansion_totals(body, ref_loader)
+        if expanded_steps > MAX_STEPS:
+            errors.append(
+                f"the expanded template must not exceed {MAX_STEPS} steps in total,"
+                f" got {expanded_steps}"
+            )
+        if expanded_rules > MAX_RULES:
+            errors.append(
+                f"the expanded template must not exceed {MAX_RULES} routing rules in total,"
+                f" got {expanded_rules}"
+            )
+
     # ---- template-level optional fields ----
     timeout = body.get("timeout_seconds")
     if timeout is not None and (
@@ -2156,11 +2322,14 @@ def validate_template(
 
 
 def validate_template_report(
-    body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
+    body: Any,
+    *,
+    agent_ids_by_provider: dict[str, list[str]] | None = None,
+    ref_loader: Any = None,
 ) -> tuple[list[str], list[str]]:
     """The validation report of the API layer: (errors, warnings) — errors do not raise."""
     try:
-        validate_template(body, agent_ids_by_provider=agent_ids_by_provider)
+        validate_template(body, agent_ids_by_provider=agent_ids_by_provider, ref_loader=ref_loader)
     except TemplateInvalid as exc:
         return exc.errors, []
     return [], compute_warnings(body) + template_agent_warnings(body, agent_ids_by_provider or {})

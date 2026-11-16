@@ -31,6 +31,7 @@ from podium.api.errors import (
     parse_paging,
 )
 from podium.appkeys import KEY_STORE
+from podium.conductor.subtemplate import sub_template_steps
 from podium.conductor.templates import (
     compute_warnings,
     template_agent_warnings,
@@ -113,6 +114,11 @@ async def create_template(request: web.Request) -> web.Response:
     name = body["name"]
     if await store.get_template(name) is not None:
         return error_response(409, "template_exists", f"template already exists: {name}")
+    # Creating this name may complete dangling references in stored parents —
+    # they must stay valid against the would-be post-write state
+    parent_errors = await _revalidate_referencing_parents(store, name, body)
+    if parent_errors:
+        return error_response(400, "template_invalid", "; ".join(parent_errors))
     ts = now_ts()
     try:
         await store.insert_template(
@@ -148,6 +154,11 @@ async def update_template(request: web.Request) -> web.Response:
     if isinstance(parsed, web.Response):
         return parsed
     body, warnings = parsed
+    # Updating this template re-checks every parent that (directly or
+    # indirectly) references it against the would-be post-write state
+    parent_errors = await _revalidate_referencing_parents(store, name, body)
+    if parent_errors:
+        return error_response(400, "template_invalid", "; ".join(parent_errors))
     await store.update_template(
         name=name,
         body_json=json.dumps(body, ensure_ascii=False),
@@ -170,8 +181,12 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
 
     Invalid shapes return before metadata traversal. Missing or stale metadata
     never blocks a write; execution determines actual provider availability.
+    Sub-template references are checked against the stored bodies (existence,
+    the inputs mapping contract, cycles, the expanded totals).
     """
-    errors, warnings = validate_template_report(body)
+    store = request.app[KEY_STORE]
+    ref_bodies = await _reference_bodies(store, body)
+    errors, warnings = validate_template_report(body, ref_loader=ref_bodies.get)
     if errors:
         return errors, warnings
     providers_with_agent: set[str] = set()
@@ -208,6 +223,85 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
         request.app[KEY_STORE], sorted(providers_with_agent)
     )
     return [], warnings + template_agent_warnings(body, agent_ids)
+
+
+async def _reference_bodies(store, body: dict) -> dict[str, dict | None]:
+    """Load the stored bodies referenced by the body's sub-template steps (transitively).
+
+    A missing or unreadable referenced template maps to None — the validation
+    reports it as a non-existing reference. Steps with an embedded copy carry
+    no name and are skipped.
+    """
+    bodies: dict[str, dict | None] = {}
+
+    async def walk(current: dict) -> None:
+        for _, step in sub_template_steps(current):
+            if isinstance(step.get("template"), dict):
+                continue
+            ref = step.get("template_ref")
+            if not isinstance(ref, str) or not ref or ref in bodies:
+                continue
+            row = await store.get_template(ref)
+            parsed: dict | None = None
+            if row is not None:
+                try:
+                    loaded = json.loads(row["body_json"])
+                except (TypeError, ValueError):
+                    loaded = None
+                parsed = loaded if isinstance(loaded, dict) else None
+            bodies[ref] = parsed
+            if parsed is not None:
+                await walk(parsed)
+
+    await walk(body)
+    return bodies
+
+
+async def _revalidate_referencing_parents(store, name: str, new_body: dict) -> list[str]:
+    """Re-check every stored template that directly or indirectly references name.
+
+    The check runs against the would-be post-write state (name resolves to
+    new_body), so a write that would break a parent's inputs mapping, create a
+    reference cycle, or push the expanded totals over the caps is rejected
+    before anything is stored. Only violations this write introduces count: a
+    parent may already carry unrelated dangling references (a referenced
+    template was deleted), which stays allowed until that name is written.
+    Deleting a referenced template is allowed and never goes through here
+    (parents keep a dangling name; accepting a task with it fails instead).
+    Returns the violation messages (empty = no parent is broken).
+    """
+    stored = await store.load_all_template_bodies()
+    overlay = dict(stored)
+    overlay[name] = new_body
+
+    def references(body: dict, target: str, seen: set[str]) -> bool:
+        for _, step in sub_template_steps(body):
+            if isinstance(step.get("template"), dict):
+                continue
+            ref = step.get("template_ref")
+            if not isinstance(ref, str) or not ref or ref in seen:
+                continue
+            if ref == target:
+                return True
+            seen.add(ref)
+            child = overlay.get(ref)
+            if isinstance(child, dict) and references(child, target, seen):
+                return True
+        return False
+
+    errors: list[str] = []
+    for parent_name, parent_body in stored.items():
+        if parent_name == name:
+            continue
+        if not references(parent_body, name, {parent_name}):
+            continue
+        before, _ = validate_template_report(parent_body, ref_loader=stored.get)
+        after, _ = validate_template_report(parent_body, ref_loader=overlay.get)
+        pre_existing = set(before)
+        errors.extend(
+            f"template {parent_name}: {error}" for error in after if error not in pre_existing
+        )
+    return errors
 
 
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----

@@ -24,6 +24,7 @@ from podium.api.serializers import (
     title_from_blocks,
 )
 from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
+from podium.conductor.subtemplate import TemplateRefMissing
 from podium.ids import new_session_id, now_ts
 from podium.llm_title import schedule_session_title
 from podium.turn_manager import InvalidPromptBlock, StagingFileMissing
@@ -86,6 +87,10 @@ async def create_session(request: web.Request) -> web.Response:
             )
     except (InvalidPromptBlock, StagingFileMissing) as exc:
         return bad_request(str(exc))
+    except TemplateRefMissing as exc:
+        # A sub-template reference cannot be resolved while accepting the task
+        # (reference existence handling — the stored parent keeps its name)
+        return error_response(400, "template_ref_missing", str(exc))
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))

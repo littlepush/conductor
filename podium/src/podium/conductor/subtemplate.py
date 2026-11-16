@@ -1,0 +1,378 @@
+"""The sub-template step: a saved template referenced by name and embedded into the task snapshot.
+
+A parent template declares a step of type ``sub_template`` with a
+``template_ref`` (the name of a saved template) and an ``inputs`` mapping from
+the referenced template's declared input names to the parent's artifact keys.
+When a task is accepted (direct publish or enqueue), every name reference is
+resolved into a full ``template`` object embedded inside the step; nested
+references are resolved the same way, so the execution snapshot never jumps
+across templates by name. Editing or deleting the referenced template later
+does not affect accepted tasks or their continuations.
+
+At execution time each entry into a sub-template step is one call. The call
+gets a namespace derived from the parent step id and the entry ordinal; the
+referenced template's body is rewritten with that namespace (every step id and
+artifact key prefixed), so internal jobs, activations, transitions and
+artifacts cannot collide with the parent flow, with other calls, or with the
+same body running in another session. Agent conversation slots are derived
+from the namespaced step id (hashed to fit the slot naming rule), so steps of
+one call continue their own histories while the next item starts fresh ones.
+
+Usage examples:
+    expanded = expand_template_refs(body, loader)  # loader(name) -> body | None
+    rewritten, return_id = rewrite_sub_template(child, "process_item#1")
+    owner_template, step = resolve_step(template, "process_item#1#coding")
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+from typing import Any
+
+from podium.conductor.templates import END_LITERAL
+
+# The step type of a sub-template call in a parent template
+SUB_TEMPLATE_TYPE = "sub_template"
+# The separator of runtime namespaces. It appears in no legal step id or
+# artifact entry name, so a prefixed name can never collide with a declared one.
+SUB_NS_SEP = "#"
+# The base name of the synthetic step that completes the parent step when the
+# call's internal flow reaches its successful ending
+SUB_RETURN_BASE = "return"
+# Bare signal names of routing conditions that are not artifact entry names
+# (the detector's built-in boolean and the for_each has_item); never prefixed
+BARE_SIGNALS = frozenset({"loop", "has_item"})
+
+
+class TemplateRefMissing(Exception):
+    """A name reference cannot be resolved while accepting a task (the referenced template does not exist)."""
+
+
+def is_namespaced_step(step_id: str) -> bool:
+    """Whether a step id belongs to a sub-template call (runtime namespacing)."""
+    return SUB_NS_SEP in step_id
+
+
+def namespaced(namespace: str, name: str) -> str:
+    """The namespaced form of a step id or artifact key inside one call."""
+    return f"{namespace}{SUB_NS_SEP}{name}"
+
+
+def sub_template_steps(body: dict) -> list[tuple[str, dict]]:
+    """The (step id, step) pairs of a body that declare a sub-template step.
+
+    Malformed bodies (a non-object steps field) carry none — the write-time
+    validation reports the shape, this reader only collects.
+    """
+    steps = body.get("steps") if isinstance(body, dict) else None
+    if not isinstance(steps, dict):
+        return []
+    result: list[tuple[str, dict]] = []
+    for step_id, step in steps.items():
+        if isinstance(step, dict) and step.get("type") == SUB_TEMPLATE_TYPE:
+            result.append((str(step_id), step))
+    return result
+
+
+def has_name_references(body: dict) -> bool:
+    """Whether the body still carries sub-template steps without an embedded copy."""
+    return any(not isinstance(step.get("template"), dict) for _, step in sub_template_steps(body))
+
+
+# ---- task snapshot expansion (accept time) ----
+
+
+def expand_template_refs(
+    body: dict, loader: Callable[[str], dict | None], _path: tuple[str, ...] = ()
+) -> dict:
+    """Resolve every ``template_ref`` into an embedded ``template`` object (recursively).
+
+    Steps that already carry an embedded copy stay untouched (a frozen
+    snapshot being re-published). Raises TemplateRefMissing when a referenced
+    template does not exist; a reference chain that loops is reported the same
+    way (stored templates are cycle-free by validation, so this is defense).
+    """
+    result = copy.deepcopy(body)
+    steps = result.get("steps")
+    if not isinstance(steps, dict):
+        return result
+    for step_id, step in steps.items():
+        if not isinstance(step, dict) or step.get("type") != SUB_TEMPLATE_TYPE:
+            continue
+        if isinstance(step.get("template"), dict):
+            continue
+        ref = step.get("template_ref")
+        if not isinstance(ref, str) or not ref:
+            raise TemplateRefMissing(
+                f"step {step_id}: the sub-template step has no template_ref name"
+            )
+        if ref in _path:
+            raise TemplateRefMissing(
+                f"step {step_id}: the template references form a cycle ({' -> '.join((*_path, ref))})"
+            )
+        child = loader(ref)
+        if child is None:
+            raise TemplateRefMissing(
+                f"step {step_id}: the referenced template {ref!r} does not exist"
+            )
+        step["template"] = expand_template_refs(child, loader, (*_path, ref))
+    return result
+
+
+# ---- write-time reference analysis (validation support) ----
+
+
+def find_reference_cycle(
+    body: dict, root_name: str, loader: Callable[[str], dict | None]
+) -> list[str] | None:
+    """The reference chain from the body back to a repeated name (a cycle), or None.
+
+    The root name counts as visited: a chain that walks back to the template
+    being validated is a cycle no matter what the stored bodies look like.
+    Unresolvable references stop the walk (dangling references are allowed at
+    write time; accepting a task with them fails instead).
+    """
+
+    def walk(current: dict, stack: tuple[str, ...]) -> list[str] | None:
+        for _step_id, step in sub_template_steps(current):
+            if isinstance(step.get("template"), dict):
+                # An embedded copy (a frozen snapshot): its own references are
+                # self-contained, nothing to follow by name
+                continue
+            ref = step.get("template_ref")
+            if not isinstance(ref, str) or not ref:
+                continue
+            if ref == root_name:
+                return [*stack, root_name, ref]
+            if ref in stack:
+                return [*stack, ref]
+            child = loader(ref)
+            if child is None:
+                continue
+            deeper = walk(child, (*stack, ref))
+            if deeper is not None:
+                return deeper
+        return None
+
+    return walk(body, (root_name,))
+
+
+def expansion_totals(
+    body: dict, loader: Callable[[str], dict | None], _path: tuple[str, ...] = ()
+) -> tuple[int, int]:
+    """The (step count, routing rule count) of the fully expanded template.
+
+    Every reference counts its embedded copy once per occurrence. A reference
+    that cannot be resolved stops that branch (dangling references are allowed
+    at write time), so the totals are a lower bound in that case.
+    """
+    steps = body.get("steps") or {}
+    total_steps = 0
+    total_rules = 0
+    for step in steps.values():
+        if not isinstance(step, dict):
+            total_steps += 1
+            continue
+        total_steps += 1
+        routing = step.get("routing")
+        if isinstance(routing, list):
+            total_rules += len(routing)
+        if step.get("type") == SUB_TEMPLATE_TYPE and not isinstance(step.get("template"), dict):
+            ref = step.get("template_ref")
+            child = loader(ref) if isinstance(ref, str) else None
+            if child is None or ref in _path:
+                continue
+            child_steps, child_rules = expansion_totals(child, loader, (*_path, str(ref)))
+            total_steps += child_steps
+            total_rules += child_rules
+    return total_steps, total_rules
+
+
+def declared_input_names(body: dict) -> set[str]:
+    """The input names a template declares for its callers to provide."""
+    inputs = body.get("inputs")
+    if not isinstance(inputs, list):
+        return set()
+    return {name for name in inputs if isinstance(name, str) and name}
+
+
+# ---- runtime rewriting (one call) ----
+
+
+def _rewrite_key_list(keys: Any, prefix: str) -> Any:
+    if not isinstance(keys, list):
+        return keys
+    return [prefix + key if isinstance(key, str) else key for key in keys]
+
+
+def _rewrite_when(when: Any, prefix: str) -> Any:
+    if not isinstance(when, list):
+        return when
+    rewritten = []
+    for atom in when:
+        if (
+            isinstance(atom, dict)
+            and isinstance(atom.get("output"), str)
+            and atom["output"] not in BARE_SIGNALS
+        ):
+            atom = {**atom, "output": prefix + atom["output"]}
+        rewritten.append(atom)
+    return rewritten
+
+
+def _rewrite_to(to: Any, prefix: str, return_id: str) -> Any:
+    if to == END_LITERAL:
+        return return_id
+    if isinstance(to, str):
+        return prefix + to
+    if isinstance(to, list):
+        return [
+            return_id if item == END_LITERAL else prefix + item if isinstance(item, str) else item
+            for item in to
+        ]
+    return to
+
+
+def _rewrite_step(step: dict, prefix: str) -> dict:
+    """Rewrite one child step: its artifact keys and step references get the prefix.
+
+    The embedded ``template`` object of a nested sub-template step stays
+    verbatim — it is rewritten with its own namespace when its own call runs.
+    """
+    step = copy.deepcopy(step)
+    if isinstance(step.get("extra_inputs"), list):
+        step["extra_inputs"] = _rewrite_key_list(step["extra_inputs"], prefix)
+    if isinstance(step.get("items"), str) and step["items"]:
+        step["items"] = prefix + step["items"]
+    if isinstance(step.get("watch"), str) and step["watch"]:
+        step["watch"] = prefix + step["watch"]
+    outputs = step.get("outputs")
+    if isinstance(outputs, list):
+        for entry in outputs:
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]:
+                entry["name"] = prefix + entry["name"]
+    if step.get("type") == SUB_TEMPLATE_TYPE and isinstance(step.get("inputs"), dict):
+        step["inputs"] = {
+            key: prefix + value if isinstance(value, str) and value else value
+            for key, value in step["inputs"].items()
+        }
+    routing = step.get("routing")
+    if isinstance(routing, list):
+        for rule in routing:
+            if not isinstance(rule, dict):
+                continue
+            if "when" in rule:
+                rule["when"] = _rewrite_when(rule["when"], prefix)
+    return step
+
+
+def rewrite_sub_template(child: dict, namespace: str) -> tuple[dict, str]:
+    """Rewrite the referenced template for one call.
+
+    Every step id, artifact key and routing target of the child body is
+    prefixed with the call namespace, so the rewritten body runs through the
+    ordinary engine machinery with no awareness of nesting. The child's
+    successful endings (``to: "end"`` rules and table-less terminal steps) are
+    redirected to a synthetic return step; the engine completes the parent
+    step when that step runs. Returns (rewritten template, return step id).
+    """
+    prefix = namespaced(namespace, "")
+    child = copy.deepcopy(child)
+    raw_steps = child.get("steps") or {}
+    base = SUB_RETURN_BASE
+    while base in raw_steps:
+        base = f"{base}_x"
+    return_id = prefix + base
+    steps: dict[str, Any] = {}
+    for step_id, step in raw_steps.items():
+        if isinstance(step, dict):
+            steps[prefix + str(step_id)] = _rewrite_step(step, prefix)
+        else:
+            steps[prefix + str(step_id)] = step
+    # The successful endings of the call: to:"end" rules route to the return
+    # step; a table-less terminal step gets a synthetic always-rule doing the
+    # same. The to targets are rewritten in this single pass (the per-step
+    # rewrite leaves them alone so the end marker survives until here).
+    for step in steps.values():
+        if not isinstance(step, dict):
+            continue
+        routing = step.get("routing")
+        if not isinstance(routing, list) or not routing:
+            step["routing"] = [{"when": True, "to": return_id}]
+            continue
+        for rule in routing:
+            if not isinstance(rule, dict):
+                continue
+            rule["to"] = _rewrite_to(rule.get("to"), prefix, return_id)
+    rewritten = dict(child)
+    rewritten["steps"] = steps
+    entry = child.get("entry")
+    if isinstance(entry, str) and entry:
+        rewritten["entry"] = prefix + entry
+    final_response = child.get("final_response")
+    if (
+        isinstance(final_response, dict)
+        and isinstance(final_response.get("artifact"), str)
+        and final_response["artifact"]
+    ):
+        rewritten["final_response"] = {"artifact": prefix + final_response["artifact"]}
+    return rewritten, return_id
+
+
+# ---- namespaced step resolution (resume support) ----
+
+
+def resolve_step(template: dict, step_id: str) -> tuple[dict | None, dict | None]:
+    """Resolve a possibly namespaced step id against a template snapshot.
+
+    A namespaced id walks the embedded copies (``a#1#b#2#c`` = call 1 on root
+    step ``a``, inside it call 2 on child step ``b``, inside that step ``c``).
+    Returns (owner template body, step definition); either is None when the id
+    does not resolve (an unknown step, a plain id absent from the body, or a
+    malformed namespace path).
+    """
+    current: dict | None = template
+    if SUB_NS_SEP not in step_id:
+        step = (current.get("steps") or {}).get(step_id) if isinstance(current, dict) else None
+        return current, step if isinstance(step, dict) else None
+    parts = step_id.split(SUB_NS_SEP)
+    # A step id alternates name / ordinal / name / ... / name, so it has an odd
+    # number of segments; an even count is a call namespace, not a step id
+    if len(parts) % 2 == 0:
+        return current, None
+    for index in range(0, len(parts) - 2, 2):
+        if not isinstance(current, dict):
+            return None, None
+        step = (current.get("steps") or {}).get(parts[index])
+        if not isinstance(step, dict) or step.get("type") != SUB_TEMPLATE_TYPE:
+            return current, None
+        child = step.get("template")
+        if not isinstance(child, dict):
+            return current, None
+        current = child
+    if not isinstance(current, dict):
+        return None, None
+    step = (current.get("steps") or {}).get(parts[-1])
+    return current, step if isinstance(step, dict) else None
+
+
+def parse_step_path(step_id: str) -> list[str] | None:
+    """Split a namespaced step id into its segments, or None when malformed.
+
+    The segments alternate step name / call ordinal / step name / ...; every
+    ordinal segment must be digits and every name segment must be non-empty.
+    Returns None for plain ids without a namespace and for malformed paths.
+    """
+    if SUB_NS_SEP not in step_id:
+        return None
+    parts = step_id.split(SUB_NS_SEP)
+    if len(parts) % 2 == 0:
+        return None
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            if not part:
+                return None
+        elif not part.isdigit():
+            return None
+    return parts

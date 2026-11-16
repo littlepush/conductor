@@ -1,0 +1,615 @@
+"""Sub-template execution tests (the engine runs rewritten child bodies as ordinary steps).
+
+Covers: one call per for_each item with isolated conversation slots, the
+rework loop inside one call reusing its slots, the child's final_response
+becoming the parent step's step_response, empty lists skipping the call,
+child failures failing the turn without advancing the list, a missing
+embedded snapshot, and the continuation of an interrupted call from its
+broken child step.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from test_engine import FakeRunner, make_turn
+
+from podium.bus import Bus
+from podium.conductor.engine import Engine
+from podium.conductor.resume import decide_resume
+from podium.db import Database
+from podium.ids import new_turn_id, now_ts
+from podium.store import Store
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path):
+    db = Database(tmp_path / "sub.db")
+    await db.connect()
+    await db.init_schema()
+    s = Store(db.connection)
+    yield s
+    await db.close()
+
+
+class StepKeyedRunner(FakeRunner):
+    """The FakeRunner keyed by the job row's step id.
+
+    Sub-template child steps run under namespaced ids with hashed
+    conversation slots, so the slot cannot key the scripts; the job row is
+    authoritative.
+    """
+
+    async def run_job(self, ctx, *, retry_decider=None):
+        decider = retry_decider if retry_decider is not None else self.retry_decider
+        row = await self.store.get_job(ctx.job_id)
+        kind = str(row["kind"]) if row else "step"
+        key = (kind, str(row["step_id"]) if row else (ctx.conversation or "_main"))
+        outcome = await self._execute_once(ctx, key)
+        while not ctx.stop_requested and decider is not None and await decider(ctx):
+            ctx.format_retry_count += 1
+            ctx.stop_reason = None
+            ctx.process = None
+            ctx.baton_instance = None
+            if ctx.job_id is not None:
+                await self.store.update_job(ctx.job_id, format_retry_count=ctx.format_retry_count)
+            outcome = await self._execute_once(ctx, key)
+        return outcome
+
+
+def child_body() -> dict:
+    """CodeReview: coding -> review, rework loops back to coding."""
+    return {
+        "name": "CodeReview",
+        "inputs": ["task"],
+        "entry": "coding",
+        "steps": {
+            "coding": {
+                "provider": "fake",
+                "config": "code the task",
+                "extra_inputs": ["task"],
+                "routing": [{"when": True, "to": "review"}],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "review the code",
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["approved", "needs_changes"]},
+                    }
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "approved"}],
+                        "to": "end",
+                    },
+                    {"when": "otherwise", "to": "coding"},
+                ],
+            },
+        },
+    }
+
+
+def parent_body(**overrides) -> dict:
+    """FeatureDevelop: for_each over the todos, one CodeReview call per item."""
+    body: dict = {
+        "name": "FeatureDevelop",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "list the todos",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "work"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "mr"},
+                ],
+            },
+            "work": {
+                "type": "sub_template",
+                "template_ref": "CodeReview",
+                "inputs": {"task": "each.item"},
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "mr": {
+                "provider": "fake",
+                "config": "open the merge request",
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+        "final_response": {"artifact": "mr.step_response"},
+    }
+    body.update(overrides)
+    return body
+
+
+def embedded_parent(**overrides) -> dict:
+    body = parent_body(**overrides)
+    body["steps"]["work"]["template"] = child_body()
+    return body
+
+
+async def run_engine(store: Store, template: dict, turn_id: str, runner: StepKeyedRunner) -> dict:
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_s",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row is not None and row["status"] not in ("pending", "running")
+    return row
+
+
+class SubmitQueue:
+    """Per-step scripted submit values popped in order (formatter channel)."""
+
+    def __init__(self, values: dict[str, list[Any]]):
+        self.values = {key: list(queue) for key, queue in values.items()}
+
+    def __call__(self, step_id: str, prompt_text: str) -> Any:
+        queue = self.values.get(step_id)
+        if queue:
+            return queue.pop(0)
+        return "approved"
+
+
+@pytest.mark.asyncio
+async def test_each_item_gets_its_own_call_and_histories(store) -> None:
+    """Two items: each item is one call; the rework loop inside a call reuses its slots; the next item starts fresh."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue(
+        {
+            "plan": [["one", "two"]],
+            "work#1#review": ["needs_changes", "approved"],
+            "work#2#review": ["approved"],
+        }
+    )
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "mr", (["merge request opened"], "completed"))
+    # call 1: one rework round inside the same item
+    runner.script(
+        "step", "work#1#coding", (["code one"], "completed"), (["rework one"], "completed")
+    )
+    runner.script(
+        "step", "work#1#review", (["review one"], "completed"), (["review one again"], "completed")
+    )
+    # call 2: straight approval
+    runner.script("step", "work#2#coding", (["code two"], "completed"))
+    runner.script("step", "work#2#review", (["review two"], "completed"))
+    row = await run_engine(store, embedded_parent(), turn_id, runner)
+    assert row["status"] == "completed"
+    assert row["response_text"] == "merge request opened"
+
+    jobs = await store.list_jobs_by_turn(turn_id)
+    coding_jobs = [job for job in jobs if job["step_id"] == "work#1#coding"]
+    assert len(coding_jobs) == 2
+    # within one call the slot is stable, and it is a hashed sub_ slot
+    assert coding_jobs[0]["conversation"] == coding_jobs[1]["conversation"]
+    assert coding_jobs[0]["conversation"].startswith("sub_")
+    item2_coding = [job for job in jobs if job["step_id"] == "work#2#coding"]
+    assert len(item2_coding) == 1
+    assert item2_coding[0]["conversation"] != coding_jobs[0]["conversation"]
+    # the parent step keeps its plain id as the slot
+    work_jobs = [job for job in jobs if job["step_id"] == "work"]
+    assert len(work_jobs) == 2
+    assert all(job["conversation"] == "work" for job in work_jobs)
+    assert all(job["status"] == "completed" for job in work_jobs)
+    # the review steps also reuse their slot within the call (formatter jobs
+    # share the step id; only the step jobs carry the agent slot)
+    review_jobs = [
+        job for job in jobs if job["step_id"] == "work#1#review" and job["kind"] == "step"
+    ]
+    assert len(review_jobs) == 2
+    assert review_jobs[0]["conversation"] == review_jobs[1]["conversation"]
+    # the for_each cursor advanced: three entries (two items + the exhaustion pass)
+    each_jobs = [job for job in jobs if job["step_id"] == "each"]
+    assert len(each_jobs) == 3
+    # the merge step runs once, on the plain parent slot
+    mr_jobs = [job for job in jobs if job["step_id"] == "mr"]
+    assert len(mr_jobs) == 1 and mr_jobs[0]["conversation"] == "mr"
+    # the input artifact of each call holds that item's snapshot
+    for ordinal, item in ((1, "one"), (2, "two")):
+        artifact = await store.get_artifact(turn_id, f"work#{ordinal}#task")
+        assert artifact is not None and artifact["content"] == f'"{item}"'
+
+
+@pytest.mark.asyncio
+async def test_child_final_response_becomes_the_step_response(store) -> None:
+    """The child's final_response key becomes the parent step's step_response and the turn reply."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    child = {
+        "name": "solo",
+        "entry": "only",
+        "steps": {
+            "only": {
+                "provider": "fake",
+                "config": "do it",
+                "outputs": [{"name": "summary", "format": {"type": "string"}}],
+            }
+        },
+        "final_response": {"artifact": "summary"},
+    }
+    body = parent_body()
+    body["steps"]["work"]["template"] = child
+    # the call is the terminal step: no routing after it; the default
+    # final_response rule (the last step's output) applies
+    body["steps"]["each"]["routing"][0]["to"] = "work"
+    body["steps"]["work"]["routing"] = []
+    body.pop("final_response")
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one"]], "work#1#only": ["the summary"]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "work#1#only", (["assistant text"], "completed"))
+    row = await run_engine(store, body, turn_id, runner)
+    assert row["status"] == "completed"
+    artifact = await store.get_artifact(turn_id, "work.step_response")
+    # a formatted value is stored as its JSON text (same as any referenced key)
+    assert artifact is not None and artifact["content"] == '"the summary"'
+    # the default final_response rule reads the sub step's reply
+    assert row["response_text"] == '"the summary"'
+    work_job = [job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"]
+    assert len(work_job) == 1 and work_job[0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("items", [[], ["one"]])
+async def test_empty_list_skips_the_call(store, items) -> None:
+    """An empty list never enters the sub-template step; a non-empty one does."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [items]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "mr", (["merge request opened"], "completed"))
+    runner.script("step", "work#1#coding", (["code one"], "completed"))
+    runner.script("step", "work#1#review", (["review one"], "completed"))
+    row = await run_engine(store, embedded_parent(), turn_id, runner)
+    assert row["status"] == "completed"
+    work_jobs = [job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"]
+    assert len(work_jobs) == (0 if not items else 1)
+
+
+@pytest.mark.asyncio
+async def test_child_failure_fails_the_turn_and_closes_the_call(store) -> None:
+    """A failed child step fails the turn (fail-fast), the list does not advance, the open call job is closed."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one", "two"]]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script(
+        "step",
+        "work#1#coding",
+        (["code one"], "completed"),
+        (["rework one"], "completed"),
+    )
+    runner.script("step", "work#1#review", ([], "failed"))
+    row = await run_engine(store, embedded_parent(), turn_id, runner)
+    assert row["status"] == "failed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # no second item: the cursor did not advance past the failed call
+    assert not [job for job in jobs if job["step_id"] == "work#2#coding"]
+    work_jobs = [job for job in jobs if job["step_id"] == "work"]
+    assert len(work_jobs) == 1 and work_jobs[0]["status"] == "failed"
+    assert "ended with the turn" in (work_jobs[0]["error_message"] or "")
+    assert not [job for job in jobs if job["step_id"] == "mr"]
+
+
+@pytest.mark.asyncio
+async def test_missing_embedded_snapshot_fails_the_step(store) -> None:
+    """A sub step without the embedded copy (a malformed snapshot) fails with a clear code."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one"]]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    row = await run_engine(store, parent_body(), turn_id, runner)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "sub_template_snapshot_missing"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_call_continues_from_the_broken_child_step(store) -> None:
+    """A failed review inside call 1 continues from that child step, keeps the call identity, and the next item is a fresh call."""
+    template = embedded_parent(on_abnormal_exit="resume")
+    turn1 = new_turn_id()
+    # turn 1 carries the expanded snapshot the way the publisher writes it
+    import json as _json
+
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=_json.dumps(template, ensure_ascii=False),
+    )
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue(
+        {
+            "plan": [["one", "two"]],
+            "work#1#review": ["needs_changes"],
+        }
+    )
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "work#1#coding", (["code one"], "completed"))
+    runner.script("step", "work#1#review", ([], "failed"))
+    row1 = await run_engine(store, template, turn1, runner)
+    assert row1["status"] == "failed"
+
+    # the continuation decision names the broken child step
+    plan, _reason = await decide_resume(
+        store, template=template, prev_turn=await store.get_turn(turn1), new_turn_id="t2"
+    )
+    assert plan is not None
+    assert plan.start_step == "work#1#review"
+
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=_json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.submit_value = SubmitQueue(
+        {"work#1#review": ["approved"], "work#2#review": ["approved"]}
+    )
+    # the broken review re-runs whole (its partial output died with the run)
+    runner2.script("step", "work#1#review", (["review one again"], "completed"))
+    runner2.script("step", "work#2#coding", (["code two"], "completed"))
+    runner2.script("step", "work#2#review", (["review two"], "completed"))
+    runner2.script("step", "mr", (["merge request opened"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    runner2.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed"
+    assert row2["response_text"] == "merge request opened"
+    jobs1 = await store.list_jobs_by_turn(turn1)
+    jobs2 = await store.list_jobs_by_turn(turn2)
+    # call 1's coding did not re-run: no coding job in the continuation
+    assert [job for job in jobs2 if job["step_id"] == "work#1#coding"] == []
+    # the review slot is identical across the interruption (same chain anchor)
+    review1 = [job for job in jobs1 if job["step_id"] == "work#1#review"][-1]
+    review2 = [job for job in jobs2 if job["step_id"] == "work#1#review"][0]
+    assert review1["conversation"] == review2["conversation"]
+    # item two is a fresh call with a different coding slot
+    coding1 = [job for job in jobs1 if job["step_id"] == "work#1#coding"][0]
+    coding2 = [job for job in jobs2 if job["step_id"] == "work#2#coding"][0]
+    assert coding1["conversation"] != coding2["conversation"]
+    # the interrupted run's own finalize closed the open call job failed; the
+    # continuation's return step then completed that same row (the row
+    # represents the call as a whole — no second row was created for call 1)
+    work1 = [job for job in jobs1 if job["step_id"] == "work"]
+    assert len(work1) == 1 and work1[0]["status"] == "completed"
+    work2 = [job for job in jobs2 if job["step_id"] == "work"]
+    assert len(work2) == 1 and work2[0]["status"] == "completed"
+    # the merge request runs once, after the whole list
+    assert len([job for job in jobs2 if job["step_id"] == "mr"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_crash_after_child_completion_continues_the_call_once(store) -> None:
+    """A crash between the call's last child transition and its return step.
+
+    The return activation is still pending and every child job completed; the
+    continuation starts at the return step only — the child is not re-executed,
+    the trailing steps run once, and the call's default final_response (the
+    child's last step output, which lives in the previous link turn) still
+    lands as the parent step's step_response.
+    """
+    import json as _json
+
+    from podium.bus import Bus
+    from podium.conductor.engine import ACTIVATION_ENTERED, ACTIVATION_PENDING, Engine
+    from podium.conductor.resume import decide_resume
+    from podium.ids import new_job_id
+
+    template = embedded_parent(on_abnormal_exit="resume")
+    turn1 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="incomplete",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=_json.dumps(template, ensure_ascii=False),
+    )
+    await store.update_turn(turn1, error_code="server_restarted")
+
+    async def job(
+        step_id: str,
+        seq: int,
+        status: str,
+        texts: list[str] | None = None,
+        step_type: str | None = None,
+    ) -> str:
+        job_id = new_job_id()
+        await store.insert_job(
+            job_id=job_id,
+            turn_id=turn1,
+            session_id="cs_s",
+            kind="step",
+            step_id=step_id,
+            iteration=1,
+            seq=seq,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            conversation="x",
+            thought_level=None,
+            prompt_json="{}",
+            status=status,
+            created_at=now_ts(),
+            step_type=step_type,
+        )
+        for index, text in enumerate(texts or []):
+            await store.insert_message(
+                turn_id=turn1,
+                session_id="cs_s",
+                message_id=f"m_{job_id}_{index}",
+                role="assistant",
+                origin="agent",
+                content_blocks=[{"type": "text", "text": text}],
+                content_text=text,
+                started_at=now_ts(),
+                ended_at=now_ts(),
+                job_id=job_id,
+            )
+        return job_id
+
+    plan_job = await job("plan", 1, "completed", ["the todos"])
+    each_job = await job("each", 2, "completed")
+    work_job = await job("work", 3, "incomplete", step_type="sub_template")
+    coding_job = await job("work#1#coding", 4, "completed", ["code one"])
+    review_job = await job("work#1#review", 5, "completed", ["review one passed"])
+
+    async def transition(from_job: str, step_id: str, target: str, state: str) -> None:
+        await store.record_transition_with_activations(
+            turn_id=turn1,
+            from_job_id=from_job,
+            step_id=step_id,
+            matched=0,
+            detail_json="{}",
+            next_step_id=target,
+            created_at=now_ts(),
+            activations=[
+                {
+                    "seq": 1,
+                    "wave_seq": 0,
+                    "source_job_id": from_job,
+                    "target_step_id": target,
+                    "state": state,
+                    "created_at": now_ts(),
+                }
+            ],
+        )
+
+    # the artifacts a real run would have written: the list source and the
+    # for_each snapshot (one item already consumed by the call)
+    await store.upsert_artifact(
+        turn_id=turn1,
+        session_id="cs_s",
+        name="todos",
+        job_id=plan_job,
+        formatted=1,
+        format_json=json.dumps({"type": "list", "items": {"type": "string"}}),
+        update_mode="overwrite",
+        content='["one"]',
+        created_at=now_ts(),
+    )
+    # the snapshot a real first entry would save: base = the activation count
+    # at snapshot time (the plan->each activation), version = the list's
+    todos_row = await store.get_artifact(turn1, "todos")
+    await store.upsert_artifact(
+        turn_id=turn1,
+        session_id="cs_s",
+        name="each.snapshot",
+        job_id=each_job,
+        formatted=0,
+        format_json=None,
+        update_mode="overwrite",
+        content=json.dumps({"values": ["one"], "version": todos_row["version"], "base": 1}),
+        created_at=now_ts(),
+    )
+
+    await transition(plan_job, "plan", "each", ACTIVATION_ENTERED)
+    await transition(each_job, "each", "work", ACTIVATION_ENTERED)
+    await transition(work_job, "work", "work#1#coding", ACTIVATION_ENTERED)
+    await transition(coding_job, "work#1#coding", "work#1#review", ACTIVATION_ENTERED)
+    # the crash point: the review's transition landed, the return step never ran
+    await transition(review_job, "work#1#review", "work#1#return", ACTIVATION_PENDING)
+
+    plan, reason = await decide_resume(
+        store, template=template, prev_turn=await store.get_turn(turn1), new_turn_id="t2"
+    )
+    assert plan is not None
+    assert plan.start_step == "work#1#return"
+    assert plan.extra_starts == []
+
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=_json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.script("step", "mr", (["merge request opened"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed"
+    assert row2["response_text"] == "merge request opened"
+    jobs2 = await store.list_jobs_by_turn(turn2)
+    # the child is not re-executed; the merge step runs exactly once
+    assert [job for job in jobs2 if job["step_id"] == "work#1#coding"] == []
+    assert len([job for job in jobs2 if job["step_id"] == "mr"]) == 1
+    # the call's default final_response crossed the link boundary
+    artifact = await store.get_artifact(turn2, "work.step_response")
+    assert artifact is not None and artifact["content"] == "review one passed"
+    # the interrupted run's open call job was completed, not duplicated
+    work_rows = [job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work"]
+    assert len(work_rows) == 1 and work_rows[0]["status"] == "completed"

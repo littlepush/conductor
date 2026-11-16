@@ -38,6 +38,7 @@ from podium.conductor.human_request import (
     step_input_values,
 )
 from podium.conductor.resume import ResumeUnavailable
+from podium.conductor.subtemplate import TemplateRefMissing
 from podium.ids import now_ts
 from podium.serializers import (
     artifact_to_api,
@@ -114,6 +115,10 @@ async def append_turn(request: web.Request) -> web.Response:
         StagingFileMissing,
     ) as exc:
         return bad_request(str(exc))
+    except TemplateRefMissing as exc:
+        # A sub-template reference cannot be resolved while accepting the task
+        # (reference existence handling — the stored parent keeps its name)
+        return error_response(400, "template_ref_missing", str(exc))
     except ResumeUnavailable as exc:
         return error_response(409, "resume_unavailable", str(exc))
     except ServerShuttingDown as exc:

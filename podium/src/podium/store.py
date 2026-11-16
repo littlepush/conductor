@@ -95,7 +95,9 @@ EXECUTION_RECORD_TYPES = frozenset(
 )
 
 # The template step kinds (the jobs.step_type domain written at job creation).
-TEMPLATE_STEP_TYPES = frozenset({"agent", "human", "for_each", "loop_count_detector"})
+TEMPLATE_STEP_TYPES = frozenset(
+    {"agent", "human", "for_each", "loop_count_detector", "sub_template"}
+)
 
 # The built-in step kinds: the engine evaluates them without a provider. A
 # builtin_completed record is the computation result of one of these, so its
@@ -2899,6 +2901,87 @@ class Store:
         await self._conn.execute("DELETE FROM template_canvas WHERE name = ?", (name,))
         await self._commit()
         return bool(cursor.rowcount)
+
+    async def load_all_template_bodies(self) -> dict[str, dict[str, Any]]:
+        """Every stored template body parsed by name (the write-time parent revalidation reads this)."""
+        bodies: dict[str, dict[str, Any]] = {}
+        async with self._conn.execute("SELECT name, body_json FROM templates") as cursor:
+            rows = await cursor.fetchall()
+        for row in rows:
+            try:
+                body = json.loads(row[1])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(body, dict):
+                bodies[str(row[0])] = body
+        return bodies
+
+    async def expand_template_snapshot(self, body_json: str) -> str:
+        """Resolve sub-template name references into embedded template objects.
+
+        Every referenced row is read inside one read transaction, so the copy
+        cannot observe a referenced template being edited or deleted half-way
+        through. Returns the expanded body as JSON text; raises
+        TemplateRefMissing when a referenced template does not exist (the
+        caller rejects accepting the task). A body whose sub-template steps
+        already carry embedded copies (a frozen snapshot being re-published)
+        passes through unchanged.
+        """
+        # Function-level import: the conductor package owns the expansion logic
+        from podium.conductor.subtemplate import expand_template_refs, sub_template_steps
+
+        body = json.loads(body_json)
+        if not isinstance(body, dict):
+            return body_json
+        bodies: dict[str, dict[str, Any] | None] = {}
+
+        async def collect(current: dict[str, Any], stack: tuple[str, ...]) -> None:
+            """Load the referenced bodies transitively (inside the open transaction)."""
+            for _, step in sub_template_steps(current):
+                if isinstance(step.get("template"), dict):
+                    continue  # an embedded copy carries no name to follow
+                ref = step.get("template_ref")
+                if not isinstance(ref, str) or not ref or ref in bodies or ref in stack:
+                    continue  # absent names raise in the expander; repeats stop here
+                raw = await self._load_template_body_json_locked(ref)
+                parsed: dict[str, Any] | None
+                try:
+                    loaded = json.loads(raw) if raw is not None else None
+                except (TypeError, ValueError):
+                    loaded = None
+                parsed = loaded if isinstance(loaded, dict) else None
+                bodies[ref] = parsed
+                if parsed is not None:
+                    await collect(parsed, (*stack, ref))
+
+        conn = self._conn
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await conn.execute("BEGIN")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                await collect(body, ())
+                expanded = expand_template_refs(body, bodies.get)
+                result = json.dumps(expanded, ensure_ascii=False)
+            except BaseException:
+                self._in_explicit_txn = False
+                with contextlib.suppress(Exception):
+                    await conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await conn.execute("COMMIT")
+            return result
+
+    async def _load_template_body_json_locked(self, name: str) -> str | None:
+        """One template body read inside the open expansion transaction (same connection, no extra commit)."""
+        async with self._conn.execute(
+            "SELECT body_json FROM templates WHERE name = ?", (name,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return str(row[0]) if row is not None else None
 
     async def get_template_canvas(self, name: str) -> dict[str, Any] | None:
         """Take the canvas row of a template (None when the template has never saved a canvas)."""
