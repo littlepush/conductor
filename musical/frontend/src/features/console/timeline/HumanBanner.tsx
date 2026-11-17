@@ -327,7 +327,7 @@ function HumanBannerInner({
   };
 
   return (
-    <div className={styles.banner}>
+    <div className={styles.banner} data-human-wait tabIndex={-1}>
       <div className={styles.head}>
         <span className={styles.kind}>
           <Icon name="hand" size={13} />

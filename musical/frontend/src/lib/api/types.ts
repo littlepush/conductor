@@ -305,6 +305,8 @@ export interface ToolCall {
   turn_id: string;
   tool_call_id: string;
   session_id: string;
+  /** Job that emitted the tool snapshot; null for legacy events. */
+  job_id?: string | null;
   /** 归属子代理名（null = 主 agent，api.md §5 / Issue #51 阶段 B） */
   subagent: string | null;
   /** 标题 / 名称 / 类型：baton 未上报时可为 null（podium 原样透传） */

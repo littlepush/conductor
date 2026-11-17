@@ -465,6 +465,23 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
             ),
           );
         }
+        if (url.includes("tn_done") && url.includes("/events")) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [{
+            seq: 1,
+            event_id: "ev_done_chunk",
+            turn_id: "tn_done",
+            session_id: "cs_x",
+            event: "message_chunk",
+            ts: "2026-11-04T09:00:08Z",
+            job_id: "jb_1",
+            payload: {
+              event: "message_chunk",
+              event_id: "ev_done_chunk",
+              ts: "2026-11-04T09:00:08Z",
+              data: { message_id: "m_done", role: "assistant", content: { type: "text", text: "done" } },
+            },
+          }] }), { status: 200 }));
+        }
         if (url.includes("/events")) {
           return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
         }
@@ -491,11 +508,13 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     );
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 终态 turn：snapshot 一次拿结构化最终状态，不再逐补丁重放（不请求 events）
+    // 终态 turn：snapshot 拿结构化最终状态，再从 events 补回真实 message_chunk
     await vi.waitFor(() => {
       expect(urls.some((url) => url.includes("tn_done") && url.includes("/snapshot"))).toBe(true);
     });
-    expect(urls.some((url) => url.includes("tn_done") && url.includes("/events"))).toBe(false);
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("tn_done") && url.includes("/events"))).toBe(true);
+    });
     // 快照折成事件帧：tool_call / usage 各一条（tool_call 事件 data 带合成时间）
     await vi.waitFor(() => {
       const toolFrames = received.filter(
@@ -514,6 +533,13 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
         (frame) =>
           frame.frame === "event" &&
           (frame as unknown as { event: { event?: string } }).event.event === "usage",
+      ),
+    ).toBe(true);
+    expect(
+      received.some(
+        (frame) =>
+          frame.frame === "event" &&
+          (frame as unknown as { event: { event?: string } }).event.event === "message_chunk",
       ),
     ).toBe(true);
     // 进行中的 turn（视口懒加载入口）：断线期间的流式文本只在 chunk 事件里，

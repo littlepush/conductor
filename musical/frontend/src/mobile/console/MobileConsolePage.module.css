@@ -165,6 +165,22 @@
   padding: 10px 8px 16px;
 }
 
+.visualStage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.visualComposer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 7;
+  pointer-events: auto;
+}
+
 .emptyDraft {
   display: flex;
   flex-direction: column;

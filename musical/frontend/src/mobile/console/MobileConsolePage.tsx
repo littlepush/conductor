@@ -70,6 +70,12 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const viewMode = useInstanceUiStore((state) => selectInstanceUi(state, uiKey).viewMode);
   const saveInstanceUi = useInstanceUiStore((state) => state.save);
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
+  const openWaitingMessage = () => {
+    setViewMode("message");
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-human-wait]")?.focus();
+    });
+  };
 
   useEffect(() => {
     if (sid && new URLSearchParams(window.location.search).get("view") === "visual") {
@@ -247,7 +253,14 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       <MobileFileViewer />
       {terminalOpen ? <MobileTerminalDock /> : null}
       {showTimeline && viewMode === "visual" ? (
-        <VisualMode timeline={timeline} now={visualNow} onOpenMessage={() => setViewMode("message")} />
+        <div className={styles.visualStage}>
+          <VisualMode timeline={timeline} now={visualNow} onOpenMessage={openWaitingMessage} />
+          {!visualWaiting ? (
+            <div className={styles.visualComposer} data-visual-overlay>
+              <MobileComposer server={server} session={session} draftKey={draftKey} />
+            </div>
+          ) : null}
+        </div>
       ) : showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>
           <div className={styles.contentCol}>
@@ -282,7 +295,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
           </div>
         </div>
       )}
-      {viewMode !== "visual" || !showTimeline || !visualWaiting ? (
+      {viewMode !== "visual" || !showTimeline ? (
         <MobileComposer server={server} session={session} draftKey={draftKey} />
       ) : null}
     </div>

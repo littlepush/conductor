@@ -328,6 +328,12 @@ function SessionConsoleInstance({
         latestVisualEntry.jobs.some((job) => job.status === "waiting_human")),
   );
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
+  const openWaitingMessage = () => {
+    setViewMode("message");
+    window.requestAnimationFrame(() => {
+      instanceRootRef.current?.querySelector<HTMLElement>("[data-human-wait]")?.focus();
+    });
+  };
 
   return (
     <div ref={instanceRootRef} className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
@@ -340,7 +346,14 @@ function SessionConsoleInstance({
         onViewModeChange={sid ? setViewMode : undefined}
       />
       {showTimeline && viewMode === "visual" ? (
-        <VisualMode timeline={visualTimeline} now={visualNow} onOpenMessage={() => setViewMode("message")} />
+        <div className={styles.visualStage}>
+          <VisualMode timeline={visualTimeline} now={visualNow} onOpenMessage={openWaitingMessage} />
+          {!visualWaiting ? (
+            <div className={styles.visualComposer} data-visual-overlay>
+              <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+            </div>
+          ) : null}
+        </div>
       ) : showTimeline ? (
         <TimelineView
           server={server}
@@ -369,7 +382,7 @@ function SessionConsoleInstance({
           </div>
         </div>
       )}
-      {viewMode !== "visual" || !showTimeline || !visualWaiting ? (
+      {viewMode !== "visual" || !showTimeline ? (
         <Composer server={server} session={effectiveSession} draftKey={draftKey} />
       ) : null}
     </div>

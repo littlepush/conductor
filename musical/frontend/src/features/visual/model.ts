@@ -1,23 +1,67 @@
-import type { Job, MessageItem, ToolCall, TurnUsage } from "../../lib/api/types";
-import type { TurnTimeline, VisualChunk } from "../console/timeline/model";
+import type { Artifact, Job, MessageItem, ToolCall, TurnUsage } from "../../lib/api/types";
+import { isTerminalStatus } from "../console/timeline/model";
+import type { SessionTimeline, TurnTimeline, VisualChunk } from "../console/timeline/model";
 
-export interface TrajectoryPoint {
-  x: number;
-  y: number;
+export const SCENE_WIDTH = 1000;
+export const SCENE_HEIGHT = 620;
+export const PROVIDER_RADIUS = 38;
+
+function formatDuration(milliseconds: number): string {
+  const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = seconds % 60;
+  return hours > 0
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(remainder).padStart(2, "0")}`;
 }
 
-/** Ballistic path used by output blocks: h = 0.6R and g = 30R/s². */
-export function trajectoryPoint(radius: number, progress: number): TrajectoryPoint {
-  const clamped = Math.min(1, Math.max(0, progress));
+export function turnElapsed(entry: TurnTimeline, now: number): string {
+  const turn = entry.turn;
+  if (turn.duration_ms != null) return formatDuration(turn.duration_ms);
+  if (isTerminalStatus(turn.status)) {
+    if (!turn.started_at || !turn.finished_at) return "—";
+    return formatDuration(new Date(turn.finished_at).getTime() - new Date(turn.started_at).getTime());
+  }
+  if (!turn.started_at) return "—";
+  return formatDuration(now - new Date(turn.started_at).getTime());
+}
+
+export interface WorldPoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface TrajectorySample {
+  x: number;
+  y: number;
+  z: number;
+  progress: number;
+}
+
+export interface BallisticMotion {
+  durationMs: number;
+  samples: TrajectorySample[];
+}
+
+/** Calculate the approved ballistic path with h = 0.6R and g = 30R/s². */
+export function ballisticMotion(radius: number, source: WorldPoint, destination: WorldPoint): BallisticMotion {
   const gravity = 30 * radius;
-  const height = 0.6 * radius;
-  const duration = Math.sqrt((8 * height) / gravity);
-  const initialVelocity = (gravity * duration) / 2;
-  const time = duration * clamped;
-  return {
-    x: radius * clamped,
-    y: initialVelocity * time - 0.5 * gravity * time * time,
-  };
+  const peak = Math.max(source.y, destination.y) + 0.6 * radius;
+  const initialVelocity = Math.sqrt(2 * gravity * (peak - source.y));
+  const duration =
+    initialVelocity / gravity + Math.sqrt((2 * (peak - destination.y)) / gravity);
+  const samples = [0, 0.25, 0.5, 0.75, 1].map((progress): TrajectorySample => {
+    const time = duration * progress;
+    return {
+      x: source.x + (destination.x - source.x) * progress,
+      y: source.y + initialVelocity * time - 0.5 * gravity * time * time,
+      z: source.z + (destination.z - source.z) * progress,
+      progress,
+    };
+  });
+  return { durationMs: duration * 1000, samples };
 }
 
 export interface UsageRow {
@@ -40,79 +84,357 @@ export function usageRows(usage: TurnUsage): UsageRow[] {
   }));
 }
 
-export function activeJob(entry: TurnTimeline): Job | null {
-  const live = [...entry.jobs].reverse().find((job) => ["running", "waiting_human", "pending"].includes(job.status));
-  return live ?? entry.jobs[entry.jobs.length - 1] ?? null;
+export function activeJobs(entry: TurnTimeline): Job[] {
+  return entry.jobs.filter((job) => job.status === "running");
 }
 
-export function visualChunks(entry: TurnTimeline): VisualChunk[] {
-  if ((entry.visualChunks?.length ?? 0) > 0) {
-    return (entry.visualChunks ?? []).slice(-512);
-  }
-  return entry.messages
-    .filter((message) => ["assistant", "reasoning"].includes(message.role))
-    .flatMap((message) => {
-      const text = message.text || "Output";
-      const pieces = text.match(/[\s\S]{1,80}/g) ?? [text];
-      return pieces.map((piece, index): VisualChunk => ({
-        eventId: `message-${message.id}-${index}`,
-        messageId: message.message_id,
-        jobId: message.job_id ?? null,
-        role: message.role === "reasoning" ? "reasoning" : "assistant",
-        subagent: message.subagent,
-        blockIndex: index,
-        text: piece,
-        ts: message.ended_at ?? message.started_at,
-      }));
-    })
-    .slice(-512);
+export function activeJob(entry: TurnTimeline): Job | null {
+  return activeJobs(entry).at(-1) ?? null;
 }
+
+/** Visual blocks always come from retained message_chunk events. */
+export function visualChunks(entry: TurnTimeline): VisualChunk[] {
+  return (entry.visualChunks ?? []).slice(-512);
+}
+
+function stableHash(value: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export interface ChunkAppearance {
+  size: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
+}
+
+/** Stable decoration only. Size and placement never represent output weight. */
+export function chunkAppearance(eventId: string): ChunkAppearance {
+  const hash = stableHash(eventId);
+  const angle = ((hash % 360) * Math.PI) / 180;
+  const distance = 5 + ((hash >>> 9) % 13);
+  return {
+    size: 3 + ((hash >>> 5) % 3),
+    offsetX: Math.cos(angle) * distance,
+    offsetY: Math.sin(angle) * distance,
+    rotation: (hash >>> 13) % 90,
+  };
+}
+
+export type SceneObjectKind = "message" | "reasoning" | "tool";
+
+export interface SceneRegion {
+  job: Job;
+  center: WorldPoint;
+  active: boolean;
+}
+
+export interface SceneObject {
+  id: string;
+  kind: SceneObjectKind;
+  label: string;
+  status: string;
+  jobId: string | null;
+  messageId: string | null;
+  position: WorldPoint;
+}
+
+export interface VisualScene {
+  regions: SceneRegion[];
+  objects: SceneObject[];
+}
+
+function regionCenters(count: number): WorldPoint[] {
+  if (count <= 1) return [{ x: SCENE_WIDTH / 2, y: PROVIDER_RADIUS, z: 315 }];
+  if (count === 2) {
+    return [
+      { x: 310, y: PROVIDER_RADIUS, z: 315 },
+      { x: 690, y: PROVIDER_RADIUS, z: 315 },
+    ];
+  }
+  const columns = Math.min(3, Math.ceil(Math.sqrt(count)));
+  const rows = Math.ceil(count / columns);
+  return Array.from({ length: count }, (_, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    return {
+      x: ((column + 1) * SCENE_WIDTH) / (columns + 1),
+      y: PROVIDER_RADIUS,
+      z: 205 + ((row + 0.5) * 250) / rows,
+    };
+  });
+}
+
+function messageObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
+  const objects = new Map<string, Omit<SceneObject, "position">>();
+  for (const message of entry.messages) {
+    if (!(["assistant", "reasoning"] as string[]).includes(message.role)) continue;
+    objects.set(`message:${message.message_id}:${message.role}`, {
+      id: `message:${message.message_id}:${message.role}`,
+      kind: message.role === "reasoning" ? "reasoning" : "message",
+      label: message.role === "reasoning" ? "Reasoning" : "Message",
+      status: message.ended_at ? "completed" : "running",
+      jobId: message.job_id ?? null,
+      messageId: message.message_id,
+    });
+  }
+  for (const chunk of visualChunks(entry)) {
+    const id = `message:${chunk.messageId}:${chunk.role}`;
+    if (!objects.has(id)) {
+      objects.set(id, {
+        id,
+        kind: chunk.role === "reasoning" ? "reasoning" : "message",
+        label: chunk.role === "reasoning" ? "Reasoning" : "Message",
+        status: "running",
+        jobId: chunk.jobId,
+        messageId: chunk.messageId,
+      });
+    }
+  }
+  return [...objects.values()];
+}
+
+function toolObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
+  return entry.toolCalls.map((tool) => ({
+    id: `tool:${tool.tool_call_id}`,
+    kind: "tool",
+    label: tool.title || tool.name || "Tool",
+    status: tool.status,
+    jobId: tool.job_id ?? (entry.jobs.length === 1 ? entry.jobs[0].job_id : null),
+    messageId: null,
+  }));
+}
+
+export function buildVisualScene(entry: TurnTimeline): VisualScene {
+  const running = entry.jobs.filter((job) => job.status === "running");
+  const stopped = entry.jobs.filter((job) => job.status !== "running");
+  const jobs = [...running, ...stopped];
+  let centers: WorldPoint[];
+  if (running.length === 1) {
+    const stoppedCenters = regionCenters(Math.max(1, stopped.length)).map((point) => ({
+      ...point,
+      y: PROVIDER_RADIUS,
+      z: Math.min(535, point.z + 210),
+    }));
+    centers = [{ x: SCENE_WIDTH / 2, y: PROVIDER_RADIUS, z: 315 }, ...stoppedCenters.slice(0, stopped.length)];
+  } else if (running.length > 1) {
+    const runningCenters = regionCenters(running.length);
+    const stoppedCenters = regionCenters(Math.max(1, stopped.length)).map((point) => ({
+      ...point,
+      z: 545,
+    }));
+    centers = [...runningCenters, ...stoppedCenters.slice(0, stopped.length)];
+  } else {
+    centers = regionCenters(jobs.length);
+  }
+  const regions = jobs.map((job, index): SceneRegion => ({
+    job,
+    center: centers[index],
+    active: job.status === "running",
+  }));
+  const regionByJob = new Map(regions.map((region) => [region.job.job_id, region]));
+  const rawObjects = [...messageObjects(entry), ...toolObjects(entry)];
+  const grouped = new Map<string, typeof rawObjects>();
+  for (const object of rawObjects) {
+    const group = object.jobId && regionByJob.has(object.jobId) ? object.jobId : "unassigned";
+    grouped.set(group, [...(grouped.get(group) ?? []), object]);
+  }
+  const unassignedCenter: WorldPoint = { x: SCENE_WIDTH / 2, y: PROVIDER_RADIUS / 2, z: 545 };
+  const objects: SceneObject[] = [];
+  for (const [group, entries] of grouped) {
+    const center = regionByJob.get(group)?.center ?? unassignedCenter;
+    entries.forEach((object, index) => {
+      const ring = Math.floor(index / 8);
+      const angle = (index % 8) * (Math.PI / 4) - Math.PI / 2;
+      const distance = 112 + ring * 54;
+      objects.push({
+        ...object,
+        position: {
+          x: center.x + Math.cos(angle) * distance,
+          y: PROVIDER_RADIUS / 2,
+          z: center.z + Math.sin(angle) * distance * 0.66,
+        },
+      });
+    });
+  }
+  return { regions, objects };
+}
+
+export type CompletedRecordKind = "input" | "message" | "reasoning" | "tool" | "artifact" | "human" | "final";
 
 export interface CompletedRecord {
   id: string;
-  kind: "message" | "tool";
+  turnId: string;
+  kind: CompletedRecordKind;
   title: string;
   summary: string;
+  body: string;
   endedAt: string;
+  objectId: string | null;
 }
 
-function messageRecord(message: MessageItem): CompletedRecord | null {
-  if (!message.ended_at || !["assistant", "reasoning"].includes(message.role)) {
-    return null;
+function readableValue(value: unknown, depth = 0): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (depth >= 3) return "";
+  if (Array.isArray(value)) return value.map((item) => readableValue(item, depth + 1)).filter(Boolean).join("\n");
+  if (typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => {
+        const content = readableValue(item, depth + 1);
+        return content ? `${key}: ${content}` : "";
+      })
+      .filter(Boolean)
+      .join("\n");
   }
+  return "";
+}
+
+function userInputBody(message: MessageItem): string {
+  const attachments = message.content
+    .filter((block): block is Record<string, unknown> => Boolean(block && typeof block === "object"))
+    .filter((block) => block.type === "resource_link")
+    .map((block) => String(block.name ?? block.uri ?? "Attachment"));
+  return [message.text.trim(), ...attachments.map((name) => `Attachment: ${name}`)].filter(Boolean).join("\n\n");
+}
+
+function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedRecord | null {
+  if (message.role === "user") {
+    const human = message.origin === "human";
+    return {
+      id: `message-${message.id}`,
+      turnId: entry.turn.turn_id,
+      kind: human ? "human" : "input",
+      title: human ? "Human response" : "User input",
+      summary: message.text.trim() || (human ? "Response submitted" : "Input submitted"),
+      body: userInputBody(message),
+      endedAt: message.ended_at ?? message.started_at,
+      objectId: null,
+    };
+  }
+  if (!message.ended_at) return null;
+  if (!(["assistant", "reasoning"] as string[]).includes(message.role)) return null;
+  const final = message.role === "assistant" && entry.turn.response === message.text;
   return {
     id: `message-${message.id}`,
-    kind: "message",
-    title: message.role === "reasoning" ? "Reasoning output" : "Assistant output",
+    turnId: entry.turn.turn_id,
+    kind: final ? "final" : message.role === "reasoning" ? "reasoning" : "message",
+    title: final ? "Final response" : message.role === "reasoning" ? "Reasoning output" : "Assistant output",
     summary: message.text.trim() || "Output completed",
+    body: message.text.trim() || "Output completed",
     endedAt: message.ended_at,
+    objectId: `message:${message.message_id}:${message.role}`,
   };
 }
 
-function toolRecord(tool: ToolCall): CompletedRecord | null {
-  if (!tool.ended_at || !["completed", "failed", "cancelled", "error"].includes(tool.status)) {
-    return null;
-  }
+function toolRecord(turnId: string, tool: ToolCall): CompletedRecord | null {
+  if (!tool.ended_at || !["completed", "failed", "cancelled", "error"].includes(tool.status)) return null;
+  const title = tool.title || tool.name || "Tool call";
+  const content = readableValue(tool.content) || `Status: ${tool.status}`;
   return {
     id: `tool-${tool.tool_call_id}`,
+    turnId,
     kind: "tool",
-    title: tool.title || tool.name || "Tool call",
-    summary: tool.status,
+    title,
+    summary: `${tool.status}${tool.action ? ` · ${tool.action}` : ""}`,
+    body: content,
     endedAt: tool.ended_at,
+    objectId: `tool:${tool.tool_call_id}`,
   };
 }
 
-export function completedRecords(entry: TurnTimeline): CompletedRecord[] {
-  return [
-    ...entry.messages.map(messageRecord).filter((item): item is CompletedRecord => item !== null),
-    ...entry.toolCalls.map(toolRecord).filter((item): item is CompletedRecord => item !== null),
-  ].sort((a, b) => b.endedAt.localeCompare(a.endedAt));
+function artifactRecord(artifact: Artifact): CompletedRecord {
+  return {
+    id: `artifact-${artifact.turn_id}-${artifact.name}`,
+    turnId: artifact.turn_id,
+    kind: "artifact",
+    title: artifact.name,
+    summary: `${artifact.update_mode}${artifact.formatted ? " · formatted" : ""}`,
+    body: artifact.content || "Artifact content is not available.",
+    endedAt: artifact.created_at,
+    objectId: null,
+  };
+}
+
+export function completedRecords(timeline: SessionTimeline | undefined): CompletedRecord[] {
+  if (!timeline) return [];
+  const records: CompletedRecord[] = [];
+  for (const turnId of timeline.order) {
+    const entry = timeline.turns[turnId];
+    if (!entry) continue;
+    records.push(
+      ...entry.messages.map((message) => messageRecord(entry, message)).filter((record): record is CompletedRecord => record !== null),
+      ...entry.toolCalls.map((tool) => toolRecord(turnId, tool)).filter((record): record is CompletedRecord => record !== null),
+      ...(entry.artifacts ?? []).map(artifactRecord),
+      ...entry.humanRequests.map((request): CompletedRecord => ({
+        id: `human-${turnId}-${request.requestId}`,
+        turnId,
+        kind: "human",
+        title: request.title || "Human request",
+        summary: request.closedAt ? "Request closed" : "Waiting for response",
+        body: [request.description, ...request.options.map((option) => `Option: ${option}`)].filter(Boolean).join("\n\n"),
+        endedAt: request.closedAt ?? request.ts,
+        objectId: null,
+      })),
+    );
+    if (!entry.messages.some((message) => message.role === "user") && entry.turn.prompt_summary) {
+      records.push({
+        id: `input-summary-${turnId}`,
+        turnId,
+        kind: "input",
+        title: "User input summary",
+        summary: entry.turn.prompt_summary,
+        body: entry.turn.prompt_summary,
+        endedAt: entry.turn.started_at ?? entry.turn.created_at,
+        objectId: null,
+      });
+    }
+    const finalAlreadyPresent = records.some((record) => record.turnId === turnId && record.kind === "final");
+    if (entry.turn.response && !finalAlreadyPresent) {
+      records.push({
+        id: `final-${turnId}`,
+        turnId,
+        kind: "final",
+        title: "Final response",
+        summary: entry.turn.response,
+        body: entry.turn.response,
+        endedAt: entry.turn.finished_at ?? entry.turn.created_at,
+        objectId: null,
+      });
+    }
+  }
+  return records.sort((left, right) => right.endedAt.localeCompare(left.endedAt));
+}
+
+export function currentUserInput(entry: TurnTimeline): CompletedRecord | null {
+  const message = entry.messages.find((item) => item.role === "user" && item.origin !== "human");
+  if (message) return messageRecord(entry, message);
+  return entry.turn.prompt_summary
+    ? {
+        id: `input-summary-${entry.turn.turn_id}`,
+        turnId: entry.turn.turn_id,
+        kind: "input",
+        title: "User input summary",
+        summary: entry.turn.prompt_summary,
+        body: entry.turn.prompt_summary,
+        endedAt: entry.turn.started_at ?? entry.turn.created_at,
+        objectId: null,
+      }
+    : null;
+}
+
+export function currentFinalResponse(entry: TurnTimeline): CompletedRecord | null {
+  return completedRecords({ turns: { [entry.turn.turn_id]: entry }, order: [entry.turn.turn_id], queue: [] })
+    .find((record) => record.kind === "final") ?? null;
 }
 
 export function jobCounts(entry: TurnTimeline): Record<string, number> {
   const counts: Record<string, number> = {};
-  for (const job of entry.jobs) {
-    counts[job.status] = (counts[job.status] ?? 0) + 1;
-  }
+  for (const job of entry.jobs) counts[job.status] = (counts[job.status] ?? 0) + 1;
   return counts;
 }

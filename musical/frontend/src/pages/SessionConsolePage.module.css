@@ -38,6 +38,22 @@
   display: none;
 }
 
+.visualStage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.visualComposer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 7;
+  pointer-events: auto;
+}
+
 /* 路由级错误（server 参数不存在 / 服务器离线）：内容区顶部提示条 */
 .routeNotice {
   padding: 14px 16px;

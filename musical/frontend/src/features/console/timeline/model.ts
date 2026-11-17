@@ -366,6 +366,7 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     turn_id: (event.turn_id as string | null) ?? "",
     tool_call_id: toolCallId,
     session_id: event.session_id,
+    job_id: typeof data.job_id === "string" ? data.job_id : null,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
     title: (data.title as string | null) ?? null,
     name: typeof data.name === "string" ? data.name : null,
@@ -426,7 +427,12 @@ function applyEvent(
     // 事件信封带 turn_id：优先按它精确归属（2026-11-03 用户反馈：此前忽略
     // turn_id、一律挂到"最新 turn"，事件重放时其他 turn 的工具调用会全部
     // 堆进最新 turn，用户输入被挤到一堆陌生工具调用后面）
-    return upsertToolCall(state, snapshot, frameTurnId, event.ts);
+    return upsertToolCall(
+      state,
+      { ...snapshot, job_id: frameJobId ?? snapshot.job_id ?? null },
+      frameTurnId,
+      event.ts,
+    );
   }
   if (event.event === "human_request") {
     const record = humanRequestFromEvent(event);
@@ -696,6 +702,16 @@ function applyChunk(
   }
   const entry = state.turns[turnId];
   const visualAlreadyApplied = (entry.visualChunks ?? []).some((item) => item.eventId === event.event_id);
+  const visualChunk: VisualChunk = {
+    eventId: event.event_id,
+    messageId,
+    jobId: frameJobId ?? null,
+    role,
+    subagent,
+    blockIndex: typeof data.block_index === "number" ? data.block_index : null,
+    text,
+    ts: event.ts,
+  };
   // 同三元组的闭合消息已在（补拉消息先到、chunk 重放后到的乱序形态）：
   // 已终态的 turn 不再建流式聚合——闭合与 live 互斥；进行中的 turn 保留
   // 「闭合后同 message_id 重新起流」的既有行为
@@ -703,7 +719,19 @@ function applyChunk(
     (item) => item.message_id === messageId && item.role === role && (item.subagent ?? null) === subagent,
   );
   if (closed && isTerminalStatus(entry.turn.status)) {
-    return state;
+    if (visualAlreadyApplied) {
+      return state;
+    }
+    return {
+      ...state,
+      turns: {
+        ...state.turns,
+        [turnId]: {
+          ...entry,
+          visualChunks: [...(entry.visualChunks ?? []), visualChunk].slice(-512),
+        },
+      },
+    };
   }
   const key = liveKey(messageId, role, subagent);
   const existing = entry.live[key];
@@ -722,16 +750,6 @@ function applyChunk(
   } else {
     live = { messageId, role, subagent, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
   }
-  const visualChunk: VisualChunk = {
-    eventId: event.event_id,
-    messageId,
-    jobId: frameJobId ?? null,
-    role,
-    subagent,
-    blockIndex: typeof data.block_index === "number" ? data.block_index : null,
-    text,
-    ts: event.ts,
-  };
   const visualChunks = visualAlreadyApplied
     ? (entry.visualChunks ?? [])
     : [...(entry.visualChunks ?? []), visualChunk].slice(-512);
