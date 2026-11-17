@@ -70,7 +70,8 @@ from urllib.parse import quote
 from aiohttp import web
 
 from podium.api.errors import error_response, not_found
-from podium.appkeys import KEY_STORE
+from podium.appkeys import KEY_DOWNLOAD_GRANTS, KEY_STORE, REQUEST_DOWNLOAD_PATH
+from podium.downloads import issue_download_grant
 
 # Single file read cap (same as the 2 MiB artifact cap; the preview scenario truncates without an error)
 MAX_READ_BYTES = 2 * 1024 * 1024
@@ -469,6 +470,9 @@ async def read_workdir_raw(request: web.Request) -> web.Response:
 
 async def download_file(request: web.Request) -> web.StreamResponse:
     """Download original bytes, for example GET /api/fs/download?workdir=~&path=a.zip."""
+    if request.path == "/api/fs/download-file":
+        target = request[REQUEST_DOWNLOAD_PATH]
+        return await _send_download(request, target, target.name)
     if "session_id" in request.match_info:
         resolved = await _resolve_target(request)
     else:
@@ -485,6 +489,11 @@ async def download_file(request: web.Request) -> web.StreamResponse:
         return resolved
     _, target = resolved
     rel = request.query.get("path") or ""
+    return await _send_download(request, target, rel)
+
+
+async def _send_download(request: web.Request, target: Path, rel: str) -> web.StreamResponse:
+    """Open a regular file, issue a grant or send bounded chunks to the browser."""
     try:
         if not stat.S_ISREG(target.stat().st_mode):
             return not_found(f"target is not a regular file: {rel}")
@@ -494,9 +503,15 @@ async def download_file(request: web.Request) -> web.StreamResponse:
     except PermissionError:
         return error_response(403, "forbidden", "no permission to read this file")
     try:
+        if request.method == "POST":
+            token = issue_download_grant(request.app, target)
+            return web.json_response({"ticket": token}, headers={"Cache-Control": "no-store"})
+        size = os.fstat(source.fileno()).st_size
         response = web.StreamResponse(
             headers={
                 "Content-Type": "application/octet-stream",
+                "Content-Length": str(size),
+                "Cache-Control": "no-store",
                 "Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name, safe='')}",
                 "X-Content-Type-Options": "nosniff",
                 "Content-Security-Policy": "default-src 'none'",
@@ -504,8 +519,13 @@ async def download_file(request: web.Request) -> web.StreamResponse:
         )
         await response.prepare(request)
         # Stream without preview decoding, truncation or compressed-sibling substitution.
-        while chunk := await asyncio.to_thread(source.read, 256 * 1024):
+        remaining = size
+        while remaining:
+            chunk = await asyncio.to_thread(source.read, min(remaining, 256 * 1024))
+            if not chunk:
+                raise OSError("file shortened during download")
             await response.write(chunk)
+            remaining -= len(chunk)
         await response.write_eof()
         return response
     finally:
@@ -514,6 +534,10 @@ async def download_file(request: web.Request) -> web.StreamResponse:
 
 def register_routes(app: web.Application) -> None:
     """Mount the workdir file endpoints (/api/fs*, /api/sessions/{sid}/fs...)."""
+    app[KEY_DOWNLOAD_GRANTS] = {}
+    app.router.add_get("/api/fs/download-file", download_file, allow_head=False)
+    app.router.add_post("/api/fs/download", download_file)
+    app.router.add_post("/api/sessions/{session_id}/fs/download", download_file)
     app.router.add_get("/api/fs/download", download_file)
     app.router.add_get("/api/sessions/{session_id}/fs/download", download_file)
     app.router.add_get("/api/fs", list_server_dir)

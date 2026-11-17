@@ -3,7 +3,7 @@
 // workdir 参数取数：空白草稿页的已选目录，或根外文件的所在目录（Issue #232，
 // §13.4——根外 agent 路径同样可看，浏览根由前端 makePathTarget 统一拆分）。
 
-import { get, getBlob } from "./request";
+import { get, getBlob, send, joinUrl } from "./request";
 import { mimeForImageName } from "../imageTypes";
 import type { FsContentResponse, FsListResponse, ServerEntry } from "./types";
 
@@ -65,12 +65,14 @@ export async function readWorkdirFsRawBlob(server: ServerEntry, workdir: string,
   return mime && blob.type !== mime ? new Blob([blob], { type: mime }) : blob;
 }
 
-/** Download original bytes: readFsDownloadBlob(server, sessionId, "archive.zip"). */
-export function readFsDownloadBlob(server: ServerEntry, sessionId: string, path: string): Promise<Blob> {
-  return getBlob(server, `/api/sessions/${sessionId}/fs/download?path=${encodeURIComponent(path)}`);
+/** Request a native download URL: createFsDownloadUrl(server, sessionId, "archive.zip"). */
+export async function createFsDownloadUrl(server: ServerEntry, sessionId: string, path: string): Promise<string> {
+  const { ticket } = await send<{ ticket: string }>(server, "POST", `/api/sessions/${sessionId}/fs/download?path=${encodeURIComponent(path)}`);
+  return joinUrl(server.baseUrl, `/api/fs/download-file?ticket=${encodeURIComponent(ticket)}`);
 }
 
-/** Download outside a session: readWorkdirFsDownloadBlob(server, "~", "archive.zip"). */
-export function readWorkdirFsDownloadBlob(server: ServerEntry, workdir: string, path: string): Promise<Blob> {
-  return getBlob(server, `/api/fs/download?${new URLSearchParams({ workdir, path }).toString()}`);
+/** Request a native download outside a session: createWorkdirFsDownloadUrl(server, "~", "archive.zip"). */
+export async function createWorkdirFsDownloadUrl(server: ServerEntry, workdir: string, path: string): Promise<string> {
+  const { ticket } = await send<{ ticket: string }>(server, "POST", `/api/fs/download?${new URLSearchParams({ workdir, path }).toString()}`);
+  return joinUrl(server.baseUrl, `/api/fs/download-file?ticket=${encodeURIComponent(ticket)}`);
 }

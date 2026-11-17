@@ -908,3 +908,91 @@ async def test_download_permission_and_missing_root(
             ) as response:
                 assert response.status == 403
                 assert (await response.json())["error"]["code"] == "forbidden"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["session", "workdir"])
+@pytest.mark.parametrize("auth", ["basic", "bearer"])
+async def test_native_download_grant(
+    podium_config: Config, workdir: Path, scope: str, auth: str
+) -> None:
+    """Only an authenticated request can authorize one credential-free file GET."""
+    data = bytes(range(256)) * 12000
+    (workdir / "archive space \u4e2d.zip").write_bytes(data)
+    async with running_podium(authed_config(podium_config)) as pod:
+        sid = await make_fs_session(pod, workdir)
+        route = f"/api/sessions/{sid}/fs/download" if scope == "session" else "/api/fs/download"
+        params = {"workdir": str(workdir), "path": "archive space \u4e2d.zip"}
+        headers = (
+            basic_header(USER, PASSWORD)
+            if auth == "basic"
+            else {"Authorization": f"Bearer {TOKEN}"}
+        )
+        async with aiohttp.ClientSession() as client:
+            async with client.post(pod.base_url + route, params=params) as response:
+                assert response.status == 401
+            async with client.post(
+                pod.base_url + route, params=params, headers=headers
+            ) as response:
+                assert response.status == 200
+                ticket = (await response.json())["ticket"]
+                assert response.headers["Cache-Control"] == "no-store"
+            url = f"{pod.base_url}/api/fs/download-file"
+            async with client.get(url, params={"ticket": ticket, "path": "notes.txt"}) as response:
+                assert response.status == 200
+                assert response.content_length == len(data)
+                assert await response.read() == data
+                assert response.content_disposition.filename == params["path"]
+            async with client.get(url, params={"ticket": ticket}) as response:
+                assert response.status == 401
+            async with client.get(
+                f"{pod.base_url}/api/fs/content", params={**params, "ticket": ticket}
+            ) as response:
+                assert response.status == 401
+
+
+@pytest.mark.asyncio
+async def test_native_download_expired_and_invalid(podium_config: Config, workdir: Path) -> None:
+    """Expired, missing and fabricated grants fail even without global authentication."""
+    from podium.appkeys import KEY_DOWNLOAD_GRANTS
+
+    async with running_podium(podium_config) as pod, aiohttp.ClientSession() as client:
+        async with client.post(
+            f"{pod.base_url}/api/fs/download",
+            params={"workdir": str(workdir), "path": "notes.txt"},
+        ) as response:
+            ticket = (await response.json())["ticket"]
+        _, path = pod.app[KEY_DOWNLOAD_GRANTS][ticket]
+        pod.app[KEY_DOWNLOAD_GRANTS][ticket] = (0, path)
+        for value in [ticket, "invalid", ""]:
+            async with client.get(
+                f"{pod.base_url}/api/fs/download-file", params={"ticket": value}
+            ) as response:
+                assert response.status == 401
+
+
+@pytest.mark.asyncio
+async def test_large_download_headers_before_completion(
+    podium_config: Config, workdir: Path
+) -> None:
+    """A sparse 64 GiB file starts immediately and can be cancelled without reading it whole."""
+    target = workdir / "large.bin"
+    size = 64 * 1024**3
+    with target.open("wb") as source:
+        source.truncate(size)
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as client,
+    ):
+        async with client.post(
+            f"{pod.base_url}/api/fs/download",
+            params={"workdir": str(workdir), "path": target.name},
+        ) as response:
+            ticket = (await response.json())["ticket"]
+        async with client.get(
+            f"{pod.base_url}/api/fs/download-file", params={"ticket": ticket}
+        ) as response:
+            assert response.status == 200
+            assert response.content_length == size
+            assert await response.content.readexactly(1024) == bytes(1024)
+            assert not response.content.at_eof()

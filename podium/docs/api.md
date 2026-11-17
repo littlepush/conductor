@@ -1488,21 +1488,39 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
 ### 13.8 Download original files
 
 `GET /api/sessions/{sid}/fs/download?path=<relative path>` and
-`GET /api/fs/download?workdir=<root>&path=<relative path>` download any readable
-regular file, independently of preview support. For example:
+`GET /api/fs/download?workdir=<root>&path=<relative path>` download readable
+regular files with the existing authentication headers. Example:
 
 ```bash
 curl --get "$PODIUM_URL/api/fs/download" --data-urlencode 'workdir=~' \
   --data-urlencode 'path=archive.zip' --output archive.zip
 ```
 
-Responses stream original bytes as `application/octet-stream` with
-`Content-Disposition: attachment` and an encoded filename. Empty files and files
-larger than 2 MiB are supported without decoding or truncation. Authentication,
-path resolution and containment follow §13.3 and §13.6; missing files and
+For native browser downloads, POST to either of those URLs using the configured
+Basic or Bearer credentials. This opens the file to check availability without
+reading its contents and returns `{ "ticket": "<opaque credential>" }` with
+`Cache-Control: no-store`. Navigate to
+`GET /api/fs/download-file?ticket=<credential>` to download without custom headers.
+The ticket authorizes only the resolved file, expires after 60 seconds, and is
+consumed by the first GET. It cannot authorize other APIs. Expired, missing or
+reused tickets return 401; retry by requesting a new ticket. Restart discards
+outstanding tickets. The server retains at most 1024 ticket records, discarding
+expired records and then the oldest record when necessary. This bounds credential
+storage, not file size. No long-lived password or API token is included in the URL.
+
+The native response has `Content-Disposition: attachment`, an encoded filename,
+`Content-Type: application/octet-stream`, `Content-Length` from the opened file,
+and `Cache-Control: no-store`. There is no application download size limit.
+Bytes stream in chunks of at most 256 KiB without text decoding or preview
+truncation; the browser download manager writes the response instead of the page
+collecting a complete Blob. The size is fixed when the file opens: appended data
+is excluded and shortening the file interrupts the transfer. Cancelling a native
+download closes the request. Tickets are for starting a download, not resuming it.
+
+Path resolution and containment follow §13.3 and §13.6; missing files and
 non-regular files return 404, permission errors return 403. Image preview remains
-on §13.7. File Viewer downloads path targets through these endpoints, including
-files outside the session workdir, and reports download errors using a toast.
+on §13.7. Credential request errors appear in the existing toast; errors after
+native transfer starts are handled by the browser download manager.
 
 ## 14. 用量统计（W7）
 

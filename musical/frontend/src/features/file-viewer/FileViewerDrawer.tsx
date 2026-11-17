@@ -42,8 +42,8 @@ import {
   listWorkdirFs,
   readFsContent,
   readFsRawBlob,
-  readFsDownloadBlob,
-  readWorkdirFsDownloadBlob,
+  createFsDownloadUrl,
+  createWorkdirFsDownloadUrl,
   readWorkdirFsContent,
   readWorkdirFsRawBlob,
 } from "../../lib/api/fs";
@@ -438,10 +438,16 @@ function ContentView({ payload, loading, error, diffText, title, imageContext }:
       } else if (imageContext) {
         if (!imageServer) throw new Error("Server unavailable");
         const { sessionId, workdir, path } = imageContext;
-        const blob = sessionId !== null
-          ? await readFsDownloadBlob(imageServer, sessionId, path)
-          : await readWorkdirFsDownloadBlob(imageServer, workdir, path);
-        saveBlob(blob, baseName(path));
+        const url = sessionId !== null
+          ? await createFsDownloadUrl(imageServer, sessionId, path)
+          : await createWorkdirFsDownloadUrl(imageServer, workdir, path);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = baseName(path);
+        anchor.referrerPolicy = "no-referrer";
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
       } else if (payload?.content != null) {
         saveBlob(new Blob([payload.content], { type: "application/octet-stream" }), payload.name);
       }

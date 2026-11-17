@@ -22,8 +22,8 @@ vi.mock("../../lib/api/fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api/fs")>();
   return {
     ...actual,
-    readFsDownloadBlob: downloadBlob,
-    readWorkdirFsDownloadBlob: downloadWorkdirBlob,
+    createFsDownloadUrl: downloadBlob,
+    createWorkdirFsDownloadUrl: downloadWorkdirBlob,
     readFsRawBlob: (...args: unknown[]) => readFsRawBlob(...args),
   };
 });
@@ -190,9 +190,9 @@ describe("抽屉图片预览", () => {
 
 describe("Original file download", () => {
   it.each(["cs_1", null])("downloads binary files in scope %s", async (sessionId) => {
-    const blob = new Blob([new Uint8Array([80, 75, 0, 255])]);
-    downloadBlob.mockResolvedValue(blob);
-    downloadWorkdirBlob.mockResolvedValue(blob);
+    const url = "https://files.example/api/fs/download-file?ticket=short-lived";
+    downloadBlob.mockResolvedValue(url);
+    downloadWorkdirBlob.mockResolvedValue(url);
     const fx = fixtureData();
     const path = "archive.zip";
     fx.contents[path] = { ...fx.contents["docs/bands.png"], name: path, path };
@@ -202,7 +202,9 @@ describe("Original file download", () => {
     const save = vi.spyOn(URL, "createObjectURL");
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     fireEvent.click(screen.getByLabelText("Download file"));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(blob));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(save).not.toHaveBeenCalled();
+    expect((click.mock.instances[0] as HTMLAnchorElement).href).toBe(url);
     expect(sessionId ? downloadBlob : downloadWorkdirBlob).toHaveBeenCalledWith(expect.objectContaining({ id: "srv_a" }), sessionId ?? fx.workdir, path);
     expect(click).toHaveBeenCalled();
     save.mockRestore();
@@ -213,7 +215,7 @@ describe("Original file download", () => {
 
 it("shows download failures and disables repeated clicks while pending", async () => {
   let rejectDownload!: (error: Error) => void;
-  downloadBlob.mockReturnValue(new Promise<Blob>((_, reject) => { rejectDownload = reject; }));
+  downloadBlob.mockReturnValue(new Promise<string>((_, reject) => { rejectDownload = reject; }));
   const fx = fixtureData();
   fx.contents["docs/bands.png"].name = "empty.txt";
   fx.contents["docs/bands.png"].content = "";

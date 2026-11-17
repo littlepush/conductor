@@ -44,3 +44,9 @@ KEY_WS_BATON_CONNS: web.AppKey = web.AppKey("podium.ws_baton_conns", set)
 
 # Request-level state keys (auth middleware -> the turn context pre-associated by /ws/baton)
 REQUEST_TURN_CTX: web.RequestKey = web.RequestKey("podium.turn_ctx", object)
+
+# Short-lived, single-use file download grants; values contain no file bytes.
+KEY_DOWNLOAD_GRANTS: web.AppKey[dict[str, tuple[float, Path]]] = web.AppKey(
+    "podium.download_grants", dict
+)
+REQUEST_DOWNLOAD_PATH: web.RequestKey = web.RequestKey("podium.download_path", Path)

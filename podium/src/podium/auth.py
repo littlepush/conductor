@@ -32,7 +32,8 @@ import ipaddress
 
 from aiohttp import web
 
-from podium.appkeys import KEY_CONFIG, KEY_TURN_MANAGER, REQUEST_TURN_CTX
+from podium.appkeys import KEY_CONFIG, KEY_TURN_MANAGER, REQUEST_DOWNLOAD_PATH, REQUEST_TURN_CTX
+from podium.downloads import consume_download_grant
 
 WS_BATON_PATH = "/ws/baton"
 # The receiving endpoint of the formatter job channel (the agent POSTs the extracted result with a one-shot submit token)
@@ -206,6 +207,14 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
     # 3) Static assets (paths outside /api and /ws): no auth (W4) — the UI itself contains no data;
     #    all data goes through /api and /ws authed per the existing policy
     if not is_api_or_ws_path(raw_path):
+        return await handler(request)
+
+    # This route accepts only a single-file grant, never a long-lived URL credential.
+    if raw_path == "/api/fs/download-file" and request.method == "GET":
+        path = consume_download_grant(request.app, request.query.get("ticket", ""))
+        if path is None:
+            return _error(401, "unauthorized", "download link expired or invalid; download again")
+        request[REQUEST_DOWNLOAD_PATH] = path
         return await handler(request)
 
     # 4) Public APIs: allowed when no credential is configured (D5); when configured, Basic / Bearer must pass
