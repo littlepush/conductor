@@ -64,3 +64,13 @@ export async function readWorkdirFsRawBlob(server: ServerEntry, workdir: string,
   const mime = mimeForImageName(path);
   return mime && blob.type !== mime ? new Blob([blob], { type: mime }) : blob;
 }
+
+/** Download original bytes: readFsDownloadBlob(server, sessionId, "archive.zip"). */
+export function readFsDownloadBlob(server: ServerEntry, sessionId: string, path: string): Promise<Blob> {
+  return getBlob(server, `/api/sessions/${sessionId}/fs/download?path=${encodeURIComponent(path)}`);
+}
+
+/** Download outside a session: readWorkdirFsDownloadBlob(server, "~", "archive.zip"). */
+export function readWorkdirFsDownloadBlob(server: ServerEntry, workdir: string, path: string): Promise<Blob> {
+  return getBlob(server, `/api/fs/download?${new URLSearchParams({ workdir, path }).toString()}`);
+}

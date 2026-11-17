@@ -60,10 +60,12 @@ auth).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -465,8 +467,55 @@ async def read_workdir_raw(request: web.Request) -> web.Response:
     return _read_raw_payload(root, target, rel)
 
 
+async def download_file(request: web.Request) -> web.StreamResponse:
+    """Download original bytes, for example GET /api/fs/download?workdir=~&path=a.zip."""
+    if "session_id" in request.match_info:
+        resolved = await _resolve_target(request)
+    else:
+        raw = request.query.get("workdir") or ""
+        if not raw:
+            return error_response(400, "bad_request", "missing workdir parameter")
+        resolved = await _resolve_root_and_target(
+            raw,
+            _normalize_workdir(raw),
+            request.query.get("path") or "",
+            "only relative paths inside this workdir are allowed",
+        )
+    if isinstance(resolved, web.Response):
+        return resolved
+    _, target = resolved
+    rel = request.query.get("path") or ""
+    try:
+        if not stat.S_ISREG(target.stat().st_mode):
+            return not_found(f"target is not a regular file: {rel}")
+        source = await asyncio.to_thread(target.open, "rb")
+    except (FileNotFoundError, NotADirectoryError):
+        return not_found(f"path not found: {rel}")
+    except PermissionError:
+        return error_response(403, "forbidden", "no permission to read this file")
+    try:
+        response = web.StreamResponse(
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name, safe='')}",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'",
+            }
+        )
+        await response.prepare(request)
+        # Stream without preview decoding, truncation or compressed-sibling substitution.
+        while chunk := await asyncio.to_thread(source.read, 256 * 1024):
+            await response.write(chunk)
+        await response.write_eof()
+        return response
+    finally:
+        source.close()
+
+
 def register_routes(app: web.Application) -> None:
     """Mount the workdir file endpoints (/api/fs*, /api/sessions/{sid}/fs...)."""
+    app.router.add_get("/api/fs/download", download_file)
+    app.router.add_get("/api/sessions/{session_id}/fs/download", download_file)
     app.router.add_get("/api/fs", list_server_dir)
     app.router.add_get("/api/fs/browse", list_workdir_dir)
     app.router.add_get("/api/fs/content", read_workdir_content)

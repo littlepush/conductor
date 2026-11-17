@@ -15,11 +15,13 @@ import os
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import IO, Any
 
 import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
+from podium.config import Config
 
 USER = "alice"
 PASSWORD = "wonderland"
@@ -821,3 +823,88 @@ async def test_workdir_raw_serves_image_bytes(podium_config, workdir) -> None:
             ) as resp:
                 assert resp.status == 400
                 assert (await resp.json())["error"]["code"] == "bad_request"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope", ["session", "workdir"])
+async def test_download_original_bytes(podium_config: Config, workdir: Path, scope: str) -> None:
+    """Download bytes without preview limits or encoding changes in both scopes."""
+    samples = {
+        "archive space \u4e2d.zip": b"PK\x03\x04\x00" + bytes(range(256)) * 10000,
+        "empty.txt": b"",
+        "large.txt": b"a" * (TWO_MIB + 13),
+        "latin.txt": b"caf\xe9\r\n",
+    }
+    for name, data in samples.items():
+        (workdir / name).write_bytes(data)
+    async with running_podium(podium_config) as pod:
+        sid = await make_fs_session(pod, workdir)
+        url = (
+            f"{pod.base_url}/api/sessions/{sid}/fs/download"
+            if scope == "session"
+            else f"{pod.base_url}/api/fs/download"
+        )
+        async with aiohttp.ClientSession() as client:
+            for name, data in samples.items():
+                params = {"path": name}
+                if scope == "workdir":
+                    params["workdir"] = str(workdir)
+                async with client.get(url, params=params) as response:
+                    assert response.status == 200
+                    assert await response.read() == data
+                    assert response.content_disposition.type == "attachment"
+                    assert response.content_disposition.filename == name
+                    assert response.content_type == "application/octet-stream"
+            for path, status in [
+                ("missing.zip", 404),
+                ("sub", 404),
+                ("../outside/secret.txt", 400),
+                ("link_out/secret.txt", 400),
+            ]:
+                params = {"path": path}
+                if scope == "workdir":
+                    params["workdir"] = str(workdir)
+                async with client.get(url, params=params) as response:
+                    assert response.status == status
+
+
+@pytest.mark.asyncio
+async def test_download_requires_authentication(podium_config: Config, workdir: Path) -> None:
+    """Both download routes use the existing authentication middleware."""
+    async with running_podium(authed_config(podium_config)) as pod:
+        sid = await make_fs_session(pod, workdir)
+        async with aiohttp.ClientSession() as client:
+            for route in ["/api/fs/download", f"/api/sessions/{sid}/fs/download"]:
+                params = {"workdir": str(workdir), "path": "notes.txt"}
+                async with client.get(pod.base_url + route, params=params) as response:
+                    assert response.status == 401
+                async with client.get(
+                    pod.base_url + route, params=params, headers=basic_header(USER, PASSWORD)
+                ) as response:
+                    assert response.status == 200
+                    assert await response.read() == (workdir / "notes.txt").read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_download_permission_and_missing_root(
+    podium_config: Config, workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Download failures retain the standard API error shape."""
+    original_open = Path.open
+
+    def denied_open(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
+        if path == workdir / "notes.txt":
+            raise PermissionError("denied")
+        return original_open(path, *args, **kwargs)
+
+    async with running_podium(podium_config) as pod:
+        monkeypatch.setattr(Path, "open", denied_open)
+        async with aiohttp.ClientSession() as client:
+            async with client.get(f"{pod.base_url}/api/fs/download") as response:
+                assert response.status == 400
+            async with client.get(
+                f"{pod.base_url}/api/fs/download",
+                params={"workdir": str(workdir), "path": "notes.txt"},
+            ) as response:
+                assert response.status == 403
+                assert (await response.json())["error"]["code"] == "forbidden"

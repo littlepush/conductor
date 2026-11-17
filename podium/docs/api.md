@@ -1481,6 +1481,25 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
 - 会话不存在 → 404；目标不是普通文件（目录等）→ 404；权限错误 → 403
   `forbidden`；鉴权同 §1.1。
 
+### 13.8 Download original files
+
+`GET /api/sessions/{sid}/fs/download?path=<relative path>` and
+`GET /api/fs/download?workdir=<root>&path=<relative path>` download any readable
+regular file, independently of preview support. For example:
+
+```bash
+curl --get "$PODIUM_URL/api/fs/download" --data-urlencode 'workdir=~' \
+  --data-urlencode 'path=archive.zip' --output archive.zip
+```
+
+Responses stream original bytes as `application/octet-stream` with
+`Content-Disposition: attachment` and an encoded filename. Empty files and files
+larger than 2 MiB are supported without decoding or truncation. Authentication,
+path resolution and containment follow §13.3 and §13.6; missing files and
+non-regular files return 404, permission errors return 403. Image preview remains
+on §13.7. File Viewer downloads path targets through these endpoints, including
+files outside the session workdir, and reports download errors using a toast.
+
 ## 14. 用量统计（W7）
 
 `GET /api/stats?daily_days=7|30` —— 只读聚合，鉴权同对外 API（§1.1）。

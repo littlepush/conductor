@@ -42,6 +42,8 @@ import {
   listWorkdirFs,
   readFsContent,
   readFsRawBlob,
+  readFsDownloadBlob,
+  readWorkdirFsDownloadBlob,
   readWorkdirFsContent,
   readWorkdirFsRawBlob,
 } from "../../lib/api/fs";
@@ -426,22 +428,28 @@ function ContentView({ payload, loading, error, diffText, title, imageContext }:
       void navigator.clipboard?.writeText(payload.content).then(() => showToast("copied")).catch(() => undefined);
     }
   };
+  const [downloading, setDownloading] = useState(false);
   const download = async () => {
-    if (isImage) {
-      // 图片：真实态字节就在手里（raw 端点的 Blob）；fixture 态从 dataURL
-      // 解码——都不走 objectURL 反取（fetch 对 blob:/data: 的行为不可靠）
-      const blob =
-        imageQuery.data ??
-        (imageContext?.fixtureUrl ? await dataUrlToBlob(imageContext.fixtureUrl) : null);
-      if (blob) {
-        saveBlob(blob, payload?.name ?? "image");
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      if (imageContext?.fixtureUrl) {
+        saveBlob(await dataUrlToBlob(imageContext.fixtureUrl), payload?.name ?? "file");
+      } else if (imageContext) {
+        if (!imageServer) throw new Error("Server unavailable");
+        const { sessionId, workdir, path } = imageContext;
+        const blob = sessionId !== null
+          ? await readFsDownloadBlob(imageServer, sessionId, path)
+          : await readWorkdirFsDownloadBlob(imageServer, workdir, path);
+        saveBlob(blob, baseName(path));
+      } else if (payload?.content != null) {
+        saveBlob(new Blob([payload.content], { type: "application/octet-stream" }), payload.name);
       }
-      return;
+    } catch (error) {
+      showToast(`Download failed: ${errorText(error)}`);
+    } finally {
+      setDownloading(false);
     }
-    if (!payload?.content) {
-      return;
-    }
-    saveBlob(new Blob([payload.content], { type: "application/octet-stream" }), payload.name);
   };
 
   return (
@@ -475,7 +483,7 @@ function ContentView({ payload, loading, error, diffText, title, imageContext }:
           >
             <Icon name="copy" size={13} />
           </button>
-          <button type="button" className={styles.actionBtn} aria-label="Download file" onClick={() => void download()}>
+          <button type="button" className={styles.actionBtn} aria-label="Download file" disabled={downloading} onClick={() => void download()}>
             <Icon name="download" size={13} />
           </button>
         </div>

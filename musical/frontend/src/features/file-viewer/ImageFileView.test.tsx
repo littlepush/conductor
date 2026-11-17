@@ -9,12 +9,21 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("../../components/toastStore", () => ({ showToast: toast }));
+
+const downloadBlob = vi.hoisted(() => vi.fn());
+const downloadWorkdirBlob = vi.hoisted(() => vi.fn());
+
+
 const readFsRawBlob = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/api/fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api/fs")>();
   return {
     ...actual,
+    readFsDownloadBlob: downloadBlob,
+    readWorkdirFsDownloadBlob: downloadWorkdirBlob,
     readFsRawBlob: (...args: unknown[]) => readFsRawBlob(...args),
   };
 });
@@ -27,6 +36,7 @@ vi.mock("../../stores/servers", () => ({
 import type { FileViewerFixtureData } from "../console/consoleFixture";
 import type { PathTarget } from "../../stores/fileViewer";
 import { isImageName, mimeForImageName } from "../../lib/imageTypes";
+import { ApiError } from "../../lib/api/request";
 import { DrawerBody } from "./FileViewerDrawer";
 
 // jsdom 缺 ResizeObserver：ScrollViewport 挂载时需要，桩成空实现
@@ -175,4 +185,43 @@ describe("抽屉图片预览", () => {
     });
     click.mockRestore();
   });
+});
+
+
+describe("Original file download", () => {
+  it.each(["cs_1", null])("downloads binary files in scope %s", async (sessionId) => {
+    const blob = new Blob([new Uint8Array([80, 75, 0, 255])]);
+    downloadBlob.mockResolvedValue(blob);
+    downloadWorkdirBlob.mockResolvedValue(blob);
+    const fx = fixtureData();
+    const path = "archive.zip";
+    fx.contents[path] = { ...fx.contents["docs/bands.png"], name: path, path };
+    const client = new QueryClient();
+    render(<QueryClientProvider client={client}><DrawerBody target={{ ...pathTarget(), sessionId, path }} serverName="alpha" fixtureFs={fx} /></QueryClientProvider>);
+    await screen.findByText(/binary file/);
+    const save = vi.spyOn(URL, "createObjectURL");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    fireEvent.click(screen.getByLabelText("Download file"));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(blob));
+    expect(sessionId ? downloadBlob : downloadWorkdirBlob).toHaveBeenCalledWith(expect.objectContaining({ id: "srv_a" }), sessionId ?? fx.workdir, path);
+    expect(click).toHaveBeenCalled();
+    save.mockRestore();
+    click.mockRestore();
+  });
+});
+
+
+it("shows download failures and disables repeated clicks while pending", async () => {
+  let rejectDownload!: (error: Error) => void;
+  downloadBlob.mockReturnValue(new Promise<Blob>((_, reject) => { rejectDownload = reject; }));
+  const fx = fixtureData();
+  fx.contents["docs/bands.png"].name = "empty.txt";
+  fx.contents["docs/bands.png"].content = "";
+  renderBody({ ...fx, blobs: undefined });
+  const button = screen.getByLabelText("Download file") as HTMLButtonElement;
+  fireEvent.click(button);
+  expect(button.disabled).toBe(true);
+  rejectDownload(new ApiError(404, "not_found", "File no longer exists"));
+  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("Download failed:")));
+  expect(button.disabled).toBe(false);
 });
