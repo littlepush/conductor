@@ -7,6 +7,7 @@
 // jsdom 没有布局，clientWidth / scrollWidth 一律用 Object.defineProperty
 // 打桩；ResizeObserver 也是 jsdom 缺的浏览器 API，打桩后由用例手动触发回调。
 
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,6 +62,16 @@ afterEach(() => {
 });
 
 describe("HorizontalScroll 横向滚动容器", () => {
+  it("overrides global containment only for the vertical axis", () => {
+    // jsdom cannot exercise scroll chaining. Check the CSS contract here and
+    // verify actual wheel input in the browser before merging (Issue #252).
+    const scrollCss = readFileSync("src/components/HorizontalScroll.module.css", "utf8");
+    const rule = scrollCss.match(/\.scroller:global\(\.overlay-scroll\)\s*\{([^}]+)\}/)?.[1];
+    expect(rule).toBeDefined();
+    expect(rule).toContain("overscroll-behavior-x: contain;");
+    expect(rule).toContain("overscroll-behavior-y: auto;");
+  });
+
   it("内容不超出时滑块不出现", () => {
     const { scroller, thumb } = renderScroll(400, 200);
     expect(thumb.style.display).toBe("none");

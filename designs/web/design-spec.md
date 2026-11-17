@@ -146,6 +146,7 @@ default（`accent`）/ hover（下划线）。列表行 hover 时整行提亮。
 - 移动端页面同样适用（2026-11-15，Issue #222 补记）：移动端原生滚动条一律用 `.overlay-scroll` 隐藏；触屏设备靠手势滚动，不要求浮动拇指（既有移动端实现即此口径，本次只是把漏网的容器补齐）。
 - 滚动容器归属：S2 消息区滚动的是 timeline 视口（顶栏和输入区之间的中列区域），拇指贴视口右缘、内缩 2px，不跟 800 内容列的右缘；侧栏会话列表、右侧面板内容各自独立滚动。S3 设置页由右侧内容区统一滚动；统计页 provider 列表随内容展开，不再套第二层滚动。编排画布是自由平移，没有滚动条。
 - 页面级保护：应用全部滚动都发生在内部滚动容器，页面本身不滚动，且必须由 CSS 强制，不能只靠约定。html / body 设 `overflow: hidden`（任何缺陷导致的 body 溢出都不会推动布局宽度，2026-11-09，Issue #86：mermaid 渲染顶出页面级滚动条引发整页抖动）加 `overscroll-behavior: none`（触屏设备上整页不可被手指拖动回弹，2026-11-15，Issue #240：iPad 上整页可被拖出内容范围）；内部滚动容器统一挂 `.overlay-scroll`，该类除隐藏原生滚动条外设 `overscroll-behavior: contain`，容器滚到头后剩余惯性不传递给页面；html 元素的原生滚动条按本节规范隐藏（`scrollbar-width: none` + `::-webkit-scrollbar` 置零）。
+- 嵌套横向滚动：代码块、表格等使用共用 `HorizontalScroll`，设置 `overscroll-behavior-x: contain` 与 `overscroll-behavior-y: auto`，纵向滚轮和触屏手势继续传给外层滚动视口。该规则优先于 `.overlay-scroll` 的双轴限制，外层视口负责在纵向边界处限制滚动传递（2026-11-17，Issue #252）。
 
 ### 语法高亮（文件查看、代码块）
 

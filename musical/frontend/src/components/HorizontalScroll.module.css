@@ -11,6 +11,13 @@
   overflow-x: auto;
 }
 
+/* Override the global two-axis containment even when base.css loads later.
+   Vertical wheel and touch input must reach the parent scroll viewport. */
+.scroller:global(.overlay-scroll) {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
 .thumb {
   position: absolute;
   bottom: 2px;
