@@ -401,10 +401,13 @@ def test_reference_cycle_rejected_at_write_time() -> None:
     assert any("form a cycle" in error for error in errors)
 
 
-def test_expanded_totals_are_capped() -> None:
-    ids = [f"s{i}" for i in range(13)]
+@pytest.mark.parametrize("child_step_count", [13, 17, 40])
+def test_expanded_step_count_has_no_fixed_limit(child_step_count: int) -> None:
+    """Sub-template composition may exceed sixteen total steps."""
+    ids = [f"s{i}" for i in range(child_step_count)]
     child = {
         "name": "big",
+        "inputs": ["task"],
         "entry": ids[0],
         "steps": {
             step_id: (
@@ -418,9 +421,30 @@ def test_expanded_totals_are_capped() -> None:
     assert _validate(child) == []
     body = parent_body()
     body["steps"]["work"]["template_ref"] = "big"
-    # 4 parent steps + 13 child steps exceed the 16-step cap
-    errors = _validate(body, loader_of(big=child))
-    assert any("must not exceed 16 steps" in error for error in errors)
+    assert _validate(body, loader_of(big=child)) == []
+
+
+def test_expanded_routing_rule_limit_is_preserved() -> None:
+    """Removing the step limit does not change the routing rule limit."""
+    child = {
+        "name": "big",
+        "inputs": ["task"],
+        "entry": "s0",
+        "steps": {
+            f"s{index}": {
+                "provider": "fake",
+                "config": "work",
+                "routing": [{"when": True, "to": "end"}],
+            }
+            for index in range(64)
+        },
+    }
+    assert _validate(child) == []
+    body = parent_body()
+    body["steps"]["work"]["template_ref"] = "big"
+    assert _validate(body, loader_of(big=child)) == [
+        "the expanded template must not exceed 64 routing rules in total, got 69"
+    ]
 
 
 def test_template_inputs_declaration_rules() -> None:

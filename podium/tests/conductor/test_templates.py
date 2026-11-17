@@ -1144,15 +1144,10 @@ def test_max_resume_depth_field() -> None:
 
 
 def test_name_and_limits() -> None:
-    """A template name with a __ prefix is rejected; the step count / rule count caps are enforced."""
+    """Reserved template names and excessive routing rules are rejected."""
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template({**make_body(), "name": "__single__"})
     assert "__" in "".join(exc_info.value.errors)
-
-    big_steps = {f"s{i:02d}": {"provider": "fake", "config": "c"} for i in range(17)}
-    with pytest.raises(TemplateInvalid) as exc_info:
-        validate_template({**make_body(), "steps": big_steps, "entry": "s00"})
-    assert "16" in "".join(exc_info.value.errors)
 
     many_rules = [
         {"when": [{"output": "v", "op": "match", "value": f"值{i}"}], "to": "end"}
@@ -1175,6 +1170,13 @@ def test_name_and_limits() -> None:
         make_body(step_a={"provider": "fake", "config": "c", "format_retries": 3}),
         "format_retries",
     )
+
+
+@pytest.mark.parametrize("step_count", [17, 100])
+def test_step_count_has_no_fixed_limit(step_count: int) -> None:
+    """Templates with more than sixteen steps pass write-time validation."""
+    steps = {f"s{i:03d}": {"provider": "fake", "config": "work"} for i in range(step_count)}
+    validate_template({**make_body(), "steps": steps, "entry": "s000"})
 
 
 def test_entry_and_terminal_reachability() -> None:

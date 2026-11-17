@@ -73,7 +73,6 @@ STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 RESERVED_STEP_IDS = frozenset({"main", "_main", "failed", "end"})
 # The __formatter suffix is reserved for the slot naming of formatter executions (<step_id>__formatter)
 FORMATTER_SLOT_SUFFIX = "__formatter"
-MAX_STEPS = 16
 MAX_RULES = 64
 LOOP_LIMIT_RANGE = (1, 10)
 FORMAT_RETRIES_RANGE = (0, 2)
@@ -1656,8 +1655,6 @@ def validate_template(
     if not isinstance(steps, dict) or not steps:
         errors.append("steps must be a non-empty object")
         steps = {}
-    elif len(steps) > MAX_STEPS:
-        errors.append(f"the step count must not exceed {MAX_STEPS}, got {len(steps)}")
 
     artifact_writers: dict[str, list[str]] = {}  # key -> writer step list
     artifact_owner: dict[str, str] = {}  # key -> first declaring step
@@ -2260,12 +2257,7 @@ def validate_template(
             cycle = find_reference_cycle(body, name, ref_loader)
             if cycle is not None:
                 errors.append("the sub-template references form a cycle: " + " -> ".join(cycle))
-        expanded_steps, expanded_rules = expansion_totals(body, ref_loader)
-        if expanded_steps > MAX_STEPS:
-            errors.append(
-                f"the expanded template must not exceed {MAX_STEPS} steps in total,"
-                f" got {expanded_steps}"
-            )
+        _, expanded_rules = expansion_totals(body, ref_loader)
         if expanded_rules > MAX_RULES:
             errors.append(
                 f"the expanded template must not exceed {MAX_RULES} routing rules in total,"

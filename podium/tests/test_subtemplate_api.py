@@ -148,6 +148,57 @@ async def publish(pod, tmp_path, template: str, text: str = "develop") -> tuple[
 
 
 @pytest.mark.asyncio
+async def test_large_templates_validate_save_update_and_execute(podium_config, tmp_path) -> None:
+    """Flat and repeated child templates can exceed sixteen steps through the API."""
+    child = {
+        "name": "LargeChild",
+        "entry": "s0",
+        "steps": {
+            f"s{index}": {
+                "provider": "fake",
+                "config": "work",
+                "routing": [{"when": True, "to": f"s{index + 1}" if index < 16 else "end"}],
+            }
+            for index in range(17)
+        },
+    }
+    parent = {
+        "name": "LargeParent",
+        "entry": "first",
+        "steps": {
+            "first": {
+                "type": "sub_template",
+                "template_ref": "LargeChild",
+                "routing": [{"when": True, "to": "second"}],
+            },
+            "second": {"type": "sub_template", "template_ref": "LargeChild"},
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        for template in (child, parent):
+            status, report = await request_json("POST", f"{base}/validate", json=template)
+            assert status == 200
+            assert report["errors"] == []
+            assert report["issues"] == []
+            status, _ = await request_json("POST", base, json=template)
+            assert status == 201
+        # Updating the child also checks every referencing parent.
+        child["steps"]["s0"]["config"] = "updated work"
+        for template in (child, parent):
+            status, _ = await request_json("PUT", f"{base}/{template['name']}", json=template)
+            assert status == 200
+        install_runner(pod, {}, {})
+        status, body = await publish(pod, tmp_path, "LargeParent")
+        assert status == 202
+        row = await wait_turn(pod.store, body["turn_id"])
+        assert row["status"] == "completed"
+        snapshot = json.loads(row["template_json"])
+        for step in snapshot["steps"].values():
+            assert len(step["template"]["steps"]) == 17
+
+
+@pytest.mark.asyncio
 async def test_parent_rejects_missing_reference_and_bad_mappings(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
