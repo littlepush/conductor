@@ -66,7 +66,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `input_values` | 字符串列表 | 否 | 仅 human 步骤支持：属于**第一个 enum 输出条目**取值域的值（至少一项、不重复）；人工选中其中任一值时，同一 job 的等待切换为补充文本段（两段式，§7.5）。不声明 = 单段模式（现状行为） |
 | `input_config` | 字符串 | 否 | 仅 human 步骤支持：补充文本段的提示文案（第二段等待的横幅标题）；声明 `input_values` 时必填非空，未声明时不得出现 |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
-| `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
+| `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入，不生成子模板本地的「输入信息」段 |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
 | `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。三种步骤通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
 | `template_ref` | 字符串 | sub_template 步骤必填 | 引用的已保存模板名（§4.4.2）。保存时校验该模板存在；被引用模板允许删除，删除后父模板保留名称引用，用该父模板接受新任务时按引用不存在拒绝 |
@@ -398,11 +398,16 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
   "type": "sub_template",
   "template_ref": "CodeReview",
   "inputs": {"task": "each.item"},
+  "extra_inputs": ["find_problem.step_response"],
   "routing": [{"when": true, "to": "each"}]
 }
 ```
 
-被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / extra_inputs / items / watch / limit / default_value / input_values / input_config；允许声明 `step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
+被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / items / watch / limit / default_value / input_values / input_config；允许声明 `extra_inputs`、`step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
+
+`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in declaration order under generic `Additional input N` headings. The assembled text does not include artifact keys, parent step names, or namespaces. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
+
+Every agent step in that call receives the same assembled user input. A nested call inherits that text and appends only its own selected contents. The root turn input and sibling calls remain unchanged. The call job saves the assembled text as a standard text block before the child entry becomes active, and continuation follows the saved transition link and job id to restore the exact call. If a configured call has already entered its child flow but the saved text is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again. Calls without `extra_inputs` inherit the owning template's user input and keep the existing storage form.
 
 **调用与 agent 历史**：每次进入该步骤都是一次独立调用，内部步骤、输入、产物、转移和激活记录使用独立命名空间（如 `work#1#coding`）。独立调用不要求新建 agent 历史。进入该步骤的 transition 使用 `conversation: "reuse"`（默认）时，各内部 agent 步骤沿用该调用位置上一次使用的各自历史；使用 `conversation: "new"` 时，整个子模板调用改用新的历史，所有内部步骤从新历史开始。子模板内部的 transition 也可以为自己的目标选择 New / Reuse。不同调用位置互不复用；同一个 Conductor session 的后续 turn 可以复用该位置的历史。整个调用仍在同一个 Conductor turn 内运行。
 
@@ -1111,7 +1116,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
 | 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（内置布尔条目 loop）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；模板级 `max_parallel` 必须是 1–8 的整数；同一分流轮的目标之间（同表规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
-| 子模板 | `sub_template` 步骤：`template_ref` 必填且指向已保存模板；步骤级 `inputs` 映射的键集合与被引用模板声明的模板级 `inputs` 完全一致（多映射、少映射均拒绝），映射值必须是本模板产物池中存在写入方的 key；引用链无循环；展开后步骤数量无固定上限，规则总数 ≤ 64；模板级 `inputs` 每项匹配步骤名规则、不重复、不与 outputs 条目名冲突；sub_template 步骤不得声明 config / provider 等执行字段（§4.4.2 列表）。更新被引用模板时所有直接 / 间接父模板按写入后状态复检，违例拒绝写入 |
+| 子模板 | `sub_template` 步骤：`template_ref` 必填且指向已保存模板；步骤级 `inputs` 映射的键集合与被引用模板声明的模板级 `inputs` 完全一致（多映射、少映射均拒绝），映射值必须是本模板产物池中存在写入方的 key；`extra_inputs` 使用本表普通读写规则，不要求被引用模板声明输入；引用链无循环；展开后步骤数量无固定上限，规则总数 ≤ 64；模板级 `inputs` 每项匹配步骤名规则、不重复、不与 outputs 条目名冲突；sub_template 步骤不得声明 config / provider 等执行字段（§4.4.2 列表）。更新被引用模板时所有直接 / 间接父模板按写入后状态复检，违例拒绝写入 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
 | 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
@@ -1279,6 +1284,7 @@ manual_review）。业务收尾 manual_review 完成即成功收尾。
 | `artifact_not_found` | 声明了条目但 job 无 assistant 消息可写入 | 运行期（已交付） |
 | `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |
 | `sub_template_snapshot_missing` | sub_template 步骤缺少内嵌模板副本（快照损坏的运行期防御） | 运行期 |
+| `sub_template_input_missing` | configured sub-template call entered its child flow without the saved assembled user input | 运行期 |
 | `template_ref_missing` | 接受任务时名称引用无法解析（被引用模板已删除） | 任务发布（api.md §4.1 / §4.2） |
 | `no_transition` | 步骤完成后路由规则全部未命中且无默认规则 | 运行期（v3） |
 | `join_deadlock` | 分流分支互相等待成环、无法推进（错误信息列出等待中的步骤及其阻塞来源） | 运行期（T2 分流交付） |

@@ -131,6 +131,8 @@ The saved-template call controls are specified by these editable Penpot boards o
 | S3.3.8 Template inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Inputs](screens/S3.3.8-sub-template-inputs.png) |
 | S3.3.9 States and mobile | `05b9aaf9-3994-8062-8008-f51b220d63c6` | [States](screens/S3.3.9-sub-template-states.png) |
 
+S3.3.6 places the shared artifact picker under Inputs before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
+
 Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 
 | Board | ID | Export |
@@ -138,4 +140,4 @@ Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 | S3.3.10 Transition conversation | `a408edec-5827-8078-8008-f53229da1a6e` | [Transition](screens/S3.3.10-transition-conversation.png) |
 | S3.3.11 Mobile transition | `fb34fdd6-5951-8011-8008-f534c01b54d4` | [Mobile interaction](screens/S3.3.11-mobile-transition.png) |
 
-Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.9 documents missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.
+Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.9 documents selected-input, missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.
