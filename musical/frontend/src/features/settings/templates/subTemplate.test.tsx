@@ -33,12 +33,26 @@ describe("sub-template editing", () => {
     expect((serializeTemplateDraft(draft).steps as Record<string, object>).work).not.toHaveProperty("inputs");
     expect(templateArtifactOptions(parseTemplateBody(body)).map((x) => x.value)).toContain("request");
   });
+  it("round-trips selected call inputs and shows them before input mapping", () => {
+    const source = { ...body, steps: {
+      prepare: { provider: "p", config: "Prepare" },
+      work: { ...body.steps.work, extra_inputs: ["prepare.step_response"] },
+    } };
+    const draft = parseTemplateBody(source);
+    expect(serializeTemplateDraft(draft)).toEqual(source);
+    const patch = vi.fn();
+    render(<StepInspector draft={draft} step={draft.steps[1]} templates={[child]} metadata={null} tab="io" onTabChange={vi.fn()} onPatchStep={patch} onRemoveStep={vi.fn()} />);
+    const inputs = screen.getByText("Inputs");
+    const mapping = screen.getByText("Input mapping");
+    expect(inputs.compareDocumentPosition(mapping) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: /prepare\.step_response/ })).toBeTruthy();
+  });
   it("removes incompatible source fields on explicit type changes", () => {
     const draft = parseTemplateBody({ name: "A", entry: "a", steps: { a: { provider: "p", config: "Do work", outputs: [{ name: "x", format: { type: "string" } }], workdir: "/work", extra_inputs: ["old"], timeout_seconds: 20 } } });
     draft.steps[0] = patchStepDraft(draft.steps[0], { type: "sub_template", templateRef: "CodeReview", inputBindings: { task: "request" } });
-    expect((serializeTemplateDraft(draft).steps as Record<string, object>).a).toEqual({ type: "sub_template", template_ref: "CodeReview", inputs: { task: "request" }, outputs: [{ name: "x", format: { type: "string" } }] });
+    expect((serializeTemplateDraft(draft).steps as Record<string, object>).a).toEqual({ type: "sub_template", template_ref: "CodeReview", inputs: { task: "request" }, extra_inputs: ["old"], outputs: [{ name: "x", format: { type: "string" } }] });
     draft.steps[0] = patchStepDraft(draft.steps[0], { type: "agent", provider: "p", config: "New" });
-    expect((serializeTemplateDraft(draft).steps as Record<string, object>).a).toEqual({ provider: "p", config: "New", outputs: [{ name: "x", format: { type: "string" } }] });
+    expect((serializeTemplateDraft(draft).steps as Record<string, object>).a).toEqual({ provider: "p", config: "New", extra_inputs: ["old"], outputs: [{ name: "x", format: { type: "string" } }] });
   });
   it("renames builtin mapping sources with their writer", () => {
     const draft = parseTemplateBody({ ...body, steps: { each: { type: "for_each", items: "tasks" }, work: { ...body.steps.work, inputs: { task: "each.item" } } } });

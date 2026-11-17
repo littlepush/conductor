@@ -571,9 +571,9 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
 
   return (
     <div className={styles.tabBody}>
-      {step.type === "sub_template" ? <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} /> : <>
       <div className={styles.sectionTitle}>Inputs</div>
-      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} /></>}
+      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
+      {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
       {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}

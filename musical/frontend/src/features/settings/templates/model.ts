@@ -413,7 +413,7 @@ function editedSource(source: SourceState | undefined, patch: object): SourceSta
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
   if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
-    patch = { config: "", extraInputs: [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
+    patch = { config: "", extraInputs: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputs : [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
       agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,
       formatRetries: ["agent", "sub_template"].includes(patch.type) ? step.formatRetries : undefined, onHumanRequest: undefined, conversationScope: undefined,
       items: undefined, detector: undefined, defaultValue: undefined, inputValues: undefined,
@@ -618,6 +618,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     record.type = "sub_template";
     record.template_ref = step.templateRef ?? "";
     if (step.inputBindings && Object.keys(step.inputBindings).length) record.inputs = { ...step.inputBindings };
+    if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
     if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
     if (step.join !== undefined) record.join = step.join;
     if (step.mode !== undefined) record.mode = step.mode;
