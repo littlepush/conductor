@@ -81,6 +81,18 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     return { onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode, onRemoveBranch };
   }
 
+  it("edits target history for sub-template rules and clears it on END", () => {
+    const step = { ...stepDraft("work"), type: "sub_template" as const };
+    const branch = { ...branchDraft(), conversation: "new" as const };
+    const { onPatchBranch } = renderPanel([branch], { step });
+    fireEvent.click(screen.getByRole("radio", { name: "Reuse" }));
+    expect(onPatchBranch).toHaveBeenCalledWith(branch.id, { conversation: "reuse" });
+    expect(screen.getByRole("radio", { name: "Conditional" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("combobox").find((el) => el.textContent?.includes("b"))!);
+    fireEvent.click(screen.getByRole("option", { name: "END" }));
+    expect(onPatchBranch).toHaveBeenLastCalledWith(branch.id, { to: { kind: "end" }, conversation: undefined });
+  });
+
   it("段落序 = 表声明序（if / else if / else 段标），外壳标题句式不变", () => {
     renderPanel([
       { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },

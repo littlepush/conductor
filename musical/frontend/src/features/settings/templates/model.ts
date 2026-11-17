@@ -83,6 +83,7 @@ export interface BranchDraft {
   when: BranchWhen;
   to: ToSpec;
   continue?: boolean;
+  conversation?: "new" | "reuse";
   /** Reset detector counters when entering their watched step through this rule. The server permits only a single watched target without continue. */
   reset?: boolean;
 }
@@ -223,7 +224,7 @@ export interface SignalEntry {
 
 /** Signals available to this step's routing conditions. */
 export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
-  if (!step || step.type === "sub_template") return [];
+  if (!step) return [];
   if (step.type === "loop_count_detector") {
     return [{ name: DETECTOR_LOOP_ENTRY, kind: "boolean", enumValues: null }];
   }
@@ -318,6 +319,7 @@ function parseBranch(raw: unknown): BranchDraft | null {
   const branch: BranchDraft = { id: nextBranchId(), when: parseBranchWhen(record.when), to };
   if (record.continue === true) branch.continue = true;
   if (record.reset === true) branch.reset = true;
+  if (record.conversation === "new" || record.conversation === "reuse") branch.conversation = record.conversation;
   return branch;
 }
 
@@ -411,9 +413,9 @@ function editedSource(source: SourceState | undefined, patch: object): SourceSta
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
   if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
-    patch = { config: "", extraInputs: [], outputs: [], provider: undefined, providers: undefined,
+    patch = { config: "", extraInputs: [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
       agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,
-      formatRetries: undefined, onHumanRequest: undefined, conversationScope: undefined,
+      formatRetries: ["agent", "sub_template"].includes(patch.type) ? step.formatRetries : undefined, onHumanRequest: undefined, conversationScope: undefined,
       items: undefined, detector: undefined, defaultValue: undefined, inputValues: undefined,
       inputConfig: undefined, templateRef: undefined, inputBindings: undefined, ...patch };
     // Mark all source keys so forbidden historical fields cannot survive a deliberate type change.
@@ -585,6 +587,7 @@ function serializeBranch(branch: BranchDraft, signalBy: Map<string, SignalEntry>
   const record: Record<string, unknown> = { when: serializeBranchWhen(branch.when, signalBy), to: serializeTo(branch.to) };
   if (branch.continue === true) record.continue = true;
   if (branch.reset === true) record.reset = true;
+  if (branch.to.kind === "steps" && branch.conversation !== undefined) record.conversation = branch.conversation;
   return record;
 }
 
@@ -600,6 +603,15 @@ function serializeFormat(schema: FormatSchema): Record<string, unknown> {
   return record;
 }
 
+function serializeOutputs(outputs: OutputEntry[]): Record<string, unknown>[] {
+  return outputs.map((entry) => {
+    const outputRecord: Record<string, unknown> = { name: entry.name, format: serializeFormat(entry.format) };
+    if (entry.updateMode !== "overwrite") outputRecord.update_mode = entry.updateMode;
+    if (entry.consume === "once") outputRecord.consume = "once";
+    return outputRecord;
+  });
+}
+
 function serializeStep(step: StepDraft): Record<string, unknown> {
   const record: Record<string, unknown> = { ...step.extra };
   if (step.type === "sub_template") {
@@ -609,7 +621,9 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
     if (step.join !== undefined) record.join = step.join;
     if (step.mode !== undefined) record.mode = step.mode;
-    if (step.routing.length) record.routing = step.routing.map((branch) => serializeBranch(branch, new Map()));
+    if (step.routing.length) record.routing = step.routing.map((branch) => serializeBranch(branch, new Map(signalEntries(step).map((signal) => [signal.name, signal]))));
+    if (step.outputs.length) record.outputs = serializeOutputs(step.outputs);
+    if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
     return preserveSource(step.source, record) as Record<string, unknown>;
   }
   if (step.stepResponseConsume !== undefined) delete record.step_response;
@@ -651,12 +665,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     record.routing = step.routing.map((branch) => serializeBranch(branch, signalBy));
   }
   if (step.type !== "for_each" && step.outputs.length > 0) {
-    record.outputs = step.outputs.map((entry) => {
-      const outputRecord: Record<string, unknown> = { name: entry.name, format: serializeFormat(entry.format) };
-      if (entry.updateMode !== "overwrite") outputRecord.update_mode = entry.updateMode;
-      if (entry.consume === "once") outputRecord.consume = "once";
-      return outputRecord;
-    });
+    record.outputs = serializeOutputs(step.outputs);
   }
   if (step.type !== "for_each" && step.formatRetries !== undefined) record.format_retries = step.formatRetries;
   if (step.type !== "for_each" && step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;

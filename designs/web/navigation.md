@@ -226,4 +226,9 @@ Clicking a validation message or Locate selects the affected step and brings it 
 
 Settings → Templates → Add step → Type → Sub-template. Basic selects a saved template by name, with a search field and all pages of candidates. Edit template opens the referenced template. A modified draft offers Save and open, Discard and open, and Cancel; a failed save keeps the draft and displays the server message.
 
-Template level → Inputs declares names accepted by a template. I/O maps each declared name to a template input or a parent artifact, and configures StepResponse consumption. Advanced contains Join and Mode. Transition uses Always; child output declarations are not exposed as parent condition signals. Missing references and unavailable requests keep the existing mappings visible. Structured inputs errors locate I/O or Template level according to whether a step is identified.
+Template level → Inputs declares names accepted by a template. I/O maps each declared name to a template input or a parent artifact, and configures StepResponse consumption. Advanced contains Join, Mode and Format retries. Transition supports Always or Conditional using the parent step’s formatted outputs; internal child artifacts remain private. Missing references and unavailable requests keep the existing mappings visible. Structured inputs errors locate I/O or Template level according to whether a step is identified.
+
+
+### Transition history and sub-template outputs (Issue #249)
+
+The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.

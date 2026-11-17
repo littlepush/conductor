@@ -273,6 +273,11 @@ S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error bo
 
 ### Sub-template controls (Issue #248)
 
-Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O contains Field + Select rows for declared input mappings and the built-in StepResponse with Consume. No custom output editor is shown. Advanced contains Join and Mode. Existing unsupported source fields survive an unchanged round trip; an explicit type change confirms before removing incompatible fields.
+Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O contains Field + Select rows for declared input mappings and the built-in StepResponse with Consume. Custom outputs use the ordinary format editor. Advanced contains Join, Mode and Format retries. Existing unsupported source fields survive an unchanged round trip; an explicit type change confirms before removing incompatible fields.
 
 Template inputs use ListEditor. Empty declarations display `No inputs declared.`; a selected template without inputs displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
+
+
+### Transition history and sub-template outputs (Issue #249)
+
+The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.

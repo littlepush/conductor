@@ -321,7 +321,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
             className={styles.seg}
             ariaLabel="table mode"
             items={[
-              ...(step?.type === "sub_template" ? [] : [{ key: "conditional", label: "Conditional" }]),
+              { key: "conditional", label: "Conditional" },
               { key: "always", label: "Always" },
             ]}
             active={mode}
@@ -342,6 +342,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
         const setTarget = (kind: ToSpec["kind"], ids: string[]) => {
           const to: ToSpec = kind === "end" ? { kind: "end" } : { kind: "steps", ids };
           const patch: Partial<BranchDraft> = { to };
+          if (to.kind === "end") patch.conversation = undefined;
           if (to.kind !== "steps" && branch.continue === true) patch.continue = false;
           // reset 只在「单目标 + 目标是被探测步骤」时合法（服务端校验同口径）：
           // 目标变化导致不再合法时自动清除，避免保存被拒
@@ -467,6 +468,13 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
                 </>
               )}
             </Field>
+
+            {branch.to.kind === "steps" && <Field label="Conversation">
+              <Segmented className={styles.seg} ariaLabel={`target conversation ${index + 1}`}
+                items={[{ key: "reuse", label: "Reuse" }, { key: "new", label: "New" }]}
+                active={branch.conversation ?? "reuse"}
+                onChange={(key) => onPatchBranch(branch.id, { conversation: key as "new" | "reuse" })} />
+            </Field>}
 
             {!isDefault && (
               <Field label="On Match Action">

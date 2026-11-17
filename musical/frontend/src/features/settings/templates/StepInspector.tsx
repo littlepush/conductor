@@ -584,7 +584,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
         </div>
         <StepResponseConsume step={step} onPatchStep={onPatchStep} />
       </div>
-      {step.type !== "sub_template" && <>{step.outputs.map((entry, index) => (
+      {step.outputs.map((entry, index) => (
         <OutputEntryEditor
           key={index}
           entry={entry}
@@ -595,7 +595,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
       ))}
       <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: { type: "enum", values: [] }, updateMode: "overwrite" }])}>
         <Icon name="plus" size={11} /> Add output
-      </Button></>}
+      </Button>
     </div>
   );
 }
@@ -860,7 +860,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           onChange={(key) => onPatchStep({ mode: key as StepDraft["mode"] })}
         />
       </Field>
-      {step.type === "agent" && <>
+      {(step.type === "agent" || step.type === "sub_template") &&
       <Field label="Format retries">
         <Input
           className={styles.box}
@@ -879,7 +879,8 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           ariaLabel="format retries"
         />
       </Field>
-      <Field label="On human request">
+      }
+      {step.type === "agent" && <Field label="On human request">
         <Segmented
           className={styles.seg}
           ariaLabel="on human request"
@@ -890,7 +891,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           active={step.onHumanRequest ?? "pause"}
           onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
         />
-      </Field></>}
+      </Field>}
     </div>
   );
 }

@@ -524,3 +524,6 @@ CONDUCTOR_BROWSER_PROFILE="$HOME/.codex/chrome" VISUAL_TARGETS=S3.3.5,S3.3.6,S3.
 ```
 
 Run this from `musical/frontend` after closing other automation sessions that use the same browser profile. `VISUAL_TARGETS` selects comma-separated manifest names; omitting it checks all targets. The profile option starts an isolated Chrome context. Design exports and board IDs are in [the web design index](../designs/web/README.md).
+
+
+Transition history and sub-template formatting (Issue #249): select an edge on desktop, or tap a transition on mobile, then choose Conversation → Reuse / New. Sub-template I/O supports Add output and the shared format editor; Advanced supports Format retries. Conditional transitions can read those outputs. Saving preserves the explicit conversation setting and JSON operand types. See S3.3.6, S3.3.7 and S3.3.10 in the web design index.

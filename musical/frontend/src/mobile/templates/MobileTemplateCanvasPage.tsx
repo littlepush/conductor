@@ -6,6 +6,7 @@ import { Icon } from "../../components/icons";
 import { Modal } from "../../components/Modal";
 import { TemplateSettingsForm } from "../../features/settings/templates/TemplateSettingsDrawer";
 import { Button } from "../../components/Button";
+import { TransitionPanel } from "../../features/settings/templates/TransitionPanel";
 import { StepInspector, type InspectorTab } from "../../features/settings/templates/StepInspector";
 import {
   branchEdgeLabel,
@@ -48,6 +49,8 @@ export function MobileTemplateCanvasPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("basic");
+  const [transitionStepId, setTransitionStepId] = useState<string | null>(null);
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [openTarget, setOpenTarget] = useState<string | null>(null);
   const servers = useServersStore((s) => s.servers);
@@ -131,6 +134,8 @@ export function MobileTemplateCanvasPage() {
   const stepById = new Map(draft.steps.map((s) => [s.id, s]));
   const inspectorStep = inspectorStepId ? (stepById.get(inspectorStepId) ?? null) : null;
 
+  const transitionStep = transitionStepId ? stepById.get(transitionStepId) : undefined;
+  const patchRouting = (routing: BranchDraft[]) => setDraft({ ...draft, steps: draft.steps.map((s) => s.id === transitionStepId ? { ...s, routing } : s) });
   const patchDraft = (patch: Partial<TemplateDraft>) => setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
 
   return (
@@ -214,7 +219,7 @@ export function MobileTemplateCanvasPage() {
                 {outs.length > 0 ? (
                   <div className={styles.edgeColumn}>
                     {outs.map(({ branch }) => (
-                      <EdgePill key={branch.id} stepId={stepId} branch={branch} ordered={ordered} />
+                      <EdgePill key={branch.id} stepId={stepId} branch={branch} ordered={ordered} onClick={() => { setInspectorStepId(null); setTransitionStepId(stepId); setSelectedBranchId(branch.id); }} />
                     ))}
                   </div>
                 ) : index === ordered.length - 1 ? (
@@ -287,6 +292,28 @@ export function MobileTemplateCanvasPage() {
           </div>
         </div>
       ) : null}
+      {transitionStep && <div className={styles.inspectorScrim} onClick={() => setTransitionStepId(null)}>
+        <div className={styles.inspectorSheet} onClick={(event) => event.stopPropagation()}>
+          <div className={styles.inspectorHead}>
+            <span className={styles.inspectorTitle}>Transition · {transitionStep.id}</span>
+            <Button variant="ghost" aria-label="Close transition" onClick={() => setTransitionStepId(null)}>×</Button>
+          </div>
+          <div className={styles.inspectorBody}>
+            <TransitionPanel fromStep={transitionStep} branches={transitionStep.routing} selectedBranchId={selectedBranchId}
+              stepIds={draft.steps.map((s) => s.id)} watchedStepIds={draft.steps.flatMap((s) => s.detector ? [s.detector.watch] : [])}
+              onSelectBranch={setSelectedBranchId}
+              onPatchBranch={(id, patch) => patchRouting(transitionStep.routing.map((b) => b.id === id ? { ...b, ...patch } : b))}
+              onRemoveBranch={(id) => patchRouting(transitionStep.routing.filter((b) => b.id !== id))}
+              onSetMode={(always) => patchRouting(transitionStep.routing.map((b) => b.id === selectedBranchId ? { ...b, when: always ? { kind: "true" } : { kind: "conditions", atoms: [] }, ...(always ? { continue: false } : {}) } : b))}
+              onAddBranch={(index) => {
+                const routing = [...transitionStep.routing];
+                routing.splice(index, 0, { id: crypto.randomUUID(), when: { kind: "conditions", atoms: [] }, to: { kind: "end" } });
+                patchRouting(routing);
+              }}
+              onAddElse={() => patchRouting([...transitionStep.routing, { id: crypto.randomUUID(), when: { kind: "otherwise" }, to: { kind: "end" } }])} />
+          </div>
+        </div>
+      </div>}
       <Modal open={settingsOpen} title="Template level" onClose={() => setSettingsOpen(false)}>
         <TemplateSettingsForm draft={draft} onPatch={patchDraft} />
       </Modal>
@@ -336,7 +363,7 @@ function branchTargets(branch: BranchDraft): string[] {
 }
 
 /** 规则胶囊（v4）：标签 = 规则边标签（原子自带条目名），目标 = 相邻名 / ↓n / ✓ END */
-function EdgePill({ stepId, branch, ordered }: { stepId: string; branch: BranchDraft; ordered: string[] }) {
+function EdgePill({ stepId, branch, ordered, onClick }: { stepId: string; branch: BranchDraft; ordered: string[]; onClick: () => void }) {
   const label = branchEdgeLabel(branch).replace("always", "✓");
   const fromIndex = ordered.indexOf(stepId);
   let target = "";
@@ -349,9 +376,9 @@ function EdgePill({ stepId, branch, ordered }: { stepId: string; branch: BranchD
     target = jump === 1 ? first : jump > 0 ? `${first} ↓${jump}` : `${first} ↻${-jump}`;
   }
   return (
-    <span className={styles.edgePill}>
+    <button type="button" className={styles.edgePill} aria-label={`Edit transition from ${stepId}`} onClick={onClick}>
       {label} {target}
-    </span>
+    </button>
   );
 }
 
