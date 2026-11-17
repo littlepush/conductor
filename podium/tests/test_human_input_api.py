@@ -48,6 +48,35 @@ FREE_TEMPLATE = {
     "steps": {"note": {"type": "human", "config": "写明诉求"}},
 }
 
+SUB_TEMPLATE_GATE = {
+    "name": "sub-template-gate",
+    "entry": "gate",
+    "steps": {
+        "gate": {
+            "type": "human",
+            "config": "choose the outcome",
+            "input_values": ["reject"],
+            "input_config": "explain the rejection",
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["accept", "reject"]}}
+            ],
+            "routing": [{"when": True, "to": "end"}],
+        }
+    },
+}
+
+SUB_TEMPLATE_PARENT = {
+    "name": "sub-template-parent",
+    "entry": "review",
+    "steps": {
+        "review": {
+            "type": "sub_template",
+            "template_ref": "sub-template-gate",
+            "routing": [{"when": True, "to": "end"}],
+        }
+    },
+}
+
 # The two-phase human form (Issue #219): picking the input_values member keeps
 # the same job waiting for the follow-up text; the plain pick completes at once.
 TWO_PHASE_TEMPLATE = {
@@ -275,6 +304,87 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
             json={"text": "再提交"},
         )
         assert status == 409
+
+
+@pytest.mark.asyncio
+async def test_namespaced_sub_template_human_step_accepts_verdict(podium_config, tmp_path) -> None:
+    """A verdict submitted to a sub-template human step uses its rewritten step and output names."""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, SUB_TEMPLATE_GATE)
+        await create_template(pod, SUB_TEMPLATE_PARENT)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "sub-template-parent",
+                "text": "review this",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        job = await wait_waiting(pod, turn_id)
+        assert job["step_id"] == "review#0#gate"
+
+        status, response = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "accept"},
+        )
+
+        assert status == 202
+        assert response["status"] == "completed"
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        artifact = await pod.store.get_artifact(turn_id, "review#0#verdict")
+        assert artifact is not None
+        assert json.loads(artifact["content"]) == "accept"
+
+
+@pytest.mark.asyncio
+async def test_namespaced_sub_template_human_step_accepts_followup_text(
+    podium_config, tmp_path
+) -> None:
+    """A two-phase sub-template human step keeps its rewritten verdict artifact."""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, SUB_TEMPLATE_GATE)
+        await create_template(pod, SUB_TEMPLATE_PARENT)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "sub-template-parent",
+                "text": "review this",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        job = await wait_waiting(pod, turn_id)
+        assert job["step_id"] == "review#0#gate"
+
+        status, response = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "reject"},
+        )
+        assert status == 202
+        assert response["status"] == "waiting_input"
+
+        status, response = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "the result needs another test"},
+        )
+        assert status == 202
+        assert response["status"] == "completed"
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        artifact = await pod.store.get_artifact(turn_id, "review#0#verdict")
+        assert artifact is not None
+        assert json.loads(artifact["content"]) == "reject"
 
 
 @pytest.mark.asyncio

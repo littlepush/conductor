@@ -38,7 +38,7 @@ from podium.conductor.human_request import (
     step_input_values,
 )
 from podium.conductor.resume import ResumeUnavailable
-from podium.conductor.subtemplate import TemplateRefMissing
+from podium.conductor.subtemplate import TemplateRefMissing, resolve_runtime_step
 from podium.ids import now_ts
 from podium.serializers import (
     artifact_to_api,
@@ -540,7 +540,13 @@ async def _submit_declared_human_input(
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
-    step = (template_body.get("steps") or {}).get(job["step_id"]) or {}
+    _, step = resolve_runtime_step(template_body, job["step_id"])
+    if step is None:
+        return error_response(
+            409,
+            "step_missing",
+            f"the waiting human step is missing from the turn template: {job['step_id']}",
+        )
     enum_entry = None
     for entry in step.get("outputs") or []:
         if not isinstance(entry, dict):

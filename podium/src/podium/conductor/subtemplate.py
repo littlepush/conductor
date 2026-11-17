@@ -358,6 +358,20 @@ def resolve_step(template: dict, step_id: str) -> tuple[dict | None, dict | None
     return current, step if isinstance(step, dict) else None
 
 
+def resolve_runtime_step(template: dict, step_id: str) -> tuple[dict | None, dict | None]:
+    """Resolve a step and apply the artifact-key rewrite used by its sub-template call.
+
+    Plain top-level steps are returned unchanged. A namespaced child step is
+    copied and rewritten with its complete call namespace so API operations
+    address the same output artifacts as the orchestration engine.
+    """
+    owner, step = resolve_step(template, step_id)
+    if step is None or SUB_NS_SEP not in step_id:
+        return owner, step
+    namespace = step_id.rsplit(SUB_NS_SEP, 1)[0]
+    return owner, _rewrite_step(step, namespaced(namespace, ""))
+
+
 def parse_step_path(step_id: str) -> list[str] | None:
     """Split a namespaced step id into its segments, or None when malformed.
 
