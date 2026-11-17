@@ -217,6 +217,32 @@ def blocks_to_user_text(blocks: list[dict]) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def append_sub_template_inputs(user_input: str, contents: list[str]) -> str:
+    """Append selected call inputs without exposing parent artifact names."""
+    if not contents:
+        return user_input
+    sections = [user_input]
+    sections.extend(
+        f"## Additional input {index}\n{content}" for index, content in enumerate(contents, start=1)
+    )
+    return "\n\n".join(sections)
+
+
+def prompt_text_block(prompt_json: str) -> str | None:
+    """Read a single saved text block, or report that the execution state is absent."""
+    try:
+        blocks = json.loads(prompt_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(blocks, list) or len(blocks) != 1:
+        return None
+    block = blocks[0]
+    if not isinstance(block, dict) or block.get("type") != "text":
+        return None
+    text = block.get("text")
+    return text if isinstance(text, str) else None
+
+
 def merge_usage(*usages: dict | None) -> dict | None:
     """Usage merging (§4.8: token counts / costs accumulate over numeric keys; non-numeric keys are overwritten by the later value)."""
     result: dict | None = None
@@ -478,11 +504,31 @@ class Engine:
         sub_calls: dict[str, dict] = {}
         return_steps: dict[str, dict] = {}
         template_of_step: dict[str, dict] = {}
+        call_of_step: dict[str, dict] = {}
         # Continuation chain (newest first): an ordinary turn is just itself; a
         # continuation turn is the whole chain. Artifact reads, append
         # accumulation, and loop budget rebuilds all follow this chain.
         chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
         call_histories = await self._store.sub_template_histories(session_id, chain[-1])
+        sub_call_job_ids: dict[str, str] = {}
+        saved_sub_call_inputs: dict[str, str] = {}
+        for prior_turn_id in reversed(chain):
+            for transition in await self._store.list_job_transitions_by_turn(prior_turn_id):
+                try:
+                    detail = json.loads(str(transition.get("detail_json") or "{}"))
+                except json.JSONDecodeError:
+                    continue
+                namespace = detail.get("sub_call") if isinstance(detail, dict) else None
+                from_job_id = transition.get("from_job_id")
+                if isinstance(namespace, str) and isinstance(from_job_id, str):
+                    sub_call_job_ids[namespace] = from_job_id
+        for namespace, call_job_id in sub_call_job_ids.items():
+            call_job = await self._store.get_job(call_job_id)
+            if call_job is None:
+                continue
+            saved_input = prompt_text_block(str(call_job.get("prompt_json") or ""))
+            if saved_input is not None:
+                saved_sub_call_inputs[namespace] = saved_input
 
         async def _conversation_for_entry(
             item: dict,
@@ -532,10 +578,12 @@ class Engine:
                 )
                 steps[step_id] = step_def
                 template_of_step[step_id] = rewritten
+                call_of_step[step_id] = call
                 step_tables = step_routing_tables(step_id, step_def)
                 if step_tables:
                     tables_by_step[step_id] = step_tables
             return_steps[call["return_step"]] = call
+            call_of_step[call["return_step"]] = call
 
         def _ensure_step_present(step_id: str) -> None:
             """Inject the sub-template calls a namespaced step id walks through (resume restore).
@@ -564,6 +612,21 @@ class Engine:
                     if not isinstance(child, dict):
                         return
                     rewritten, return_id = rewrite_sub_template(child, namespace)
+                    owner_call = call_of_step.get(holder)
+                    owner_user_input = (
+                        owner_call.get("user_input", user_text) if owner_call else user_text
+                    )
+                    selected_inputs = step_def.get("extra_inputs") or []
+                    restored_user_input = owner_user_input
+                    input_error = None
+                    if selected_inputs:
+                        restored_user_input = saved_sub_call_inputs.get(namespace)
+                        if restored_user_input is None:
+                            restored_user_input = owner_user_input
+                            input_error = (
+                                f"step {holder}: the saved user input for sub-template call"
+                                f" {namespace} is missing"
+                            )
                     _register_sub_call(
                         {
                             "namespace": namespace,
@@ -574,8 +637,10 @@ class Engine:
                             # The parent step's job row and wave are unknown
                             # here (the entry ran in a previous link turn); the
                             # return step completes the row left on the chain
-                            "job_id": None,
+                            "job_id": sub_call_job_ids.get(namespace),
                             "wave": None,
+                            "user_input": restored_user_input,
+                            "input_error": input_error,
                         }
                     )
                 index += 2
@@ -807,6 +872,20 @@ class Engine:
             attempt_summaries: list[str] = []
             branch_ctxs: list[ActiveTurn] = []
             try:
+                owning_call = call_of_step.get(current_step)
+                if owning_call and owning_call.get("input_error"):
+                    return _branch_result(
+                        item,
+                        current_step,
+                        "failed",
+                        None,
+                        None,
+                        finish=(
+                            "failed",
+                            "sub_template_input_missing",
+                            str(owning_call["input_error"]),
+                        ),
+                    )
                 if branch_resume_job is not None:
                     # ---- C5 recovery: a submitted human job goes straight into the shared close ----
                     job_row = jobs[-1]
@@ -1376,24 +1455,66 @@ class Engine:
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
-                    # Input snapshot: each mapped key is read once at call
-                    # entry (the same consume-honoring read a step's
-                    # extra_inputs use); the values are fixed for the whole
-                    # call. A key without a value is omitted (the
-                    # omit-if-missing rule; a missing key never fails the call)
+                    # Each source is read once at call entry. Named mappings
+                    # write the child's declared inputs, while extra_inputs are
+                    # appended to the user input passed to the whole call.
+                    # Missing values are omitted from both uses.
                     inputs_snapshot: list[dict] = []
                     input_values: list[tuple[str, str]] = []
-                    for input_name, source_key in (step.get("inputs") or {}).items():
-                        content = await artifacts_mod.read_artifact_for_prompt(
+                    source_values: dict[str, str | None] = {}
+                    mapped_inputs = step.get("inputs") or {}
+                    selected_inputs = step.get("extra_inputs") or []
+                    source_keys = list(mapped_inputs.values()) + list(selected_inputs)
+                    for source_key in dict.fromkeys(source_keys):
+                        source_values[source_key] = await artifacts_mod.read_artifact_for_prompt(
                             self._store,
                             chain,
                             source_key,
                             reader_activation_id=item["activation_id"],
                             live_activation_ids=live_activation_ids,
                         )
+                    for input_name, source_key in mapped_inputs.items():
+                        content = source_values[source_key]
                         inputs_snapshot.append({"name": input_name, "present": content is not None})
                         if content is not None:
                             input_values.append((input_name, content))
+                    selected_contents: list[str] = []
+                    for source_key in selected_inputs:
+                        content = source_values[source_key]
+                        inputs_snapshot.append({"name": source_key, "present": content is not None})
+                        if content is not None:
+                            selected_contents.append(content)
+                    owner_call = call_of_step.get(current_step)
+                    current_user_input = (
+                        owner_call.get("user_input", user_text) if owner_call else user_text
+                    )
+                    child_user_input = append_sub_template_inputs(
+                        current_user_input, selected_contents
+                    )
+                    try:
+                        ensure_prompt_size(child_user_input)
+                    except PromptAssemblyError as exc:
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                        )
+                    call_prompt = (
+                        [{"type": "text", "text": child_user_input}]
+                        if selected_inputs
+                        else [
+                            {
+                                "type": "text",
+                                "text": (
+                                    f"sub-template call {step.get('template_ref') or ''}:"
+                                    f" {namespace}"
+                                ),
+                            }
+                        ]
+                    )
                     await self._store.insert_job(
                         job_id=job_id,
                         turn_id=turn_id,
@@ -1408,18 +1529,7 @@ class Engine:
                         conversation=call_conversation,
                         thought_level=None,
                         model=None,
-                        prompt_json=json.dumps(
-                            [
-                                {
-                                    "type": "text",
-                                    "text": (
-                                        f"sub-template call {step.get('template_ref') or ''}:"
-                                        f" {namespace}"
-                                    ),
-                                }
-                            ],
-                            ensure_ascii=False,
-                        ),
+                        prompt_json=json.dumps(call_prompt, ensure_ascii=False),
                         status="running",
                         created_at=now,
                         inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
@@ -1435,6 +1545,8 @@ class Engine:
                             "job_id": job_id,
                             "wave": item["wave_seq"],
                             "iteration": iterations[current_step],
+                            "user_input": child_user_input,
+                            "input_error": None,
                         }
                     )
                     for input_name, content in input_values:
@@ -1619,8 +1731,12 @@ class Engine:
                     # environment hint names its own provider. The consume=once inputs
                     # stay readable for the later attempts — the reading cohort is this
                     # entry's activation, and an attempt reuses it.
+                    owning_call = call_of_step.get(current_step)
+                    step_user_input = (
+                        owning_call.get("user_input", user_text) if owning_call else user_text
+                    )
                     base_prompt = render_step_prompt(
-                        user_input=user_text,
+                        user_input=step_user_input,
                         config=str(step.get("config", "")),
                         extra_inputs=extra,
                         bridge_text=bridge_text,
