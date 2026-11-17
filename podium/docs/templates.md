@@ -41,7 +41,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | --- | --- | --- | --- |
 | `name` | 字符串 | 是 | 模板名；**不得以 `__` 开头**（双下划线前缀保留给系统隐式模板命名空间） |
 | `entry` | 字符串 | 是 | 入口步骤 id，必须是 `steps` 中已声明的步骤 |
-| `steps` | 对象 | 是 | 步骤定义表，1–16 个 |
+| `steps` | 对象 | 是 | 步骤定义表，至少 1 个，无固定数量上限 |
 | `final_response` | 对象 | 否 | turn 最终回复取值，只允许 `{"artifact": "<key>"}` 形态（§5） |
 | `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时终止全部在途进程后 turn 失败（error_code=turn_timeout；已交付） |
 | `max_parallel` | 整数 | 否 | 单 turn 并发在途 job 上限（T3 并行交付）：1–8，缺省 3；formatter job 计入合计口径（§4.3） |
@@ -412,7 +412,7 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 
 **接续**：中断发生时，断开步骤是子模板的内部步骤（或调用的完成步骤）；`resume` / 重启自动接续从该内部步骤继续，同一调用的绑定、游标与产物原样沿用，不重新创建调用；该调用的父步骤 job 行由接续的完成事件标记为完成。
 
-**写入校验（保存 / 更新 / validate 接口）**：被引用模板必须存在；映射键集合与被引用模板声明的输入名完全一致；引用链无循环（回到本模板或重复出现任一名称均拒绝）；展开后的步骤总数 ≤ 16、路由规则总数 ≤ 64（每个引用按出现次数计入）。创建或更新被引用模板时，所有直接或间接引用它的父模板按写入后的状态重新校验——修改会破坏输入映射、产生循环或超出展开上限时，拒绝本次写入（错误信息列出具体父模板）。
+**写入校验（保存 / 更新 / validate 接口）**：被引用模板必须存在；映射键集合与被引用模板声明的输入名完全一致；引用链无循环（回到本模板或重复出现任一名称均拒绝）；步骤数量无固定上限；展开后的路由规则总数 ≤ 64（每个引用按出现次数计入）。创建或更新被引用模板时，所有直接或间接引用它的父模板按写入后的状态重新校验——修改会破坏输入映射、产生循环或超出展开上限时，拒绝本次写入（错误信息列出具体父模板）。
 
 ### 4.4.3 Transition conversation
 
@@ -1096,7 +1096,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 
 | 类别 | 规则 |
 | --- | --- |
-| 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 拒收（v3 已废除）；`deliverables` 拒收（v4 已废除）；从 entry 可达至少一个终态路径（终态步骤或 `to:"end"` 规则）；步骤数 ≤ 16、路由规则总数 ≤ 64；`"end"` / `"failed"` 为保留步骤名 |
+| 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 拒收（v3 已废除）；`deliverables` 拒收（v4 已废除）；从 entry 可达至少一个终态路径（终态步骤或 `to:"end"` 规则）；步骤数量无固定上限；路由规则总数 ≤ 64；`"end"` / `"failed"` 为保留步骤名 |
 | 命名 | 步骤名匹配 `^[a-z][a-z0-9_]{0,31}$`，不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
 | 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列该步骤路由规则的最后一条、不得声明 `continue`；routingCondition 列表逐原子校验——`output` 必须是本步骤声明的非 object 条目（detector 为内置 `loop`）、op 按条目类型合法（enum → match/in 且值 ∈ 枚举域；number/boolean/string → match/in 且值类型一致；list → contains/contains_any）、`in` / `contains_any` 操作数非空、不重复、≤ 32 项、值列表不带多余键；规则级 `reset`（Issue #158）必须为布尔、声明 `true` 仅限单目标规则（不得为目标列表 / `"end"` / 与 continue 组合）、目标必须是至少一个 loop_count_detector 的 `watch` |
 | 指令 | `config` 必填且非空（纯空白视为空） |
@@ -1111,7 +1111,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
 | 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（内置布尔条目 loop）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；模板级 `max_parallel` 必须是 1–8 的整数；同一分流轮的目标之间（同表规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
-| 子模板 | `sub_template` 步骤：`template_ref` 必填且指向已保存模板；步骤级 `inputs` 映射的键集合与被引用模板声明的模板级 `inputs` 完全一致（多映射、少映射均拒绝），映射值必须是本模板产物池中存在写入方的 key；引用链无循环；展开后步骤总数 ≤ 16、规则总数 ≤ 64；模板级 `inputs` 每项匹配步骤名规则、不重复、不与 outputs 条目名冲突；sub_template 步骤不得声明 config / provider 等执行字段（§4.4.2 列表）。更新被引用模板时所有直接 / 间接父模板按写入后状态复检，违例拒绝写入 |
+| 子模板 | `sub_template` 步骤：`template_ref` 必填且指向已保存模板；步骤级 `inputs` 映射的键集合与被引用模板声明的模板级 `inputs` 完全一致（多映射、少映射均拒绝），映射值必须是本模板产物池中存在写入方的 key；引用链无循环；展开后步骤数量无固定上限，规则总数 ≤ 64；模板级 `inputs` 每项匹配步骤名规则、不重复、不与 outputs 条目名冲突；sub_template 步骤不得声明 config / provider 等执行字段（§4.4.2 列表）。更新被引用模板时所有直接 / 间接父模板按写入后状态复检，违例拒绝写入 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
 | 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
