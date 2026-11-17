@@ -117,3 +117,18 @@ detector Basic 的 Limit 后增加 StepResponse consume。复用既有表单控�
 ### S3.3.4 — Template validation errors
 
 Penpot board `a5f27f67-90b3-8038-8008-f233682c29d3`, exported as [S3.3.4-template-validation.png](screens/S3.3.4-template-validation.png), specifies the red error border and footer navigation. This state variant uses the existing S3.3 board; the previously documented full inspector redesign remains separate.
+
+
+### Sub-template editor (Issue #248)
+
+The saved-template call controls are specified by these editable Penpot boards on the S3 settings page:
+
+| Board | ID | Export |
+| --- | --- | --- |
+| S3.3.5 Basic | `2b66c613-add9-80a6-8008-f5123e79852a` | [Basic](screens/S3.3.5-sub-template-basic.png) |
+| S3.3.6 I/O | `2b66c613-add9-80a6-8008-f512608b667d` | [I/O](screens/S3.3.6-sub-template-io.png) |
+| S3.3.7 Advanced | `2b66c613-add9-80a6-8008-f51261206b62` | [Advanced](screens/S3.3.7-sub-template-advanced.png) |
+| S3.3.8 Template inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Inputs](screens/S3.3.8-sub-template-inputs.png) |
+| S3.3.9 States and mobile | `05b9aaf9-3994-8062-8008-f51b220d63c6` | [States](screens/S3.3.9-sub-template-states.png) |
+
+Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.9 documents missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.

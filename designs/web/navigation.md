@@ -130,13 +130,13 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | --- | --- |
 | ← back | 页面：S3.2 模板列表 |
 | SAVE | 动作：PUT /api/templates/{name}（模板版本号已删除，2026-11-09 Issue #82，顶栏不再显示 · vN） |
-| + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
-| 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
+| + ADD STEP | 新增步骤后在 Type 选择类型，包括 Sub-template；END 为终点节点 |
+| 顶栏模板名 | 回到 Template level 面板，编辑 Entry、Inputs、Final reply、Limits 和 On abnormal exit |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED 三个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
 | 步骤节点 · Follow-up input（2026-11-15，Issue #219） | human 步骤（有 enum 输出条目时）Basic 页签 Default value 之后的两段式补充输入区：Follow-up input 勾选 chips（勾选值写入 `input_values`，选中该值时同一等待切到补充文本段）+ Follow-up prompt 输入框（`input_config`）；画布节点执行者行显示 `type: human · choice+input`。规格见 components.md「Follow-up input 区」 |
 | 步骤节点 · Providers 候选（2026-11-14） | Basic 页签的候选区：旧单候选格式 = 四个平铺字段 + Add provider 按钮；列表写法 = 候选卡片（grip 拖拽调优先级 / 首行 default 标记 / 行删除 / 每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点执行者行显示第一家与候选总数 ×N。规格见 components.md「Providers 候选区」 |
 | 转移规则连线（画布） | 状态：点击选中 → 右栏切到 Transition 面板，显示该步骤的有序分支列表；每个分支框右上角菜单中的 Delete branch 只删除所在分支，面板底部没有删除按钮；拖线建规则后自动选中并弹面板（2026-11-09 Issue #95）；Delete 键删选中连线 = 删规则；拖动线段手柄时仅沿垂直方向移动，连接点固定在节点上，所需转折点自动增加或合并；拖动节点或连接点时实时显示最终路线；双击按当前连接点对恢复默认路线。该步骤的出边规则一览 = 画布上从该节点引出的连线（连线自带条件标签），不设清单页签（2026-11-10 Issue #110） |
-| 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（缺 otherwise、不可达、超限 16/64；2026-11-09 Issue #89 定稿移除环提示——返工环是编排模板的正常形态，常驻提示没有行动价值反而挤掉可行动提示，终止性由运行期循环预算保证）；不显示 token 用量；没有常驻 warnings 位 |
+| 底部状态栏 | 显示步骤与分支数量、服务端校验结果；Locate / Next 定位结构化错误，最终保存结果以写入接口为准 |
 
 ## S3.5 Storage
 
@@ -220,3 +220,10 @@ detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 ### Template validation navigation (Issue #227)
 
 Clicking a validation message or Locate selects the affected step and brings it into view. Input/output errors open I/O; routing errors open the relevant Transition panel. Final-response errors open template settings. Next cycles through errors and locates the next one. Errors without a known location remain readable in the footer. Editing the draft clears stale error highlights until a matching validation report arrives.
+
+
+### Sub-template editing (Issue #248)
+
+Settings → Templates → Add step → Type → Sub-template. Basic selects a saved template by name, with a search field and all pages of candidates. Edit template opens the referenced template. A modified draft offers Save and open, Discard and open, and Cancel; a failed save keeps the draft and displays the server message.
+
+Template level → Inputs declares names accepted by a template. I/O maps each declared name to a template input or a parent artifact, and configures StepResponse consumption. Advanced contains Join and Mode. Transition uses Always; child output declarations are not exposed as parent condition signals. Missing references and unavailable requests keep the existing mappings visible. Structured inputs errors locate I/O or Template level according to whether a step is identified.
