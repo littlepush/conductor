@@ -1,0 +1,280 @@
+/* S2.11 Penpot boards define the 1440 × 900 arena, 250px overlays, 76px
+   active crystal, half-size peripheral crystals, and the narrow layout. */
+.root {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  perspective: 1100px;
+  cursor: grab;
+}
+
+.root:active { cursor: grabbing; }
+
+.empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  background: var(--bg-base);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.stars {
+  position: absolute;
+  inset: 0;
+  opacity: 0.32;
+  background-image: radial-gradient(circle, var(--text-secondary) 0 1px, transparent 1.5px);
+  background-size: 53px 53px;
+}
+
+.world {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 720px;
+  height: 560px;
+  margin: -280px 0 0 -360px;
+  transform-style: preserve-3d;
+  transition: transform 120ms ease-out;
+}
+
+.ground {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background-color: var(--bg-inset);
+  background-image:
+    linear-gradient(var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 32px 32px;
+  box-shadow: inset 0 0 90px var(--bg-base), 0 0 60px var(--accent-soft);
+}
+
+.provider {
+  --angle: calc(var(--provider-index) * 72deg);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  transform-style: preserve-3d;
+}
+
+.providerActive { transform: translate3d(-50%, -50%, 86px) rotateX(-58deg); }
+
+.providerPeripheral {
+  transform:
+    translate3d(-50%, -50%, 42px)
+    rotate(var(--angle))
+    translateX(230px)
+    rotate(calc(var(--angle) * -1))
+    rotateX(-58deg);
+}
+
+.crystal {
+  position: relative;
+  display: block;
+  width: 76px;
+  height: 76px;
+  border: 1px solid var(--info);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 28%, var(--text-primary), transparent 8%),
+    radial-gradient(circle at 42% 40%, var(--info), var(--accent-soft) 50%, var(--bg-elevated) 72%);
+  box-shadow: 0 0 18px var(--info), 0 0 42px var(--accent-soft), inset -8px -12px 22px var(--bg-inset);
+  animation: crystal-pulse 2.4s ease-in-out infinite;
+}
+
+.providerPeripheral .crystal {
+  width: 38px;
+  height: 38px;
+  box-shadow: 0 0 12px var(--info), 0 0 24px var(--accent-soft);
+}
+
+.crystalCore {
+  position: absolute;
+  inset: 22%;
+  border: 1px solid var(--accent);
+  transform: rotate(45deg);
+  background: var(--accent-soft);
+}
+
+.crystalGlint {
+  position: absolute;
+  left: 26%;
+  top: 17%;
+  width: 18%;
+  height: 9%;
+  border-radius: 50%;
+  background: var(--text-primary);
+  transform: rotate(-28deg);
+}
+
+.providerLabel {
+  max-width: 150px;
+  padding: 3px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.surface { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; }
+
+.surfaceCube,
+.flyingCube {
+  position: absolute;
+  display: block;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 8px var(--accent);
+  transform-style: preserve-3d;
+}
+
+.surfaceCube {
+  transform-origin: center;
+}
+
+.flight { position: absolute; left: 20%; top: 45%; transform-style: preserve-3d; }
+
+.flyingCube {
+  animation: cube-flight 2.2s cubic-bezier(.3, .05, .7, .95) both;
+  animation-delay: var(--delay);
+}
+
+@keyframes cube-flight {
+  /* R = 360px; h = .6R = 216px. Samples follow z = 4h·p·(1-p),
+     equivalent to the approved g = 30R/s² ballistic path. */
+  0% { opacity: 0; transform: translate3d(0, var(--lane), 0) rotate(0); }
+  12% { opacity: 1; }
+  25% { transform: translate3d(90px, var(--lane), 162px) rotate(78deg); }
+  50% { transform: translate3d(180px, var(--lane), 216px) rotate(155deg); }
+  75% { transform: translate3d(270px, var(--lane), 162px) rotate(235deg); }
+  100% { opacity: 0.88; transform: translate3d(360px, var(--lane), 0) rotate(315deg); }
+}
+
+.records,
+.turnSlab {
+  position: absolute;
+  top: 22px;
+  z-index: 4;
+  width: 250px;
+  max-height: calc(100% - 76px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  box-shadow: 8px 10px 0 var(--bg-inset);
+  cursor: default;
+  touch-action: auto;
+}
+
+.records { left: 22px; height: 54%; min-height: 230px; }
+.turnSlab { right: 22px; padding: 14px; }
+
+.overlayTitle {
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1.4px;
+}
+
+.recordScroll { height: calc(100% - 35px); }
+
+.recordCard {
+  margin: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+}
+
+.recordMeta,
+.facts dt,
+.jobCounts,
+.partial,
+.cameraHint {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.recordTitle { margin-top: 5px; font-size: 11px; font-weight: 700; }
+.recordSummary { margin-top: 5px; color: var(--text-secondary); font-size: 10px; line-height: 1.4; max-height: 42px; overflow: hidden; }
+.muted { padding: 18px 12px; color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; }
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 0;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.statusDot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.facts { margin: 0; }
+.facts div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--border-subtle); }
+.facts dd { margin: 0; color: var(--text-secondary); font-family: var(--font-mono); font-size: 9px; text-align: right; }
+.jobCounts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.jobCounts span { padding: 3px 5px; border: 1px solid var(--border-subtle); border-radius: var(--radius-ctl); }
+.partial { margin-top: 10px; color: var(--warn); }
+
+.cameraHint { position: absolute; left: 50%; bottom: 14px; z-index: 3; transform: translateX(-50%); }
+
+.waitingBar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  transform: translateX(-50%);
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: default;
+}
+
+.waitingBar strong { color: var(--warn); }
+.waitingBar button { height: 27px; border: 1px solid var(--warn); border-radius: var(--radius-ctl); background: transparent; color: var(--warn); font-family: var(--font-mono); font-size: 9px; font-weight: 700; cursor: pointer; }
+.waitingBar button:hover { background: var(--accent-soft); }
+
+@keyframes crystal-pulse { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.18); } }
+
+@media (max-width: 760px) {
+  .world { width: 520px; height: 460px; margin: -220px 0 0 -260px; }
+  .records { left: 10px; top: auto; bottom: 12px; width: calc(100% - 20px); height: 150px; min-height: 0; }
+  .turnSlab { top: 10px; right: 10px; width: 180px; max-height: 210px; overflow: hidden; }
+  .cameraHint { display: none; }
+  .providerPeripheral { transform: translate3d(-50%, -50%, 42px) rotate(var(--angle)) translateX(160px) rotate(calc(var(--angle) * -1)) rotateX(-58deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crystal, .flyingCube { animation: none; }
+  .flyingCube { display: none; }
+  .world { transition: none; }
+}

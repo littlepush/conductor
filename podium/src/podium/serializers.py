@@ -566,6 +566,7 @@ def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "synthetic_message_id": bool(row["synthetic_message_id"]),
         "started_at": row["started_at"],
         "ended_at": row["ended_at"],
+        "job_id": row["job_id"],
     }
 
 

@@ -35,6 +35,7 @@ describe("instanceUiKey", () => {
 describe("save / selectInstanceUi", () => {
   it("缺省返回全默认值（turn 页签、无焦点记忆）", () => {
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual({
+      viewMode: "message",
       timelineScroll: 0,
       inspectorTab: null,
       inspectorScroll: 0,

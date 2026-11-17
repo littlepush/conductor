@@ -186,3 +186,10 @@ detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 ### Sub-template panels (Issue #248)
 
 The 296 px inspector uses the existing fixed header, tab row and delete footer. PanelShell delegates scrolling to ScrollViewport. Input mappings use stacked fields and shared Select controls. The mobile sheet uses the same three tabs at full sheet width, with one content scroller; its header settings icon opens Template level. Terminal and paper skins use the existing tokens. Missing-reference, no-input and confirmation states are documented in S3.3.9.
+## S2.11 Visual 执行视图
+
+Visual 是 Message 的同会话替代视图，不创建新的执行模型。当前 job 的 provider 位于场景中央并以完整晶球表示；同一 turn 的其他 job 位于周边，直径约为中央球的一半。输出块采用低弧线从 provider 飞向中央堆叠区，轨迹固定为 `h = 0.6R`、`g = 30R/s²`。同屏最多绘制 96 个飞行块，地面最多保留 512 个块；超出后按到达顺序淘汰最旧块。
+
+左侧固定高度记录区中，每个闭合消息或终态工具调用是一张独立卡片，新记录置顶，旧记录向下并在底部逐渐淡出；内容区使用统一 `ScrollViewport`。右侧 Turn info 使用有厚度的面板，展示真实 elapsed、作业状态计数和 provider 上报的 token 分类；缺失分类必须显示 `Not reported`，部分上报标注 `PARTIAL USAGE`，不得把未知值显示为 0。
+
+Message / Visual 切换共享当前会话、turn、草稿、附件和队列。切入 Visual 不重播历史动画，只为切换后新到达的块播放轨迹。普通状态复用 Message 输入区及 SEND / QUEUE / STOP；等待人工时 Visual 不复制表单，只显示 Waiting 与 Open Message。场景支持拖拽环绕和滚轮缩放，覆盖面板不接管场景手势。减少动态效果开启时晶球与输出块动画停止，所有状态仍由文本和 DOM 结构可读。

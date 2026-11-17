@@ -24,6 +24,8 @@ export function MobileSessionHeader({
   onTurnFiles,
   onTerminal,
   terminalActive,
+  viewMode,
+  onViewModeChange,
 }: {
   server: ServerEntry;
   session: SessionDetail | null;
@@ -34,6 +36,8 @@ export function MobileSessionHeader({
   onTurnFiles: () => void;
   onTerminal: () => void;
   terminalActive: boolean;
+  viewMode: "message" | "visual";
+  onViewModeChange: (mode: "message" | "visual") => void;
 }) {
   const fx = useFixture<ConsoleFixture>();
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
@@ -71,6 +75,26 @@ export function MobileSessionHeader({
         </button>
       </div>
       <div className={`${styles.headerRow2} overlay-scroll`}>
+        {session ? (
+          <span className={styles.mobileViewSwitch} aria-label="Console view">
+            <button
+              type="button"
+              className={viewMode === "message" ? styles.mobileViewActive : ""}
+              aria-pressed={viewMode === "message"}
+              onClick={() => onViewModeChange("message")}
+            >
+              MSG
+            </button>
+            <button
+              type="button"
+              className={viewMode === "visual" ? styles.mobileViewActive : ""}
+              aria-pressed={viewMode === "visual"}
+              onClick={() => onViewModeChange("visual")}
+            >
+              VIS
+            </button>
+          </span>
+        ) : null}
         <span className={styles.ctxChip}>{} {workdir ? workdirName(workdir) : "—"}</span>
         <span className={styles.ctxChip}>● {server.name}</span>
         {templateChip ? <span className={styles.ctxChipTemplate}>🔧 {templateChip}</span> : null}
@@ -83,7 +107,10 @@ export function MobileSessionHeader({
 function StatusText({ session }: { server: ServerEntry; session: SessionDetail | null }) {
   const activeTurn = session?.active_turn ?? null;
   const inFlight = activeTurn !== null && (activeTurn.status === "running" || activeTurn.status === "pending" || activeTurn.status === "waiting_human");
-  const elapsedMs = useElapsed(inFlight);
+  const now = useElapsed(inFlight);
+  const elapsedMs = activeTurn?.started_at
+    ? Math.max(0, now - new Date(activeTurn.started_at).getTime())
+    : 0;
   if (!session) {
     return <span className={styles.subDim}>cs_draft · NOT STARTED</span>;
   }

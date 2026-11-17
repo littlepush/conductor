@@ -586,6 +586,7 @@ class ServerWsConnection {
           fresh.map((stored) => ({
             frame: "event",
             turn_id: turn.turn_id,
+            job_id: stored.job_id,
             event: stored.payload as BatonEvent,
           }) as ClientFrame),
         );

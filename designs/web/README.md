@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 36 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 39 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
 | `components/` | 21 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -44,6 +44,9 @@
 | `S2.7-console-terminal.png` | 任务执行台：底部终端面板（高 280） |
 | `S2.8-console-markdown-preview.png` | 任务执行台：文件查看抽屉（Markdown 预览） |
 | `S2.9-console-sidebar-empty.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
+| `S2.11-visual-running.png` | 任务执行台 Visual 模式：执行中、输出块轨迹、完成记录与 Turn info |
+| `S2.11.1-visual-waiting.png` | 任务执行台 Visual 模式：等待人工输入与 Open Message 入口 |
+| `S2.11.2-visual-narrow.png` | 任务执行台 Visual 模式：390 × 844 窄屏布局 |
 | `S3-settings.png` | 设置中心：外观（皮肤卡、密度） |
 | `S3.1-settings-servers.png` | 设置：服务器管理列表 |
 | `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |

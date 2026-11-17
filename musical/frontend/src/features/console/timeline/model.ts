@@ -51,6 +51,18 @@ export interface LiveMessage {
   appliedEventIds: Record<string, true>;
 }
 
+/** One retained output block used by the Visual mode animation and surface. */
+export interface VisualChunk {
+  eventId: string;
+  messageId: string;
+  jobId: string | null;
+  role: "assistant" | "reasoning";
+  subagent: string | null;
+  blockIndex: number | null;
+  text: string;
+  ts: string;
+}
+
 /**
  * 流式聚合键（message_id, role, subagent）三元组，与服务端协议 §5.5 的聚合键
  * 逐字段一致（Issue #51-G2）：opencode 的子代理输出与主流程交错到达，只按
@@ -101,6 +113,8 @@ export interface TurnTimeline {
   toolCalls: ToolCall[];
   /** message_chunk 累积的未闭合消息（键 = liveKey 三元组） */
   live: Record<string, LiveMessage>;
+  /** Retained message chunks in arrival order, capped for bounded rendering. */
+  visualChunks?: VisualChunk[];
   /** human_request 事件的 request_id（横幅头部展示；declared 等待为 null） */
   humanRequestId: string | null;
   /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
@@ -219,7 +233,7 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
     case "message":
       return upsertMessage(state, frame.message);
     case "event":
-      return applyEvent(state, frame.event, frame.turn_id);
+      return applyEvent(state, frame.event, frame.turn_id, frame.job_id);
     case "queue":
       return applyQueueFrame(state, frame);
     case "session_title":
@@ -249,6 +263,7 @@ function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
         messages: [],
         toolCalls: [],
         live: {},
+        visualChunks: [],
         humanRequestId: null,
         humanRequests: [],
         usage: [],
@@ -394,9 +409,14 @@ export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | n
   };
 }
 
-function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
+function applyEvent(
+  state: SessionTimeline,
+  event: BatonEvent,
+  frameTurnId?: string,
+  frameJobId?: string | null,
+): SessionTimeline {
   if (event.event === "message_chunk") {
-    return applyChunk(state, event, frameTurnId);
+    return applyChunk(state, event, frameTurnId, frameJobId);
   }
   if (event.event === "tool_call") {
     const snapshot = toolCallFromEvent(event);
@@ -652,7 +672,12 @@ function upsertToolCall(
  * 实时流式时帧的 turn_id 就是正在跑的 turn，两种场景同一条规则。
  * 帧不带 turn_id（异常形态）才退回最新非终态 turn。
  */
-function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
+function applyChunk(
+  state: SessionTimeline,
+  event: BatonEvent,
+  frameTurnId?: string,
+  frameJobId?: string | null,
+): SessionTimeline {
   const data = event.data ?? {};
   const messageId = data.message_id;
   if (typeof messageId !== "string" || !messageId) {
@@ -670,6 +695,7 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     return state;
   }
   const entry = state.turns[turnId];
+  const visualAlreadyApplied = (entry.visualChunks ?? []).some((item) => item.eventId === event.event_id);
   // 同三元组的闭合消息已在（补拉消息先到、chunk 重放后到的乱序形态）：
   // 已终态的 turn 不再建流式聚合——闭合与 live 互斥；进行中的 turn 保留
   // 「闭合后同 message_id 重新起流」的既有行为
@@ -696,9 +722,25 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
   } else {
     live = { messageId, role, subagent, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
   }
+  const visualChunk: VisualChunk = {
+    eventId: event.event_id,
+    messageId,
+    jobId: frameJobId ?? null,
+    role,
+    subagent,
+    blockIndex: typeof data.block_index === "number" ? data.block_index : null,
+    text,
+    ts: event.ts,
+  };
+  const visualChunks = visualAlreadyApplied
+    ? (entry.visualChunks ?? [])
+    : [...(entry.visualChunks ?? []), visualChunk].slice(-512);
   return {
     ...state,
-    turns: { ...state.turns, [turnId]: { ...entry, live: { ...entry.live, [key]: live } } },
+    turns: {
+      ...state.turns,
+      [turnId]: { ...entry, live: { ...entry.live, [key]: live }, visualChunks },
+    },
   };
 }
 

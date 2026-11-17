@@ -166,33 +166,18 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
                 await ws.close(code=1011, message=b"event ingest failed")
 
         async def _on_persisted(
-            last_event_id: str, should_ack: bool, closed_chunk_ids: list[str]
+            last_event_id: str, should_ack: bool, _closed_chunk_ids: list[str]
         ) -> None:
-            """写确认：推进本 turn 的确认位置，需要时向 baton 下发 ack 命令；
-            本批闭合消息的 chunk 行入待删队列，ack 下发成功后修剪。
+            """Advance the durable event position and acknowledge it when due.
 
-            ack 是尽力而为：连接已断时下发失败直接忽略（baton 重连后凭
-            attach_ack 的确认位置补发），绝不影响事件管道本身。chunk 修剪
-            以 ack 为闸门——baton 在收到 ack 前仍持有这些帧，先删后断线会
-            让补发的 chunk 重新入库、污染聚合器。
+            Chunk rows stay in event history after their message closes so
+            Visual mode can reconstruct produced blocks after reconnecting.
             """
             ctx.last_persisted_event_id = last_event_id
-            if closed_chunk_ids:
-                ctx.pending_chunk_deletes.extend(closed_chunk_ids)
             if not should_ack:
                 return
             with contextlib.suppress(Exception):
-                sent = await turn_manager.send_command(ctx, "ack", {"last_event_id": last_event_id})
-                if not sent or not ctx.pending_chunk_deletes:
-                    return
-                deleted = await store.delete_events_by_ids(list(ctx.pending_chunk_deletes))
-                ctx.pending_chunk_deletes.clear()
-                if deleted:
-                    logger.info(
-                        "turn %s: pruned %d chunk events of closed messages (their content lives in the aggregated message; deleting the rows reclaims storage)",
-                        ctx.turn_id,
-                        deleted,
-                    )
+                await turn_manager.send_command(ctx, "ack", {"last_event_id": last_event_id})
 
         ingestor = EventIngestor(
             store=store,
@@ -924,5 +909,10 @@ async def _apply_event(
     bus.publish(
         session_id=ctx.session_id,
         turn_id=ctx.turn_id,
-        frame={"frame": "event", "turn_id": ctx.turn_id, "event": message},
+        frame={
+            "frame": "event",
+            "turn_id": ctx.turn_id,
+            "job_id": ctx.job_id,
+            "event": message,
+        },
     )

@@ -281,3 +281,8 @@ Template inputs use ListEditor. Empty declarations display `No inputs declared.`
 ### Transition history and sub-template outputs (Issue #249)
 
 The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.
+## C / Visual Execution Arena
+
+S2.11 的场景组件由四部分组成：中央 active provider 晶球、周边 provider 晶球、输出块轨迹与地面堆叠、左右覆盖信息区。晶球是状态物体而非按钮；provider 名通过球下方标签读取。左侧 Completed objects 卡片按闭合时间倒序，每条记录保持独立边框和可读摘要。右侧 Turn info 面板使用右下偏移底层表达厚度，不用新增颜色。
+
+窄屏时 Turn info 收窄并固定在右上，完成记录改为底部横向占宽区域；晶球场景继续位于中部。人工等待条固定在场景底部，唯一操作是 `OPEN MESSAGE`。场景所有滚动内容使用 `ScrollViewport`，不得出现原生滚动条。

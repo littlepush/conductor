@@ -7,7 +7,8 @@ import { EmptyState } from "../features/console/EmptyState";
 import { SessionHeader } from "../features/console/SessionHeader";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
-import { useTimelineStore } from "../features/console/timeline/store";
+import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
+import { VisualMode } from "../features/visual/VisualMode";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServersHealth } from "../features/settings/hooks";
@@ -118,6 +119,19 @@ function SessionConsoleInstance({
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const instanceRootRef = useRef<HTMLDivElement>(null);
+  const uiKey = instanceUiKey(serverId, sid);
+  const viewMode = useInstanceUiStore((s) => selectInstanceUi(s, uiKey).viewMode);
+  const saveInstanceUi = useInstanceUiStore((s) => s.save);
+  const visualTimeline = useTimelineStore((s) =>
+    serverId && sid ? s.sessions[`${serverId}/${sid}`] : undefined,
+  );
+  const visualNow = useTimelineStore((s) => timelineNow(s));
+
+  useEffect(() => {
+    if (visible && sid && new URLSearchParams(window.location.search).get("view") === "visual") {
+      saveInstanceUi(uiKey, { viewMode: "visual" });
+    }
+  }, [saveInstanceUi, sid, uiKey, visible]);
 
   // 切回自动恢复输入焦点（方案 §4.5 / G13）：实例隐藏前焦点在输入区的
   // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
@@ -305,6 +319,15 @@ function SessionConsoleInstance({
 
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const latestVisualId = visualTimeline?.order[visualTimeline.order.length - 1] ?? null;
+  const latestVisualEntry = latestVisualId ? visualTimeline?.turns[latestVisualId] : null;
+  const visualWaiting = Boolean(
+    latestVisualEntry &&
+      (latestVisualEntry.turn.wait_kind ||
+        latestVisualEntry.turn.waiting_request ||
+        latestVisualEntry.jobs.some((job) => job.status === "waiting_human")),
+  );
+  const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
 
   return (
     <div ref={instanceRootRef} className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
@@ -313,8 +336,12 @@ function SessionConsoleInstance({
         session={effectiveSession}
         draftTemplate={fixtureTemplateChip ?? draft.template}
         draftWorkdir={draft.workdir}
+        viewMode={viewMode}
+        onViewModeChange={sid ? setViewMode : undefined}
       />
-      {showTimeline ? (
+      {showTimeline && viewMode === "visual" ? (
+        <VisualMode timeline={visualTimeline} now={visualNow} onOpenMessage={() => setViewMode("message")} />
+      ) : showTimeline ? (
         <TimelineView
           server={server}
           sessionId={sid as string}
@@ -342,7 +369,9 @@ function SessionConsoleInstance({
           </div>
         </div>
       )}
-      <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+      {viewMode !== "visual" || !showTimeline || !visualWaiting ? (
+        <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+      ) : null}
     </div>
   );
 }

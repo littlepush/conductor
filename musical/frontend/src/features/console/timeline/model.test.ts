@@ -298,6 +298,7 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
   const chunk = (eventId: string, text: string, messageId = "m_live"): ClientFrame => ({
     frame: "event",
     turn_id: "tn_1",
+    job_id: "jb_visual",
     event: {
       ...envelope("message_chunk", {
         message_id: messageId,
@@ -322,6 +323,18 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     // 新块照常追加
     state = applyFrame(state, chunk("ev_3", "！"));
     expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界！");
+    expect(state.turns.tn_1.visualChunks).toHaveLength(3);
+    expect(state.turns.tn_1.visualChunks?.[2].jobId).toBe("jb_visual");
+  });
+
+  it("Visual 输出块按到达顺序最多保留 512 个", () => {
+    let state = seedOpenTurn();
+    for (let index = 0; index < 520; index += 1) {
+      state = applyFrame(state, chunk(`ev_${index}`, `${index}`));
+    }
+    expect(state.turns.tn_1.visualChunks).toHaveLength(512);
+    expect(state.turns.tn_1.visualChunks?.[0].eventId).toBe("ev_8");
+    expect(state.turns.tn_1.visualChunks?.[511].eventId).toBe("ev_519");
   });
 
   it("同事件 id 属于不同消息时互不干扰（去重按消息 id + 事件 id）", () => {

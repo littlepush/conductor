@@ -61,6 +61,8 @@ export interface MessageItem {
   synthetic_message_id: boolean;
   started_at: string;
   ended_at: string | null;
+  /** Job that produced the message; null for turn-level and legacy rows. */
+  job_id?: string | null;
 }
 
 /** turn 用量汇总（api.md §4.2b：键集合随 provider 而定，agent 未上报时整体为 null）。 */
@@ -328,6 +330,8 @@ export interface StoredEvent {
   session_id: string;
   event: string;
   ts: string;
+  job_id?: string | null;
+  step_id?: string | null;
   payload: unknown;
 }
 

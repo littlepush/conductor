@@ -45,6 +45,8 @@ export interface TurnFrame {
 export interface EventFrame {
   frame: "event";
   turn_id: string;
+  /** Owning job supplied by podium; null for turn-level events. */
+  job_id?: string | null;
   event: BatonEvent;
 }
 

@@ -11,12 +11,14 @@ import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { patchSessionTitle } from "../../lib/sessionTitle";
 import { useServersHealth } from "../../features/settings/hooks";
-import { useTimelineStore } from "../../features/console/timeline/store";
+import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
+import { VisualMode } from "../../features/visual/VisualMode";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
 import { useTerminalSessionsStore } from "../../stores/terminalSessions";
+import { instanceUiKey, selectInstanceUi, useInstanceUiStore } from "../../stores/instanceUi";
 
 import { MobileComposer } from "./MobileComposer";
 import { MobileSessionHeader } from "./MobileSessionHeader";
@@ -64,6 +66,16 @@ export function MobileConsolePage() {
 }
 
 function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: string | null; locationKey: string }) {
+  const uiKey = instanceUiKey(server.id, sid);
+  const viewMode = useInstanceUiStore((state) => selectInstanceUi(state, uiKey).viewMode);
+  const saveInstanceUi = useInstanceUiStore((state) => state.save);
+  const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
+
+  useEffect(() => {
+    if (sid && new URLSearchParams(window.location.search).get("view") === "visual") {
+      saveInstanceUi(uiKey, { viewMode: "visual" });
+    }
+  }, [saveInstanceUi, sid, uiKey]);
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
   const health = useServersHealth([server], fixtureHealth);
@@ -183,7 +195,16 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const terminalOpen = useTerminalSessionsStore((s) => s.open);
   const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
+  const visualNow = useTimelineStore((s) => timelineNow(s));
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
+  const latestEntry = latestTurnId ? timeline?.turns[latestTurnId] : null;
+  const visualWaiting = Boolean(
+    latestEntry &&
+      (latestEntry.turn.wait_kind ||
+        latestEntry.turn.waiting_request ||
+        latestEntry.jobs.some((job) => job.status === "waiting_human")),
+  );
 
   return (
     <div className={styles.page}>
@@ -197,6 +218,8 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         onTurnFiles={() => setTurnFilesOpen(true)}
         onTerminal={() => setTerminalOpen(!terminalOpen)}
         terminalActive={terminalOpen}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
       />
       <SessionDrawer
         open={drawerOpen}
@@ -223,7 +246,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       />
       <MobileFileViewer />
       {terminalOpen ? <MobileTerminalDock /> : null}
-      {showTimeline ? (
+      {showTimeline && viewMode === "visual" ? (
+        <VisualMode timeline={timeline} now={visualNow} onOpenMessage={() => setViewMode("message")} />
+      ) : showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>
           <div className={styles.contentCol}>
             {timelineError ? (
@@ -257,7 +282,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
           </div>
         </div>
       )}
-      <MobileComposer server={server} session={session} draftKey={draftKey} />
+      {viewMode !== "visual" || !showTimeline || !visualWaiting ? (
+        <MobileComposer server={server} session={session} draftKey={draftKey} />
+      ) : null}
     </div>
   );
 }

@@ -326,6 +326,12 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 **图标核对留档（2026-10-28，U1）**：用 pencil 对 `conductor-web.pen` 做全文档 icon 节点统计，共 45 个去重图标名，与 `src/components/icons.tsx` 的 `ICON_NAMES` 逐一比对，**双向零差异**（核对方法：pencil `Get` 访问器收集 `type === "icon"` 节点的 `icon` 字段去重排序，与源文件中的 `ICON_NAMES` 常量集合比较）。后续设计稿新增图标时按同法核对。
 
+## S2.11 Visual 执行视图
+
+会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取时间线 store，不建立第二套订阅：job 决定晶球位置与状态，带 `job_id` 的 `message_chunk` 决定输出块，闭合 message 与终态 tool call 生成左侧完成记录，turn / job usage 生成右侧 Turn info。普通状态复用同一 Composer，因此草稿、附件、SEND / QUEUE / STOP 与 Message 一致；等待人工时不渲染 Composer，只提供 Open Message 返回原人工交互。
+
+服务端保留闭合消息的 chunk 事件，并在实时 event 帧与历史 event 条目上携带 job 归属；聚合 message 同样返回 `job_id`。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块。切换视图不重新创建时间线 store，也不重播已存在块。实现与定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`、`S2.11.2-visual-narrow.png`。
+
 ## 视觉对比
 
 像素级视觉对比是每里程碑的强制验证（方案 §4.7-4）。工程在 `frontend/visual/`，只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。

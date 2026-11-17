@@ -116,6 +116,31 @@
   color: var(--accent);
 }
 
+.mobileViewSwitch {
+  display: inline-flex;
+  flex: none;
+  padding: 1px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-inset);
+}
+
+.mobileViewSwitch button {
+  height: 18px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 8px;
+}
+
+.mobileViewSwitch .mobileViewActive {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* ---------- 消息流 ---------- */
 
 /* The page wrapper must NOT be the scroller: Timeline brings its own scrolling

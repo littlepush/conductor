@@ -33,6 +33,8 @@ export function instanceUiKey(serverId: string | null, sessionId: string | null)
 
 /** 单个实例的界面状态。 */
 export interface InstanceUi {
+  /** Per-session console presentation. */
+  viewMode: "message" | "visual";
   /** 时间线滚动位置 */
   timelineScroll: number;
   /** 右栏页签；null = 用户没点过 → 回退 uiHints / 默认 "turn" */
@@ -44,6 +46,7 @@ export interface InstanceUi {
 }
 
 const DEFAULT_INSTANCE_UI: InstanceUi = {
+  viewMode: "message",
   timelineScroll: 0,
   inspectorTab: null,
   inspectorScroll: 0,
