@@ -15,18 +15,20 @@ const templates: Template[] = [
 export function SubTemplatePage() {
   const [draft, setDraft] = useState(() => parseTemplateBody({ name: "Parent", entry: "work", inputs: ["task"], steps: {
     each: { type: "for_each", items: "tasks" },
-    work: { type: "sub_template", template_ref: "CodeReview", inputs: { task: "each.item" }, routing: [{ when: true, to: "end" }] },
+    find_problem: { provider: "codex", config: "Find the problem." },
+    work: { type: "sub_template", template_ref: "CodeReview", inputs: { task: "each.item" }, extra_inputs: ["find_problem.step_response"], routing: [{ when: true, to: "end" }] },
   } }));
   const [tab, setTab] = useState<InspectorTab>((new URLSearchParams(location.search).get("tab") as InspectorTab) || "basic");
   const transition = new URLSearchParams(location.search).get("tab") === "transition";
   const templateLevel = new URLSearchParams(location.search).get("tab") === "template";
+  const work = draft.steps.find((step) => step.id === "work")!;
   return <div className={styles.page} data-testid="sub-template-panel">
-    {transition ? <TransitionPanel fromStep={draft.steps[1]} branches={[{ ...draft.steps[1].routing[0], to: { kind: "steps", ids: ["work"] } }]} selectedBranchId={null} stepIds={draft.steps.map((s) => s.id)} watchedStepIds={[]}
+    {transition ? <TransitionPanel fromStep={work} branches={[{ ...work.routing[0], to: { kind: "steps", ids: ["work"] } }]} selectedBranchId={null} stepIds={draft.steps.map((s) => s.id)} watchedStepIds={[]}
       onPatchBranch={(id, patch) => setDraft({ ...draft, steps: draft.steps.map((s) => ({ ...s, routing: s.routing.map((b) => b.id === id ? { ...b, ...patch } : b) })) })}
       onSelectBranch={() => undefined} onAddBranch={() => undefined} onAddElse={() => undefined} onRemoveBranch={() => undefined} onSetMode={() => undefined} /> : templateLevel ? <TemplateSettingsPanel draft={draft} onPatch={(patch) => setDraft({ ...draft, ...patch })} /> :
-      <StepInspector draft={draft} step={draft.steps[1]} tab={tab} onTabChange={setTab} templates={templates} metadata={null}
+      <StepInspector draft={draft} step={work} tab={tab} onTabChange={setTab} templates={templates} metadata={null}
         onOpenTemplate={() => undefined} onRemoveStep={() => undefined}
-        onPatchStep={(patch) => setDraft({ ...draft, steps: [draft.steps[0], patchStepDraft(draft.steps[1], patch)] })} />}
+        onPatchStep={(patch) => setDraft({ ...draft, steps: draft.steps.map((step) => step.id === "work" ? patchStepDraft(step, patch) : step) })} />}
     <output hidden data-testid="saved-body">{JSON.stringify(serializeTemplateDraft(draft))}</output>
   </div>;
 }
