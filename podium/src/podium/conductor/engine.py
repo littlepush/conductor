@@ -646,7 +646,16 @@ class Engine:
                 index += 2
                 if index >= len(parts):
                     break
-                holder = f"{namespace}{SUB_NS_SEP}{parts[index]}"
+                holder = f"{namespace}{SUB_NS_SEP}{parts[index - 1]}"
+
+        def _sub_call_input_error(step_id: str) -> str | None:
+            """Return the first missing saved input from this call or an outer call."""
+            call = call_of_step.get(step_id)
+            while call is not None:
+                if call.get("input_error"):
+                    return str(call["input_error"])
+                call = call_of_step.get(str(call["parent_step"]))
+            return None
 
         user_text = blocks_to_user_text(prompt_blocks)
         seq_box = {"value": 0}
@@ -872,8 +881,8 @@ class Engine:
             attempt_summaries: list[str] = []
             branch_ctxs: list[ActiveTurn] = []
             try:
-                owning_call = call_of_step.get(current_step)
-                if owning_call and owning_call.get("input_error"):
+                call_input_error = _sub_call_input_error(current_step)
+                if call_input_error is not None:
                     return _branch_result(
                         item,
                         current_step,
@@ -883,7 +892,7 @@ class Engine:
                         finish=(
                             "failed",
                             "sub_template_input_missing",
-                            str(owning_call["input_error"]),
+                            call_input_error,
                         ),
                     )
                 if branch_resume_job is not None:
@@ -1451,6 +1460,9 @@ class Engine:
                     )
                     call_histories[namespace] = call_conversation
                     rewritten, return_id = rewrite_sub_template(child_template, namespace)
+                    history_scope = call_histories.get(namespace, f"{chain[-1]}:{namespace}")
+                    for rewritten_step in rewritten["steps"].values():
+                        rewritten_step["_history_scope"] = history_scope
                     seq_box["value"] += 1
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
@@ -1458,83 +1470,159 @@ class Engine:
                     # Each source is read once at call entry. Named mappings
                     # write the child's declared inputs, while extra_inputs are
                     # appended to the user input passed to the whole call.
-                    # Missing values are omitted from both uses.
-                    inputs_snapshot: list[dict] = []
-                    input_values: list[tuple[str, str]] = []
-                    source_values: dict[str, str | None] = {}
+                    # Missing values are omitted from both uses. Consume-once
+                    # marks and every durable call record are committed
+                    # together, so an interruption cannot keep one without
+                    # the other.
                     mapped_inputs = step.get("inputs") or {}
                     selected_inputs = step.get("extra_inputs") or []
                     source_keys = list(mapped_inputs.values()) + list(selected_inputs)
-                    for source_key in dict.fromkeys(source_keys):
-                        source_values[source_key] = await artifacts_mod.read_artifact_for_prompt(
-                            self._store,
-                            chain,
-                            source_key,
-                            reader_activation_id=item["activation_id"],
-                            live_activation_ids=live_activation_ids,
-                        )
-                    for input_name, source_key in mapped_inputs.items():
-                        content = source_values[source_key]
-                        inputs_snapshot.append({"name": input_name, "present": content is not None})
-                        if content is not None:
-                            input_values.append((input_name, content))
-                    selected_contents: list[str] = []
-                    for source_key in selected_inputs:
-                        content = source_values[source_key]
-                        inputs_snapshot.append({"name": source_key, "present": content is not None})
-                        if content is not None:
-                            selected_contents.append(content)
                     owner_call = call_of_step.get(current_step)
                     current_user_input = (
                         owner_call.get("user_input", user_text) if owner_call else user_text
                     )
-                    child_user_input = append_sub_template_inputs(
-                        current_user_input, selected_contents
-                    )
-                    try:
-                        ensure_prompt_size(child_user_input)
-                    except PromptAssemblyError as exc:
-                        return _branch_result(
-                            item,
-                            current_step,
-                            "failed",
-                            None,
-                            None,
-                            finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                    entry_target = str(rewritten["entry"])
+                    next_activation_seq = activation_seq_box["value"] + 1
+                    while True:
+                        inputs_snapshot: list[dict] = []
+                        input_values: list[tuple[str, str]] = []
+                        source_values: dict[str, str | None] = {}
+                        consumptions: list[dict] = []
+                        for source_key in dict.fromkeys(source_keys):
+                            preview = await artifacts_mod.preview_artifact_for_prompt(
+                                self._store,
+                                chain,
+                                source_key,
+                                reader_activation_id=item["activation_id"],
+                                live_activation_ids=live_activation_ids,
+                            )
+                            source_values[source_key] = preview[0] if preview is not None else None
+                            if preview is not None and preview[2] is not None:
+                                consumptions.append(preview[2])
+                        for input_name, source_key in mapped_inputs.items():
+                            content = source_values[source_key]
+                            inputs_snapshot.append(
+                                {"name": input_name, "present": content is not None}
+                            )
+                            if content is not None:
+                                input_values.append((input_name, content))
+                        selected_contents: list[str] = []
+                        for source_key in selected_inputs:
+                            content = source_values[source_key]
+                            inputs_snapshot.append(
+                                {"name": source_key, "present": content is not None}
+                            )
+                            if content is not None:
+                                selected_contents.append(content)
+                        child_user_input = append_sub_template_inputs(
+                            current_user_input, selected_contents
                         )
-                    call_prompt = (
-                        [{"type": "text", "text": child_user_input}]
-                        if selected_inputs
-                        else [
-                            {
-                                "type": "text",
-                                "text": (
-                                    f"sub-template call {step.get('template_ref') or ''}:"
-                                    f" {namespace}"
+                        try:
+                            ensure_prompt_size(child_user_input)
+                        except PromptAssemblyError as exc:
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                            )
+                        call_prompt = (
+                            [{"type": "text", "text": child_user_input}]
+                            if selected_inputs
+                            else [
+                                {
+                                    "type": "text",
+                                    "text": (
+                                        f"sub-template call {step.get('template_ref') or ''}:"
+                                        f" {namespace}"
+                                    ),
+                                }
+                            ]
+                        )
+                        activation_created_at = now_ts()
+                        activation_ids = await self._store.create_sub_template_call(
+                            job={
+                                "job_id": job_id,
+                                "turn_id": turn_id,
+                                "session_id": session_id,
+                                "kind": "step",
+                                "step_id": current_step,
+                                "iteration": iterations[current_step],
+                                "seq": seq_box["value"],
+                                "provider": SUB_TEMPLATE_TYPE,
+                                "agent": None,
+                                "workdir": workdir,
+                                "conversation": call_conversation,
+                                "thought_level": None,
+                                "model": None,
+                                "prompt_json": json.dumps(call_prompt, ensure_ascii=False),
+                                "status": "running",
+                                "created_at": now,
+                                "wait_kind": None,
+                                "waiting_request_json": None,
+                                "inputs_json": json.dumps(inputs_snapshot, ensure_ascii=False),
+                                "attempt_no": None,
+                                "previous_job_id": None,
+                                "step_type": SUB_TEMPLATE_TYPE,
+                            },
+                            consumptions=consumptions,
+                            mapped_artifacts=[
+                                {
+                                    "turn_id": turn_id,
+                                    "session_id": session_id,
+                                    "name": namespaced(namespace, input_name),
+                                    "job_id": job_id,
+                                    "formatted": False,
+                                    "format_json": None,
+                                    "update_mode": "overwrite",
+                                    "content": content,
+                                    "created_at": activation_created_at,
+                                    "consume": "always",
+                                }
+                                for input_name, content in input_values
+                            ],
+                            transition={
+                                "turn_id": turn_id,
+                                "from_job_id": job_id,
+                                "step_id": current_step,
+                                "matched": 0,
+                                "detail_json": json.dumps(
+                                    {
+                                        "job_status": "running",
+                                        "sub_call": namespace,
+                                        "rules": [
+                                            {
+                                                "index": 0,
+                                                "when": True,
+                                                "to": entry_target,
+                                                "matched": True,
+                                            }
+                                        ],
+                                    },
+                                    ensure_ascii=False,
                                 ),
-                            }
-                        ]
-                    )
-                    await self._store.insert_job(
-                        job_id=job_id,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        kind="step",
-                        step_id=current_step,
-                        iteration=iterations[current_step],
-                        seq=seq_box["value"],
-                        provider=SUB_TEMPLATE_TYPE,
-                        agent=None,
-                        workdir=workdir,
-                        conversation=call_conversation,
-                        thought_level=None,
-                        model=None,
-                        prompt_json=json.dumps(call_prompt, ensure_ascii=False),
-                        status="running",
-                        created_at=now,
-                        inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
-                        step_type=SUB_TEMPLATE_TYPE,
-                    )
+                                "next_step_id": entry_target,
+                                "created_at": activation_created_at,
+                            },
+                            activations=[
+                                {
+                                    **conversation_activation(
+                                        entry_target, rewritten["steps"][entry_target]
+                                    ),
+                                    "seq": next_activation_seq,
+                                    "wave_seq": item["wave_seq"],
+                                    "source_job_id": job_id,
+                                    "target_step_id": entry_target,
+                                    "state": ACTIVATION_PENDING,
+                                    "created_at": activation_created_at,
+                                }
+                            ],
+                        )
+                        if activation_ids is not None:
+                            break
+                    activation_seq_box["value"] = next_activation_seq
                     _register_sub_call(
                         {
                             "namespace": namespace,
@@ -1548,60 +1636,6 @@ class Engine:
                             "user_input": child_user_input,
                             "input_error": None,
                         }
-                    )
-                    for input_name, content in input_values:
-                        await artifacts_mod.write_artifact(
-                            self._store,
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            name=namespaced(namespace, input_name),
-                            job_id=job_id,
-                            content=content,
-                            formatted=False,
-                            format_spec=None,
-                            update_mode="overwrite",
-                            consume="always",
-                            created_at=now_ts(),
-                            chain_turn_ids=chain,
-                        )
-                    # The entry transition into the child's entry step: the
-                    # audit row and the activation row land in the same
-                    # transaction, exactly like a rule hit
-                    entry_target = str(rewritten["entry"])
-                    activation_seq_box["value"] += 1
-                    activation_ids = await self._store.record_transition_with_activations(
-                        turn_id=turn_id,
-                        from_job_id=job_id,
-                        step_id=current_step,
-                        matched=0,
-                        detail_json=json.dumps(
-                            {
-                                "job_status": "running",
-                                "sub_call": namespace,
-                                "rules": [
-                                    {
-                                        "index": 0,
-                                        "when": True,
-                                        "to": entry_target,
-                                        "matched": True,
-                                    }
-                                ],
-                            },
-                            ensure_ascii=False,
-                        ),
-                        next_step_id=entry_target,
-                        created_at=now_ts(),
-                        activations=[
-                            {
-                                **conversation_activation(entry_target, steps[entry_target]),
-                                "seq": activation_seq_box["value"],
-                                "wave_seq": item["wave_seq"],
-                                "source_job_id": job_id,
-                                "target_step_id": entry_target,
-                                "state": ACTIVATION_PENDING,
-                                "created_at": now_ts(),
-                            }
-                        ],
                     )
                     for activation_id in activation_ids:
                         ledger.register(
