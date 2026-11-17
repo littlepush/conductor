@@ -27,6 +27,7 @@ Usage examples:
 from __future__ import annotations
 
 import copy
+import hashlib
 from collections.abc import Callable
 from typing import Any
 
@@ -376,3 +377,28 @@ def parse_step_path(step_id: str) -> list[str] | None:
         elif not part.isdigit():
             return None
     return parts
+
+
+def conversation_activation(step_id: str, step: dict, mode: str | None = None) -> dict[str, str]:
+    """Describe the target's history selection for an activation write.
+
+    Example: ``conversation_activation("work", {"type": "sub_template"}, "new")``.
+    Legacy per-item agent settings apply only without an explicit transition policy.
+    """
+    kind = step.get("type", "agent")
+    if kind not in ("agent", SUB_TEMPLATE_TYPE):
+        return {}
+    if kind == "agent" and step.get("conversation_scope") == "item" and mode is None:
+        return {}
+    scope = step.get("_history_scope")
+    address = f"{scope}#{step_id.rsplit('#', 1)[-1]}" if scope else step_id
+    default = (
+        step_id
+        if not scope and kind == "agent"
+        else "sub_" + hashlib.blake2s(address.encode(), digest_size=12).hexdigest()
+    )
+    return {
+        "history_key": f"{kind}:{address}",
+        "conversation_default": default,
+        "conversation_mode": mode or "reuse",
+    }

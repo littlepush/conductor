@@ -880,7 +880,14 @@ class Store:
             " OR turn_id NOT IN (SELECT turn_id FROM turns)",
             (session_id,),
         )
-        for table in ("turns", "bindings", "sessions", "opened_sessions"):
+        for table in (
+            "turns",
+            "bindings",
+            "conversation_heads",
+            "sub_template_histories",
+            "sessions",
+            "opened_sessions",
+        ):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         await self._commit()
         return turn_count
@@ -2319,10 +2326,22 @@ class Store:
                     ),
                 )
                 ids: list[int] = []
+                async with conn.execute(
+                    "SELECT session_id FROM turns WHERE turn_id = ?", (turn_id,)
+                ) as cursor:
+                    turn = await cursor.fetchone()
                 for act in activations:
+                    conversation = None
+                    if act.get("history_key") is not None:
+                        conversation = await self._resolve_conversation(
+                            turn[0],
+                            act["history_key"],
+                            act["conversation_default"],
+                            new=act.get("conversation_mode") == "new",
+                        )
                     cursor = await conn.execute(
                         "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
-                        " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        " target_step_id, state, created_at, conversation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (
                             turn_id,
                             act["seq"],
@@ -2331,6 +2350,7 @@ class Store:
                             act["target_step_id"],
                             act["state"],
                             act["created_at"],
+                            conversation,
                         ),
                     )
                     ids.append(cursor.lastrowid)
@@ -2343,6 +2363,59 @@ class Store:
             self._in_explicit_txn = False
             await conn.execute("COMMIT")
             return ids
+
+    async def _resolve_conversation(
+        self, session_id: str, history_key: str, default: str, *, new: bool = False
+    ) -> str:
+        """Resolve a history while the caller holds the write transaction lock."""
+        async with self._conn.execute(
+            "SELECT conversation FROM conversation_heads WHERE session_id = ? AND history_key = ?",
+            (session_id, history_key),
+        ) as cursor:
+            row = await cursor.fetchone()
+        conversation = "cv_" + new_ulid().lower() if new else row[0] if row else default
+        await self._conn.execute(
+            "INSERT INTO conversation_heads(session_id, history_key, conversation) VALUES (?, ?, ?)"
+            " ON CONFLICT(session_id, history_key) DO UPDATE SET conversation=excluded.conversation",
+            (session_id, history_key, conversation),
+        )
+        return conversation
+
+    async def reuse_conversation(self, session_id: str, history_key: str, default: str) -> str:
+        """Choose the current history for an entry without an incoming rule.
+
+        Example: ``await store.reuse_conversation(session_id, "coding", "coding")``.
+        """
+        async with self._txn_lock:
+            conversation = await self._resolve_conversation(session_id, history_key, default)
+            await self._commit()
+            return conversation
+
+    async def activation_conversation(self, activation_id: int) -> str | None:
+        """Read a history chosen with the transition's activation registration."""
+        async with self._conn.execute(
+            "SELECT conversation FROM job_activations WHERE id = ?", (activation_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row else None
+
+    async def save_sub_template_history(
+        self, session_id: str, anchor: str, namespace: str, conversation: str
+    ) -> None:
+        """Persist the history used by a call so recovery keeps that choice."""
+        await self._conn.execute(
+            "INSERT OR IGNORE INTO sub_template_histories(session_id, anchor_turn_id, namespace, conversation) VALUES (?, ?, ?, ?)",
+            (session_id, anchor, namespace, conversation),
+        )
+        await self._commit()
+
+    async def sub_template_histories(self, session_id: str, anchor: str) -> dict[str, str]:
+        """Read the immutable history choices of calls in a continuation chain."""
+        async with self._conn.execute(
+            "SELECT namespace, conversation FROM sub_template_histories WHERE session_id = ? AND anchor_turn_id = ?",
+            (session_id, anchor),
+        ) as cursor:
+            return {row[0]: row[1] for row in await cursor.fetchall()}
 
     async def list_job_activations_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """The activation registration rows of a turn (in ascending seq = the registration order)."""

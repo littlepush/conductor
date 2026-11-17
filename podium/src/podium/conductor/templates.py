@@ -433,12 +433,17 @@ def _validate_routing_table(
         if not isinstance(rule, dict):
             errors.append(f"{rule_where}: a rule must be an object")
             continue
-        unknown = set(rule) - {"when", "to", "continue", "reset"}
+        unknown = set(rule) - {"when", "to", "continue", "reset", "conversation"}
         if unknown:
             errors.append(
-                f"{rule_where}: a rule only allows the keys when / to / continue / reset;"
+                f"{rule_where}: a rule only allows the keys when / to / continue / reset / conversation;"
                 f" unexpected keys: {sorted(unknown)}"
             )
+        if "conversation" in rule:
+            if rule["conversation"] not in ("new", "reuse"):
+                errors.append(f"{rule_where}: conversation must be new or reuse")
+            if rule.get("to") == END_LITERAL:
+                errors.append(f"{rule_where}: conversation requires a step target")
         when = rule.get("when", ...)
         if when is ...:
             errors.append(f"{rule_where}: the when field is missing")
@@ -1826,10 +1831,8 @@ def validate_template(
                     )
         elif step_type == "sub_template":
             # ---- the sub-template step: one saved template called as a step ----
-            # The call runs the referenced template's whole flow; the parent
-            # only sees the step's built-in step_response (the referenced
-            # template's final_response value), so everything an agent / human
-            # step would declare is meaningless here
+            # The child final reply is the call executor output. Normal output
+            # formatting follows; only executor-specific settings are forbidden.
             if step.get("template") is not None:
                 errors.append(
                     f"{where}: the embedded template copy is written when a task is accepted;"
@@ -1844,10 +1847,8 @@ def validate_template(
                 "model",
                 "workdir",
                 "timeout_seconds",
-                "format_retries",
                 "on_human_request",
                 "conversation_scope",
-                "outputs",
                 "extra_inputs",
                 "items",
                 "watch",
@@ -1970,6 +1971,7 @@ def validate_template(
                 not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
             ):
                 errors.append(f"{where}: timeout_seconds must be a positive number or null")
+        if step_type in ("agent", "human", "sub_template"):
             retries = step.get("format_retries")
             if retries is not None:
                 low, high = FORMAT_RETRIES_RANGE

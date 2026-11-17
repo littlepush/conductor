@@ -348,7 +348,6 @@ def test_sub_template_step_field_rules() -> None:
     for field, value in (
         ("config", "do things"),
         ("provider", "fake"),
-        ("outputs", [{"name": "out", "format": {"type": "string"}}]),
         ("extra_inputs", ["each.item"]),
         ("conversation_scope", "item"),
         ("timeout_seconds", 5),
@@ -461,3 +460,29 @@ def test_user_supplied_embedded_template_rejected() -> None:
     assert any(
         "embedded template copy is written when a task is accepted" in error for error in errors
     )
+
+
+def test_sub_template_supports_formatted_outputs_and_routing() -> None:
+    body = parent_body()
+    step = body["steps"]["work"]
+    body.pop("final_response")
+    step["outputs"] = [{"name": "passed", "format": {"type": "boolean"}}]
+    step["format_retries"] = 2
+    step["routing"] = [
+        {
+            "when": [{"output": "passed", "op": "match", "value": True}],
+            "to": "each",
+            "conversation": "new",
+        },
+        {"when": "otherwise", "to": "end"},
+    ]
+    assert not _validate(body, loader_of(CodeReview=child_body()))
+    step["format_retries"] = 3
+    assert any("format_retries" in e for e in _validate(body, loader_of(CodeReview=child_body())))
+
+
+@pytest.mark.parametrize("mode", [None, True, "fresh", {}, []])
+def test_transition_rejects_invalid_conversation(mode) -> None:
+    body = parent_body()
+    body["steps"]["work"]["routing"][0]["conversation"] = mode
+    assert any("conversation" in e for e in _validate(body, loader_of(CodeReview=child_body())))

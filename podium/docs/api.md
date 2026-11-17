@@ -1101,7 +1101,11 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 `400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
 命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
 `provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
-`final_response` 值。
+`final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
+规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
+默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
+例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见
+[Transition conversation](templates.md#443-transition-conversation)。
 
 ```
 POST /api/templates/validate

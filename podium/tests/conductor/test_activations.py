@@ -207,3 +207,51 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
     # hits, so the arrival belongs to the source job's wave (the entry chain is wave 0) and does not increase per hit
     assert [act["wave_seq"] for act in activations] == [0, 0, 0]
     assert all(act["state"] == "entered" for act in activations)
+
+
+@pytest.mark.asyncio
+async def test_history_choice_is_atomic_and_activation_is_immutable(store) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+
+    async def register(mode, seq, fail=False):
+        activation = {
+            "seq": seq,
+            "wave_seq": 1,
+            "source_job_id": "source",
+            "target_step_id": "work",
+            "state": "pending",
+            "created_at": now_ts(),
+            "history_key": "agent:work",
+            "conversation_default": "work",
+            "conversation_mode": mode,
+        }
+        return await store.record_transition_with_activations(
+            turn_id=turn_id,
+            from_job_id="source",
+            step_id="source",
+            matched=0,
+            detail_json="{}",
+            next_step_id="work",
+            created_at=now_ts(),
+            activations=[activation, {}] if fail else [activation],
+        )
+
+    first = (await register("new", 1))[0]
+    history = await store.activation_conversation(first)
+    assert history.startswith("cv_")
+    with pytest.raises(KeyError):
+        await register("new", 2, fail=True)
+    assert await store.reuse_conversation("cs_act", "agent:work", "work") == history
+    second = (await register("new", 2))[0]
+    changed = await store.activation_conversation(second)
+    assert changed != history
+    third = (await register("reuse", 3))[0]
+    assert await store.activation_conversation(third) == changed
+    assert await store.activation_conversation(first) == history
+    await store.save_sub_template_history("cs_act", turn_id, "work#1", history)
+    await store.save_sub_template_history("cs_act", turn_id, "work#1", changed)
+    assert await store.sub_template_histories("cs_act", turn_id) == {"work#1": history}
+    await store.delete_session_cascade("cs_act")
+    assert await store.sub_template_histories("cs_act", turn_id) == {}
+    assert await store.reuse_conversation("cs_act", "agent:work", "work") == "work"

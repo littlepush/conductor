@@ -85,6 +85,7 @@ from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterati
 from podium.conductor.subtemplate import (
     SUB_NS_SEP,
     SUB_TEMPLATE_TYPE,
+    conversation_activation,
     namespaced,
     parse_step_path,
     rewrite_sub_template,
@@ -477,6 +478,45 @@ class Engine:
         sub_calls: dict[str, dict] = {}
         return_steps: dict[str, dict] = {}
         template_of_step: dict[str, dict] = {}
+        # Continuation chain (newest first): an ordinary turn is just itself; a
+        # continuation turn is the whole chain. Artifact reads, append
+        # accumulation, and loop budget rebuilds all follow this chain.
+        chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
+        call_histories = await self._store.sub_template_histories(session_id, chain[-1])
+
+        async def _conversation_for_entry(
+            item: dict,
+            step_id: str,
+            step: dict,
+            *,
+            merged_ids: tuple[int, ...] = (),
+            restoring: bool = False,
+        ) -> str | None:
+            activation_ids = list(merged_ids)
+            if item.get("activation_id") is not None:
+                activation_ids.append(item["activation_id"])
+            # A join enters once for all arrivals. Later registrations already
+            # include every earlier New selection through the persisted head.
+            for activation_id in sorted(activation_ids, reverse=True):
+                selected = await self._store.activation_conversation(activation_id)
+                if selected is not None:
+                    return selected
+            if restoring:
+                for prior_turn in chain:
+                    rows = await self._store.list_jobs_by_turn(prior_turn)
+                    for row in reversed(rows):
+                        if (
+                            row["kind"] == "step"
+                            and row["step_id"] == step_id
+                            and row.get("conversation")
+                        ):
+                            return row["conversation"]
+            choice = conversation_activation(step_id, step)
+            if not choice:
+                return None
+            return await self._store.reuse_conversation(
+                session_id, choice["history_key"], choice["conversation_default"]
+            )
 
         def _register_sub_call(call: dict) -> None:
             """Inject one rewritten sub-template call into the runtime step tables."""
@@ -486,6 +526,10 @@ class Engine:
             sub_calls[namespace] = call
             rewritten = call["template"]
             for step_id, step_def in rewritten["steps"].items():
+                # Old interrupted calls keep the pre-upgrade history identity.
+                step_def["_history_scope"] = call_histories.get(
+                    namespace, f"{chain[-1]}:{namespace}"
+                )
                 steps[step_id] = step_def
                 template_of_step[step_id] = rewritten
                 step_tables = step_routing_tables(step_id, step_def)
@@ -560,10 +604,6 @@ class Engine:
         jobs: list[
             dict
         ] = []  # executed job rows (usage aggregation and the default final_response value)
-        # Continuation chain (newest first): an ordinary turn is just itself; a
-        # continuation turn is the whole chain. Artifact reads, append
-        # accumulation, and loop budget rebuilds all follow this chain.
-        chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
 
         # ---- T2/T3 scheduling state (§4.2.3 / §4.3.2) ----
         # Ready queue: activations not yet entered (including the entry start
@@ -1324,6 +1364,13 @@ class Engine:
                         )
                     entries = await self._store.count_activations_to_step(chain, current_step)
                     namespace = f"{current_step}{SUB_NS_SEP}{entries}"
+                    call_conversation = await _conversation_for_entry(
+                        item, current_step, step, merged_ids=merged_ids, restoring=snapshot_inputs
+                    )
+                    await self._store.save_sub_template_history(
+                        session_id, chain[-1], namespace, call_conversation
+                    )
+                    call_histories[namespace] = call_conversation
                     rewritten, return_id = rewrite_sub_template(child_template, namespace)
                     seq_box["value"] += 1
                     iterations[current_step] = iterations.get(current_step, 0) + 1
@@ -1358,7 +1405,7 @@ class Engine:
                         provider=SUB_TEMPLATE_TYPE,
                         agent=None,
                         workdir=workdir,
-                        conversation=current_step,
+                        conversation=call_conversation,
                         thought_level=None,
                         model=None,
                         prompt_json=json.dumps(
@@ -1434,6 +1481,7 @@ class Engine:
                         created_at=now_ts(),
                         activations=[
                             {
+                                **conversation_activation(entry_target, steps[entry_target]),
                                 "seq": activation_seq_box["value"],
                                 "wave_seq": item["wave_seq"],
                                 "source_job_id": job_id,
@@ -1478,20 +1526,11 @@ class Engine:
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
-                    if SUB_NS_SEP in current_step:
-                        # A child step of a sub-template call: the slot derives
-                        # from the chain anchor and the namespaced step id (the
-                        # parent step position + the call ordinal + the internal
-                        # step id), hashed to fit the slot naming rule — steps
-                        # of one call keep their histories, the next call starts
-                        # fresh ones
-                        identity = f"{chain[-1]}:{current_step}"
-                        conversation = (
-                            "sub_" + hashlib.blake2s(identity.encode(), digest_size=12).hexdigest()
-                        )
-                    else:
-                        conversation = current_step
-                    if step.get("conversation_scope") == "item":
+                    selected_conversation = await _conversation_for_entry(
+                        item, current_step, step, merged_ids=merged_ids, restoring=snapshot_inputs
+                    )
+                    conversation = selected_conversation or current_step
+                    if selected_conversation is None and step.get("conversation_scope") == "item":
                         source_step = next(
                             key[:-5]
                             for key in step.get("extra_inputs") or []
@@ -2235,6 +2274,9 @@ class Engine:
                     for task in done_tasks:
                         info = running.pop(task)
                         result = task.result()
+                        # A sub-template return completes its parent step as well as
+                        # the scheduled return marker. Neither can block outer returns.
+                        active_steps.discard(info["step"])
                         active_steps.discard(result["step"])
                         if result["skipped"]:
                             continue  # cancelled branch: not registered, not settled
@@ -2682,8 +2724,16 @@ class Engine:
         # The template-level formatter declares its provider (required at write time); a step-level
         # format without one reuses the step's own provider — the one that actually succeeded
         # (a multi-candidate step may have switched; guaranteed non-empty by the write-time
-        # validation, Issue #201). No session-default fallback remains; jobs.provider is always set.
+        # validation, Issue #201). Sub-template calls have no executor provider, so they
+        # use the session provider when no template formatter was configured.
         provider = fmt_config.get("provider") or step_provider or step.get("provider")
+        if provider is None and step.get("type") == SUB_TEMPLATE_TYPE:
+            provider = default_provider
+        if not provider:
+            return (
+                None,
+                "No formatter provider is available; configure a template formatter or a session provider.",
+            )
         agent = fmt_config.get("agent")
         submit_token = secrets.token_urlsafe(24)
         submit_url = f"{getattr(self._runner, 'server_base_url', '')}/api/internal/output-submit"
@@ -3083,6 +3133,7 @@ class Engine:
         detail_rules: list[dict] = []
         targets: list[str] = []  # activation targets (deduplicated, in activation order)
         waves: dict[str, int] = {}
+        conversation_modes: dict[str, str] = {}
         matched_index: int | None = None  # the flat rule index of the first hit (audit)
         finish: tuple | None = None
         success = False
@@ -3102,6 +3153,7 @@ class Engine:
                     "when": when,
                     "to": rule.get("to"),
                     "matched": bool(matched),
+                    "conversation": rule.get("conversation", "reuse"),
                 }
             )
             if not matched:
@@ -3117,6 +3169,9 @@ class Engine:
             if isinstance(to, list):
                 fan_out = True
             for target in rule_targets:
+                mode = rule.get("conversation")
+                if mode is not None and conversation_modes.get(target) != "new":
+                    conversation_modes[target] = mode
                 if target not in targets:
                     targets.append(target)
             if not rule.get("continue", False):
@@ -3204,6 +3259,9 @@ class Engine:
                 activation_seq_box["value"] += 1
                 activations.append(
                     {
+                        **conversation_activation(
+                            target, steps.get(target, {}), conversation_modes.get(target)
+                        ),
                         "seq": activation_seq_box["value"],
                         "wave_seq": wave,
                         "source_job_id": from_job_id,

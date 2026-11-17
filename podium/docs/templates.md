@@ -201,6 +201,7 @@ overwrite、缺省 always 可读，前端展示为 StepResponse）。产物名�
 | `when` | 三形态：`true`（无条件命中；**只能独占一张表**——纯 always 步骤；混合表的兜底用 otherwise，「条件并行 + 无条件并行」用 to 列表拼写）/ `"otherwise"`（默认规则：此前规则全不命中时生效，每表至多一条且必须最后）/ **routingCondition 列表**（合取：`[{"output": "<本步骤声明的类型化条目名>", "op": …, "value"/"values": …}, …]` 全部原子命中才命中）。原子操作符按条目类型：enum → `match` / `in`（值必须 ∈ 枚举域）；number / boolean / string → `match` / `in`（值类型与条目一致）；list → `contains` / `contains_any`。object 条目与内置条目 `step_response` 不做条件——机械匹配的路由引擎只吃作者声明的类型化判断，自由文本只喂给有理解力的消费者（下游 agent、final_response、人）；按回复内容分流的正确姿势是声明 enum / boolean 提取条目。OR 不进条件内部：同目标多规则（continue 并集）、排序优先级、值级 in / contains_any、otherwise 四个实现位 |
 | `to` | 已声明步骤 id（进入该步骤）/ 步骤 id 列表（固定多路分流，命中即同轮激活全部目标，§4.3）/ `"end"`（成功收尾，turn completed）。列表形态不允许为空、不允许重复 id、不允许混入 `"end"` |
 | `continue` | 可选布尔，缺省 false。`true` = 命中后继续评估本表后续规则（连续评估，全部命中规则的目标取并集，§4.2）；false = 命中即停本表。约束：声明 `continue` 的规则其 `to` 不得为 `"end"`；默认规则不得声明 `continue`；`when: true` 只能独占一张表（同表不得再有其他 when） |
+| `conversation` | 可选 `new` / `reuse`，选择目标步骤的 agent 历史；适用于数组中的每个目标，END 不允许声明。默认 Reuse，旧 `conversation_scope: item` 的兼容规则见 §4.4.3。 |
 
 v2 的顶层 `transitions` 数组、`status` 条件、`to: "failed"`、规则级
 `max_loops` / `message`，以及 v3 的条目级 `routing`、`origin` 格式、条目级
@@ -401,15 +402,30 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 }
 ```
 
-被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / format_retries / on_human_request / conversation_scope / outputs / extra_inputs / items / watch / limit / default_value / input_values / input_config；允许声明 `step_response`（consume 配置）、`join`、`mode` 与 `routing`。
+被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / extra_inputs / items / watch / limit / default_value / input_values / input_config；允许声明 `step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
 
-**调用与 agent 历史**：每次进入该步骤都是一次独立调用（调用标识 = 父步骤位置 + 进入序号，序号来自激活记录、接续后不变）。子模板的步骤、产物、转移与激活记录都带调用命名空间（如 `work#1#coding`），互不冲突；内部 agent 步骤的对话槽位由「接续链锚点 + 命名空间步骤 id」哈希得到——同一次调用内返工复用各自的历史，下一个列表项是新的调用、新的历史；子模板内部的 `conversation_scope: "item"` 同样按命名空间隔离。父模板自己的步骤沿用原有槽位。整个过程仍在同一个 Conductor 会话与 turn 内。
+**调用与 agent 历史**：每次进入该步骤都是一次独立调用，内部步骤、输入、产物、转移和激活记录使用独立命名空间（如 `work#1#coding`）。独立调用不要求新建 agent 历史。进入该步骤的 transition 使用 `conversation: "reuse"`（默认）时，各内部 agent 步骤沿用该调用位置上一次使用的各自历史；使用 `conversation: "new"` 时，整个子模板调用改用新的历史，所有内部步骤从新历史开始。子模板内部的 transition 也可以为自己的目标选择 New / Reuse。不同调用位置互不复用；同一个 Conductor session 的后续 turn 可以复用该位置的历史。整个调用仍在同一个 Conductor turn 内运行。
 
-**返回与失败**：子模板的全部应执行分支结束后产生完成事件；按它自己的 `final_response` 配置（缺省取最后执行步骤的输出）取得回复，写为父步骤的内置条目 `work.step_response`，然后评估父步骤的路由。子模板失败、取消或超时不产生回复，也不评估成功路由——按 v3 三情形机制失败处理，turn 失败收尾，`for_each` 的下标不前进。输入映射在调用进入时按 consume 规则读取并固定；映射值取不到时该输入省略（省略规则），不使调用失败。父模板读取子模板产物的唯一途径是 `work.step_response`（子模板不向外暴露内部条目；需要结构化结果时由子模板自己的 final_response 引用对应条目）。
+**返回、格式化与失败**：子模板的全部应执行分支结束后，按自己的 `final_response` 配置（缺省取最后执行步骤的输出）取得回复，写为父步骤的内置条目 `work.step_response`。父步骤声明了 `outputs` 时，对这段回复使用普通步骤相同的格式化流程，格式化成功后写入父模板的产物，再评估父步骤的条件路由。格式化重试使用父步骤的 `format_retries`。配置了 LLM endpoint 时使用该通道；否则使用父模板的 `formatter`，未配置时使用 session provider；运行时没有可用 provider 则以 `output_format_error` 失败。内部产物仍不直接暴露给父模板。
+
+子模板失败、取消或超时不产生回复，也不评估成功路由；格式化失败同样停止执行后续路由。输入映射在调用进入时按 consume 规则读取并固定；映射值取不到时省略该输入。复用历史不会复用上一次调用的输入、游标或产物。
 
 **接续**：中断发生时，断开步骤是子模板的内部步骤（或调用的完成步骤）；`resume` / 重启自动接续从该内部步骤继续，同一调用的绑定、游标与产物原样沿用，不重新创建调用；该调用的父步骤 job 行由接续的完成事件标记为完成。
 
 **写入校验（保存 / 更新 / validate 接口）**：被引用模板必须存在；映射键集合与被引用模板声明的输入名完全一致；引用链无循环（回到本模板或重复出现任一名称均拒绝）；展开后的步骤总数 ≤ 16、路由规则总数 ≤ 64（每个引用按出现次数计入）。创建或更新被引用模板时，所有直接或间接引用它的父模板按写入后的状态重新校验——修改会破坏输入映射、产生循环或超出展开上限时，拒绝本次写入（错误信息列出具体父模板）。
+
+### 4.4.3 Transition conversation
+
+```json
+{"when": true, "to": "work", "conversation": "new"}
+```
+
+- `conversation` 只允许 `new` / `reuse`，适用于规则 `to` 中的每个步骤目标；`to: "end"` 不允许声明它。
+- `new` 为目标 agent 创建新历史，或为目标 sub-template 创建一组新的内部步骤历史。`reuse` 沿用目标位置最近选定的历史；没有历史时首次创建。human、for_each 和 loop_count_detector 没有 agent 历史，不执行历史切换。
+- 未声明时默认 Reuse。旧 agent 步骤的 `conversation_scope: "item"` 在没有显式 transition 设置时继续按原规则运行；显式 `new` / `reuse` 优先于该旧字段。新模板应使用 transition 设置。
+- 同一次规则评估中，多个命中规则指向同一目标时仍只产生一次激活；任一命中规则选择 New，则该次激活选择 New。数组目标中的每个 agent / sub-template 独立选择自己的历史。多个来源在 join 合并成一次进入时，使用这些激活记录中最后保存的历史选择，保留其中的 New 效果。
+- 历史选择与 transition 的激活记录在一个事务中保存。异常接续读取已经保存的选择，不再次执行 New。新的模板配置不会改变已保存的执行快照。
+- 数据库 v24 为激活记录增加 `conversation`，另存目标位置最近的历史及每次子模板调用的历史。升级前尚未完成的子模板调用继续使用原来的历史标识；升级后的新调用按本节规则选择历史。
 
 ### 4.5 业务失败与失败处理的写法（v3）
 

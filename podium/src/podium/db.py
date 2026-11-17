@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -245,6 +245,7 @@ CREATE TABLE IF NOT EXISTS job_activations (
     wave_seq       INTEGER NOT NULL,
     source_job_id  TEXT NOT NULL,
     target_step_id TEXT NOT NULL,
+    conversation   TEXT,
     -- the state enum: pending (registered, not yet entered) -> entered (entered execution);
     -- voided (voided, in use since the T2 split phase, defined with the table)
     state          TEXT NOT NULL,
@@ -252,6 +253,21 @@ CREATE TABLE IF NOT EXISTS job_activations (
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(turn_id, target_step_id);
+
+-- History choices are independent of execution and artifact namespaces.
+CREATE TABLE IF NOT EXISTS conversation_heads (
+    session_id TEXT NOT NULL,
+    history_key TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    PRIMARY KEY(session_id, history_key)
+);
+CREATE TABLE IF NOT EXISTS sub_template_histories (
+    session_id TEXT NOT NULL,
+    anchor_turn_id TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    PRIMARY KEY(session_id, anchor_turn_id, namespace)
+);
 
 -- schema v23: the append-only execution record of one job (the input facts and
 -- results captured at execution time). record_index is a strictly increasing
@@ -906,6 +922,8 @@ class Database:
             # 任务行两列为 NULL，读取方按"NULL = 非候选尝试（等价第 1 次）"消费。
             await self._add_column_if_missing("jobs", "attempt_no", "INTEGER")
             await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
+        if version is not None and version < 24:
+            await self._add_column_if_missing("job_activations", "conversation", "TEXT")
         if version is not None and version < 23:
             # v22 -> v23: two additions for execution visibility, both non-destructive.
             # 1) jobs.step_type: the template step kind written at job creation

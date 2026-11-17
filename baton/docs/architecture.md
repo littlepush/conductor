@@ -30,7 +30,7 @@ provider，优先走 ACP 协议），把有差异的输入输出**归一化**成
 
 编排模板的 agent 步骤默认仍用步骤 id 作对话槽位。设置 `conversation_scope: item` 时，Podium 将原始 turn、步骤 id、`for_each` 步骤 id 和当前下标组合后生成符合 32 字符限制的槽位名，并经现有 `--conversation` 参数传给 baton。同一项内返工使用同一槽位；下一项使用新槽位。baton 的 binding 键和存储结构不变。
 
-**子模板调用（2026-11-16）**：编排模板的 `sub_template` 步骤把一个已保存模板的完整流程作为一次调用运行，其内部 agent 步骤使用命名空间步骤 id（父步骤位置 + 调用序号 + 内部步骤 id，如 `work#1#coding`）。Podium 将接续链锚点与该命名空间 id 组合后生成符合 32 字符限制的槽位名（`sub_` 前缀哈希），仍经现有 `--conversation` 参数传给 baton——同一次调用内返工复用各自的槽位，下一个列表项是新的调用、新的槽位；子模板内的 `conversation_scope: item` 组合规则同理。baton 的 binding 键和存储结构不变。
+**子模板调用与历史选择（2026-11-17）**：内部步骤的执行记录和产物仍使用命名空间步骤 id，例如 `work#1#coding`。Podium 单独保存 transition 的 `conversation: new/reuse` 选择：默认复用该调用位置内部各步骤最近的历史，New 才新建一组历史。内部 transition 也能单独重建某个步骤的历史。异常接续恢复已保存的选择，不再次重建。Podium 生成符合 32 字符限制的槽位名，通过现有 `--conversation` 参数传给 baton；baton 的 binding 键和存储结构不变。
 
 **多 provider 候选（2026-11-14）**：编排模板的 agent 步骤可声明 `providers` 候选列表，Podium 在第一家失败后按序改用下一家重新 spawn。对各 provider 的 binding 互相独立这一点不变——换候选 provider 就是换 binding 键，新 provider 开新会话；两家的原生会话标识互不导入。任务接续由 Podium 完成：接手尝试的提示词附一段英文接续说明（前任 provider / job id / 失败原因与当前 session / turn / step），指引用它通过 Podium 的只读查询接口（turn 详情、job 详情、消息、工具快照、事件顺序）和工作目录核对现状后继续原目标。baton 对该说明纯透传，报告协议不新增命令，退出码对账矩阵不变（切不切换由 server 依据本节语义判定，baton 无感知）。
 

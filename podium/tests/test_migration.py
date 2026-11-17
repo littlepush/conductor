@@ -1064,3 +1064,28 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     await db.init_schema()
     assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> None:
+    path = tmp_path / "v23.db"
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    await db.connection.execute("ALTER TABLE job_activations DROP COLUMN conversation")
+    await db.connection.execute("DROP TABLE conversation_heads")
+    await db.connection.execute("DROP TABLE sub_template_histories")
+    await db.connection.execute("UPDATE meta SET value='23' WHERE key='schema_version'")
+    await db.connection.execute(
+        "INSERT INTO job_activations(turn_id,seq,wave_seq,source_job_id,target_step_id,state,created_at) VALUES ('t',1,1,'j','work','pending','now')"
+    )
+    await db.connection.commit()
+    await db.init_schema()
+    async with db.connection.execute(
+        "SELECT target_step_id,conversation FROM job_activations"
+    ) as cursor:
+        row = await cursor.fetchone()
+        assert tuple(row) == ("work", None)
+    assert await read_schema_version(path) == 24
+    await db.init_schema()
+    await db.close()

@@ -1,6 +1,6 @@
 """Sub-template execution tests (the engine runs rewritten child bodies as ordinary steps).
 
-Covers: one call per for_each item with isolated conversation slots, the
+Covers: one call per for_each item with explicit new/reuse history selection, the
 rework loop inside one call reusing its slots, the child's final_response
 becoming the parent step's step_response, empty lists skipping the call,
 child failures failing the turn without advancing the list, a missing
@@ -170,8 +170,9 @@ class SubmitQueue:
 
 
 @pytest.mark.asyncio
-async def test_each_item_gets_its_own_call_and_histories(store) -> None:
-    """Two items: each item is one call; the rework loop inside a call reuses its slots; the next item starts fresh."""
+@pytest.mark.parametrize("conversation", [None, "reuse", "new", "mixed"])
+async def test_each_item_gets_its_own_call_and_histories(store, conversation) -> None:
+    """Calls isolate artifacts and follow the incoming history policy, including deduplication."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_s", turn_id)
     runner = StepKeyedRunner(store)
@@ -194,7 +195,17 @@ async def test_each_item_gets_its_own_call_and_histories(store) -> None:
     # call 2: straight approval
     runner.script("step", "work#2#coding", (["code two"], "completed"))
     runner.script("step", "work#2#review", (["review two"], "completed"))
-    row = await run_engine(store, embedded_parent(), turn_id, runner)
+    template = embedded_parent()
+    if conversation == "mixed":
+        rule = template["steps"]["each"]["routing"][0]
+        rule["conversation"] = "new"
+        rule["continue"] = True
+        template["steps"]["each"]["routing"].insert(
+            1, {**rule, "conversation": "reuse", "continue": False}
+        )
+    elif conversation is not None:
+        template["steps"]["each"]["routing"][0]["conversation"] = conversation
+    row = await run_engine(store, template, turn_id, runner)
     assert row["status"] == "completed"
     assert row["response_text"] == "merge request opened"
 
@@ -206,11 +217,15 @@ async def test_each_item_gets_its_own_call_and_histories(store) -> None:
     assert coding_jobs[0]["conversation"].startswith("sub_")
     item2_coding = [job for job in jobs if job["step_id"] == "work#2#coding"]
     assert len(item2_coding) == 1
-    assert item2_coding[0]["conversation"] != coding_jobs[0]["conversation"]
-    # the parent step keeps its plain id as the slot
+    assert (item2_coding[0]["conversation"] != coding_jobs[0]["conversation"]) == (
+        conversation in ("new", "mixed")
+    )
+    # The parent call records the selected history context.
     work_jobs = [job for job in jobs if job["step_id"] == "work"]
     assert len(work_jobs) == 2
-    assert all(job["conversation"] == "work" for job in work_jobs)
+    assert (work_jobs[0]["conversation"] != work_jobs[1]["conversation"]) == (
+        conversation in ("new", "mixed")
+    )
     assert all(job["status"] == "completed" for job in work_jobs)
     # the review steps also reuse their slot within the call (formatter jobs
     # share the step id; only the step jobs carry the agent slot)
@@ -331,6 +346,8 @@ async def test_missing_embedded_snapshot_fails_the_step(store) -> None:
 async def test_interrupted_call_continues_from_the_broken_child_step(store) -> None:
     """A failed review inside call 1 continues from that child step, keeps the call identity, and the next item is a fresh call."""
     template = embedded_parent(on_abnormal_exit="resume")
+    template["steps"]["each"]["routing"][0]["conversation"] = "new"
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
     # turn 1 carries the expanded snapshot the way the publisher writes it
     import json as _json
@@ -360,6 +377,12 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     runner.script("step", "work#1#review", ([], "failed"))
     row1 = await run_engine(store, template, turn1, runner)
     assert row1["status"] == "failed"
+
+    # A later history selection must not change the interrupted job's choice.
+    await store._conn.execute(
+        "UPDATE conversation_heads SET conversation='later_history' WHERE history_key LIKE 'agent:%review'"
+    )
+    await store._conn.commit()
 
     # the continuation decision names the broken child step
     plan, _reason = await decide_resume(
@@ -447,6 +470,8 @@ async def test_crash_after_child_completion_continues_the_call_once(store) -> No
     from podium.ids import new_job_id
 
     template = embedded_parent(on_abnormal_exit="resume")
+    template["steps"]["each"]["routing"][0]["conversation"] = "new"
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
     await store.insert_turn(
         turn_id=turn1,
@@ -613,3 +638,188 @@ async def test_crash_after_child_completion_continues_the_call_once(store) -> No
     # the interrupted run's open call job was completed, not duplicated
     work_rows = [job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work"]
     assert len(work_rows) == 1 and work_rows[0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_sub_template_formats_final_reply_and_routes_on_result(store) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "work",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "template": {
+                    "entry": "write",
+                    "steps": {"write": {"provider": "fake", "config": "Write"}},
+                },
+                "outputs": [{"name": "accepted", "format": {"type": "boolean"}}],
+                "format_retries": 1,
+                "routing": [
+                    {"when": [{"output": "accepted", "op": "match", "value": True}], "to": "done"},
+                    {"when": "otherwise", "to": "end"},
+                ],
+            },
+            "done": {"provider": "fake", "config": "Finish", "extra_inputs": ["accepted"]},
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "work#0#write", (["The task was accepted"], "completed"))
+    runner.script("step", "done", (["Finished"], "completed"))
+    runner.submit_value = SubmitQueue({"work": ["invalid boolean", True]})
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", (row.get("error_code"), row.get("error_message"))
+    assert row["response_text"] == "Finished"
+    assert (await store.get_artifact(turn_id, "accepted"))["content"] == "true"
+    assert (await store.get_artifact(turn_id, "work.step_response"))[
+        "content"
+    ] == "The task was accepted"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    formatter = next(j for j in jobs if j["kind"] == "formatter")
+    assert formatter["provider"] == "fake"
+    assert formatter["format_retry_count"] == 1
+    assert "The task was accepted" in formatter["prompt_json"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["new", "reuse"])
+async def test_internal_transition_can_replace_history_in_reused_call(store, mode) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = embedded_parent()
+    template["steps"]["work"]["template"]["steps"]["review"]["routing"][1]["conversation"] = mode
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue(
+        {
+            "plan": [["one", "two"]],
+            "work#1#review": ["needs_changes", "approved"],
+            "work#2#review": ["approved"],
+        }
+    )
+    for step_id in [
+        "plan",
+        "work#1#coding",
+        "work#1#review",
+        "work#2#coding",
+        "work#2#review",
+        "mr",
+    ]:
+        runner.script("step", step_id, (["Completed"], "completed"), (["Completed"], "completed"))
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", (row.get("error_code"), row.get("error_message"))
+    jobs = [
+        j
+        for j in await store.list_jobs_by_turn(turn_id)
+        if j["kind"] == "step" and j["step_id"].endswith("#coding")
+    ]
+    assert len(jobs) == 3
+    assert (jobs[0]["conversation"] != jobs[1]["conversation"]) == (mode == "new")
+    assert jobs[1]["conversation"] == jobs[2]["conversation"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["new", "reuse"])
+async def test_root_agent_transition_history(store, mode) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "work",
+        "steps": {
+            "work": {
+                "provider": "fake",
+                "config": "Work",
+                "routing": [{"when": True, "to": "count"}],
+            },
+            "count": {
+                "type": "loop_count_detector",
+                "watch": "work",
+                "limit": 3,
+                "routing": [
+                    {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"},
+                    {"when": "otherwise", "to": "work", "conversation": mode},
+                ],
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "work", *[(["Done"], "completed")] * 3)
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed"
+    jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "work"]
+    assert len(jobs) == 3
+    assert len({j["conversation"] for j in jobs}) == (3 if mode == "new" else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["reuse", "new"])
+async def test_nested_sub_template_history_follows_outer_transition(store, mode) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = embedded_parent()
+    template["steps"]["each"]["routing"][0]["conversation"] = mode
+    template["steps"]["work"]["template"] = {
+        "entry": "inner",
+        "steps": {
+            "inner": {
+                "type": "sub_template",
+                "template_ref": "Leaf",
+                "template": {
+                    "entry": "write",
+                    "steps": {"write": {"provider": "fake", "config": "Write"}},
+                },
+            }
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one", "two"]]})
+    for step_id in ["plan", "mr", "work#1#inner#1#write", "work#2#inner#1#write"]:
+        runner.script("step", step_id, (["Completed"], "completed"))
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"].endswith("#write")]
+    assert len(jobs) == 2
+    assert (jobs[0]["conversation"] == jobs[1]["conversation"]) == (mode == "reuse")
+
+
+@pytest.mark.asyncio
+async def test_join_uses_new_history_when_any_incoming_transition_requests_it(store: Store) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "split",
+        "steps": {
+            "split": {
+                "provider": "fake",
+                "config": "Split",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["left", "right"]}],
+            },
+            "left": {
+                "provider": "fake",
+                "config": "Left",
+                "routing": [{"when": True, "to": "work", "conversation": "reuse"}],
+            },
+            "right": {
+                "provider": "fake",
+                "config": "Right",
+                "routing": [{"when": True, "to": "work", "conversation": "new"}],
+            },
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "template": {
+                    "entry": "write",
+                    "steps": {"write": {"provider": "fake", "config": "Write"}},
+                },
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    for step_id in ["split", "left", "right", "work#2#write"]:
+        runner.script("step", step_id, (["Completed"], "completed"))
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    calls = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "work"]
+    assert len(calls) == 1
+    assert calls[0]["conversation"].startswith("cv_")
