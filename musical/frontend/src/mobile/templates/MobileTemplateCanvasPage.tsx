@@ -2,8 +2,11 @@ import { useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { Icon } from "../../components/icons";
+import { Modal } from "../../components/Modal";
+import { TemplateSettingsForm } from "../../features/settings/templates/TemplateSettingsDrawer";
 import { Button } from "../../components/Button";
-import { StepInspector } from "../../features/settings/templates/StepInspector";
+import { StepInspector, type InspectorTab } from "../../features/settings/templates/StepInspector";
 import {
   branchEdgeLabel,
   parseTemplateBody,
@@ -44,6 +47,9 @@ export function MobileTemplateCanvasPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("basic");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [openTarget, setOpenTarget] = useState<string | null>(null);
   const servers = useServersStore((s) => s.servers);
   const activeServerId = useServersStore((s) => s.activeServerId);
   const serverId = searchParams.get("server") ?? activeServerId;
@@ -150,6 +156,7 @@ export function MobileTemplateCanvasPage() {
         >
           + STEP
         </button>
+        <Button variant="ghost" aria-label="Template settings" onClick={() => setSettingsOpen(true)}><Icon name="settings" size={14} /></Button>
         <button type="button" className={styles.saveBtn} disabled={!dirty || hasErrors} onClick={saveNow}>
           SAVE
         </button>
@@ -247,12 +254,14 @@ export function MobileTemplateCanvasPage() {
                 ×
               </Button>
             </div>
-            <div className={`${styles.inspectorBody} overlay-scroll`}>
+            <div className={styles.inspectorBody}>
               <StepInspector
                 draft={draft}
                 step={inspectorStep}
-                tab="basic"
-                onTabChange={() => undefined}
+                tab={inspectorTab}
+                onTabChange={setInspectorTab}
+                server={server}
+                onOpenTemplate={(target) => { if (dirty) setOpenTarget(target); else navigate(`/m/settings/templates/${encodeURIComponent(target)}?server=${encodeURIComponent(server.id)}`); }}
                 metadata={(fixtureMetadata ?? metadataQuery.data ?? null) as MetadataEnvelope | null}
                 onPatchStep={(patch) => {
                   patchDraft({
@@ -271,16 +280,21 @@ export function MobileTemplateCanvasPage() {
                   });
                   setInspectorStepId(null);
                 }}
-                // 移动端页签固定 Basic（Issue #110：Routes 页签已整体删除；
-                // 移动端规则编辑在画布连线上，后续单独立项）
+                // Share the desktop fields; transition editing remains on the canvas.
               />
             </div>
-            <div className={styles.inspectorFoot}>
-              two node types only: Agent Step / Human Step · List Editor states mirror web S3.3.3
-            </div>
+
           </div>
         </div>
       ) : null}
+      <Modal open={settingsOpen} title="Template level" onClose={() => setSettingsOpen(false)}>
+        <TemplateSettingsForm draft={draft} onPatch={patchDraft} />
+      </Modal>
+      <Modal open={openTarget !== null} title="Open template" onClose={() => setOpenTarget(null)} footer={<>
+        <Button variant="ghost" onClick={() => setOpenTarget(null)}>Cancel</Button>
+        <Button variant="danger" onClick={() => { if (openTarget) navigate(`/m/settings/templates/${encodeURIComponent(openTarget)}?server=${encodeURIComponent(server.id)}`); setOpenTarget(null); }}>Discard and open</Button>
+        <Button disabled={saveMutation.isPending} onClick={() => { const target = openTarget; void saveMutation.mutateAsync().then(() => { if (target) { setOpenTarget(null); navigate(`/m/settings/templates/${encodeURIComponent(target)}?server=${encodeURIComponent(server.id)}`); } }).catch(() => undefined); }}>Save and open</Button>
+      </>}>Save your changes before opening another template?{saveMutation.error && <p role="alert">{saveMutation.error.message}</p>}</Modal>
     </div>
   );
 }

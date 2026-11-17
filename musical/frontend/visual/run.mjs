@@ -377,7 +377,7 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   }
   const page = await context.newPage();
 
-  const fixtureParam = target.fixture ? `?fixture=${target.fixture}` : "";
+  const fixtureParam = target.query ? `?${target.query}` : target.fixture ? `?fixture=${target.fixture}` : "";
   await page.goto(`${serverOrigin}/${fixtureParam}#${target.hash}`, { waitUntil: "networkidle" });
   await waitStable(page);
 
@@ -484,11 +484,19 @@ async function main() {
   await server.listen();
   const serverOrigin = "http://127.0.0.1:5199";
 
-  const browser = await chromium.launch();
+  const profile = process.env.CONDUCTOR_BROWSER_PROFILE;
+  const persistent = profile ? await chromium.launchPersistentContext(profile, { channel: "chrome", headless: false }) : null;
+  const browser = persistent ? persistent.browser() : await chromium.launch();
+  const targets = process.env.VISUAL_TARGETS?.split(",");
+  if (targets?.some((name) => !TARGETS.some((target) => target.name === name))) {
+    await browser.close();
+    await server.close();
+    throw new Error("VISUAL_TARGETS contains an unknown target");
+  }
   const results = [];
 
   try {
-    for (const target of TARGETS) {
+    for (const target of TARGETS.filter((target) => !targets || targets.includes(target.name))) {
       if (mode === "designs") {
         const { benchmarkPath, shotPath } = await shootTarget(browser, serverOrigin, target, reportDir, null);
         const flatten = target.kind === "component";

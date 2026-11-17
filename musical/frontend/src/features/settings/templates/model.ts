@@ -22,7 +22,7 @@
 //   /api/templates/validate and displays its report. Cycles are normal workflow
 //   structures; authors declare iteration limits with detector steps.
 
-export type StepType = "agent" | "human" | "loop_count_detector" | "for_each";
+export type StepType = "agent" | "human" | "loop_count_detector" | "for_each" | "sub_template";
 export type UpdateMode = "overwrite" | "append";
 export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
@@ -143,6 +143,8 @@ export function builtinLabelOf(key: string, steps: StepDraft[]): string | null {
 }
 
 export interface StepDraft {
+  templateRef?: string;
+  inputBindings?: Record<string, string>;
   source?: SourceState;
   id: string;
   type: StepType;
@@ -194,6 +196,7 @@ export interface FormatterDraft {
 }
 
 export interface TemplateDraft {
+  inputs?: string[];
   name: string;
   entry: string;
   /** Declaration order follows key order in the body.steps object. */
@@ -220,7 +223,7 @@ export interface SignalEntry {
 
 /** Signals available to this step's routing conditions. */
 export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
-  if (!step) return [];
+  if (!step || step.type === "sub_template") return [];
   if (step.type === "loop_count_detector") {
     return [{ name: DETECTOR_LOOP_ENTRY, kind: "boolean", enumValues: null }];
   }
@@ -389,6 +392,7 @@ function preserveSource(source: SourceState | undefined, current: Record<string,
 }
 
 const WIRE_FIELDS: Record<string, string[]> = {
+  templateRef: ["template_ref"], inputBindings: ["inputs"],
   thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"],
   timeoutSeconds: ["timeout_seconds"], defaultValue: ["default_value"],
   inputValues: ["input_values"], inputConfig: ["input_config"],
@@ -406,6 +410,19 @@ function editedSource(source: SourceState | undefined, patch: object): SourceSta
 
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
+  if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
+    patch = { config: "", extraInputs: [], outputs: [], provider: undefined, providers: undefined,
+      agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,
+      formatRetries: undefined, onHumanRequest: undefined, conversationScope: undefined,
+      items: undefined, detector: undefined, defaultValue: undefined, inputValues: undefined,
+      inputConfig: undefined, templateRef: undefined, inputBindings: undefined, ...patch };
+    // Mark all source keys so forbidden historical fields cannot survive a deliberate type change.
+    const raw = asRecord(step.source?.raw);
+    const common = new Set(["routing", "join", "mode", "step_response"]);
+    const extra = Object.fromEntries(Object.entries(step.extra).filter(([key]) => common.has(key)));
+    step = { ...step, extra, source: step.source ? { ...step.source,
+      edited: [...new Set([...(step.source.edited ?? []), ...Object.keys(raw)])] } : undefined };
+  }
   const source = editedSource(step.source, patch);
   const next = { ...step, ...patch, source };
   const switchedMode = (Boolean(step.providers?.length) !== Boolean(next.providers?.length));
@@ -437,10 +454,10 @@ function parseProviderCandidate(raw: unknown): ProviderCandidate {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_values, input_config, step_response, ...rest } =
+  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_values, input_config, step_response, ...rest } =
     record;
   const stepType: StepType =
-    type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
+    type === "sub_template" ? "sub_template" : type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
   const responseConfig = asRecord(step_response);
   const responseConfigValid = step_response !== null && typeof step_response === "object" && !Array.isArray(step_response)
     && Object.keys(responseConfig).every((key) => key === "consume")
@@ -461,6 +478,8 @@ function parseStep(id: string, raw: unknown): StepDraft {
   const step: StepDraft = {
     id,
     type: stepType,
+    templateRef: typeof template_ref === "string" ? template_ref : undefined,
+    inputBindings: inputs && typeof inputs === "object" && !Array.isArray(inputs) ? inputs as Record<string, string> : undefined,
     provider: typeof provider === "string" ? provider : undefined,
     agent: typeof agent === "string" ? agent : null,
     thoughtLevel: typeof thought_level === "string" ? thought_level : null,
@@ -498,12 +517,13 @@ export function parseTemplateBody(body: Record<string, unknown>, nameFallback = 
   const steps = Object.entries(stepsRecord).map(([id, raw]) => parseStep(id, raw));
   const formatterRecord = asRecord(body.formatter);
   // Legacy transitions/deliverables have been removed from the DSL and are not editable.
-  const { name, entry, deliverables, transitions, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
+  const { inputs, name, entry, deliverables, transitions, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
   void deliverables;
   void transitions;
   const fr = asRecord(final_response);
   return {
     name: asString(name) || nameFallback,
+    inputs: Array.isArray(inputs) ? inputs as string[] : undefined,
     entry: asString(entry),
     steps,
     finalResponse: typeof fr.artifact === "string" ? { kind: "artifact", key: fr.artifact } : { kind: "last_step" },
@@ -515,7 +535,7 @@ export function parseTemplateBody(body: Record<string, unknown>, nameFallback = 
       formatter !== undefined && Object.keys(formatterRecord).length > 0
         ? { provider: asString(formatterRecord.provider), agent: typeof formatterRecord.agent === "string" ? formatterRecord.agent : null }
         : null,
-    extra: rest,
+    extra: inputs !== undefined && !Array.isArray(inputs) ? { ...rest, inputs } : rest,
   };
 }
 
@@ -582,6 +602,16 @@ function serializeFormat(schema: FormatSchema): Record<string, unknown> {
 
 function serializeStep(step: StepDraft): Record<string, unknown> {
   const record: Record<string, unknown> = { ...step.extra };
+  if (step.type === "sub_template") {
+    record.type = "sub_template";
+    record.template_ref = step.templateRef ?? "";
+    if (step.inputBindings && Object.keys(step.inputBindings).length) record.inputs = { ...step.inputBindings };
+    if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
+    if (step.join !== undefined) record.join = step.join;
+    if (step.mode !== undefined) record.mode = step.mode;
+    if (step.routing.length) record.routing = step.routing.map((branch) => serializeBranch(branch, new Map()));
+    return preserveSource(step.source, record) as Record<string, unknown>;
+  }
   if (step.stepResponseConsume !== undefined) delete record.step_response;
   if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
   if (step.type !== "agent") record.type = step.type;
@@ -647,6 +677,10 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
     steps[step.id] = serializeStep(step);
   }
   const body: Record<string, unknown> = { ...draft.extra };
+  if (draft.inputs !== undefined) {
+    delete body.inputs;
+    if (draft.inputs.length) body.inputs = [...draft.inputs];
+  }
   body.name = draft.name;
   body.entry = draft.entry;
   body.steps = steps;
@@ -675,6 +709,7 @@ export function stepTargets(step: StepDraft | undefined): string[] {
 
 /** Canvas/mobile executor label: first provider plus candidate count when multiple candidates exist. Human steps display type: human. */
 export function stepTargetLine(step: StepDraft): string {
+  if (step.type === "sub_template") return `Sub-template · ${step.templateRef || "Select a template"}`;
   if (step.type === "human") {
     // Mark human steps that request additional text after a selected choice.
     return step.inputValues && step.inputValues.length > 0
@@ -842,6 +877,7 @@ export function renameTemplateStep(draft: TemplateDraft, from: string, to: strin
       const patch: Partial<StepDraft> = {};
       if (step.id === from) patch.id = to;
       if (step.extraInputs.some((key) => keys.has(key))) patch.extraInputs = step.extraInputs.map(renameKey);
+      if (step.inputBindings && Object.values(step.inputBindings).some((key) => keys.has(key))) patch.inputBindings = Object.fromEntries(Object.entries(step.inputBindings).map(([name, key]) => [name, renameKey(key)]));
       if (step.items && keys.has(step.items)) patch.items = renameKey(step.items);
       if (step.detector?.watch === from) patch.detector = { ...step.detector, watch: to };
       if (step.routing.some((branch) => branch.to.kind === "steps" && branch.to.ids.includes(from))) {
@@ -851,4 +887,15 @@ export function renameTemplateStep(draft: TemplateDraft, from: string, to: strin
       return Object.keys(patch).length ? patchStepDraft(step, patch) : step;
     }),
   };
+}
+
+/** Sources available to template consumers; stored names remain the wire values. */
+export function templateArtifactOptions(draft: TemplateDraft): { value: string; label: string; hint?: string }[] {
+  const options = [
+    ...(draft.inputs ?? []).map((value) => ({ value, label: value, hint: "Template input" })),
+    ...draft.steps.flatMap((step) => step.outputs.map((entry) => ({ value: entry.name, label: entry.name, hint: step.id }))),
+    ...builtinArtifactOptions(draft.steps).map(({ key, label }) => ({ value: key, label })),
+    ...draft.steps.filter((step) => step.type === "for_each").map((step) => ({ value: `${step.id}.has_item`, label: `${step.id} · has_item` })),
+  ];
+  return options.filter((option, index) => options.findIndex((item) => item.value === option.value) === index);
 }

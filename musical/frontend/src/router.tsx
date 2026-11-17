@@ -94,6 +94,13 @@ export const router = createHashRouter([
         },
         // U8 解剖定标壳：S3.3.1（agent 字段全集）/ S3.3.2（human 差异）/ S3.3.3（List Editor 五态）
         {
+          path: "_dev/page/sub-template",
+          lazy: async () => {
+            const { SubTemplatePage } = await import("./dev/SubTemplatePage");
+            return { Component: SubTemplatePage };
+          },
+        },
+        {
           path: "_dev/page/s3-3-1",
           lazy: async () => {
             const { S331AnatomyPage } = await import("./dev/S33AnatomyPage");

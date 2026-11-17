@@ -321,7 +321,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
             className={styles.seg}
             ariaLabel="table mode"
             items={[
-              { key: "conditional", label: "Conditional" },
+              ...(step?.type === "sub_template" ? [] : [{ key: "conditional", label: "Conditional" }]),
               { key: "always", label: "Always" },
             ]}
             active={mode}

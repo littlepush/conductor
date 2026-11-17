@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { ScrollViewport } from "../../../components/ScrollViewport";
+
 import styles from "./PanelShell.module.css";
 
 // 右栏面板骨架（Issue #122 改版定稿）：标题（固定）+ 可选副头（固定，如页签行）
@@ -40,9 +42,9 @@ export function PanelShell({ title, subhead, footer, focusSection, children }: P
         <span className={styles.headTitle}>{title}</span>
       </div>
       {subhead ? <div className={styles.subhead}>{subhead}</div> : null}
-      <div ref={bodyRef} className={`${styles.body} overlay-scroll`}>
+      <ScrollViewport className={styles.scrollBody}><div ref={bodyRef} className={styles.body}>
         {children}
-      </div>
+      </div></ScrollViewport>
       {footer ? <div className={styles.footer}>{footer}</div> : null}
     </div>
   );

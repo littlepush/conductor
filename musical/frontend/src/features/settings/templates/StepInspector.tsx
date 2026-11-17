@@ -11,6 +11,7 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
+import { SubTemplateFields, type SubTemplateContext } from "./SubTemplateFields";
 import { patchProviderCandidate } from "./model";
 import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
@@ -46,7 +47,7 @@ const HUMAN_TABS = [
 /** detector 只有 Basic（#138）：判断输出是机制内置的二值结果，没有可编辑的 I/O。 */
 const DETECTOR_TABS = [{ key: "basic", label: "Basic" }] as const;
 
-export interface StepInspectorProps {
+export interface StepInspectorProps extends SubTemplateContext {
   draft: TemplateDraft;
   step: StepDraft;
   tab: InspectorTab;
@@ -63,7 +64,7 @@ function parseOptionalInt(text: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep }: StepInspectorProps) {
+export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
   const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
@@ -85,9 +86,9 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
         }
       >
         {activeTab === "basic" && (
-          <BasicTab draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
+          <BasicTab {...context} draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
-        {activeTab === "io" && !isDetector && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
+        {activeTab === "io" && !isDetector && <IoTab {...context} draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
         {activeTab === "advanced" && !isHuman && !isDetector && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
@@ -108,7 +109,7 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
 
 // ---------- Basic（必填项） ----------
 
-export interface BasicTabProps {
+export interface BasicTabProps extends SubTemplateContext {
   draft: TemplateDraft;
   step: StepDraft;
   isHuman: boolean;
@@ -162,9 +163,9 @@ function ForEachFields({ draft, step, onPatchStep }: { draft: TemplateDraft; ste
 }
 
 /** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
-export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicTabProps) {
-  const isDetector = step.type === "loop_count_detector";
+export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...context }: BasicTabProps) {
   const isForEach = step.type === "for_each";
+  const [pendingType, setPendingType] = useState<StepDraft["type"] | null>(null);
   // 步骤名提交制（Issue #165）：改名会全量迁移画布键与全部规则目标，逐键提交
   // 曾在与现存步骤同名的中间态（如敲 design_loop_detect 敲到 design）产生重复
   // id 并静默吞步骤——本地编辑态，blur / Enter 才提交；与其他步骤重名时拒绝提交
@@ -210,6 +211,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
             { value: "human", label: "human" },
             { value: "loop_count_detector", label: "loop detector" },
             { value: "for_each", label: "for each" },
+            { value: "sub_template", label: "Sub-template" },
           ]}
           onChange={(key) => {
             // 切类型清理 agent 专属字段（Issue #176）：新建步骤默认 agent 且带默认
@@ -219,6 +221,10 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
             // human / detector 这四个字段归 undefined / null；切回 agent 时 provider
             // 归空串（省略 = 运行期用默认 provider，Provider 框显示 required 待选）。
             const nextType = key as StepDraft["type"];
+            if (nextType !== step.type && (nextType === "sub_template" || step.type === "sub_template")) {
+              setPendingType(nextType);
+              return;
+            }
             onPatchStep({
               type: nextType,
               provider: nextType === "agent" ? (step.provider ?? "") : undefined,
@@ -238,7 +244,10 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
           }}
         />
       </Field>
-      {step.type === "loop_count_detector" ? (
+      <ConfirmModal open={pendingType !== null} title="Change step type" confirmLabel="Change type" onClose={() => setPendingType(null)} onConfirm={() => pendingType && onPatchStep({ type: pendingType })}>
+        Changing the step type will remove settings that the new type does not support.
+      </ConfirmModal>
+      {step.type === "sub_template" ? <SubTemplateFields {...context} draft={draft} step={step} onPatchStep={onPatchStep} /> : step.type === "loop_count_detector" ? (
         <LoopCheckFields draft={draft} step={step} onPatchStep={onPatchStep} />
       ) : isForEach ? (
         <ForEachFields draft={draft} step={step} onPatchStep={onPatchStep} />
@@ -254,7 +263,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       </Field>
       )}
 
-      {!isHuman && !isDetector && !isForEach && (
+      {step.type === "agent" && (
         <>
           {/* Providers 候选区（多 provider 顺序切换）：旧单候选格式显示一行
              （未改动可继续按旧格式保存），点 Add provider 加第二行即切列表
@@ -545,7 +554,7 @@ export function ProvidersSection({ step, metadata, onPatchStep }: ProvidersSecti
 
 // ---------- I/O ----------
 
-export interface IoTabProps {
+export interface IoTabProps extends SubTemplateContext {
   draft: TemplateDraft;
   step: StepDraft;
   isHuman: boolean;
@@ -554,7 +563,7 @@ export interface IoTabProps {
 
 /** I/O 页签：Inputs（产物多选）/ Outputs（首行内置条目只读行 + 声明条目列表：
  *  结构声明 + 更新方式）。 */
-export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
+export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
     patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
@@ -562,10 +571,11 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
 
   return (
     <div className={styles.tabBody}>
+      {step.type === "sub_template" ? <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} /> : <>
       <div className={styles.sectionTitle}>Inputs</div>
-      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
+      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} /></>}
 
-      <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
+      <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
       {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}
       <div className={styles.outputEntry} aria-label="builtin output entry">
         <div className={styles.builtinEntry}>
@@ -574,7 +584,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
         </div>
         <StepResponseConsume step={step} onPatchStep={onPatchStep} />
       </div>
-      {step.outputs.map((entry, index) => (
+      {step.type !== "sub_template" && <>{step.outputs.map((entry, index) => (
         <OutputEntryEditor
           key={index}
           entry={entry}
@@ -585,7 +595,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       ))}
       <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: { type: "enum", values: [] }, updateMode: "overwrite" }])}>
         <Icon name="plus" size={11} /> Add output
-      </Button>
+      </Button></>}
     </div>
   );
 }
@@ -819,12 +829,13 @@ export interface AdvancedTabProps {
 export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
   return (
     <div className={styles.tabBody}>
-      <Field label="Conversation">
+      {step.type === "agent" && <Field label="Conversation">
         <Segmented className={styles.seg} ariaLabel="conversation scope"
           items={[{ key: "step", label: "Reuse" }, { key: "item", label: "Per item" }]}
           active={step.conversationScope ?? "step"}
           onChange={(key) => onPatchStep({ conversationScope: key as StepDraft["conversationScope"] })} />
       </Field>
+      }
       <Field label="Join">
         <Segmented
           className={styles.seg}
@@ -849,6 +860,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           onChange={(key) => onPatchStep({ mode: key as StepDraft["mode"] })}
         />
       </Field>
+      {step.type === "agent" && <>
       <Field label="Format retries">
         <Input
           className={styles.box}
@@ -878,7 +890,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           active={step.onHumanRequest ?? "pause"}
           onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
         />
-      </Field>
+      </Field></>}
     </div>
   );
 }

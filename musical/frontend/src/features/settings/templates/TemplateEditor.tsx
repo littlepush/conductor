@@ -19,6 +19,7 @@ import "@xyflow/react/dist/style.css";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
+import { Modal } from "../../../components/Modal";
 import { Button } from "../../../components/Button";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { Icon } from "../../../components/icons";
@@ -1221,6 +1222,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setSelectedTerminal(null);
     setSelectedEdgeId(null);
     setSelectedStep(issue.step_id ?? null);
+    if (!issue.step_id && issue.field === "inputs") setFocusSection("inputs");
     if (issue.field === "final_response") setFocusSection("final-response");
     if (!issue.step_id) return;
     const step = draft.steps.find((item) => item.id === issue.step_id);
@@ -1228,7 +1230,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (issue.field === "routing" && branch) {
       setSelectedStep(null);
       setSelectedEdgeId(edgeId(branch, targetNodeIds(branch)[0] ?? END_NODE_ID));
-    } else setTab(["extra_inputs", "outputs"].includes(issue.field ?? "") ? "io" : "basic");
+    } else setTab(["extra_inputs", "outputs", "inputs", "step_response"].includes(issue.field ?? "") ? "io" : "basic");
     void reactFlow.fitView({ nodes: [{ id: issue.step_id }], maxZoom: 1, duration: 200 });
   };
 
@@ -1241,8 +1243,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const dirty = (fixture?.dirty ?? false) || derivedDirty;
 
   const save = useCallback(async () => {
-    if (saving) return;
-    if (!derivedDirty) return;
+    if (saving) return false;
+    if (!derivedDirty) return true;
     // 保存前确保校验结果对得上当前草稿：结果过期（校验中 / 草稿刚变）时先同步
     // 补一次校验；errors 非空则拦截。结果拿不到（fixture / 校验服务不可达）不
     // 拦截——保存接口的 400 template_invalid 是最终拒收。
@@ -1251,7 +1253,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       current = await validation.refresh();
     }
     if (current !== null && current.errors.length > 0) {
-      return; // 状态栏已展示拦截原因
+      return false; // 状态栏已展示拦截原因
     }
     setSaving(true);
     setSaveError(null);
@@ -1291,7 +1293,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         navigate(`/settings/templates/${encodeURIComponent(created.name)}?server=${encodeURIComponent(server.id)}`, {
           replace: true,
         });
-        return;
+        return true;
       }
       const updated = await updateTemplate(server, routeName, body);
       await updateTemplateCanvas(server, routeName, canvasBody);
@@ -1311,12 +1313,21 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       setPrevSourceKey(savedKey);
       queryClient.setQueryData(queryKeys.template(server.id, routeName), updated);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
+      return true;
     } catch (error) {
       setSaveError(error instanceof ApiError ? `${error.code} · ${error.message}` : String(error));
+      return false;
     } finally {
       setSaving(false);
     }
   }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow]);
+
+  const [openTarget, setOpenTarget] = useState<string | null>(null);
+  const openTemplate = (name: string) => navigate(`/settings/templates/${encodeURIComponent(name)}?server=${encodeURIComponent(server.id)}`);
+  const requestOpenTemplate = (name: string) => {
+    if (dirty) setOpenTarget(name);
+    else openTemplate(name);
+  };
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
@@ -1329,6 +1340,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   return (
     <div className={styles.editor}>
+      <Modal open={openTarget !== null} onClose={() => setOpenTarget(null)} title="Open template" footer={<>
+        <Button variant="ghost" onClick={() => setOpenTarget(null)}>Cancel</Button>
+        <Button variant="danger" onClick={() => { if (openTarget) openTemplate(openTarget); setOpenTarget(null); }}>Discard and open</Button>
+        <Button disabled={saving} onClick={() => { const target = openTarget; void save().then((saved) => { if (saved && target) { setOpenTarget(null); openTemplate(target); } }); }}>Save and open</Button>
+      </>}>Save your changes before opening another template?{saveError && <p role="alert">{saveError}</p>}{report?.errors.map((message, index) => <p key={index} role="alert">{message}</p>)}</Modal>
       {/* 顶栏：← back · TEMPLATES / 模板名（点开模板设置抽屉）· + ADD STEP · SAVE */}
       <header className={styles.topbar}>
         <IconButton icon="arrow-left" size={14} label="back to templates" onClick={() => navigate("/settings/templates")} />
@@ -1343,7 +1359,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         <span className={styles.spacer} />
        {/* ADD STEP 三项目录（终态节点显式存在）：STEP 落一个 agent 步骤（类型
             在检查面板随时可改，Issue #78 口径），END / FAILED 只写画布不改规则 */}
-        <div className={styles.addWrap}>
+      <div className={styles.addWrap}>
           <Button variant="ghost" className={styles.topbarAction} onClick={() => setAddMenuOpen((open) => !open)}>
             <Icon name="plus" size={12} /> ADD STEP
           </Button>
@@ -1543,6 +1559,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           />
         ) : selected ? (
           <StepInspector
+            server={server}
+            onOpenTemplate={requestOpenTemplate}
             draft={draft}
             step={selected}
             tab={tab}

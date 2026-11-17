@@ -1,0 +1,7 @@
+/* S3.3.5–S3.3.8: 296 × 620 panel exports. */
+.page {
+  display: flex;
+  width: 296px;
+  height: 620px;
+  background: var(--bg-panel);
+}

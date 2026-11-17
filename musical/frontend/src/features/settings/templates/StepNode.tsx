@@ -41,12 +41,12 @@ export function StepNode({
     <div className={classes} data-selected={selected || undefined}>
       <div className={styles.head}>
         <span className={styles.icon}>
-          <Icon name={stepType === "human" ? "hand" : stepType === "loop_count_detector" ? "workflow" : stepType === "for_each" ? "database" : "bot"} size={13} />
+          <Icon name={stepType === "human" ? "hand" : (stepType === "loop_count_detector" || stepType === "sub_template") ? "workflow" : stepType === "for_each" ? "database" : "bot"} size={13} />
         </span>
         <span className={styles.name}>{name}</span>
         {entry && <span className={styles.entryTag}>ENTRY</span>}
       </div>
-      <div className={styles.target}>{target}</div>
+      <div className={styles.target} title={target}>{target}</div>
       <div className={styles.badges}>
         {contract !== null && contract !== "" && <span className={styles.badge}>✦ {contract}</span>}
         {inputs.map((key) => (

@@ -788,6 +788,10 @@ export const TARGETS = [
     deviation: 0.062,
     bboxTolerance: 80,
   },
+  { name: "S3.3.5", kind: "page", hash: "/_dev/page/sub-template", query: "tab=basic", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.5-sub-template-basic.png", budget: 0.01 },
+  { name: "S3.3.6", kind: "page", hash: "/_dev/page/sub-template", query: "tab=io", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.6-sub-template-io.png", budget: 0.01 },
+  { name: "S3.3.7", kind: "page", hash: "/_dev/page/sub-template", query: "tab=advanced", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.7-sub-template-advanced.png", budget: 0.01 },
+  { name: "S3.3.8", kind: "page", hash: "/_dev/page/sub-template", query: "tab=template", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.8-sub-template-inputs.png", budget: 0.01 },
 ];
 
 // 自身基线回归（visual:self）：八套内置皮肤各自一张基线，存

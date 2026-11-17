@@ -38,6 +38,10 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
   for (const option of builtinArtifactOptions(others)) {
     if (!keyLabel.has(option.key)) keyLabel.set(option.key, option.label);
   }
+  for (const name of draft.inputs ?? []) {
+    keyLabel.set(name, name);
+    declaredWriter.set(name, "Template input");
+  }
   const stale = values.filter((key) => !keyLabel.has(key));
   const available = [...keyLabel.keys()].filter((key) => !values.includes(key));
 

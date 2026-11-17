@@ -1,3 +1,4 @@
+import { ListEditor } from "./ListEditor";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
@@ -31,6 +32,7 @@ export interface TemplateSettingsFormProps {
 export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormProps) {
   // final_response 的 key 空间 = artifacts 池：声明条目 + 内置条目（友好名展示）
   const artifactOptions = [
+    ...(draft.inputs ?? []).map((value) => ({ value, label: value })),
     ...artifactKeysOf(draft.steps).map((key) => ({ value: key, label: key })),
     ...builtinArtifactOptions(draft.steps).map((option) => ({ value: option.key, label: option.label })),
   ];
@@ -54,6 +56,9 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
         />
       </Field>
 
+      <div className={styles.sectionTitle} data-section="inputs">Inputs</div>
+      <ListEditor values={draft.inputs ?? []} onChange={(inputs) => onPatch({ inputs })} placeholder="input name" ariaLabel="template inputs" />
+      {(draft.inputs ?? []).length === 0 && <div className="text-note">No inputs declared.</div>}
       <div className={styles.sectionTitle} data-section="final-response">Final reply · optional</div>
       <Field label="Source">
         <Segmented
