@@ -39,6 +39,12 @@ export interface LocateRequest {
   at: number;
 }
 
+interface EnrichOptions {
+  force: boolean;
+  live: boolean;
+  markEnriched: boolean;
+}
+
 interface TimelineStoreState {
   /** key = `${serverId}/${sessionId}` */
   sessions: Record<string, SessionTimeline>;
@@ -54,6 +60,8 @@ interface TimelineStoreState {
    * 共用一个标记会把后触发的挡掉（#107）。
    */
   enrichInflight: Record<string, boolean>;
+  /** The latest request received while an artifact and transition request is running. */
+  enrichQueued: Record<string, EnrichOptions>;
   /** fixture 冻结时钟（毫秒时间戳）；null = 真实时钟（用 clock 字段） */
   nowOverride: number | null;
   /** 真实时钟的当前值：running / waiting 的 elapsed 每秒跳动由它驱动 */
@@ -231,7 +239,11 @@ function ingestFramesInternal(
     }
   }
   for (const turnId of reachedTerminal) {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: true,
+    });
   }
 }
 
@@ -249,6 +261,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   enriched: {},
   inflight: {},
   enrichInflight: {},
+  enrichQueued: {},
   nowOverride: null,
   clock: Date.now(),
   uiHints: EMPTY_HINTS,
@@ -381,7 +394,21 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, flag] of Object.entries(get().enrichInflight)) {
       if (!cacheKey.startsWith(prefix)) enrichInflight[cacheKey] = flag;
     }
-    set({ sessions, selection, followRequests, locateRequests, hydrated, enriched, inflight, enrichInflight });
+    const enrichQueued: Record<string, EnrichOptions> = {};
+    for (const [cacheKey, request] of Object.entries(get().enrichQueued)) {
+      if (!cacheKey.startsWith(prefix)) enrichQueued[cacheKey] = request;
+    }
+    set({
+      sessions,
+      selection,
+      followRequests,
+      locateRequests,
+      hydrated,
+      enriched,
+      inflight,
+      enrichInflight,
+      enrichQueued,
+    });
   },
 
   setNowOverride: (ts) => {
@@ -402,6 +429,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       hydrated: {},
       enriched: {},
       enrichInflight: {},
+      enrichQueued: {},
       uiHints: hints ? { ...EMPTY_HINTS, ...hints } : EMPTY_HINTS,
       // 选中回退最新 turn：显式置最新，避免同 key 旧选中残留（fixture 确定性）
       selection: { ...get().selection, [seedKey]: timeline.order[timeline.order.length - 1] ?? "" },
@@ -412,20 +440,35 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 type Set = (partial: Partial<TimelineStoreState>) => void;
 type Get = () => TimelineStoreState;
 
-/** 拉取该 turn 的产物与转移评估并写入时间线。幂等：enriched 一次性缓存
- *  （step 终态触发的常规拉取），enrichInflight 挡并发（同步批内多次触发共享
- *  同一次拉取）。force = 跳过 enriched 缓存强制重拉（formatter 终态 / turn
- *  终态：这些时刻之后才写入的产物，常规拉取的快照里没有，#107）。 */
+/**
+ * Fetch artifacts and transitions for a turn. A standard terminal step marks
+ * the result as enriched, while formatter and turn completion force a newer
+ * read. Requests received during an active read are combined into one later
+ * read so sub-template identity and final records are not dropped.
+ */
 function enrichTurn(
   set: Set,
   get: Get,
   server: ServerEntry,
   sessionId: string,
   turnId: string,
-  { force, live }: { force: boolean; live: boolean },
+  options: EnrichOptions,
 ): void {
+  const { force, live, markEnriched } = options;
   const key = turnKey(server.id, sessionId, turnId);
-  if (get().enrichInflight[key] || (!force && get().enriched[key])) {
+  if (!force && get().enriched[key]) {
+    return;
+  }
+  if (get().enrichInflight[key]) {
+    const current = get().enrichQueued[key];
+    const queued = current
+      ? {
+          force: current.force || force,
+          live: current.live || live,
+          markEnriched: current.markEnriched || markEnriched,
+        }
+      : options;
+    set({ enrichQueued: { ...get().enrichQueued, [key]: queued } });
     return;
   }
   set({ enrichInflight: { ...get().enrichInflight, [key]: true } });
@@ -441,17 +484,29 @@ function enrichTurn(
       next = setTransitions(next, turnId, transitions.items);
       set({
         sessions: { ...get().sessions, [sessionKeyFull]: next },
-        enriched: { ...get().enriched, [key]: true },
-        enrichInflight: { ...get().enrichInflight, [key]: false },
+        ...(markEnriched ? { enriched: { ...get().enriched, [key]: true as const } } : {}),
       });
     } catch {
-      set({ enrichInflight: { ...get().enrichInflight, [key]: false } });
+      // A queued request still runs after a failed request, so a later state change can recover.
+    } finally {
+      const queued = get().enrichQueued[key];
+      const enrichQueued = { ...get().enrichQueued };
+      delete enrichQueued[key];
+      set({
+        enrichInflight: { ...get().enrichInflight, [key]: false },
+        enrichQueued,
+      });
+      if (queued) {
+        enrichTurn(set, get, server, sessionId, turnId, queued);
+      }
     }
   })();
 }
 
-/** job 到终态 → 拉该 turn 的产物与转移评估。step 走常规幂等拉取；formatter
- *  的产物在自身终态后才写入，强制重拉一次。 */
+/**
+ * Read sub-template identity when an internal job starts, and read artifacts
+ * and transitions when a step or formatter reaches a terminal state.
+ */
 function maybeEnrich(
   set: Set,
   get: Get,
@@ -479,17 +534,29 @@ function maybeEnrich(
     });
   }) ?? false;
   if (!isSubTemplateParent && unresolvedRunningCall) {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: false,
+    });
     return;
   }
   if (!isJobTerminal(job.status)) {
     return;
   }
   if (job.kind === "step") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: false, live });
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: false,
+      live,
+      markEnriched: true,
+    });
     return;
   }
   if (job.kind === "formatter") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: true,
+    });
   }
 }

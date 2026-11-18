@@ -168,6 +168,7 @@ describe("Visual execution data with sanitized samples", () => {
     ]));
 
     expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "job-sub-template-call",
       "job-sub-template-waiting",
     ]);
     const scene = buildVisualScene(
@@ -176,6 +177,7 @@ describe("Visual execution data with sanitized samples", () => {
       "job-sub-template-call",
     );
     expect(scene.regions.map((region) => region.job.job_id)).toEqual([
+      "job-sub-template-call",
       "job-sub-template-agent",
       "job-sub-template-waiting",
     ]);

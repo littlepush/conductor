@@ -698,14 +698,13 @@ export function VisualMode({
       return true;
     }
     const callJobs = subTemplateCall ? subTemplateCallJobs(entry, execution!) : [];
-    if (subTemplateCall && callJobs.length === 0) return false;
-    const nextExpandedCallJobId = subTemplateCall ? jobId : null;
+    const nextExpandedCallJobId = subTemplateCall && callJobs.length > 0 ? jobId : null;
     const targetScene = buildVisualScene(entry, selectionId, nextExpandedCallJobId);
     const region = targetScene.regions.find((item) => item.job.job_id === jobId);
     if (!region && !execution) return false;
     const callJobIds = new Set(callJobs.map((job) => job.job_id));
     const callRegions = targetScene.regions.filter((item) => callJobIds.has(item.job.job_id));
-    const targetRegions = region ? [region] : callRegions;
+    const targetRegions = callRegions.length > 0 ? callRegions : region ? [region] : [];
     setViewedTurnId(entry.turn.turn_id);
     setFollowLive(false);
     setExpandedCallJobId(nextExpandedCallJobId);

@@ -90,6 +90,7 @@ afterEach(() => {
     inflight: {},
     enriched: {},
     enrichInflight: {},
+    enrichQueued: {},
     followRequests: {},
     locateRequests: {},
   });
@@ -154,11 +155,15 @@ describe("timeline store selection", () => {
       hydrated: { "srv_local/cs_1/tn_1": true, "srv_local/cs_1/tn_2": true, "srv_local/cs_9/tn_x": true },
       enriched: { "srv_local/cs_1/tn_1": true },
       inflight: { "srv_local/cs_1/tn_2": true },
+      enrichQueued: {
+        "srv_local/cs_1/tn_2": { force: true, live: true, markEnriched: true },
+      },
     });
     useTimelineStore.getState().resetSession("srv_local", "cs_1");
     expect(useTimelineStore.getState().hydrated).toEqual({ "srv_local/cs_9/tn_x": true });
     expect(useTimelineStore.getState().enriched).toEqual({});
     expect(useTimelineStore.getState().inflight).toEqual({});
+    expect(useTimelineStore.getState().enrichQueued).toEqual({});
     // 重开后 hydrateTurn 不再被缓存挡下（inflight 复位，可重新触发补拉）
     expect(useTimelineStore.getState().inflight["srv_local/cs_1/tn_1"]).toBeUndefined();
   });
@@ -355,7 +360,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     );
   }
 
-  it("loads the recorded sub-template identity when an internal job starts", async () => {
+  it("does not cache the identity request before the internal job completes", async () => {
     const transition = {
       id: 1,
       turn_id: "tn_1",
@@ -366,13 +371,21 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       next_step_id: "call-template#1#analyze",
       created_at: "2026-11-18T10:00:00Z",
     };
+    const artifact = { name: "call-template#1#analyze.step_response", value: "saved result" };
     let transitionCalls = 0;
+    let artifactCalls = 0;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
-        const isTransitions = String(input).endsWith("/transitions");
+        const url = String(input);
+        const isTransitions = url.endsWith("/transitions");
         if (isTransitions) transitionCalls += 1;
-        const items = isTransitions ? [transition] : [];
+        if (url.endsWith("/artifacts")) artifactCalls += 1;
+        const items = isTransitions
+          ? [transition]
+          : artifactCalls > 1
+            ? [artifact]
+            : [];
         return {
           ok: true,
           status: 200,
@@ -411,6 +424,114 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         .toEqual([transition]);
     });
     expect(transitionCalls).toBe(1);
+    expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBeUndefined();
+
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_child",
+        step_id: "call-template#1#analyze",
+        seq: 2,
+        status: "completed",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
+        .toEqual([artifact]);
+    });
+    expect(artifactCalls).toBe(2);
+    expect(transitionCalls).toBe(2);
+    expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
+  });
+
+  it("runs the newest request after an earlier request finishes", async () => {
+    const transition = {
+      id: 1,
+      turn_id: "tn_1",
+      from_job_id: "jb_call",
+      step_id: "call-template",
+      matched: 0,
+      detail: { sub_call: "call-template#1" },
+      next_step_id: "call-template#1#analyze",
+      created_at: "2026-11-18T10:00:00Z",
+    };
+    const artifact = { name: "final", value: "latest result" };
+    let releaseFirstRequest = (): void => undefined;
+    const firstRequest = new Promise<void>((resolve) => {
+      releaseFirstRequest = resolve;
+    });
+    let transitionCalls = 0;
+    let artifactCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const isTransitions = url.endsWith("/transitions");
+        const isArtifacts = url.endsWith("/artifacts");
+        const call = isTransitions
+          ? ++transitionCalls
+          : isArtifacts
+            ? ++artifactCalls
+            : 0;
+        if (call === 1) await firstRequest;
+        const items = call > 1
+          ? isTransitions
+            ? [transition]
+            : [artifact]
+          : [];
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items }),
+        } as Response;
+      }),
+    );
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ job_id: "jb_before" }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_call",
+        step_id: "call-template",
+        seq: 2,
+        provider: "sub_template",
+        step_type: "sub_template",
+        status: "running",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_child",
+        step_id: "call-template#1#analyze",
+        seq: 3,
+        status: "running",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed" });
+    store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
+
+    expect(useTimelineStore.getState().enrichQueued["srv_local/cs_1/tn_1"])
+      .toEqual({ force: true, live: true, markEnriched: true });
+    releaseFirstRequest();
+
+    await vi.waitFor(() => {
+      const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+      expect(entry.transitions).toEqual([transition]);
+      expect(entry.artifacts).toEqual([artifact]);
+    });
+    expect(transitionCalls).toBe(2);
+    expect(artifactCalls).toBe(2);
+    expect(useTimelineStore.getState().enrichQueued).toEqual({});
   });
 
   it("step 终态触发常规拉取一次；后续 step 终态不重复拉（enriched 一次性缓存）", async () => {

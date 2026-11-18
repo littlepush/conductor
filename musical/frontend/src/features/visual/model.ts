@@ -373,12 +373,16 @@ function subTemplateParentByJob(entry: TurnTimeline): Map<string, string> {
 }
 
 function providerHistoryKey(job: Job): string {
+  if (isSubTemplateJob(job)) return `${job.step_id ?? "sub_template"}:${job.job_id}`;
   return job.step_id ?? `${job.kind}:${job.agent ?? job.provider ?? job.job_id}`;
 }
 
 function isTopLevelMarkerJob(job: Job): boolean {
   const type = job.step_type ?? job.provider ?? job.kind;
-  return type === "human" || type === "for_each" || type === "loop_count_detector";
+  return type === "human"
+    || type === "for_each"
+    || type === "loop_count_detector"
+    || type === "sub_template";
 }
 
 function visibleRegionJobs(

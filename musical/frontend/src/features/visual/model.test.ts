@@ -149,13 +149,20 @@ describe("Visual mode model", () => {
 
     expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual(["jb_child_1"]);
     expect(subTemplateCallJobs(entry, entry.jobs[2]).map((job) => job.job_id)).toEqual(["jb_child_2"]);
-    expect(buildVisualScene(entry).regions).toEqual([]);
-    expect(buildVisualScene(entry, "job:jb_call_1", "jb_call_1").regions).toEqual([
-      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_1" }), callJobId: "jb_call_1" }),
+    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "jb_call_1",
+      "jb_call_2",
     ]);
-    expect(buildVisualScene(entry, "job:jb_call_2", "jb_call_2").regions).toEqual([
-      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_2" }), callJobId: "jb_call_2" }),
-    ]);
+    expect(buildVisualScene(entry, "job:jb_call_1", "jb_call_1").regions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_1" }), callJobId: "jb_call_1" }),
+      ]),
+    );
+    expect(buildVisualScene(entry, "job:jb_call_2", "jb_call_2").regions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_2" }), callJobId: "jb_call_2" }),
+      ]),
+    );
   });
 
   it("shows a running provider inside a collapsed sub-template call", () => {
@@ -180,9 +187,10 @@ describe("Visual mode model", () => {
     });
 
     const scene = buildVisualScene(entry);
-    expect(scene.regions).toEqual([
+    expect(scene.regions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_call" }), callJobId: null }),
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child" }), callJobId: "jb_call" }),
-    ]);
+    ]));
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "message:jb_child:main:m_child:message", jobId: "jb_child" }),
     ]));
@@ -217,7 +225,11 @@ describe("Visual mode model", () => {
 
     expect(subTemplateCallJobs(entry, entry.jobs[0])).toEqual([]);
     expect(subTemplateCallJobs(entry, entry.jobs[1])).toEqual([]);
-    expect(buildVisualScene(entry).regions.map((region) => region.callJobId)).toEqual([null]);
+    expect(buildVisualScene(entry).regions.map((region) => region.callJobId)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("shows human and built-in jobs when a sub-template call is expanded", () => {
@@ -236,8 +248,11 @@ describe("Visual mode model", () => {
       "jb_human",
       "jb_loop",
     ]);
-    expect(buildVisualScene(entry).regions).toEqual([]);
+    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "jb_call",
+    ]);
     expect(buildVisualScene(entry, "job:jb_call", "jb_call").regions.map((region) => region.job.job_id)).toEqual([
+      "jb_call",
       "jb_human",
       "jb_loop",
     ]);

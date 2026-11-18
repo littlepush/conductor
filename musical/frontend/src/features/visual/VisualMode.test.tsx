@@ -229,6 +229,7 @@ describe("Visual mode interaction", () => {
     renderVisual(entry);
 
     expect(screen.queryByRole("button", { name: "sub_template, completed provider job" })).toBeNull();
+    expect(screen.getByRole("button", { name: "sub_template, completed call marker" })).toBeTruthy();
     const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · completed",
     });
@@ -282,9 +283,12 @@ describe("Visual mode interaction", () => {
     const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · running",
     });
+    const callMarker = screen.getByRole("button", { name: "sub_template, running call marker" });
     expect(call.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(call);
     expect(call.getAttribute("aria-expanded")).toBe("false");
+    expect(call.className).toContain("executionSelected");
+    expect(callMarker.className).toContain("selectedObject");
 
     entry.transitions = [
       { from_job_id: "jb_call", detail: { sub_call: "call-template#3" } } as never,
