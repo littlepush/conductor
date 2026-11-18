@@ -351,13 +351,13 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - 完整 `message` 事件自带结束事实。流式消息在身份变化、显式 `message_end` 或 `turn_finished` 时结束；进程退出时保存但没有结束事实的消息保持 `ended_at = null`。
 - Messages 仅为真实结束的消息、终态工具调用、已处理或已关闭的人工请求、产物和最终回复增加完成记录。等待中或运行中的对象继续在场景和执行列表显示，不提前创建完成记录。
 - 消息停止输出、界面静默或动画完成都不是结束条件。失败、取消、中断和 `Unresolved` 分别保留真实状态，不改成成功。
-- 重复事件按 `event_id` 忽略；迟到内容更新原身份的记录，不改变其结束顺序。同一毫秒内首次到达的新完成记录仍按保存顺序计入未读数。
+- 重复事件按 `event_id` 忽略；同一消息身份再次结束时合并到原记录，并可用新的结束时间更新 `ended_at`。完成记录按当前 `ended_at` 排序，因此结束时间更新后位置可以变化。同一毫秒内首次到达的新完成记录仍按保存顺序计入未读数。
 
 ### Turn info 用量与耗时
 
 - Turn info 只读取当前 `turn.usage`。简单 turn 使用 `turn_finished.usage`；编排 turn 使用 Podium 已汇总的 job usage，不在前端再次累加 `job.usage`。
-- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0；部分分类存在时显示 `Partial`，全部缺少时显示 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
-- 条形图以已上报分类中的最大值为分母；所有已上报值均为 0 时显示 0 和空条，不进行除法。界面不按正文长度、输出块数量或执行时间估算 token。
+- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0。部分分类缺失且已上报合计大于 0 时，合计旁显示 `Partial`；五类全部缺少时显示 `Not reported`。部分分类缺失且已上报合计为 0 时，合计同样显示 `Not reported`，各分类行仍分别显示已上报的 0 和缺失项的 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
+- 每个条形图以已上报分类之和为分母，缺失分类不按 0 参与计算。已上报合计为 0 时显示空条，不进行除法。界面不按正文长度、输出块数量或执行时间估算 token。
 - 耗时优先使用保存的 `duration_ms`；终态缺少该字段时使用 `finished_at - started_at`；运行中每秒按 `started_at` 更新。连接中断时停止增加显示值，恢复后根据保存状态重新计算。
 
 阅读位置、跟随状态、未读数、相机、Follow live、选中对象和当前查看的 turn 保存在当前标签页的 `sessionStorage`，关闭实例时删除对应状态。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。实现与桌面定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`。
