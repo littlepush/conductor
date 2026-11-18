@@ -227,6 +227,16 @@ def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str]]) -
     return "\n\n".join(sections)
 
 
+def call_input_for_turn(user_input: str, call: dict | None) -> str:
+    """Keep a restored call's saved context while showing the current turn input first."""
+    if call is None:
+        return user_input
+    saved_input = str(call.get("user_input", user_input))
+    if call.get("restored"):
+        return f"{user_input}\n\n# Saved Call Input\n{saved_input}"
+    return saved_input
+
+
 def prompt_text_block(prompt_json: str) -> str | None:
     """Read a single saved text block, or report that the execution state is absent."""
     try:
@@ -612,9 +622,7 @@ class Engine:
                         return
                     rewritten, return_id = rewrite_sub_template(child, namespace)
                     owner_call = call_of_step.get(holder)
-                    owner_user_input = (
-                        owner_call.get("user_input", user_text) if owner_call else user_text
-                    )
+                    owner_user_input = call_input_for_turn(user_text, owner_call)
                     selected_inputs = step_def.get("extra_inputs") or []
                     restored_user_input = owner_user_input
                     input_error = None
@@ -639,6 +647,7 @@ class Engine:
                             "job_id": sub_call_job_ids.get(namespace),
                             "wave": None,
                             "user_input": restored_user_input,
+                            "restored": bool(selected_inputs),
                             "input_error": input_error,
                         }
                     )
@@ -1477,9 +1486,7 @@ class Engine:
                     selected_inputs = step.get("extra_inputs") or []
                     source_keys = list(mapped_inputs.values()) + list(selected_inputs)
                     owner_call = call_of_step.get(current_step)
-                    current_user_input = (
-                        owner_call.get("user_input", user_text) if owner_call else user_text
-                    )
+                    current_user_input = call_input_for_turn(user_text, owner_call)
                     entry_target = str(rewritten["entry"])
                     next_activation_seq = activation_seq_box["value"] + 1
                     while True:
@@ -1640,6 +1647,7 @@ class Engine:
                             "wave": item["wave_seq"],
                             "iteration": iterations[current_step],
                             "user_input": child_user_input,
+                            "restored": False,
                             "input_error": None,
                         }
                     )
@@ -1772,9 +1780,7 @@ class Engine:
                     # stay readable for the later attempts — the reading cohort is this
                     # entry's activation, and an attempt reuses it.
                     owning_call = call_of_step.get(current_step)
-                    step_user_input = (
-                        owning_call.get("user_input", user_text) if owning_call else user_text
-                    )
+                    step_user_input = call_input_for_turn(user_text, owning_call)
                     base_prompt = render_step_prompt(
                         user_input=step_user_input,
                         config=str(step.get("config", "")),

@@ -530,7 +530,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
         provider="fake",
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "continue"}],
+        prompt_blocks=[{"type": "text", "text": "review the remaining changes"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -554,7 +554,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
         session_id="cs_s",
         template=plan.template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "continue"}],
+        prompt_blocks=[{"type": "text", "text": "review the remaining changes"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -572,7 +572,13 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
     assert "develop the feature" in resumed_prompt
     assert "## plan.step_response\nthe todos" in resumed_prompt
-    assert "# User Input\ncontinue" not in resumed_prompt
+    assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
+    assert "# Saved Call Input\ndevelop the feature" in resumed_prompt
+    assert resumed_prompt.count("review the remaining changes") == 1
+    for step_id in ("work#2#coding", "work#2#review", "mr"):
+        job = next(job for job in jobs2 if job["step_id"] == step_id)
+        prompt = json.loads(job["prompt_json"])[0]["text"]
+        assert prompt.count("review the remaining changes") == 1
     # item two is a fresh call with a different coding slot
     coding1 = [job for job in jobs1 if job["step_id"] == "work#1#coding"][0]
     coding2 = [job for job in jobs2 if job["step_id"] == "work#2#coding"][0]
@@ -592,6 +598,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
 async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
     """A completed child question resumes inside its existing call without starting the parent again."""
     template = embedded_parent(on_abnormal_exit="resume")
+    template["steps"]["work"]["extra_inputs"] = ["plan.step_response"]
     template["steps"]["work"]["template"]["steps"]["coding"]["on_human_request"] = "terminate"
     await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
@@ -693,6 +700,17 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
         "each",
         "mr",
     ]
+    for job in jobs2:
+        if job["kind"] == "step" and job["step_id"] in {
+            "work#1#coding",
+            "work#1#review",
+            "mr",
+        }:
+            prompt = json.loads(job["prompt_json"])[0]["text"]
+            assert prompt.startswith("# User Input\nuse approach three")
+            assert prompt.count("use approach three") == 1
+    coding_prompt = json.loads(jobs2[0]["prompt_json"])[0]["text"]
+    assert "# Saved Call Input\ndevelop the feature" in coding_prompt
     call_jobs = [job for job in [*jobs1, *jobs2] if job["step_id"] == "work"]
     assert len(call_jobs) == 1
     assert call_jobs[0]["status"] == "completed"
