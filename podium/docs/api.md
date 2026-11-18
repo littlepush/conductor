@@ -174,7 +174,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `resumed_from` | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 `null`（接续判定规则见 §4.2g） |
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
-| `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：`kind='step'` 的 job 按 `step_id` 去重计数（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
+| `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：仅对顶层 `kind='step'` 的 job 按 `step_id` 去重计数；带 `#` 命名空间的子模板内部步骤不计入分子（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
 | `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` / `reasoning_output_tokens`（token 数，五类互斥；`cache_read_tokens` 为 2026-11-06 新增键，`cache_write_tokens` / `reasoning_output_tokens` 同日补入）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 

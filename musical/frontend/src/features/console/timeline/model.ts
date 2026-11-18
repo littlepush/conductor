@@ -899,13 +899,15 @@ function upsertTurnFull(state: SessionTimeline, timeline: TurnTimeline): Session
 
 /**
  * STEP n/m（api.md §4.2b）：
- * m = turn.steps_total；n = kind='step' 的 job 按 step_id 去重计数
- * （formatter 不算独立步骤；同一步骤多次迭代只计 1）。
+ * m = turn.steps_total; n counts distinct root step IDs.
+ * Child jobs and formatters are excluded; repeated iterations count once.
  */
 export function stepProgress(turn: Turn, jobs: Job[]): { n: number; m: number } {
   const seen = new Set<string>();
   for (const job of jobs) {
-    if (job.kind === "step" && job.step_id) {
+    // Child step IDs use the engine's reserved '#' namespace separator.
+    // Only root steps belong to the template snapshot counted by steps_total.
+    if (job.kind === "step" && job.step_id && !job.step_id.includes("#")) {
       seen.add(job.step_id);
     }
   }
