@@ -733,7 +733,7 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
 
 @pytest.mark.asyncio
 async def test_human_request_child_remains_extra_when_another_branch_is_pending(store) -> None:
-    """A pending sibling may be primary, but the completed child question must also resume."""
+    """A pending sibling may be primary, and a later job must not hide the completed child question."""
     await make_session(store)
     template = make_parallel_sub_template()
     prev = await make_turn(
@@ -746,7 +746,9 @@ async def test_human_request_child_remains_extra_when_another_branch_is_pending(
     )
     root_job = await add_job(store, "t1", step_id="root", seq=1, status="completed")
     parent_job = await add_job(store, "t1", step_id="develop", seq=2, status="cancelled")
-    await add_job(store, "t1", step_id="develop#1#write", seq=3, status="completed")
+    asking_job = await add_job(store, "t1", step_id="develop#1#write", seq=3, status="completed")
+    await store.update_job(asking_job, stop_reason="human_request")
+    await add_job(store, "t1", step_id="done", seq=4, status="completed")
     await add_activation(
         store,
         "t1",

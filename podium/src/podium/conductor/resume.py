@@ -314,17 +314,22 @@ async def find_disconnected_steps(
         return [], []
     # 3) The other broken branches (Task #235): last job per step, not completed,
     # follow-up path still declared; order follows job seq. A human-request turn
-    # also includes its last step job even when a pending activation from another
-    # branch became the primary start. Other completed siblings remain excluded.
+    # also includes the job whose own stop reason records that request, even when
+    # a pending activation from another branch became the primary start. Other
+    # completed siblings remain excluded.
     last_by_step: dict[str, dict[str, Any]] = {}
     for job in step_jobs:
         sid = str(job.get("step_id") or "")
         if sid:
             last_by_step[sid] = job
-    human_request_job_id = (
-        str(step_jobs[-1].get("job_id") or "")
-        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST and step_jobs
-        else None
+    human_request_job_ids = (
+        {
+            str(job.get("job_id") or "")
+            for job in step_jobs
+            if job.get("stop_reason") == ABNORMAL_EXIT_HUMAN_REQUEST
+        }
+        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST
+        else set()
     )
     candidates: list[tuple[str, dict[str, Any], tuple[dict, dict] | None]] = []
     for sid, job in last_by_step.items():
@@ -333,10 +338,7 @@ async def find_disconnected_steps(
         resolved = _continuable_step(template, sid)
         if resolved is not None and resolved[1].get("type") == "for_each":
             continue
-        is_human_request_job = (
-            human_request_job_id is not None
-            and str(job.get("job_id") or "") == human_request_job_id
-        )
+        is_human_request_job = str(job.get("job_id") or "") in human_request_job_ids
         if str(job.get("status") or "") == "completed" and not is_human_request_job:
             continue
         candidates.append((sid, job, resolved))

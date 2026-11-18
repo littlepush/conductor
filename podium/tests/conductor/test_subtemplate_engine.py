@@ -626,6 +626,12 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
     row1 = await run_engine(store, template, turn1, runner)
     assert row1["status"] == "completed"
     assert row1["stop_reason"] == "human_request"
+    asking_job = next(
+        job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work#1#coding"
+    )
+    # FakeRunner does not pass through baton_ws, so mirror the stop reason that
+    # the real event handler persists on the asking job.
+    await store.update_job(asking_job["job_id"], stop_reason="human_request")
 
     plan, reason = await decide_resume(store, template=template, prev_turn=row1, new_turn_id="next")
     assert plan is not None, reason
