@@ -88,6 +88,17 @@ import {
   mix,
   type EdgeInteraction,
 } from "./canvasNodes";
+
+function configuredZoom(raw: string | undefined, fallback: number): number {
+  const value = raw === undefined ? fallback : Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+const TEMPLATE_MIN_ZOOM = configuredZoom(import.meta.env.VITE_TEMPLATE_MIN_ZOOM, 0.2);
+const configuredMaxZoom = configuredZoom(import.meta.env.VITE_TEMPLATE_MAX_ZOOM, 2);
+const TEMPLATE_MAX_ZOOM = configuredMaxZoom > TEMPLATE_MIN_ZOOM
+  ? configuredMaxZoom
+  : TEMPLATE_MIN_ZOOM * 2;
 import styles from "./TemplateEditor.module.css";
 
 // S3.3 编排画布（模板编辑器）：顶栏（← back / TEMPLATES · 模板名 / + ADD STEP / SAVE）
@@ -1192,13 +1203,20 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const validation = useTemplateValidation(server, draftBody, fixture === null);
   const { report, reportBody, unavailable, serializedBody } = validation;
   const hasErrors = !unavailable && report !== null && reportBody === serializedBody && report.errors.length > 0;
+  const hasWarnings = !unavailable && report !== null && reportBody === serializedBody && report.warnings.length > 0;
   const [issueSelection, setIssueSelection] = useState({ body: "", index: 0 });
-  const issues: TemplateValidationIssue[] = hasErrors ? report?.issues ?? report!.errors.map((message) => ({ message })) : [];
+  const reportedIssues: TemplateValidationIssue[] = report?.issues ?? [
+    ...(report?.errors ?? []).map((message) => ({ severity: "error" as const, message })),
+    ...(report?.warnings ?? []).map((message) => ({ severity: "warning" as const, message })),
+  ];
+  const errorIssues = reportedIssues.filter((issue) => issue.severity !== "warning");
+  const warningIssues = reportedIssues.filter((issue) => issue.severity === "warning");
+  const issues = hasErrors ? errorIssues : hasWarnings ? warningIssues : [];
   const issueIndex = issueSelection.body === serializedBody ? issueSelection.index % Math.max(issues.length, 1) : 0;
   const currentIssue = issues[issueIndex];
   const blockingIssue = currentIssue?.message ?? firstIssue(report);
-  const invalidSteps = new Set(issues.map((issue) => issue.step_id).filter(Boolean));
-  const invalidBranches = new Set(issues.flatMap((issue) => {
+  const invalidSteps = new Set(errorIssues.map((issue) => issue.step_id).filter(Boolean));
+  const invalidBranches = new Set(errorIssues.flatMap((issue) => {
     const step = draft.steps.find((item) => item.id === issue.step_id);
     return issue.field === "routing" && step
       ? step.routing.filter((_, index) => issue.rule_index === undefined || index === issue.rule_index).map((branch) => branch.id) : [];
@@ -1206,6 +1224,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const displayNodes = nodes.map((node) => invalidSteps.has(node.id) ? { ...node, data: { ...node.data, invalid: true } } : node);
   const displayEdges = edges.map((edge) => invalidBranches.has(parseEdgeId(edge.id)?.branchId ?? "")
     ? { ...edge, className: styles.invalidEdge, style: { ...edge.style, stroke: "var(--err)", strokeWidth: 2 } } : edge);
+  const canLocateIssue = (issue: TemplateValidationIssue | undefined) => Boolean(
+    issue?.step_id || issue?.field === "inputs" || issue?.field === "final_response",
+  );
   const locateIssue = (issue: typeof currentIssue) => {
     if (!issue) return;
     setSelectedTerminal(null);
@@ -1270,6 +1291,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         canvas: canvasBody,
       });
       pendingSaveRef.current = null;
+      if (updated.current === false) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
+        navigate(`/settings/templates?server=${encodeURIComponent(server.id)}`, { replace: true });
+        return true;
+      }
       setBaselineOriginal({ body: updated.body, canvas: updated.canvas ?? null });
       setSaveConflict(false);
       if (isNew || draft.name !== routeName) {
@@ -1480,8 +1506,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             // 抓取、拖动、穿越节点的线段都直接可见可命中（飞书画板同款层级）
             elevateEdgesOnSelect={true}
             deleteKeyCode={["Delete", "Backspace"]}
-            minZoom={0.2}
-            maxZoom={2}
+            minZoom={TEMPLATE_MIN_ZOOM}
+            maxZoom={TEMPLATE_MAX_ZOOM}
             proOptions={{ hideAttribution: true }}
           >
             {/* onEdgesChange 直桥（Issue #95 缺陷二）：实测 React Flow 12.12.0 +
@@ -1598,21 +1624,38 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           <span className={styles.statusWarn}>⚠ Validation service unavailable (you can still save; the server does the final check)</span>
         ) : hasErrors ? (
           <>
-            <button type="button" className={styles.issueButton} title={blockingIssue ?? undefined} onClick={() => locateIssue(currentIssue)}>
-              ✗ {issueIndex + 1} / {issues.length} · {blockingIssue}
-            </button>
-            <button type="button" className={styles.issueAction} onClick={() => locateIssue(currentIssue)}>Locate</button>
+            {canLocateIssue(currentIssue) ? (
+              <button type="button" className={styles.issueButton} title={blockingIssue ?? undefined} onClick={() => locateIssue(currentIssue)}>
+                ✗ {issueIndex + 1} / {issues.length} · {blockingIssue}
+              </button>
+            ) : (
+              <span className={styles.statusError} title={blockingIssue ?? undefined}>✗ {issueIndex + 1} / {issues.length} · {blockingIssue}</span>
+            )}
+            {canLocateIssue(currentIssue) && <button type="button" className={styles.issueAction} onClick={() => locateIssue(currentIssue)}>Locate</button>}
             {issues.length > 1 && <button type="button" className={styles.issueAction} onClick={() => {
               const next = (issueIndex + 1) % issues.length;
               setIssueSelection({ body: serializedBody ?? "", index: next });
               locateIssue(issues[next]);
             }}>Next →</button>}
           </>
+        ) : hasWarnings && !fixture?.hideWarnings ? (
+          <>
+            {canLocateIssue(currentIssue) ? (
+              <button type="button" className={`${styles.issueButton} ${styles.warningIssue}`} title={blockingIssue ?? undefined} onClick={() => locateIssue(currentIssue)}>
+                ⚠ {issueIndex + 1} / {issues.length} · {blockingIssue}
+              </button>
+            ) : (
+              <span className={styles.statusWarn} title={blockingIssue ?? undefined}>⚠ {issueIndex + 1} / {issues.length} · {blockingIssue}</span>
+            )}
+            {canLocateIssue(currentIssue) && <button type="button" className={`${styles.issueAction} ${styles.warningIssue}`} onClick={() => locateIssue(currentIssue)}>Locate</button>}
+            {issues.length > 1 && <button type="button" className={`${styles.issueAction} ${styles.warningIssue}`} onClick={() => {
+              const next = (issueIndex + 1) % issues.length;
+              setIssueSelection({ body: serializedBody ?? "", index: next });
+              if (canLocateIssue(issues[next])) locateIssue(issues[next]);
+            }}>Next →</button>}
+          </>
         ) : (
           <span className={styles.statusOk}>✓ VALID</span>
-        )}
-        {!unavailable && !hasErrors && !fixture?.hideWarnings && report && report.warnings.length > 0 && (
-          <span className={styles.statusWarn}>⚠ {report.warnings[0]}</span>
         )}
       </footer>
 

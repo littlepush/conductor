@@ -219,6 +219,8 @@ export interface SignalEntry {
   kind: "enum" | "number" | "boolean" | "string" | "list";
   /** Enum domain; null for other output types. */
   enumValues: string[] | null;
+  /** Scalar element type used by list condition operands. */
+  itemKind?: "enum" | "number" | "boolean" | "string";
 }
 
 /** Signals available to this step's routing conditions. */
@@ -236,7 +238,14 @@ export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
     signals.push({
       name: entry.name,
       kind: entry.format.type,
-      enumValues: entry.format.type === "enum" ? (entry.format.values ?? []) : null,
+      enumValues: entry.format.type === "enum"
+        ? (entry.format.values ?? [])
+        : entry.format.type === "list" && entry.format.items?.type === "enum"
+          ? (entry.format.items.values ?? [])
+          : null,
+      ...(entry.format.type === "list" && entry.format.items && entry.format.items.type !== "list" && entry.format.items.type !== "object"
+        ? { itemKind: entry.format.items.type }
+        : {}),
     });
   }
   return signals;
@@ -571,18 +580,22 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Convert operand text by output type. Empty or invalid numeric text remains unchanged for server validation; boolean text becomes a boolean. */
-function typedOperand(text: string, kind: SignalEntry["kind"] | undefined): string | number | boolean {
+function typedOperand(
+  text: string,
+  kind: Exclude<SignalEntry["kind"], "list"> | undefined,
+): string | number | boolean {
   if (kind === "number") {
     if (text.trim() === "") return text;
     const parsed = Number(text);
     return Number.isFinite(parsed) ? parsed : text;
   }
-  if (kind === "boolean") return text === "true";
+  if (kind === "boolean") return text === "true" ? true : text === "false" ? false : text;
   return text;
 }
 
 function serializeAtom(atom: RoutingAtom, signalBy: Map<string, SignalEntry>): Record<string, unknown> {
-  const kind = signalBy.get(atom.output)?.kind;
+  const signal = signalBy.get(atom.output);
+  const kind = signal?.kind === "list" ? signal.itemKind : signal?.kind;
   if (atom.op === "in" || atom.op === "contains_any") {
     return { output: atom.output, op: atom.op, values: atom.values.map((value) => typedOperand(value, kind)) };
   }

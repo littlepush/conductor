@@ -494,6 +494,10 @@ export interface Template {
   canvas?: Record<string, unknown> | null;
   affected_parents?: string[];
   replayed?: boolean;
+  /** False only when an idempotent replay succeeded earlier but its saved name no longer exists. */
+  current?: boolean;
+  committed?: boolean;
+  operation?: "save";
 }
 
 /** 模板画布形态资源（api.md §11.5）：与规则体分开存储的纯视觉信息

@@ -509,7 +509,7 @@ malformed original value.
 
 Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.
 
-Validation errors mark the affected nodes and transitions in red, including selected nodes. The footer shows the current error and its count. Click the message or Locate to open the affected step or transition; Next cycles through errors. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
+Validation errors mark the affected nodes and transitions in red, including selected nodes. Warnings use the warning color and do not mark nodes as invalid. The footer lists every error and warning; Next cycles through each list. Locate appears only when the API supplies a usable location. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
 
 
 ### Editing a sub-template call
@@ -517,6 +517,10 @@ Validation errors mark the affected nodes and transitions in red, including sele
 In the called template, open Template level, add `task` under Inputs, and save. In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, bind `task` to an available source such as `each.item`; configure Consume if the returned StepResponse should be consumed once. Connect the step to its next target and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
 
 Edit template opens the called template and asks how to handle a modified parent draft. Server rejection preserves the draft and its full error message, including parent compatibility errors. Template names and mappings remain visible when a reference disappears. No-input templates omit empty mappings when saved. Mobile supports the same Basic, I/O and Advanced controls and Template level input declarations.
+
+Template canvas zoom uses build-time display settings `VITE_TEMPLATE_MIN_ZOOM` and
+`VITE_TEMPLATE_MAX_ZOOM`. They default to `0.2` and `2`; both must be positive, and the
+maximum must be greater than the minimum. Fit view remains available with either setting.
 
 The new design targets can be checked with:
 

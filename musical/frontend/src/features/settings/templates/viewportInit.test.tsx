@@ -259,4 +259,38 @@ describe("validation issue navigation", () => {
     expect(screen.getByText("Transition")).toBeTruthy();
     expect(screen.getByTitle(errors[1]).textContent).toContain("2 / 2");
   });
+
+  it("keeps warnings out of the error count and hides Locate for global warnings", async () => {
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [],
+      warnings: ["First warning", "Second warning"],
+      issues: [
+        { severity: "warning", message: "First warning", path: [] },
+        { severity: "warning", message: "Second warning", path: [] },
+      ],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    expect((await screen.findByTitle("First warning")).textContent).toContain("1 / 2");
+    expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getByTitle("Second warning").textContent).toContain("2 / 2");
+  });
+
+  it("shows only errors when a report also contains warnings", async () => {
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: ["Broken routing"],
+      warnings: ["Optional warning"],
+      issues: [
+        { severity: "error", message: "Broken routing", step_id: "a", field: "routing", rule_index: 0 },
+        { severity: "warning", message: "Optional warning", path: [] },
+      ],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    expect((await screen.findByTitle("Broken routing")).textContent).toContain("1 / 1");
+    expect(screen.queryByText("Optional warning")).toBeNull();
+  });
 });

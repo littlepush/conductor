@@ -486,6 +486,40 @@ describe("signalEntries / operatorsForSignal（条件词汇表）", () => {
     expect(operatorsForSignal("string")).toEqual(["match", "in"]);
     expect(operatorsForSignal("list")).toEqual(["contains", "contains_any"]);
   });
+
+  it("serializes list operands with the declared element type", () => {
+    const draft = parseTemplateBody({
+      name: "lists",
+      entry: "a",
+      steps: {
+        a: {
+          provider: "fake",
+          config: "Route",
+          outputs: [
+            { name: "numbers", format: { type: "list", items: { type: "number" } } },
+            { name: "flags", format: { type: "list", items: { type: "boolean" } } },
+          ],
+          routing: [
+            {
+              when: [
+                { output: "numbers", op: "contains_any", values: ["2", "bad"] },
+                { output: "flags", op: "contains_any", values: ["true", "bad"] },
+              ],
+              to: "end",
+            },
+          ],
+        },
+      },
+    });
+    const signals = signalEntries(draft.steps[0]);
+    expect(signals[0].itemKind).toBe("number");
+    expect(signals[1].itemKind).toBe("boolean");
+    draft.steps[0] = patchStepDraft(draft.steps[0], { routing: draft.steps[0].routing });
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, { routing: Array<{ when: Array<Record<string, unknown>> }> }>).a;
+    expect(step.routing[0].when[0].values).toEqual([2, "bad"]);
+    expect(step.routing[0].when[1].values).toEqual([true, "bad"]);
+  });
 });
 
 describe("内置条目（step_response）", () => {

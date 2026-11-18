@@ -22,8 +22,6 @@ export const STUB_LENGTH = 24;
 /** 拐角圆角半径（画布像素，与旧 smoothstep 的 borderRadius 同值）。 */
 export const CORNER_RADIUS = 8;
 
-/** 主干偏移的幅值上限（与画布记录 offset 的 ±500 口径一致）。 */
-
 /** 连接点所在边的向外法线（与 in / out 无关，只由在哪条边决定）：
  *  左缘 → (-1,0)、右缘 → (1,0)、顶缘 → (0,-1)、底缘 → (0,1)。 */
 export function outwardNormal(handleId: string): Vec {

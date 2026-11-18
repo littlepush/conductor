@@ -152,6 +152,7 @@ function AtomRow({
 }) {
   const signal = signals.find((item) => item.name === atom.output);
   const signalKind = signal?.kind;
+  const operandKind = signalKind === "list" ? signal?.itemKind : signalKind;
   const operators = signalKind !== undefined ? operatorsForSignal(signalKind) : ["match", "in"];
   const multiValue = atom.op === "in" || atom.op === "contains_any";
 
@@ -162,7 +163,9 @@ function AtomRow({
     onPatch({
       output,
       op: ops[0],
-      value: next?.kind === "enum" && next.enumValues && next.enumValues.length > 0 ? next.enumValues[0] : next?.kind === "boolean" ? "false" : "",
+      value: (next?.kind === "enum" || next?.itemKind === "enum") && next.enumValues && next.enumValues.length > 0
+        ? next.enumValues[0]
+        : (next?.kind === "boolean" || next?.itemKind === "boolean") ? "false" : "",
       values: [],
     });
   };
@@ -183,7 +186,7 @@ function AtomRow({
   // string 用文本输入，list 用 contains（文本）/ contains_any（清单编辑器）
   let valueEditor: React.ReactNode;
   if (multiValue) {
-    if (signalKind === "enum") {
+    if (operandKind === "enum") {
       valueEditor =
         signal?.enumValues && signal.enumValues.length > 0 ? (
           <ValueChips
@@ -199,7 +202,7 @@ function AtomRow({
         ) : (
           <div className="text-note">Define the enum values first (I/O tab → Outputs).</div>
         );
-    } else if (signalKind === "boolean") {
+    } else if (operandKind === "boolean") {
       valueEditor = (
         <ValueChips
           pool={["true", "false"]}
@@ -217,7 +220,7 @@ function AtomRow({
         <ListEditor values={atom.values} onChange={(values) => onPatch({ ...atom, values })} placeholder="value + ⏎ to add…" ariaLabel={`condition values ${index + 1}`} />
       );
     }
-  } else if (signalKind === "enum") {
+  } else if (operandKind === "enum") {
     const pool = signal?.enumValues ?? [];
     valueEditor = (
       <Select
@@ -229,7 +232,7 @@ function AtomRow({
         disabled={pool.length === 0}
       />
     );
-  } else if (signalKind === "boolean") {
+  } else if (operandKind === "boolean") {
     valueEditor = (
       <Segmented
         className={styles.seg}
@@ -247,7 +250,7 @@ function AtomRow({
       <Input
         value={atom.value}
         onChange={(value) => onPatch({ ...atom, value })}
-        placeholder={signalKind === "number" ? "number" : "value"}
+        placeholder={operandKind === "number" ? "number" : "value"}
         ariaLabel={`condition value ${index + 1}`}
       />
     );
@@ -415,7 +418,9 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
                       {
                         output: first?.name ?? "",
                         op: first ? operatorsForSignal(first.kind)[0] : "match",
-                        value: first?.kind === "enum" && first.enumValues && first.enumValues.length > 0 ? first.enumValues[0] : first?.kind === "boolean" ? "false" : "",
+                        value: (first?.kind === "enum" || first?.itemKind === "enum") && first.enumValues && first.enumValues.length > 0
+                          ? first.enumValues[0]
+                          : (first?.kind === "boolean" || first?.itemKind === "boolean") ? "false" : "",
                         values: [],
                       },
                     ]);

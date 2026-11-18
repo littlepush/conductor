@@ -110,6 +110,11 @@ export function MobileTemplateCanvasPage() {
       canvas: original?.canvas ?? null,
     }),
     onSuccess: (saved) => {
+      if (saved.current === false) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.templates(server?.id ?? "") });
+        navigate(`/m/settings/templates?server=${encodeURIComponent(server?.id ?? "")}`, { replace: true });
+        return;
+      }
       setBaseline(draft ? { ...draft } : null);
       setOriginal({ body: saved.body, canvas: saved.canvas ?? null });
       queryClient.setQueryData(queryKeys.template(server?.id ?? "", name ?? ""), saved);
