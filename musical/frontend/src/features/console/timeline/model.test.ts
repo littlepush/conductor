@@ -316,15 +316,23 @@ describe("applyFrame：job / message 按键 upsert", () => {
       waiting_request: waitingRequest,
     });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
-    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waitingJob });
+    state = applyFrame(
+      state,
+      { frame: "job", turn_id: "tn_1", job: waitingJob },
+      { waitObservationOrder: 10 },
+    );
     expect(state.turns.tn_1.turn.waiting_request).toEqual(waitingRequest);
-    expect(state.turns.tn_1.waitStateRevision).toBe(1);
+    expect(state.turns.tn_1.liveWaitStateOrder).toBe(10);
     // 应答帧：job 回 running、等待字段清空 → turn 镜像同步清空
     const resumed = { ...waitingJob, status: "running", wait_kind: null, waiting_request: null };
-    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: resumed });
+    state = applyFrame(
+      state,
+      { frame: "job", turn_id: "tn_1", job: resumed },
+      { waitObservationOrder: 20 },
+    );
     expect(state.turns.tn_1.turn.wait_kind).toBeNull();
     expect(state.turns.tn_1.turn.waiting_request).toBeNull();
-    expect(state.turns.tn_1.waitStateRevision).toBe(2);
+    expect(state.turns.tn_1.liveWaitStateOrder).toBe(20);
     // 另一个 job 又进入等待：镜像跟随新的等待 job
     const waiting2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", status: "waiting_human", wait_kind: "agent_question" });
     state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waiting2 });
@@ -1184,17 +1192,22 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
         waiting_request: { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] },
         finished_at: null,
       }),
-    ]);
+    ], 30);
     const entry = state.turns["tn_1"];
     expect(entry.turn.waiting_request?.request_id).toBe("rq_1");
-    expect(entry.waitStateRevision).toBe(1);
+    expect(entry.jobSnapshotStartedOrder).toBe(30);
     expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("waiting");
   });
 
   it("setJobs with no waiting_human job clears the mirror (answer already submitted)", () => {
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
     state = applyFrame(state, questionEvent);
-    state = setJobs(state, "tn_1", [makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" })]);
+    state = setJobs(
+      state,
+      "tn_1",
+      [makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" })],
+      40,
+    );
     state = applyFrame(state, {
       frame: "message",
       turn_id: "tn_1",
@@ -1208,7 +1221,7 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     });
     const entry = state.turns["tn_1"];
     expect(entry.turn.waiting_request).toBeNull();
-    expect(entry.waitStateRevision).toBe(1);
+    expect(entry.jobSnapshotStartedOrder).toBe(40);
     expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
   });
 
@@ -1216,9 +1229,12 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
     state = setJobs(state, "tn_1", [
       makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" }),
-    ]);
+    ], 50);
+    state = setJobs(state, "tn_1", [
+      makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" }),
+    ], 40);
 
-    expect(state.turns.tn_1.waitStateRevision).toBe(1);
+    expect(state.turns.tn_1.jobSnapshotStartedOrder).toBe(50);
   });
 });
 
@@ -2210,5 +2226,31 @@ describe("setJobs 请求期间的新增作业与终态保护", () => {
     const next = setJobs(timeline, turn.turn_id, snapshot);
     expect(next.turns[turn.turn_id].jobs[0].status).toBe("completed");
     expect(next.turns[turn.turn_id].jobs[0].execution_revision).toBe(2);
+  });
+
+  it("请求开始后进入人工等待时，旧快照不能把等待 job 改成 completed", () => {
+    const waitingJob = makeJob({ job_id: "jb_1", status: "waiting_human" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, {
+      jobs: [waitingJob],
+      liveWaitStateOrder: 20,
+    }));
+    const staleSnapshot = [makeJob({ job_id: "jb_1", status: "completed" })];
+
+    const next = setJobs(timeline, turn.turn_id, staleSnapshot, 10);
+
+    expect(next.turns[turn.turn_id].jobs[0].status).toBe("waiting_human");
+  });
+
+  it("请求开始后结束人工等待时，旧快照不能把 job 改回 waiting_human", () => {
+    const resumedJob = makeJob({ job_id: "jb_1", status: "running" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, {
+      jobs: [resumedJob],
+      liveWaitStateOrder: 20,
+    }));
+    const staleSnapshot = [makeJob({ job_id: "jb_1", status: "waiting_human" })];
+
+    const next = setJobs(timeline, turn.turn_id, staleSnapshot, 10);
+
+    expect(next.turns[turn.turn_id].jobs[0].status).toBe("running");
   });
 });

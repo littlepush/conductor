@@ -29,6 +29,7 @@ import {
   type SessionTimeline,
   type TurnTimeline,
 } from "./model";
+import { nextWaitObservationOrder } from "./waitOrdering";
 
 /** 右栏点击发出的一次性定位请求内容（turn 组 / job 分段头两种目标）。 */
 export interface LocateRequest {
@@ -208,7 +209,12 @@ function ingestFramesInternal(
         reachedTerminal.push(frame.turn.turn_id);
       }
     }
-    next = applyFrame(next, frame, { live });
+    next = applyFrame(next, frame, {
+      live,
+      waitObservationOrder: live && frame.frame === "job"
+        ? nextWaitObservationOrder()
+        : undefined,
+    });
   }
   if (next === current) {
     return;
@@ -291,6 +297,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       return;
     }
     set({ inflight: { ...get().inflight, [key]: true } });
+    const snapshotStartedOrder = nextWaitObservationOrder();
     void (async () => {
       try {
         // 只拉 jobs：tool_calls 与 human_request 已由事件帧重放交付
@@ -303,7 +310,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         ) {
           return;
         }
-        const next = setJobs(current, turnId, jobs.items);
+        const next = setJobs(current, turnId, jobs.items, snapshotStartedOrder);
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
           hydrated: { ...get().hydrated, [key]: true },

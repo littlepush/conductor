@@ -8,12 +8,12 @@ import { SessionHeader } from "../features/console/SessionHeader";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
+import { getSessionWithWaitObservation } from "../features/console/timeline/waitOrdering";
 import { VisualMode } from "../features/visual/VisualMode";
 import { useVisualInputState } from "../features/visual/useVisualInputState";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServerStatus } from "../features/settings/hooks";
-import { getSession } from "../lib/api/sessions";
 import type { ServerEntry } from "../lib/api/types";
 import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
@@ -173,7 +173,10 @@ function SessionConsoleInstance({
     queryKey: queryKeys.session(serverId ?? "", sid ?? ""),
     // 离线不取数（§4.4 不展示过期数据）；fixture 态用固定数据（此处会话页不进 s2-4 目标）
     enabled: server !== null && sid !== null && serverOnline && fixtureHealth === null,
-    queryFn: () => getSession(server as NonNullable<typeof server>, sid as string),
+    queryFn: () => getSessionWithWaitObservation(
+      server as NonNullable<typeof server>,
+      sid as string,
+    ),
     retry: 0,
   });
   const session = sessionQuery.data ?? null;
@@ -195,12 +198,7 @@ function SessionConsoleInstance({
     (fixtureSessionItem
       ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 }
       : null);
-  const visualInput = useVisualInputState(
-    visualTimeline,
-    effectiveSession,
-    uiKey,
-    sessionQuery.dataUpdatedAt,
-  );
+  const visualInput = useVisualInputState(visualTimeline, effectiveSession);
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）
   useEffect(() => {

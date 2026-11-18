@@ -1,48 +1,27 @@
-import { useState } from "react";
-
 import type { SessionItem } from "../../lib/api/types";
 import { latestActiveTurn, type SessionTimeline } from "../console/timeline/model";
+import type { SessionWaitObservation } from "../console/timeline/waitOrdering";
 import { visualInputState } from "./model";
 
-interface WaitCheckpoint {
-  sourceKey: string;
-  sessionWaiting: boolean;
-  sessionRevision: number;
-  waitStateRevision: number;
-}
-
-function waitCheckpoint(
-  sourceKey: string,
-  sessionWaiting: boolean,
-  sessionRevision: number,
-  waitStateRevision: number,
-): WaitCheckpoint {
-  return { sourceKey, sessionWaiting, sessionRevision, waitStateRevision };
-}
-
-/** Keep a session wait active until a later job update or complete snapshot arrives. */
+/** Compare request start order so late older responses cannot change the current wait. */
 export function useVisualInputState(
   timeline: SessionTimeline | undefined,
-  session: Pick<SessionItem, "waiting_human"> | null,
-  sessionKey: string,
-  sessionRevision: number,
+  session: (Pick<SessionItem, "waiting_human"> & {
+    waitObservation?: SessionWaitObservation;
+  }) | null,
 ): ReturnType<typeof visualInputState> {
   const latestEntry = latestActiveTurn(timeline);
-  const sourceKey = `${sessionKey}/${latestEntry?.turn.turn_id ?? ""}`;
   const sessionWaiting = session?.waiting_human === true;
-  const waitStateRevision = latestEntry?.waitStateRevision ?? 0;
-  const [checkpoint, setCheckpoint] = useState<WaitCheckpoint>(() =>
-    waitCheckpoint(sourceKey, sessionWaiting, sessionRevision, waitStateRevision),
+  const observation = session?.waitObservation;
+  const liveWaitStateOrder = latestEntry?.liveWaitStateOrder ?? 0;
+  const jobSnapshotStartedOrder = latestEntry?.jobSnapshotStartedOrder ?? 0;
+  const sessionWaitPending = sessionWaiting && (
+    observation === undefined
+    || (
+      liveWaitStateOrder <= observation.requestStartedOrder
+      && jobSnapshotStartedOrder <= observation.responseReceivedOrder
+    )
   );
-  const notificationChanged = checkpoint.sourceKey !== sourceKey
-    || checkpoint.sessionWaiting !== sessionWaiting
-    || checkpoint.sessionRevision !== sessionRevision;
-  const sessionWaitPending = sessionWaiting
-    && (notificationChanged || waitStateRevision <= checkpoint.waitStateRevision);
-
-  if (notificationChanged) {
-    setCheckpoint(waitCheckpoint(sourceKey, sessionWaiting, sessionRevision, waitStateRevision));
-  }
 
   return visualInputState(timeline, session, sessionWaitPending);
 }

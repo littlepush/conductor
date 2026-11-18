@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Timeline } from "../../features/console/timeline/Timeline";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
-import { getSession } from "../../lib/api/sessions";
+import { getSessionWithWaitObservation } from "../../features/console/timeline/waitOrdering";
 import { subscribeSession, kickChannel, resyncQueueForSession } from "../../lib/ws/client";
 import type { SessionChannel } from "../../lib/ws/client";
 import { useFixture } from "../../lib/fixture";
@@ -92,7 +92,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const sessionQuery = useQuery({
     queryKey: queryKeys.session(server.id, sid ?? ""),
     enabled: serverOnline && sid !== null && fixtureHealth === null,
-    queryFn: () => getSession(server, sid as string),
+    queryFn: () => getSessionWithWaitObservation(server, sid as string),
     retry: 0,
   });
 
@@ -208,7 +208,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     || fixtureTimeline !== null
     || (viewMode === "visual" && timeline !== undefined)
   );
-  const visualInput = useVisualInputState(timeline, session, uiKey, sessionQuery.dataUpdatedAt);
+  const visualInput = useVisualInputState(timeline, session);
 
   return (
     <div className={styles.page}>

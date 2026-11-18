@@ -416,6 +416,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     await vi.waitFor(() => {
       const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
       expect(entry.jobs[0]?.status).toBe("waiting_human");
+      expect(entry.jobSnapshotStartedOrder).toEqual(expect.any(Number));
       expect(useTimelineStore.getState().hydrated["srv_local/cs_1/tn_1"]).toBe(true);
     });
 
