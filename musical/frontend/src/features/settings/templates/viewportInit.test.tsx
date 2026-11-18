@@ -240,6 +240,38 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
 
 
 describe("validation issue navigation", () => {
+  it("shows a prompt title error on the matching input after Locate", async () => {
+    const message = "Prompt title must be a non-empty single line.";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{
+        severity: "error",
+        message,
+        step_id: "a",
+        field: "extra_input_titles",
+        path: ["steps", "a", "extra_input_titles", "a.step_response"],
+      }],
+    });
+    const current = { ...template, body: { name: template.name, entry: "a", steps: {
+      a: {
+        provider: "fake",
+        config: "Read",
+        extra_inputs: ["a.step_response"],
+        extra_input_titles: { "a.step_response": "two\nlines" },
+        routing: [{ when: true, to: "end" }],
+      },
+    } } };
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template: current, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Locate" }));
+    const input = screen.getByRole("textbox", { name: "Prompt title for a.step_response" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain(message);
+  });
+
   it("locates inputs, cycles to a routing error, and selects the affected rule", async () => {
     const errors = ["step a: extra_inputs missing writer", "step a routing[0]: missing target"];
     apiMocks.validateTemplateBody.mockResolvedValue({ errors, warnings: [], issues: [

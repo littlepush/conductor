@@ -53,6 +53,45 @@ describe("AdditionalInputsEditor", () => {
     expect(screen.getByText("Using artifact name. Add a descriptive title.")).toBeTruthy();
   });
 
+  it("renders a long source and title without changing their text", () => {
+    const longKey = "release_preparation_with_policy_review.step_response";
+    const longDraft = draft();
+    longDraft.steps.splice(1, 0, step("release_preparation_with_policy_review"));
+    render(
+      <AdditionalInputsEditor
+        draft={longDraft}
+        excludeStepId="reader"
+        values={[longKey]}
+        titles={{
+          [longKey]: "Customer-facing release notes, risk summary, and rollout instructions",
+        }}
+        onChange={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("group", { name: "Additional input 1" })).toBeTruthy();
+    expect(screen.getByText(longKey)).toBeTruthy();
+    expect(screen.getByDisplayValue("Customer-facing release notes, risk summary, and rollout instructions")).toBeTruthy();
+  });
+
+  it("shows a server validation error on the matching prompt title", () => {
+    const message = "Prompt title must be a non-empty single line.";
+    render(
+      <AdditionalInputsEditor
+        draft={draft()}
+        excludeStepId="reader"
+        values={["design.step_response"]}
+        titles={{ "design.step_response": "two\nlines" }}
+        titleErrors={{ "design.step_response": message }}
+        onChange={() => undefined}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Prompt title for design.step_response" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain(message);
+  });
+
   it("moves inputs without changing their title mapping", () => {
     const onChange = vi.fn();
     const titles = { "design.step_response": "Plan", "each.item": "Current task" };

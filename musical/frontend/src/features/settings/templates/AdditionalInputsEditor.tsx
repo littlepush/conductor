@@ -14,6 +14,7 @@ interface AdditionalInputsEditorProps {
   excludeStepId: string;
   values: string[];
   titles: Record<string, string>;
+  titleErrors?: Record<string, string>;
   onChange: (values: string[], titles: Record<string, string>) => void;
 }
 
@@ -36,6 +37,7 @@ export function AdditionalInputsEditor({
   excludeStepId,
   values,
   titles,
+  titleErrors = {},
   onChange,
 }: AdditionalInputsEditorProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -100,7 +102,7 @@ export function AdditionalInputsEditor({
                 setDragIndex(null);
               }}
             >
-              <div className={itemClasses}>
+              <div className={itemClasses} role="group" aria-label={`Additional input ${index + 1}`}>
                 <div className={styles.itemHead}>
                   <span className={styles.order}>{index + 1}</span>
                   <button
@@ -161,6 +163,7 @@ export function AdditionalInputsEditor({
                     onChange={(nextTitle) => setTitle(key, nextTitle)}
                     placeholder="Add a descriptive title"
                     ariaLabel={`Prompt title for ${key}`}
+                    error={titleErrors[key] ?? null}
                   />
                 </label>
                 <div className={styles.preview}># Additional Input: {escapeAdditionalInputTitle(effectiveTitle)}</div>

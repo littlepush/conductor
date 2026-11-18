@@ -91,7 +91,7 @@ export function SubTemplateFields({ draft, step, server, templates, mapping = fa
     {current?.error && <div role="alert">Could not load templates. <Button variant="ghost" onClick={() => setRevision((v) => v + 1)}>Retry</Button></div>}
     {!loading && !current?.error && step.templateRef && !selected && <div role="alert">Template not found.</div>}
     {!mapping && !loading && !current?.error && items.length === 0 && !step.templateRef && <div className="text-note">No saved templates.</div>}
-    {mapping && <>
+    {mapping && <div className={styles.mappingSection}>
       <div className={styles.sectionTitle}>Input mapping</div>
       {!step.templateRef && <div className="text-note">Select a template first.</div>}
       {selected && rowNames.length === 0 && <div className="text-note">No input mapping required.</div>}
@@ -100,7 +100,7 @@ export function SubTemplateFields({ draft, step, server, templates, mapping = fa
           onChange={(value) => onPatchStep({ inputBindings: { ...bindings, [name]: value } })} />
         {selected && !names.includes(name) && <Button variant="ghost" onClick={() => onPatchStep({ inputBindings: Object.fromEntries(Object.entries(bindings).filter(([key]) => key !== name)) })}>Remove mapping</Button>}
       </Field>)}
-    </>}
+    </div>}
     <ConfirmModal open={pending !== null} title="Change template" confirmLabel="Change template" onClose={() => setPending(null)} onConfirm={() => pending && onPatchStep(pending)}>
       Changing the template will remove mappings that it does not declare.
     </ConfirmModal>

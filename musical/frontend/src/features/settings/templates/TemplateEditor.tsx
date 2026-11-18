@@ -1620,6 +1620,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             tab={tab}
             onTabChange={setTab}
             metadata={metadata}
+            validationIssues={hasErrors ? errorIssues.filter((issue) => issue.step_id === selected.id) : []}
             onPatchStep={(patch) => patchStep(selected.id, patch)}
             onRemoveStep={() => removeStep(selected.id)}
           />

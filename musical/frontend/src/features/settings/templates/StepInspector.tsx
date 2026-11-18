@@ -10,6 +10,7 @@ import { PromptInput } from "../../../components/prompt-input/PromptInput";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
+import type { TemplateValidationIssue } from "../../../lib/api/templates";
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import { AdditionalInputsEditor } from "./AdditionalInputsEditor";
 import { SubTemplateFields, type SubTemplateContext } from "./SubTemplateFields";
@@ -53,6 +54,7 @@ export interface StepInspectorProps extends SubTemplateContext {
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   metadata: MetadataEnvelope | null;
+  validationIssues?: readonly TemplateValidationIssue[];
   onPatchStep: (patch: Partial<StepDraft>) => void;
   onRemoveStep: () => void;
 }
@@ -70,7 +72,7 @@ function parseOptionalPositiveNumber(text: string): number | string | null {
   return typeof value === "number" && value > 0 ? value : text;
 }
 
-export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
+export function StepInspector({ draft, step, tab, onTabChange, metadata, validationIssues = [], onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
   const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
@@ -87,14 +89,23 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
         subhead={<Tabs fill compact tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />}
         footer={
           <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
-            <Icon name="trash-2" size={11} /> Delete step
+            <span>Delete step</span>
           </Button>
         }
       >
         {activeTab === "basic" && (
           <BasicTab {...context} draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
-        {activeTab === "io" && !isDetector && <IoTab {...context} draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
+        {activeTab === "io" && !isDetector && (
+          <IoTab
+            {...context}
+            draft={draft}
+            step={step}
+            isHuman={isHuman}
+            validationIssues={validationIssues}
+            onPatchStep={onPatchStep}
+          />
+        )}
         {activeTab === "advanced" && !isHuman && !isDetector && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
@@ -555,16 +566,32 @@ export interface IoTabProps extends SubTemplateContext {
   draft: TemplateDraft;
   step: StepDraft;
   isHuman: boolean;
+  validationIssues?: readonly TemplateValidationIssue[];
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
 /** I/O 页签：Inputs（产物多选）/ Outputs（首行内置条目只读行 + 声明条目列表：
  *  结构声明 + 更新方式）。 */
-export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabProps) {
+export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
     patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
   };
+  const titleErrors: Record<string, string> = {};
+  for (const issue of validationIssues) {
+    const path = issue.path ?? [];
+    const key = path[0] === "steps" && path[1] === step.id && path[2] === "extra_input_titles"
+      ? path[3]
+      : undefined;
+    if (
+      issue.severity !== "warning"
+      && issue.field === "extra_input_titles"
+      && typeof key === "string"
+      && titleErrors[key] === undefined
+    ) {
+      titleErrors[key] = issue.message;
+    }
+  }
 
   return (
     <div className={styles.tabBody}>
@@ -575,13 +602,14 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
         excludeStepId={step.id}
         values={step.extraInputs}
         titles={step.extraInputTitles}
+        titleErrors={titleErrors}
         onChange={(extraInputs, extraInputTitles) => onPatchStep({ extraInputs, extraInputTitles })}
       />
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
       {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}
-      <div className={styles.outputEntry} aria-label="builtin output entry">
+      <div className={`${styles.outputEntry} ${styles.builtinOutputEntry}`} aria-label="builtin output entry">
         <div className={styles.builtinEntry}>
           <span className={styles.builtinName}>StepResponse</span>
           <span className={styles.builtinLock}>builtin</span>
@@ -598,7 +626,8 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
         />
       ))}
       <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: { type: "enum", values: [] }, updateMode: "overwrite" }])}>
-        <Icon name="plus" size={11} /> Add output
+        <span aria-hidden="true">+ Add output</span>
+        <span className={styles.accessibleLabel}>Add output</span>
       </Button>
     </div>
   );
