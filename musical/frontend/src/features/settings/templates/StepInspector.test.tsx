@@ -82,6 +82,27 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
     expect(screen.getByText("Advanced")).toBeTruthy();
     expect(screen.queryByText("Routes")).toBeNull();
   });
+
+  it("keeps an imprecise format retry value as text", () => {
+    const onPatchStep = vi.fn();
+    render(
+      <StepInspector
+        draft={draftWith([stepDraft("a")])}
+        step={stepDraft("a")}
+        tab="advanced"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "format retries" }), {
+      target: { value: "1.0000000000000001" },
+    });
+
+    expect(onPatchStep).toHaveBeenLastCalledWith({ formatRetries: "1.0000000000000001" });
+  });
 });
 
 // v4（#151）：Outputs 区首行 = 内置条目只读行（执行输出 / 提交文本，禁止编辑

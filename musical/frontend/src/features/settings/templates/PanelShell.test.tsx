@@ -1,7 +1,11 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PanelShell } from "./PanelShell";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // Issue #122：右栏三面板统一外壳（标题 / 副头 / 滚动内容 / footer）。
 describe("PanelShell（右栏面板统一骨架）", () => {
@@ -29,5 +33,23 @@ describe("PanelShell（右栏面板统一骨架）", () => {
     expect(screen.getByText("tabs row")).toBeTruthy();
     expect(screen.getByText("Delete rule")).toBeTruthy();
     expect(screen.getByText("content")).toBeTruthy();
+  });
+
+  it("focuses the first control after a located section title", () => {
+    vi.useFakeTimers();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    render(
+      <PanelShell title="Template level" focusSection="inputs">
+        <div data-section="inputs">Inputs</div>
+        <input aria-label="template inputs" />
+      </PanelShell>,
+    );
+
+    act(() => vi.advanceTimersByTime(60));
+
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "template inputs" }));
   });
 });

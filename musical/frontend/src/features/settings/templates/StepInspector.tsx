@@ -12,7 +12,7 @@ import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import { SubTemplateFields, type SubTemplateContext } from "./SubTemplateFields";
-import { patchProviderCandidate } from "./model";
+import { parseLosslessNumber, patchProviderCandidate } from "./model";
 import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { Field } from "./Field";
@@ -60,8 +60,8 @@ export interface StepInspectorProps extends SubTemplateContext {
 /** Keep invalid text so the server can report the exact write-time error. */
 function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
-  const value = Number(text);
-  return Number.isSafeInteger(value) && value > 0 ? value : text;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : text;
 }
 
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
@@ -861,8 +861,12 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
               onPatchStep({ formatRetries: undefined });
               return;
             }
-            const value = Number(text);
-            onPatchStep({ formatRetries: Number.isInteger(value) && value >= 0 ? value : text });
+            const value = parseLosslessNumber(text);
+            onPatchStep({
+              formatRetries: typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+                ? value
+                : text,
+            });
           }}
           placeholder="1"
           ariaLabel="format retries"

@@ -3,7 +3,7 @@ import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import type { TemplateDraft } from "./model";
-import { builtinArtifactOptions, builtinLabelOf } from "./model";
+import { builtinArtifactOptions, builtinLabelOf, parseLosslessNumber } from "./model";
 import { artifactKeysOf } from "./options";
 import { Field } from "./Field";
 import { PanelShell } from "./PanelShell";
@@ -19,8 +19,14 @@ import styles from "./TemplateSettingsDrawer.module.css";
 
 export function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
-  const value = Number(text);
-  return Number.isSafeInteger(value) && value > 0 ? value : text;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : text;
+}
+
+export function parseOptionalPositiveNumber(text: string): number | string | null {
+  if (text.trim() === "") return null;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && value > 0 ? value : text;
 }
 
 export interface TemplateSettingsFormProps {
@@ -93,7 +99,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
         <Input
           className={styles.box}
           value={draft.timeoutSeconds?.toString() ?? ""}
-          onChange={(text) => onPatch({ timeoutSeconds: parseOptionalInt(text) })}
+          onChange={(text) => onPatch({ timeoutSeconds: parseOptionalPositiveNumber(text) })}
           placeholder="no limit"
           ariaLabel="turn timeout seconds"
         />
