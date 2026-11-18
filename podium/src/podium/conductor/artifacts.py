@@ -43,13 +43,20 @@ from podium.ids import now_ts
 from podium.store import Store
 
 # The content cap of a written artifact (§4.4.4: including the append accumulation; truncation would silently corrupt data, so it fails strictly)
-MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
+MAX_ARTIFACT_BYTES: int | None = 2 * 1024 * 1024
+ARTIFACT_LIMIT_CONFIG = "PODIUM_MAX_ARTIFACT_BYTES"
 # The authoritative separator of the append mode (the original text is kept in templates.md)
 APPEND_SEPARATOR = "\n\n---\n\n"
 
 
 class ArtifactOverflow(Exception):
-    """The artifact content exceeds 2 MiB (error_code=artifact_overflow)."""
+    """The artifact content exceeds the configured byte limit."""
+
+
+def configure_artifact_byte_limit(limit: int | None) -> None:
+    """Apply the validated deployment artifact limit; None disables it."""
+    global MAX_ARTIFACT_BYTES
+    MAX_ARTIFACT_BYTES = limit
 
 
 def merge_append(existing: str | None, new_content: str) -> str:
@@ -98,9 +105,10 @@ async def write_artifact(
         existing = await read_artifact_chain(store, chain_turn_ids or [turn_id], name)
         content = merge_append(existing, content)
     size = len(content.encode("utf-8"))
-    if size > MAX_ARTIFACT_BYTES:
+    if MAX_ARTIFACT_BYTES is not None and size > MAX_ARTIFACT_BYTES:
         raise ArtifactOverflow(
-            f"artifact {name!r} content is too large: {size} bytes, limit is {MAX_ARTIFACT_BYTES} bytes"
+            f"artifact {name!r} content is too large: {size} bytes, "
+            f"{ARTIFACT_LIMIT_CONFIG} is {MAX_ARTIFACT_BYTES} bytes"
         )
     await store.upsert_artifact(
         turn_id=turn_id,

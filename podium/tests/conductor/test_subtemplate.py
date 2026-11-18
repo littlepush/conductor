@@ -325,6 +325,40 @@ def test_expansion_totals_count_every_occurrence() -> None:
     assert steps == 5 and rules == 6
 
 
+def test_deep_reference_chains_do_not_use_python_recursion() -> None:
+    """Reference checks and snapshot expansion support chains deeper than the call stack."""
+    depth = 1200
+    bodies = {
+        f"child_{index}": {
+            "name": f"child_{index}",
+            "entry": "call",
+            "steps": {
+                "call": (
+                    {"provider": "fake", "config": "done"}
+                    if index == depth - 1
+                    else {
+                        "type": "sub_template",
+                        "template_ref": f"child_{index + 1}",
+                    }
+                )
+            },
+        }
+        for index in range(depth)
+    }
+    root = {
+        "name": "root",
+        "entry": "call",
+        "steps": {"call": {"type": "sub_template", "template_ref": "child_0"}},
+    }
+    assert find_reference_cycle(root, "root", bodies.get) is None
+    assert expansion_totals(root, bodies.get) == (depth + 1, 0)
+    expanded = expand_template_refs(root, bodies.get)
+    current = expanded
+    for _ in range(depth):
+        current = current["steps"]["call"]["template"]
+    assert current["steps"]["call"]["config"] == "done"
+
+
 # ---- write-time validation ----
 
 

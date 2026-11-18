@@ -128,6 +128,7 @@ SUBMIT_INVALID_HINT = (
 JOB_NONTERMINAL = ("pending", "running")
 # The grace window after the formatter agent's final message for its POST submit to land
 SUBMIT_GRACE_SECONDS = 10
+_DEFAULT_SUBMIT_GRACE = object()
 
 # Activation registration state enum (defined with the table; voided in use since the T2 split)
 ACTIVATION_PENDING = "pending"  # registered, not yet entered
@@ -245,7 +246,7 @@ class Engine:
         runner,
         manager=None,
         home=None,
-        submit_grace_seconds: float | None = None,
+        submit_grace_seconds: float | None | object = _DEFAULT_SUBMIT_GRACE,
     ) -> None:
         self._store = store
         self._bus = bus
@@ -256,7 +257,7 @@ class Engine:
         # The grace window after the formatter agent's final message for its POST submit to land.
         # An explicit argument wins; otherwise the PODIUM_SUBMIT_GRACE_SECONDS env var (the e2e hook);
         # otherwise the default.
-        if submit_grace_seconds is not None:
+        if submit_grace_seconds is not _DEFAULT_SUBMIT_GRACE:
             self._submit_grace_seconds = submit_grace_seconds
         else:
             env_grace = os.environ.get("PODIUM_SUBMIT_GRACE_SECONDS")

@@ -10,7 +10,6 @@ from __future__ import annotations
 from aiohttp import web
 
 DEFAULT_PAGE_LIMIT = 50
-MAX_PAGE_LIMIT = 1000
 
 
 def error_response(status: int, code: str, message: str) -> web.Response:
@@ -36,7 +35,7 @@ async def parse_json_body(request: web.Request) -> dict | None:
 
 
 def parse_paging(request: web.Request) -> tuple[int, int]:
-    """Parse ?limit= and ?offset= (defaulting to 50 / 0; the limit caps at 1000; invalid values take the defaults)."""
+    """Parse ?limit= and ?offset= (defaulting to 50 / 0; invalid values take the defaults)."""
 
     def _int(name: str, default: int) -> int:
         raw = request.query.get(name)
@@ -47,6 +46,6 @@ def parse_paging(request: web.Request) -> tuple[int, int]:
         except ValueError:
             return default
 
-    limit = min(max(_int("limit", DEFAULT_PAGE_LIMIT), 0), MAX_PAGE_LIMIT)
+    limit = max(_int("limit", DEFAULT_PAGE_LIMIT), 0)
     offset = max(_int("offset", 0), 0)
     return limit, offset

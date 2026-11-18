@@ -70,7 +70,7 @@ from collections import deque
 from aiohttp import WSMsgType, web
 
 from podium import __version__
-from podium.appkeys import KEY_TERMINAL
+from podium.appkeys import KEY_CONFIG, KEY_TERMINAL
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
 if sys.platform == "win32":  # fcntl / termios are POSIX-only; None placeholders on Windows
@@ -83,8 +83,6 @@ else:
 logger = logging.getLogger("podium.terminal")
 
 PROTOCOL_VERSION = 1
-# The per-frame cap (api.md §1.4, same as /ws/baton and /ws/client)
-WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 # The concurrent terminal connection cap (rejected with 503 at the handshake stage beyond it)
 MAX_TERMINALS = 4
 # The output ring buffer cap (in bytes, counted by the data bytes of pending output frames; drop-oldest beyond it)
@@ -569,7 +567,9 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
             },
             status=501,
         )
-    session = TerminalSession(web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE))
+    session = TerminalSession(
+        web.WebSocketResponse(max_msg_size=request.app[KEY_CONFIG].websocket_max_message_bytes or 0)
+    )
     if not manager.try_acquire(session):
         return web.json_response(
             {

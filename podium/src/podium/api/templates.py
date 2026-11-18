@@ -24,9 +24,7 @@ from podium.api.errors import (
 from podium.appkeys import KEY_STORE
 from podium.conductor.subtemplate import sub_template_steps
 from podium.conductor.templates import (
-    template_agent_warnings,
-    template_error_locations,
-    validate_template_report,
+    validate_template_issue_report,
 )
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
@@ -103,11 +101,10 @@ async def create_template(request: web.Request) -> web.Response:
 async def get_template(request: web.Request) -> web.Response:
     """GET /api/templates/{name}: read one template."""
     store = request.app[KEY_STORE]
-    row = await store.get_template(request.match_info["name"])
+    row = await store.get_template_with_canvas(request.match_info["name"])
     if row is None:
         return not_found(f"template not found: {request.match_info['name']}")
-    canvas_row = await store.get_template_canvas(request.match_info["name"])
-    canvas = json.loads(canvas_row["canvas_json"]) if canvas_row is not None else None
+    canvas = json.loads(row["canvas_json"]) if row["canvas_json"] is not None else None
     return web.json_response(_serialize(row, canvas=canvas))
 
 
@@ -185,21 +182,7 @@ async def save_template(request: web.Request) -> web.Response:
         canvas_errors = _validate_canvas(canvas)
         if canvas_errors:
             return error_response(400, "canvas_invalid", "; ".join(canvas_errors))
-    errors, warnings = await _template_check_report(request, body)
-    if errors:
-        return web.json_response(
-            {
-                "error": {
-                    "code": "template_invalid",
-                    "message": "; ".join(errors),
-                    "details": {
-                        "errors": errors,
-                        "issues": template_error_locations(body, errors, severity="error"),
-                    },
-                }
-            },
-            status=400,
-        )
+    agent_ids = await _agent_ids_for_body(request.app[KEY_STORE], body)
     fingerprint_payload = {
         "original_name": original_name,
         "original": original,
@@ -215,11 +198,10 @@ async def save_template(request: web.Request) -> web.Response:
             request_id=request_id,
             request_fingerprint=_write_fingerprint(fingerprint_payload),
             updated_at=now_ts(),
+            agent_ids_by_provider=agent_ids,
         )
     except TemplateWriteError as exc:
         return _template_write_error(exc)
-    result["warnings"] = warnings
-    result["issues"] = template_error_locations(body, warnings, severity="warning")
     return web.json_response(result, status=201 if original_name is None else 200)
 
 
@@ -255,7 +237,9 @@ async def delete_template_atomic(request: web.Request) -> web.Response:
     return web.json_response(result)
 
 
-async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
+async def _template_check_report(
+    request: web.Request, body: dict
+) -> tuple[list[str], list[str], list[dict[str, object]]]:
     """Validate structure once, then add warnings from cached agent metadata.
 
     Invalid shapes return before metadata traversal. Missing or stale metadata
@@ -265,11 +249,19 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
     """
     store = request.app[KEY_STORE]
     ref_bodies = await _reference_bodies(store, body)
-    errors, warnings = validate_template_report(body, ref_loader=ref_bodies.get)
-    if errors:
-        return errors, warnings
+    agent_ids = await _agent_ids_for_body(store, body)
+    return validate_template_issue_report(
+        body, ref_loader=ref_bodies.get, agent_ids_by_provider=agent_ids
+    )
+
+
+async def _agent_ids_for_body(store: Store, body: dict) -> dict[str, list[str]]:
+    """Load cached agent identifiers needed for non-blocking availability warnings."""
     providers_with_agent: set[str] = set()
-    for step in (body.get("steps") or {}).values():
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return {}
+    for step in steps.values():
         if not isinstance(step, dict):
             continue
         if (
@@ -298,10 +290,7 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
         and formatter.get("agent") != ""
     ):
         providers_with_agent.add(formatter["provider"])
-    agent_ids = await _load_agent_ids_by_provider(
-        request.app[KEY_STORE], sorted(providers_with_agent)
-    )
-    return [], warnings + template_agent_warnings(body, agent_ids)
+    return await _load_agent_ids_by_provider(store, sorted(providers_with_agent))
 
 
 async def _reference_bodies(store, body: dict) -> dict[str, dict | None]:
@@ -311,76 +300,16 @@ async def _reference_bodies(store, body: dict) -> dict[str, dict | None]:
     reports it as a non-existing reference. Steps with an embedded copy carry
     no name and are skipped.
     """
-    bodies: dict[str, dict | None] = {}
-
-    async def walk(current: dict) -> None:
-        for _, step in sub_template_steps(current):
-            if isinstance(step.get("template"), dict):
-                continue
-            ref = step.get("template_ref")
-            if not isinstance(ref, str) or not ref or ref in bodies:
-                continue
-            row = await store.get_template(ref)
-            parsed: dict | None = None
-            if row is not None:
-                try:
-                    loaded = json.loads(row["body_json"])
-                except (TypeError, ValueError):
-                    loaded = None
-                parsed = loaded if isinstance(loaded, dict) else None
-            bodies[ref] = parsed
-            if parsed is not None:
-                await walk(parsed)
-
-    await walk(body)
-    return bodies
-
-
-async def _revalidate_referencing_parents(store, name: str, new_body: dict) -> list[str]:
-    """Re-check every stored template that directly or indirectly references name.
-
-    The check runs against the would-be post-write state (name resolves to
-    new_body), so a write that would break a parent's inputs mapping, create a
-    reference cycle, or push the expanded totals over the caps is rejected
-    before anything is stored. Only violations this write introduces count: a
-    parent may already carry unrelated dangling references (a referenced
-    template was deleted), which stays allowed until that name is written.
-    Deleting a referenced template is allowed and never goes through here
-    (parents keep a dangling name; accepting a task with it fails instead).
-    Returns the violation messages (empty = no parent is broken).
-    """
     stored = await store.load_all_template_bodies()
-    overlay = dict(stored)
-    overlay[name] = new_body
-
-    def references(body: dict, target: str, seen: set[str]) -> bool:
-        for _, step in sub_template_steps(body):
-            if isinstance(step.get("template"), dict):
-                continue
-            ref = step.get("template_ref")
-            if not isinstance(ref, str) or not ref or ref in seen:
-                continue
-            if ref == target:
-                return True
-            seen.add(ref)
-            child = overlay.get(ref)
-            if isinstance(child, dict) and references(child, target, seen):
-                return True
-        return False
-
-    errors: list[str] = []
-    for parent_name, parent_body in stored.items():
-        if parent_name == name:
-            continue
-        if not references(parent_body, name, {parent_name}):
-            continue
-        before, _ = validate_template_report(parent_body, ref_loader=stored.get)
-        after, _ = validate_template_report(parent_body, ref_loader=overlay.get)
-        pre_existing = set(before)
-        errors.extend(
-            f"template {parent_name}: {error}" for error in after if error not in pre_existing
-        )
-    return errors
+    referenced = {
+        step.get("template_ref")
+        for candidate in [body, *stored.values()]
+        for _, step in sub_template_steps(candidate)
+        if not isinstance(step.get("template"), dict)
+        and isinstance(step.get("template_ref"), str)
+        and step.get("template_ref")
+    }
+    return {name: stored.get(name) for name in referenced}
 
 
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
@@ -422,10 +351,10 @@ def _validate_canvas(canvas: dict) -> list[str]:
     """
     errors: list[str] = []
     # version 2：折线五段模型（musical Issue #99 设计口径），edges.offset 语义为
-    # 「主干相对默认最佳路线位置的偏移」（默认 0 = 最佳路线，幅值 ±500）。
+    # 「主干相对默认最佳路线位置的偏移」（默认 0 = 最佳路线，无固定幅值上限）。
     # v1（曲率弧线语义）与新语义不兼容，musical 读取时按无连线记录处理。
     # edges.waypoints（musical Issue #116 段级拖拽）：可选扩展字段，段级自定义
-    # 折点（中间折点绝对坐标，≤ 6 个）。存在时 musical 按 waypoints 渲染、
+    # 折点（中间折点绝对坐标，无固定数量上限）。存在时 musical 按 waypoints 渲染、
     # offset 忽略（此时 offset 可省略）；缺省 = 五段模型 offset 语义，向后兼容。
     version = canvas.get("version")
     if version not in (2, 3):
@@ -550,7 +479,7 @@ async def parse_body(
         return bad_request(
             f"request body name does not match the path: {body['name']!r} != {default_name!r}"
         )
-    errors, warnings = await _template_check_report(request, body)
+    errors, warnings, _ = await _template_check_report(request, body)
     if errors:
         return error_response(400, "template_invalid", "; ".join(errors))
     return body, warnings
@@ -568,13 +497,12 @@ async def validate_template_endpoint(request: web.Request) -> web.Response:
     body = await parse_json_body(request)
     if body is None:
         return bad_request("request body must be a JSON object")
-    errors, warnings = await _template_check_report(request, body)
+    errors, warnings, issues = await _template_check_report(request, body)
     return web.json_response(
         {
             "errors": errors,
             "warnings": warnings,
-            "issues": template_error_locations(body, errors, severity="error")
-            + template_error_locations(body, warnings, severity="warning"),
+            "issues": issues,
         }
     )
 

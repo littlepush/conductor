@@ -81,6 +81,7 @@ _CANCEL_ESCALATE_POLL_SECONDS = 0.05
 # The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
 # process are usually far faster than the 2-second event drain cap, 10 seconds is the ceiling
 RECONCILE_TASK_TIMEOUT_SECONDS = 10.0
+_DEFAULT_RUNTIME_TIMEOUT = object()
 
 # Re-exports: ActiveTurn / CommandChannel moved from the former turn_manager
 # location to conductor.jobs (existing import paths keep working)
@@ -151,14 +152,28 @@ class TurnManager:
         spawn_env: dict[str, str] | None = None,
         uploads_home: Path | None = None,
         llm_home: Path | None = None,
+        startup_timeout_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
+        submit_grace_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
     ) -> None:
         self._store = store
         self._reconcile_task_timeout = reconcile_task_timeout
         self._bus = bus
-        self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
+        runner_kwargs: dict[str, object] = {"spawn_env": spawn_env}
+        if startup_timeout_seconds is not _DEFAULT_RUNTIME_TIMEOUT:
+            runner_kwargs["startup_timeout_seconds"] = startup_timeout_seconds
+        self._runner = JobRunner(store, bus, baton_exec, **runner_kwargs)
         # llm_home: the podium home directory for the llm_endpoint channel to read llm.json (None disables the channel)
         self._engine = Engine(
-            store=store, bus=bus, runner=self._runner, manager=self, home=llm_home
+            store=store,
+            bus=bus,
+            runner=self._runner,
+            manager=self,
+            home=llm_home,
+            **(
+                {"submit_grace_seconds": submit_grace_seconds}
+                if submit_grace_seconds is not _DEFAULT_RUNTIME_TIMEOUT
+                else {}
+            ),
         )
         # W11 attachment ownership rewrite: None = not wired (directly constructed
         # test instances etc.), the staging ownership logic is skipped at publish;

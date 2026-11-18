@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 26
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -139,6 +139,7 @@ CREATE TABLE IF NOT EXISTS template_write_operations (
     operation          TEXT NOT NULL,
     request_fingerprint TEXT NOT NULL,
     result_name        TEXT,
+    result_json        TEXT,
     created_at         TEXT NOT NULL
 );
 
@@ -936,6 +937,8 @@ class Database:
             # v24 -> v25 adds only the template write idempotency table. The
             # complete schema creates it before this version gate.
             pass
+        if version is not None and version < 26:
+            await self._add_column_if_missing("template_write_operations", "result_json", "TEXT")
         if version is not None and version < 23:
             # v22 -> v23: two additions for execution visibility, both non-destructive.
             # 1) jobs.step_type: the template step kind written at job creation

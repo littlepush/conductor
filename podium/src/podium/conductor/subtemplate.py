@@ -95,29 +95,35 @@ def expand_template_refs(
     way (stored templates are cycle-free by validation, so this is defense).
     """
     result = copy.deepcopy(body)
-    steps = result.get("steps")
-    if not isinstance(steps, dict):
-        return result
-    for step_id, step in steps.items():
-        if not isinstance(step, dict) or step.get("type") != SUB_TEMPLATE_TYPE:
+    pending: list[tuple[dict, tuple[str, ...]]] = [(result, _path)]
+    while pending:
+        current, path = pending.pop()
+        steps = current.get("steps")
+        if not isinstance(steps, dict):
             continue
-        if isinstance(step.get("template"), dict):
-            continue
-        ref = step.get("template_ref")
-        if not isinstance(ref, str) or not ref:
-            raise TemplateRefMissing(
-                f"step {step_id}: the sub-template step has no template_ref name"
-            )
-        if ref in _path:
-            raise TemplateRefMissing(
-                f"step {step_id}: the template references form a cycle ({' -> '.join((*_path, ref))})"
-            )
-        child = loader(ref)
-        if child is None:
-            raise TemplateRefMissing(
-                f"step {step_id}: the referenced template {ref!r} does not exist"
-            )
-        step["template"] = expand_template_refs(child, loader, (*_path, ref))
+        for step_id, step in steps.items():
+            if not isinstance(step, dict) or step.get("type") != SUB_TEMPLATE_TYPE:
+                continue
+            embedded = step.get("template")
+            if isinstance(embedded, dict):
+                continue
+            ref = step.get("template_ref")
+            if not isinstance(ref, str) or not ref:
+                raise TemplateRefMissing(
+                    f"step {step_id}: the sub-template step has no template_ref name"
+                )
+            if ref in path:
+                raise TemplateRefMissing(
+                    f"step {step_id}: the template references form a cycle ({' -> '.join((*path, ref))})"
+                )
+            child = loader(ref)
+            if child is None:
+                raise TemplateRefMissing(
+                    f"step {step_id}: the referenced template {ref!r} does not exist"
+                )
+            embedded = copy.deepcopy(child)
+            step["template"] = embedded
+            pending.append((embedded, (*path, ref)))
     return result
 
 
@@ -135,28 +141,21 @@ def find_reference_cycle(
     write time; accepting a task with them fails instead).
     """
 
-    def walk(current: dict, stack: tuple[str, ...]) -> list[str] | None:
+    pending: list[tuple[dict, tuple[str, ...]]] = [(body, (root_name,))]
+    while pending:
+        current, path = pending.pop()
         for _step_id, step in sub_template_steps(current):
             if isinstance(step.get("template"), dict):
-                # An embedded copy (a frozen snapshot): its own references are
-                # self-contained, nothing to follow by name
                 continue
             ref = step.get("template_ref")
             if not isinstance(ref, str) or not ref:
                 continue
-            if ref == root_name:
-                return [*stack, root_name, ref]
-            if ref in stack:
-                return [*stack, ref]
+            if ref in path:
+                return [*path, ref]
             child = loader(ref)
-            if child is None:
-                continue
-            deeper = walk(child, (*stack, ref))
-            if deeper is not None:
-                return deeper
-        return None
-
-    return walk(body, (root_name,))
+            if child is not None:
+                pending.append((child, (*path, ref)))
+    return None
 
 
 def expansion_totals(
@@ -168,25 +167,27 @@ def expansion_totals(
     that cannot be resolved stops that branch (dangling references are allowed
     at write time), so the totals are a lower bound in that case.
     """
-    steps = body.get("steps") or {}
     total_steps = 0
     total_rules = 0
-    for step in steps.values():
-        if not isinstance(step, dict):
-            total_steps += 1
+    pending: list[tuple[dict, tuple[str, ...]]] = [(body, _path)]
+    while pending:
+        current, path = pending.pop()
+        steps = current.get("steps") or {}
+        if not isinstance(steps, dict):
             continue
-        total_steps += 1
-        routing = step.get("routing")
-        if isinstance(routing, list):
-            total_rules += len(routing)
-        if step.get("type") == SUB_TEMPLATE_TYPE and not isinstance(step.get("template"), dict):
+        for step in steps.values():
+            total_steps += 1
+            if not isinstance(step, dict):
+                continue
+            routing = step.get("routing")
+            if isinstance(routing, list):
+                total_rules += len(routing)
+            if step.get("type") != SUB_TEMPLATE_TYPE or isinstance(step.get("template"), dict):
+                continue
             ref = step.get("template_ref")
             child = loader(ref) if isinstance(ref, str) else None
-            if child is None or ref in _path:
-                continue
-            child_steps, child_rules = expansion_totals(child, loader, (*_path, str(ref)))
-            total_steps += child_steps
-            total_rules += child_rules
+            if child is not None and ref not in path:
+                pending.append((child, (*path, str(ref))))
     return total_steps, total_rules
 
 

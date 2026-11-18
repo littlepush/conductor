@@ -53,6 +53,13 @@ def expect_invalid(body: dict, *fragments: str) -> None:
         assert fragment in message, f"error message missing {fragment!r}: {message}"
 
 
+def make_human_body(step: dict) -> dict:
+    """Build a Human template without the default agent provider."""
+    body = make_body(step_a=step)
+    body["steps"]["a"].pop("provider", None)
+    return body
+
+
 def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
 
@@ -317,6 +324,11 @@ def test_default_branch_must_be_last() -> None:
             }
         )
     )
+
+
+def test_explicit_null_routing_is_not_an_implicit_terminal() -> None:
+    """A present routing field must contain a non-empty rule list."""
+    expect_invalid(make_body(step_a={"routing": None}), "routing must be a non-empty list")
 
 
 def test_to_legal_targets() -> None:
@@ -752,12 +764,15 @@ def test_human_step_constraints() -> None:
         ),
         "must be enum type only",
     )
+    expect_invalid(
+        make_body(step_a={"type": "human", "provider": None, "config": "c"}),
+        "must not declare provider",
+    )
     validate_template(
-        make_body(
-            step_a={
+        make_human_body(
+            {
                 "type": "human",
                 "config": "等人工确认",
-                "provider": None,
                 "outputs": [{"name": "r", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
             }
         )
@@ -768,14 +783,13 @@ def test_human_default_must_match_enum_and_has_no_step_timeout() -> None:
     """A human default is an enum value; its wait has no duration limit."""
     step = {
         "type": "human",
-        "provider": None,
         "config": "请确认",
         "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
         "default_value": "通过",
     }
-    validate_template(make_body(step_a=step))
-    expect_invalid(make_body(step_a={**step, "default_value": "其他"}), "default_value")
-    expect_invalid(make_body(step_a={**step, "timeout_seconds": 30}), "timeout_seconds")
+    validate_template(make_human_body(step))
+    expect_invalid(make_human_body({**step, "default_value": "其他"}), "default_value")
+    expect_invalid(make_human_body({**step, "timeout_seconds": 30}), "timeout_seconds")
 
 
 # ---- the two-phase human form (input_prompts) ----
@@ -785,7 +799,6 @@ def make_two_phase_step(**overrides) -> dict:
     """A valid two-phase human step with a prompt assigned to one option."""
     step = {
         "type": "human",
-        "provider": None,
         "config": "请确认",
         "input_prompts": {"驳回": "请补充驳回意见"},
         "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
@@ -800,12 +813,10 @@ def make_two_phase_step(**overrides) -> dict:
 
 def test_two_phase_human_step_valid() -> None:
     """Each enum value can own an independent non-blank follow-up prompt."""
-    validate_template(make_body(step_a=make_two_phase_step()))
+    validate_template(make_human_body(make_two_phase_step()))
     validate_template(
-        make_body(
-            step_a=make_two_phase_step(
-                input_prompts={"通过": "请补充通过意见", "驳回": "请补充驳回意见"}
-            )
+        make_human_body(
+            make_two_phase_step(input_prompts={"通过": "请补充通过意见", "驳回": "请补充驳回意见"})
         )
     )
 
@@ -813,31 +824,35 @@ def test_two_phase_human_step_valid() -> None:
 def test_two_phase_human_step_rejects_bad_declarations() -> None:
     """The write-time rules cover domain membership, prompt shape, and step type."""
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_prompts={"不存在": "请补充"})),
+        make_human_body(make_two_phase_step(input_prompts={"不存在": "请补充"})),
         "must be one of the first enum output entry's values",
     )
-    expect_invalid(make_body(step_a=make_two_phase_step(input_prompts={})), "non-empty object")
+    expect_invalid(make_human_body(make_two_phase_step(input_prompts={})), "non-empty object")
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_prompts={"驳回": ""})),
+        make_human_body(make_two_phase_step(input_prompts={"驳回": ""})),
         "non-blank string",
     )
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_prompts={"驳回": 1})),
+        make_human_body(make_two_phase_step(input_prompts={"驳回": 1})),
         "non-blank string",
     )
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_prompts={"驳回": "   "})),
+        make_human_body(make_two_phase_step(input_prompts={"驳回": "   "})),
         "non-blank string",
     )
     # New and legacy declarations cannot be combined.
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_config="legacy")),
+        make_human_body(make_two_phase_step(input_config="legacy")),
+        "cannot be combined",
+    )
+    expect_invalid(
+        make_human_body(make_two_phase_step(input_config=None)),
         "cannot be combined",
     )
     # a free-text-only step (no enum entry) has no choices to mark
     expect_invalid(
-        make_body(
-            step_a={
+        make_human_body(
+            {
                 "type": "human",
                 "config": "请输入意见",
                 "input_prompts": {"任意": "请补充"},
@@ -855,10 +870,10 @@ def test_two_phase_human_step_rejects_bad_declarations() -> None:
 def test_two_phase_human_default_must_not_ask_for_text() -> None:
     """default_value must be a plain choice: the auto-choose path cannot supply the follow-up text."""
     expect_invalid(
-        make_body(step_a=make_two_phase_step(default_value="驳回")),
+        make_human_body(make_two_phase_step(default_value="驳回")),
         "default_value must not be one of input_prompts",
     )
-    validate_template(make_body(step_a=make_two_phase_step(default_value="通过")))
+    validate_template(make_human_body(make_two_phase_step(default_value="通过")))
 
 
 # ---- loop-count detector steps (v4 §4.4; Issue #137 rename + Issue #151 loop signals) ----

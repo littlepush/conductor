@@ -110,7 +110,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - 模板级 formatter 未声明 provider 时，使用**实际成功的那一家**（切过家后不再是第一个候选）。
 - 最后一个候选也失败时，turn 失败信息列出每次尝试的 provider 与失败原因（`step <id> failed (<code>) after N provider attempt(s) (...)`）。
 - **步骤重入**（路由回到该步骤）与 `on_abnormal_exit: resume` 的接续 turn（§8.5）都从**第一家重新开始**，不继承上次进行到第几家；同一 provider 的对话槽位仍按现有 binding 规则接续原生会话。
-- **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 1 MiB 提示词上限，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
+- **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
 - **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
 ## 3. 三段式提示词拼接（固定格式，作者只写第三段）
@@ -150,7 +150,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - 本步骤没有 `extra_inputs` 声明、或所有 key 都取不到值 → 「输入信息」**整段
   省略**；有值的 key 按 `extra_inputs` 声明顺序排列，每个 key 一个 `## <key>`
   子标题，渲染产物值全文；
-- 拼接结果超过 **1 MiB** → turn 终态失败（`prompt_assembly_error`），不做截断。
+- 拼接结果超过 `PODIUM_MAX_PROMPT_BYTES` → turn 终态失败（`prompt_assembly_error`），不做截断。默认值为 1 MiB，部署时可以调整，设为 `0` 可关闭该限制。
   大内容应在 config 中要求步骤写磁盘、response 只留路径与总结。
 
 **保留名与内置条目**：条目名不得为 `step_response`、不得以 `.step_response`
@@ -760,7 +760,7 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 ```
 
 糖化 single 的桥接 prompt 无「你要做的事情」段（即：用户输入 + 上一轮任务
-的结果 + 背景说明）。桥接段受 1 MiB 拼接上限约束。
+的结果 + 背景说明）。桥接段受 `PODIUM_MAX_PROMPT_BYTES` 限制约束。
 
 **历史消息记录口径**：桥接 turn 落库的 user 消息记录**用户原始输入**；
 `prompt_json` 与实际下发的 prompt 为桥接全文——历史 API（GET /messages）
@@ -1272,9 +1272,9 @@ manual_review）。业务收尾 manual_review 完成即成功收尾。
 | code | 含义 | 来源 |
 | --- | --- | --- |
 | `template_invalid` | 模板静态校验失败（message 为全部违例说明） | 模板创建 / 更新 |
-| `prompt_assembly_error` | 三段拼接结果（含条目提示词）超过 1 MiB | 运行期（已交付） |
+| `prompt_assembly_error` | 三段拼接结果（含条目提示词）超过 `PODIUM_MAX_PROMPT_BYTES`；默认 1 MiB，`0` 关闭 | 运行期（已交付） |
 | `output_format_error` | 条目加工失败：提交缺失 / 校验失败且重试预算耗尽，或语义格式化直连路径的 HTTP 失败（不耗预算） | 运行期（已交付） |
-| `artifact_overflow` | 条目内容（含 append 累计）超过 2 MiB | 运行期（已交付） |
+| `artifact_overflow` | 条目内容（含 append 累计）超过 `PODIUM_MAX_ARTIFACT_BYTES`；默认 2 MiB，`0` 关闭 | 运行期（已交付） |
 | `artifact_missing` | 读取未写入的条目 key（静态校验的运行期防御） | 运行期（已交付） |
 | `artifact_not_found` | 声明了条目但 job 无 assistant 消息可写入 | 运行期（已交付） |
 | `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |

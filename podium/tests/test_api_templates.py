@@ -6,6 +6,7 @@ delete, list pagination, unified 400 template_invalid on validation failure, 400
 
 from __future__ import annotations
 
+import json
 from uuid import uuid4
 
 import aiohttp
@@ -154,6 +155,53 @@ async def test_atomic_save_conflict_and_idempotent_retry(podium_config) -> None:
         duplicate_id = {**stale, "request_id": "update-demo"}
         status, conflict = await raw_request_json("POST", f"{base}/save", json=duplicate_id)
         assert status == 409 and conflict["error"]["code"] == "request_id_conflict"
+
+
+@pytest.mark.asyncio
+async def test_save_retry_returns_committed_result_after_later_rename(podium_config) -> None:
+    """A retry reads the saved response record, not the template's later state."""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        _, created = await raw_request_json(
+            "POST",
+            f"{base}/save",
+            json=save_payload(VALID_BODY, request_id="stable-create"),
+        )
+        changed = {**VALID_BODY, "timeout_seconds": 12}
+        request = save_payload(
+            changed,
+            original_name="demo",
+            original={"body": created["body"], "canvas": created["canvas"]},
+            request_id="stable-update",
+        )
+        status, committed = await raw_request_json("POST", f"{base}/save", json=request)
+        assert status == 200
+        renamed = {**changed, "name": "renamed"}
+        status, _ = await raw_request_json(
+            "POST",
+            f"{base}/save",
+            json=save_payload(
+                renamed,
+                original_name="demo",
+                original={"body": committed["body"], "canvas": committed["canvas"]},
+            ),
+        )
+        assert status == 200
+        status, replayed = await raw_request_json("POST", f"{base}/save", json=request)
+        assert status == 200
+        assert replayed["operation"] == "save"
+        assert replayed["committed"] is True
+        assert replayed["replayed"] is True
+        assert replayed["current"] is False
+        assert replayed["name"] == committed["name"]
+        assert replayed["body"] == committed["body"]
+        async with pod.store._conn.execute(  # noqa: SLF001 - verify the operation record shape
+            "SELECT result_json FROM template_write_operations WHERE request_id = ?",
+            ("stable-update",),
+        ) as cursor:
+            result_record = json.loads((await cursor.fetchone())[0])
+        assert "body" not in result_record
+        assert "canvas" not in result_record
 
 
 @pytest.mark.asyncio

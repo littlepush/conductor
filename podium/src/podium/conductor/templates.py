@@ -122,9 +122,58 @@ PROVIDER_CANDIDATE_KEYS = frozenset({"provider", "agent", "model", "thought_leve
 class TemplateInvalid(Exception):
     """Template validation failure (carries all violation descriptions; the API layer turns it into 400 template_invalid)."""
 
-    def __init__(self, errors: list[str]) -> None:
+    def __init__(self, errors: list[str], issues: list[dict[str, Any]] | None = None) -> None:
         self.errors = errors
+        self.issues = issues or []
         super().__init__("; ".join(errors))
+
+
+class ValidationMessages(list[str]):
+    """Validation messages paired with locations chosen by the rule that emits them."""
+
+    def __init__(self, severity: str) -> None:
+        super().__init__()
+        self.severity = severity
+        self.issues: list[dict[str, Any]] = []
+        self._location: dict[str, Any] = {"path": []}
+
+    def set_location(
+        self,
+        *,
+        path: list[str | int] | None = None,
+        step_id: str | None = None,
+        field: str | None = None,
+        rule_index: int | None = None,
+        reference_path: list[str] | None = None,
+    ) -> None:
+        """Set the location applied to subsequent messages."""
+        location: dict[str, Any] = {"path": list(path or [])}
+        if step_id is not None:
+            location["step_id"] = step_id
+        if field is not None:
+            location["field"] = field
+        if rule_index is not None:
+            location["rule_index"] = rule_index
+        if reference_path is not None:
+            location["reference_path"] = list(reference_path)
+        self._location = location
+
+    def append(self, message: str) -> None:
+        """Record one message and its semantic location."""
+        super().append(message)
+        self.issues.append(
+            {
+                "severity": self.severity,
+                "code": ("template_warning" if self.severity == "warning" else "template_invalid"),
+                "message": message,
+                **self._location,
+            }
+        )
+
+    def extend(self, messages: Any) -> None:
+        """Record messages at the current semantic location."""
+        for message in messages:
+            self.append(message)
 
 
 def _type_name(value: Any) -> str:
@@ -471,6 +520,13 @@ def _validate_routing_table(
     is_detector = steps.get(step_id, {}).get("type") in (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE)
     default_positions: list[int] = []
     for index, rule in enumerate(rules):
+        if isinstance(errors, ValidationMessages):
+            errors.set_location(
+                path=["steps", step_id, "routing", index],
+                step_id=step_id,
+                field="routing",
+                rule_index=index,
+            )
         rule_where = f"{where}[{index}]"
         if not isinstance(rule, dict):
             errors.append(f"{rule_where}: a rule must be an object")
@@ -805,7 +861,7 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     steps = body.get("steps") or {}
     if not isinstance(steps, dict):
         return []
-    warnings: list[str] = []
+    warnings = ValidationMessages("warning")
     entry = body.get("entry")
     tables_by_step: dict[str, list[dict[str, Any]]] = {}
     for step_id, step in steps.items():
@@ -814,6 +870,7 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
         table = step_routing_table(step_id, step)
         if table is None:
             continue
+        warnings.set_location(path=["steps", step_id, "routing"], step_id=step_id, field="routing")
         tables_by_step[step_id] = [table]
         rules = [r for r in table["rules"] if isinstance(r, dict)]
         if not rules:
@@ -884,6 +941,12 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
             targets = branch_step_targets(rule)
             for target in targets:
                 if target in seen_targets and seen_targets[target] != index:
+                    warnings.set_location(
+                        path=["steps", step_id, "routing", index],
+                        step_id=step_id,
+                        field="routing",
+                        rule_index=index,
+                    )
                     warnings.append(
                         f"step {step_id}: target {target!r} has multiple rules without continue;"
                         f" only the first (rule {seen_targets[target] + 1}) is reachable"
@@ -894,6 +957,7 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     if isinstance(entry, str) and entry in steps:
         reachable = _reachable_steps(entry, _table_edges(tables_by_step))
         for step_id in sorted(set(steps) - reachable):
+            warnings.set_location(path=["steps", step_id], step_id=step_id)
             warnings.append(f"step {step_id}: not reachable from entry (never runs)")
     return warnings
 
@@ -1570,6 +1634,12 @@ def _check_key_writers(
     for key, reader_steps in readers.items():
         if key not in writers:
             for step_id in reader_steps:
+                if isinstance(errors, ValidationMessages):
+                    errors.set_location(
+                        path=["steps", step_id, "extra_inputs"],
+                        step_id=step_id,
+                        field="extra_inputs",
+                    )
                 errors.append(
                     f"step {step_id}: the key {key!r} referenced by extra_inputs has no"
                     " artifact write declaration"
@@ -1586,6 +1656,8 @@ def _check_final_response(
     errors: list[str],
 ) -> None:
     """The final_response validation: only the {"artifact": "<key>"} form; the key must exist in the artifacts pool; after deleting all writer steps of the key, entry must not reach any success-class terminal path (rules-to-end sources and steps without routing tables)."""
+    if isinstance(errors, ValidationMessages):
+        errors.set_location(path=["final_response"], field="final_response")
     if not isinstance(final_response, dict) or set(final_response) != {"artifact"}:
         errors.append(
             f'final_response only allows the {{"artifact": "<key>"}} form, got {final_response!r}'
@@ -1642,9 +1714,10 @@ def validate_template(
     chain has no cycle. Without a loader only the body-own shape is checked
     (the engine reads embedded copies and never re-validates).
     """
-    errors: list[str] = []
+    errors = ValidationMessages("error")
     if not isinstance(body, dict):
-        raise TemplateInvalid([f"the template must be a JSON object, got {_type_name(body)}"])
+        errors.append(f"the template must be a JSON object, got {_type_name(body)}")
+        raise TemplateInvalid(list(errors), errors.issues)
 
     # ---- template name (the __ prefix is reserved for the system implicit-template namespace) ----
     name = body.get("name")
@@ -1706,6 +1779,9 @@ def validate_template(
     sub_refs: list[tuple[str, str, dict | None, str]] = []
 
     for step_id, step in steps.items():
+        errors.set_location(
+            path=["steps", step_id], step_id=step_id if isinstance(step_id, str) else None
+        )
         if not isinstance(step_id, str) or not STEP_ID_PATTERN.match(step_id):
             errors.append(
                 f"step name {step_id!r} is invalid (must match {STEP_ID_PATTERN.pattern})"
@@ -1755,7 +1831,10 @@ def validate_template(
                 "mode",
                 "extra_inputs",
             ):
-                if step.get(field) is not None:
+                if field in step:
+                    errors.set_location(
+                        path=["steps", step_id, field], step_id=step_id, field=field
+                    )
                     errors.append(f"{where}: a {step_type} step must not declare {field}")
             if step_type == LOOP_COUNT_DETECTOR_TYPE:
                 _validate_loop_count_detector(
@@ -1764,11 +1843,11 @@ def validate_template(
             else:
                 if not isinstance(step.get("items"), str) or not step["items"]:
                     errors.append(f"{where}: items must reference a list artifact")
-                if step.get("outputs") is not None:
+                if "outputs" in step:
                     errors.append(
                         f"{where}: for_each must not declare outputs (the engine provides them)"
                     )
-                if step.get("watch") is not None or step.get("limit") is not None:
+                if "watch" in step or "limit" in step:
                     errors.append(f"{where}: for_each must not declare watch / limit")
         elif step_type == "sub_template":
             # A sub-template step has no prompt of its own; its shape is owned
@@ -1780,10 +1859,21 @@ def validate_template(
                 errors.append(f"{where}: config is required and must not be blank")
         if step_type == "human":
             for field in ("provider", "providers", "agent", "thought_level", "model"):
-                if step.get(field) is not None:
+                if field in step:
+                    errors.set_location(
+                        path=["steps", step_id, field], step_id=step_id, field=field
+                    )
                     errors.append(f"{where}: a human step must not declare {field}")
-            if step.get("timeout_seconds") is not None:
+            if "timeout_seconds" in step:
+                errors.set_location(
+                    path=["steps", step_id, "timeout_seconds"],
+                    step_id=step_id,
+                    field="timeout_seconds",
+                )
                 errors.append(f"{where}: a human step must not declare timeout_seconds")
+            errors.set_location(
+                path=["steps", step_id, "outputs"], step_id=step_id, field="outputs"
+            )
             outputs = step.get("outputs")
             if outputs is not None:
                 if not isinstance(outputs, list):
@@ -1813,7 +1903,7 @@ def validate_template(
                                 " only (validates the submit choice; the raw text lives in the"
                                 " built-in entry)"
                             )
-                        if human_entry.get("via") is not None:
+                        if "via" in human_entry:
                             errors.append(
                                 f"{where}: entries of a human step's outputs must not declare via"
                             )
@@ -1831,13 +1921,16 @@ def validate_template(
                 if not isinstance(default_value, str) or default_value not in enum_values:
                     errors.append(f"{where}: default_value must be one of the human enum's values")
             input_prompts = step.get("input_prompts")
-            input_values = step.get("input_values")
-            input_config = step.get("input_config")
-            if input_prompts is not None and (input_values is not None or input_config is not None):
+            if "input_prompts" in step and ("input_values" in step or "input_config" in step):
+                errors.set_location(
+                    path=["steps", step_id, "input_prompts"],
+                    step_id=step_id,
+                    field="input_prompts",
+                )
                 errors.append(
                     f"{where}: input_prompts cannot be combined with input_values or input_config"
                 )
-            if input_prompts is not None:
+            if "input_prompts" in step:
                 if not isinstance(input_prompts, dict) or not input_prompts:
                     errors.append(
                         f"{where}: input_prompts must be a non-empty object mapping enum values"
@@ -1874,7 +1967,7 @@ def validate_template(
                                 " (the auto-choose path cannot supply the follow-up text;"
                                 " pick a plain-choice value as the default)"
                             )
-            elif input_values is not None or input_config is not None:
+            elif "input_values" in step or "input_config" in step:
                 errors.append(
                     f"{where}: input_values and input_config are no longer accepted;"
                     " use input_prompts"
@@ -1883,7 +1976,7 @@ def validate_template(
             # ---- the sub-template step: one saved template called as a step ----
             # The child final reply is the call executor output. Normal output
             # formatting follows; only executor-specific settings are forbidden.
-            if step.get("template") is not None:
+            if "template" in step:
                 errors.append(
                     f"{where}: the embedded template copy is written when a task is accepted;"
                     " declare template_ref (the stored template keeps only the name)"
@@ -1908,7 +2001,10 @@ def validate_template(
                 "input_values",
                 "input_config",
             ):
-                if step.get(field) is not None:
+                if field in step:
+                    errors.set_location(
+                        path=["steps", step_id, field], step_id=step_id, field=field
+                    )
                     errors.append(f"{where}: a sub_template step must not declare {field}")
             join = step.get("join")
             if join is not None and join not in JOIN_VALUES:
@@ -1980,14 +2076,12 @@ def validate_template(
                         f"{where}: a per-item new conversation needs exactly one"
                         " for_each.item input"
                     )
-        elif step.get("conversation_scope") is not None:
+        elif "conversation_scope" in step:
             errors.append(f"{where}: conversation_scope only applies to agent steps")
-        if step_type != "human" and step.get("default_value") is not None:
+        if step_type != "human" and "default_value" in step:
             errors.append(f"{where}: default_value only applies to human steps")
-        if step_type != "human" and (
-            step.get("input_prompts") is not None
-            or step.get("input_values") is not None
-            or step.get("input_config") is not None
+        if step_type != "human" and any(
+            field in step for field in ("input_prompts", "input_values", "input_config")
         ):
             errors.append(
                 f"{where}: input_prompts / input_values / input_config only apply to human steps"
@@ -2036,6 +2130,7 @@ def validate_template(
             ):
                 errors.append(f"{where}: format_retries must be a non-negative integer")
         # Output entries
+        errors.set_location(path=["steps", step_id, "outputs"], step_id=step_id, field="outputs")
         outputs = step.get("outputs")
         if outputs is not None:
             if not isinstance(outputs, list):
@@ -2055,6 +2150,9 @@ def validate_template(
                         artifact_owner[key] = step_id
                     artifact_writers.setdefault(key, []).append(step_id)
         # extra_inputs read declarations
+        errors.set_location(
+            path=["steps", step_id, "extra_inputs"], step_id=step_id, field="extra_inputs"
+        )
         extra_inputs = step.get("extra_inputs")
         if extra_inputs is not None:
             if not isinstance(extra_inputs, list) or any(
@@ -2066,6 +2164,8 @@ def validate_template(
                     errors.append(f"{where}: extra_inputs must not contain duplicates")
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
+
+    errors.set_location(path=[])
 
     # The built-in entries: every declared step writes <step_id>.step_response
     # (the executor's output text; a detector's expression result too) and a
@@ -2130,9 +2230,10 @@ def validate_template(
     for step_id, step in steps.items():
         if not isinstance(step, dict):
             continue
+        errors.set_location(path=["steps", step_id, "routing"], step_id=step_id, field="routing")
         table = step_routing_table(step_id, step)
         if table is None:
-            if "routing" in step and step.get("routing") is not None:
+            if "routing" in step:
                 _validate_routing_table(
                     step.get("routing"),
                     step_id=step_id,
@@ -2233,6 +2334,8 @@ def validate_template(
             " sibling result is needed"
         )
 
+    errors.set_location(path=[])
+
     # ---- graph checks: entry exists, a terminal path is reachable, keys, final_response ----
     if entry not in steps:
         errors.append(f"entry references an undeclared step: {entry!r}")
@@ -2296,13 +2399,25 @@ def validate_template(
     )
 
     if sub_refs and ref_loader is not None:
-        for _step_id, ref, inputs_map, where in sub_refs:
+        for sub_step_id, ref, inputs_map, where in sub_refs:
+            errors.set_location(
+                path=["steps", sub_step_id, "template_ref"],
+                step_id=sub_step_id,
+                field="template_ref",
+                reference_path=[name, ref] if isinstance(name, str) else [ref],
+            )
             child = ref_loader(ref) if ref else None
             if child is None:
                 errors.append(f"{where}: the referenced template {ref!r} does not exist")
                 continue
             expected = declared_input_names(child)
             provided = set(inputs_map or {})
+            errors.set_location(
+                path=["steps", sub_step_id, "inputs"],
+                step_id=sub_step_id,
+                field="inputs",
+                reference_path=[name, ref] if isinstance(name, str) else [ref],
+            )
             missing = sorted(expected - provided)
             unexpected = sorted(provided - expected)
             if missing:
@@ -2318,8 +2433,11 @@ def validate_template(
         if isinstance(name, str) and name:
             cycle = find_reference_cycle(body, name, ref_loader)
             if cycle is not None:
+                errors.set_location(path=[], reference_path=cycle)
                 errors.append("the sub-template references form a cycle: " + " -> ".join(cycle))
         expansion_totals(body, ref_loader)
+
+    errors.set_location(path=[])
 
     # ---- template-level optional fields ----
     timeout = body.get("timeout_seconds")
@@ -2368,7 +2486,7 @@ def validate_template(
                 errors.append("formatter.agent must be a string or null")
 
     if errors:
-        raise TemplateInvalid(errors)
+        raise TemplateInvalid(list(errors), errors.issues)
 
 
 def validate_template_report(
@@ -2378,20 +2496,69 @@ def validate_template_report(
     ref_loader: Any = None,
 ) -> tuple[list[str], list[str]]:
     """The validation report of the API layer: (errors, warnings) — errors do not raise."""
+    errors, warnings, _ = validate_template_issue_report(
+        body,
+        agent_ids_by_provider=agent_ids_by_provider,
+        ref_loader=ref_loader,
+    )
+    return errors, warnings
+
+
+def validate_template_issue_report(
+    body: Any,
+    *,
+    agent_ids_by_provider: dict[str, list[str]] | None = None,
+    ref_loader: Any = None,
+) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """Return errors, warnings, and issues emitted directly by the validation rules."""
     try:
         validate_template(body, agent_ids_by_provider=agent_ids_by_provider, ref_loader=ref_loader)
     except TemplateInvalid as exc:
-        return exc.errors, []
-    return [], (
-        compute_warnings(body)
-        + template_unknown_field_warnings(body)
-        + template_agent_warnings(body, agent_ids_by_provider or {})
-    )
+        return exc.errors, [], exc.issues
+    computed = compute_warnings(body)
+    unknown = template_unknown_field_warnings(body)
+    agent = template_agent_warnings(body, agent_ids_by_provider or {})
+    issues = list(computed.issues) if isinstance(computed, ValidationMessages) else []
+    if not issues:
+        issues.extend(
+            {
+                "severity": "warning",
+                "code": "template_warning",
+                "message": message,
+                "path": [],
+            }
+            for message in computed
+        )
+    if isinstance(unknown, ValidationMessages):
+        issues.extend(unknown.issues)
+    else:
+        issues.extend(
+            {
+                "severity": "warning",
+                "code": "template_warning",
+                "message": message,
+                "path": [],
+            }
+            for message in unknown
+        )
+    if isinstance(agent, ValidationMessages):
+        issues.extend(agent.issues)
+    else:
+        issues.extend(
+            {
+                "severity": "warning",
+                "code": "template_warning",
+                "message": message,
+                "path": [],
+            }
+            for message in agent
+        )
+    return [], computed + list(unknown) + agent, issues
 
 
 def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
     """Report open-object extension fields while preserving their values."""
-    warnings: list[str] = []
+    warnings = ValidationMessages("warning")
     top_fields = {
         "name",
         "entry",
@@ -2443,6 +2610,7 @@ def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
         "instruction",
     }
     for field in sorted(set(body) - top_fields):
+        warnings.set_location(path=[field], field=field)
         warnings.append(f"unknown field {field!r} is preserved")
     steps = body.get("steps")
     if not isinstance(steps, dict):
@@ -2451,11 +2619,17 @@ def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
         if not isinstance(step, dict):
             continue
         for field in sorted(set(step) - step_fields):
+            warnings.set_location(path=["steps", step_id, field], step_id=str(step_id), field=field)
             warnings.append(f"step {step_id}: unknown field {field!r} is preserved")
         for index, output in enumerate(step.get("outputs") or []):
             if not isinstance(output, dict):
                 continue
             for field in sorted(set(output) - output_fields):
+                warnings.set_location(
+                    path=["steps", step_id, "outputs", index, field],
+                    step_id=str(step_id),
+                    field="outputs",
+                )
                 warnings.append(
                     f"step {step_id}: outputs[{index}] unknown field {field!r} is preserved"
                 )
@@ -2463,6 +2637,11 @@ def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
             if not isinstance(format_spec, dict):
                 continue
             for field in sorted(set(format_spec) - format_fields):
+                warnings.set_location(
+                    path=["steps", step_id, "outputs", index, "format", field],
+                    step_id=str(step_id),
+                    field="outputs",
+                )
                 warnings.append(
                     f"step {step_id}: outputs[{index}].format unknown field {field!r} is preserved"
                 )
@@ -2474,14 +2653,16 @@ def template_agent_warnings(body: dict, agent_ids_by_provider: dict[str, list[st
 
     Example: template_agent_warnings(body, {"codex": ["default"]})
     """
-    warnings: list[str] = []
+    warnings = ValidationMessages("warning")
     if agent_ids_by_provider:
         for step_id, step in body["steps"].items():
             if step.get("type", "agent") != "agent":
                 continue
+            warnings.set_location(path=["steps", step_id, "agent"], step_id=step_id, field="agent")
             for candidate in step_provider_candidates(step):
                 _warn_agent(candidate, agent_ids_by_provider, f"step {step_id}", warnings)
         if body.get("formatter"):
+            warnings.set_location(path=["formatter", "agent"], field="formatter")
             _warn_agent(body["formatter"], agent_ids_by_provider, "formatter", warnings)
     return warnings
 
@@ -2500,62 +2681,15 @@ def _warn_agent(
 def template_error_locations(
     body: Any, errors: list[str], *, severity: str = "error"
 ) -> list[dict[str, Any]]:
-    """Attach editor locations to existing validation messages without revalidating.
-
-    Example: template_error_locations(body, validate_template_report(body)[0]).
-    Legacy validator messages keep their public text; this adapter owns their
-    location prefixes so clients never need to parse English messages.
-    """
-    steps = body.get("steps", {}) if isinstance(body, dict) else {}
-    step_ids = (
-        sorted((key for key in steps if isinstance(key, str)), key=len, reverse=True)
-        if isinstance(steps, dict)
-        else []
-    )
-    result = []
-    for message in errors:
-        issue: dict[str, Any] = {
+    """Build unlocated compatibility issues without interpreting message text."""
+    if isinstance(errors, ValidationMessages):
+        return list(errors.issues)
+    return [
+        {
             "severity": severity,
             "code": "template_warning" if severity == "warning" else "template_invalid",
             "message": message,
             "path": [],
         }
-        for step_id in step_ids:
-            prefix = f"step {step_id}"
-            if not (message.startswith(prefix + ":") or message.startswith(prefix + " routing")):
-                continue
-            issue["step_id"] = step_id
-            issue["path"] = ["steps", step_id]
-            remainder = message[len(prefix) :]
-            if remainder.startswith(" routing"):
-                issue["field"] = "routing"
-                match = re.match(r" routing\[(\d+)\]", remainder)
-                if match:
-                    issue["rule_index"] = int(match.group(1))
-                    issue["path"] = ["steps", step_id, "routing", int(match.group(1))]
-            else:
-                unknown_match = re.search(r"unknown field ([^ ]+)", remainder)
-                if unknown_match:
-                    issue["field"] = unknown_match.group(1).strip("'\"")
-                for field in (
-                    "extra_inputs",
-                    "outputs",
-                    "items",
-                    "watch",
-                    "provider",
-                    "config",
-                    "join",
-                    "mode",
-                    "input_values",
-                    "input_config",
-                ):
-                    if "field" not in issue and field in remainder:
-                        issue["field"] = field
-                        issue["path"] = ["steps", step_id, field]
-                        break
-            break
-        if "step_id" not in issue and "final_response" in message:
-            issue["field"] = "final_response"
-            issue["path"] = ["final_response"]
-        result.append(issue)
-    return result
+        for message in errors
+    ]

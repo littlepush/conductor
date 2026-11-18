@@ -68,6 +68,35 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
+def test_runtime_limits_are_configurable_and_zero_disables(clean_env, monkeypatch) -> None:
+    monkeypatch.setenv("PODIUM_MAX_PROMPT_BYTES", "2097152")
+    monkeypatch.setenv("PODIUM_MAX_ARTIFACT_BYTES", "0")
+    monkeypatch.setenv("PODIUM_HTTP_MAX_BODY_BYTES", "73400320")
+    monkeypatch.setenv("PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES", "0")
+    monkeypatch.setenv("PODIUM_LLM_REQUEST_TIMEOUT_SECONDS", "90.5")
+    monkeypatch.setenv("PODIUM_JOB_STARTUP_TIMEOUT_SECONDS", "0")
+    monkeypatch.setenv("PODIUM_SUBMIT_GRACE_SECONDS", "15")
+    config = load_config()
+    assert config.max_prompt_bytes == 2097152
+    assert config.max_artifact_bytes is None
+    assert config.http_max_body_bytes == 73400320
+    assert config.websocket_max_message_bytes is None
+    assert config.llm_request_timeout_seconds == 90.5
+    assert config.job_startup_timeout_seconds is None
+    assert config.submit_grace_seconds == 15
+
+    monkeypatch.setenv("PODIUM_MAX_PROMPT_BYTES", "invalid")
+    with pytest.raises(ValueError, match="PODIUM_MAX_PROMPT_BYTES"):
+        load_config()
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_runtime_timeouts_must_be_finite(clean_env, monkeypatch, value: str) -> None:
+    monkeypatch.setenv("PODIUM_LLM_REQUEST_TIMEOUT_SECONDS", value)
+    with pytest.raises(ValueError, match="PODIUM_LLM_REQUEST_TIMEOUT_SECONDS"):
+        load_config()
+
+
 @asynccontextmanager
 async def running_server(config, *, baton_version: str | None = None) -> AsyncIterator[int]:
     """Start one in-process instance through the production path (same AppRunner + AccessLogger stack), torn down on exit.

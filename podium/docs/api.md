@@ -46,12 +46,13 @@
 
 ### 1.3 分页
 
-列表接口统一 `?limit=`（默认 50，上限 1000）与 `?offset=`，响应 `{"items": […], "total": N}`。
+列表接口统一 `?limit=`（默认 50，无固定单页上限）与 `?offset=`，响应 `{"items": […], "total": N}`。
 
 ### 1.4 WS 帧上限
 
-三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧上限
-均为 **16 MiB**（协议 §1；aiohttp 默认 4 MiB，不显式配置会静默断大帧）。
+三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧默认限制
+均为 **16 MiB**，由 `PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES` 调整，设为 `0` 可关闭
+podium 内的限制。外部代理仍可能限制帧大小。
 
 ## 2. 内部端点与安全模型（D15 + D16）
 
@@ -941,7 +942,7 @@ Note`：列明前任 provider / 前任 job id / 失败原因与当前 session / 
 `GET …/turns/{tid}/jobs/{previous_job_id}`、`GET …/turns/{tid}/messages`、
 `GET …/turns/{tid}/snapshot`、`GET …/turns/{tid}/events?after_seq=0&limit=200`），
 要求接手的 provider 先核对记录与工作目录再继续原目标、401 不重试、不凭前任的
-文字断定动作已完成。原任务文本仍是第一块；该块计入 1 MiB 上限，超限按
+文字断定动作已完成。原任务文本仍是第一块；该块计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按
 `prompt_assembly_error` 失败（不截断、不切换）。podium 不复制前任的完整历史进
 提示词；接手尝试的记录以 job 行（`attempt_no` / `previous_job_id`）与各自的消息、
 事件为准。它是普通 prompt 文本块，不具有底层 provider 的 system 消息优先级；
@@ -952,7 +953,7 @@ agent 回复仍使用用户指定的语言。规则全文如下：
 Conductor runs this agent for one turn at a time. When you finish this turn, Conductor closes the agent process. Conductor does not monitor background work after you finish, resume you when it completes, or notify the user on your behalf. Any child agents, commands, or other asynchronous work that you start must be completed within this turn. Use the available tools to wait for each task, inspect its result, and finish the user's request before sending a final response. You may report progress while waiting, but do not imply that unfinished work will continue after you exit. If you cannot wait or obtain a result, clearly state what remains unfinished and why. Follow the user's instructions if they explicitly ask you to pause, cancel, or stop early. Continue to use the language requested by the user for your response.
 ```
 
-执行规则与环境信息均计入编排路径的 1 MiB 长度限制。turn 行与用户消息仍保留原始
+执行规则与环境信息均计入编排路径的 `PODIUM_MAX_PROMPT_BYTES` 限制（默认 1 MiB）。turn 行与用户消息仍保留原始
 输入；job 行保存实际下发的全部文本块。该规则要求 agent 自己等待异步工作，不改变
 baton 的退出机制，也不保证模型一定遵守。
 
@@ -978,7 +979,7 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 * 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）：GET {server_base_url}/api/sessions/{session_id}/messages
 * 查询本会话所有 Turn 的基础信息（分页返回）：GET {server_base_url}/api/sessions/{session_id}/turns
 * 查询当前 Turn 的详情（含编排步骤与执行记录）：GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}
-* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取
+* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，无固定单页上限）与 ?offset=N 逐页翻取
 * 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试
 ```
 
@@ -1059,7 +1060,10 @@ Content-Type: application/json
 - 409 `template_exists` → 新建或改名后的名称已存在；
 - 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
 
-相同 `request_id` 与相同请求内容重试时返回第一次提交的结果，不重复写入。
+相同 `request_id` 与相同请求内容重试时返回已提交状态，不重复写入。操作记录只保存
+请求指纹、结果名称、时间、warning 与位置等结果元数据，不保存正文或画布副本。
+若结果名称仍存在，响应带该名称的当前内容；若它后来被改名或删除，响应仍带
+`committed: true`、`replayed: true`、`current: false`，客户端刷新模板列表。
 旧的 `POST /api/templates`、`PUT /api/templates/{name}`、
 `DELETE /api/templates/{name}` 与 `PUT /api/templates/{name}/canvas` 均返回
 410 `template_write_api_removed`。
@@ -1116,6 +1120,8 @@ POST /api/templates/delete
 删除同样比较编辑器打开时的完整正文与画布，并记录请求 id。内容变化返回
 409 `template_changed`；仍被其它模板引用时返回 409 `template_in_use`，
 `details.references` 给出父模板与步骤位置；成功返回 `{"deleted":"demo"}`。
+
+读取正文与画布使用同一条数据库查询，响应中的两部分始终属于同一次读取状态。
 
 模板体支持的字段全表见 templates.md §2（模板级字段含 `on_abnormal_exit` 与
 `max_resume_depth`，语义见 §8.5）。
@@ -1354,7 +1360,7 @@ curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/content?path=src/util.py"
 }
 ```
 
-- 单文件读取上限 **2 MiB**（与产物上限一致）：超出截断到上限并置
+- 单文件预览读取上限 **2 MiB**：超出截断到上限并置
   `truncated=true`，预览场景不报错；`size` 如实给磁盘全量大小；
 - 二进制检测：文件前 **8 KiB** 含 NUL 字节即判定 `binary=true`——此时
   `content` 为 null、`encoding` 为 null（只做文本预览，不提供二进制下载）；
@@ -1683,8 +1689,8 @@ native transfer starts are handled by the browser download manager.
   （按 upload_id 目录修改时间判定，无数据库登记）；
 - 上传文件在 podium 本机，baton / agent 与 podium 同机运行，`file://`
   路径可直接读取——远程服务器场景的附件送达问题随上传接口一并解决；
-- 请求体传输层上限随本端点**全局**上调到 50 MiB + 1 MiB（aiohttp 默认
-  1 MiB 会在传输层 413；上限是应用级的，对全部端点生效，不单判上传路径）；
+- 请求体传输层默认限制为 51 MiB，由 `PODIUM_HTTP_MAX_BODY_BYTES` 调整，设为
+  `0` 可关闭 podium 内的限制；该设置对全部端点生效，不单判上传路径；
   multipart 之外的请求体 → 400 `bad_request`。
 
 ## 16. 服务器终端通道（W9）

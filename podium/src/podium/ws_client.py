@@ -28,7 +28,7 @@ import logging
 from aiohttp import WSMsgType, web
 
 from podium import __version__
-from podium.appkeys import KEY_BUS, KEY_WS_CLIENTS
+from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_WS_CLIENTS
 from podium.bus import Bus, Subscriber
 from podium.ids import new_subscription_id
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
@@ -36,8 +36,6 @@ from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_
 logger = logging.getLogger("podium.ws_client")
 
 PROTOCOL_VERSION = 1
-# The per-frame cap (protocol §1): aligned with /ws/baton, explicitly configured to 16 MiB
-WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 # The bounded queue cap per subscription connection (§6.3: 1000 entries)
 SUBSCRIBE_QUEUE_MAX = 1000
 
@@ -96,7 +94,9 @@ class ClientConnection(Subscriber):
 async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
     """The /ws/client entry: hello -> subscription lifecycle -> push pump."""
     bus: Bus = request.app[KEY_BUS]
-    ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
+    ws = web.WebSocketResponse(
+        max_msg_size=request.app[KEY_CONFIG].websocket_max_message_bytes or 0
+    )
     await ws.prepare(request)
     connection = ClientConnection(ws)
     # Register in the shutdown registry: added once ws.prepare() succeeds, removed in the finally below
