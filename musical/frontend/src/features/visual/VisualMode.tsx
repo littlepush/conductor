@@ -163,7 +163,8 @@ function ExecutionMarker({ region, camera, selected, onSelect }: {
   const summary = region.job.execution_summary;
   const markerText = (job: Job): string => {
     if (type === "for_each" && summary?.type === "for_each" && summary.total != null) {
-      const position = summary.has_item && summary.index != null ? summary.index + 1 : summary.total;
+      if (summary.has_item === false) return `DONE · ${summary.total}`;
+      const position = summary.index != null ? summary.index + 1 : 1;
       return `${position} / ${summary.total}`;
     }
     if (type === "loop_count_detector" && summary?.type === "loop_count_detector"

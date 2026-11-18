@@ -341,45 +341,20 @@ export function subTemplateCallJobs(entry: TurnTimeline, parent: Job): Job[] {
 
 function subTemplateCallNamespaceByParent(entry: TurnTimeline): Map<string, string> {
   const result = new Map<string, string>();
-  const parentsByStep = new Map<string, Job[]>();
   for (const parent of entry.jobs.filter(isSubTemplateJob)) {
     if (!parent.step_id) continue;
-    parentsByStep.set(parent.step_id, [...(parentsByStep.get(parent.step_id) ?? []), parent]);
-  }
-  for (const [stepId, parents] of parentsByStep) {
-    const prefix = `${stepId}#`;
-    const namespaces = new Map<string, number>();
-    for (const job of entry.jobs) {
-      if (!job.step_id?.startsWith(prefix) || job.step_id === stepId) continue;
-      const [ordinal, childStep] = job.step_id.slice(prefix.length).split("#", 2);
-      if (!childStep || !/^\d+$/.test(ordinal)) continue;
-      namespaces.set(`${stepId}#${ordinal}`, Number(ordinal));
+    const transition = (entry.transitions ?? []).find(
+      (record) => record.from_job_id === parent.job_id,
+    );
+    const detail = transition?.detail && typeof transition.detail === "object"
+      ? transition.detail as Record<string, unknown>
+      : null;
+    const recorded = typeof detail?.sub_call === "string" ? detail.sub_call : null;
+    const prefix = `${parent.step_id}#`;
+    const ordinal = recorded?.slice(prefix.length);
+    if (recorded?.startsWith(prefix) && ordinal && /^\d+$/.test(ordinal)) {
+      result.set(parent.job_id, recorded);
     }
-
-    const used = new Set<string>();
-    for (const parent of parents) {
-      const transition = (entry.transitions ?? []).find((record) => record.from_job_id === parent.job_id);
-      const detail = transition?.detail && typeof transition.detail === "object"
-        ? transition.detail as Record<string, unknown>
-        : null;
-      const recorded = typeof detail?.sub_call === "string" ? detail.sub_call : null;
-      if (recorded?.startsWith(prefix)) {
-        result.set(parent.job_id, recorded);
-        used.add(recorded);
-      }
-    }
-
-    const remainingParents = parents
-      .filter((parent) => !result.has(parent.job_id))
-      .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
-    const remainingNamespaces = [...namespaces]
-      .filter(([namespace]) => !used.has(namespace))
-      .sort((left, right) => left[1] - right[1])
-      .map(([namespace]) => namespace);
-    remainingParents.forEach((parent, index) => {
-      const namespace = remainingNamespaces[index];
-      if (namespace) result.set(parent.job_id, namespace);
-    });
   }
   return result;
 }
@@ -401,6 +376,11 @@ function providerHistoryKey(job: Job): string {
   return job.step_id ?? `${job.kind}:${job.agent ?? job.provider ?? job.job_id}`;
 }
 
+function isTopLevelMarkerJob(job: Job): boolean {
+  const type = job.step_type ?? job.provider ?? job.kind;
+  return type === "human" || type === "for_each" || type === "loop_count_detector";
+}
+
 function visibleRegionJobs(
   entry: TurnTimeline,
   pinnedJobId: string | null,
@@ -409,11 +389,14 @@ function visibleRegionJobs(
   const parentByJob = subTemplateParentByJob(entry);
   const providers = entry.jobs.filter((job) =>
     isProviderJob(job) && (!parentByJob.has(job.job_id) || !isTerminalStatus(job.status)));
+  const controls = entry.jobs.filter(
+    (job) => isTopLevelMarkerJob(job) && !parentByJob.has(job.job_id),
+  );
   const running = providers.filter((job) => job.status === "running");
   const runningIds = new Set(running.map((job) => job.job_id));
   const runningKeys = new Set(running.map(providerHistoryKey));
   const latestByStep = new Map<string, Job>();
-  for (const job of providers) {
+  for (const job of [...providers, ...controls]) {
     if (runningIds.has(job.job_id)) continue;
     const key = providerHistoryKey(job);
     if (runningKeys.has(key)) continue;
@@ -423,7 +406,8 @@ function visibleRegionJobs(
   const visible = [...running, ...latestByStep.values()];
   const pinned = pinnedJobId
     ? entry.jobs.find((job) =>
-        job.job_id === pinnedJobId && (isProviderJob(job) || parentByJob.has(job.job_id)))
+        job.job_id === pinnedJobId
+        && (isProviderJob(job) || isTopLevelMarkerJob(job) || parentByJob.has(job.job_id)))
     : null;
   if (pinned && !visible.some((job) => job.job_id === pinned.job_id)) visible.push(pinned);
   for (const job of expandedJobs) {

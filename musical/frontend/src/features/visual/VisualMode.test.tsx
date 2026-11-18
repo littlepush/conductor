@@ -223,6 +223,9 @@ describe("Visual mode interaction", () => {
         attempt_no: 1,
       } as never,
     ];
+    entry.transitions = [
+      { from_job_id: "jb_call", detail: { sub_call: "call-template#1" } } as never,
+    ];
     renderVisual(entry);
 
     expect(screen.queryByRole("button", { name: "sub_template, completed provider job" })).toBeNull();
@@ -272,6 +275,9 @@ describe("Visual mode interaction", () => {
       text: "working",
       ts: "2026-11-18T10:00:02Z",
     }];
+    entry.transitions = [
+      { from_job_id: "jb_call", detail: { sub_call: "call-template#3" } } as never,
+    ];
     renderVisual(entry);
 
     expect(screen.getByRole("button", { name: "provider-alpha, running provider job" })).toBeTruthy();
@@ -302,6 +308,9 @@ describe("Visual mode interaction", () => {
         provider: "",
         step_type: "human",
       } as never,
+    ];
+    entry.transitions = [
+      { from_job_id: "jb_call", detail: { sub_call: "call-template#1" } } as never,
     ];
     renderVisual(entry);
 
@@ -336,6 +345,9 @@ describe("Visual mode interaction", () => {
         execution_summary: { type: "loop_count_detector", count: 2, limit: 4 },
       } as never,
     ];
+    entry.transitions = [
+      { from_job_id: "jb_call", detail: { sub_call: "call-template#4" } } as never,
+    ];
     renderVisual(entry);
 
     fireEvent.click(screen.getByRole("button", {
@@ -346,6 +358,46 @@ describe("Visual mode interaction", () => {
     expect(screen.getByText("1 / 3")).toBeTruthy();
     expect(screen.getByText("2 / 4")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /completed provider job/ })).toBeNull();
+  });
+
+  it("shows top-level built-in results and distinguishes for-each completion", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      {
+        job_id: "jb_each_item",
+        step_id: "each-item",
+        status: "completed",
+        seq: 1,
+        provider: "for_each",
+        step_type: "for_each",
+        execution_summary: { type: "for_each", index: 3, total: 5, has_item: true },
+      } as never,
+      {
+        job_id: "jb_each_done",
+        step_id: "each-done",
+        status: "completed",
+        seq: 2,
+        provider: "for_each",
+        step_type: "for_each",
+        execution_summary: { type: "for_each", index: 5, total: 5, has_item: false },
+      } as never,
+      {
+        job_id: "jb_count",
+        step_id: "count",
+        status: "completed",
+        seq: 3,
+        provider: "loop_count_detector",
+        step_type: "loop_count_detector",
+        execution_summary: { type: "loop_count_detector", count: 2, limit: 4 },
+      } as never,
+    ];
+    renderVisual(entry);
+
+    expect(screen.getAllByRole("button", { name: "for_each, completed data marker" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "loop_count_detector, completed data marker" })).toBeTruthy();
+    expect(screen.getByText("4 / 5")).toBeTruthy();
+    expect(screen.getByText("DONE · 5")).toBeTruthy();
+    expect(screen.getByText("2 / 4")).toBeTruthy();
   });
 
   it("counts a later record completed in the same millisecond", async () => {

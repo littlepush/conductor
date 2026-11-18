@@ -107,7 +107,7 @@ describe("Visual execution data with sanitized samples", () => {
     ]));
   });
 
-  it("keeps loop control data out of provider regions and preserves its null attempt", () => {
+  it("shows loop control data as a marker and preserves its null attempt", () => {
     const entry = sampleEntry("loop");
     const control = entry.jobs.find((job) => job.step_type === "loop_count_detector");
 
@@ -126,7 +126,10 @@ describe("Visual execution data with sanitized samples", () => {
         content: "false",
       }),
     ]));
-    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual(["job-loop-work"]);
+    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "job-loop-control",
+      "job-loop-work",
+    ]);
     expect(completedRecords(sampleTimeline(entry))).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "artifact-turn-loop-count.loop", kind: "artifact", body: "false" }),
     ]));
@@ -142,6 +145,12 @@ describe("Visual execution data with sanitized samples", () => {
     expect(subTemplateCallJobs(entry, parent!).map((job) => job.job_id)).toEqual([
       "job-sub-template-agent",
     ]);
+    expect(entry.transitions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        from_job_id: "job-sub-template-call",
+        detail: expect.objectContaining({ sub_call: "call-template#1" }),
+      }),
+    ]));
     expect(entry.jobs).toEqual(expect.arrayContaining([
       expect.objectContaining({
         job_id: "job-sub-template-waiting",
@@ -158,13 +167,18 @@ describe("Visual execution data with sanitized samples", () => {
       }),
     ]));
 
-    expect(buildVisualScene(entry).regions).toEqual([]);
+    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "job-sub-template-waiting",
+    ]);
     const scene = buildVisualScene(
       entry,
       "job:job-sub-template-call",
       "job-sub-template-call",
     );
-    expect(scene.regions.map((region) => region.job.job_id)).toEqual(["job-sub-template-agent"]);
+    expect(scene.regions.map((region) => region.job.job_id)).toEqual([
+      "job-sub-template-agent",
+      "job-sub-template-waiting",
+    ]);
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ messageId: "message-sub-template", jobId: "job-sub-template-agent" }),
     ]));
@@ -195,7 +209,12 @@ describe("Visual execution data with sanitized samples", () => {
       }),
     ]);
     expect(activeJobs(entry)).toEqual([]);
-    expect(buildVisualScene(entry).regions).toEqual([]);
+    expect(buildVisualScene(entry).regions).toEqual([
+      expect.objectContaining({
+        active: false,
+        job: expect.objectContaining({ job_id: "job-waiting", status: "waiting_human" }),
+      }),
+    ]);
     expect(completedRecords(sampleTimeline(entry)).some((record) => record.kind === "human")).toBe(false);
   });
 

@@ -141,6 +141,10 @@ describe("Visual mode model", () => {
         { job_id: "jb_call_2", step_id: "call", iteration: 2, seq: 3, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
         { job_id: "jb_child_2", step_id: "call#3#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
       ],
+      transitions: [
+        { from_job_id: "jb_call_1", detail: { sub_call: "call#1" } } as never,
+        { from_job_id: "jb_call_2", detail: { sub_call: "call#3" } } as never,
+      ],
     });
 
     expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual(["jb_child_1"]);
@@ -170,6 +174,9 @@ describe("Visual mode model", () => {
         text: "working",
         ts: "2026-11-18T10:00:02Z",
       }],
+      transitions: [
+        { from_job_id: "jb_call", detail: { sub_call: "call#1" } } as never,
+      ],
     });
 
     const scene = buildVisualScene(entry);
@@ -199,12 +206,29 @@ describe("Visual mode model", () => {
     expect(subTemplateCallJobs(entry, entry.jobs[1]).map((job) => job.job_id)).toEqual(["jb_child_4"]);
   });
 
+  it("does not infer a sub-template call identity from job order", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_call_a", step_id: "call", seq: 1, provider: "sub_template", step_type: "sub_template", status: "running" } as never,
+        { job_id: "jb_call_b", step_id: "call", seq: 2, provider: "sub_template", step_type: "sub_template", status: "running" } as never,
+        { job_id: "jb_child", step_id: "call#8#run", seq: 3, provider: "provider-alpha", step_type: "agent", status: "running" } as never,
+      ],
+    });
+
+    expect(subTemplateCallJobs(entry, entry.jobs[0])).toEqual([]);
+    expect(subTemplateCallJobs(entry, entry.jobs[1])).toEqual([]);
+    expect(buildVisualScene(entry).regions.map((region) => region.callJobId)).toEqual([null]);
+  });
+
   it("shows human and built-in jobs when a sub-template call is expanded", () => {
     const entry = makeEntry({
       jobs: [
         { job_id: "jb_call", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "running" } as never,
         { job_id: "jb_human", step_id: "call#1#approve", iteration: 1, seq: 2, provider: "", step_type: "human", status: "waiting_human" } as never,
         { job_id: "jb_loop", step_id: "call#1#count", iteration: 1, seq: 3, provider: "loop_count_detector", step_type: "loop_count_detector", status: "completed" } as never,
+      ],
+      transitions: [
+        { from_job_id: "jb_call", detail: { sub_call: "call#1" } } as never,
       ],
     });
 
@@ -216,6 +240,22 @@ describe("Visual mode model", () => {
     expect(buildVisualScene(entry, "job:jb_call", "jb_call").regions.map((region) => region.job.job_id)).toEqual([
       "jb_human",
       "jb_loop",
+    ]);
+  });
+
+  it("shows top-level built-in and waiting jobs as markers", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_each", step_id: "each", seq: 1, provider: "for_each", step_type: "for_each", status: "completed" } as never,
+        { job_id: "jb_count", step_id: "count", seq: 2, provider: "loop_count_detector", step_type: "loop_count_detector", status: "completed" } as never,
+        { job_id: "jb_human", step_id: "confirm", seq: 3, provider: "", step_type: "human", status: "waiting_human" } as never,
+      ],
+    });
+
+    expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual([
+      "jb_each",
+      "jb_count",
+      "jb_human",
     ]);
   });
 
@@ -236,7 +276,7 @@ describe("Visual mode model", () => {
     ]));
   });
 
-  it("omits non-provider jobs, old attempts, and more than eight outer objects", () => {
+  it("keeps control markers while omitting old provider attempts and excess outer objects", () => {
     const jobs = [
       { job_id: "jb_old", step_id: "run", status: "completed", seq: 1, provider: "kimi", step_type: "agent" },
       { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "kimi", step_type: "agent" },
@@ -253,7 +293,7 @@ describe("Visual mode model", () => {
       ts: `2026-11-18T10:00:${String(index).padStart(2, "0")}Z`,
     }));
     const scene = buildVisualScene(makeEntry({ jobs, visualChunks: visual }));
-    expect(scene.regions.map((region) => region.job.job_id)).toEqual(["jb_new"]);
+    expect(scene.regions.map((region) => region.job.job_id)).toEqual(["jb_new", "jb_human"]);
     expect(scene.objects).toHaveLength(8);
     expect(scene.objects.some((object) => object.id === overflowObjectId("jb_new"))).toBe(true);
   });

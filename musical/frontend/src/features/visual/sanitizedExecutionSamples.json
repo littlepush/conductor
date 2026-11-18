@@ -551,6 +551,21 @@
             "created_at": "2026-02-05T10:10:48.010Z"
           }
         ],
+        "transitions": [
+          {
+            "id": 1,
+            "turn_id": "turn-sub-template",
+            "from_job_id": "job-sub-template-call",
+            "step_id": "call-template",
+            "matched": 0,
+            "detail": {
+              "job_status": "running",
+              "sub_call": "call-template#1"
+            },
+            "next_step_id": "call-template#1#analyze",
+            "created_at": "2026-02-05T10:00:00.010Z"
+          }
+        ],
         "humanRequestId": "request-sub-template",
         "humanRequests": [
           {
