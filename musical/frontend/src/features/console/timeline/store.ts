@@ -227,11 +227,11 @@ function ingestFramesInternal(
   }
   for (const frame of frames) {
     if (frame.frame === "job") {
-      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job);
+      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job, live);
     }
   }
   for (const turnId of reachedTerminal) {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
   }
 }
 
@@ -286,7 +286,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         // 整个 turn 仍在运行或等待时，已完成步骤也可能保存了产物。
         // 历史加载不会重放 job 帧，因此这里与实时步骤完成共用加载逻辑。
         for (const job of next.turns[turnId].jobs) {
-          maybeEnrich(set, get, server, sessionId, turnId, job);
+          maybeEnrich(set, get, server, sessionId, turnId, job, false);
         }
       } catch {
         set({ inflight: { ...get().inflight, [key]: false } });
@@ -422,7 +422,7 @@ function enrichTurn(
   server: ServerEntry,
   sessionId: string,
   turnId: string,
-  { force }: { force: boolean },
+  { force, live }: { force: boolean; live: boolean },
 ): void {
   const key = turnKey(server.id, sessionId, turnId);
   if (get().enrichInflight[key] || (!force && get().enriched[key])) {
@@ -437,7 +437,7 @@ function enrichTurn(
       ]);
       const sessionKeyFull = sessionKey(server.id, sessionId);
       const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-      let next = setArtifacts(current, turnId, artifacts.items);
+      let next = setArtifacts(current, turnId, artifacts.items, live);
       next = setTransitions(next, turnId, transitions.items);
       set({
         sessions: { ...get().sessions, [sessionKeyFull]: next },
@@ -452,18 +452,23 @@ function enrichTurn(
 
 /** job 到终态 → 拉该 turn 的产物与转移评估。step 走常规幂等拉取；formatter
  *  的产物在自身终态后才写入，强制重拉一次。 */
-function maybeEnrich(set: Set, get: Get, server: ServerEntry, sessionId: string, turnId: string, job: {
-  kind: string;
-  status: string;
-}): void {
+function maybeEnrich(
+  set: Set,
+  get: Get,
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  job: { kind: string; status: string },
+  live: boolean,
+): void {
   if (!isJobTerminal(job.status)) {
     return;
   }
   if (job.kind === "step") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: false });
+    enrichTurn(set, get, server, sessionId, turnId, { force: false, live });
     return;
   }
   if (job.kind === "formatter") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
   }
 }

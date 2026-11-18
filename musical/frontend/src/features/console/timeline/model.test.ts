@@ -264,6 +264,22 @@ describe("applyFrame：job / message 按键 upsert", () => {
     expect(state.turns.tn_1.messages.map((m) => m.id)).toEqual([7]);
   });
 
+  it("只把当前连接送达的完成消息标记为实时记录", () => {
+    const turn = makeTurn({ turn_id: "tn_1" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const history = makeMessage({ turn_id: "tn_1", id: 7 });
+    const live = makeMessage({ turn_id: "tn_1", id: 8 });
+
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: history });
+    state = applyFrame(
+      state,
+      { frame: "message", turn_id: "tn_1", message: live },
+      { live: true },
+    );
+
+    expect(state.turns.tn_1.liveRecordIds).toEqual({ "message-8": true });
+  });
+
   it("job 帧到达后重推 turn 的等待镜像：应答帧把 turn 上旧的 waiting_request 清掉（横幅显隐第二数据源，2026-11-04 用户反馈）", () => {
     const waitingRequest = { kind: "question", title: "q", description: "d", options: ["a", "b"] };
     const waitingJob = makeJob({

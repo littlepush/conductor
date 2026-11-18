@@ -223,6 +223,7 @@ describe("Visual mode interaction", () => {
 
     view.rerender(visualNode({
       ...entry,
+      liveRecordIds: { "message-2": true },
       messages: [
         ...entry.messages,
         {
@@ -238,5 +239,45 @@ describe("Visual mode interaction", () => {
       ],
     }));
     await waitFor(() => expect(screen.getByRole("button", { name: "NEW MESSAGES (1)" })).toBeTruthy());
+  });
+
+  it("does not count a historical record loaded from the same millisecond", async () => {
+    const endedAt = "2026-11-18T10:00:20.123Z";
+    useInstanceUiStore.getState().save("visual-test-tn_1", {
+      visualFollowingRecords: false,
+      visualNewestRecordAt: endedAt,
+    });
+    const entry = makeEntry({});
+    entry.messages = [{
+      id: 1,
+      message_id: "m_first",
+      role: "assistant",
+      origin: "agent",
+      text: "First result",
+      content: [],
+      started_at: "2026-11-18T10:00:19Z",
+      ended_at: endedAt,
+    } as never];
+    const view = renderVisual(entry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "RETURN TO LATEST" })).toBeTruthy());
+
+    view.rerender(visualNode({
+      ...entry,
+      messages: [
+        ...entry.messages,
+        {
+          id: 2,
+          message_id: "m_history",
+          role: "assistant",
+          origin: "agent",
+          text: "History page result",
+          content: [],
+          started_at: "2026-11-18T10:00:19Z",
+          ended_at: endedAt,
+        } as never,
+      ],
+    }));
+    await waitFor(() => expect(screen.getByText("History page result")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /NEW MESSAGES/ })).toBeNull();
   });
 });

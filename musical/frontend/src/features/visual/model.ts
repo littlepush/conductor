@@ -430,6 +430,8 @@ export interface CompletedRecord {
   endedAt: string;
   objectId: string | null;
   attachments: RecordAttachment[];
+  /** True when the active connection delivered this record instead of history loading. */
+  live?: boolean;
 }
 
 export function hasNewCompletedRecord(
@@ -439,7 +441,7 @@ export function hasNewCompletedRecord(
 ): boolean {
   if (previousNewestAt === null) return false;
   return records.some((record) =>
-    !knownIds.has(record.id) && (
+    record.live === true && !knownIds.has(record.id) && (
       record.endedAt > previousNewestAt ||
       (knownIds.size > 0 && record.endedAt === previousNewestAt)
     ));
@@ -625,7 +627,12 @@ export function completedRecords(timeline: SessionTimeline | undefined): Complet
       });
     }
   }
-  return records.sort((left, right) => right.endedAt.localeCompare(left.endedAt));
+  return records
+    .map((record) => ({
+      ...record,
+      live: timeline.turns[record.turnId]?.liveRecordIds?.[record.id] === true,
+    }))
+    .sort((left, right) => right.endedAt.localeCompare(left.endedAt));
 }
 
 export function currentUserInput(entry: TurnTimeline): CompletedRecord | null {

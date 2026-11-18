@@ -122,6 +122,8 @@ export interface TurnTimeline {
   visualChunks?: VisualChunk[];
   /** Message identities that have received at least one real chunk, retained beyond the render cap. */
   visualChunkHistory?: Record<string, true>;
+  /** Completed Visual records delivered by the active connection, keyed by record identifier. */
+  liveRecordIds?: Record<string, true>;
   /** human_request 事件的 request_id（横幅头部展示；declared 等待为 null） */
   humanRequestId: string | null;
   /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
@@ -245,23 +247,88 @@ export function applyFrame(
   frame: ClientFrame,
   options: { live?: boolean } = {},
 ): SessionTimeline {
+  let next: SessionTimeline;
   switch (frame.frame) {
     case "turn":
-      return upsertTurn(state, frame.turn);
+      next = upsertTurn(state, frame.turn);
+      break;
     case "job":
-      return upsertJob(state, frame.job);
+      next = upsertJob(state, frame.job);
+      break;
     case "message":
-      return upsertMessage(state, frame.message);
+      next = upsertMessage(state, frame.message);
+      break;
     case "event":
-      return applyEvent(state, frame.event, frame.turn_id, frame.job_id, options.live === true);
+      next = applyEvent(state, frame.event, frame.turn_id, frame.job_id, options.live === true);
+      break;
     case "chunk_history":
-      return applyChunkHistory(state, frame.turn_id, frame.identities);
+      next = applyChunkHistory(state, frame.turn_id, frame.identities);
+      break;
     case "queue":
-      return applyQueueFrame(state, frame);
+      next = applyQueueFrame(state, frame);
+      break;
     case "session_title":
       // 会话元数据帧：不进时间线（标题缓存的即时补丁在页面层做）
       return state;
   }
+  if (options.live !== true || next === state) {
+    return next;
+  }
+  return markLiveCompletedRecords(next, frame);
+}
+
+function addLiveRecordIds(
+  state: SessionTimeline,
+  turnId: string,
+  recordIds: string[],
+): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry || recordIds.length === 0) return state;
+  const liveRecordIds = { ...(entry.liveRecordIds ?? {}) };
+  let changed = false;
+  for (const recordId of recordIds) {
+    if (!liveRecordIds[recordId]) {
+      liveRecordIds[recordId] = true;
+      changed = true;
+    }
+  }
+  return changed
+    ? { ...state, turns: { ...state.turns, [turnId]: { ...entry, liveRecordIds } } }
+    : state;
+}
+
+function markLiveCompletedRecords(state: SessionTimeline, frame: ClientFrame): SessionTimeline {
+  if (frame.frame === "message") {
+    const recordIds = [`message-${frame.message.id}`];
+    if (frame.message.request_id) {
+      recordIds.push(`human-${frame.message.turn_id}-${frame.message.request_id}`);
+    }
+    return addLiveRecordIds(state, frame.message.turn_id, recordIds);
+  }
+  if (frame.frame === "event") {
+    const tool = toolCallFromEvent(frame.event);
+    if (tool && isToolTerminal(tool.status)) {
+      return addLiveRecordIds(state, frame.turn_id, [`tool-${tool.tool_call_id}`]);
+    }
+    if (frame.event.event === "human_request_closed") {
+      const requestId = frame.event.data?.request_id;
+      if (typeof requestId === "string" && requestId) {
+        return addLiveRecordIds(state, frame.turn_id, [`human-${frame.turn_id}-${requestId}`]);
+      }
+    }
+    return state;
+  }
+  if (frame.frame === "turn" && isTerminalStatus(frame.turn.status)) {
+    const entry = state.turns[frame.turn.turn_id];
+    if (!entry) return state;
+    return addLiveRecordIds(state, frame.turn.turn_id, [
+      ...entry.toolCalls
+        .filter((tool) => isToolTerminal(tool.status))
+        .map((tool) => `tool-${tool.tool_call_id}`),
+      ...entry.humanRequests.map((request) => `human-${frame.turn.turn_id}-${request.requestId}`),
+    ]);
+  }
+  return state;
 }
 
 function applyChunkHistory(
@@ -967,12 +1034,20 @@ export function setHumanRequests(state: SessionTimeline, turnId: string, records
 }
 
 /** 写入产物（终态后拉取）。 */
-export function setArtifacts(state: SessionTimeline, turnId: string, artifacts: Artifact[]): SessionTimeline {
+export function setArtifacts(
+  state: SessionTimeline,
+  turnId: string,
+  artifacts: Artifact[],
+  live = false,
+): SessionTimeline {
   const entry = state.turns[turnId];
   if (!entry) {
     return state;
   }
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, artifacts } } };
+  const next = { ...state, turns: { ...state.turns, [turnId]: { ...entry, artifacts } } };
+  return live
+    ? addLiveRecordIds(next, turnId, artifacts.map((artifact) => `artifact-${turnId}-${artifact.name}`))
+    : next;
 }
 
 /** 写入转移评估（step job 终态后拉取）。 */
