@@ -70,6 +70,20 @@ function renderVisual(entry: TurnTimeline) {
   return render(visualNode(entry));
 }
 
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => undefined,
+  };
+}
+
 beforeEach(() => {
   sessionStorage.clear();
   useInstanceUiStore.setState({ byKey: {} });
@@ -98,11 +112,21 @@ describe("Visual mode interaction", () => {
       expect(ui.visualCamera.zoom).toBe(0.82);
     });
 
+    const arena = screen.getByLabelText("Visual execution view");
+    const records = screen.getByText("MESSAGES", { selector: "div" }).closest("aside");
+    const turnInfo = screen.getByText("TURN INFO", { selector: "div" }).closest("aside");
+    const cameraControls = screen.getByRole("button", { name: "FIT" }).parentElement;
+    vi.spyOn(arena, "getBoundingClientRect").mockReturnValue(rect(0, 0, 700, 600));
+    vi.spyOn(records!, "getBoundingClientRect").mockReturnValue(rect(22, 22, 260, 280));
+    vi.spyOn(turnInfo!, "getBoundingClientRect").mockReturnValue(rect(400, 22, 272, 478));
+    vi.spyOn(cameraControls!, "getBoundingClientRect").mockReturnValue(rect(250, 14, 200, 34));
+
     fireEvent.click(screen.getByRole("button", { name: "FIT" }));
     await waitFor(() => {
       const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
       expect(ui.visualFollowLive).toBe(true);
       expect(ui.visualCamera.zoom).toBeGreaterThan(0.82);
+      expect(ui.visualCamera.panY).toBeGreaterThan(100);
       expect(ui.visualFollowingRecords).toBe(true);
     });
 
@@ -146,6 +170,30 @@ describe("Visual mode interaction", () => {
     await waitFor(() => expect(screen.getByRole("button", {
       name: "FINAL RESPONSE · READY",
     })).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Select Final response" })).toBeTruthy();
+    expect(getTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows retry while a terminal final response is still loading", async () => {
+    const entry = makeEntry({ response: null });
+    let finishFirstRequest: (turn: Awaited<ReturnType<typeof turnsApi.getTurn>>) => void = () => undefined;
+    const firstRequest = new Promise<Awaited<ReturnType<typeof turnsApi.getTurn>>>((resolve) => {
+      finishFirstRequest = resolve;
+    });
+    const getTurn = vi.spyOn(turnsApi, "getTurn")
+      .mockReturnValueOnce(firstRequest)
+      .mockResolvedValueOnce({ ...entry.turn, response: "Latest response" } as never);
+    render(visualNode(entry, { enableHistoryLoad: true }));
+
+    await waitFor(() => expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · LOADING FINAL RESPONSE",
+    })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "RETRY" }));
+    await waitFor(() => expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · READY",
+    })).toBeTruthy());
+    finishFirstRequest({ ...entry.turn, response: "Outdated response" } as never);
+    await waitFor(() => expect(screen.getByText("Latest response")).toBeTruthy());
     expect(getTurn).toHaveBeenCalledTimes(2);
   });
 
@@ -158,6 +206,19 @@ describe("Visual mode interaction", () => {
 
   it("freezes elapsed time and reports stale data while disconnected", async () => {
     const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [{
+      job_id: "jb_latest",
+      status: "running",
+      created_at: "2026-11-18T10:01:00Z",
+      started_at: "2026-11-18T10:02:00Z",
+      finished_at: null,
+    } as never];
+    entry.toolCalls = [{
+      tool_call_id: "tc_latest",
+      status: "completed",
+      started_at: "2026-11-18T10:02:30Z",
+      ended_at: "2026-11-18T10:03:00Z",
+    } as never];
     const view = render(visualNode(entry));
     expect(screen.getByText("00:31")).toBeTruthy();
 
@@ -168,6 +229,7 @@ describe("Visual mode interaction", () => {
     expect(screen.getByText("00:31")).toBeTruthy();
     expect(screen.getByText("OFFLINE")).toBeTruthy();
     expect(screen.getByText("DATA UPDATED")).toBeTruthy();
+    expect(screen.getByText(new Date("2026-11-18T10:03:00Z").toLocaleTimeString())).toBeTruthy();
   });
 
   it("selects, opens, and locates message records with separate controls", async () => {

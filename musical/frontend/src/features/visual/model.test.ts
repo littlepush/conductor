@@ -94,6 +94,23 @@ describe("Visual mode model", () => {
     expect(spread.zoom).toBeGreaterThanOrEqual(0.58);
   });
 
+  it("fits points inside the measured unobstructed viewport", () => {
+    const points = [
+      { x: 120, y: 20, z: 80 },
+      { x: 880, y: 20, z: 540 },
+    ];
+    const wide = fitCameraToPoints(points, { left: 120, top: 60, right: 880, bottom: 560 });
+    const narrowViewport = { left: 550, top: 300, right: 670, bottom: 540 };
+    const narrow = fitCameraToPoints(points, narrowViewport);
+
+    expect(narrow.zoom).toBeLessThan(wide.zoom);
+    const projected = points.map((point) => projectWorldPoint(point, narrow));
+    expect(projected.every((point) =>
+      point.x >= narrowViewport.left && point.x <= narrowViewport.right)).toBe(true);
+    expect(projected.every((point) =>
+      point.y >= narrowViewport.top && point.y <= narrowViewport.bottom)).toBe(true);
+  });
+
   it("uses one stable chunk landing point before and after arrival", () => {
     const target = { x: 680, y: 19, z: 300 };
     expect(chunkSurfacePoint("ev_1", target)).toEqual(chunkSurfacePoint("ev_1", target));

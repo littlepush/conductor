@@ -40,7 +40,14 @@ import {
   usageRows,
   visualChunks,
 } from "./model";
-import type { CompletedRecord, SceneCamera, SceneObject, SceneRegion, WorldPoint } from "./model";
+import type {
+  CompletedRecord,
+  SceneCamera,
+  SceneObject,
+  SceneRegion,
+  SceneViewport,
+  WorldPoint,
+} from "./model";
 import styles from "./VisualMode.module.css";
 
 interface VisualModeProps {
@@ -339,9 +346,87 @@ function dataUpdatedAt(entry: TurnTimeline): string | null {
     entry.turn.created_at,
     ...entry.messages.flatMap((message) => [message.ended_at, message.started_at]),
     ...(entry.visualChunks ?? []).map((chunk) => chunk.ts),
+    ...entry.jobs.flatMap((job) => [job.finished_at, job.started_at, job.created_at]),
+    ...entry.toolCalls.flatMap((tool) => [tool.ended_at, tool.started_at]),
+    ...entry.humanRequests.flatMap((request) => [request.closedAt, request.ts]),
+    ...entry.usage.map((point) => point.ts),
+    ...(entry.artifacts ?? []).flatMap((artifact) => [artifact.consumed_at, artifact.created_at]),
+    ...(entry.transitions ?? []).map((transition) => transition.created_at),
   ].filter((value): value is string => Boolean(value));
-  return timestamps.reduce<string | null>((latest, value) =>
-    latest === null || value > latest ? value : latest, null);
+  return timestamps.reduce<string | null>((latest, value) => {
+    const time = new Date(value).getTime();
+    if (!Number.isFinite(time)) return latest;
+    return latest === null || time > new Date(latest).getTime() ? value : latest;
+  }, null);
+}
+
+interface RelativeRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function relativeVisibleRect(element: Element | null, root: DOMRect): RelativeRect | null {
+  if (!(element instanceof HTMLElement)) return null;
+  const rect = element.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    left: Math.max(0, rect.left - root.left),
+    top: Math.max(0, rect.top - root.top),
+    right: Math.min(root.width, rect.right - root.left),
+    bottom: Math.min(root.height, rect.bottom - root.top),
+  };
+}
+
+function measuredSceneViewport(
+  root: HTMLElement | null,
+  records: HTMLElement | null,
+  turnInfo: HTMLElement | null,
+  controls: HTMLElement | null,
+): SceneViewport | undefined {
+  if (!root) return undefined;
+  const rootRect = root.getBoundingClientRect();
+  if (rootRect.width <= 0 || rootRect.height <= 0) return undefined;
+  const recordsRect = relativeVisibleRect(records, rootRect);
+  const turnInfoRect = relativeVisibleRect(turnInfo, rootRect);
+  const controlsRect = relativeVisibleRect(controls, rootRect);
+  const composer = root.parentElement
+    ? [...root.parentElement.children].find((element) =>
+        element !== root && element.hasAttribute("data-visual-overlay")) ?? null
+    : null;
+  const composerRect = relativeVisibleRect(composer, rootRect);
+  // S2.11 uses the shared 12 px spacing token between fitted objects and overlays.
+  const gap = 12;
+  const top = Math.max(gap, (controlsRect?.bottom ?? 0) + gap);
+  const bottom = Math.min(rootRect.height - gap, (composerRect?.top ?? rootRect.height) - gap);
+  const right = Math.min(rootRect.width - gap, (turnInfoRect?.left ?? rootRect.width) - gap);
+  const candidates: RelativeRect[] = [
+    {
+      left: (recordsRect?.right ?? 0) + gap,
+      top,
+      right,
+      bottom,
+    },
+    {
+      left: gap,
+      top: Math.max(top, (recordsRect?.bottom ?? 0) + gap),
+      right,
+      bottom,
+    },
+  ].filter((candidate) => candidate.right > candidate.left && candidate.bottom > candidate.top);
+  const selected = candidates.sort((left, rightCandidate) =>
+    (rightCandidate.right - rightCandidate.left) * (rightCandidate.bottom - rightCandidate.top)
+    - (left.right - left.left) * (left.bottom - left.top))[0];
+  if (!selected) return undefined;
+  const worldOffsetX = (rootRect.width - SCENE_WIDTH) / 2;
+  const worldOffsetY = (rootRect.height - SCENE_HEIGHT) / 2;
+  return {
+    left: selected.left - worldOffsetX,
+    top: selected.top - worldOffsetY,
+    right: selected.right - worldOffsetX,
+    bottom: selected.bottom - worldOffsetY,
+  };
 }
 
 function attachmentStoredName(uri: string, fallback: string): string {
@@ -379,6 +464,8 @@ export function VisualMode({
 }: VisualModeProps) {
   const arenaRef = useRef<HTMLElement>(null);
   const recordsRef = useRef<HTMLElement>(null);
+  const turnInfoRef = useRef<HTMLElement>(null);
+  const cameraControlsRef = useRef<HTMLDivElement>(null);
   const detailBackdropRef = useRef<HTMLDivElement>(null);
   const detailPanelRef = useRef<HTMLElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
@@ -393,6 +480,7 @@ export function VisualMode({
   const recordBaselineReadyRef = useRef(false);
   const restoredRecordScrollRef = useRef(false);
   const ensuredTurnsRef = useRef(new Set<string>());
+  const finalResponseRequestRef = useRef(0);
   const storedUi = useInstanceUiStore((state) => selectInstanceUi(state, instanceKey));
   const saveInstanceUi = useInstanceUiStore((state) => state.save);
   const [camera, setCamera] = useState<SceneCamera>(storedUi.visualCamera);
@@ -420,9 +508,12 @@ export function VisualMode({
   const entry = !followLive && viewedTurnId && timeline?.turns[viewedTurnId]
     ? timeline.turns[viewedTurnId]
     : latest;
-  const displayEntry = entry && finalResponseRead?.turnId === entry.turn.turn_id && finalResponseRead.turn
-    ? { ...entry, turn: { ...entry.turn, ...finalResponseRead.turn } }
-    : entry;
+  const displayEntry = useMemo(
+    () => entry && finalResponseRead?.turnId === entry.turn.turn_id && finalResponseRead.turn
+      ? { ...entry, turn: { ...entry.turn, ...finalResponseRead.turn } }
+      : entry,
+    [entry, finalResponseRead],
+  );
   const scene = useMemo(
     () => (entry
       ? buildVisualScene(entry, selectedObjectId, expandedCallJobId)
@@ -434,7 +525,14 @@ export function VisualMode({
     const parent = entry.jobs.find((job) => job.job_id === expandedCallJobId);
     return new Set(parent ? subTemplateCallJobs(entry, parent).map((job) => job.job_id) : []);
   }, [entry, expandedCallJobId]);
-  const records = useMemo(() => completedRecords(timeline), [timeline]);
+  const displayTimeline = useMemo<SessionTimeline | undefined>(() => {
+    if (!timeline || !displayEntry || displayEntry === entry) return timeline;
+    return {
+      ...timeline,
+      turns: { ...timeline.turns, [displayEntry.turn.turn_id]: displayEntry },
+    };
+  }, [displayEntry, entry, timeline]);
+  const records = useMemo(() => completedRecords(displayTimeline), [displayTimeline]);
   const currentInput = displayEntry ? currentUserInput(displayEntry) : null;
   const finalResponse = displayEntry ? currentFinalResponse(displayEntry) : null;
   const currentInputId = currentInput?.id ?? null;
@@ -466,11 +564,15 @@ export function VisualMode({
   const projectedGround = useMemo(() => groundLines(camera), [camera]);
 
   const readFinalResponse = useCallback(async (turnId: string) => {
+    const requestId = finalResponseRequestRef.current + 1;
+    finalResponseRequestRef.current = requestId;
     setFinalResponseRead({ turnId, status: "loading", turn: null });
     try {
       const turn = await getTurn(server, sessionId, turnId);
+      if (finalResponseRequestRef.current !== requestId) return;
       setFinalResponseRead({ turnId, status: "loaded", turn });
     } catch {
+      if (finalResponseRequestRef.current !== requestId) return;
       setFinalResponseRead({ turnId, status: "error", turn: null });
     }
   }, [server, sessionId]);
@@ -807,10 +909,17 @@ export function VisualMode({
     setCamera({ zoom: scene.regions.length > 1 ? 0.76 : 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 });
   };
   const fitScene = () => {
-    setCamera(fitCameraToPoints([
+    const points = [
       ...scene.regions.map((region) => region.center),
       ...scene.objects.map((object) => object.position),
-    ]));
+    ];
+    const viewport = measuredSceneViewport(
+      arenaRef.current,
+      recordsRef.current,
+      turnInfoRef.current,
+      cameraControlsRef.current,
+    );
+    setCamera(fitCameraToPoints(points, viewport));
   };
   const toggleFollowLive = () => {
     const next = !followLive;
@@ -955,7 +1064,7 @@ export function VisualMode({
         ) : null}
       </div>
 
-      <div className={styles.cameraControls} data-visual-overlay>
+      <div ref={cameraControlsRef} className={styles.cameraControls} data-visual-overlay>
         <button type="button" onClick={() => active[0] && focusRegion(active[0].job_id)} disabled={active.length === 0}>FOCUS</button>
         <button type="button" onClick={showOverview}>OVERVIEW</button>
         <button type="button" onClick={fitScene}>FIT</button>
@@ -982,7 +1091,7 @@ export function VisualMode({
           <button type="button" disabled={!currentInput} onClick={() => currentInput && openDetail({ type: "record", record: currentInput })}>USER INPUT{currentInput ? "" : " · UNAVAILABLE"}</button>
           <div className={styles.finalResponseEntry}>
             <button type="button" disabled={!finalResponse} onClick={() => finalResponse && openDetail({ type: "record", record: finalResponse })}>FINAL RESPONSE · {finalResponseStatus}</button>
-            {!finalResponse && finalReadStatus === "error" ? (
+            {!finalResponse && (finalReadStatus === "loading" || finalReadStatus === "error") ? (
               <button type="button" onClick={() => void readFinalResponse(entry.turn.turn_id)}>RETRY</button>
             ) : null}
           </div>
@@ -1036,7 +1145,7 @@ export function VisualMode({
         </ScrollViewport>
       </aside>
 
-      <aside className={`${styles.turnSlab} ${narrowDrawer === "info" ? styles.narrowOpen : ""}`} data-visual-overlay>
+      <aside ref={turnInfoRef} className={`${styles.turnSlab} ${narrowDrawer === "info" ? styles.narrowOpen : ""}`} data-visual-overlay>
         <div className={styles.overlayTitleRow}>
           <div className={styles.overlayTitle}>TURN INFO</div>
           <button type="button" className={styles.closeNarrow} onClick={() => setNarrowDrawer(null)}>CLOSE</button>

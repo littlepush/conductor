@@ -53,25 +53,39 @@ export interface ProjectedPoint {
   depth: number;
 }
 
+export interface SceneViewport {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 /** Fit the currently visible scene points inside the unobstructed arena area. */
-export function fitCameraToPoints(points: WorldPoint[]): SceneCamera {
+export function fitCameraToPoints(
+  points: WorldPoint[],
+  viewport: SceneViewport = { left: 120, top: 100, right: 880, bottom: 520 },
+): SceneCamera {
   const baseCamera: SceneCamera = { zoom: 1, yaw: 0, pitch: 54, panX: 0, panY: 0 };
   if (points.length === 0) return { ...baseCamera, zoom: 0.9, panY: 35 };
 
+  // Provider labels and selection outlines extend beyond the 38 px crystal radius.
+  const fittedObjectRadius = PROVIDER_RADIUS + 26;
   const extent = points.flatMap((point) => [
-    { ...point, x: point.x - PROVIDER_RADIUS },
-    { ...point, x: point.x + PROVIDER_RADIUS },
-    { ...point, y: point.y - PROVIDER_RADIUS },
-    { ...point, y: point.y + PROVIDER_RADIUS },
-    { ...point, z: point.z - PROVIDER_RADIUS },
-    { ...point, z: point.z + PROVIDER_RADIUS },
+    { ...point, x: point.x - fittedObjectRadius },
+    { ...point, x: point.x + fittedObjectRadius },
+    { ...point, y: point.y - fittedObjectRadius },
+    { ...point, y: point.y + fittedObjectRadius },
+    { ...point, z: point.z - fittedObjectRadius },
+    { ...point, z: point.z + fittedObjectRadius },
   ]);
   const baseProjection = extent.map((point) => projectWorldPoint(point, baseCamera));
   const width = Math.max(1, Math.max(...baseProjection.map((point) => point.x))
     - Math.min(...baseProjection.map((point) => point.x)));
   const height = Math.max(1, Math.max(...baseProjection.map((point) => point.y))
     - Math.min(...baseProjection.map((point) => point.y)));
-  const zoom = Math.max(0.58, Math.min(1.12, 760 / width, 420 / height));
+  const viewportWidth = Math.max(1, viewport.right - viewport.left);
+  const viewportHeight = Math.max(1, viewport.bottom - viewport.top);
+  const zoom = Math.min(1.12, viewportWidth / width, viewportHeight / height);
   const fitted = { ...baseCamera, zoom };
   const projection = extent.map((point) => projectWorldPoint(point, fitted));
   const centerX = (Math.min(...projection.map((point) => point.x))
@@ -80,8 +94,8 @@ export function fitCameraToPoints(points: WorldPoint[]): SceneCamera {
     + Math.max(...projection.map((point) => point.y))) / 2;
   return {
     ...fitted,
-    panX: SCENE_WIDTH / 2 - centerX,
-    panY: SCENE_HEIGHT / 2 - centerY,
+    panX: (viewport.left + viewport.right) / 2 - centerX,
+    panY: (viewport.top + viewport.bottom) / 2 - centerY,
   };
 }
 
