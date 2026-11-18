@@ -52,7 +52,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | template chip | 页面：S3.3 载入该模板 |
 | 右侧状态文 | 状态：session_id 短格式（前缀 + 8 位，如 `cs_01J9X4KM`）+ 在途 turn 实时状态（WAITING HUMAN / RUNNING 走时 / COMPLETED · 耗时 / FAILED）；不展示 turn_id（⋯ 菜单有 Copy session_id，URL hash 也带 session_id） |
 | ⋯ | 弹层：Rename / Copy session_id / Export Transcript（纯前端实现：由已加载消息本地生成 markdown，服务端没有这个接口）/ Delete |
-| MESSAGE / VISUAL | 状态：切换当前会话的呈现方式；保持当前 turn、草稿、附件和队列，不重启任务；Visual 内不提供会话切换，切换会话仍使用左侧栏 |
+| MESSAGE / VISUAL | 状态：切换当前会话的呈现方式；保持当前 turn、草稿、附件和队列，不重启任务；Visual 内不提供会话切换，需要先返回 Message，再使用左侧栏切换会话，随后手动进入 Visual |
 
 ## S2.11 Visual 执行视图
 
