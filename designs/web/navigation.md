@@ -131,7 +131,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | ← back | 页面：S3.2 模板列表 |
 | SAVE | 动作：POST /api/templates/save，正文、画布与改名在同一事务提交；若打开后的已保存内容发生变化，弹出 Template changed，Keep editing 保留当前编辑，Reload template 重新读取 |
 | + ADD STEP | 新增步骤后在 Type 选择类型，包括 Sub-template；END 为终点节点 |
-| 顶栏模板名 | 回到 Template level 面板，编辑 Entry、Inputs、Final reply、Limits 和 On abnormal exit |
+| 顶栏模板名 | 回到 Template level 面板，编辑 Entry、Final reply、Limits 和 On abnormal exit |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED 三个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
 | 步骤节点 · Follow-up prompts | human 步骤（有唯一 enum 输出条目时）在 Basic 页签逐项显示 value chip 与提示输入框；非空提示写入 `input_prompts[value]`，选中该值时同一等待切到对应提示的文本段。规格与定稿见 components.md 和 S3.3.12 |
 | 步骤节点 · Providers 候选（2026-11-14） | Basic 页签的候选区：旧单候选格式 = 四个平铺字段 + Add provider 按钮；列表写法 = 候选卡片（grip 拖拽调优先级 / 首行 default 标记 / 行删除 / 每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点执行者行显示第一家与候选总数 ×N。规格见 components.md「Providers 候选区」 |
@@ -227,7 +227,7 @@ Clicking a validation message or Locate selects the affected step and brings it 
 
 Settings → Templates → Add step → Type → Sub-template. Basic selects a saved template by name, with a search field and all pages of candidates. Edit template opens the referenced template. A modified draft offers Save and open, Discard and open, and Cancel; a failed save keeps the draft and displays the server message.
 
-Template level → Inputs declares names accepted by a template. In a sub-template step, I/O starts with Inputs, where the caller selects parent artifacts to append to the child user input. Input mapping follows it and maps declared names to a template input or parent artifact. A child with no declared names still shows Inputs. StepResponse consumption and custom outputs follow the mapping. Advanced contains Join, Mode and Format retries. Transition supports Always or Conditional using the parent step’s formatted outputs; internal child artifacts remain private. Missing references and unavailable requests keep the existing selections and mappings visible. Desktop and mobile use the same field order. Structured inputs errors locate I/O or Template level according to whether a step is identified.
+Template level does not offer a named inputs editor. Existing saved declarations remain available to legacy sub-template mappings, but authors add current input content at the calling sub-template step. In a sub-template step, I/O starts with Inputs, where the caller selects parent artifacts to append to the child user input. Legacy Input mapping follows it when the referenced template has saved declarations. A child with no declared names still shows Inputs. StepResponse consumption and custom outputs follow the mapping. Advanced contains Join, Mode and Format retries. Transition supports Always or Conditional using the parent step’s formatted outputs; internal child artifacts remain private. Missing references and unavailable requests keep the existing selections and mappings visible. Desktop and mobile use the same field order. Structured step input errors locate I/O.
 
 
 ### Transition history and sub-template outputs (Issue #249)

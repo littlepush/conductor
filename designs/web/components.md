@@ -275,7 +275,7 @@ S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error bo
 
 Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O begins with Inputs and the shared ArtifactPicker, then shows Field + Select rows for declared input mappings, the built-in StepResponse with Consume, and custom outputs in the ordinary format editor. Inputs remains available when the selected template declares no names. Advanced contains Join, Mode and Format retries. Selected inputs survive reference changes and explicit changes between agent, human and sub-template types; unsupported types clear them with the existing confirmation. Existing unsupported source fields survive an unchanged round trip.
 
-Template inputs use ListEditor. Empty declarations display `No inputs declared.`; a selected template without inputs displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
+Template level does not render a ListEditor for named inputs or the `No inputs declared.` empty state. Existing saved declarations remain readable for legacy sub-template mappings. A selected template without saved declarations displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
 
 
 ### Transition history and sub-template outputs (Issue #249)
