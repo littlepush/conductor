@@ -73,6 +73,45 @@ def make_template(**overrides) -> dict:
     return body
 
 
+def make_parallel_sub_template() -> dict:
+    """A parent with one sub-template branch and one ordinary parallel branch."""
+    return {
+        "name": "parallel-sub-template",
+        "entry": "root",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "root": {
+                "provider": "fake",
+                "config": "Start",
+                "routing": [{"when": True, "to": ["develop", "other"]}],
+            },
+            "develop": {
+                "type": "sub_template",
+                "template_ref": "Develop",
+                "template": {
+                    "name": "Develop",
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write",
+                            "routing": [{"when": True, "to": "review"}],
+                        },
+                        "review": {"provider": "fake", "config": "Review"},
+                    },
+                },
+                "routing": [{"when": True, "to": "done"}],
+            },
+            "other": {
+                "provider": "fake",
+                "config": "Other",
+                "routing": [{"when": True, "to": "done"}],
+            },
+            "done": {"provider": "fake", "config": "Done"},
+        },
+    }
+
+
 async def make_session(store: Store, session_id: str = "cs_r") -> None:
     await store.insert_session(session_id=session_id, created_at=now_ts())
 
@@ -690,6 +729,82 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None
     assert plan.start_step == "a"
+
+
+@pytest.mark.asyncio
+async def test_human_request_child_remains_extra_when_another_branch_is_pending(store) -> None:
+    """A pending sibling may be primary, but the completed child question must also resume."""
+    await make_session(store)
+    template = make_parallel_sub_template()
+    prev = await make_turn(
+        store,
+        "t1",
+        template=template,
+        status="completed",
+        error_code=None,
+        stop_reason="human_request",
+    )
+    root_job = await add_job(store, "t1", step_id="root", seq=1, status="completed")
+    parent_job = await add_job(store, "t1", step_id="develop", seq=2, status="cancelled")
+    await add_job(store, "t1", step_id="develop#1#write", seq=3, status="completed")
+    await add_activation(
+        store,
+        "t1",
+        seq=1,
+        wave_seq=1,
+        source_job_id=root_job,
+        target_step_id="other",
+        state="pending",
+    )
+    await add_activation(
+        store,
+        "t1",
+        seq=2,
+        wave_seq=1,
+        source_job_id=parent_job,
+        target_step_id="develop#1#write",
+        state="entered",
+    )
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "other"
+    assert plan.extra_starts == ["develop#1#write"]
+
+
+@pytest.mark.asyncio
+async def test_sub_template_parent_exclusion_uses_the_call_number(store) -> None:
+    """A child from call one does not exclude an unfinished parent job for call two."""
+    await make_session(store)
+    template = make_parallel_sub_template()
+    prev = await make_turn(store, "t1", template=template)
+    call_one = await add_job(store, "t1", step_id="develop", seq=1, status="cancelled")
+    call_two = await add_job(store, "t1", step_id="develop", seq=2, status="cancelled")
+    await add_job(store, "t1", step_id="develop#2#write", seq=3, status="completed")
+    await add_job(store, "t1", step_id="develop#1#write", seq=4, status="failed")
+    await add_activation(
+        store,
+        "t1",
+        seq=1,
+        wave_seq=1,
+        source_job_id=call_one,
+        target_step_id="develop#1#write",
+        state="entered",
+    )
+    await add_activation(
+        store,
+        "t1",
+        seq=2,
+        wave_seq=1,
+        source_job_id=call_two,
+        target_step_id="develop#2#write",
+        state="entered",
+    )
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "develop#1#write"
+    assert plan.extra_starts == ["develop"]
 
 
 # ---- Engine: starting from a disconnected step ----

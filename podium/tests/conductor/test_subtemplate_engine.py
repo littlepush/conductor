@@ -648,9 +648,19 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
         resumed_from=turn1,
     )
     runner2 = StepKeyedRunner(store)
-    runner2.submit_value = SubmitQueue({"work#1#review": ["approved"]})
-    runner2.script("step", "work#1#coding", (["code one"], "completed"))
-    runner2.script("step", "work#1#review", (["review one"], "completed"))
+    runner2.submit_value = SubmitQueue({"work#1#review": ["needs_changes", "approved"]})
+    runner2.script(
+        "step",
+        "work#1#coding",
+        (["code one"], "completed"),
+        (["rework one"], "completed"),
+    )
+    runner2.script(
+        "step",
+        "work#1#review",
+        (["review one"], "completed"),
+        (["review one again"], "completed"),
+    )
     runner2.script("step", "mr", (["merge request opened"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
     runner2.on_submit = engine.resolve_output_submit
@@ -670,6 +680,8 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
     jobs1 = await store.list_jobs_by_turn(turn1)
     jobs2 = await store.list_jobs_by_turn(turn2)
     assert [job["step_id"] for job in jobs2 if job["kind"] == "step"] == [
+        "work#1#coding",
+        "work#1#review",
         "work#1#coding",
         "work#1#review",
         "each",

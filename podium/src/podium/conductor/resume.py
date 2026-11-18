@@ -241,6 +241,27 @@ def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
     return str(job.get("status") or "") == "completed"
 
 
+def _sub_template_call_namespace(
+    job: dict[str, Any], activation_rows: list[dict[str, Any]]
+) -> str | None:
+    """Return the call namespace started by one sub-template parent job."""
+    job_id = str(job.get("job_id") or "")
+    step_id = str(job.get("step_id") or "")
+    prefix = f"{step_id}#"
+    if not job_id or not step_id:
+        return None
+    for row in activation_rows:
+        if str(row.get("source_job_id") or "") != job_id:
+            continue
+        target = str(row.get("target_step_id") or "")
+        if not target.startswith(prefix):
+            continue
+        call_ordinal, separator, _child_step = target[len(prefix) :].partition("#")
+        if call_ordinal and separator:
+            return f"{prefix}{call_ordinal}"
+    return None
+
+
 async def find_disconnected_steps(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
 ) -> tuple[list[str], list[str]]:
@@ -292,48 +313,51 @@ async def find_disconnected_steps(
         # extras alone never rescue a turn the primary reading gave up on
         return [], []
     # 3) The other broken branches (Task #235): last job per step, not completed,
-    # follow-up path still declared; order follows job seq. The criterion is the
-    # plain completed status — NOT goal_reached: the human-request special case
-    # (completed but the goal was not reached) belongs to the asking job, which
-    # the primary reading already picks as the start; applying it to siblings
-    # would re-run every step that had finished before the question
+    # follow-up path still declared; order follows job seq. A human-request turn
+    # also includes its last step job even when a pending activation from another
+    # branch became the primary start. Other completed siblings remain excluded.
     last_by_step: dict[str, dict[str, Any]] = {}
     for job in step_jobs:
         sid = str(job.get("step_id") or "")
         if sid:
             last_by_step[sid] = job
-    extras: list[str] = []
+    human_request_job_id = (
+        str(step_jobs[-1].get("job_id") or "")
+        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST and step_jobs
+        else None
+    )
+    candidates: list[tuple[str, dict[str, Any], tuple[dict, dict] | None]] = []
     for sid, job in last_by_step.items():
         if sid == start or not has_outgoing_transition(template, sid):
             continue
         resolved = _continuable_step(template, sid)
         if resolved is not None and resolved[1].get("type") == "for_each":
             continue
-        if str(job.get("status") or "") == "completed":
+        is_human_request_job = (
+            human_request_job_id is not None
+            and str(job.get("job_id") or "") == human_request_job_id
+        )
+        if str(job.get("status") or "") == "completed" and not is_human_request_job:
             continue
-        if (
-            resolved is not None
-            and resolved[1].get("type") == "sub_template"
-            and (
-                start.startswith(f"{sid}#")
-                or any(
-                    other != sid
-                    and other.startswith(f"{sid}#")
-                    and str(last_by_step[other].get("status") or "") != "completed"
-                    for other in last_by_step
-                )
-                or any(
-                    row.get("state") == "pending"
-                    and str(row.get("target_step_id") or "").startswith(f"{sid}#")
-                    for row in rows
-                )
-            )
-        ):
-            # A sub-template step whose call broke inside is continued through
-            # its primary broken child, another unfinished child, or its
-            # still-pending completion step. Re-entering the parent step would
-            # start the call again.
-            continue
+        candidates.append((sid, job, resolved))
+
+    recovered_steps = {start}
+    recovered_steps.update(sid for sid, _job, _resolved in candidates)
+    recovered_steps.update(
+        str(row.get("target_step_id") or "") for row in rows if row.get("state") == "pending"
+    )
+    extras: list[str] = []
+    for sid, job, resolved in candidates:
+        if resolved is not None and resolved[1].get("type") == "sub_template":
+            call_namespace = _sub_template_call_namespace(job, rows)
+            if call_namespace is not None and any(
+                step_id.startswith(f"{call_namespace}#") for step_id in recovered_steps
+            ):
+                # This exact call continues through one of its child steps or
+                # its pending return step. Starting its parent job again would
+                # create another call. A different call at the same parent
+                # position remains an extra start.
+                continue
         extras.append(sid)
     return [start], extras
 
