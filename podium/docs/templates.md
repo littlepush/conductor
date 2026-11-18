@@ -162,6 +162,9 @@ overwrite、缺省 always 可读，前端展示为 StepResponse）。产物名�
 接续场景（§8.5）的补充：新 turn 从断开步骤起跑时，「用户输入」是本次新输入，
 断开步骤的输入按自身 `extra_inputs` 声明**非消费地**取接续链上的继承值——断开
 步骤拿回的就是它上一环看到的东西（含它当时已消费过的 once 值）。
+恢复到旧子模板调用时，调用保存的原任务与选入内容另外放在「用户输入」段内的
+`# Saved Call Input` 小节，位于本次输入之后。本 turn 中执行的每个 agent 步骤
+都看到本次输入；新创建的子模板调用沿用现有拼接，不重复添加同一输入。
 
 返工不需要专门的返工提示词：审查步骤判「需修改」转回上游时，上游声明读
 `review-opinion` 条目（consume=once），回流后自然只看到新的审查意见。
@@ -407,6 +410,8 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 `extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. It does not add a runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
 
 Every agent step in that call receives the same assembled user input. A nested call inherits that text and appends only its own selected contents. The root turn input and sibling calls remain unchanged. The call job saves the assembled text as a standard text block before the child entry becomes active, and continuation follows the saved transition link and job id to restore the exact call. If a configured call has already entered its child flow but the saved text is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again. Calls without `extra_inputs` inherit the owning template's user input and keep the existing storage form.
+
+When a later turn resumes a saved call, each agent step receives that turn's user input first, followed by `# Saved Call Input` and the call's saved text. A call created in the current turn already contains that input and does not add it again. The same rule applies to nested calls and to later agent steps in the resumed turn; saved call text is not replaced or reread from current artifacts.
 
 **调用与 agent 历史**：每次进入该步骤都是一次独立调用，内部步骤、输入、产物、转移和激活记录使用独立命名空间（如 `work#1#coding`）。独立调用不要求新建 agent 历史。进入该步骤的 transition 使用 `conversation: "reuse"`（默认）时，各内部 agent 步骤沿用该调用位置上一次使用的各自历史；使用 `conversation: "new"` 时，整个子模板调用改用新的历史，所有内部步骤从新历史开始。子模板内部的 transition 也可以为自己的目标选择 New / Reuse。不同调用位置互不复用；同一个 Conductor session 的后续 turn 可以复用该位置的历史。整个调用仍在同一个 Conductor turn 内运行。
 
@@ -1031,7 +1036,9 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
   形成一条显式的接续链（两条 turn 记录都在，关联可查）；
 - 引擎**不从入口步骤开始，从断开步骤起**：
   - 断开步骤的 job **重跑**（它上一次没达成目标，重跑是接续的语义要求）；
-  - 三段拼接：「用户输入」= 本次新输入（通常含人工答案）；「输入信息」=
+  - 三段拼接：「用户输入」= 本次新输入（通常含人工答案）；若恢复到旧子模板调用，
+    后接 `# Saved Call Input` 和该调用保存的原任务及选入内容。本 turn 后续进入的
+    agent 步骤也携带本次输入，已在本 turn 新建的调用不重复拼接。「输入信息」=
     按断开步骤自身 `extra_inputs` 声明**非消费地**读接续链上的继承值（断开
     步骤拿回的正是它上一环看到的东西，含它当时已消费过的 once 值；没有隐式的
     来源 job 输出段，需要上游全文就读 `<step_id>.step_response`）；
