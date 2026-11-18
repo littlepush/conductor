@@ -505,6 +505,14 @@ an option prompt updates `input_prompts` without changing other step fields.
 Switching away from the human type explicitly removes the field, including a
 malformed original value.
 
+### Human enum edits (Issue #264)
+
+Renaming a value in the first enum output moves its follow-up prompt and default
+selection to the new value. Deleting a value removes those references. Reordering
+or inserting choices keeps prompts attached to their original values. Editing a
+follow-up prompt clears hidden choices left in older drafts and writes the
+current per-option prompt format.
+
 ### Template rename and validation errors (Issue #227)
 
 Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.

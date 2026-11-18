@@ -438,15 +438,36 @@ export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): Step
     step = { ...step, extra, source: step.source ? { ...step.source,
       edited: [...new Set([...(step.source.edited ?? []), ...Object.keys(raw)])] } : undefined };
   }
-  if (patch.outputs && step.type === "human" && step.inputPrompts) {
+  if (patch.outputs && step.type === "human") {
     const previousValues = firstEnumValuesForDraft(step.outputs);
     const nextValues = firstEnumValuesForDraft(patch.outputs);
-    const prompts: Record<string, string> = {};
-    nextValues.forEach((value, index) => {
-      const prompt = step.inputPrompts?.[value] ?? step.inputPrompts?.[previousValues[index]];
-      if (prompt !== undefined) prompts[value] = prompt;
-    });
-    patch = { ...patch, inputPrompts: prompts };
+    // A row edit replaces one value in place. Deletion and reordering must
+    // never transfer a prompt or default to the value now occupying that row.
+    const changedIndexes = previousValues.flatMap((value, index) => value !== nextValues[index] ? [index] : []);
+    const renameIndex = previousValues.length === nextValues.length && changedIndexes.length === 1
+      ? changedIndexes[0] : undefined;
+    const renamedFrom = renameIndex === undefined ? undefined : previousValues[renameIndex];
+    const renamedTo = renameIndex === undefined ? undefined : nextValues[renameIndex];
+    if (step.inputPrompts && patch.inputPrompts === undefined) {
+      const prompts: Record<string, string> = {};
+      for (const value of nextValues) {
+        const prompt = step.inputPrompts[value] ?? (value === renamedTo && renamedFrom !== undefined
+          ? step.inputPrompts[renamedFrom] : undefined);
+        if (prompt !== undefined) prompts[value] = prompt;
+      }
+      patch = { ...patch, inputPrompts: prompts };
+    }
+    if (step.defaultValue != null && patch.defaultValue === undefined) {
+      const defaultValue = step.defaultValue === renamedFrom ? renamedTo : step.defaultValue;
+      patch = { ...patch, defaultValue: defaultValue !== undefined && nextValues.includes(defaultValue) ? defaultValue : null };
+    }
+  }
+  if (step.type === "human" && patch.inputPrompts) {
+    // Editing a visible choice also removes stale selections from older drafts.
+    const values = firstEnumValuesForDraft(patch.outputs ?? step.outputs);
+    patch = { ...patch, inputPrompts: Object.fromEntries(
+      Object.entries(patch.inputPrompts).filter(([value]) => values.includes(value)),
+    ) };
   }
   const source = editedSource(step.source, patch);
   const next = { ...step, ...patch, source };

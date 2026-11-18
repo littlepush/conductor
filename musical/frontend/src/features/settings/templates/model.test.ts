@@ -595,6 +595,70 @@ describe("human per-option follow-up prompts", () => {
     },
   };
 
+  function editChoices(values: string[], overrides: Record<string, unknown> = {}) {
+    const draft = parseTemplateBody({
+      ...twoPhaseBody,
+      steps: { confirm: { ...twoPhaseBody.steps.confirm, ...overrides } },
+    });
+    const step = draft.steps[0];
+    draft.steps[0] = patchStepDraft(step, {
+      outputs: [{ ...step.outputs[0], format: { type: "enum", values } }],
+    });
+    return (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
+  }
+
+  it("migrates a renamed follow-up choice and removes legacy fields on edit", () => {
+    const step = editChoices(["通过", "Revise"], {
+      input_prompts: undefined, input_values: ["驳回"], input_config: "Explain",
+    });
+    expect(step.input_prompts).toEqual({ Revise: "Explain" });
+    expect(step).not.toHaveProperty("input_values");
+    expect(step).not.toHaveProperty("input_config");
+  });
+
+  it("removes a deleted choice without transferring its prompt to the next row", () => {
+    expect(editChoices(["驳回"], { input_prompts: { "通过": "Explain" } })).not.toHaveProperty("input_prompts");
+    expect(editChoices([])).not.toHaveProperty("input_prompts");
+  });
+
+  it("keeps prompts attached to their values when reordered or inserted", () => {
+    expect(editChoices(["驳回", "通过"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(editChoices(["New", "通过", "驳回"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+  });
+
+  it("drops stale prompt keys when the enum is explicitly edited", () => {
+    expect(editChoices(["通过", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
+      .toEqual({ Revise: "Explain" });
+  });
+
+  it("renames or clears a referenced default with the enum edit", () => {
+    expect(editChoices(["Approve", "驳回"], { default_value: "通过" }).default_value).toBe("Approve");
+    expect(editChoices(["驳回"], { default_value: "通过" })).not.toHaveProperty("default_value");
+  });
+
+  it("clears hidden old selections when a visible follow-up prompt is edited", () => {
+    const draft = parseTemplateBody({
+      ...twoPhaseBody,
+      steps: { confirm: { ...twoPhaseBody.steps.confirm, input_values: ["Missing"], input_config: "Explain", input_prompts: undefined } },
+    });
+    draft.steps[0] = patchStepDraft(draft.steps[0], {
+      inputPrompts: { ...draft.steps[0].inputPrompts, "驳回": "New prompt" },
+    });
+    const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step.input_prompts).toEqual({ "驳回": "New prompt" });
+    expect(step).not.toHaveProperty("input_values");
+    expect(step).not.toHaveProperty("input_config");
+  });
+
+  it("uses only the first enum when another output is edited", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    const step = draft.steps[0];
+    draft.steps[0] = patchStepDraft(step, {
+      outputs: [...step.outputs, { name: "extra", format: { type: "enum", values: ["Other"] }, updateMode: "overwrite" }],
+    });
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
+  });
+
   it("reads and saves input_prompts", () => {
     const draft = parseTemplateBody(twoPhaseBody);
     expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
