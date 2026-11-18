@@ -143,6 +143,12 @@ declared · input 形态等待期间，S2 主输入区整体切换为「人工�
 
 列表值编辑器：条目行 + 新增行。五种状态（静态、行悬浮、点击值进入编辑、底部新增行、拖拽排序）见 S3.3.3 定稿图。用在 S3.3 步骤检查面板的列表和枚举值编辑。
 
+### C / Additional Input Item — 760 × 560
+
+附加输入条目的状态画板，每个条目宽 344、高 190。条目依次显示序号、拖动手柄、上移、下移、删除、Source、Prompt title 和最终标题预览。首项的上移按钮和末项的下移按钮使用 disabled 样式；键盘用户可以通过移动按钮完成与拖动相同的排序操作。
+
+Prompt title 未填写时，输入框只显示 `Add a descriptive title` placeholder，不把来源 key 当成输入值；预览使用来源 key，并显示 `Using artifact name. Add a descriptive title.`。保存错误使用 `err` 描边和服务端错误文案。预览显示最终传入 prompt 的标题文本，ASCII 标点带反斜杠转义。定稿图为 [C-Additional_Input_Item.png](components/C-Additional_Input_Item.png)。
+
 ## 模板编辑器右栏面板组件（S3.3）
 
 （2026-11-11 增补，Issue #121 / #122：右栏三面板集中改版的版式基准；S3.3 / S3.3.1 / S3.3.2 定稿图待 Penpot 回流，回流前以本节规格 + 偏差清单 visual/calibration/issue121 为准。）

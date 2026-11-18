@@ -87,6 +87,7 @@
 | `C-Composer-Human_Takeover.png` | 800 × 158 | 人工步骤输入区 |
 | `C-Human_Banner-Declared_Input.png` | 760 × 154 | 人工输入步骤提示 |
 | `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | 人工枚举选择 |
+| `C-Additional_Input_Item.png` | 760 × 560 | 附加输入条目的首项、末项、缺省标题和保存错误状态 |
 
 ## 使用规则
 
@@ -139,6 +140,8 @@ S3.3.6 places the ordered Additional inputs list before declared-name Input mapp
 Penpot board `ff478610-3b95-8076-8008-f73aa339d51d`, exported as [S3.3.13-additional-inputs-editor.png](screens/S3.3.13-additional-inputs-editor.png), defines the ordered additional-input list shared by agent, human and sub-template steps. It includes two selected inputs, source keys, editable prompt titles, generated heading previews, move and remove actions, the empty state, the artifact-name fallback, the save error, a long value and the 390 px layout.
 
 The S3.3.6 sub-template I/O board uses the same list before Input mapping. Its export now has a height of 890 px so both ordered items and the existing output controls remain visible.
+
+The agent board `613007c9-e650-8079-8008-ded9ec6a825b` and human board `613007c9-e650-8079-8008-ded64dbd98c9` show the same ordered list in their I/O columns. The component board `ff478610-3b95-8076-8008-f73e9999cca3`, exported as [C-Additional_Input_Item.png](components/C-Additional_Input_Item.png), defines the first-item, last-item, missing-title and save-error states.
 
 Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 
