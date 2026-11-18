@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from aiohttp import web
 
@@ -48,6 +49,7 @@ from podium.serializers import (
     message_to_api,
     waiting_request_to_api,
 )
+from podium.store import Store
 from podium.turn_manager import (
     InvalidPromptBlock,
     ProviderMissing,
@@ -62,8 +64,10 @@ logger = logging.getLogger("podium.api.turns")
 
 
 async def _job_views(
-    store, jobs: list[dict], redaction_secrets: list[tuple[str, str]]
-) -> list[dict]:
+    store: Store,
+    jobs: list[dict[str, Any]],
+    redaction_secrets: list[tuple[str, str]],
+) -> list[dict[str, Any]]:
     """Serialize one turn's jobs after loading completed transition facts once."""
     if not jobs:
         return []

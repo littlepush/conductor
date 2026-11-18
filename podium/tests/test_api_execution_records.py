@@ -17,6 +17,7 @@ import pytest
 
 from conftest import make_session, running_podium
 from podium.conductor.renderer import build_prompt_display_copy
+from podium.store import Store
 
 SERVER_ADDRESS = "http://127.0.0.1:4099"
 
@@ -287,12 +288,12 @@ async def test_jobs_list_carries_execution_fields(podium_config, monkeypatch) ->
         batch_calls = 0
         individual_calls = 0
 
-        async def counted_completed_job_ids(store, requested_turn_id: str) -> set[str]:
+        async def counted_completed_job_ids(store: Store, requested_turn_id: str) -> set[str]:
             nonlocal batch_calls
             batch_calls += 1
             return await original_completed_job_ids(store, requested_turn_id)
 
-        async def counted_completed_job(store, requested_turn_id: str, job_id: str) -> bool:
+        async def counted_completed_job(store: Store, requested_turn_id: str, job_id: str) -> bool:
             nonlocal individual_calls
             individual_calls += 1
             return False
