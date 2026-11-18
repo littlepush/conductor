@@ -186,6 +186,32 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(screen.getByText(/startup input is delivered only to its starting execution/)).toBeTruthy();
   });
 
+  it("keeps a legacy output named OriginalRequirement as a declared artifact", () => {
+    const onPatchStep = vi.fn();
+    const writer = stepDraft("writer", [
+      {
+        name: "OriginalRequirement",
+        format: { type: "string" },
+        updateMode: "overwrite",
+      },
+    ]);
+    const reader = stepDraft("reader");
+    render(
+      <IoTab
+        draft={draftWith([writer, reader])}
+        step={reader}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(
+      screen.getByRole("option", { name: /OriginalRequirementfrom writer/ }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Original requirementfrom Turn input/ })).toBeNull();
+    expect(screen.queryByText(/read the task's initial request/)).toBeNull();
+  });
+
   it("agent 步骤：Outputs 首行渲染 StepResponse 只读行，无编辑 / 删除入口", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
     expect(screen.getByText("StepResponse")).toBeTruthy();

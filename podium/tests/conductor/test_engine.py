@@ -342,8 +342,8 @@ async def test_current_turn_input_only_reaches_starting_agent(store) -> None:
     )
 
     prompts = {item["step"]: item["prompt"] for item in runner.executions}
-    assert "# User Input\nStart this turn" in prompts["a"]
-    assert "# User Input" not in prompts["b"]
+    assert "# Current Turn Input\nStart this turn" in prompts["a"]
+    assert "# Current Turn Input" not in prompts["b"]
     assert "Start this turn" not in prompts["b"]
 
 
@@ -393,7 +393,7 @@ async def test_original_requirement_deduplicates_same_source_input_and_attachmen
     jobs = await store.list_jobs_by_turn(turn_id)
     prompt_blocks = json.loads(jobs[0]["prompt_json"])
     delivered = "\n".join(str(block.get("text", "")) for block in prompt_blocks)
-    assert "# User Input" not in delivered
+    assert "# Current Turn Input" not in delivered
     assert "## OriginalRequirement\nOriginal request" in delivered
     assert delivered.count("file:///work/spec.md") == 1
 
@@ -503,6 +503,7 @@ async def test_sub_template_call_keeps_turn_input_out_of_shared_materials(store)
                         "write": {
                             "provider": "fake",
                             "config": "Write",
+                            "extra_inputs": [ORIGINAL_REQUIREMENT_ARTIFACT],
                             "routing": [{"when": True, "to": "review"}],
                         },
                         "review": {"provider": "fake", "config": "Review"},
@@ -528,13 +529,15 @@ async def test_sub_template_call_keeps_turn_input_out_of_shared_materials(store)
     review_text = "\n".join(block.get("text", "") for block in by_step["work#0#review"])
     assert "Original request" in call_text
     assert "Continue this turn" not in call_text
-    assert "# User Input\nContinue this turn" in write_text
+    assert "# Current Turn Input\nContinue this turn" in write_text
     assert "## OriginalRequirement\nOriginal request" in write_text
+    assert write_text.count("## OriginalRequirement\nOriginal request") == 1
     assert write_text.count("file:///work/original.md") == 1
     assert write_text.count("file:///work/current.md") == 2
-    assert "# User Input" not in review_text
+    assert "# Current Turn Input" not in review_text
     assert "Continue this turn" not in review_text
     assert "## OriginalRequirement\nOriginal request" in review_text
+    assert review_text.count("## OriginalRequirement\nOriginal request") == 1
     assert review_text.count("file:///work/original.md") == 1
     assert "file:///work/current.md" not in review_text
 
@@ -949,10 +952,10 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
     # inputs either (no implicit previous-output section since the dataflow upgrade) —
     # a's output lives in the built-in entry (a.step_response), readable without declaration
     assert runner.executions[0]["prompt"] == (
-        "# User Input\n用户输入\n\n# What You Are To Do\n做 A"
+        "# Current Turn Input\n用户输入\n\n# What You Are To Do\n做 A"
     )
     assert runner.executions[1]["prompt"] == (
-        "# User Input\n用户输入\n\n# What You Are To Do\n做 B"
+        "# Current Turn Input\n用户输入\n\n# What You Are To Do\n做 B"
     )
     auto = await store.get_artifact(turn_id, "a.step_response")
     assert auto is not None and auto["content"] == "A 的输出" and auto["consume"] == "always"
@@ -1895,7 +1898,9 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     # Step job: the four-section text block first, the hint last (provider = step-level, step line rendered)
     step_blocks = json.loads(jobs[0]["prompt_json"])
-    assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith("# User Input")
+    assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith(
+        "# Current Turn Input"
+    )
     assert step_blocks[-2]["text"] == f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"
     hint = step_blocks[-1]
     assert "managed by Conductor" in hint["text"] and "fake2" in hint["text"]
@@ -3501,9 +3506,9 @@ async def test_provider_switch_appends_continuation_note(store) -> None:
     second_prompt_blocks = json.loads(jobs[1]["prompt_json"])
     # 第一次尝试无接续说明；原任务文本是第一个块
     assert "# Continuation Note" not in first_prompt_blocks[0]["text"]
-    assert first_prompt_blocks[0]["text"].startswith("# User Input")
+    assert first_prompt_blocks[0]["text"].startswith("# Current Turn Input")
     # 第二次尝试：接续说明是独立块，位于原任务之后、执行规则与环境信息之前
-    assert second_prompt_blocks[0]["text"].startswith("# User Input")
+    assert second_prompt_blocks[0]["text"].startswith("# Current Turn Input")
     note_index = next(
         index
         for index, block in enumerate(second_prompt_blocks)

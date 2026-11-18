@@ -1,6 +1,6 @@
 """Assembler and formatter prompt generation tests (design doc §4.1 / §4.4.3 / §10 C0).
 
-Coverage: the three sections' values and fixed headings (user input / 输入信息 /
+Coverage: the three sections' values and fixed headings (current turn input / 输入信息 /
 你要做的事情), no readable inputs omitting the 输入信息 section, multiple keys
 rendered in declaration order with the full content, the 1 MiB oversize failure
 (prompt_assembly_error), the authoritative formatter prompt text asserted
@@ -32,14 +32,14 @@ def test_full_three_sections_exact_layout() -> None:
         extra_inputs=[("plan", "方案正文")],
     )
     assert prompt == (
-        f"# User Input\n{USER_INPUT}\n\n# Input Data\n## plan\n方案正文\n\n# What You Are To Do\n{CONFIG}"
+        f"# Current Turn Input\n{USER_INPUT}\n\n# Input Data\n## plan\n方案正文\n\n# What You Are To Do\n{CONFIG}"
     )
 
 
 def test_no_readable_inputs_omits_section() -> None:
     """Without readable inputs: the 输入信息 section is omitted entirely (no dangling heading)."""
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG)
-    assert prompt == f"# User Input\n{USER_INPUT}\n\n# What You Are To Do\n{CONFIG}"
+    assert prompt == f"# Current Turn Input\n{USER_INPUT}\n\n# What You Are To Do\n{CONFIG}"
     assert "# Input Data" not in prompt
     # An explicit empty list is omitted as well
     prompt2 = render_step_prompt(user_input=USER_INPUT, config=CONFIG, extra_inputs=[])
@@ -77,10 +77,10 @@ def test_oversize_prompt_names_offending_section() -> None:
     big = "字" * (
         1024 * 1024
     )  # a 1 MiB body alone is already over the limit (headings and blank lines add more)
-    # A single oversize section: the message contains that section's name (user input / what you are to do) and its size
+    # A single oversize section: the message contains that section's name and its size.
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input=big, config=CONFIG)
-    assert "user input" in exc_info.value.message
+    assert "current turn input" in exc_info.value.message
     assert "bytes" in exc_info.value.message
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input="x", config=big)
@@ -244,7 +244,7 @@ def test_bridge_sections_omits_empty_result() -> None:
 
 
 def test_sugared_single_prompt_layout() -> None:
-    """The sugared single bridge prompt: user input + the previous turn's result + the background note (no config section)."""
+    """The sugared single bridge prompt: current input, previous result, and background note."""
     from podium.conductor.renderer import render_sugared_single_prompt
 
     assert render_sugared_single_prompt(
@@ -252,7 +252,7 @@ def test_sugared_single_prompt_layout() -> None:
         prev_response="A 的工作结果",
         history_url="http://h/api/sessions/cs_x/messages",
     ) == (
-        "# User Input\n换人后的输入\n"
+        "# Current Turn Input\n换人后的输入\n"
         "\n# Result Of The Previous Turn\nA 的工作结果\n"
         "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
         "To see the full conversation history before this turn, call GET http://h/api/sessions/cs_x/messages"
@@ -268,7 +268,7 @@ def test_step_prompt_bridge_inserted_after_user_input() -> None:
         bridge_text="# Result Of The Previous Turn\nX\n\n# Background Note\n说明文字",
     )
     assert prompt == (
-        "# User Input\n编排输入\n"
+        "# Current Turn Input\n编排输入\n"
         "\n# Result Of The Previous Turn\nX\n\n# Background Note\n说明文字\n"
         "\n# What You Are To Do\n做 A"
     )

@@ -573,7 +573,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     assert "develop the feature" not in resumed_prompt
     assert "review the remaining changes" in resumed_prompt
     assert "## plan.step_response\nthe todos" in resumed_prompt
-    assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
+    assert resumed_prompt.startswith("# Current Turn Input\nreview the remaining changes")
     assert "# Saved Call Input" not in resumed_prompt
     assert resumed_prompt.count("review the remaining changes") == 1
     for step_id in ("work#2#coding", "work#2#review", "mr"):
@@ -708,7 +708,7 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
             "mr",
         }:
             prompt = json.loads(job["prompt_json"])[0]["text"]
-            assert prompt.startswith("# User Input\nuse approach three")
+            assert prompt.startswith("# Current Turn Input\nuse approach three")
             assert prompt.count("use approach three") == 1
     coding_prompt = json.loads(jobs2[0]["prompt_json"])[0]["text"]
     assert "# Saved Call Input" not in coding_prompt
@@ -1101,6 +1101,128 @@ async def test_nested_calls_append_only_their_selected_inputs(store) -> None:
     assert prompt.count("Analysis input") == 1
     assert "## prepare.step_response\nPrepared input" in prompt
     assert "## analyze.step_response\nAnalysis input" in prompt
+
+
+@pytest.mark.asyncio
+async def test_nested_resume_restores_shared_materials_once(store) -> None:
+    template = {
+        "name": "Nested",
+        "entry": "prepare",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "prepare": {
+                "provider": "fake",
+                "config": "Prepare",
+                "routing": [{"when": True, "to": "outer"}],
+            },
+            "outer": {
+                "type": "sub_template",
+                "template_ref": "Outer",
+                "extra_inputs": ["prepare.step_response"],
+                "template": {
+                    "entry": "analyze",
+                    "steps": {
+                        "analyze": {
+                            "provider": "fake",
+                            "config": "Analyze",
+                            "routing": [{"when": True, "to": "inner"}],
+                        },
+                        "inner": {
+                            "type": "sub_template",
+                            "template_ref": "Inner",
+                            "extra_inputs": ["analyze.step_response"],
+                            "template": {
+                                "entry": "write",
+                                "steps": {
+                                    "write": {
+                                        "provider": "fake",
+                                        "config": "Write",
+                                        "routing": [{"when": True, "to": "finish"}],
+                                    },
+                                    "finish": {"provider": "fake", "config": "Finish"},
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    turn1 = new_turn_id()
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="Nested",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    runner = StepKeyedRunner(store)
+    runner.script("step", "prepare", (["Prepared input"], "completed"))
+    runner.script("step", "outer#1#analyze", (["Analysis input"], "completed"))
+    runner.script("step", "outer#1#inner#1#write", ([], "failed"))
+    row1 = await run_engine(store, template, turn1, runner)
+    assert row1["status"] == "failed"
+
+    inner_call_job = next(
+        job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "outer#1#inner"
+    )
+    material_rows = [
+        row
+        for row in json.loads(inner_call_job["inputs_json"])
+        if row.get("material_scope") == "call"
+    ]
+    assert [(row["kind"], row["display_name"]) for row in material_rows] == [
+        ("inherited", "prepare.step_response"),
+        ("extra", "analyze.step_response"),
+    ]
+
+    plan, reason = await decide_resume(
+        store,
+        template=template,
+        prev_turn=row1,
+        new_turn_id="next",
+    )
+    assert plan is not None, reason
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.script("step", "outer#1#inner#1#write", (["Written"], "completed"))
+    runner2.script("step", "outer#1#inner#1#finish", (["Finished"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    runner2.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed", row2
+    resumed_prompt = runner2.executions[0]["prompt"]
+    assert resumed_prompt.count("## prepare.step_response\nPrepared input") == 1
+    assert resumed_prompt.count("## analyze.step_response\nAnalysis input") == 1
 
 
 @pytest.mark.asyncio

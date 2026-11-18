@@ -119,7 +119,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 `config` 与「读写哪些 key」的声明：
 
 ```
-# User Input
+# Current Turn Input
 {仅本 turn 的起始执行收到的当前输入 N}
 
 # Input Data
@@ -134,12 +134,13 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 ```
 
 当前 turn 输入记为 N。发布时保存的 startup path 决定哪些 agent 是本轮起始
-执行；只有这些 agent 收到 `# User Input`。同一条 path 上的后续步骤、回流步骤
+执行；只有这些 agent 收到 `# Current Turn Input`。同一条 path 上的后续步骤、回流步骤
 和子模板内的后续步骤不重复收到 N。`OriginalRequirement` 是系统提供的只读
 输入 O，内容来自该任务首次接受时的用户文本；模板步骤可在 `extra_inputs` 中
 显式选择它，无需在模板内声明写入方。O 在子模板内保持原名，不添加调用命名
 空间。若起始步骤同时选择 O，且 O 与 N 来自同一个 turn，则只渲染
-`## OriginalRequirement`，省略重复的 `# User Input`。
+`## OriginalRequirement`，省略重复的 `# Current Turn Input`。
+父调用与步骤自身都选择 `OriginalRequirement` 时，输入信息中也只渲染一份。
 
 附件跟随来源投递：收到 N 的起始执行收到 N 的附件，选择 O 的步骤收到 O 的
 附件；同一个来源同时作为 O 和 N 时只附加一次。未选择对应来源的步骤不收到其
@@ -420,7 +421,7 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 
 `extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. Present selected contents become explicit shared materials in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. `OriginalRequirement` keeps its system name; other child keys use the existing runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
 
-Every agent step in that call receives the same explicit shared materials under `# Input Data`. A nested call inherits those materials and appends only its own selections. The current turn input is not part of shared call content; it is delivered separately only to the call's starting execution. The root turn input and sibling calls remain unchanged. The call job saves a structured source snapshot and a readable text block before the child entry becomes active. Continuation follows the saved transition link and job id to restore that snapshot. If a configured call has already entered its child flow but the saved snapshot is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again.
+Every agent step in that call receives the same explicit shared materials under `# Input Data`. A nested call inherits those materials and appends only its own selections. The current turn input is not part of shared call content; it is delivered separately only to the call's starting execution. The root turn input and sibling calls remain unchanged. The call job saves the complete shared-material snapshot, including whether each entry was inherited or selected by this call, plus a readable text block before the child entry becomes active. Continuation restores that complete snapshot without appending the outer call again. If a configured call has already entered its child flow but the saved snapshot is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again.
 
 When a later turn resumes a saved call, the resumed starting execution receives that turn's N, followed by the restored shared materials. Later agent steps receive only the shared materials. Saved sources are not replaced or reread from current artifacts. Legacy call jobs without the structured snapshot retain the earlier `# Saved Call Input` behavior.
 

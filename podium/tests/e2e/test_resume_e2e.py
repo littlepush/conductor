@@ -385,7 +385,7 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         # The disconnected step is the entry step: it declares no inputs, and the 输入信息 section is omitted entirely
         prompt = read_prompt(prompt_dir, "ask")
         assert "# Input Data" not in prompt
-        assert "# User Input" in prompt
+        assert "# Current Turn Input" in prompt
         assert "再来一次" in prompt
 
 

@@ -200,7 +200,7 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         # + the environment hint (step line); the user-input section is rendered with the rewritten uri
         dispatched = read_prompt(prompt_dir, "a")
         assert len(dispatched) == 4
-        assert dispatched[0]["text"].startswith(f"# User Input\n{final_uri}\n按模板推进")
+        assert dispatched[0]["text"].startswith(f"# Current Turn Input\n{final_uri}\n按模板推进")
         assert dispatched[1] == {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
@@ -316,7 +316,7 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         # (referencing the final path) + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 4
-        assert dispatched[0]["text"].startswith("# User Input\n任务B")
+        assert dispatched[0]["text"].startswith("# Current Turn Input\n任务B")
         assert "# Result Of The Previous Turn\nA 的工作结果" in dispatched[0]["text"]
         assert dispatched[1] == {
             "type": "text",

@@ -27,11 +27,9 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
   // key → 显示名：声明条目显示 key 本身，内置条目显示友好名（执行输出 / 提交文本）
   const keyLabel = new Map<string, string>();
   const declaredWriter = new Map<string, string>();
-  keyLabel.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Original requirement");
-  declaredWriter.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Turn input");
   for (const step of others) {
     for (const entry of step.outputs) {
-      if (entry.name !== "" && !keyLabel.has(entry.name)) {
+      if (entry.name !== "") {
         keyLabel.set(entry.name, entry.name);
         declaredWriter.set(entry.name, step.id);
       }
@@ -44,6 +42,11 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
     keyLabel.set(name, name);
     declaredWriter.set(name, "Template input");
   }
+  const originalRequirementIsDeclared = keyLabel.has(ORIGINAL_REQUIREMENT_ARTIFACT);
+  if (!originalRequirementIsDeclared) {
+    keyLabel.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Original requirement");
+    declaredWriter.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Turn input");
+  }
   const stale = values.filter((key) => !keyLabel.has(key));
   const available = [...keyLabel.keys()].filter((key) => !values.includes(key));
 
@@ -54,7 +57,11 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
           {values.map((key) => (
             <Chip
               key={key}
-              label={key === ORIGINAL_REQUIREMENT_ARTIFACT ? keyLabel.get(key) ?? key : key}
+              label={
+                key === ORIGINAL_REQUIREMENT_ARTIFACT && !originalRequirementIsDeclared
+                  ? keyLabel.get(key) ?? key
+                  : key
+              }
               selected
               dot={keyLabel.has(key) ? "none" : "err"}
               onClick={() => onChange(values.filter((item) => item !== key))}
@@ -78,9 +85,11 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
         values.length === 0 &&
         stale.length === 0 && <div className="text-note">No artifacts available — declare an Artifact in another step first.</div>
       )}
-      <div className="text-note">
-        Select Original requirement to read the task&apos;s initial request.
-      </div>
+      {!originalRequirementIsDeclared && (
+        <div className="text-note">
+          Select Original requirement to read the task&apos;s initial request.
+        </div>
+      )}
       <div className="text-note">
         The current turn&apos;s startup input is delivered only to its starting execution.
       </div>

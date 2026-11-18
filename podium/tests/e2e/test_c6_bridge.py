@@ -205,7 +205,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         text = prompt[0]["text"]
         # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
-            "# User Input\n换人后的输入\n"
+            "# Current Turn Input\n换人后的输入\n"
             "\n# Result Of The Previous Turn\nA 的工作结果\n"
             "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
             f"To see the full conversation history before this turn, call GET {pod.base_url}"
@@ -254,7 +254,7 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# User Input\n编排输入\n"
+                    "# Current Turn Input\n编排输入\n"
                     "\n# Result Of The Previous Turn\nsingle 的交付\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
@@ -298,7 +298,7 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# User Input\n切回对话\n"
+                    "# Current Turn Input\n切回对话\n"
                     "\n# Result Of The Previous Turn\n编排的最终交付\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
@@ -337,7 +337,10 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
         # The second entry prompt: the four-section entry form (only user input + config, no
         # bridging section) + the environment hint (the turn id of the second run)
         assert prompt == [
-            {"type": "text", "text": "# User Input\n编排输入\n\n# What You Are To Do\n做 A"},
+            {
+                "type": "text",
+                "text": "# Current Turn Input\n编排输入\n\n# What You Are To Do\n做 A",
+            },
             async_work_rule_block(),
             env_hint(pod, session_id, turn_id, step_id="a"),
         ]
@@ -432,7 +435,7 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# User Input\n编排输入\n"
+                    "# Current Turn Input\n编排输入\n"
                     "\n# Result Of The Previous Turn\nT 的交付\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"
@@ -504,4 +507,4 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         prompt = read_prompt(prompt_dir, "b")
         assert "# Result Of The Previous Turn" not in prompt[0]["text"]
         assert "# Background Note" in prompt[0]["text"]
-        assert "# User Input\n编排输入" in prompt[0]["text"]
+        assert "# Current Turn Input\n编排输入" in prompt[0]["text"]

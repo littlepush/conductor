@@ -1004,8 +1004,9 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
   `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
   的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
   与 step job 的 §10.4 口径对齐。A sub-template call with `extra_inputs` is the
-  non-agent exception: its call job stores a readable `# Input Data` block and a
-  structured source snapshot. Current turn input is not stored as shared call
+  non-agent exception: its call job stores a readable `# Input Data` block and the
+  complete shared-material snapshot, with inherited and locally selected entries
+  identified separately. Current turn input is not stored as shared call
   content. Continuation restores the exact explicit materials through the saved
   transition link and `from_job_id` instead of reading parent artifacts again.
 - **查询引导**：只指向只读 GET 端点（§5），不暴露写端点与令牌；部署配置了

@@ -1016,7 +1016,7 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     # The entry step is not rerun: starting from the disconnected step
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
-    assert "# User Input\n新的答案" in prompt
+    assert "# Current Turn Input\n新的答案" in prompt
     assert "## a.step_response\nA 的输出" in prompt
     # The path after the disconnected step advances as usual (c reads b's built-in entry)
     assert "## b.step_response\nB 的输出" in runner.prompts[1][1]
@@ -1052,7 +1052,7 @@ async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
         resume_plan=plan,
     )
     assert "# Input Data" not in runner.prompts[0][1]
-    assert "# User Input\n新的答案" in runner.prompts[0][1]
+    assert "# Current Turn Input\n新的答案" in runner.prompts[0][1]
 
 
 @pytest.mark.asyncio
