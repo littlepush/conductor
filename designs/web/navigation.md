@@ -8,7 +8,7 @@
 | --- | --- |
 | S1 打开会话弹窗 | 新建空白 / 打开历史 双页签 |
 | S2 任务执行台 | 主界面（S2.1 / S2.2 / S2.3 / S2.4 是 running / completed / failed / 空白 draft 四个状态变体，S2.5 – S2.8 是折叠、文件查看、终端面板状态） |
-| S2.11 Visual 执行视图 | 会话头的 MESSAGE / VISUAL 切换进入；普通状态共用输入区，人工等待时 OPEN MESSAGE 返回 Message 处理 |
+| S2.11 Visual 执行视图 | 会话头的 MESSAGE / VISUAL 切换进入；普通状态共用输入区，人工等待时 OPEN MESSAGE 返回 Message 处理；窄屏的 Messages 与 Turn info 入口分别打开底部抽屉 |
 | S3 设置中心 | 外观（= Appearance） |
 | S3.1 服务器管理 | |
 | S3.2 模板列表 | |

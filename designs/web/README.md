@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 39 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 52 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
 | `components/` | 21 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -44,9 +44,13 @@
 | `S2.7-console-terminal.png` | 任务执行台：底部终端面板（高 280） |
 | `S2.8-console-markdown-preview.png` | 任务执行台：文件查看抽屉（Markdown 预览） |
 | `S2.9-console-sidebar-empty.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
-| `S2.11-visual-running.png` | 任务执行台 Visual 模式：执行中、输出块轨迹、完成记录与 Turn info |
+| `S2.11-visual-running.png` | 任务执行台 Visual 模式：执行中、输出块轨迹、独立消息卡片、固定结果入口与完整 Turn info 执行列表 |
 | `S2.11.1-visual-waiting.png` | 任务执行台 Visual 模式：等待人工输入与 Open Message 入口 |
 | `S2.11.2-visual-narrow.png` | 任务执行台 Visual 模式：390 × 844 窄屏布局 |
+| `S2.11.3-visual-composer-states.png` | Visual 输入区：空闲空草稿、空闲有草稿、执行中空草稿、执行中有草稿四种状态 |
+| `S2.11.4-visual-accessibility.png` | Visual 键盘焦点、暂停跟随、新消息入口及减少动态效果说明 |
+| `S2.11.5-visual-narrow-messages.png` | Visual 390 × 844 窄屏 Messages 抽屉 |
+| `S2.11.6-visual-narrow-turn-info.png` | Visual 390 × 844 窄屏 Turn info 抽屉与执行列表 |
 | `S3-settings.png` | 设置中心：外观（皮肤卡、密度） |
 | `S3.1-settings-servers.png` | 设置：服务器管理列表 |
 | `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |
@@ -96,6 +100,18 @@
 2. 颜色、字体、圆角、常用间距必须取自 `design-tokens.md` 对应的 CSS 变量；画板明确标出的尺寸与位置可按该文件的数值规则写入 CSS。
 3. 控件的默认态和交互状态必须遵守 `design-spec.md` 里的控件规范。
 4. 新增或改动页面、控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。滚动区域必须按 `design-spec.md` 的统一组件实现。
+
+### S2.11 Visual 画板
+
+| 画板 | Penpot ID | 导出图 |
+| --- | --- | --- |
+| Running and queue | `5692d1be-897c-80fe-8008-f5d2b60579b5` | `screens/S2.11-visual-running.png` |
+| Waiting and Open Message | `5692d1be-897c-80fe-8008-f5d2b7c9306a` | `screens/S2.11.1-visual-waiting.png` |
+| Narrow screen | `5692d1be-897c-80fe-8008-f5d2b97543b2` | `screens/S2.11.2-visual-narrow.png` |
+| Composer states | `e0a5f27e-c432-8029-8008-f6b693539bad` | `screens/S2.11.3-visual-composer-states.png` |
+| Keyboard and reading | `e0a5f27e-c432-8029-8008-f6b6a3233dc3` | `screens/S2.11.4-visual-accessibility.png` |
+| Narrow messages | `e0a5f27e-c432-8029-8008-f6b6dfe9548b` | `screens/S2.11.5-visual-narrow-messages.png` |
+| Narrow turn info | `e0a5f27e-c432-8029-8008-f6b6e18bf67c` | `screens/S2.11.6-visual-narrow-turn-info.png` |
 
 
 ## Providers 候选区补充（多 provider 顺序切换，2026-11-14）
