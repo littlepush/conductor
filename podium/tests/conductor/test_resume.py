@@ -814,6 +814,54 @@ async def test_human_request_child_is_primary_when_another_job_was_created_later
 
 
 @pytest.mark.asyncio
+async def test_terminal_human_request_uses_unfinished_parallel_branch(store) -> None:
+    """A terminal question does not prevent another unfinished branch from continuing."""
+    await make_session(store)
+    template = {
+        "name": "terminal-question-parallel",
+        "entry": "root",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "root": {
+                "provider": "fake",
+                "config": "Start",
+                "routing": [{"when": True, "to": ["ask", "work", "finished"]}],
+            },
+            "ask": {"provider": "fake", "config": "Ask"},
+            "work": {
+                "provider": "fake",
+                "config": "Work",
+                "routing": [{"when": True, "to": "done"}],
+            },
+            "finished": {
+                "provider": "fake",
+                "config": "Finished",
+                "routing": [{"when": True, "to": "done"}],
+            },
+            "done": {"provider": "fake", "config": "Done"},
+        },
+    }
+    prev = await make_turn(
+        store,
+        "t1",
+        template=template,
+        status="completed",
+        error_code=None,
+        stop_reason="human_request",
+    )
+    asking_job = await add_job(store, "t1", step_id="ask", seq=1, status="completed")
+    await store.update_job(asking_job, stop_reason="human_request")
+    await add_job(store, "t1", step_id="work", seq=2, status="cancelled")
+    await add_job(store, "t1", step_id="finished", seq=3, status="completed")
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+
+    assert plan is not None, reason
+    assert plan.start_step == "work"
+    assert plan.extra_starts == []
+
+
+@pytest.mark.asyncio
 async def test_sub_template_parent_exclusion_uses_the_call_number(store) -> None:
     """A child from call one does not exclude an unfinished parent job for call two."""
     await make_session(store)

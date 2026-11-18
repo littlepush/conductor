@@ -270,9 +270,11 @@ async def find_disconnected_steps(
     The primary reading: the start step = the first
     continuable target of unconsumed pending activations (registration order),
     else the job that recorded a human-request close, or the last step job for
-    other abnormal endings. The selected job must still have a follow-up path
-    (the T2-split extension and the for_each same-entry rule live here). The
-    remaining pending targets are NOT part of the plan — the engine's
+    other abnormal endings. The selected job must still have a follow-up path.
+    When a human-request job is terminal, another unfinished step with a
+    follow-up path becomes the start instead (the T2-split extension and the
+    for_each same-entry rule live here). The remaining pending targets are NOT
+    part of the plan — the engine's
     pending-activation restore path re-enters them with their arrival payloads
     (decision #21).
 
@@ -322,6 +324,21 @@ async def find_disconnected_steps(
             )
         ):
             start = primary_sid
+        if start is None and exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST:
+            # A terminal question cannot continue itself, but it must not hide
+            # another interrupted branch that can still make progress.
+            for job in reversed(step_jobs):
+                job_id = str(job.get("job_id") or "")
+                if job_id in human_request_job_ids or str(job.get("status") or "") == "completed":
+                    continue
+                step_id = str(job.get("step_id") or "")
+                resolved = _continuable_step(template, step_id)
+                step_type = resolved[1].get("type") if resolved else None
+                if step_type == "for_each" or (
+                    step_id and has_outgoing_transition(template, step_id)
+                ):
+                    start = step_id
+                    break
     if start is None:
         # Not continuable at all (no broken step): restart, exactly as before —
         # extras alone never rescue a turn the primary reading gave up on
