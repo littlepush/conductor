@@ -24,12 +24,42 @@ from typing import Any
 
 import aiosqlite
 
-from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
+from podium.conductor.human_request import (
+    WAIT_KIND_AGENT_QUESTION,
+    WAIT_KIND_DECLARED,
+    first_enum_entry,
+)
 from podium.ids import new_ulid, now_ts
 from podium.textutil import prompt_summary, text_content
 
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
+
+
+class TemplateWriteError(Exception):
+    """A stable template write failure raised inside the storage transaction."""
+
+    def __init__(self, code: str, message: str, *, details: Any = None) -> None:
+        self.code = code
+        self.message = message
+        self.details = details
+        super().__init__(message)
+
+
+def _json_strict_equal(left: Any, right: Any) -> bool:
+    """Compare JSON values without treating integers and floats as identical."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _json_strict_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _json_strict_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
 
 # The cache_key of the baton version row in metadata_snapshots (Issue #184): every
 # single-provider collection upserts the envelope's baton_version here, so the
@@ -2988,6 +3018,379 @@ class Store:
             if isinstance(body, dict):
                 bodies[str(row[0])] = body
         return bodies
+
+    async def migrate_human_input_prompts(self, *, updated_at: str) -> list[str]:
+        """Convert valid legacy Human follow-up declarations in one transaction.
+
+        Rows that cannot be converted remain byte-for-byte unchanged and are
+        returned to the caller for a startup warning. The meta marker and all
+        converted rows commit together, so an interrupted startup retries the
+        complete operation.
+        """
+        marker = "human_input_prompts_migrated"
+        skipped: list[str] = []
+        async with self._atomic_write() as conn:
+            async with conn.execute("SELECT value FROM meta WHERE key = ?", (marker,)) as cursor:
+                if await cursor.fetchone() is not None:
+                    return []
+            async with conn.execute(
+                "SELECT name, body_json FROM templates ORDER BY name"
+            ) as cursor:
+                rows = await cursor.fetchall()
+            for name, body_json in rows:
+                try:
+                    body = json.loads(body_json)
+                except (TypeError, ValueError):
+                    skipped.append(str(name))
+                    continue
+                if not isinstance(body, dict) or not isinstance(body.get("steps"), dict):
+                    skipped.append(str(name))
+                    continue
+                changed = False
+                invalid = False
+                for step in body["steps"].values():
+                    if not isinstance(step, dict) or step.get("type") != "human":
+                        continue
+                    values = step.get("input_values")
+                    prompt = step.get("input_config")
+                    if values is None and prompt is None:
+                        continue
+                    if step.get("input_prompts") is not None:
+                        invalid = True
+                        continue
+                    if (
+                        not isinstance(values, list)
+                        or not values
+                        or any(not isinstance(value, str) for value in values)
+                        or len(set(values)) != len(values)
+                        or not isinstance(prompt, str)
+                        or not prompt.strip()
+                    ):
+                        invalid = True
+                        continue
+                    enum_entry = first_enum_entry(step)
+                    enum_values = (
+                        enum_entry.get("format", {}).get("values", [])
+                        if isinstance(enum_entry, dict)
+                        else []
+                    )
+                    if any(value not in enum_values for value in values):
+                        invalid = True
+                        continue
+                    step["input_prompts"] = {value: prompt for value in values}
+                    step.pop("input_values", None)
+                    step.pop("input_config", None)
+                    changed = True
+                if invalid:
+                    skipped.append(str(name))
+                if changed:
+                    await conn.execute(
+                        "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",
+                        (json.dumps(body, ensure_ascii=False), updated_at, name),
+                    )
+            await conn.execute(
+                "INSERT INTO meta(key, value) VALUES (?, '1')",
+                (marker,),
+            )
+        return skipped
+
+    async def save_template_atomic(
+        self,
+        *,
+        original_name: str | None,
+        original: dict[str, Any] | None,
+        body: dict[str, Any],
+        canvas: dict[str, Any] | None,
+        request_id: str,
+        request_fingerprint: str,
+        updated_at: str,
+    ) -> dict[str, Any]:
+        """Create, update, or rename a template and its canvas atomically."""
+        from podium.conductor.templates import validate_template_report
+
+        target_name = body["name"]
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT operation, request_fingerprint, result_name"
+                " FROM template_write_operations WHERE request_id = ?",
+                (request_id,),
+            ) as cursor:
+                operation_row = await cursor.fetchone()
+            if operation_row is not None:
+                if operation_row[0] != "save" or operation_row[1] != request_fingerprint:
+                    raise TemplateWriteError(
+                        "request_id_conflict",
+                        "request_id was already used for a different template write",
+                    )
+                return await self._template_write_result(
+                    conn, str(operation_row[2]), replayed=True, affected_parents=[]
+                )
+
+            async with conn.execute("SELECT name, body_json FROM templates") as cursor:
+                template_rows = await cursor.fetchall()
+            bodies: dict[str, dict[str, Any]] = {}
+            for stored_name, raw_body in template_rows:
+                try:
+                    parsed = json.loads(raw_body)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(parsed, dict):
+                    bodies[str(stored_name)] = parsed
+
+            if original_name is None:
+                if original is not None:
+                    raise TemplateWriteError(
+                        "original_content_invalid",
+                        "original must be null when creating a template",
+                    )
+                if target_name in bodies:
+                    raise TemplateWriteError(
+                        "template_exists", f"template already exists: {target_name}"
+                    )
+            else:
+                current_body = bodies.get(original_name)
+                if current_body is None:
+                    raise TemplateWriteError(
+                        "template_not_found", f"template not found: {original_name}"
+                    )
+                async with conn.execute(
+                    "SELECT canvas_json FROM template_canvas WHERE name = ?", (original_name,)
+                ) as cursor:
+                    canvas_row = await cursor.fetchone()
+                current_canvas = json.loads(canvas_row[0]) if canvas_row is not None else None
+                current = {"body": current_body, "canvas": current_canvas}
+                if not isinstance(original, dict) or not _json_strict_equal(current, original):
+                    raise TemplateWriteError(
+                        "template_changed",
+                        "This template changed. Reload it before saving.",
+                    )
+                if target_name != original_name and target_name in bodies:
+                    raise TemplateWriteError(
+                        "template_exists", f"template already exists: {target_name}"
+                    )
+
+            overlay = dict(bodies)
+            if original_name is not None:
+                overlay.pop(original_name, None)
+            overlay[target_name] = body
+            affected: dict[str, dict[str, Any]] = {}
+            if original_name is not None and target_name != original_name:
+                for parent_name, parent_body in list(overlay.items()):
+                    if parent_name == target_name:
+                        continue
+                    rewritten = json.loads(json.dumps(parent_body, ensure_ascii=False))
+                    changed = False
+                    for step in (rewritten.get("steps") or {}).values():
+                        if isinstance(step, dict) and step.get("template_ref") == original_name:
+                            step["template_ref"] = target_name
+                            changed = True
+                    if changed:
+                        overlay[parent_name] = rewritten
+                        affected[parent_name] = rewritten
+
+            def references(
+                candidate: dict[str, Any],
+                target: str,
+                lookup: dict[str, dict[str, Any]],
+                seen: set[str],
+            ) -> bool:
+                for step in (candidate.get("steps") or {}).values():
+                    if not isinstance(step, dict):
+                        continue
+                    ref = step.get("template_ref")
+                    if not isinstance(ref, str) or not ref or ref in seen:
+                        continue
+                    if ref == target:
+                        return True
+                    child = lookup.get(ref)
+                    if isinstance(child, dict) and references(child, target, lookup, {*seen, ref}):
+                        return True
+                return False
+
+            errors, warnings = validate_template_report(body, ref_loader=overlay.get)
+            if errors:
+                raise TemplateWriteError(
+                    "template_invalid", "; ".join(errors), details={"errors": errors}
+                )
+            parent_names = set(affected)
+            if original_name is not None:
+                parent_names.update(
+                    parent_name
+                    for parent_name, parent_body in bodies.items()
+                    if parent_name != original_name
+                    and references(parent_body, original_name, bodies, {parent_name})
+                )
+            for parent_name in sorted(parent_names):
+                parent_body = overlay[parent_name]
+                parent_errors, _ = validate_template_report(parent_body, ref_loader=overlay.get)
+                previous_errors, _ = validate_template_report(
+                    bodies.get(parent_name, parent_body), ref_loader=bodies.get
+                )
+                new_errors = [error for error in parent_errors if error not in set(previous_errors)]
+                if new_errors:
+                    errors = [f"template {parent_name}: {error}" for error in new_errors]
+                    raise TemplateWriteError(
+                        "template_invalid", "; ".join(errors), details={"errors": errors}
+                    )
+
+            encoded_body = json.dumps(body, ensure_ascii=False)
+            if original_name is None:
+                await conn.execute(
+                    "INSERT INTO templates(name, body_json, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (target_name, encoded_body, updated_at, updated_at),
+                )
+            elif target_name == original_name:
+                await conn.execute(
+                    "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",
+                    (encoded_body, updated_at, original_name),
+                )
+            else:
+                await conn.execute(
+                    "UPDATE templates SET name = ?, body_json = ?, updated_at = ? WHERE name = ?",
+                    (target_name, encoded_body, updated_at, original_name),
+                )
+                await conn.execute(
+                    "UPDATE template_canvas SET name = ?, updated_at = ? WHERE name = ?",
+                    (target_name, updated_at, original_name),
+                )
+            for parent_name, parent_body in affected.items():
+                await conn.execute(
+                    "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",
+                    (json.dumps(parent_body, ensure_ascii=False), updated_at, parent_name),
+                )
+            if canvas is None:
+                await conn.execute("DELETE FROM template_canvas WHERE name = ?", (target_name,))
+            else:
+                await conn.execute(
+                    "INSERT INTO template_canvas(name, canvas_json, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET"
+                    " canvas_json = excluded.canvas_json, updated_at = excluded.updated_at",
+                    (target_name, json.dumps(canvas, ensure_ascii=False), updated_at, updated_at),
+                )
+            await conn.execute(
+                "INSERT INTO template_write_operations"
+                " (request_id, operation, request_fingerprint, result_name, created_at)"
+                " VALUES (?, 'save', ?, ?, ?)",
+                (request_id, request_fingerprint, target_name, updated_at),
+            )
+            result = await self._template_write_result(
+                conn,
+                target_name,
+                replayed=False,
+                affected_parents=sorted(affected),
+            )
+            result["warnings"] = warnings
+            return result
+
+    async def delete_template_atomic(
+        self,
+        *,
+        name: str,
+        original: dict[str, Any],
+        request_id: str,
+        request_fingerprint: str,
+        updated_at: str,
+    ) -> dict[str, Any]:
+        """Delete an unchanged, unreferenced template in one transaction."""
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT operation, request_fingerprint, result_name"
+                " FROM template_write_operations WHERE request_id = ?",
+                (request_id,),
+            ) as cursor:
+                operation_row = await cursor.fetchone()
+            if operation_row is not None:
+                if operation_row[0] != "delete" or operation_row[1] != request_fingerprint:
+                    raise TemplateWriteError(
+                        "request_id_conflict",
+                        "request_id was already used for a different template write",
+                    )
+                return {"deleted": operation_row[2], "replayed": True}
+            async with conn.execute(
+                "SELECT body_json, created_at, updated_at FROM templates WHERE name = ?", (name,)
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                raise TemplateWriteError("template_not_found", f"template not found: {name}")
+            async with conn.execute(
+                "SELECT canvas_json FROM template_canvas WHERE name = ?", (name,)
+            ) as cursor:
+                canvas_row = await cursor.fetchone()
+            current = {
+                "body": json.loads(row[0]),
+                "canvas": json.loads(canvas_row[0]) if canvas_row is not None else None,
+            }
+            if not _json_strict_equal(current, original):
+                raise TemplateWriteError(
+                    "template_changed", "This template changed. Reload it before deleting."
+                )
+            references: list[dict[str, str]] = []
+            async with conn.execute(
+                "SELECT name, body_json FROM templates WHERE name != ?", (name,)
+            ) as cursor:
+                rows = await cursor.fetchall()
+            for parent_name, raw_body in rows:
+                try:
+                    parent_body = json.loads(raw_body)
+                except (TypeError, ValueError):
+                    continue
+                for step_id, step in (parent_body.get("steps") or {}).items():
+                    if isinstance(step, dict) and step.get("template_ref") == name:
+                        references.append(
+                            {
+                                "template": str(parent_name),
+                                "step_id": str(step_id),
+                                "path": f"steps.{step_id}.template_ref",
+                            }
+                        )
+            if references:
+                raise TemplateWriteError(
+                    "template_in_use",
+                    f"template is referenced and cannot be deleted: {name}",
+                    details={"references": references},
+                )
+            await conn.execute("DELETE FROM template_canvas WHERE name = ?", (name,))
+            await conn.execute("DELETE FROM templates WHERE name = ?", (name,))
+            await conn.execute(
+                "INSERT INTO template_write_operations"
+                " (request_id, operation, request_fingerprint, result_name, created_at)"
+                " VALUES (?, 'delete', ?, ?, ?)",
+                (request_id, request_fingerprint, name, updated_at),
+            )
+            return {"deleted": name, "replayed": False}
+
+    @staticmethod
+    async def _template_write_result(
+        conn: aiosqlite.Connection,
+        name: str,
+        *,
+        replayed: bool,
+        affected_parents: list[str],
+    ) -> dict[str, Any]:
+        """Read a save response from inside the active template transaction."""
+        async with conn.execute("SELECT * FROM templates WHERE name = ?", (name,)) as cursor:
+            row = await cursor.fetchone()
+            columns = [description[0] for description in cursor.description or []]
+        if row is None:
+            raise TemplateWriteError(
+                "template_not_found", f"saved template no longer exists: {name}"
+            )
+        template = dict(zip(columns, row, strict=True))
+        async with conn.execute(
+            "SELECT canvas_json FROM template_canvas WHERE name = ?", (name,)
+        ) as cursor:
+            canvas_row = await cursor.fetchone()
+        return {
+            "name": name,
+            "body": json.loads(template["body_json"]),
+            "canvas": json.loads(canvas_row[0]) if canvas_row is not None else None,
+            "created_at": template["created_at"],
+            "updated_at": template["updated_at"],
+            "affected_parents": affected_parents,
+            "replayed": replayed,
+            "warnings": [],
+        }
 
     async def expand_template_snapshot(self, body_json: str) -> str:
         """Resolve sub-template name references into embedded template objects.

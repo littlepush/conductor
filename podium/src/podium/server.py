@@ -91,6 +91,7 @@ from podium.bus import Bus
 from podium.config import Config
 from podium.db import Database
 from podium.extensions import ExtensionStore
+from podium.ids import now_ts
 from podium.internal import baton_ws, binding
 from podium.logging_setup import (
     AccessLogger,
@@ -278,6 +279,12 @@ async def _lifecycle(app: web.Application) -> None:
     # request can read them; every drop (status rules / max_loops / to:"failed"
     # / message) is logged for the author
     await _migrate_templates_v3(store)
+    skipped_human_migrations = await store.migrate_human_input_prompts(updated_at=now_ts())
+    for template_name in skipped_human_migrations:
+        _logger.warning(
+            "template %s: legacy Human follow-up fields could not be converted; edit and save the template",
+            template_name,
+        )
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))

@@ -669,7 +669,6 @@ def test_artifact_name_unique_and_update_mode() -> None:
         {"type": "enum"},
         {"type": "number", "min": 5, "max": 1},
         {"type": "string", "max_length": 0},
-        {"type": "string", "max_length": 65537},
         {"type": "string", "max_length": "ten"},
         {"type": "list"},
         {"type": "list", "items": {"type": "list"}},
@@ -779,17 +778,16 @@ def test_human_default_must_match_enum_and_has_no_step_timeout() -> None:
     expect_invalid(make_body(step_a={**step, "timeout_seconds": 30}), "timeout_seconds")
 
 
-# ---- the two-phase human form (input_values / input_config, Issue #219) ----
+# ---- the two-phase human form (input_prompts) ----
 
 
 def make_two_phase_step(**overrides) -> dict:
-    """A valid two-phase human step: one input_values member, its follow-up prompt."""
+    """A valid two-phase human step with a prompt assigned to one option."""
     step = {
         "type": "human",
         "provider": None,
         "config": "请确认",
-        "input_values": ["驳回"],
-        "input_config": "请补充驳回意见",
+        "input_prompts": {"驳回": "请补充驳回意见"},
         "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
         "routing": [
             {"when": [{"output": "decision", "op": "match", "value": "驳回"}], "to": "end"},
@@ -801,48 +799,40 @@ def make_two_phase_step(**overrides) -> dict:
 
 
 def test_two_phase_human_step_valid() -> None:
-    """input_values members of the enum domain + a non-blank input_config pass."""
+    """Each enum value can own an independent non-blank follow-up prompt."""
     validate_template(make_body(step_a=make_two_phase_step()))
-    # multiple input_values members are allowed (every marked pick asks for text)
-    validate_template(make_body(step_a=make_two_phase_step(input_values=["通过", "驳回"])))
+    validate_template(
+        make_body(
+            step_a=make_two_phase_step(
+                input_prompts={"通过": "请补充通过意见", "驳回": "请补充驳回意见"}
+            )
+        )
+    )
 
 
 def test_two_phase_human_step_rejects_bad_declarations() -> None:
-    """The four write-time rules: domain membership, list shape, prompt pairing, non-human steps."""
+    """The write-time rules cover domain membership, prompt shape, and step type."""
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_values=["不存在"])),
+        make_body(step_a=make_two_phase_step(input_prompts={"不存在": "请补充"})),
         "must be one of the first enum output entry's values",
     )
-    expect_invalid(make_body(step_a=make_two_phase_step(input_values=[])), "non-empty list")
+    expect_invalid(make_body(step_a=make_two_phase_step(input_prompts={})), "non-empty object")
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_values=["驳回", "驳回"])),
-        "must not contain duplicates",
+        make_body(step_a=make_two_phase_step(input_prompts={"驳回": ""})),
+        "non-blank string",
     )
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_values=["驳回", 1])),
-        "must be a string",
+        make_body(step_a=make_two_phase_step(input_prompts={"驳回": 1})),
+        "non-blank string",
     )
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_config=None)),
-        "input_config is required when input_values is declared",
+        make_body(step_a=make_two_phase_step(input_prompts={"驳回": "   "})),
+        "non-blank string",
     )
+    # New and legacy declarations cannot be combined.
     expect_invalid(
-        make_body(step_a=make_two_phase_step(input_config="   ")),
-        "input_config is required when input_values is declared",
-    )
-    # input_config without input_values is a dangling declaration
-    expect_invalid(
-        make_body(
-            step_a={
-                "type": "human",
-                "config": "请确认",
-                "input_config": "请补充意见",
-                "outputs": [
-                    {"name": "decision", "format": {"type": "enum", "values": ["通过", "驳回"]}}
-                ],
-            }
-        ),
-        "input_config requires input_values",
+        make_body(step_a=make_two_phase_step(input_config="legacy")),
+        "cannot be combined",
     )
     # a free-text-only step (no enum entry) has no choices to mark
     expect_invalid(
@@ -850,16 +840,15 @@ def test_two_phase_human_step_rejects_bad_declarations() -> None:
             step_a={
                 "type": "human",
                 "config": "请输入意见",
-                "input_values": ["任意"],
-                "input_config": "请补充",
+                "input_prompts": {"任意": "请补充"},
             }
         ),
-        "input_values requires an enum output entry",
+        "input_prompts requires an enum output entry",
     )
     # the fields only exist on human steps
     expect_invalid(
-        make_body(step_a={"input_values": ["x"], "input_config": "c"}),
-        "input_values / input_config only apply to human steps",
+        make_body(step_a={"input_prompts": {"x": "c"}}),
+        "input_prompts / input_values / input_config only apply to human steps",
     )
 
 
@@ -867,7 +856,7 @@ def test_two_phase_human_default_must_not_ask_for_text() -> None:
     """default_value must be a plain choice: the auto-choose path cannot supply the follow-up text."""
     expect_invalid(
         make_body(step_a=make_two_phase_step(default_value="驳回")),
-        "default_value must not be one of input_values",
+        "default_value must not be one of input_prompts",
     )
     validate_template(make_body(step_a=make_two_phase_step(default_value="通过")))
 
@@ -959,7 +948,7 @@ def test_detector_rejects_outputs_and_nested_condition() -> None:
 
 
 def test_detector_declaration_matrix() -> None:
-    """watch must be a declared other step; limit is 1-10."""
+    """watch must be another declared step; limit is any positive integer."""
     body = make_loop_body()
     body["steps"]["loop_check"]["watch"] = "ghost"
     expect_invalid(body, "watch")
@@ -968,7 +957,7 @@ def test_detector_declaration_matrix() -> None:
     expect_invalid(body, "the step itself")
     body = make_loop_body()
     body["steps"]["loop_check"]["limit"] = 11
-    expect_invalid(body, "limit")
+    validate_template(body)
 
 
 def test_detector_routing_warns_for_missing_boolean_value() -> None:
@@ -1134,17 +1123,17 @@ def test_on_abnormal_exit_field() -> None:
 
 
 def test_max_resume_depth_field() -> None:
-    """max_resume_depth: the resume-chain length limit, an integer of 1-10."""
+    """max_resume_depth accepts any positive integer."""
     validate_template(make_body(max_resume_depth=1))
     validate_template(make_body(max_resume_depth=10))
     expect_invalid(make_body(max_resume_depth=0), "max_resume_depth")
-    expect_invalid(make_body(max_resume_depth=11), "max_resume_depth")
+    validate_template(make_body(max_resume_depth=11))
     expect_invalid(make_body(max_resume_depth="3"), "max_resume_depth")
     expect_invalid(make_body(max_resume_depth=1.5), "max_resume_depth")
 
 
 def test_name_and_limits() -> None:
-    """Reserved template names and excessive routing rules are rejected."""
+    """Reserved template names are rejected and routing has no fixed rule cap."""
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template({**make_body(), "name": "__single__"})
     assert "__" in "".join(exc_info.value.errors)
@@ -1153,23 +1142,18 @@ def test_name_and_limits() -> None:
         {"when": [{"output": "v", "op": "match", "value": f"值{i}"}], "to": "end"}
         for i in range(65)
     ]
-    with pytest.raises(TemplateInvalid) as exc_info:
-        validate_template(
-            make_body(
-                step_a={
-                    "provider": "fake",
-                    "config": "c",
-                    "outputs": [{"name": "v", "format": {"type": "string", "max_length": 65536}}],
-                    "routing": many_rules,
-                }
-            )
+    validate_template(
+        make_body(
+            step_a={
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "v", "format": {"type": "string", "max_length": 65536}}],
+                "routing": many_rules,
+            }
         )
-    assert "64" in "".join(exc_info.value.errors)
-
-    expect_invalid(
-        make_body(step_a={"provider": "fake", "config": "c", "format_retries": 3}),
-        "format_retries",
     )
+
+    validate_template(make_body(step_a={"provider": "fake", "config": "c", "format_retries": 3}))
 
 
 @pytest.mark.parametrize("step_count", [17, 100])

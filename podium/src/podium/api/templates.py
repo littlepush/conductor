@@ -17,10 +17,10 @@ template_invalid (the message is the concatenation of all violation notes).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 
-import aiosqlite
 from aiohttp import web
 
 from podium.api.errors import (
@@ -33,17 +33,16 @@ from podium.api.errors import (
 from podium.appkeys import KEY_STORE
 from podium.conductor.subtemplate import sub_template_steps
 from podium.conductor.templates import (
-    compute_warnings,
     template_agent_warnings,
     template_error_locations,
     validate_template_report,
 )
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
-from podium.store import Store
+from podium.store import Store, TemplateWriteError
 
 
-def _serialize(row: dict, *, warnings: list[str] | None = None) -> dict:
+def _serialize(row: dict, *, canvas: dict | None = None, warnings: list[str] | None = None) -> dict:
     """The template row -> the response body (body_json parsed back to an object).
 
     warnings: the hint-level branch exit check (T2 fan-out, §4.2.5 item 7) — it
@@ -56,7 +55,8 @@ def _serialize(row: dict, *, warnings: list[str] | None = None) -> dict:
         "body": body,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
-        "warnings": compute_warnings(body) if warnings is None else warnings,
+        "warnings": warnings or [],
+        "canvas": canvas,
     }
 
 
@@ -105,33 +105,8 @@ async def list_templates(request: web.Request) -> web.Response:
 
 
 async def create_template(request: web.Request) -> web.Response:
-    """POST /api/templates: create a template (the name taken from the request body)."""
-    parsed = await parse_body(request)
-    if isinstance(parsed, web.Response):
-        return parsed
-    body, warnings = parsed
-    store = request.app[KEY_STORE]
-    name = body["name"]
-    if await store.get_template(name) is not None:
-        return error_response(409, "template_exists", f"template already exists: {name}")
-    # Creating this name may complete dangling references in stored parents —
-    # they must stay valid against the would-be post-write state
-    parent_errors = await _revalidate_referencing_parents(store, name, body)
-    if parent_errors:
-        return error_response(400, "template_invalid", "; ".join(parent_errors))
-    ts = now_ts()
-    try:
-        await store.insert_template(
-            name=name,
-            body_json=json.dumps(body, ensure_ascii=False),
-            created_at=ts,
-            updated_at=ts,
-        )
-    except aiosqlite.IntegrityError:
-        # A concurrent insert between the duplicate check and the insert is rejected by the primary key constraint, uniformly turned into 409
-        return error_response(409, "template_exists", f"template already exists: {name}")
-    row = await store.get_template(name)
-    return web.json_response(_serialize(row, warnings=warnings), status=201)
+    """The former split create endpoint is no longer writable."""
+    return _write_api_removed()
 
 
 async def get_template(request: web.Request) -> web.Response:
@@ -140,40 +115,153 @@ async def get_template(request: web.Request) -> web.Response:
     row = await store.get_template(request.match_info["name"])
     if row is None:
         return not_found(f"template not found: {request.match_info['name']}")
-    return web.json_response(_serialize(row))
+    canvas_row = await store.get_template_canvas(request.match_info["name"])
+    canvas = json.loads(canvas_row["canvas_json"]) if canvas_row is not None else None
+    return web.json_response(_serialize(row, canvas=canvas))
 
 
 async def update_template(request: web.Request) -> web.Response:
-    """PUT /api/templates/{name}: overwrite update (404 when absent)."""
-    name = request.match_info["name"]
-    store = request.app[KEY_STORE]
-    row = await store.get_template(name)
-    if row is None:
-        return not_found(f"template not found: {name}")
-    parsed = await parse_body(request, default_name=name)
-    if isinstance(parsed, web.Response):
-        return parsed
-    body, warnings = parsed
-    # Updating this template re-checks every parent that (directly or
-    # indirectly) references it against the would-be post-write state
-    parent_errors = await _revalidate_referencing_parents(store, name, body)
-    if parent_errors:
-        return error_response(400, "template_invalid", "; ".join(parent_errors))
-    await store.update_template(
-        name=name,
-        body_json=json.dumps(body, ensure_ascii=False),
-        updated_at=now_ts(),
-    )
-    return web.json_response(_serialize(await store.get_template(name), warnings=warnings))
+    """The former split update endpoint is no longer writable."""
+    return _write_api_removed()
 
 
 async def delete_template(request: web.Request) -> web.Response:
-    """DELETE /api/templates/{name}: delete a template (404 when absent)."""
-    store = request.app[KEY_STORE]
-    name = request.match_info["name"]
-    if not await store.delete_template(name):
-        return not_found(f"template not found: {name}")
-    return web.json_response({"deleted": name})
+    """The former path DELETE endpoint is no longer writable."""
+    return _write_api_removed()
+
+
+def _write_api_removed() -> web.Response:
+    """Direct old template writers cannot bypass the atomic save contract."""
+    return error_response(
+        410,
+        "template_write_api_removed",
+        "Use POST /api/templates/save or POST /api/templates/delete.",
+    )
+
+
+def _template_write_error(exc: TemplateWriteError) -> web.Response:
+    """Map a storage transaction failure to the public API error shape."""
+    status = 404 if exc.code == "template_not_found" else 400
+    if exc.code in {
+        "template_changed",
+        "template_exists",
+        "template_in_use",
+        "request_id_conflict",
+    }:
+        status = 409
+    payload: dict[str, object] = {"code": exc.code, "message": exc.message}
+    if exc.details is not None:
+        payload["details"] = exc.details
+    return web.json_response({"error": payload}, status=status)
+
+
+def _write_fingerprint(payload: dict) -> str:
+    """Identify an idempotent request without becoming a template version identifier."""
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+async def save_template(request: web.Request) -> web.Response:
+    """POST /api/templates/save: atomically save body, canvas, rename rewrites, and operation."""
+    payload = await parse_json_body(request)
+    if payload is None:
+        return bad_request("request body must be a JSON object")
+    request_id = payload.get("request_id")
+    original_name = payload.get("original_name")
+    original = payload.get("original")
+    body = payload.get("body")
+    canvas = payload.get("canvas")
+    if not isinstance(request_id, str) or not request_id:
+        return bad_request("request_id must be a non-empty string")
+    if original_name is not None and (not isinstance(original_name, str) or not original_name):
+        return bad_request("original_name must be a non-empty string or null")
+    if original_name is None and original is not None:
+        return bad_request("original must be null when original_name is null")
+    if original_name is not None and (
+        not isinstance(original, dict)
+        or set(original) != {"body", "canvas"}
+        or not isinstance(original.get("body"), dict)
+        or (original.get("canvas") is not None and not isinstance(original.get("canvas"), dict))
+    ):
+        return bad_request("original must contain the full body and canvas opened by the editor")
+    if not isinstance(body, dict):
+        return bad_request("body must be a JSON object")
+    if canvas is not None:
+        if not isinstance(canvas, dict):
+            return bad_request("canvas must be a JSON object or null")
+        canvas_errors = _validate_canvas(canvas)
+        if canvas_errors:
+            return error_response(400, "canvas_invalid", "; ".join(canvas_errors))
+    errors, warnings = await _template_check_report(request, body)
+    if errors:
+        return web.json_response(
+            {
+                "error": {
+                    "code": "template_invalid",
+                    "message": "; ".join(errors),
+                    "details": {
+                        "errors": errors,
+                        "issues": template_error_locations(body, errors, severity="error"),
+                    },
+                }
+            },
+            status=400,
+        )
+    fingerprint_payload = {
+        "original_name": original_name,
+        "original": original,
+        "body": body,
+        "canvas": canvas,
+    }
+    try:
+        result = await request.app[KEY_STORE].save_template_atomic(
+            original_name=original_name,
+            original=original,
+            body=body,
+            canvas=canvas,
+            request_id=request_id,
+            request_fingerprint=_write_fingerprint(fingerprint_payload),
+            updated_at=now_ts(),
+        )
+    except TemplateWriteError as exc:
+        return _template_write_error(exc)
+    result["warnings"] = warnings
+    result["issues"] = template_error_locations(body, warnings, severity="warning")
+    return web.json_response(result, status=201 if original_name is None else 200)
+
+
+async def delete_template_atomic(request: web.Request) -> web.Response:
+    """POST /api/templates/delete: delete one unchanged and unreferenced template."""
+    payload = await parse_json_body(request)
+    if payload is None:
+        return bad_request("request body must be a JSON object")
+    name = payload.get("name")
+    request_id = payload.get("request_id")
+    original = payload.get("original")
+    if not isinstance(name, str) or not name:
+        return bad_request("name must be a non-empty string")
+    if not isinstance(request_id, str) or not request_id:
+        return bad_request("request_id must be a non-empty string")
+    if (
+        not isinstance(original, dict)
+        or set(original) != {"body", "canvas"}
+        or not isinstance(original.get("body"), dict)
+        or (original.get("canvas") is not None and not isinstance(original.get("canvas"), dict))
+    ):
+        return bad_request("original must contain the full body and canvas opened by the editor")
+    try:
+        result = await request.app[KEY_STORE].delete_template_atomic(
+            name=name,
+            original=original,
+            request_id=request_id,
+            request_fingerprint=_write_fingerprint({"name": name, "original": original}),
+            updated_at=now_ts(),
+        )
+    except TemplateWriteError as exc:
+        return _template_write_error(exc)
+    return web.json_response(result)
 
 
 async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
@@ -306,9 +394,6 @@ async def _revalidate_referencing_parents(store, name: str, new_body: dict) -> l
 
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
 
-CANVAS_OFFSET_LIMIT = 500
-"""The upper bound on the edge routing offset magnitude (canvas pixels), to keep a line from being dragged to infinity."""
-
 
 def _is_number(value: object) -> bool:
     """数值判定：int / float 都算（bool 是 int 子类，显式排除）。"""
@@ -399,10 +484,8 @@ def _validate_canvas(canvas: dict) -> list[str]:
                 offset = edge.get("offset")
                 waypoints = edge.get("waypoints")
                 if waypoints is not None:
-                    if not isinstance(waypoints, list) or len(waypoints) > 6:
-                        errors.append(
-                            f"edges[{edge_id!r}].waypoints must be an array of at most 6 points"
-                        )
+                    if not isinstance(waypoints, list):
+                        errors.append(f"edges[{edge_id!r}].waypoints must be an array")
                     else:
                         _validate_turning_points_orthogonal(edge_id, "waypoints", waypoints, errors)
                         for index, corner in enumerate(waypoints):
@@ -414,10 +497,8 @@ def _validate_canvas(canvas: dict) -> list[str]:
                                 errors.append(
                                     f"edges[{edge_id!r}].waypoints[{index}] must have numeric x / y"
                                 )
-                elif not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
-                    errors.append(
-                        f"edges[{edge_id!r}].offset must be a number (absolute value at most {CANVAS_OFFSET_LIMIT})"
-                    )
+                elif not _is_number(offset):
+                    errors.append(f"edges[{edge_id!r}].offset must be a finite number")
     viewport = canvas.get("viewport")
     if viewport is not None and (
         not isinstance(viewport, dict)
@@ -452,26 +533,8 @@ async def get_template_canvas(request: web.Request) -> web.Response:
 
 
 async def update_template_canvas(request: web.Request) -> web.Response:
-    """PUT /api/templates/{name}/canvas: overwrite the canvas (the request body is the canvas JSON itself)."""
-    store = request.app[KEY_STORE]
-    name = request.match_info["name"]
-    if await store.get_template(name) is None:
-        return not_found(f"template not found: {name}")
-    canvas = await parse_json_body(request)
-    if canvas is None:
-        return bad_request("request body must be a JSON object")
-    errors = _validate_canvas(canvas)
-    if errors:
-        return error_response(400, "canvas_invalid", "; ".join(errors))
-    ts = now_ts()
-    saved = await store.upsert_template_canvas(
-        name=name, canvas_json=json.dumps(canvas, ensure_ascii=False), updated_at=ts
-    )
-    if not saved:
-        return error_response(
-            409, "canvas_version_conflict", "an older canvas cannot overwrite a newer one"
-        )
-    return web.json_response(_serialize_canvas(await store.get_template_canvas(name)))
+    """The former split canvas endpoint is no longer writable."""
+    return _write_api_removed()
 
 
 async def parse_body(
@@ -516,7 +579,12 @@ async def validate_template_endpoint(request: web.Request) -> web.Response:
         return bad_request("request body must be a JSON object")
     errors, warnings = await _template_check_report(request, body)
     return web.json_response(
-        {"errors": errors, "warnings": warnings, "issues": template_error_locations(body, errors)}
+        {
+            "errors": errors,
+            "warnings": warnings,
+            "issues": template_error_locations(body, errors, severity="error")
+            + template_error_locations(body, warnings, severity="warning"),
+        }
     )
 
 
@@ -526,6 +594,8 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/templates", create_template)
     # validate 是保留路径段：注册在 {name} 之前，方法 POST 与 {name} 路由（GET/PUT/DELETE）不重叠
     app.router.add_post("/api/templates/validate", validate_template_endpoint)
+    app.router.add_post("/api/templates/save", save_template)
+    app.router.add_post("/api/templates/delete", delete_template_atomic)
     app.router.add_get("/api/templates/{name}/canvas", get_template_canvas)
     app.router.add_put("/api/templates/{name}/canvas", update_template_canvas)
     app.router.add_get("/api/templates/{name}", get_template)

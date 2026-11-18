@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -132,6 +132,14 @@ CREATE TABLE IF NOT EXISTS template_canvas (
     canvas_json TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS template_write_operations (
+    request_id         TEXT PRIMARY KEY,
+    operation          TEXT NOT NULL,
+    request_fingerprint TEXT NOT NULL,
+    result_name        TEXT,
+    created_at         TEXT NOT NULL
 );
 
 -- Custom skins (api.md §4.8, 2026-11-11: the appearance page's custom skins follow
@@ -924,6 +932,10 @@ class Database:
             await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
         if version is not None and version < 24:
             await self._add_column_if_missing("job_activations", "conversation", "TEXT")
+        if version is not None and version < 25:
+            # v24 -> v25 adds only the template write idempotency table. The
+            # complete schema creates it before this version gate.
+            pass
         if version is not None and version < 23:
             # v22 -> v23: two additions for execution visibility, both non-destructive.
             # 1) jobs.step_type: the template step kind written at job creation

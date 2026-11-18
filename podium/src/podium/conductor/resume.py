@@ -63,8 +63,6 @@ SUPPORTED_ON_ABNORMAL_EXIT_MODES = (ON_ABNORMAL_EXIT_RESTART, ON_ABNORMAL_EXIT_R
 
 # The continuation chain length cap (configurable at the template level; default 3)
 DEFAULT_MAX_RESUME_DEPTH = 3
-# The value range of the continuation chain length cap (the static validation admits against this range)
-MAX_RESUME_DEPTH_RANGE = (1, 10)
 
 
 def resolve_on_abnormal_exit(template: dict) -> str:

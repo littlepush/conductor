@@ -50,6 +50,7 @@ Usage examples:
 from __future__ import annotations
 
 import copy
+import math
 import re
 from typing import Any
 
@@ -60,22 +61,18 @@ from podium.conductor.human_request import (
     first_enum_entry,
 )
 from podium.conductor.resume import (
-    MAX_RESUME_DEPTH_RANGE,
     SUPPORTED_ON_ABNORMAL_EXIT_MODES,
 )
 
 # ---- naming and size limits ----
 
-STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 # Reserved step names: main / _main are reserved conversation slot names; failed is the
 # removed v2 failed-termination target (kept reserved so an old habit can not smuggle it
 # back as a step id); end is the success-terminal target
 RESERVED_STEP_IDS = frozenset({"main", "_main", "failed", "end"})
 # The __formatter suffix is reserved for the slot naming of formatter executions (<step_id>__formatter)
 FORMATTER_SLOT_SUFFIX = "__formatter"
-MAX_RULES = 64
-LOOP_LIMIT_RANGE = (1, 10)
-FORMAT_RETRIES_RANGE = (0, 2)
 
 # ---- value domains ----
 
@@ -109,10 +106,8 @@ FOR_EACH_ENTRIES = ("item", "index", "total", "has_item")
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
 # The atom keys of a routingCondition (a single value op or a value-list op)
 ATOM_KEYS = frozenset({"output", "op", "value", "values"})
-# The length cap of the operand list of in / contains_any
-MAX_OPERAND_ITEMS = 32
-# The value range of max_parallel (the in-flight job cap per turn, default 3)
-MAX_PARALLEL_RANGE = (1, 8)
+# The default in-flight job cap per turn. Saved templates may choose any
+# positive integer; deployment resource limits remain independent.
 DEFAULT_MAX_PARALLEL = 3
 # The values of join: all (default) / any (parallel waves only)
 JOIN_VALUES = ("all", "any")
@@ -159,7 +154,19 @@ def _entry_signal(entry: dict[str, Any]) -> dict[str, Any] | None:
             "enum_values": [str(v) for v in values] if isinstance(values, list) else None,
         }
     if ftype == "list":
-        return {"domain": "list", "enum_values": None}
+        items = fmt.get("items")
+        if not isinstance(items, dict):
+            return None
+        item_type = items.get("type")
+        return {
+            "domain": "list",
+            "scalar_type": item_type,
+            "enum_values": (
+                [str(value) for value in items.get("values", [])]
+                if item_type == "enum" and isinstance(items.get("values"), list)
+                else None
+            ),
+        }
     return {"domain": "scalar", "scalar_type": ftype, "enum_values": None}
 
 
@@ -286,17 +293,52 @@ def _entry_enum_values(entry: dict[str, Any]) -> list[str] | None:
 
 
 def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[Any] | None:
-    """The operand list validation of in / contains_any: non-empty, no duplicates, ≤32."""
+    """Validate that in / contains_any operands are a non-empty unique list."""
     if not isinstance(value, list) or not value:
         errors.append(f"{where}: the operands of {label} must be a non-empty list")
         return None
     if len({repr(v) for v in value}) != len(value):
         errors.append(f"{where}: the operands of {label} must not contain duplicates")
         return None
-    if len(value) > MAX_OPERAND_ITEMS:
-        errors.append(f"{where}: the operands of {label} must not exceed {MAX_OPERAND_ITEMS} items")
-        return None
     return value
+
+
+def _validate_signal_values(
+    values: list[Any],
+    *,
+    signal: dict[str, Any],
+    output: str,
+    label: str,
+    errors: list[str],
+    where: str,
+) -> None:
+    """Validate literal operands against one scalar or list-item signal schema."""
+    scalar_type = signal.get("scalar_type")
+    if scalar_type == "enum":
+        enum_values = signal.get("enum_values") or []
+        bad = [value for value in values if value not in enum_values]
+        if bad:
+            errors.append(
+                f"{where}: the {label} values {bad} are not in the enum {enum_values}"
+                f" of the entry {output!r}"
+            )
+    elif scalar_type == "number" and any(
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or (isinstance(value, float) and not math.isfinite(value))
+        for value in values
+    ):
+        errors.append(
+            f"{where}: entry {output!r} is number; every {label} operand must be a number"
+        )
+    elif scalar_type == "boolean" and any(not isinstance(value, bool) for value in values):
+        errors.append(
+            f"{where}: entry {output!r} is boolean; every {label} operand must be a boolean"
+        )
+    elif scalar_type == "string" and any(not isinstance(value, str) for value in values):
+        errors.append(
+            f"{where}: entry {output!r} is string; every {label} operand must be a string"
+        )
 
 
 def _validate_routing_atom(
@@ -344,13 +386,29 @@ def _validate_routing_atom(
             errors.append(f"{where}: the list entry {output!r} only allows contains / contains_any")
             return
         if op == "contains":
-            if not has_value or not isinstance(atom.get("value"), str):
-                errors.append(f"{where}: the value of contains must be a string")
+            if not has_value:
+                errors.append(f"{where}: contains requires value")
+            else:
+                _validate_signal_values(
+                    [atom.get("value")],
+                    signal=signal,
+                    output=output,
+                    label="contains",
+                    errors=errors,
+                    where=where,
+                )
             return
         items = atom.get("values") if has_values else None
         checked = _operand_list(items, where=where, label="contains_any", errors=errors)
-        if checked is not None and any(not isinstance(v, str) for v in checked):
-            errors.append(f"{where}: every operand of contains_any must be a string")
+        if checked is not None:
+            _validate_signal_values(
+                checked,
+                signal=signal,
+                output=output,
+                label="contains_any",
+                errors=errors,
+                where=where,
+            )
         return
     # scalar-ish domains (enum / number / boolean / string)
     if op in ("contains", "contains_any"):
@@ -364,30 +422,14 @@ def _validate_routing_atom(
         checked = _operand_list(items, where=where, label="in", errors=errors)
         if checked is None:
             return
-        if signal["domain"] == "enum":
-            enum_values = signal.get("enum_values") or []
-            bad = [v for v in checked if v not in enum_values]
-            if bad:
-                errors.append(
-                    f"{where}: the in values {bad} are not in the enum {enum_values}"
-                    f" of the entry {output!r}"
-                )
-        else:
-            scalar_type = signal.get("scalar_type")
-            if scalar_type == "number" and any(
-                not isinstance(v, (int, float)) or isinstance(v, bool) for v in checked
-            ):
-                errors.append(
-                    f"{where}: entry {output!r} is number; every in operand must be a number"
-                )
-            elif scalar_type == "boolean" and any(not isinstance(v, bool) for v in checked):
-                errors.append(
-                    f"{where}: entry {output!r} is boolean; every in operand must be a boolean"
-                )
-            elif scalar_type == "string" and any(not isinstance(v, str) for v in checked):
-                errors.append(
-                    f"{where}: entry {output!r} is string; every in operand must be a string"
-                )
+        _validate_signal_values(
+            checked,
+            signal=signal,
+            output=output,
+            label="in",
+            errors=errors,
+            where=where,
+        )
         return
     # match
     operand = atom.get("value") if has_value else None
@@ -594,9 +636,8 @@ def _validate_loop_count_detector(
             " (a self-check inside the loop never advances)"
         )
     limit = step.get("limit")
-    low, high = LOOP_LIMIT_RANGE
-    if not isinstance(limit, int) or isinstance(limit, bool) or not low <= limit <= high:
-        errors.append(f"{where}: limit must be within [{low}, {high}]")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        errors.append(f"{where}: limit must be a positive integer")
     if step.get("outputs") is not None:
         errors.append(
             f"{where}: loop_count_detector declares no outputs (its decision output is the"
@@ -1659,7 +1700,6 @@ def validate_template(
     artifact_writers: dict[str, list[str]] = {}  # key -> writer step list
     artifact_owner: dict[str, str] = {}  # key -> first declaring step
     readers: dict[str, list[str]] = {}  # key -> reader step list
-    rule_total = 0
     # The sub-template references of this body: (step id, ref name, mapping or
     # None, error prefix) — checked after the graph section (needs the writers
     # map and, when a ref_loader is given, the referenced bodies)
@@ -1749,6 +1789,17 @@ def validate_template(
                 if not isinstance(outputs, list):
                     errors.append(f"{where}: outputs of a human step must be a list")
                 else:
+                    enum_output_count = sum(
+                        1
+                        for human_entry in outputs
+                        if isinstance(human_entry, dict)
+                        and isinstance(human_entry.get("format"), dict)
+                        and human_entry["format"].get("type") == "enum"
+                    )
+                    if enum_output_count > 1:
+                        errors.append(
+                            f"{where}: a human step must not declare more than one enum output"
+                        )
                     for human_entry in outputs:
                         if not isinstance(human_entry, dict):
                             errors.append(
@@ -1779,29 +1830,31 @@ def validate_template(
                             enum_values.extend(value for value in values if isinstance(value, str))
                 if not isinstance(default_value, str) or default_value not in enum_values:
                     errors.append(f"{where}: default_value must be one of the human enum's values")
-            # The two-phase form (input_values / input_config): picking one of the
-            # input_values members keeps the same job waiting for the follow-up
-            # free text. Validation is write-time only (the project rule); the
-            # submit endpoint consumes the fields without re-validating.
+            input_prompts = step.get("input_prompts")
             input_values = step.get("input_values")
             input_config = step.get("input_config")
-            if input_values is not None or input_config is not None:
-                if input_values is None:
+            if input_prompts is not None and (input_values is not None or input_config is not None):
+                errors.append(
+                    f"{where}: input_prompts cannot be combined with input_values or input_config"
+                )
+            if input_prompts is not None:
+                if not isinstance(input_prompts, dict) or not input_prompts:
                     errors.append(
-                        f"{where}: input_config requires input_values"
-                        " (declare the enum values whose pick asks for the follow-up text)"
+                        f"{where}: input_prompts must be a non-empty object mapping enum values"
+                        " to follow-up prompts"
                     )
-                elif not isinstance(input_values, list) or not input_values:
-                    errors.append(f"{where}: input_values must be a non-empty list of enum values")
-                elif any(not isinstance(value, str) for value in input_values):
-                    errors.append(f"{where}: every item of input_values must be a string")
-                elif len(set(input_values)) != len(input_values):
-                    errors.append(f"{where}: input_values must not contain duplicates")
+                elif any(
+                    not isinstance(value, str) or not value.strip()
+                    for value in input_prompts.values()
+                ):
+                    errors.append(f"{where}: every input_prompts value must be a non-blank string")
+                elif any(not isinstance(key, str) or not key for key in input_prompts):
+                    errors.append(f"{where}: every input_prompts key must be a non-empty string")
                 else:
                     enum_entry = first_enum_entry(step)
                     if enum_entry is None:
                         errors.append(
-                            f"{where}: input_values requires an enum output entry"
+                            f"{where}: input_prompts requires an enum output entry"
                             " (the step declares none; a free-text-only step has no choices"
                             " to mark)"
                         )
@@ -1809,23 +1862,23 @@ def validate_template(
                         enum_domain = [
                             str(v) for v in enum_entry["format"]["values"] if isinstance(v, str)
                         ]
-                        unknown = [v for v in input_values if v not in enum_domain]
+                        unknown = [value for value in input_prompts if value not in enum_domain]
                         if unknown:
                             errors.append(
-                                f"{where}: every item of input_values must be one of the first"
+                                f"{where}: every key of input_prompts must be one of the first"
                                 f" enum output entry's values; unexpected values: {unknown}"
                             )
-                        if isinstance(default_value, str) and default_value in input_values:
+                        if isinstance(default_value, str) and default_value in input_prompts:
                             errors.append(
-                                f"{where}: default_value must not be one of input_values"
+                                f"{where}: default_value must not be one of input_prompts"
                                 " (the auto-choose path cannot supply the follow-up text;"
                                 " pick a plain-choice value as the default)"
                             )
-                if not isinstance(input_config, str) or not input_config.strip():
-                    errors.append(
-                        f"{where}: input_config is required when input_values is declared"
-                        " (the prompt of the follow-up text phase) and must not be blank"
-                    )
+            elif input_values is not None or input_config is not None:
+                errors.append(
+                    f"{where}: input_values and input_config are no longer accepted;"
+                    " use input_prompts"
+                )
         elif step_type == "sub_template":
             # ---- the sub-template step: one saved template called as a step ----
             # The child final reply is the call executor output. Normal output
@@ -1851,6 +1904,7 @@ def validate_template(
                 "watch",
                 "limit",
                 "default_value",
+                "input_prompts",
                 "input_values",
                 "input_config",
             ):
@@ -1931,9 +1985,13 @@ def validate_template(
         if step_type != "human" and step.get("default_value") is not None:
             errors.append(f"{where}: default_value only applies to human steps")
         if step_type != "human" and (
-            step.get("input_values") is not None or step.get("input_config") is not None
+            step.get("input_prompts") is not None
+            or step.get("input_values") is not None
+            or step.get("input_config") is not None
         ):
-            errors.append(f"{where}: input_values / input_config only apply to human steps")
+            errors.append(
+                f"{where}: input_prompts / input_values / input_config only apply to human steps"
+            )
         # Form checks of the remaining optional fields (agent / human steps)
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):
@@ -1965,19 +2023,18 @@ def validate_template(
                     )
             timeout = step.get("timeout_seconds")
             if timeout is not None and (
-                not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
+                not isinstance(timeout, (int, float))
+                or isinstance(timeout, bool)
+                or not math.isfinite(timeout)
+                or timeout <= 0
             ):
-                errors.append(f"{where}: timeout_seconds must be a positive number or null")
+                errors.append(f"{where}: timeout_seconds must be a positive finite number or null")
         if step_type in ("agent", "human", "sub_template"):
             retries = step.get("format_retries")
-            if retries is not None:
-                low, high = FORMAT_RETRIES_RANGE
-                if (
-                    not isinstance(retries, int)
-                    or isinstance(retries, bool)
-                    or not low <= retries <= high
-                ):
-                    errors.append(f"{where}: format_retries must be within [{low}, {high}]")
+            if retries is not None and (
+                not isinstance(retries, int) or isinstance(retries, bool) or retries < 0
+            ):
+                errors.append(f"{where}: format_retries must be a non-negative integer")
         # Output entries
         outputs = step.get("outputs")
         if outputs is not None:
@@ -2075,8 +2132,16 @@ def validate_template(
             continue
         table = step_routing_table(step_id, step)
         if table is None:
+            if "routing" in step and step.get("routing") is not None:
+                _validate_routing_table(
+                    step.get("routing"),
+                    step_id=step_id,
+                    signals=step_signal_map(step),
+                    steps=steps,
+                    errors=errors,
+                    where=f"step {step_id} routing",
+                )
             continue
-        rule_total += len(table["rules"])
         _validate_routing_table(
             table["rules"],
             step_id=step_id,
@@ -2118,9 +2183,6 @@ def validate_template(
         if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
             fanout_steps.append(step_id)
         tables_by_step[step_id] = [table]
-    if rule_total > MAX_RULES:
-        errors.append(f"the total routing rule count must not exceed {MAX_RULES}, got {rule_total}")
-
     for step_id, step in steps.items():
         if (
             isinstance(step, dict)
@@ -2257,28 +2319,24 @@ def validate_template(
             cycle = find_reference_cycle(body, name, ref_loader)
             if cycle is not None:
                 errors.append("the sub-template references form a cycle: " + " -> ".join(cycle))
-        _, expanded_rules = expansion_totals(body, ref_loader)
-        if expanded_rules > MAX_RULES:
-            errors.append(
-                f"the expanded template must not exceed {MAX_RULES} routing rules in total,"
-                f" got {expanded_rules}"
-            )
+        expansion_totals(body, ref_loader)
 
     # ---- template-level optional fields ----
     timeout = body.get("timeout_seconds")
     if timeout is not None and (
-        not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
+        not isinstance(timeout, (int, float))
+        or isinstance(timeout, bool)
+        or not math.isfinite(timeout)
+        or timeout <= 0
     ):
-        errors.append("timeout_seconds must be a positive number or null")
+        errors.append("timeout_seconds must be a positive finite number or null")
     parallel_limit = body.get("max_parallel")
-    if parallel_limit is not None:
-        low, high = MAX_PARALLEL_RANGE
-        if (
-            not isinstance(parallel_limit, int)
-            or isinstance(parallel_limit, bool)
-            or not low <= parallel_limit <= high
-        ):
-            errors.append(f"max_parallel must be an integer within [{low}, {high}]")
+    if parallel_limit is not None and (
+        not isinstance(parallel_limit, int)
+        or isinstance(parallel_limit, bool)
+        or parallel_limit < 1
+    ):
+        errors.append("max_parallel must be a positive integer")
     exit_mode = body.get("on_abnormal_exit")
     if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
         errors.append(
@@ -2288,10 +2346,8 @@ def validate_template(
     # parallel + resume is allowed since Task #235: an interrupted wave continues
     # ALL its broken branches (the plan carries them as extra starts)
     depth = body.get("max_resume_depth")
-    if depth is not None:
-        low, high = MAX_RESUME_DEPTH_RANGE
-        if not isinstance(depth, int) or isinstance(depth, bool) or not low <= depth <= high:
-            errors.append(f"max_resume_depth must be within [{low}, {high}]")
+    if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth < 1):
+        errors.append("max_resume_depth must be a positive integer")
     formatter = body.get("formatter")
     if formatter is not None:
         if not isinstance(formatter, dict):
@@ -2326,7 +2382,91 @@ def validate_template_report(
         validate_template(body, agent_ids_by_provider=agent_ids_by_provider, ref_loader=ref_loader)
     except TemplateInvalid as exc:
         return exc.errors, []
-    return [], compute_warnings(body) + template_agent_warnings(body, agent_ids_by_provider or {})
+    return [], (
+        compute_warnings(body)
+        + template_unknown_field_warnings(body)
+        + template_agent_warnings(body, agent_ids_by_provider or {})
+    )
+
+
+def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
+    """Report open-object extension fields while preserving their values."""
+    warnings: list[str] = []
+    top_fields = {
+        "name",
+        "entry",
+        "steps",
+        "inputs",
+        "timeout_seconds",
+        "max_parallel",
+        "on_abnormal_exit",
+        "max_resume_depth",
+        "formatter",
+        "final_response",
+    }
+    step_fields = {
+        "type",
+        "provider",
+        "providers",
+        "agent",
+        "thought_level",
+        "model",
+        "workdir",
+        "timeout_seconds",
+        "config",
+        "outputs",
+        "routing",
+        "step_response",
+        "format_retries",
+        "on_human_request",
+        "join",
+        "mode",
+        "extra_inputs",
+        "conversation_scope",
+        "default_value",
+        "input_prompts",
+        "template_ref",
+        "inputs",
+        "items",
+        "watch",
+        "limit",
+    }
+    output_fields = {"name", "format", "update_mode", "consume", "via", "routing"}
+    format_fields = {
+        "type",
+        "values",
+        "min",
+        "max",
+        "max_length",
+        "items",
+        "fields",
+        "instruction",
+    }
+    for field in sorted(set(body) - top_fields):
+        warnings.append(f"unknown field {field!r} is preserved")
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return warnings
+    for step_id, step in steps.items():
+        if not isinstance(step, dict):
+            continue
+        for field in sorted(set(step) - step_fields):
+            warnings.append(f"step {step_id}: unknown field {field!r} is preserved")
+        for index, output in enumerate(step.get("outputs") or []):
+            if not isinstance(output, dict):
+                continue
+            for field in sorted(set(output) - output_fields):
+                warnings.append(
+                    f"step {step_id}: outputs[{index}] unknown field {field!r} is preserved"
+                )
+            format_spec = output.get("format")
+            if not isinstance(format_spec, dict):
+                continue
+            for field in sorted(set(format_spec) - format_fields):
+                warnings.append(
+                    f"step {step_id}: outputs[{index}].format unknown field {field!r} is preserved"
+                )
+    return warnings
 
 
 def template_agent_warnings(body: dict, agent_ids_by_provider: dict[str, list[str]]) -> list[str]:
@@ -2357,7 +2497,9 @@ def _warn_agent(
         )
 
 
-def template_error_locations(body: Any, errors: list[str]) -> list[dict[str, Any]]:
+def template_error_locations(
+    body: Any, errors: list[str], *, severity: str = "error"
+) -> list[dict[str, Any]]:
     """Attach editor locations to existing validation messages without revalidating.
 
     Example: template_error_locations(body, validate_template_report(body)[0]).
@@ -2372,19 +2514,29 @@ def template_error_locations(body: Any, errors: list[str]) -> list[dict[str, Any
     )
     result = []
     for message in errors:
-        issue: dict[str, Any] = {"message": message}
+        issue: dict[str, Any] = {
+            "severity": severity,
+            "code": "template_warning" if severity == "warning" else "template_invalid",
+            "message": message,
+            "path": [],
+        }
         for step_id in step_ids:
             prefix = f"step {step_id}"
             if not (message.startswith(prefix + ":") or message.startswith(prefix + " routing")):
                 continue
             issue["step_id"] = step_id
+            issue["path"] = ["steps", step_id]
             remainder = message[len(prefix) :]
             if remainder.startswith(" routing"):
                 issue["field"] = "routing"
                 match = re.match(r" routing\[(\d+)\]", remainder)
                 if match:
                     issue["rule_index"] = int(match.group(1))
+                    issue["path"] = ["steps", step_id, "routing", int(match.group(1))]
             else:
+                unknown_match = re.search(r"unknown field ([^ ]+)", remainder)
+                if unknown_match:
+                    issue["field"] = unknown_match.group(1).strip("'\"")
                 for field in (
                     "extra_inputs",
                     "outputs",
@@ -2397,11 +2549,13 @@ def template_error_locations(body: Any, errors: list[str]) -> list[dict[str, Any
                     "input_values",
                     "input_config",
                 ):
-                    if field in remainder:
+                    if "field" not in issue and field in remainder:
                         issue["field"] = field
+                        issue["path"] = ["steps", step_id, field]
                         break
             break
         if "step_id" not in issue and "final_response" in message:
             issue["field"] = "final_response"
+            issue["path"] = ["final_response"]
         result.append(issue)
     return result
