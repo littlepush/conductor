@@ -510,10 +510,40 @@ export function VisualMode({
     : latest;
   const displayEntry = useMemo(
     () => entry && finalResponseRead?.turnId === entry.turn.turn_id && finalResponseRead.turn
-      ? { ...entry, turn: { ...entry.turn, ...finalResponseRead.turn } }
+      ? {
+          ...entry,
+          turn: {
+            ...entry.turn,
+            response: entry.turn.response ?? finalResponseRead.turn.response,
+          },
+        }
       : entry,
     [entry, finalResponseRead],
   );
+  const [observedEntry, setObservedEntry] = useState(displayEntry);
+  const [observedDataUpdate, setObservedDataUpdate] = useState<{
+    turnId: string;
+    value: string | null;
+  } | null>(() => displayEntry
+    ? {
+        turnId: displayEntry.turn.turn_id,
+        value: connectionState === "online"
+          ? new Date(now).toISOString()
+          : dataUpdatedAt(displayEntry),
+      }
+    : null);
+  if (displayEntry !== observedEntry) {
+    setObservedEntry(displayEntry);
+    setObservedDataUpdate(displayEntry
+      ? {
+          turnId: displayEntry.turn.turn_id,
+          value: connectionState === "online"
+            || observedEntry?.turn.turn_id === displayEntry.turn.turn_id
+            ? new Date(now).toISOString()
+            : dataUpdatedAt(displayEntry),
+        }
+      : null);
+  }
   const scene = useMemo(
     () => (entry
       ? buildVisualScene(entry, selectedObjectId, expandedCallJobId)
@@ -991,7 +1021,9 @@ export function VisualMode({
         : finalReadStatus === "error"
           ? "COULD NOT LOAD FINAL RESPONSE"
           : `${entry.turn.status.toUpperCase()} · NO FINAL RESPONSE`;
-  const updatedAt = dataUpdatedAt(entry);
+  const updatedAt = observedDataUpdate?.turnId === entry.turn.turn_id
+    ? observedDataUpdate.value
+    : dataUpdatedAt(entry);
   const elapsedNow = connectionState === "online" ? now : lastConnectedNow;
 
   return (

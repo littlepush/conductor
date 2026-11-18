@@ -197,6 +197,27 @@ describe("Visual mode interaction", () => {
     expect(getTurn).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a final response that arrives after an empty history read", async () => {
+    const entry = makeEntry({ response: null });
+    let finishHistoryRead: (turn: Awaited<ReturnType<typeof turnsApi.getTurn>>) => void = () => undefined;
+    const historyRead = new Promise<Awaited<ReturnType<typeof turnsApi.getTurn>>>((resolve) => {
+      finishHistoryRead = resolve;
+    });
+    vi.spyOn(turnsApi, "getTurn").mockReturnValue(historyRead);
+    const view = render(visualNode(entry, { enableHistoryLoad: true }));
+
+    await waitFor(() => expect(turnsApi.getTurn).toHaveBeenCalledTimes(1));
+    const updatedEntry = makeEntry({ response: "Live final response" });
+    view.rerender(visualNode(updatedEntry, { enableHistoryLoad: true }));
+    finishHistoryRead({ ...entry.turn, response: null } as never);
+
+    await waitFor(() => expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · READY",
+    })).toBeTruthy());
+    expect(screen.getByText("Live final response")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Select Final response" })).toBeTruthy();
+  });
+
   it("uses the real terminal status when a failed turn has a response", () => {
     renderVisual(makeEntry({ status: "failed", response: "Partial result" }));
     expect(screen.getByRole("button", {
@@ -205,6 +226,7 @@ describe("Visual mode interaction", () => {
   });
 
   it("freezes elapsed time and reports stale data while disconnected", async () => {
+    const latestReceivedAt = new Date("2026-11-18T10:05:31Z").getTime();
     const entry = makeEntry({ status: "running", finished_at: null });
     entry.jobs = [{
       job_id: "jb_latest",
@@ -222,14 +244,18 @@ describe("Visual mode interaction", () => {
     const view = render(visualNode(entry));
     expect(screen.getByText("00:31")).toBeTruthy();
 
-    view.rerender(visualNode(entry, {
-      now: new Date("2026-11-18T10:05:31Z").getTime(),
+    const updatedEntry = {
+      ...entry,
+      jobs: [{ ...entry.jobs[0], status: "waiting_human" }],
+    } as TurnTimeline;
+    view.rerender(visualNode(updatedEntry, {
+      now: latestReceivedAt,
       connectionState: "offline",
     }));
     expect(screen.getByText("00:31")).toBeTruthy();
     expect(screen.getByText("OFFLINE")).toBeTruthy();
     expect(screen.getByText("DATA UPDATED")).toBeTruthy();
-    expect(screen.getByText(new Date("2026-11-18T10:03:00Z").toLocaleTimeString())).toBeTruthy();
+    expect(screen.getByText(new Date(latestReceivedAt).toLocaleTimeString())).toBeTruthy();
   });
 
   it("selects, opens, and locates message records with separate controls", async () => {
