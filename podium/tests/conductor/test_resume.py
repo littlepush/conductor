@@ -31,6 +31,7 @@ from podium.conductor.resume import (
     resolve_on_abnormal_exit,
 )
 from podium.db import Database
+from podium.deep_json import dumps_deep
 from podium.ids import new_job_id, now_ts
 from podium.store import Store
 
@@ -100,7 +101,7 @@ async def make_turn(
         created_at=now_ts(),
         mode="orchestrated",
         template_name=(template or {}).get("name"),
-        template_json=json.dumps(template, ensure_ascii=False) if template else None,
+        template_json=dumps_deep(template) if template else None,
         resumed_from=resumed_from,
     )
     row = await store.get_turn(turn_id)
@@ -495,6 +496,51 @@ async def test_decide_resume_uses_original_template_snapshot(store) -> None:
     assert plan is not None
     assert plan.template == template
     assert plan.start_step == "a"
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_reads_deep_template_snapshot(store) -> None:
+    """Abnormal-exit continuation reads snapshots deeper than Python's call stack."""
+    await make_session(store)
+    embedded = {
+        "name": "leaf",
+        "entry": "run",
+        "steps": {"run": {"provider": "fake", "config": "run"}},
+    }
+    for index in range(1200):
+        embedded = {
+            "name": f"nested_{index}",
+            "entry": "child",
+            "steps": {
+                "child": {
+                    "type": "sub_template",
+                    "template_ref": embedded["name"],
+                    "template": embedded,
+                }
+            },
+        }
+    template = make_template()
+    template["steps"]["unused_nested_template"] = {
+        "type": "sub_template",
+        "template_ref": embedded["name"],
+        "template": embedded,
+    }
+    prev = await make_turn(store, "t1", template=template)
+    await add_job(store, "t1", step_id="a", status="failed")
+
+    plan, reason = await decide_resume(
+        store,
+        template=template,
+        prev_turn=prev,
+        new_turn_id="t2",
+    )
+
+    assert plan is not None, reason
+    assert plan.start_step == "a"
+    current = plan.template["steps"]["unused_nested_template"]["template"]
+    for _ in range(1200):
+        current = current["steps"]["child"]["template"]
+    assert current["name"] == "leaf"
 
 
 @pytest.mark.asyncio

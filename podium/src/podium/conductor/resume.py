@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from podium.conductor.turn_exit import ABNORMAL_EXIT_HUMAN_REQUEST, classify_turn_exit
+from podium.deep_json import loads_deep
 
 logger = logging.getLogger("podium.resume")
 
@@ -370,7 +371,7 @@ async def decide_resume(
         raise ResumeUnavailable("The previous turn has no template snapshot. Start a new session.")
     # Saved declarations already passed write-time validation. Continuation uses
     # the execution's copy, including its resume policy, never the edited catalog entry.
-    template = json.loads(raw)
+    template = loads_deep(raw)
     if (
         not ignore_mode_declaration
         and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME

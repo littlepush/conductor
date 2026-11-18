@@ -55,6 +55,7 @@ from podium.conductor.human_request import (
     waiting_request_payload,
 )
 from podium.conductor.renderer import build_prompt_display_copy
+from podium.deep_json import loads_deep
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
 from podium.serializers import job_api_view, message_to_api
@@ -366,7 +367,7 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> str:
     if turn_row is None or not turn_row.get("template_json"):
         return SIMPLE_TURN_ON_HUMAN_REQUEST
     try:
-        body = json.loads(turn_row["template_json"])
+        body = loads_deep(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
         return ON_HUMAN_REQUEST_TERMINATE
     steps = body.get("steps") if isinstance(body, dict) else None
