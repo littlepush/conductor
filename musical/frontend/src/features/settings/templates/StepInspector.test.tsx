@@ -221,7 +221,7 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "plan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove input plan" }));
     expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: [], extraInputTitles: {} });
   });
 

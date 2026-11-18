@@ -15,8 +15,19 @@ const templates: Template[] = [
 export function SubTemplatePage() {
   const [draft, setDraft] = useState(() => parseTemplateBody({ name: "Parent", entry: "work", inputs: ["task"], steps: {
     each: { type: "for_each", items: "tasks" },
-    find_problem: { provider: "codex", config: "Find the problem." },
-    work: { type: "sub_template", template_ref: "CodeReview", inputs: { task: "each.item" }, extra_inputs: ["find_problem.step_response"], routing: [{ when: true, to: "end" }] },
+    release_notes: { provider: "codex", config: "Prepare release notes." },
+    design: { provider: "codex", config: "Prepare the design." },
+    work: {
+      type: "sub_template",
+      template_ref: "CodeReview",
+      inputs: { task: "each.item" },
+      extra_inputs: ["release_notes.step_response", "design.step_response"],
+      extra_input_titles: {
+        "release_notes.step_response": "Approved implementation plan",
+        "design.step_response": "Current task",
+      },
+      routing: [{ when: true, to: "end" }],
+    },
   } }));
   const [tab, setTab] = useState<InspectorTab>((new URLSearchParams(location.search).get("tab") as InspectorTab) || "basic");
   const transition = new URLSearchParams(location.search).get("tab") === "transition";

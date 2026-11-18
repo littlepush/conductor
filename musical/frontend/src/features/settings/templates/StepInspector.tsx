@@ -11,10 +11,10 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
+import { AdditionalInputsEditor } from "./AdditionalInputsEditor";
 import { SubTemplateFields, type SubTemplateContext } from "./SubTemplateFields";
 import { parseLosslessNumber, patchProviderCandidate } from "./model";
 import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
-import { ArtifactPicker } from "./ArtifactPicker";
 import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
 import { PanelShell } from "./PanelShell";
@@ -562,21 +562,21 @@ export interface IoTabProps extends SubTemplateContext {
  *  结构声明 + 更新方式）。 */
 export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
-  const patchInputs = (extraInputs: string[]) => {
-    const selected = new Set(extraInputs);
-    const extraInputTitles = Object.fromEntries(
-      Object.entries(step.extraInputTitles).filter(([key]) => selected.has(key)),
-    );
-    onPatchStep({ extraInputs, extraInputTitles });
-  };
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
     patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
   };
 
   return (
     <div className={styles.tabBody}>
-      <div className={styles.sectionTitle}>Inputs</div>
-      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={patchInputs} />
+      <div className={styles.sectionTitle}>Additional inputs</div>
+      <div className={styles.sectionHelp}>Inputs appear in the prompt from top to bottom.</div>
+      <AdditionalInputsEditor
+        draft={draft}
+        excludeStepId={step.id}
+        values={step.extraInputs}
+        titles={step.extraInputTitles}
+        onChange={(extraInputs, extraInputTitles) => onPatchStep({ extraInputs, extraInputTitles })}
+      />
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>

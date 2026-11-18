@@ -1,7 +1,7 @@
-/* S3.3.5–S3.3.8: 296 × 620 panel exports. */
+/* S3.3.5–S3.3.10 use the manifest viewport height for each panel export. */
 .page {
   display: flex;
   width: 296px;
-  height: 620px;
+  height: 100vh;
   background: var(--bg-panel);
 }

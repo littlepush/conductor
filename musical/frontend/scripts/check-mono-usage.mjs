@@ -23,6 +23,9 @@ const WHITELIST_RULES = new Set([
   "ListEditor.module.css:.editor",
   "StepNode.module.css:.node",
   "canvasNodes.module.css:.terminal",
+  "AdditionalInputsEditor.module.css:.order",
+  "AdditionalInputsEditor.module.css:.sourceKey",
+  "AdditionalInputsEditor.module.css:.preview",
 ]);
 
 const violations = [];

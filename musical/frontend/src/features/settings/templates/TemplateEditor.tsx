@@ -1253,7 +1253,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (issue.field === "routing" && branch) {
       setSelectedStep(null);
       setSelectedEdgeId(edgeId(branch, targetNodeIds(branch)[0] ?? END_NODE_ID));
-    } else setTab(["extra_inputs", "outputs", "inputs", "step_response"].includes(issue.field ?? "") ? "io" : "basic");
+    } else setTab(["extra_inputs", "extra_input_titles", "outputs", "inputs", "step_response"].includes(issue.field ?? "") ? "io" : "basic");
     void reactFlow.fitView({ nodes: [{ id: issue.step_id }], maxZoom: 1, duration: 200 });
   };
 

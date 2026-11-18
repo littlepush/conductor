@@ -1,0 +1,205 @@
+.editor {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: -5px;
+  margin-bottom: -3px;
+}
+
+.items {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.itemGroup {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* The reference item on the C / Additional Input Item board is 320 x 150. */
+.item {
+  display: flex;
+  min-width: 0;
+  height: 150px;
+  min-height: 150px;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-10);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.item.dragging {
+  border-color: var(--accent);
+  opacity: 0.6;
+}
+
+.itemHead {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.order {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  border-radius: var(--radius-chip);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.grip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.itemActions {
+  display: inline-flex;
+  align-items: center;
+  /* The component board uses 22px actions, 3px gaps, and a 3px right inset. */
+  gap: 3px;
+  margin-left: auto;
+  margin-right: -8px;
+}
+
+.itemActions > button {
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.sourceBlock,
+.titleField {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0;
+}
+
+.sourceBlock {
+  margin-top: 2px;
+}
+
+.titleField {
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.label {
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  line-height: 11px;
+}
+
+.sourceName,
+.missingSource {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 13px;
+}
+
+.missingSource {
+  color: var(--err);
+}
+
+.sourceKey {
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 12px;
+}
+
+.titleInput {
+  width: calc(100% - 2px);
+  height: 26px;
+  box-sizing: border-box;
+  margin: 1px 1px 0;
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.preview {
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 12px;
+  margin-top: 7px;
+  white-space: pre-wrap;
+}
+
+.fallback {
+  color: var(--warn);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+}
+
+.empty {
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 11px;
+}
+
+.addSelect {
+  width: 100%;
+}
+
+.addSelect > [role="combobox"] {
+  height: 32px;
+  box-sizing: border-box;
+  justify-content: center;
+  margin-top: 2px;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.addSelect > [role="combobox"] > span {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--accent);
+}
+
+.addSelect > [role="combobox"] span {
+  color: var(--accent);
+}
+
+.addSelect > [role="combobox"] > svg:last-child {
+  display: none;
+}

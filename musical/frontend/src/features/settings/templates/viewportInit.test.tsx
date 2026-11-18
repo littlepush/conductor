@@ -253,7 +253,7 @@ describe("validation issue navigation", () => {
       <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template: current, canvas: null }} metadata={null} fixture={null} />
     </MemoryRouter></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Locate" }));
-    expect(screen.getByText("Inputs")).toBeTruthy();
+    expect(screen.getByText("Additional inputs")).toBeTruthy();
     expect(reactFlowSpy.fitView).toHaveBeenCalledWith({ nodes: [{ id: "a" }], maxZoom: 1, duration: 200 });
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(screen.getByText("Transition")).toBeTruthy();

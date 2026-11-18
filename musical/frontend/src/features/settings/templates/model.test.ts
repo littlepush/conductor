@@ -1141,6 +1141,36 @@ describe("additional input type changes", () => {
   );
 });
 
+describe("additional input serialization", () => {
+  it("preserves prompt order and titles across parse, save, and reload", () => {
+    const body = {
+      name: "ordered-inputs",
+      entry: "reader",
+      steps: {
+        reader: {
+          provider: "p",
+          config: "Read",
+          extra_inputs: ["each.item", "design.step_response"],
+          extra_input_titles: {
+            "each.item": "Current task",
+            "design.step_response": "Approved plan",
+          },
+        },
+        design: { provider: "p", config: "Design" },
+        each: { type: "for_each", items: "tasks" },
+      },
+    };
+
+    const saved = serializeTemplateDraft(parseTemplateBody(body));
+    const reloaded = parseTemplateBody(saved).steps[0];
+    expect(reloaded.extraInputs).toEqual(["each.item", "design.step_response"]);
+    expect(reloaded.extraInputTitles).toEqual({
+      "each.item": "Current task",
+      "design.step_response": "Approved plan",
+    });
+  });
+});
+
 
 describe("step rename references", () => {
   it("preserves references after serialization and reload without editing user text", () => {
