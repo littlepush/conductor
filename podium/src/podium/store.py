@@ -2256,11 +2256,29 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
-    async def has_completed_job_transition(self, job_id: str) -> bool:
+    async def completed_job_ids_by_turn(self, turn_id: str) -> set[str]:
+        """Return job identifiers with a saved completed transition in one turn."""
+        async with self._conn.execute(
+            "SELECT from_job_id, detail_json FROM job_transitions WHERE turn_id = ?",
+            (turn_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        completed: set[str] = set()
+        for row in rows:
+            try:
+                detail = json.loads(row[1])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(detail, dict) and detail.get("job_status") == "completed":
+                completed.add(row[0])
+        return completed
+
+    async def has_completed_job_transition(self, turn_id: str, job_id: str) -> bool:
         """Return whether a job has a saved completed transition evaluation."""
         async with self._conn.execute(
-            "SELECT detail_json FROM job_transitions WHERE from_job_id = ? ORDER BY id DESC",
-            (job_id,),
+            "SELECT detail_json FROM job_transitions"
+            " WHERE turn_id = ? AND from_job_id = ? ORDER BY id DESC",
+            (turn_id, job_id),
         ) as cursor:
             rows = await cursor.fetchall()
         for row in rows:

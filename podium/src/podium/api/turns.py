@@ -61,6 +61,24 @@ from podium.uploads import UploadNameConflict
 logger = logging.getLogger("podium.api.turns")
 
 
+async def _job_views(
+    store, jobs: list[dict], redaction_secrets: list[tuple[str, str]]
+) -> list[dict]:
+    """Serialize one turn's jobs after loading completed transition facts once."""
+    if not jobs:
+        return []
+    completed_job_ids = await store.completed_job_ids_by_turn(jobs[0]["turn_id"])
+    return [
+        await job_api_view(
+            store,
+            job,
+            redaction_secrets=redaction_secrets,
+            execution_data_ready=job["job_id"] in completed_job_ids,
+        )
+        for job in jobs
+    ]
+
+
 async def append_turn(request: web.Request) -> web.Response:
     """POST /api/sessions/{sid}/turns: append a turn (404 / default fallback; enqueued when busy)."""
     session_id = request.match_info["session_id"]
@@ -172,10 +190,9 @@ async def get_turn(request: web.Request) -> web.Response:
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     detail = turn_to_api(row)
-    detail["jobs"] = [
-        await job_api_view(store, job, redaction_secrets=redaction_secrets)
-        for job in await store.list_jobs_by_turn(turn_id)
-    ]
+    detail["jobs"] = await _job_views(
+        store, await store.list_jobs_by_turn(turn_id), redaction_secrets
+    )
     waiting = await store.get_waiting_human_job(turn_id)
     detail["wait_kind"] = (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting else None
     detail["waiting_request"] = (
@@ -217,7 +234,7 @@ async def list_jobs(request: web.Request) -> web.Response:
     turn_manager = request.app[KEY_TURN_MANAGER]
     redaction_secrets = [("server_address", turn_manager.server_base_url)]
     jobs = await store.list_jobs_by_turn(turn_id)
-    items = [await job_api_view(store, job, redaction_secrets=redaction_secrets) for job in jobs]
+    items = await _job_views(store, jobs, redaction_secrets)
     return web.json_response({"items": items, "total": len(items)})
 
 

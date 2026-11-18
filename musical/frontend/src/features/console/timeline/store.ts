@@ -285,6 +285,8 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 
   hydrateTurn: (server, sessionId, turnId) => {
     const key = turnKey(server.id, sessionId, turnId);
+    const sessionKeyFull = sessionKey(server.id, sessionId);
+    const sessionVersion = get().sessionVersions[sessionKeyFull] ?? 0;
     if (get().hydrated[key] || get().inflight[key]) {
       return;
     }
@@ -294,8 +296,13 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         // 只拉 jobs：tool_calls 与 human_request 已由事件帧重放交付
         // （client.syncTurn 逐页交付同样的 baton 事件），2026-11-03 去除重复拉取
         const jobs = await listJobs(server, sessionId, turnId);
-        const sessionKeyFull = sessionKey(server.id, sessionId);
-        const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
+        const current = get().sessions[sessionKeyFull];
+        if (
+          (get().sessionVersions[sessionKeyFull] ?? 0) !== sessionVersion
+          || !current?.turns[turnId]
+        ) {
+          return;
+        }
         const next = setJobs(current, turnId, jobs.items);
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
@@ -308,7 +315,9 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
           maybeEnrich(set, get, server, sessionId, turnId, job, false);
         }
       } catch {
-        set({ inflight: { ...get().inflight, [key]: false } });
+        if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+          set({ inflight: { ...get().inflight, [key]: false } });
+        }
       }
     })();
   },

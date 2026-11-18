@@ -232,7 +232,7 @@ async def test_execution_records_legacy_fallback(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_jobs_list_carries_execution_fields(podium_config) -> None:
+async def test_jobs_list_carries_execution_fields(podium_config, monkeypatch) -> None:
     """The jobs list (and the turn detail's embedded jobs) carry step_type,
     execution_revision, input_availability and execution_summary; an old row's
     step_type is derived from the turn's saved snapshot, never from the
@@ -273,22 +273,54 @@ async def test_jobs_list_carries_execution_fields(podium_config) -> None:
             step_type="agent",
             prompt_json=json.dumps([{"type": "text", "text": "the task"}]),
         )
+        await pod.store.insert_job_transition(
+            turn_id=turn_id,
+            from_job_id="jb_view_agent",
+            step_id="run",
+            matched=0,
+            detail_json=json.dumps({"job_status": "completed"}),
+            next_step_id=None,
+            created_at="2026-11-18T00:00:00Z",
+        )
+        store_type = type(pod.store)
+        original_completed_job_ids = store_type.completed_job_ids_by_turn
+        batch_calls = 0
+        individual_calls = 0
+
+        async def counted_completed_job_ids(store, requested_turn_id: str) -> set[str]:
+            nonlocal batch_calls
+            batch_calls += 1
+            return await original_completed_job_ids(store, requested_turn_id)
+
+        async def counted_completed_job(store, requested_turn_id: str, job_id: str) -> bool:
+            nonlocal individual_calls
+            individual_calls += 1
+            return False
+
+        monkeypatch.setattr(store_type, "completed_job_ids_by_turn", counted_completed_job_ids)
+        monkeypatch.setattr(store_type, "has_completed_job_transition", counted_completed_job)
         status, body = await get_json(pod, f"/api/sessions/{session_id}/turns/{turn_id}/jobs")
         assert status == 200
+        assert batch_calls == 1
+        assert individual_calls == 0
         jobs = {job["job_id"]: job for job in body["items"]}
         human = jobs["jb_view_human"]
+        assert human["execution_data_ready"] is False
         assert human["step_type"] == "human"  # from the snapshot, not the provider
         assert human["input_availability"] == "unavailable"
         assert human["execution_summary"]["type"] == "human"
         assert human["execution_summary"]["outcome"] == "waiting_choice"
         assert human["execution_revision"] == 0
         agent = jobs["jb_view_agent"]
+        assert agent["execution_data_ready"] is True
         assert agent["step_type"] == "agent"
         assert agent["input_availability"] == "legacy"
         assert agent["execution_summary"]["prompt_state"] == "legacy"
         assert agent["execution_summary"]["type"] == "agent"
         # The turn detail's embedded jobs carry the same fields
         status, detail = await get_json(pod, f"/api/sessions/{session_id}/turns/{turn_id}")
+        assert batch_calls == 2
+        assert individual_calls == 0
         embedded = {job["job_id"]: job for job in detail["jobs"]}
         assert embedded["jb_view_human"]["execution_summary"]["type"] == "human"
         assert embedded["jb_view_agent"]["input_availability"] == "legacy"

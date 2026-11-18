@@ -239,6 +239,8 @@ CREATE TABLE IF NOT EXISTS job_transitions (
     next_step_id TEXT,
     created_at   TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_job_transitions_turn_job
+ON job_transitions(turn_id, from_job_id);
 
 CREATE TABLE IF NOT EXISTS job_activations (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

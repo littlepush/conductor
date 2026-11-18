@@ -361,6 +361,71 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     );
   }
 
+  it("does not restore a cleared session after a job list request returns", async () => {
+    let releaseRequest = (): void => undefined;
+    const requestMayReturn = new Promise<void>((resolve) => {
+      releaseRequest = resolve;
+    });
+    const fetchMock = vi.fn(async () => {
+      await requestMayReturn;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items: [makeJob()] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedRunningTurn();
+
+    useTimelineStore.getState().hydrateTurn(SERVER, "cs_1", "tn_1");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    useTimelineStore.getState().resetSession("srv_local", "cs_1");
+    releaseRequest();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"]).toBeUndefined();
+    expect(useTimelineStore.getState().hydrated["srv_local/cs_1/tn_1"]).toBeUndefined();
+  });
+
+  it("does not let an older job list replace a reopened session", async () => {
+    const oldJob = makeJob({ status: "running" });
+    const currentJob = makeJob({ status: "waiting_human", wait_kind: "declared" });
+    let releaseOldRequest = (): void => undefined;
+    const oldRequestMayReturn = new Promise<void>((resolve) => {
+      releaseOldRequest = resolve;
+    });
+    let requestCount = 0;
+    const fetchMock = vi.fn(async () => {
+      requestCount += 1;
+      const isOldRequest = requestCount === 1;
+      if (isOldRequest) await oldRequestMayReturn;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items: [isOldRequest ? oldJob : currentJob] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedRunningTurn();
+
+    useTimelineStore.getState().hydrateTurn(SERVER, "cs_1", "tn_1");
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    useTimelineStore.getState().resetSession("srv_local", "cs_1");
+    seedRunningTurn();
+    useTimelineStore.getState().hydrateTurn(SERVER, "cs_1", "tn_1");
+    await vi.waitFor(() => {
+      const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+      expect(entry.jobs[0]?.status).toBe("waiting_human");
+      expect(useTimelineStore.getState().hydrated["srv_local/cs_1/tn_1"]).toBe(true);
+    });
+
+    releaseOldRequest();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+    expect(entry.jobs[0]?.status).toBe("waiting_human");
+    expect(useTimelineStore.getState().inflight["srv_local/cs_1/tn_1"]).toBe(false);
+  });
+
   it("does not cache the identity request before the internal job completes", async () => {
     const transition = {
       id: 1,
