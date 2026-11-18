@@ -22,7 +22,7 @@ import json
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import create_template_for_test, make_session, running_podium, wait_turn_terminal
 from podium.conductor.jobs import JobOutcome
 
 
@@ -134,7 +134,7 @@ class ScriptedRunner:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, _ = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, _ = await create_template_for_test(pod, body)
     assert status == 201
 
 
@@ -215,7 +215,7 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
                 "h": {"type": "human", "config": "等人工", "model": "acme/x"},
             },
         }
-        status, body = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
+        status, body = await create_template_for_test(pod, template)
         assert status == 400
         assert "a human step must not declare model" in body["error"]["message"]
 
@@ -407,9 +407,7 @@ async def test_write_time_provider_validation_and_no_publish_check(podium_config
                 "b": {"config": "做 B"},
             },
         }
-        status, body = await http_json(
-            "POST", f"{pod.base_url}/api/templates", json=no_provider_template
-        )
+        status, body = await create_template_for_test(pod, no_provider_template)
         assert status == 400
         assert body["error"]["code"] == "template_invalid"
         assert "provider" in body["error"]["message"]

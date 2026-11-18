@@ -29,7 +29,7 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import create_template_for_test, make_session, running_podium
 from podium.config import Config
 
 E2E_DIR = Path(__file__).parent
@@ -113,7 +113,7 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, resp = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, resp = await create_template_for_test(pod, body)
     assert status == 201, resp
 
 

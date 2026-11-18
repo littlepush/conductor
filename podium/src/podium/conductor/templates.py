@@ -151,6 +151,7 @@ def _entry_signal(entry: dict[str, Any]) -> dict[str, Any] | None:
         values = fmt.get("values")
         return {
             "domain": "enum",
+            "scalar_type": "enum",
             "enum_values": [str(v) for v in values] if isinstance(values, list) else None,
         }
     if ftype == "list":
@@ -1638,9 +1639,8 @@ def validate_template(
     ref_loader (an optional name -> body callable backed by the template
     store) enables the sub-template reference checks: the referenced template
     exists, the inputs mapping matches its declared inputs, the reference
-    chain has no cycle, and the expanded step / rule totals stay within the
-    caps. Without a loader only the body-own shape is checked (the engine
-    reads embedded copies and never re-validates).
+    chain has no cycle. Without a loader only the body-own shape is checked
+    (the engine reads embedded copies and never re-validates).
     """
     errors: list[str] = []
     if not isinstance(body, dict):

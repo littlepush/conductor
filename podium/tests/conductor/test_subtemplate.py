@@ -424,8 +424,8 @@ def test_expanded_step_count_has_no_fixed_limit(child_step_count: int) -> None:
     assert _validate(body, loader_of(big=child)) == []
 
 
-def test_expanded_routing_rule_limit_is_preserved() -> None:
-    """Removing the step limit does not change the routing rule limit."""
+def test_expanded_routing_rules_have_no_fixed_limit() -> None:
+    """Sub-template expansion does not impose a fixed routing rule count."""
     child = {
         "name": "big",
         "inputs": ["task"],
@@ -442,9 +442,7 @@ def test_expanded_routing_rule_limit_is_preserved() -> None:
     assert _validate(child) == []
     body = parent_body()
     body["steps"]["work"]["template_ref"] = "big"
-    assert _validate(body, loader_of(big=child)) == [
-        "the expanded template must not exceed 64 routing rules in total, got 69"
-    ]
+    assert _validate(body, loader_of(big=child)) == []
 
 
 def test_template_inputs_declaration_rules() -> None:
@@ -502,6 +500,8 @@ def test_sub_template_supports_formatted_outputs_and_routing() -> None:
     ]
     assert not _validate(body, loader_of(CodeReview=child_body()))
     step["format_retries"] = 3
+    assert not _validate(body, loader_of(CodeReview=child_body()))
+    step["format_retries"] = -1
     assert any("format_retries" in e for e in _validate(body, loader_of(CodeReview=child_body())))
 
 

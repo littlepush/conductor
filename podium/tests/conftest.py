@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
+from uuid import uuid4
 
 import aiohttp
 import pytest
@@ -34,6 +35,40 @@ from podium.server import create_app
 # 变量（conductor/engine.py），所以放在 import 之后生效即可。
 # 记下最终生效的值：podium_config 的前缀清理会把它一并清掉，之后按原值补回。
 TEST_SUBMIT_GRACE_SECONDS = os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
+
+
+async def create_template_for_test(pod: object, body: dict) -> tuple[int, dict]:
+    """Create a template through the public atomic save contract."""
+    payload = {
+        "request_id": str(uuid4()),
+        "original_name": None,
+        "original": None,
+        "body": body,
+        "canvas": None,
+    }
+    async with (
+        aiohttp.ClientSession() as session,
+        session.post(f"{pod.base_url}/api/templates/save", json=payload) as response,
+    ):
+        return response.status, await response.json()
+
+
+async def update_template_for_test(pod: object, name: str, body: dict) -> tuple[int, dict]:
+    """Update a template using the full content currently stored as the baseline."""
+    async with aiohttp.ClientSession() as session:
+        async with session.get(f"{pod.base_url}/api/templates/{name}") as response:
+            current = await response.json()
+            if response.status != 200:
+                return response.status, current
+        payload = {
+            "request_id": str(uuid4()),
+            "original_name": name,
+            "original": {"body": current["body"], "canvas": current.get("canvas")},
+            "body": body,
+            "canvas": current.get("canvas"),
+        }
+        async with session.post(f"{pod.base_url}/api/templates/save", json=payload) as response:
+            return response.status, await response.json()
 
 
 def podium_env_vars() -> list[str]:

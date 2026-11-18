@@ -1,18 +1,9 @@
-"""The template CRUD endpoints (design doc §4.5 / §8.2; the "templates" section of api.md).
+"""Template read, validation, and atomic write endpoints.
 
-- GET    /api/templates: the template list (paginated, sorted by name);
-- POST   /api/templates: create a template (a duplicate name 409 template_exists);
-- GET    /api/templates/{name}: read one template (404 when absent);
-- PUT    /api/templates/{name}: overwrite update (404 when absent);
-- DELETE /api/templates/{name}: delete a template (404 when absent);
-- POST   /api/templates/validate: full static validation of a body without saving
-  (the editor's check data source; the same shared sequence as the save path).
-- GET    /api/templates/{name}/canvas: read the canvas form (404 canvas_not_found when never saved);
-- PUT    /api/templates/{name}/canvas: overwrite the canvas form (400 canvas_invalid on structure violations).
-
-The template body goes through the full static validation of
-conductor.templates.validate_template; violations uniformly answer 400
-template_invalid (the message is the concatenation of all violation notes).
+Template body and canvas writes use ``POST /api/templates/save``. Deletion uses
+``POST /api/templates/delete``. Both compare the full content opened by the
+editor and record the request ID in the same transaction as the change. The old
+split write endpoints return 410 so callers cannot bypass this contract.
 """
 
 from __future__ import annotations

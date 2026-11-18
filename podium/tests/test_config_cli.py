@@ -299,7 +299,7 @@ async def test_schema_init_is_idempotent(clean_env, tmp_path):
         conn.execute("SELECT COUNT(*) FROM meta") as cursor,
     ):
         count = (await cursor.fetchone())[0]
-        assert count == 1
+        assert count == 2
 
 
 # ---- logging: no-credentials warning and access log without the query string ----

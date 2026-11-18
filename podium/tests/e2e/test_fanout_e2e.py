@@ -15,7 +15,7 @@ import json
 
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import create_template_for_test, make_session, running_podium
 
 from .test_orchestration_e2e import (
     get_jobs,
@@ -96,7 +96,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
     )
     podium_config = orch_config(podium_config)
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        status, created = await http_json("POST", f"{pod.base_url}/api/templates", json=COMPETE)
+        status, created = await create_template_for_test(pod, COMPETE)
         assert status == 201, created
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "compete-serial")
@@ -238,7 +238,7 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
     write_scripts(script_dir, scripts)
     podium_config = orch_config(podium_config)
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        status, created = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
+        status, created = await create_template_for_test(pod, template)
         assert status == 201, created
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, template["name"])
@@ -358,9 +358,7 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
     )
     podium_config = orch_config(podium_config)
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        status, created = await http_json(
-            "POST", f"{pod.base_url}/api/templates", json=FOUR_PARTY_FANOUT
-        )
+        status, created = await create_template_for_test(pod, FOUR_PARTY_FANOUT)
         assert status == 201, created
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "four-party-fanout")
@@ -445,9 +443,7 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
     )
     podium_config = orch_config(podium_config)
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        status, created = await http_json(
-            "POST", f"{pod.base_url}/api/templates", json=COMPETE_PARALLEL
-        )
+        status, created = await create_template_for_test(pod, COMPETE_PARALLEL)
         assert status == 201, created
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "compete-parallel")

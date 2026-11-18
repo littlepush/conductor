@@ -35,5 +35,10 @@ def test_global_errors_and_overlapping_step_names() -> None:
     assert "step_id" not in issues[1]
     assert issues[2]["field"] == "final_response"
     assert template_error_locations({"steps": None}, ["invalid steps"]) == [
-        {"message": "invalid steps"}
+        {
+            "severity": "error",
+            "code": "template_invalid",
+            "message": "invalid steps",
+            "path": [],
+        }
     ]

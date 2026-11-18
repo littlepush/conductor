@@ -1088,7 +1088,7 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
         ) as cursor:
             row = await cursor.fetchone()
             assert tuple(row) == ("work", None)
-        assert await read_schema_version(path) == 24
+            assert await read_schema_version(path) == SCHEMA_VERSION
         await db.init_schema()
     finally:
         await db.close()

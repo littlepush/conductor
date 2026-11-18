@@ -23,7 +23,12 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import (
+    create_template_for_test,
+    make_session,
+    running_podium,
+    update_template_for_test,
+)
 
 E2E_DIR = Path(__file__).parent
 FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
@@ -177,12 +182,12 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, resp = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, resp = await create_template_for_test(pod, body)
     assert status == 201, resp
 
 
 async def update_template(pod, name: str, body: dict) -> dict:
-    status, resp = await http_json("PUT", f"{pod.base_url}/api/templates/{name}", json=body)
+    status, resp = await update_template_for_test(pod, name, body)
     assert status == 200, resp
     return resp
 
