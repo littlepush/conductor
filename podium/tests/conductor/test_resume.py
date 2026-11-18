@@ -1017,9 +1017,9 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
     assert "# User Input\n新的答案" in prompt
-    assert "## a.step_response\nA 的输出" in prompt
+    assert "# Additional Input: a\\.step\\_response\nA 的输出" in prompt
     # The path after the disconnected step advances as usual (c reads b's built-in entry)
-    assert "## b.step_response\nB 的输出" in runner.prompts[1][1]
+    assert "# Additional Input: b\\.step\\_response\nB 的输出" in runner.prompts[1][1]
     # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
@@ -1051,7 +1051,7 @@ async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
         default_provider="fake",
         resume_plan=plan,
     )
-    assert "# Input Data" not in runner.prompts[0][1]
+    assert "# Additional Input:" not in runner.prompts[0][1]
     assert "# User Input\n新的答案" in runner.prompts[0][1]
 
 
@@ -1118,7 +1118,7 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         resume_plan=plan,
     )
     # The disconnected step receives the artifact value inherited from the chain
-    assert '## plan\n"A 的产出"' in runner.prompts[0][1]
+    assert '# Additional Input: plan\n"A 的产出"' in runner.prompts[0][1]
     # append accumulates consecutively on the chain (the new turn's artifact row = the
     # previous link's value + this run's formatter submit)
     row = await store.get_artifact("t2", "plan")
@@ -1275,7 +1275,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert step_a_jobs[0]["provider"] == "kimi"
     assert step_a_jobs[0]["attempt_no"] == 1
     assert step_a_jobs[0]["previous_job_id"] is None
-    assert "## a.step_response\nA 由第一家完成" in runner.prompts[1][1]
+    assert "# Additional Input: a\\.step\\_response\nA 由第一家完成" in runner.prompts[1][1]
 
 
 @pytest.mark.asyncio

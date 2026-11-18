@@ -132,9 +132,9 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             [j for j in jobs if j["kind"] == "step" and j["step_id"] == "judge"][0]["job_id"]
         )
         judge_prompt = job_prompt_text(judge_row)
-        assert "# Input Data" in judge_prompt
-        assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
-        assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
+        assert "# Input Data" not in judge_prompt
+        assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
+        assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt
 
 
 # ---- §4.2.7 tag routing ----
@@ -264,9 +264,9 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "# Input Data" in summarize_prompt
-    assert "## risk_check.step_response\n风险报告" in summarize_prompt
-    assert "## compliance_review.step_response\n合规结论" in summarize_prompt
+    assert "# Input Data" not in summarize_prompt
+    assert "# Additional Input: risk\\_check\\.step\\_response\n风险报告" in summarize_prompt
+    assert "# Additional Input: compliance\\_review\\.step\\_response\n合规结论" in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -280,7 +280,7 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "## risk_check.step_response\n风险报告" in summarize_prompt
+    assert "# Additional Input: risk\\_check\\.step\\_response\n风险报告" in summarize_prompt
     assert "compliance_review.step_response" not in summarize_prompt
 
 
@@ -374,8 +374,8 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         ]
         clara_row = await pod.store.get_job(jobs[3]["job_id"])
         clara_prompt = job_prompt_text(clara_row)
-        assert "## faker_review.step_response\n可行性意见" in clara_prompt
-        assert "## dalaran_review.step_response\n严谨性意见" in clara_prompt
+        assert "# Additional Input: faker\\_review\\.step\\_response\n可行性意见" in clara_prompt
+        assert "# Additional Input: dalaran\\_review\\.step\\_response\n严谨性意见" in clara_prompt
 
 
 # ---- T3 parallelism (§8.4 items 1 / 2 / 10: overlapping true-concurrency intervals) ----
@@ -460,5 +460,5 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         # judge renders both sources (under parallelism the subsection order = the completion-evaluation order, nondeterministic)
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
-        assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
-        assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
+        assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
+        assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt

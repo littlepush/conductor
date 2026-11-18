@@ -1,10 +1,9 @@
-"""The three-part prompt assembler and the formatter prompt generation (design doc §4.1 / §4.4.3).
+"""The step prompt assembler and the formatter prompt generation (design doc §4.1 / §4.4.3).
 
 A collection of pure functions, doing no IO at all:
-- render_step_prompt: the fixed three-part assembly (user input + the named
-  input values + what you are to do), each part with its own omission rule
-  (a key without a value omits its subsection — the caller passes only the
-  readable keys; an empty list omits the whole section); an assembled result
+- render_step_prompt: the fixed assembly (user input + one section per named
+  input value + what you are to do), with a key without a value omitted by
+  the caller and an empty input list adding no input sections; an assembled result
   over 1 MiB raises PromptAssemblyError (error_code=prompt_assembly_error);
 - render_formatter_prompt: the prompt of the formatter (the formatting
   execution), composed of three parts: "the raw content to format + the
@@ -25,7 +24,9 @@ Usage examples:
     prompt = render_step_prompt(
         user_input="tweak the login page",
         config="please review the proposal",
-        extra_inputs=[("design.step_response", "the full proposal text...")],
+        extra_inputs=[
+            ("design.step_response", "the full proposal text...", "Approved plan")
+        ],
     )
     blocks = append_environment_hint(
         [{"type": "text", "text": prompt}],
@@ -53,7 +54,7 @@ PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
 # The fixed section headings (§4.1 authoritative format; the original text is kept in templates.md)
 HEADING_USER_INPUT = "# User Input"
-HEADING_INPUTS = "# Input Data"
+HEADING_ADDITIONAL_INPUT = "# Additional Input:"
 HEADING_TASK = "# What You Are To Do"
 
 # The fixed section headings and the fixed instruction lines of the formatter prompt (§4.4.3 authoritative original text)
@@ -80,6 +81,29 @@ def configure_prompt_byte_limit(limit: int | None) -> None:
 def _join_sections(sections: list[str]) -> str:
     """Join the sections with a blank line between every two sections."""
     return "\n\n".join(sections)
+
+
+def escape_additional_input_title(title: str) -> str:
+    """Escape every ASCII punctuation character in a prompt title for Markdown."""
+    escaped: list[str] = []
+    for character in title:
+        codepoint = ord(character)
+        if (
+            0x21 <= codepoint <= 0x2F
+            or 0x3A <= codepoint <= 0x40
+            or 0x5B <= codepoint <= 0x60
+            or 0x7B <= codepoint <= 0x7E
+        ):
+            escaped.append("\\")
+        escaped.append(character)
+    return "".join(escaped)
+
+
+def render_additional_input(*, name: str, content: str, prompt_title: str | None = None) -> str:
+    """Render one additional input with its configured title or artifact name."""
+    title = name if prompt_title is None else prompt_title
+    escaped_title = escape_additional_input_title(title)
+    return f"{HEADING_ADDITIONAL_INPUT} {escaped_title}\n{content}"
 
 
 def ensure_prompt_size(prompt: str) -> None:
@@ -216,18 +240,19 @@ def render_step_prompt(
     *,
     user_input: str,
     config: str,
-    extra_inputs: list[tuple[str, str]] | None = None,
+    extra_inputs: list[tuple[str, str, str | None]] | None = None,
     bridge_text: str | None = None,
 ) -> str:
-    """Assemble the full prompt of one step execution in the three-part style (§4.1).
+    """Assemble the full prompt of one step execution (§4.1).
 
     - user_input: the full user input of this turn (carried by every step);
     - bridge_text: the orchestration-switch bridge sections (§4.11.3, C6;
       provided by the caller only for the entry step and only when the
       orchestration identity changed, inserted after the "user input"
       section; None = no bridging);
-    - extra_inputs: a (key, content) list of the readable input values, rendered
-      as `## <key>` subsections in declaration order with the full content.
+    - extra_inputs: a (key, content, prompt title) list of the readable input
+      values, rendered as separate `# Additional Input: <title>` sections in
+      declaration order with the full content. A missing title uses the key.
       The caller reads each declared key and keeps only the ones with a value
       (the omit-if-missing rule); an empty list / None omits the whole
       section. There is no implicit "previous step output" — a step that
@@ -241,8 +266,17 @@ def render_step_prompt(
     if bridge_text:
         sections.append(("orchestration switch bridging", bridge_text))
     if extra_inputs:
-        parts = [f"## {key}\n{content}" for key, content in extra_inputs]
-        sections.append(("input data", f"{HEADING_INPUTS}\n" + "\n\n".join(parts)))
+        sections.extend(
+            (
+                "additional input",
+                render_additional_input(
+                    name=name,
+                    content=content,
+                    prompt_title=prompt_title,
+                ),
+            )
+            for name, content, prompt_title in extra_inputs
+        )
     sections.append(("what you are to do", f"{HEADING_TASK}\n{config}"))
     return _check_size(sections)
 

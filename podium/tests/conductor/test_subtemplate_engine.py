@@ -304,6 +304,7 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
                 "type": "sub_template",
                 "template_ref": "Develop",
                 "extra_inputs": ["find_problem.step_response"],
+                "extra_input_titles": {"find_problem.step_response": "Problem description"},
                 "template": {
                     "name": "Develop",
                     "entry": "write_code",
@@ -330,13 +331,21 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
     call_job = next(job for job in jobs if job["step_id"] == "fix_code")
     combined_input = json.loads(call_job["prompt_json"])[0]["text"]
     assert combined_input == (
-        "develop the feature\n\n## find_problem.step_response\nThe defect is in the parser."
+        "develop the feature\n\n"
+        "# Additional Input: Problem description\nThe defect is in the parser."
     )
     for step_id in ("fix_code#1#write_code", "fix_code#1#review_code"):
         child_job = next(job for job in jobs if job["step_id"] == step_id)
         prompt = json.loads(child_job["prompt_json"])[0]["text"]
         assert combined_input in prompt
-        assert "## find_problem.step_response" in prompt
+        assert "# Additional Input: Problem description" in prompt
+    assert json.loads(call_job["inputs_json"]) == [
+        {
+            "name": "find_problem.step_response",
+            "present": True,
+            "prompt_title": "Problem description",
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -413,7 +422,7 @@ async def test_call_input_consumption_rolls_back_when_state_write_is_interrupted
     call_job = next(
         job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"
     )
-    assert "## seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -571,7 +580,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     assert review1["conversation"] == review2["conversation"]
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
     assert "develop the feature" in resumed_prompt
-    assert "## plan.step_response\nthe todos" in resumed_prompt
+    assert "# Additional Input: plan\\.step\\_response\nthe todos" in resumed_prompt
     assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
     assert "# Saved Call Input\ndevelop the feature" in resumed_prompt
     assert resumed_prompt.count("review the remaining changes") == 1
@@ -1097,8 +1106,8 @@ async def test_nested_calls_append_only_their_selected_inputs(store) -> None:
     assert prompt.count("develop the feature") == 1
     assert prompt.count("Prepared input") == 1
     assert prompt.count("Analysis input") == 1
-    assert "## prepare.step_response\nPrepared input" in prompt
-    assert "## analyze.step_response\nAnalysis input" in prompt
+    assert "# Additional Input: prepare\\.step\\_response\nPrepared input" in prompt
+    assert "# Additional Input: analyze\\.step\\_response\nAnalysis input" in prompt
 
 
 @pytest.mark.asyncio

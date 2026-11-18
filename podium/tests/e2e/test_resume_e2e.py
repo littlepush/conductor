@@ -384,7 +384,7 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         # The disconnected step is the entry step: it declares no inputs, and the 输入信息 section is omitted entirely
         prompt = read_prompt(prompt_dir, "ask")
-        assert "# Input Data" not in prompt
+        assert "# Additional Input:" not in prompt
         assert "# User Input" in prompt
         assert "再来一次" in prompt
 
@@ -535,7 +535,8 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         assert detail2["resumed_from"] == turn_id
         # The prompt the asking step receives in round 2: the input is prep's auto response artifact, not the question text
         prompt = read_prompt(prompt_dir, "ask")
-        assert "## prep.step_response" in prompt
+        heading = "# Additional Input: prep\\.step\\_response"
+        assert json.dumps(heading)[1:-1] in prompt
         assert "准备完成" in prompt
         assert "PostgreSQL 还是 MySQL" not in prompt
         assert "用 PostgreSQL" in prompt

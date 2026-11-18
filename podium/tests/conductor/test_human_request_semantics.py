@@ -189,7 +189,13 @@ def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
     followup = declared_followup_input_request(
         step,
         verdict="驳回",
-        previous_inputs=[{"name": "review.step_response", "content": "审查意见"}],
+        previous_inputs=[
+            {
+                "name": "review.step_response",
+                "content": "审查意见",
+                "prompt_title": "Review result",
+            }
+        ],
     )
     assert followup["kind"] == "input"
     assert followup["options"] == []
@@ -197,9 +203,16 @@ def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
     assert followup["phase"] == WAIT_PHASE_INPUT
     assert followup["verdict"] == "驳回"
     assert followup["inputs"] == [
-        {"name": "review.step_response", "content": "审查意见"},
+        {
+            "name": "review.step_response",
+            "content": "审查意见",
+            "prompt_title": "Review result",
+        },
         {"name": "verdict", "content": "驳回"},
     ]
+    view = waiting_request_view(followup)
+    assert view is not None
+    assert view["inputs"][0]["prompt_title"] == "Review result"
     # No snapshot entries: the verdict block is still there
     lone = declared_followup_input_request(step, verdict="驳回", previous_inputs=None)
     assert lone["inputs"] == [{"name": "verdict", "content": "驳回"}]

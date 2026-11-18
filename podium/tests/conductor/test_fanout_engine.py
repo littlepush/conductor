@@ -165,8 +165,9 @@ async def test_continue_chain_full_hit(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "comp", "sum"]
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "# Input Data" in sum_prompt
-    assert "## risk.step_response\nR" in sum_prompt and "## comp.step_response\nC" in sum_prompt
+    assert "# Input Data" not in sum_prompt
+    assert "# Additional Input: risk\\.step\\_response\nR" in sum_prompt
+    assert "# Additional Input: comp\\.step\\_response\nC" in sum_prompt
 
 
 @pytest.mark.asyncio
@@ -190,7 +191,7 @@ async def test_continue_partial_then_stop(store) -> None:
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
     # Only the risk branch's built-in key has a value (comp absent -> omitted)
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "## risk.step_response\n风险报告" in sum_prompt
+    assert "# Additional Input: risk\\.step\\_response\n风险报告" in sum_prompt
     assert "comp.step_response" not in sum_prompt
 
 
@@ -435,12 +436,12 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
         "judge",
     ]
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "# Input Data" in judge_prompt
-    assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
-    assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
-    assert judge_prompt.index("## plan_a.step_response") < judge_prompt.index(
-        "## plan_b.step_response"
-    )
+    assert "# Input Data" not in judge_prompt
+    assert "# Additional Input: plan\\_a\\.step\\_response\n方案 A 全文" in judge_prompt
+    assert "# Additional Input: plan\\_b\\.step\\_response\n方案 B 全文" in judge_prompt
+    assert judge_prompt.index(
+        "# Additional Input: plan\\_a\\.step\\_response"
+    ) < judge_prompt.index("# Additional Input: plan\\_b\\.step\\_response")
     # Wave semantics: brief's fan-out evaluation creates wave 1 with both targets in the same wave; judge's two arrivals
     # (one activation-registry row per arrival) are in the same wave and merge on entry (both rows become entered)
     activations = await store.list_job_activations_by_turn(turn_id)
@@ -485,7 +486,8 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
     # x is not ready (s is in flight and s -> x) and is skipped by the scan; s executes first
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["a", "s", "x", "out_step"]
     x_prompt = step_execution(runner, "x")["prompt"]
-    assert "## a.step_response\nA" in x_prompt and "## s.step_response\nS" in x_prompt
+    assert "# Additional Input: a\\.step\\_response\nA" in x_prompt
+    assert "# Additional Input: s\\.step\\_response\nS" in x_prompt
 
 
 @pytest.mark.asyncio
@@ -523,10 +525,10 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "research", "draft"]
     draft_prompt = step_execution(runner, "draft")["prompt"]
-    assert "# Input Data" in draft_prompt
+    assert "# Input Data" not in draft_prompt
     assert (
-        "## brief.step_response\nB" in draft_prompt
-        and "## research.step_response\nR" in draft_prompt
+        "# Additional Input: brief\\.step\\_response\nB" in draft_prompt
+        and "# Additional Input: research\\.step\\_response\nR" in draft_prompt
     )
 
 
@@ -624,8 +626,8 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "x", "s", "x", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert '## x-log\n"X1"\n\n---\n\n"X2"' in join_prompt
-    assert "## s.step_response\nS" in join_prompt
+    assert '# Additional Input: x\\-log\n"X1"\n\n---\n\n"X2"' in join_prompt
+    assert "# Additional Input: s\\.step\\_response\nS" in join_prompt
     assert "（第 2 次）" not in join_prompt
 
 
@@ -807,7 +809,7 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "plan_a", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "## plan_a.step_response\nPA" in join_prompt  # the only upstream that wrote a value
+    assert "# Additional Input: plan\\_a\\.step\\_response\nPA" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -844,8 +846,8 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
     join_prompt = step_execution(runner, "join")["prompt"]
     # Data is name-keyed, not arrival-keyed: plan_b completed, so its built-in entry is
     # readable (the routing difference is proven by the job order above, not the prompt)
-    assert "## plan_a.step_response\nPA" in join_prompt
-    assert "## plan_b.step_response\nPB" in join_prompt
+    assert "# Additional Input: plan\\_a\\.step\\_response\nPA" in join_prompt
+    assert "# Additional Input: plan\\_b\\.step\\_response\nPB" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -1158,12 +1160,17 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         "judge",
     ]
     # The starting step reads the brief built-in entry written in the previous link turn (chain inheritance)
-    assert "## brief.step_response\n任务书全文" in runner.executions[0]["prompt"]
+    assert (
+        "# Additional Input: brief\\.step\\_response\n任务书全文" in runner.executions[0]["prompt"]
+    )
     # The sibling restore item (plan_b) reads the same artifact
-    assert "## brief.step_response\n任务书全文" in runner.executions[1]["prompt"]
+    assert (
+        "# Additional Input: brief\\.step\\_response\n任务书全文" in runner.executions[1]["prompt"]
+    )
     # judge reads the two branches' built-in entries written by the two new evaluations
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "## plan_a.step_response" in judge_prompt and "## plan_b.step_response" in judge_prompt
+    assert "# Additional Input: plan\\_a\\.step\\_response" in judge_prompt
+    assert "# Additional Input: plan\\_b\\.step\\_response" in judge_prompt
     # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)
@@ -1347,12 +1354,18 @@ async def test_engine_resume_reenters_all_broken_parallel_branches(store) -> Non
     # brief does NOT re-run; both broken branches do; judge runs exactly once
     assert sorted(step_ids) == ["judge", "plan_a", "plan_b"]
     # Both re-entered branches read the brief artifact (snapshot, non-consuming)
-    assert "## brief.step_response\n任务书全文" in step_execution(runner, "plan_a")["prompt"]
-    assert "## brief.step_response\n任务书全文" in step_execution(runner, "plan_b")["prompt"]
+    assert (
+        "# Additional Input: brief\\.step\\_response\n任务书全文"
+        in step_execution(runner, "plan_a")["prompt"]
+    )
+    assert (
+        "# Additional Input: brief\\.step\\_response\n任务书全文"
+        in step_execution(runner, "plan_b")["prompt"]
+    )
     # judge sees both branches' outputs — one arrival per branch, none duplicated
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert judge_prompt.count("## plan_a.step_response") == 1
-    assert judge_prompt.count("## plan_b.step_response") == 1
+    assert judge_prompt.count("# Additional Input: plan\\_a\\.step\\_response") == 1
+    assert judge_prompt.count("# Additional Input: plan\\_b\\.step\\_response") == 1
     # The old entered activation rows stay entered (re-entry registers no rows)
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)

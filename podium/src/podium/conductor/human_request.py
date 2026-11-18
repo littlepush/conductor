@@ -265,9 +265,15 @@ def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = 
     if options and step_input_values(step):
         payload["phase"] = WAIT_PHASE_CHOICE
     if inputs:
-        payload["inputs"] = [
-            {"name": str(name), "content": str(content)} for name, content in inputs
-        ]
+        titles = step.get("extra_input_titles")
+        payload_inputs: list[dict] = []
+        for name, content in inputs:
+            item = {"name": str(name), "content": str(content)}
+            prompt_title = titles.get(name) if isinstance(titles, dict) else None
+            if isinstance(prompt_title, str):
+                item["prompt_title"] = prompt_title
+            payload_inputs.append(item)
+        payload["inputs"] = payload_inputs
     return payload
 
 
@@ -304,9 +310,14 @@ def declared_followup_input_request(
     blocks: list[dict] = []
     for item in previous_inputs or []:
         if isinstance(item, dict):
-            blocks.append(
-                {"name": str(item.get("name") or ""), "content": str(item.get("content") or "")}
-            )
+            block = {
+                "name": str(item.get("name") or ""),
+                "content": str(item.get("content") or ""),
+            }
+            prompt_title = item.get("prompt_title")
+            if isinstance(prompt_title, str):
+                block["prompt_title"] = prompt_title
+            blocks.append(block)
     if enum_entry is not None:
         blocks.append({"name": str(enum_entry.get("name") or ""), "content": str(verdict)})
     if blocks:
@@ -342,11 +353,18 @@ def waiting_request_view(payload: dict | None) -> dict | None:
         view["phase"] = phase
     raw_inputs = payload.get("inputs")
     if isinstance(raw_inputs, list):
-        inputs = [
-            {"name": str(item.get("name") or ""), "content": str(item.get("content") or "")}
-            for item in raw_inputs
-            if isinstance(item, dict)
-        ]
+        inputs = []
+        for item in raw_inputs:
+            if not isinstance(item, dict):
+                continue
+            rendered = {
+                "name": str(item.get("name") or ""),
+                "content": str(item.get("content") or ""),
+            }
+            prompt_title = item.get("prompt_title")
+            if isinstance(prompt_title, str):
+                rendered["prompt_title"] = prompt_title
+            inputs.append(rendered)
         if inputs:
             view["inputs"] = inputs
     questions = event_questions(payload)

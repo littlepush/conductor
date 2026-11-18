@@ -285,7 +285,8 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]
-    assert "## b.step_response" in join_prompt and "## c.step_response" in join_prompt
+    assert "# Additional Input: b\\.step\\_response" in join_prompt
+    assert "# Additional Input: c\\.step\\_response" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -510,8 +511,8 @@ async def test_join_any_first_completed_enters_and_cancels_sibling(store) -> Non
     assert len(x_jobs) == 1
     x_prompt = runner.prompts[-1][1]
     # fast completed and wrote its built-in entry; slow was cancelled mid-run (no artifact -> omitted)
-    assert "## fast.step_response\nfast 输出" in x_prompt
-    assert "## slow" not in x_prompt
+    assert "# Additional Input: fast\\.step\\_response\nfast 输出" in x_prompt
+    assert "# Additional Input: slow" not in x_prompt
     slow_msgs = await store.list_job_messages(turn_id, x_jobs[0]["job_id"], role="assistant")
     _ = slow_msgs
     # X's entering batch does not contain slow's arrival (it had not arrived before the cancel)

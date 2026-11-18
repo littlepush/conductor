@@ -29,7 +29,12 @@ from podium.bus import Bus
 from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
-from podium.conductor.renderer import ASYNC_WORK_RULE, ENV_HINT_HEADER, environment_hint_block
+from podium.conductor.renderer import (
+    ASYNC_WORK_RULE,
+    ENV_HINT_HEADER,
+    environment_hint_block,
+    escape_additional_input_title,
+)
 from podium.conductor.resume import ResumePlan
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
@@ -668,6 +673,7 @@ async def test_marker_condition_routes(store) -> None:
                 "provider": "fake",
                 "config": "修复",
                 "extra_inputs": ["review.step_response"],
+                "extra_input_titles": {"review.step_response": "Review result"},
                 "outputs": [
                     {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
                 ],
@@ -705,7 +711,7 @@ async def test_marker_condition_routes(store) -> None:
     # via the built-in entry (review.step_response)
     artifact = await store.get_artifact(turn_id, "verdict")
     assert json.loads(artifact["content"]) == "通过"
-    assert "# Input Data\n## review.step_response\n审阅意见" in runner.executions[2]["prompt"]
+    assert "# Additional Input: Review result\n审阅意见" in runner.executions[2]["prompt"]
 
 
 @pytest.mark.asyncio
@@ -1681,6 +1687,7 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
                 "provider": "fake",
                 "config": "实现",
                 "extra_inputs": ["a.step_response"],
+                "extra_input_titles": {"a.step_response": "Approved plan"},
             },
         },
     )
@@ -1695,10 +1702,14 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
     artifact = await store.get_artifact(turn_id, "a.step_response")
     assert artifact["content"] == "方案全文 PLAN"
     assert artifact["formatted"] == 0
-    # Step c's input section injects the full plan text (the ## a.step_response
-    # subheading + the full content); the executions sequence is a, b, c (executions[2] is c)
+    # Step c receives the full plan text under its configured heading. The
+    # executions sequence is a, b, c (executions[2] is c).
     c_prompt = runner.executions[2]["prompt"]
-    assert "# Input Data\n## a.step_response\n方案全文 PLAN" in c_prompt
+    assert "# Additional Input: Approved plan\n方案全文 PLAN" in c_prompt
+    c_job = next(job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "c")
+    assert json.loads(c_job["inputs_json"]) == [
+        {"name": "a.step_response", "present": True, "prompt_title": "Approved plan"}
+    ]
 
 
 @pytest.mark.asyncio
@@ -1921,7 +1932,7 @@ async def test_missing_extra_input_is_omitted(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     job = (await store.list_jobs_by_turn(turn_id))[0]
-    assert "# Input Data" not in job["prompt_json"]
+    assert "# Additional Input:" not in job["prompt_json"]
     assert json.loads(job["inputs_json"]) == [{"name": "ghost", "present": False}]
 
 
@@ -2417,6 +2428,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
                 "type": "human",
                 "config": "请人工确认",
                 "extra_inputs": ["review-opinion"],
+                "extra_input_titles": {"review-opinion": "Review notes"},
                 "outputs": [
                     {
                         "name": "human-verdict",
@@ -2490,7 +2502,18 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         raise AssertionError("the human job did not enter waiting_human")
     # 横幅输入快照：v2 在进入等待时被消费式读取（字符串条目的值以 JSON 文本落库）
     banner = json.loads(job["waiting_request_json"])
-    assert banner["inputs"] == [{"name": "review-opinion", "content": '"意见 v2：需人工确认"'}]
+    expected_human_input = {
+        "name": "review-opinion",
+        "content": '"意见 v2：需人工确认"',
+        "prompt_title": "Review notes",
+    }
+    assert banner["inputs"] == [expected_human_input]
+    assert json.loads(job["inputs_json"]) == [
+        {"name": "review-opinion", "present": True, "prompt_title": "Review notes"}
+    ]
+    records = await store.list_execution_records(job["job_id"])
+    assert records[0]["record_type"] == "human_requested"
+    assert records[0]["payload"]["inputs"] == [expected_human_input]
     # 提交（复制提交端点的落库动作：verdict 条目按声明的 consume 写入；
     # 提交全文由引擎写为内置条目 human_confirm.step_response）
     await write_artifact(
@@ -2532,16 +2555,16 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     prompts = design_prompts()
     assert len(prompts) == 4, prompts
     # design(1)：输入段整体省略
-    assert "# Input Data" not in prompts[0]
+    assert "# Additional Input:" not in prompts[0]
     # design(2)：仅 review-opinion v1（格式化条目值以 JSON 文本注入）
-    assert '## review-opinion\n"意见 v1：需修改"' in prompts[1]
+    assert '# Additional Input: review\\-opinion\n"意见 v1：需修改"' in prompts[1]
     assert "human-verdict" not in prompts[1]
     # design(3)：仅 human-verdict（v2 已被人工横幅消费）
-    assert '## human-verdict\n"打回"' in prompts[2]
+    assert '# Additional Input: human\\-verdict\n"打回"' in prompts[2]
     assert "review-opinion" not in prompts[2]
     # design(4)：仅 review-opinion v3（review(3) 重写后重新可用；human-verdict
     # 仍是已消费——人工只提交了一次，槽位未重写）
-    assert '## review-opinion\n"意见 v3：需修改"' in prompts[3]
+    assert '# Additional Input: review\\-opinion\n"意见 v3：需修改"' in prompts[3]
     assert "human-verdict" not in prompts[3]
     # 每次进入的输入快照记录（可观测性）
     design_jobs = [
@@ -2684,10 +2707,12 @@ async def test_builtin_human_response_loop_consumption(store: Store, consume: st
     for index, (prompt, values, job) in enumerate(zip(prompts, expected, design_jobs, strict=True)):
         snapshot = json.loads(job["inputs_json"])
         for key, value in zip(keys[:2], values, strict=True):
-            assert (f"## {key}\n{value}" in prompt) if value else (f"## {key}\n" not in prompt)
+            escaped_key = escape_additional_input_title(key)
+            heading = f"# Additional Input: {escaped_key}\n"
+            assert (f"{heading}{value}" in prompt) if value else (heading not in prompt)
         assert [item["present"] for item in snapshot[:2]] == [value is not None for value in values]
         if index:
-            assert f"## review.step_response\nR{index - 1}" in prompt
+            assert f"# Additional Input: review\\.step\\_response\nR{index - 1}" in prompt
     artifact = await store.get_artifact(turn_id, keys[0])
     assert artifact["consume"] == (consume or "always")
     assert (artifact["consumed_at"] is not None) == (consume == "once")
@@ -2744,9 +2769,9 @@ async def test_builtin_agent_once_and_detector_loop_independent(store: Store) ->
     assert row["status"] == "completed", row["error_message"]
     assert row["response_text"] == "original"
     b_prompt, c_prompt = runner.executions[1]["prompt"], runner.executions[2]["prompt"]
-    assert "## a.step_response\noriginal" in b_prompt
-    assert "## check.step_response\ntrue" in b_prompt
-    assert "# Input Data" not in c_prompt
+    assert "# Additional Input: a\\.step\\_response\noriginal" in b_prompt
+    assert "# Additional Input: check\\.step\\_response\ntrue" in b_prompt
+    assert "# Additional Input:" not in c_prompt
     assert (await store.get_artifact(turn_id, "check.loop"))["consume"] == "always"
 
 
@@ -2995,7 +3020,7 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     b_prompt = runner.executions[-1]["prompt"]
-    assert "## a.step_response\nstep a done" in b_prompt
+    assert "# Additional Input: a\\.step\\_response\nstep a done" in b_prompt
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["a", "a", "b"]
 

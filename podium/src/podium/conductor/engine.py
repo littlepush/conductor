@@ -73,6 +73,7 @@ from podium.conductor.renderer import (
     PromptAssemblyError,
     append_environment_hint,
     ensure_prompt_size,
+    render_additional_input,
     render_bridge_sections,
     render_continuation_note,
     render_formatter_prompt,
@@ -218,13 +219,33 @@ def blocks_to_user_text(blocks: list[dict]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str]]) -> str:
-    """Append selected call inputs under their declared artifact keys."""
+def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str, str | None]]) -> str:
+    """Append selected call inputs with their configured prompt titles."""
     if not inputs:
         return user_input
     sections = [user_input]
-    sections.extend(f"## {key}\n{content}" for key, content in inputs)
+    sections.extend(
+        render_additional_input(name=name, content=content, prompt_title=prompt_title)
+        for name, content, prompt_title in inputs
+    )
     return "\n\n".join(sections)
+
+
+def additional_input_title(step: dict, name: str) -> str | None:
+    """Return the configured prompt title for one additional input, if present."""
+    titles = step.get("extra_input_titles")
+    if not isinstance(titles, dict):
+        return None
+    title = titles.get(name)
+    return title if isinstance(title, str) else None
+
+
+def input_snapshot_entry(*, name: str, present: bool, prompt_title: str | None = None) -> dict:
+    """Build one stored input snapshot entry without changing the title text."""
+    entry: dict = {"name": name, "present": present}
+    if prompt_title is not None:
+        entry["prompt_title"] = prompt_title
+    return entry
 
 
 def call_input_for_turn(user_input: str, call: dict | None) -> str:
@@ -987,6 +1008,7 @@ class Engine:
                     banner_inputs: list[tuple[str, str]] = []
                     human_inputs_snapshot: list[dict] = []
                     for key in step.get("extra_inputs") or []:
+                        prompt_title = additional_input_title(step, key)
                         content = await artifacts_mod.read_artifact_for_prompt(
                             self._store,
                             chain,
@@ -994,7 +1016,13 @@ class Engine:
                             reader_activation_id=item["activation_id"],
                             live_activation_ids=live_activation_ids,
                         )
-                        human_inputs_snapshot.append({"name": key, "present": content is not None})
+                        human_inputs_snapshot.append(
+                            input_snapshot_entry(
+                                name=key,
+                                present=content is not None,
+                                prompt_title=prompt_title,
+                            )
+                        )
                         if content is not None:
                             banner_inputs.append((key, content))
                     # jobs.provider is always set (NOT NULL): a human step declares no provider,
@@ -1512,11 +1540,16 @@ class Engine:
                             )
                             if content is not None:
                                 input_values.append((input_name, content))
-                        selected_contents: list[tuple[str, str]] = []
+                        selected_contents: list[tuple[str, str, str | None]] = []
                         for source_key in selected_inputs:
                             content = source_values[source_key]
+                            prompt_title = additional_input_title(step, source_key)
                             inputs_snapshot.append(
-                                {"name": source_key, "present": content is not None}
+                                input_snapshot_entry(
+                                    name=source_key,
+                                    present=content is not None,
+                                    prompt_title=prompt_title,
+                                )
                             )
                             if content is not None:
                                 display_key = (
@@ -1526,7 +1559,7 @@ class Engine:
                                     if owner_call
                                     else source_key
                                 )
-                                selected_contents.append((display_key, content))
+                                selected_contents.append((display_key, content, prompt_title))
                         child_user_input = append_sub_template_inputs(
                             current_user_input, selected_contents
                         )
@@ -1741,9 +1774,10 @@ class Engine:
                     # keys from the artifact table; a key without a value is omitted
                     # (the omit-if-missing rule — a first run / rework entry may
                     # legitimately have no fresh value for a key) ----
-                    extra: list[tuple[str, str]] = []
+                    extra: list[tuple[str, str, str | None]] = []
                     inputs_snapshot: list[dict] = []
                     for key in step.get("extra_inputs") or []:
+                        prompt_title = additional_input_title(step, key)
                         # Artifacts are read along the continuation chain: artifacts
                         # within a chain inherit across turns (an ordinary turn's
                         # chain is just itself, behavior unchanged). The prompt read
@@ -1763,9 +1797,15 @@ class Engine:
                                 reader_activation_id=item["activation_id"],
                                 live_activation_ids=live_activation_ids,
                             )
-                        inputs_snapshot.append({"name": key, "present": content is not None})
+                        inputs_snapshot.append(
+                            input_snapshot_entry(
+                                name=key,
+                                present=content is not None,
+                                prompt_title=prompt_title,
+                            )
+                        )
                         if content is not None:
-                            extra.append((key, content))
+                            extra.append((key, content, prompt_title))
                     # C6 orchestration-switch bridge: only the first job of the entry step consumes it, once
                     bridge_text = None
                     if apply_bridge:
