@@ -17,6 +17,7 @@ function stepDraft(id: string, outputs: OutputEntry[] = []): StepDraft {
     timeoutSeconds: null,
     config: "x",
     extraInputs: [],
+    extraInputTitles: {},
     routing: [],
     outputs,
     extra: {},

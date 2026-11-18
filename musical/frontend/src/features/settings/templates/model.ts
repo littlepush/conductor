@@ -173,6 +173,8 @@ export interface StepDraft {
   config: string;
   /** Additional artifact keys, injected in declaration order (§3). */
   extraInputs: string[];
+  /** Prompt heading text keyed by the selected artifact key. */
+  extraInputTitles: Record<string, string>;
   /** The step's ordered routing table; empty means no outgoing routes. */
   routing: BranchDraft[];
   /** Named typed outputs, without individual routing tables. */
@@ -403,7 +405,7 @@ function preserveSource(source: SourceState | undefined, current: Record<string,
 
 const WIRE_FIELDS: Record<string, string[]> = {
   templateRef: ["template_ref"], inputBindings: ["inputs"],
-  thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"],
+  thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"], extraInputTitles: ["extra_input_titles"],
   timeoutSeconds: ["timeout_seconds"], defaultValue: ["default_value"],
   inputPrompts: ["input_prompts", "input_values", "input_config"],
   conversationScope: ["conversation_scope"], formatRetries: ["format_retries"],
@@ -426,7 +428,7 @@ function firstEnumValuesForDraft(outputs: OutputEntry[]): string[] {
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
   if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
-    patch = { config: "", extraInputs: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputs : [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
+    patch = { config: "", extraInputs: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputs : [], extraInputTitles: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputTitles : {}, outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
       agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,
       formatRetries: ["agent", "sub_template"].includes(patch.type) ? step.formatRetries : undefined, onHumanRequest: undefined, conversationScope: undefined,
       items: undefined, detector: undefined, defaultValue: undefined, inputPrompts: undefined,
@@ -500,7 +502,7 @@ function parseProviderCandidate(raw: unknown): ProviderCandidate {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_prompts, input_values, input_config, step_response, ...rest } =
+  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, extra_input_titles, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_prompts, input_values, input_config, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "sub_template" ? "sub_template" : type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
@@ -547,6 +549,9 @@ function parseStep(id: string, raw: unknown): StepDraft {
     conversationScope: conversation_scope === "item" ? "item" : "step",
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
+    extraInputTitles: extra_input_titles && typeof extra_input_titles === "object" && !Array.isArray(extra_input_titles)
+      ? Object.fromEntries(Object.entries(extra_input_titles).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : {},
     routing: routingTable,
     outputs: outputEntries,
     stepResponseConsume: responseConfigValid ? (responseConfig.consume === "once" ? "once" : "always") : undefined,
@@ -691,6 +696,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     record.template_ref = step.templateRef ?? "";
     if (step.inputBindings && Object.keys(step.inputBindings).length) record.inputs = { ...step.inputBindings };
     if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
+    if (Object.keys(step.extraInputTitles).length > 0) record.extra_input_titles = { ...step.extraInputTitles };
     if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
     if (step.join !== undefined) record.join = step.join;
     if (step.mode !== undefined) record.mode = step.mode;
@@ -727,6 +733,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type === "for_each") record.items = step.items ?? "";
   if (step.type !== "loop_count_detector" && step.type !== "for_each") record.config = step.config;
   if (step.type !== "for_each" && step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
+  if (step.type !== "loop_count_detector" && step.type !== "for_each" && Object.keys(step.extraInputTitles).length > 0) record.extra_input_titles = { ...step.extraInputTitles };
   if (step.routing.length > 0) {
     // Build the signal map to convert operand text to declared JSON types.
     const signalBy = new Map(signalEntries(step).map((signal) => [signal.name, signal]));
@@ -915,6 +922,7 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     conversationScope: "step",
     config: "",
     extraInputs: [],
+    extraInputTitles: {},
     routing: [],
     outputs: [],
     extra: {},
@@ -954,6 +962,11 @@ export function renameTemplateStep(draft: TemplateDraft, from: string, to: strin
       const patch: Partial<StepDraft> = {};
       if (step.id === from) patch.id = to;
       if (step.extraInputs.some((key) => keys.has(key))) patch.extraInputs = step.extraInputs.map(renameKey);
+      if (Object.keys(step.extraInputTitles).some((key) => keys.has(key))) {
+        patch.extraInputTitles = Object.fromEntries(
+          Object.entries(step.extraInputTitles).map(([key, title]) => [renameKey(key), title]),
+        );
+      }
       if (step.inputBindings && Object.values(step.inputBindings).some((key) => keys.has(key))) patch.inputBindings = Object.fromEntries(Object.entries(step.inputBindings).map(([name, key]) => [name, renameKey(key)]));
       if (step.items && keys.has(step.items)) patch.items = renameKey(step.items);
       if (step.detector?.watch === from) patch.detector = { ...step.detector, watch: to };

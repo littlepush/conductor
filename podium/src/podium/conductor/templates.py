@@ -52,6 +52,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+import unicodedata
 from typing import Any
 
 from podium.conductor.formats import FORMAT_TYPES
@@ -183,6 +184,18 @@ def _type_name(value: Any) -> str:
 
 def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or value.strip() == ""
+
+
+def _is_valid_prompt_title(value: Any) -> bool:
+    """Return whether a configured prompt title is non-empty plain text on one line."""
+    return (
+        isinstance(value, str)
+        and value.strip() != ""
+        and all(
+            character not in {"\u2028", "\u2029"} and unicodedata.category(character) != "Cc"
+            for character in value
+        )
+    )
 
 
 # ---- the step's routing table: extraction and shape helpers (shared by validation / engine / resume) ----
@@ -1452,6 +1465,10 @@ def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         # reference rewrites
         if isinstance(step.get("extra_inputs"), list):
             step["extra_inputs"] = [rewrite_key(k) for k in step["extra_inputs"]]
+        if isinstance(step.get("extra_input_titles"), dict):
+            step["extra_input_titles"] = {
+                rewrite_key(key): title for key, title in step["extra_input_titles"].items()
+            }
 
     # template-level fields
     if "deliverables" in migrated:
@@ -1835,6 +1852,7 @@ def validate_template(
                 "join",
                 "mode",
                 "extra_inputs",
+                "extra_input_titles",
             ):
                 if field in step:
                     errors.set_location(
@@ -2158,6 +2176,7 @@ def validate_template(
             path=["steps", step_id, "extra_inputs"], step_id=step_id, field="extra_inputs"
         )
         extra_inputs = step.get("extra_inputs")
+        valid_extra_input_keys: set[str] = set()
         if extra_inputs is not None:
             if not isinstance(extra_inputs, list) or any(
                 not isinstance(k, str) or k == "" for k in extra_inputs
@@ -2166,8 +2185,31 @@ def validate_template(
             else:
                 if len(set(extra_inputs)) != len(extra_inputs):
                     errors.append(f"{where}: extra_inputs must not contain duplicates")
+                valid_extra_input_keys = set(extra_inputs)
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
+        extra_input_titles = step.get("extra_input_titles")
+        if extra_input_titles is not None:
+            errors.set_location(
+                path=["steps", step_id, "extra_input_titles"],
+                step_id=step_id,
+                field="extra_input_titles",
+            )
+            if not isinstance(extra_input_titles, dict):
+                errors.append(f"{where}: extra_input_titles must be an object")
+            else:
+                for key, title in extra_input_titles.items():
+                    errors.set_location(
+                        path=["steps", step_id, "extra_input_titles", str(key)],
+                        step_id=step_id,
+                        field="extra_input_titles",
+                    )
+                    if not isinstance(key, str) or key not in valid_extra_input_keys:
+                        errors.append(
+                            f"{where}: prompt title key {key!r} must be declared in extra_inputs"
+                        )
+                    if not _is_valid_prompt_title(title):
+                        errors.append("Prompt title must be a non-empty single line.")
 
     errors.set_location(path=[])
 
@@ -2598,6 +2640,7 @@ def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
         "join",
         "mode",
         "extra_inputs",
+        "extra_input_titles",
         "conversation_scope",
         "default_value",
         "input_prompts",

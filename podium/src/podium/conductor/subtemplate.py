@@ -244,7 +244,21 @@ def _rewrite_step(step: dict, prefix: str) -> dict:
     """
     step = clone_deep(step)
     if isinstance(step.get("extra_inputs"), list):
-        step["extra_inputs"] = _rewrite_key_list(step["extra_inputs"], prefix)
+        extra_inputs = step["extra_inputs"]
+        configured_titles = step.get("extra_input_titles")
+        rewritten_titles = (
+            {
+                prefix + key if isinstance(key, str) and key else key: value
+                for key, value in configured_titles.items()
+            }
+            if isinstance(configured_titles, dict)
+            else {}
+        )
+        for key in extra_inputs:
+            if isinstance(key, str) and key:
+                rewritten_titles.setdefault(prefix + key, key)
+        step["extra_input_titles"] = rewritten_titles
+        step["extra_inputs"] = _rewrite_key_list(extra_inputs, prefix)
     if isinstance(step.get("items"), str) and step["items"]:
         step["items"] = prefix + step["items"]
     if isinstance(step.get("watch"), str) and step["watch"]:

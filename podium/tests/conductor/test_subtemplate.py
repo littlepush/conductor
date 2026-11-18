@@ -106,11 +106,14 @@ def loader_of(**bodies: dict) -> dict:
 
 
 def test_rewrite_prefixes_ids_keys_and_targets() -> None:
-    rewritten, return_id = rewrite_sub_template(child_body(), "work#1")
+    body = child_body()
+    body["steps"]["coding"]["extra_input_titles"] = {"task": "Current task"}
+    rewritten, return_id = rewrite_sub_template(body, "work#1")
     assert rewritten["entry"] == "work#1#coding"
     assert set(rewritten["steps"]) == {"work#1#coding", "work#1#review"}
     coding = rewritten["steps"]["work#1#coding"]
     assert coding["extra_inputs"] == ["work#1#task"]
+    assert coding["extra_input_titles"] == {"work#1#task": "Current task"}
     assert coding["routing"] == [{"when": True, "to": "work#1#review"}]
     review = rewritten["steps"]["work#1#review"]
     assert review["outputs"][0]["name"] == "work#1#verdict"
@@ -183,6 +186,12 @@ def test_rewrite_does_not_mutate_the_source_body() -> None:
     assert body["entry"] == "coding"
     assert set(body["steps"]) == {"coding", "review"}
     assert body["steps"]["coding"]["extra_inputs"] == ["task"]
+    assert "extra_input_titles" not in body["steps"]["coding"]
+
+
+def test_rewrite_keeps_local_key_as_missing_title_default() -> None:
+    rewritten, _return_id = rewrite_sub_template(child_body(), "work#1")
+    assert rewritten["steps"]["work#1#coding"]["extra_input_titles"] == {"work#1#task": "task"}
 
 
 # ---- namespaced resolution ----

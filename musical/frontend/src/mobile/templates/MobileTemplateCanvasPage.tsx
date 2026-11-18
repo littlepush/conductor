@@ -169,7 +169,7 @@ export function MobileTemplateCanvasPage() {
           onClick={() => {
             const id = uniqueStepName(draft, "new_step");
             patchDraft({
-              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], routing: [], outputs: [], extra: {} }],
+              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} }],
             });
             setInspectorStepId(id);
           }}
