@@ -579,17 +579,71 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     });
   });
 
-  it("formatter 终态 → 强制重拉（enriched 已置位时也拉，产物写在其终态之后）", async () => {
-    const { artifactCalls } = stubFetchCounting();
+  it("runs the formatter refresh after an unresolved sub-template identity request", async () => {
+    const artifact = { name: "call-template#1#format.step_response", value: "formatted result" };
+    let artifactCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/artifacts")) artifactCalls += 1;
+        const items = url.endsWith("/artifacts") && artifactCalls > 1 ? [artifact] : [];
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items }),
+        } as Response;
+      }),
+    );
     seedRunningTurn();
-    // 预置 enriched：模拟 step 终态早已拉过一次
     useTimelineStore.setState({ enriched: { "srv_local/cs_1/tn_1": true } });
     const store = useTimelineStore.getState();
     store.ingestFrame(SERVER, "cs_1", {
       frame: "job",
       turn_id: "tn_1",
-      job: makeJob({ kind: "formatter", step_id: "design" }),
+      job: makeJob({
+        job_id: "jb_call",
+        step_id: "call-template",
+        provider: "sub_template",
+        step_type: "sub_template",
+        status: "running",
+      }),
     } as Parameters<typeof store.ingestFrame>[2]);
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_formatter",
+        kind: "formatter",
+        step_id: "call-template#1#format",
+        seq: 2,
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
+        .toEqual([artifact]);
+    });
+    expect(artifactCalls).toBe(2);
+  });
+
+  it("forces a refresh when a sub-template parent finishes after enrichment", async () => {
+    const { artifactCalls } = stubFetchCounting();
+    seedRunningTurn();
+    useTimelineStore.setState({ enriched: { "srv_local/cs_1/tn_1": true } });
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_call",
+        step_id: "call-template",
+        provider: "sub_template",
+        step_type: "sub_template",
+        status: "completed",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
     await vi.waitFor(() => {
       expect(artifactCalls()).toBe(1);
     });

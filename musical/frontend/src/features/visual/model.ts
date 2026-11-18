@@ -443,24 +443,34 @@ export function buildVisualScene(
     pinnedObject?.jobId ?? selectedJobId,
     expandedJobs,
   );
-  const running = regionJobs.filter((job) => job.status === "running");
+  const runningProviders = regionJobs.filter(
+    (job) => job.status === "running" && isProviderJob(job),
+  );
+  const runningMarkers = regionJobs.filter(
+    (job) => job.status === "running" && !isProviderJob(job),
+  );
   const stopped = regionJobs.filter((job) => job.status !== "running");
-  const jobs = [...running, ...stopped];
+  const running = runningProviders.length > 0 ? runningProviders : runningMarkers;
+  const secondary = runningProviders.length > 0 ? [...runningMarkers, ...stopped] : stopped;
+  const jobs = [...running, ...secondary];
   let centers: WorldPoint[];
   if (running.length === 1) {
-    const stoppedCenters = regionCenters(Math.max(1, stopped.length)).map((point) => ({
+    const secondaryCenters = regionCenters(Math.max(1, secondary.length)).map((point) => ({
       ...point,
       y: PROVIDER_RADIUS,
       z: Math.min(535, point.z + 210),
     }));
-    centers = [{ x: SCENE_WIDTH / 2, y: PROVIDER_RADIUS, z: 315 }, ...stoppedCenters.slice(0, stopped.length)];
+    centers = [
+      { x: SCENE_WIDTH / 2, y: PROVIDER_RADIUS, z: 315 },
+      ...secondaryCenters.slice(0, secondary.length),
+    ];
   } else if (running.length > 1) {
     const runningCenters = regionCenters(running.length);
-    const stoppedCenters = regionCenters(Math.max(1, stopped.length)).map((point) => ({
+    const secondaryCenters = regionCenters(Math.max(1, secondary.length)).map((point) => ({
       ...point,
       z: 545,
     }));
-    centers = [...runningCenters, ...stoppedCenters.slice(0, stopped.length)];
+    centers = [...runningCenters, ...secondaryCenters.slice(0, secondary.length)];
   } else {
     centers = regionCenters(jobs.length);
   }

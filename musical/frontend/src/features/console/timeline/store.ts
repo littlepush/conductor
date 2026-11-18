@@ -539,22 +539,21 @@ function maybeEnrich(
       live,
       markEnriched: false,
     });
-    return;
   }
   if (!isJobTerminal(job.status)) {
     return;
   }
-  if (job.kind === "step") {
+  if (job.kind === "formatter" || isSubTemplateParent) {
     enrichTurn(set, get, server, sessionId, turnId, {
-      force: false,
+      force: true,
       live,
       markEnriched: true,
     });
     return;
   }
-  if (job.kind === "formatter") {
+  if (job.kind === "step") {
     enrichTurn(set, get, server, sessionId, turnId, {
-      force: true,
+      force: false,
       live,
       markEnriched: true,
     });

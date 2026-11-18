@@ -191,6 +191,10 @@ describe("Visual mode model", () => {
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_call" }), callJobId: null }),
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child" }), callJobId: "jb_call" }),
     ]));
+    expect(scene.regions.find((region) => region.job.job_id === "jb_child")?.center)
+      .toMatchObject({ x: 500, z: 315 });
+    expect(scene.regions.find((region) => region.job.job_id === "jb_call")?.center)
+      .not.toMatchObject({ x: 500, z: 315 });
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "message:jb_child:main:m_child:message", jobId: "jb_child" }),
     ]));
