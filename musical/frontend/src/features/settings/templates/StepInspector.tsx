@@ -89,7 +89,7 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
         subhead={<Tabs fill compact tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />}
         footer={
           <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
-            <span>Delete step</span>
+            <Icon name="trash-2" size={11} /> Delete step
           </Button>
         }
       >
@@ -609,7 +609,7 @@ export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
       {/* 内置条目与自定义条目使用相同的卡片边界；名称和格式仍不可编辑。 */}
-      <div className={`${styles.outputEntry} ${styles.builtinOutputEntry}`} aria-label="builtin output entry">
+      <div className={styles.outputEntry} aria-label="builtin output entry">
         <div className={styles.builtinEntry}>
           <span className={styles.builtinName}>StepResponse</span>
           <span className={styles.builtinLock}>builtin</span>
@@ -626,8 +626,7 @@ export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep
         />
       ))}
       <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: { type: "enum", values: [] }, updateMode: "overwrite" }])}>
-        <span aria-hidden="true">+ Add output</span>
-        <span className={styles.accessibleLabel}>Add output</span>
+        <Icon name="plus" size={11} /> Add output
       </Button>
     </div>
   );

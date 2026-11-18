@@ -3,7 +3,7 @@
   min-width: 0;
   flex-direction: column;
   gap: var(--space-6);
-  margin-top: 3px;
+  margin-top: -5px;
   margin-bottom: -3px;
 }
 
