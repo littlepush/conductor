@@ -1012,6 +1012,7 @@ export function setJobs(
   turnId: string,
   jobs: Job[],
   snapshotStartedOrder?: number,
+  options: { acceptWaitingSnapshot?: boolean } = {},
 ): SessionTimeline {
   const entry = state.turns[turnId];
   if (!entry) {
@@ -1031,10 +1032,14 @@ export function setJobs(
     if (existingRevision != null && incomingRevision != null && existingRevision > incomingRevision) {
       return existing;
     }
-    // 同版快照仍可能落后于 WS（状态变化不产生执行记录）：终态不被旧快照
-    // 改回非终态。保留整个 WS 侧对象——只回填 status 会把旧快照的
-    // duration_ms / error_message 等混进已完成的 job，形成混合对象
-    if (isJobTerminal(existing.status) && !isJobTerminal(incoming.status)) {
+    // Keep a terminal live job when an older snapshot reports a non-terminal
+    // state. A complete snapshot may restore waiting_human because it can be
+    // the first response that contains the current human request.
+    if (
+      isJobTerminal(existing.status)
+      && !isJobTerminal(incoming.status)
+      && !(options.acceptWaitingSnapshot && incoming.status === "waiting_human")
+    ) {
       return existing;
     }
     return incoming;

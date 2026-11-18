@@ -215,7 +215,6 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     sid,
     timeline,
     session,
-    viewMode === "visual" && fixtureTimeline === null,
   );
 
   return (

@@ -205,7 +205,7 @@ function SessionConsoleInstance({
     sid,
     visualTimeline,
     effectiveSession,
-    visible && viewMode === "visual" && fixtureTimeline === null,
+    visible,
   );
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）

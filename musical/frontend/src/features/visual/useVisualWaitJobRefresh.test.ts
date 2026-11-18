@@ -1,7 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { ServerEntry } from "../../lib/api/types";
 import type { SessionTimeline, TurnTimeline } from "../console/timeline/model";
-import { visualWaitRefreshTurnId } from "./useVisualWaitJobRefresh";
+import { useTimelineStore } from "../console/timeline/store";
+import {
+  useVisualWaitJobRefresh,
+  visualWaitRefreshTurnId,
+} from "./useVisualWaitJobRefresh";
+
+const SERVER: ServerEntry = {
+  id: "srv_local",
+  name: "local",
+  baseUrl: "http://127.0.0.1:4099",
+  auth: { type: "none" },
+  createdAt: "2026-11-18T00:00:00Z",
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  useTimelineStore.setState({
+    sessions: {},
+    sessionVersions: {},
+    hydrated: {},
+    inflight: {},
+  });
+});
 
 function makeTimeline(
   liveWaitJobUpdateOrder: number,
@@ -74,5 +99,68 @@ describe("visualWaitRefreshTurnId", () => {
     );
 
     expect(turnId).toBeNull();
+  });
+});
+
+describe("useVisualWaitJobRefresh", () => {
+  it("retries the same session response after a job request fails", async () => {
+    vi.useFakeTimers();
+    let jobRequestCount = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (!String(input).endsWith("/jobs")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items: [] }),
+        } as Response;
+      }
+      jobRequestCount += 1;
+      if (jobRequestCount === 1) {
+        throw new Error("job request failed");
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          items: [{
+            job_id: "jb_1",
+            turn_id: "tn_1",
+            status: "waiting_human",
+          }],
+        }),
+      } as Response;
+    }));
+    const key = "srv_local/cs_1";
+    useTimelineStore.setState({
+      sessions: { [key]: makeTimeline(0, 25, "completed") },
+      sessionVersions: { [key]: 0 },
+      hydrated: { [`${key}/tn_1`]: true },
+      inflight: {},
+    });
+    const session = waitingSession(20, 30);
+
+    const { unmount } = renderHook(() => {
+      const timeline = useTimelineStore((state) => state.sessions[key]);
+      useVisualWaitJobRefresh(SERVER, "cs_1", timeline, session, true);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(jobRequestCount).toBe(1);
+    expect(useTimelineStore.getState().inflight[`${key}/tn_1`]).toBe(false);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(jobRequestCount).toBe(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(jobRequestCount).toBe(2);
+    expect(useTimelineStore.getState().sessions[key].turns.tn_1.jobs[0]?.status)
+      .toBe("waiting_human");
+    unmount();
   });
 });

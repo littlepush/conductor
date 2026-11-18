@@ -107,7 +107,12 @@ interface TimelineStoreState {
    * turn 的详情由视口懒加载驱动，见 client.ensureTurnHistory）。
    */
   ingestFrames: (server: ServerEntry, sessionId: string, frames: ClientFrame[]) => void;
-  hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
+  hydrateTurn: (
+    server: ServerEntry,
+    sessionId: string,
+    turnId: string,
+    options?: { acceptWaitingSnapshot?: boolean },
+  ) => void;
   /** Reload one turn's complete job list even when it was already hydrated. */
   refreshTurnJobs: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
@@ -291,7 +296,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     ingestFramesInternal(get, set, server, sessionId, frames, { live: false });
   },
 
-  hydrateTurn: (server, sessionId, turnId) => {
+  hydrateTurn: (server, sessionId, turnId, options = {}) => {
     const key = turnKey(server.id, sessionId, turnId);
     const sessionKeyFull = sessionKey(server.id, sessionId);
     const sessionVersion = get().sessionVersions[sessionKeyFull] ?? 0;
@@ -312,7 +317,13 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         ) {
           return;
         }
-        const next = setJobs(current, turnId, jobs.items, snapshotStartedOrder);
+        const next = setJobs(
+          current,
+          turnId,
+          jobs.items,
+          snapshotStartedOrder,
+          options,
+        );
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
           hydrated: { ...get().hydrated, [key]: true },
@@ -339,7 +350,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     const hydrated = { ...get().hydrated };
     delete hydrated[key];
     set({ hydrated });
-    get().hydrateTurn(server, sessionId, turnId);
+    get().hydrateTurn(server, sessionId, turnId, { acceptWaitingSnapshot: true });
   },
 
   toggleTurn: (serverId, sessionId, turnId) => {

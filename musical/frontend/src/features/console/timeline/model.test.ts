@@ -2322,4 +2322,31 @@ describe("setJobs 请求期间的新增作业与终态保护", () => {
     const next = setJobs(timeline, turn.turn_id, [firstStage], 20);
     expect(next.turns[turn.turn_id].jobs[0].waiting_request?.request_id).toBe("rq_2");
   });
+
+  it("restores a waiting job from a later complete snapshot", () => {
+    const completedJob = makeJob({
+      job_id: "jb_1",
+      turn_id: turn.turn_id,
+      status: "completed",
+    });
+    const waitingJob = makeJob({
+      ...completedJob,
+      status: "waiting_human",
+      wait_kind: "agent_question",
+    });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [completedJob] }));
+
+    const unchanged = setJobs(timeline, turn.turn_id, [waitingJob], 40);
+    expect(unchanged.turns[turn.turn_id].jobs[0].status).toBe("completed");
+
+    const next = setJobs(
+      timeline,
+      turn.turn_id,
+      [waitingJob],
+      40,
+      { acceptWaitingSnapshot: true },
+    );
+
+    expect(next.turns[turn.turn_id].jobs[0].status).toBe("waiting_human");
+  });
 });

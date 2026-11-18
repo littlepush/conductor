@@ -9,6 +9,9 @@ type WaitSession = Pick<SessionItem, "waiting_human"> & {
   waitObservation?: SessionWaitObservation;
 };
 
+const RETRY_BASE_MS = 1_000;
+const RETRY_MAX_MS = 10_000;
+
 export function visualWaitRefreshTurnId(
   timeline: SessionTimeline | undefined,
   session: WaitSession | null,
@@ -31,13 +34,13 @@ export function visualWaitRefreshTurnId(
     : null;
 }
 
-/** Request one job snapshot after a session response that reports an unresolved wait. */
+/** Retry job snapshots while a session response reports an unresolved wait. */
 export function useVisualWaitJobRefresh(
   server: ServerEntry | null,
   sessionId: string | null,
   timeline: SessionTimeline | undefined,
   session: WaitSession | null,
-  enabled: boolean,
+  enabled = true,
 ): void {
   const turnId = visualWaitRefreshTurnId(timeline, session);
   const requestKey = server && sessionId && turnId
@@ -47,8 +50,9 @@ export function useVisualWaitJobRefresh(
     requestKey === null ? false : state.inflight[requestKey] === true,
   );
   const refreshTurnJobs = useTimelineStore((state) => state.refreshTurnJobs);
-  const requestedResponseOrder = useRef<number | null>(null);
   const responseReceivedOrder = session?.waitObservation?.responseReceivedOrder ?? null;
+  const attemptedRequestKey = useRef<string | null>(null);
+  const attemptCount = useRef(0);
 
   useEffect(() => {
     if (
@@ -59,13 +63,32 @@ export function useVisualWaitJobRefresh(
       || requestKey === null
       || requestInFlight
       || responseReceivedOrder === null
-      || requestedResponseOrder.current === responseReceivedOrder
       || useTimelineStore.getState().inflight[requestKey] === true
     ) {
       return;
     }
-    refreshTurnJobs(server, sessionId, turnId);
-    requestedResponseOrder.current = responseReceivedOrder;
+    const responseKey = `${requestKey}/${responseReceivedOrder}`;
+    const requestJobs = () => {
+      if (useTimelineStore.getState().inflight[requestKey] === true) {
+        return;
+      }
+      attemptedRequestKey.current = responseKey;
+      attemptCount.current += 1;
+      refreshTurnJobs(server, sessionId, turnId);
+    };
+
+    if (attemptedRequestKey.current !== responseKey) {
+      attemptCount.current = 0;
+      requestJobs();
+      return;
+    }
+
+    const retryDelay = Math.min(
+      RETRY_BASE_MS * (2 ** Math.max(0, attemptCount.current - 1)),
+      RETRY_MAX_MS,
+    );
+    const timeoutId = window.setTimeout(requestJobs, retryDelay);
+    return () => window.clearTimeout(timeoutId);
   }, [
     enabled,
     refreshTurnJobs,
