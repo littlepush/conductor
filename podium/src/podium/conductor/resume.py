@@ -315,7 +315,8 @@ async def find_disconnected_steps(
             resolved is not None
             and resolved[1].get("type") == "sub_template"
             and (
-                any(
+                start.startswith(f"{sid}#")
+                or any(
                     other != sid
                     and other.startswith(f"{sid}#")
                     and str(last_by_step[other].get("status") or "") != "completed"
@@ -329,9 +330,9 @@ async def find_disconnected_steps(
             )
         ):
             # A sub-template step whose call broke inside is continued through
-            # its broken child step or its still-pending completion step (the
-            # primary start or another extra); re-entering the step would
-            # restart the call on top of it
+            # its primary broken child, another unfinished child, or its
+            # still-pending completion step. Re-entering the parent step would
+            # start the call again.
             continue
         extras.append(sid)
     return [start], extras

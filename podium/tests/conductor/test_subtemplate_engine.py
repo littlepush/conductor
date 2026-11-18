@@ -589,6 +589,98 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
 
 
 @pytest.mark.asyncio
+async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
+    """A completed child question resumes inside its existing call without starting the parent again."""
+    template = embedded_parent(on_abnormal_exit="resume")
+    template["steps"]["work"]["template"]["steps"]["coding"]["on_human_request"] = "terminate"
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
+    turn1 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one"]]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "work#1#coding", (["Which approach should I use?"], "completed"))
+    runner.human_request(
+        "step",
+        "work#1#coding",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "Choose an approach",
+            "description": "Which approach should I use?",
+            "action": "terminate",
+        },
+    )
+    row1 = await run_engine(store, template, turn1, runner)
+    assert row1["status"] == "completed"
+    assert row1["stop_reason"] == "human_request"
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=row1, new_turn_id="next")
+    assert plan is not None, reason
+    assert plan.start_step == "work#1#coding"
+    assert plan.extra_starts == []
+
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "use approach three"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.submit_value = SubmitQueue({"work#1#review": ["approved"]})
+    runner2.script("step", "work#1#coding", (["code one"], "completed"))
+    runner2.script("step", "work#1#review", (["review one"], "completed"))
+    runner2.script("step", "mr", (["merge request opened"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    runner2.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "use approach three"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed"
+    assert row2["response_text"] == "merge request opened"
+    jobs1 = await store.list_jobs_by_turn(turn1)
+    jobs2 = await store.list_jobs_by_turn(turn2)
+    assert [job["step_id"] for job in jobs2 if job["kind"] == "step"] == [
+        "work#1#coding",
+        "work#1#review",
+        "each",
+        "mr",
+    ]
+    call_jobs = [job for job in [*jobs1, *jobs2] if job["step_id"] == "work"]
+    assert len(call_jobs) == 1
+    assert call_jobs[0]["status"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_crash_after_child_completion_continues_the_call_once(store) -> None:
     """A crash between the call's last child transition and its return step.
 
