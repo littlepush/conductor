@@ -87,7 +87,7 @@
 | `C-Composer-Human_Takeover.png` | 800 × 158 | 人工步骤输入区 |
 | `C-Human_Banner-Declared_Input.png` | 760 × 154 | 人工输入步骤提示 |
 | `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | 人工枚举选择 |
-| `C-Additional_Input_Item.png` | 760 × 560 | 附加输入条目的首项、末项、缺省标题和保存错误状态 |
+| `C-Additional_Input_Item.png` | 720 × 500 | 附加输入条目的首项、末项、缺省标题和保存错误状态 |
 
 ## 使用规则
 
