@@ -17,7 +17,6 @@ import {
   PROVIDER_RADIUS,
   SCENE_HEIGHT,
   SCENE_WIDTH,
-  activeJobs,
   ballisticMotion,
   buildVisualScene,
   chunkAppearance,
@@ -26,6 +25,8 @@ import {
   currentUserInput,
   hasNewCompletedRecord,
   isExecutionListJob,
+  isProviderJob,
+  isSubTemplateJob,
   jobCounts,
   messageObjectId,
   missingChunkHistoryCount,
@@ -119,7 +120,13 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
   selected: boolean;
   onSelect: () => void;
 }) {
-  const label = region.job.provider || region.job.agent || region.job.step_id || "Provider";
+  const label = region.job.provider
+    || region.job.agent
+    || region.job.step_type
+    || region.job.kind
+    || region.job.step_id
+    || "Execution";
+  const regionType = isProviderJob(region.job) ? "provider job" : "execution job";
   const point = projectWorldPoint(region.center, camera);
   return (
     <button
@@ -131,7 +138,7 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
         "--projection-scale": String(point.scale),
         zIndex: Math.round(10_000 - point.depth),
       } as PointStyle}
-      aria-label={`${label}, ${region.job.status} provider job`}
+      aria-label={`${label}, ${region.job.status} ${regionType}`}
       onClick={onSelect}
     >
       <span className={styles.upright}>
@@ -323,6 +330,7 @@ export function VisualMode({
   const [camera, setCamera] = useState<SceneCamera>(storedUi.visualCamera);
   const [followLive, setFollowLive] = useState(storedUi.visualFollowLive);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(storedUi.visualSelectedObjectId);
+  const [expandedCallJobId, setExpandedCallJobId] = useState<string | null>(null);
   const [viewedTurnId, setViewedTurnId] = useState<string | null>(storedUi.visualTurnId);
   const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
   const [inFlight, setInFlight] = useState<FlightChunk[]>([]);
@@ -338,9 +346,16 @@ export function VisualMode({
     ? timeline.turns[viewedTurnId]
     : latest;
   const scene = useMemo(
-    () => (entry ? buildVisualScene(entry, selectedObjectId) : { regions: [], objects: [] }),
-    [entry, selectedObjectId],
+    () => (entry
+      ? buildVisualScene(entry, selectedObjectId, expandedCallJobId)
+      : { regions: [], objects: [] }),
+    [entry, expandedCallJobId, selectedObjectId],
   );
+  const expandedCallJobIds = useMemo(() => {
+    if (!entry || !expandedCallJobId) return new Set<string>();
+    const parent = entry.jobs.find((job) => job.job_id === expandedCallJobId);
+    return new Set(parent ? subTemplateCallJobs(entry, parent).map((job) => job.job_id) : []);
+  }, [entry, expandedCallJobId]);
   const records = useMemo(() => completedRecords(timeline), [timeline]);
   const currentInput = entry ? currentUserInput(entry) : null;
   const finalResponse = entry ? currentFinalResponse(entry) : null;
@@ -352,7 +367,7 @@ export function VisualMode({
   const chunks = entry ? visualChunks(entry) : [];
   const chunksKey = chunks.map((chunk) => chunk.eventId).join("\u0000");
   const recordsKey = visibleRecords.map((record) => record.id).join("\u0000");
-  const active = entry ? activeJobs(entry) : [];
+  const active = scene.regions.filter((region) => region.active).map((region) => region.job);
   const activeJobId = active.length === 1 ? active[0].job_id : null;
   const activeCount = active.length;
   const counts = entry ? jobCounts(entry) : {};
@@ -618,17 +633,27 @@ export function VisualMode({
   const locateJob = (jobId: string): boolean => {
     if (!entry) return false;
     const selectionId = `job:${jobId}`;
-    const targetScene = buildVisualScene(entry, selectionId);
-    const region = targetScene.regions.find((item) => item.job.job_id === jobId);
     const execution = entry.jobs.find((job) => job.job_id === jobId && isExecutionListJob(job));
+    const subTemplateCall = execution ? isSubTemplateJob(execution) : false;
+    if (subTemplateCall && expandedCallJobId === jobId) {
+      setViewedTurnId(entry.turn.turn_id);
+      setFollowLive(false);
+      setExpandedCallJobId(null);
+      setSelectedObjectId(null);
+      return true;
+    }
+    const nextExpandedCallJobId = subTemplateCall ? jobId : null;
+    const targetScene = buildVisualScene(entry, selectionId, nextExpandedCallJobId);
+    const region = targetScene.regions.find((item) => item.job.job_id === jobId);
     if (!region && !execution) return false;
     const callJobIds = new Set(
-      execution ? subTemplateCallJobs(entry, execution).map((job) => job.job_id) : [],
+      subTemplateCall ? subTemplateCallJobs(entry, execution!).map((job) => job.job_id) : [],
     );
     const callRegions = targetScene.regions.filter((item) => callJobIds.has(item.job.job_id));
     const targetRegions = region ? [region] : callRegions;
     setViewedTurnId(entry.turn.turn_id);
     setFollowLive(false);
+    setExpandedCallJobId(nextExpandedCallJobId);
     setSelectedObjectId(selectionId);
     if (targetRegions.length > 0) {
       const center = targetRegions.reduce(
@@ -679,6 +704,7 @@ export function VisualMode({
     setFollowLive(next);
     if (next) {
       setViewedTurnId(null);
+      setExpandedCallJobId(null);
       setSelectedObjectId(null);
     }
   };
@@ -751,7 +777,9 @@ export function VisualMode({
             region={region}
             camera={camera}
             selected={selectedObjectId === `job:${region.job.job_id}`
-              || (region.callJobId !== null && selectedObjectId === `job:${region.callJobId}`)}
+              || (expandedCallJobId !== null
+                && selectedObjectId === `job:${expandedCallJobId}`
+                && expandedCallJobIds.has(region.job.job_id))}
             onSelect={() => {
               setSelectedObjectId(`job:${region.job.job_id}`);
               setFollowLive(false);
@@ -886,13 +914,14 @@ export function VisualMode({
                     || job.provider === "sub_template";
                   const executionType = subTemplateCall ? "Sub-template call" : job.provider || "Provider not reported";
                   const selected = selectedObjectId === `job:${job.job_id}`;
+                  const expanded = expandedCallJobId === job.job_id;
                   return (
                     <button
                       type="button"
                       key={job.job_id}
                       className={selected ? styles.executionSelected : ""}
                       aria-label={`View execution ${label} · ${executionType} · ${job.status}`}
-                      aria-expanded={subTemplateCall ? selected : undefined}
+                      aria-expanded={subTemplateCall ? expanded : undefined}
                       onClick={() => locateJob(job.job_id)}
                     >
                       <span>{label}</span>

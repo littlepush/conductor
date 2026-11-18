@@ -215,7 +215,7 @@ describe("Visual mode interaction", () => {
       } as never,
       {
         job_id: "jb_nested",
-        step_id: "call-template#0#analyze",
+        step_id: "call-template#1#analyze",
         status: "completed",
         seq: 2,
         provider: "provider-alpha",
@@ -229,13 +229,48 @@ describe("Visual mode interaction", () => {
     const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · completed",
     });
-    const nested = screen.getByRole("button", { name: "provider-alpha, completed provider job" });
     expect(call.getAttribute("aria-expanded")).toBe("false");
-    expect(nested.className).not.toContain("selectedObject");
+    expect(screen.queryByRole("button", { name: "provider-alpha, completed provider job" })).toBeNull();
     fireEvent.click(call);
+    const nested = screen.getByRole("button", { name: "provider-alpha, completed provider job" });
     expect(call.className).toContain("executionSelected");
     expect(call.getAttribute("aria-expanded")).toBe("true");
     expect(nested.className).toContain("selectedObject");
+    fireEvent.click(call);
+    expect(call.className).not.toContain("executionSelected");
+    expect(call.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "provider-alpha, completed provider job" })).toBeNull();
+  });
+
+  it("shows a human-only sub-template call when expanded", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      {
+        job_id: "jb_call",
+        step_id: "call-template",
+        iteration: 1,
+        status: "running",
+        seq: 1,
+        provider: "sub_template",
+        step_type: "sub_template",
+      } as never,
+      {
+        job_id: "jb_human",
+        step_id: "call-template#1#confirm",
+        iteration: 1,
+        status: "waiting_human",
+        seq: 2,
+        provider: "",
+        step_type: "human",
+      } as never,
+    ];
+    renderVisual(entry);
+
+    expect(screen.queryByRole("button", { name: "human, waiting_human execution job" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", {
+      name: "View execution call-template · Sub-template call · running",
+    }));
+    expect(screen.getByRole("button", { name: "human, waiting_human execution job" })).toBeTruthy();
   });
 
   it("counts a later record completed in the same millisecond", async () => {

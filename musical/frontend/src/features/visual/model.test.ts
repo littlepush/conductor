@@ -137,18 +137,41 @@ describe("Visual mode model", () => {
     const entry = makeEntry({
       jobs: [
         { job_id: "jb_call_1", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
-        { job_id: "jb_child_1", step_id: "call#0#run", iteration: 1, seq: 2, provider: "provider-alpha", step_type: "agent", status: "completed" } as never,
+        { job_id: "jb_child_1", step_id: "call#1#run", iteration: 1, seq: 2, provider: "provider-alpha", step_type: "agent", status: "completed" } as never,
         { job_id: "jb_call_2", step_id: "call", iteration: 2, seq: 3, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
-        { job_id: "jb_child_2", step_id: "call#1#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
+        { job_id: "jb_child_2", step_id: "call#2#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
       ],
     });
 
     expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual(["jb_child_1"]);
     expect(subTemplateCallJobs(entry, entry.jobs[2]).map((job) => job.job_id)).toEqual(["jb_child_2"]);
-    expect(buildVisualScene(entry, "job:jb_call_1").regions).toEqual(expect.arrayContaining([
+    expect(buildVisualScene(entry).regions).toEqual([]);
+    expect(buildVisualScene(entry, "job:jb_call_1", "jb_call_1").regions).toEqual([
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_1" }), callJobId: "jb_call_1" }),
+    ]);
+    expect(buildVisualScene(entry, "job:jb_call_2", "jb_call_2").regions).toEqual([
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_2" }), callJobId: "jb_call_2" }),
-    ]));
+    ]);
+  });
+
+  it("shows human and built-in jobs when a sub-template call is expanded", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_call", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "running" } as never,
+        { job_id: "jb_human", step_id: "call#1#approve", iteration: 1, seq: 2, provider: "", step_type: "human", status: "waiting_human" } as never,
+        { job_id: "jb_loop", step_id: "call#1#count", iteration: 1, seq: 3, provider: "loop_count_detector", step_type: "loop_count_detector", status: "completed" } as never,
+      ],
+    });
+
+    expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual([
+      "jb_human",
+      "jb_loop",
+    ]);
+    expect(buildVisualScene(entry).regions).toEqual([]);
+    expect(buildVisualScene(entry, "job:jb_call", "jb_call").regions.map((region) => region.job.job_id)).toEqual([
+      "jb_human",
+      "jb_loop",
+    ]);
   });
 
   it("uses job and producer identity when message ids overlap", () => {

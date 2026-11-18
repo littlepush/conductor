@@ -439,7 +439,7 @@
             "turn_id": "turn-sub-template",
             "session_id": "session-sub-template",
             "kind": "step",
-            "step_id": "call-template#0#analyze",
+            "step_id": "call-template#1#analyze",
             "iteration": 1,
             "seq": 2,
             "provider": "provider-alpha",
@@ -529,7 +529,7 @@
           {
             "turn_id": "turn-sub-template",
             "session_id": "session-sub-template",
-            "name": "call-template#0#analyze.step_response",
+            "name": "call-template#1#analyze.step_response",
             "job_id": "job-sub-template-agent",
             "formatted": false,
             "format": null,

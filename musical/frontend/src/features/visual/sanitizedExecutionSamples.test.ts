@@ -158,7 +158,12 @@ describe("Visual execution data with sanitized samples", () => {
       }),
     ]));
 
-    const scene = buildVisualScene(entry, "job:job-sub-template-call");
+    expect(buildVisualScene(entry).regions).toEqual([]);
+    const scene = buildVisualScene(
+      entry,
+      "job:job-sub-template-call",
+      "job-sub-template-call",
+    );
     expect(scene.regions.map((region) => region.job.job_id)).toEqual(["job-sub-template-agent"]);
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ messageId: "message-sub-template", jobId: "job-sub-template-agent" }),
