@@ -288,8 +288,8 @@ async def test_child_final_response_becomes_the_step_response(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
-    """A child with no declared inputs receives the selected parent output on every agent step."""
+async def test_call_extra_inputs_become_shared_child_materials(store) -> None:
+    """A child receives selected parent output on every agent step without sharing turn input."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_s", turn_id)
     template = {
@@ -330,7 +330,7 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
     call_job = next(job for job in jobs if job["step_id"] == "fix_code")
     combined_input = json.loads(call_job["prompt_json"])[0]["text"]
     assert combined_input == (
-        "develop the feature\n\n## find_problem.step_response\nThe defect is in the parser."
+        "# Input Data\n## find_problem.step_response\nThe defect is in the parser."
     )
     for step_id in ("fix_code#1#write_code", "fix_code#1#review_code"):
         child_job = next(job for job in jobs if job["step_id"] == step_id)
@@ -570,10 +570,11 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     review2 = [job for job in jobs2 if job["step_id"] == "work#1#review"][0]
     assert review1["conversation"] == review2["conversation"]
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
-    assert "develop the feature" in resumed_prompt
+    assert "develop the feature" not in resumed_prompt
+    assert "review the remaining changes" in resumed_prompt
     assert "## plan.step_response\nthe todos" in resumed_prompt
     assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
-    assert "# Saved Call Input\ndevelop the feature" in resumed_prompt
+    assert "# Saved Call Input" not in resumed_prompt
     assert resumed_prompt.count("review the remaining changes") == 1
     for step_id in ("work#2#coding", "work#2#review", "mr"):
         job = next(job for job in jobs2 if job["step_id"] == step_id)
@@ -710,7 +711,8 @@ async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
             assert prompt.startswith("# User Input\nuse approach three")
             assert prompt.count("use approach three") == 1
     coding_prompt = json.loads(jobs2[0]["prompt_json"])[0]["text"]
-    assert "# Saved Call Input\ndevelop the feature" in coding_prompt
+    assert "# Saved Call Input" not in coding_prompt
+    assert "develop the feature" not in coding_prompt
     call_jobs = [job for job in [*jobs1, *jobs2] if job["step_id"] == "work"]
     assert len(call_jobs) == 1
     assert call_jobs[0]["status"] == "completed"
@@ -1173,7 +1175,8 @@ async def test_nested_resume_rejects_missing_outer_call_input(store) -> None:
         job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "outer"
     )
     await store._conn.execute(
-        "UPDATE jobs SET prompt_json = '[]' WHERE job_id = ?", (outer_job["job_id"],)
+        "UPDATE jobs SET prompt_json = '[]', inputs_json = '[]' WHERE job_id = ?",
+        (outer_job["job_id"],),
     )
     await store._conn.commit()
 

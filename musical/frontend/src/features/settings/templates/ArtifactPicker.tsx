@@ -1,7 +1,7 @@
 import { Chip } from "../../../components/Chip";
 import { Select } from "../../../components/Select";
 import type { TemplateDraft } from "./model";
-import { builtinArtifactOptions } from "./model";
+import { builtinArtifactOptions, ORIGINAL_REQUIREMENT_ARTIFACT } from "./model";
 import styles from "./ArtifactPicker.module.css";
 
 // 产物 key 多选器（2026-11-07 改版新增；v4 修订 #151）：I/O 页签的 Inputs
@@ -27,6 +27,8 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
   // key → 显示名：声明条目显示 key 本身，内置条目显示友好名（执行输出 / 提交文本）
   const keyLabel = new Map<string, string>();
   const declaredWriter = new Map<string, string>();
+  keyLabel.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Original requirement");
+  declaredWriter.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Turn input");
   for (const step of others) {
     for (const entry of step.outputs) {
       if (entry.name !== "" && !keyLabel.has(entry.name)) {
@@ -52,7 +54,7 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
           {values.map((key) => (
             <Chip
               key={key}
-              label={key}
+              label={key === ORIGINAL_REQUIREMENT_ARTIFACT ? keyLabel.get(key) ?? key : key}
               selected
               dot={keyLabel.has(key) ? "none" : "err"}
               onClick={() => onChange(values.filter((item) => item !== key))}
@@ -76,6 +78,12 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
         values.length === 0 &&
         stale.length === 0 && <div className="text-note">No artifacts available — declare an Artifact in another step first.</div>
       )}
+      <div className="text-note">
+        Select Original requirement to read the task&apos;s initial request.
+      </div>
+      <div className="text-note">
+        The current turn&apos;s startup input is delivered only to its starting execution.
+      </div>
     </div>
   );
 }

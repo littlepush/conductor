@@ -1636,6 +1636,8 @@ def _check_key_writers(
 ) -> None:
     """The static guarantee of extra_inputs: existence — a key being read must have an artifact write declaration (a declared entry or a step's built-in entry)."""
     for key, reader_steps in readers.items():
+        if key == ORIGINAL_REQUIREMENT_ARTIFACT:
+            continue
         if key not in writers:
             for step_id in reader_steps:
                 if isinstance(errors, ValidationMessages):

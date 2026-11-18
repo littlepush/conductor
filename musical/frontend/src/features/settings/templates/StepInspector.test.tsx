@@ -175,6 +175,17 @@ describe("步骤名提交制（Issue #165）", () => {
 });
 
 describe("IoTab（v4 内置条目与条目格式）", () => {
+  it("offers the built-in original requirement input", () => {
+    const onPatchStep = vi.fn();
+    const step = stepDraft("a");
+    render(<IoTab draft={draftWith([step])} step={step} isHuman={false} onPatchStep={onPatchStep} />);
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("option", { name: /Original requirement/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: /Original requirement/ }));
+    expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: ["OriginalRequirement"] });
+    expect(screen.getByText(/startup input is delivered only to its starting execution/)).toBeTruthy();
+  });
+
   it("agent 步骤：Outputs 首行渲染 StepResponse 只读行，无编辑 / 删除入口", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
     expect(screen.getByText("StepResponse")).toBeTruthy();

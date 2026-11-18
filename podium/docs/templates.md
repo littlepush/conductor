@@ -113,26 +113,37 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
 - **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
-## 3. 三段式提示词拼接（固定格式，作者只写第三段）
+## 3. 步骤提示词拼接
 
-每个步骤执行时，podium 把发给 agent 的完整 prompt 按固定格式拼接。模板作者
-只编写步骤指令 `config` 与「读写哪些 key」的声明，不编写、也无法引用任何
-运行时数据的内容：
+每个步骤执行时，podium 按下列顺序拼接 prompt。模板作者只编写步骤指令
+`config` 与「读写哪些 key」的声明：
 
 ```
-# 用户输入
-{本次 turn 的用户输入全量，每个步骤恒定携带}
+# User Input
+{仅本 turn 的起始执行收到的当前输入 N}
 
-# 输入信息
+# Input Data
 ## <key1>
 {key1 的产物当前值全文}
 
 ## <key2>
 {key2 的产物当前值全文}
 
-# 你要做的事情
+# What You Are To Do
 {config 原文}
 ```
+
+当前 turn 输入记为 N。发布时保存的 startup path 决定哪些 agent 是本轮起始
+执行；只有这些 agent 收到 `# User Input`。同一条 path 上的后续步骤、回流步骤
+和子模板内的后续步骤不重复收到 N。`OriginalRequirement` 是系统提供的只读
+输入 O，内容来自该任务首次接受时的用户文本；模板步骤可在 `extra_inputs` 中
+显式选择它，无需在模板内声明写入方。O 在子模板内保持原名，不添加调用命名
+空间。若起始步骤同时选择 O，且 O 与 N 来自同一个 turn，则只渲染
+`## OriginalRequirement`，省略重复的 `# User Input`。
+
+附件跟随来源投递：收到 N 的起始执行收到 N 的附件，选择 O 的步骤收到 O 的
+附件；同一个来源同时作为 O 和 N 时只附加一次。未选择对应来源的步骤不收到其
+附件。
 
 **没有隐式的「上一步骤输出」段**（数据流升级，2026-11-09；v4 更名）：步骤
 间数据全部走命名产物。要拿上一个步骤的完整回复，读它的**内置条目**
@@ -159,12 +170,12 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 overwrite、缺省 always 可读，前端展示为 StepResponse）。产物名即数据
 流：读全文用 `<step_id>.step_response`，读摘要 / 结论用步骤声明的条目名。
 
-接续场景（§8.5）的补充：新 turn 从断开步骤起跑时，「用户输入」是本次新输入，
+接续场景（§8.5）的补充：新 turn 从断开步骤起跑时，该断开步骤是本轮起始执行，
+因此收到本次 N；本轮后续步骤不重复收到 N。
 断开步骤的输入按自身 `extra_inputs` 声明**非消费地**取接续链上的继承值——断开
 步骤拿回的就是它上一环看到的东西（含它当时已消费过的 once 值）。
-恢复到旧子模板调用时，调用保存的原任务与选入内容另外放在「用户输入」段内的
-`# Saved Call Input` 小节，位于本次输入之后。本 turn 中执行的每个 agent 步骤
-都看到本次输入；新创建的子模板调用沿用现有拼接，不重复添加同一输入。
+新格式的子模板调用只恢复显式选择的共享材料，不恢复旧 N。旧任务若只有早期的
+文本快照，仍按 `# Saved Call Input` 兼容读取。
 
 返工不需要专门的返工提示词：审查步骤判「需修改」转回上游时，上游声明读
 `review-opinion` 条目（consume=once），回流后自然只看到新的审查意见。
@@ -407,11 +418,11 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 
 被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / items / watch / limit / default_value / input_values / input_config / input_prompts；允许声明 `extra_inputs`、`step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
 
-`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. It does not add a runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
+`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. Present selected contents become explicit shared materials in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. `OriginalRequirement` keeps its system name; other child keys use the existing runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
 
-Every agent step in that call receives the same assembled user input. A nested call inherits that text and appends only its own selected contents. The root turn input and sibling calls remain unchanged. The call job saves the assembled text as a standard text block before the child entry becomes active, and continuation follows the saved transition link and job id to restore the exact call. If a configured call has already entered its child flow but the saved text is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again. Calls without `extra_inputs` inherit the owning template's user input and keep the existing storage form.
+Every agent step in that call receives the same explicit shared materials under `# Input Data`. A nested call inherits those materials and appends only its own selections. The current turn input is not part of shared call content; it is delivered separately only to the call's starting execution. The root turn input and sibling calls remain unchanged. The call job saves a structured source snapshot and a readable text block before the child entry becomes active. Continuation follows the saved transition link and job id to restore that snapshot. If a configured call has already entered its child flow but the saved snapshot is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again.
 
-When a later turn resumes a saved call, each agent step receives that turn's user input first, followed by `# Saved Call Input` and the call's saved text. A call created in the current turn already contains that input and does not add it again. The same rule applies to nested calls and to later agent steps in the resumed turn; saved call text is not replaced or reread from current artifacts.
+When a later turn resumes a saved call, the resumed starting execution receives that turn's N, followed by the restored shared materials. Later agent steps receive only the shared materials. Saved sources are not replaced or reread from current artifacts. Legacy call jobs without the structured snapshot retain the earlier `# Saved Call Input` behavior.
 
 **调用与 agent 历史**：每次进入该步骤都是一次独立调用，内部步骤、输入、产物、转移和激活记录使用独立命名空间（如 `work#1#coding`）。独立调用不要求新建 agent 历史。进入该步骤的 transition 使用 `conversation: "reuse"`（默认）时，各内部 agent 步骤沿用该调用位置上一次使用的各自历史；使用 `conversation: "new"` 时，整个子模板调用改用新的历史，所有内部步骤从新历史开始。子模板内部的 transition 也可以为自己的目标选择 New / Reuse。不同调用位置互不复用；同一个 Conductor session 的后续 turn 可以复用该位置的历史。整个调用仍在同一个 Conductor turn 内运行。
 
@@ -1112,7 +1123,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 命名 | 步骤名以小写字母开头，后续只含小写字母、数字或下划线，不设固定长度上限；不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
 | 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列最后、不得声明 `continue`；条件引用本步骤声明的非 object 条目，操作符与值类型必须匹配；列表操作数非空且不重复，不设固定数量上限；规则级 `reset` 的约束见 §4.4 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
-| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
+| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；系统输入 `OriginalRequirement` 例外，可直接读取；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |
 | outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾；format 必须是合法结构声明对象；条目级 `via` / `routing` 与字符串 `origin` 拒收 |
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` 为正整数；list `items` 必填且元素类型只允许四种标量，条件值按其元素类型检查 |

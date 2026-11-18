@@ -66,6 +66,7 @@ from podium.conductor.human_request import (
     declared_waiting_request,
     question_reply,
 )
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import ActiveTurn
 from podium.conductor.llm_extract import extract_via_tool_call
 from podium.conductor.renderer import (
@@ -205,7 +206,7 @@ class OrchestrationHandle:
 
 
 def blocks_to_user_text(blocks: list[dict]) -> str:
-    """prompt blocks -> the "user input" section text (§4.1: text passes through as-is + resource_link rendered as file:/// path lines)."""
+    """Render prompt blocks for the user-input section."""
     lines: list[str] = []
     for block in blocks:
         if not isinstance(block, dict):
@@ -225,6 +226,11 @@ def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str]]) -
     sections = [user_input]
     sections.extend(f"## {key}\n{content}" for key, content in inputs)
     return "\n\n".join(sections)
+
+
+def render_sub_template_inputs(inputs: list[tuple[str, str]]) -> str:
+    """Render explicit call materials without treating them as turn input."""
+    return "# Input Data\n" + "\n\n".join(f"## {key}\n{content}" for key, content in inputs)
 
 
 def call_input_for_turn(user_input: str, call: dict | None) -> str:
@@ -518,9 +524,13 @@ class Engine:
         # continuation turn is the whole chain. Artifact reads, append
         # accumulation, and loop budget rebuilds all follow this chain.
         chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
+        startup_paths = {
+            row["path_index"]: row for row in await self._store.list_turn_startup_paths(turn_id)
+        }
         call_histories = await self._store.sub_template_histories(session_id, chain[-1])
         sub_call_job_ids: dict[str, str] = {}
         saved_sub_call_inputs: dict[str, str] = {}
+        saved_sub_call_materials: dict[str, list[tuple[str, str]]] = {}
         for prior_turn_id in reversed(chain):
             for transition in await self._store.list_job_transitions_by_turn(prior_turn_id):
                 try:
@@ -534,6 +544,21 @@ class Engine:
         for namespace, call_job_id in sub_call_job_ids.items():
             call_job = await self._store.get_job(call_job_id)
             if call_job is None:
+                continue
+            try:
+                input_rows = json.loads(str(call_job.get("inputs_json") or "[]"))
+            except (json.JSONDecodeError, TypeError):
+                input_rows = []
+            if isinstance(input_rows, list) and any(
+                isinstance(row, dict) and row.get("kind") == "extra" for row in input_rows
+            ):
+                saved_sub_call_materials[namespace] = [
+                    (str(row.get("display_name") or row.get("name")), str(row["content"]))
+                    for row in input_rows
+                    if isinstance(row, dict)
+                    and row.get("kind") == "extra"
+                    and isinstance(row.get("content"), str)
+                ]
                 continue
             saved_input = prompt_text_block(str(call_job.get("prompt_json") or ""))
             if saved_input is not None:
@@ -622,16 +647,16 @@ class Engine:
                         return
                     rewritten, return_id = rewrite_sub_template(child, namespace)
                     owner_call = call_of_step.get(holder)
-                    owner_user_input = call_input_for_turn(user_text, owner_call)
                     selected_inputs = step_def.get("extra_inputs") or []
-                    restored_user_input = owner_user_input
+                    owner_materials = list((owner_call or {}).get("input_data") or [])
+                    restored_materials = saved_sub_call_materials.get(namespace)
+                    legacy_user_input = None
                     input_error = None
-                    if selected_inputs:
-                        restored_user_input = saved_sub_call_inputs.get(namespace)
-                        if restored_user_input is None:
-                            restored_user_input = owner_user_input
+                    if restored_materials is None and selected_inputs:
+                        legacy_user_input = saved_sub_call_inputs.get(namespace)
+                        if legacy_user_input is None:
                             input_error = (
-                                f"step {holder}: the saved user input for sub-template call"
+                                f"step {holder}: the saved input for sub-template call"
                                 f" {namespace} is missing"
                             )
                     _register_sub_call(
@@ -646,8 +671,9 @@ class Engine:
                             # return step completes the row left on the chain
                             "job_id": sub_call_job_ids.get(namespace),
                             "wave": None,
-                            "user_input": restored_user_input,
-                            "restored": bool(selected_inputs),
+                            "input_data": [*owner_materials, *(restored_materials or [])],
+                            "legacy_user_input": legacy_user_input,
+                            "restored": legacy_user_input is not None,
                             "input_error": input_error,
                         }
                     )
@@ -906,6 +932,37 @@ class Engine:
                 live_activation_ids.add(activation_id)
             for marker in markers:
                 marker.setdefault("activation_id", item["activation_id"])
+
+        original_input_cache: tuple[str | None, list[dict]] | None = None
+
+        async def _original_requirement_input() -> tuple[str | None, list[dict]]:
+            """Read the source blocks of the built-in original requirement."""
+            nonlocal original_input_cache
+            if original_input_cache is not None:
+                return original_input_cache
+            for artifact_turn_id in chain:
+                artifact = await self._store.get_artifact(
+                    artifact_turn_id, ORIGINAL_REQUIREMENT_ARTIFACT
+                )
+                if artifact is None:
+                    continue
+                source_turn_id = artifact.get("source_turn_id")
+                source_turn = (
+                    await self._store.get_turn(str(source_turn_id))
+                    if source_turn_id is not None
+                    else None
+                )
+                try:
+                    blocks = json.loads(str((source_turn or {}).get("prompt_json") or "[]"))
+                except (json.JSONDecodeError, TypeError):
+                    blocks = []
+                original_input_cache = (
+                    str(source_turn_id) if source_turn_id is not None else None,
+                    blocks if isinstance(blocks, list) else [],
+                )
+                return original_input_cache
+            original_input_cache = (None, [])
+            return original_input_cache
 
         async def _run_branch(
             item: dict,
@@ -1524,7 +1581,7 @@ class Engine:
                     now = now_ts()
                     # Each source is read once at call entry. Named mappings
                     # write the child's declared inputs, while extra_inputs are
-                    # appended to the user input passed to the whole call.
+                    # saved as explicit call materials shared by the child.
                     # Missing values are omitted from both uses. Consume-once
                     # marks and every durable call record are committed
                     # together, so an interruption cannot keep one without
@@ -1533,7 +1590,7 @@ class Engine:
                     selected_inputs = step.get("extra_inputs") or []
                     source_keys = list(mapped_inputs.values()) + list(selected_inputs)
                     owner_call = call_of_step.get(current_step)
-                    current_user_input = call_input_for_turn(user_text, owner_call)
+                    owner_materials = list((owner_call or {}).get("input_data") or [])
                     entry_target = str(rewritten["entry"])
                     next_activation_seq = activation_seq_box["value"] + 1
                     while True:
@@ -1555,30 +1612,45 @@ class Engine:
                         for input_name, source_key in mapped_inputs.items():
                             content = source_values[source_key]
                             inputs_snapshot.append(
-                                {"name": input_name, "present": content is not None}
+                                {
+                                    "name": input_name,
+                                    "source": source_key,
+                                    "kind": "mapped",
+                                    "present": content is not None,
+                                    **({"content": content} if content is not None else {}),
+                                }
                             )
                             if content is not None:
                                 input_values.append((input_name, content))
                         selected_contents: list[tuple[str, str]] = []
                         for source_key in selected_inputs:
                             content = source_values[source_key]
+                            display_key = (
+                                source_key.removeprefix(f"{owner_call['namespace']}{SUB_NS_SEP}")
+                                if owner_call
+                                else source_key
+                            )
                             inputs_snapshot.append(
-                                {"name": source_key, "present": content is not None}
+                                {
+                                    "name": source_key,
+                                    "display_name": display_key,
+                                    "kind": "extra",
+                                    "present": content is not None,
+                                    **({"content": content} if content is not None else {}),
+                                }
                             )
                             if content is not None:
-                                display_key = (
-                                    source_key.removeprefix(
-                                        f"{owner_call['namespace']}{SUB_NS_SEP}"
-                                    )
-                                    if owner_call
-                                    else source_key
-                                )
                                 selected_contents.append((display_key, content))
-                        child_user_input = append_sub_template_inputs(
-                            current_user_input, selected_contents
+                        call_materials = [*owner_materials, *selected_contents]
+                        call_text = (
+                            render_sub_template_inputs(call_materials)
+                            if call_materials
+                            else (
+                                f"sub-template call {step.get('template_ref') or ''}: {namespace}"
+                            )
                         )
                         try:
-                            ensure_prompt_size(child_user_input)
+                            ensure_prompt_size(call_text)
                         except PromptAssemblyError as exc:
                             return _branch_result(
                                 item,
@@ -1588,19 +1660,7 @@ class Engine:
                                 None,
                                 finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
                             )
-                        call_prompt = (
-                            [{"type": "text", "text": child_user_input}]
-                            if selected_inputs
-                            else [
-                                {
-                                    "type": "text",
-                                    "text": (
-                                        f"sub-template call {step.get('template_ref') or ''}:"
-                                        f" {namespace}"
-                                    ),
-                                }
-                            ]
-                        )
+                        call_prompt = [{"type": "text", "text": call_text}]
                         activation_created_at = now_ts()
                         activation_ids = await self._store.create_sub_template_call(
                             job={
@@ -1693,7 +1753,8 @@ class Engine:
                             "job_id": job_id,
                             "wave": item["wave_seq"],
                             "iteration": iterations[current_step],
-                            "user_input": child_user_input,
+                            "input_data": call_materials,
+                            "legacy_user_input": None,
                             "restored": False,
                             "input_error": None,
                         }
@@ -1816,6 +1877,39 @@ class Engine:
                         inputs_snapshot.append({"name": key, "present": content is not None})
                         if content is not None:
                             extra.append((key, content))
+                    owning_call = call_of_step.get(current_step)
+                    call_materials = list((owning_call or {}).get("input_data") or [])
+                    prompt_inputs = [*call_materials, *extra]
+                    receives_turn_input = bool(item.get("startup_markers"))
+                    legacy_call_input = (owning_call or {}).get("legacy_user_input")
+                    legacy_delivery = not startup_paths
+                    selected_original_requirement = any(
+                        key == ORIGINAL_REQUIREMENT_ARTIFACT for key, _ in prompt_inputs
+                    )
+                    original_source_turn_id: str | None = None
+                    original_blocks: list[dict] = []
+                    if selected_original_requirement:
+                        (
+                            original_source_turn_id,
+                            original_blocks,
+                        ) = await _original_requirement_input()
+                    same_source = (
+                        receives_turn_input
+                        and selected_original_requirement
+                        and original_source_turn_id == turn_id
+                    )
+                    if legacy_call_input is not None:
+                        step_user_input = call_input_for_turn(
+                            user_text,
+                            {
+                                "user_input": legacy_call_input,
+                                "restored": bool((owning_call or {}).get("restored")),
+                            },
+                        )
+                    elif (receives_turn_input or legacy_delivery) and not same_source:
+                        step_user_input = user_text
+                    else:
+                        step_user_input = None
                     # C6 orchestration-switch bridge: only the first job of the entry step consumes it, once
                     bridge_text = None
                     if apply_bridge:
@@ -1829,12 +1923,10 @@ class Engine:
                     # environment hint names its own provider. The consume=once inputs
                     # stay readable for the later attempts — the reading cohort is this
                     # entry's activation, and an attempt reuses it.
-                    owning_call = call_of_step.get(current_step)
-                    step_user_input = call_input_for_turn(user_text, owning_call)
                     base_prompt = render_step_prompt(
                         user_input=step_user_input,
                         config=str(step.get("config", "")),
-                        extra_inputs=extra,
+                        extra_inputs=prompt_inputs,
                         bridge_text=bridge_text,
                     )
                     # W3 attachment path assembly: the extra section is appended as an
@@ -1847,7 +1939,16 @@ class Engine:
                     # formatter prompt gets it attached
                     base_prompt_blocks = [
                         {"type": "text", "text": base_prompt},
-                        *attachment_hint_blocks(prompt_blocks),
+                        *(
+                            attachment_hint_blocks(prompt_blocks)
+                            if (receives_turn_input or legacy_delivery) and not same_source
+                            else []
+                        ),
+                        *(
+                            attachment_hint_blocks(original_blocks)
+                            if selected_original_requirement
+                            else []
+                        ),
                     ]
 
                     # ---- ordered candidate attempts (one pass per step entry) ----
@@ -2364,9 +2465,6 @@ class Engine:
                 activation_rows = await self._store.list_job_activations_by_turn(turn_id)
                 wave_box["value"] = max((row["wave_seq"] for row in activation_rows), default=0)
                 activation_seq_box["value"] = len(activation_rows)
-            startup_paths = {
-                row["path_index"]: row for row in await self._store.list_turn_startup_paths(turn_id)
-            }
             # Pending activations not consumed by the old run (§4.2.4 / decision #21): dimension two
             # looks up each link turn of the continuation chain, C5 looks up this
             # turn; all are rebuilt into the ready queue by (chain position from

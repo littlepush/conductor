@@ -109,6 +109,7 @@ export const DETECTOR_LOOP_ENTRY = "loop";
 
 /** Suffix of the raw execution output written by the engine when a step completes. */
 export const BUILTIN_RESPONSE_KEY_SUFFIX = ".step_response";
+export const ORIGINAL_REQUIREMENT_ARTIFACT = "OriginalRequirement";
 
 /** Return the built-in artifact key; its display label is StepResponse (Issue #154). */
 export function builtinResponseKey(stepId: string): string {

@@ -130,8 +130,9 @@ The saved-template call controls are specified by these editable Penpot boards o
 | S3.3.7 Advanced | `2b66c613-add9-80a6-8008-f51261206b62` | [Advanced](screens/S3.3.7-sub-template-advanced.png) |
 | S3.3.8 Template inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Inputs](screens/S3.3.8-sub-template-inputs.png) |
 | S3.3.9 States and mobile | `05b9aaf9-3994-8062-8008-f51b220d63c6` | [States](screens/S3.3.9-sub-template-states.png) |
+| S3.3.13 Additional inputs | `ff478610-3b95-8076-8008-f73aa339d51d` | [Additional inputs](screens/S3.3.13-additional-inputs.png) |
 
-S3.3.6 places the shared artifact picker under Inputs before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
+S3.3.6 places the shared artifact picker under Inputs before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. S3.3.13 adds the built-in `Original requirement · Turn input` choice, its exact helper text, and the note that current turn input reaches only the starting execution. The called template remains independent of parent step names.
 
 Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 

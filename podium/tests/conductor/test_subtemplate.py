@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.subtemplate import (
     SUB_NS_SEP,
     TemplateRefMissing,
@@ -119,6 +120,16 @@ def test_rewrite_prefixes_ids_keys_and_targets() -> None:
     assert review["routing"][0]["to"] == return_id == "work#1#return"
     assert review["routing"][1]["to"] == "work#1#coding"
     assert rewritten["final_response"] == {"artifact": "work#1#review.step_response"}
+
+
+def test_rewrite_preserves_original_requirement_reference() -> None:
+    body = child_body()
+    body["steps"]["coding"]["extra_inputs"].append(ORIGINAL_REQUIREMENT_ARTIFACT)
+    rewritten, _ = rewrite_sub_template(body, "work#1")
+    assert rewritten["steps"]["work#1#coding"]["extra_inputs"] == [
+        "work#1#task",
+        ORIGINAL_REQUIREMENT_ARTIFACT,
+    ]
 
 
 def test_rewrite_gives_terminal_steps_a_return_rule() -> None:

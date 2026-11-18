@@ -30,6 +30,7 @@ import hashlib
 from collections.abc import Callable
 from typing import Any
 
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.templates import END_LITERAL
 from podium.deep_json import clone_deep
 
@@ -205,7 +206,14 @@ def declared_input_names(body: dict) -> set[str]:
 def _rewrite_key_list(keys: Any, prefix: str) -> Any:
     if not isinstance(keys, list):
         return keys
-    return [prefix + key if isinstance(key, str) else key for key in keys]
+    return [
+        key
+        if key == ORIGINAL_REQUIREMENT_ARTIFACT
+        else prefix + key
+        if isinstance(key, str)
+        else key
+        for key in keys
+    ]
 
 
 def _rewrite_when(when: Any, prefix: str) -> Any:

@@ -214,14 +214,15 @@ def render_sugared_single_prompt(
 
 def render_step_prompt(
     *,
-    user_input: str,
+    user_input: str | None,
     config: str,
     extra_inputs: list[tuple[str, str]] | None = None,
     bridge_text: str | None = None,
 ) -> str:
     """Assemble the full prompt of one step execution in the three-part style (§4.1).
 
-    - user_input: the full user input of this turn (carried by every step);
+    - user_input: the current turn input for a starting execution; None omits
+      the section for later executions;
     - bridge_text: the orchestration-switch bridge sections (§4.11.3, C6;
       provided by the caller only for the entry step and only when the
       orchestration identity changed, inserted after the "user input"
@@ -237,7 +238,9 @@ def render_step_prompt(
       for better compliance).
     Over 1 MiB raises PromptAssemblyError.
     """
-    sections: list[tuple[str, str]] = [("user input", f"{HEADING_USER_INPUT}\n{user_input}")]
+    sections: list[tuple[str, str]] = []
+    if user_input is not None:
+        sections.append(("user input", f"{HEADING_USER_INPUT}\n{user_input}"))
     if bridge_text:
         sections.append(("orchestration switch bridging", bridge_text))
     if extra_inputs:

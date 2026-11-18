@@ -28,6 +28,7 @@ import pytest_asyncio
 from podium.bus import Bus
 from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.renderer import ASYNC_WORK_RULE, ENV_HINT_HEADER, environment_hint_block
 from podium.conductor.resume import ResumePlan
@@ -312,6 +313,92 @@ async def test_startup_path_records_first_agent_activation(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_current_turn_input_only_reaches_starting_agent(store) -> None:
+    turn_id = new_turn_id()
+    await store.insert_session(session_id="cs_input_scope", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id="cs_input_scope",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start this turn"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        startup_paths=[["a"]],
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["A"], "completed"))
+    runner.script("step", "b", (["B"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_input_scope",
+        template=make_template(),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start this turn"}],
+        default_provider="fake",
+    )
+
+    prompts = {item["step"]: item["prompt"] for item in runner.executions}
+    assert "# User Input\nStart this turn" in prompts["a"]
+    assert "# User Input" not in prompts["b"]
+    assert "Start this turn" not in prompts["b"]
+
+
+@pytest.mark.asyncio
+async def test_original_requirement_deduplicates_same_source_input_and_attachment(store) -> None:
+    turn_id = new_turn_id()
+    blocks = [
+        {"type": "text", "text": "Original request"},
+        {"type": "resource_link", "uri": "file:///work/spec.md", "name": "spec.md"},
+    ]
+    await store.insert_session(session_id="cs_input_dedup", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id="cs_input_dedup",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=blocks,
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        original_requirement_turn_id=turn_id,
+        startup_paths=[["a"]],
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["Done"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_input_dedup",
+        template={
+            "name": "dedup",
+            "entry": "a",
+            "steps": {
+                "a": {
+                    "provider": "fake",
+                    "config": "Run",
+                    "extra_inputs": [ORIGINAL_REQUIREMENT_ARTIFACT],
+                }
+            },
+        },
+        workdir="/tmp/x",
+        prompt_blocks=blocks,
+        default_provider="fake",
+    )
+
+    jobs = await store.list_jobs_by_turn(turn_id)
+    prompt_blocks = json.loads(jobs[0]["prompt_json"])
+    delivered = "\n".join(str(block.get("text", "")) for block in prompt_blocks)
+    assert "# User Input" not in delivered
+    assert "## OriginalRequirement\nOriginal request" in delivered
+    assert delivered.count("file:///work/spec.md") == 1
+
+
+@pytest.mark.asyncio
 async def test_startup_path_follows_sub_template_to_first_agent(store) -> None:
     turn_id = new_turn_id()
     await store.insert_session(session_id="cs_sub_startup", created_at=now_ts())
@@ -360,6 +447,96 @@ async def test_startup_path_follows_sub_template_to_first_agent(store) -> None:
     assert len(paths) == 1
     assert json.loads(paths[0]["path_json"]) == ["work", "work#0#write"]
     assert paths[0]["input_activation_id"] == child_activation["id"]
+
+
+@pytest.mark.asyncio
+async def test_sub_template_call_keeps_turn_input_out_of_shared_materials(store) -> None:
+    session_id = "cs_sub_input_scope"
+    source_turn_id = new_turn_id()
+    turn_id = new_turn_id()
+    original_blocks = [
+        {"type": "text", "text": "Original request"},
+        {"type": "resource_link", "uri": "file:///work/original.md", "name": "original.md"},
+    ]
+    current_blocks = [
+        {"type": "text", "text": "Continue this turn"},
+        {"type": "resource_link", "uri": "file:///work/current.md", "name": "current.md"},
+    ]
+    await store.insert_session(session_id=session_id, created_at=now_ts())
+    await store.insert_turn(
+        turn_id=source_turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=original_blocks,
+        status="completed",
+        created_at=now_ts(),
+        mode="orchestrated",
+        original_requirement_turn_id=source_turn_id,
+    )
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=current_blocks,
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        original_requirement_turn_id=source_turn_id,
+        startup_paths=[["work"]],
+    )
+    template = {
+        "name": "parent",
+        "entry": "work",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template_ref": "child",
+                "extra_inputs": [ORIGINAL_REQUIREMENT_ARTIFACT],
+                "template": {
+                    "name": "child",
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write",
+                            "routing": [{"when": True, "to": "review"}],
+                        },
+                        "review": {"provider": "fake", "config": "Review"},
+                    },
+                },
+            }
+        },
+    }
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=current_blocks,
+        default_provider="fake",
+    )
+
+    jobs = await store.list_jobs_by_turn(turn_id)
+    by_step = {job["step_id"]: json.loads(job["prompt_json"]) for job in jobs}
+    call_text = by_step["work"][0]["text"]
+    write_text = "\n".join(block.get("text", "") for block in by_step["work#0#write"])
+    review_text = "\n".join(block.get("text", "") for block in by_step["work#0#review"])
+    assert "Original request" in call_text
+    assert "Continue this turn" not in call_text
+    assert "# User Input\nContinue this turn" in write_text
+    assert "## OriginalRequirement\nOriginal request" in write_text
+    assert write_text.count("file:///work/original.md") == 1
+    assert write_text.count("file:///work/current.md") == 2
+    assert "# User Input" not in review_text
+    assert "Continue this turn" not in review_text
+    assert "## OriginalRequirement\nOriginal request" in review_text
+    assert review_text.count("file:///work/original.md") == 1
+    assert "file:///work/current.md" not in review_text
 
 
 @pytest.mark.asyncio
@@ -2637,7 +2814,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     # 等待 human_confirm 进入等待
     for _ in range(200):
         job = await store.get_waiting_human_job(turn_id)
-        if job is not None:
+        if job is not None and engine.has_human_waiter(turn_id):
             break
         await asyncio.sleep(0.01)
     else:

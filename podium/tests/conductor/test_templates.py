@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pytest
 
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.templates import (
     TemplateInvalid,
     compute_warnings,
@@ -62,6 +63,10 @@ def make_human_body(step: dict) -> dict:
 
 def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
+
+
+def test_original_requirement_is_a_readable_builtin_input() -> None:
+    validate_template(make_body(step_a={"extra_inputs": [ORIGINAL_REQUIREMENT_ARTIFACT]}))
 
 
 def test_agent_step_provider_required() -> None:

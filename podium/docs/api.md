@@ -133,6 +133,11 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 ```
 
 - 会话标题 = 首条 prompt 的首段文本前 50 字符；**首条 prompt 无文本块（如纯 resource_link）→ 空标题**（`title NOT NULL DEFAULT ''` 兜底，行为无害）；
+- 编排任务接受首个用户输入时，服务端记录其来源 turn，并写入系统 artifact
+  `OriginalRequirement`。该 artifact 的文本用于模板 `extra_inputs`；来源 turn 的
+  原始 prompt blocks 保留附件来源。每个新 turn 另存 startup paths，当前输入只
+  投递给每条 path 的第一个 agent。选择 `OriginalRequirement` 的步骤同时获得其
+  来源附件；O/N 同源时只投递一份来源附件。
 - **LLM 标题生成（2026-11-06 新增，可选）**：`$PODIUM_HOME/llm.json`（`{"base_url", "api_key", "model"}`）存在且字段齐全时，创建会话后 podium 在后台调用该自建端点（OpenAI 兼容 `/chat/completions` 请求形态，`base_url` 写基址或完整端点地址均可）生成简短标题，成功后覆盖截断标题（`title_source` 置 `llm`）并广播 §7 的 `session_title` 帧（source=`llm`）。生成失败 / 端点超时（30 秒）只记日志，截断标题保持不变，会话本身不受影响；请求默认带 `chat_template_kwargs: {"enable_thinking": false}` 关闭思考型模型的思考（实测 4–5 秒降到 0.3 秒内，且思考会消耗大量响应 token），严格校验字段的服务器拒绝该字段（HTTP 400）时自动去掉重试一次；思考关不掉时有保底——512 的响应 token 预算 + 剥掉 content 里内联的 `<think>` 思考块 + 只取第一行（2026-11-06 实测回归）；提示词为结构化标签形态，首条消息原文包在 `<会话消息>` 标签内，明确「只起标题、不回答消息里的问题」（无格式提示词曾被思考型模型当成对话来回答）；文件在每次创建会话时重新读取，改完即对下一个新会话生效（mac 由 stand 设置窗口写入，Linux 可手工编辑），不需要重启；只在第一次创建会话时触发（resume / 追加 turn 不触发）。标题谁说了算见 §4.3 的 `title_source` 优先级；
 - user prompt 在发布请求内同步落 `messages`（`origin=podium`），202 返回后历史立即可见。
 
@@ -999,9 +1004,10 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
   `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
   的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
   与 step job 的 §10.4 口径对齐。A sub-template call with `extra_inputs` is the
-  non-agent exception: its call job stores one standard text block containing the
-  assembled child user input. Continuation restores that exact call through the
-  saved transition link and `from_job_id` instead of reading parent artifacts again.
+  non-agent exception: its call job stores a readable `# Input Data` block and a
+  structured source snapshot. Current turn input is not stored as shared call
+  content. Continuation restores the exact explicit materials through the saved
+  transition link and `from_job_id` instead of reading parent artifacts again.
 - **查询引导**：只指向只读 GET 端点（§5），不暴露写端点与令牌；部署配置了
   访问凭证（§1.1）时该引导不可用（agent 得到 401），文案已含自洽说明。
 
@@ -1137,10 +1143,12 @@ POST /api/templates/delete
 [templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
 `template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
 到本模板的 artifact key。步骤级 `extra_inputs` 另外选择调用方可见的 artifacts，
-不要求被引用模板声明输入名。调用进入时，当前调用持有的用户输入与存在的所选
-内容按声明顺序组装；每段使用配置中的 artifact key 作为标题，例如
-`## find_problem.step_response`，不添加运行时命名空间。调用内所有 agent
-步骤读取同一份组装文本；嵌套调用继承后仅追加自己的选择。校验接口检查
+不要求被引用模板声明输入名。调用进入时，存在的所选内容按声明顺序组装为共享
+材料；每段使用配置中的 artifact key 作为标题，例如
+`## find_problem.step_response`。系统 `OriginalRequirement` 保持原名，其他子
+模板来源使用既有运行时命名空间。当前 turn 输入不写入共享调用内容，只投递给
+本轮起始执行。调用内所有 agent 步骤读取同一份共享材料；嵌套调用继承后仅追加
+自己的选择。校验接口检查
 引用存在、映射键一致、引用链无循环与
 映射来源；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
 被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
@@ -1149,9 +1157,9 @@ POST /api/templates/delete
 命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
 `provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
 `final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
-配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本；接续缺少
-该状态时返回 `sub_template_input_missing`，不会读取父模板当前产物。未配置时直接
-继承当前调用的用户输入，旧模板行为不变。
+配置了 `extra_inputs` 的调用在父步骤 job 保存可读文本和结构化来源快照；接续缺少
+该状态时返回 `sub_template_input_missing`，不会读取父模板当前产物。早期 job 没有
+结构化快照时，继续兼容读取原文本。
 规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
 默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
 例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见
