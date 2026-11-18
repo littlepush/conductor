@@ -1060,6 +1060,55 @@ async def test_human_request_reads_deep_template_snapshot(podium_config) -> None
             await close_ws(ws_session)
 
 
+@pytest.mark.parametrize("declare_pause", [True, False], ids=["declared", "default"])
+@pytest.mark.asyncio
+async def test_sub_template_human_request_uses_child_step_policy(
+    podium_config,
+    declare_pause: bool,
+) -> None:
+    """A namespaced child agent pauses for human input using its own step policy."""
+    child_step = {"provider": "fake", "config": "ask"}
+    if declare_pause:
+        child_step["on_human_request"] = "pause"
+    template = {
+        "name": "root",
+        "entry": "call",
+        "steps": {
+            "call": {
+                "type": "sub_template",
+                "template_ref": "child",
+                "template": {
+                    "name": "child",
+                    "entry": "ask",
+                    "steps": {"ask": child_step},
+                },
+            }
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(
+            pod,
+            session_id,
+            template,
+            step_id="call#1#ask",
+        )
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance=f"baton@test/sub-{declare_pause}")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_sub"))
+            await assert_no_command(ws, 0.5)
+        finally:
+            await close_ws(ws_session)
+
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
+        assert ctx.human_request["action"] == "pause"
+
+
 @pytest.mark.asyncio
 async def test_human_request_pause_enters_waiting(podium_config) -> None:
     """pause: the job changes from running to waiting_human (wait_kind=agent_question),

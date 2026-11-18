@@ -55,6 +55,7 @@ from podium.conductor.human_request import (
     waiting_request_payload,
 )
 from podium.conductor.renderer import build_prompt_display_copy
+from podium.conductor.subtemplate import resolve_step
 from podium.deep_json import loads_deep
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
@@ -370,8 +371,10 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> str:
         body = loads_deep(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
         return ON_HUMAN_REQUEST_TERMINATE
-    steps = body.get("steps") if isinstance(body, dict) else None
-    step = steps.get(job_row["step_id"]) if isinstance(steps, dict) else None
+    step_id = job_row.get("step_id")
+    step = None
+    if isinstance(body, dict) and isinstance(step_id, str):
+        _, step = resolve_step(body, step_id)
     if not isinstance(step, dict):
         return ON_HUMAN_REQUEST_TERMINATE
     return resolve_on_human_request(step)
