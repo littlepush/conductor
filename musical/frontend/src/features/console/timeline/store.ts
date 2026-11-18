@@ -517,6 +517,10 @@ function maybeEnrich(
   live: boolean,
 ): void {
   const entry = get().sessions[sessionKey(server.id, sessionId)]?.turns[turnId];
+  const cacheKey = turnKey(server.id, sessionId, turnId);
+  const hasPriorRead = Boolean(
+    get().enrichInflight[cacheKey] || get().enriched[cacheKey],
+  );
   const isSubTemplateParent = job.step_type === "sub_template"
     || job.kind === "sub_template"
     || job.provider === "sub_template";
@@ -533,14 +537,26 @@ function maybeEnrich(
       return typeof detail?.sub_call === "string";
     });
   }) ?? false;
+  let requestedIdentity = false;
   if (!isSubTemplateParent && unresolvedRunningCall) {
     enrichTurn(set, get, server, sessionId, turnId, {
       force: true,
       live,
       markEnriched: false,
     });
+    requestedIdentity = true;
   }
   if (!isJobTerminal(job.status)) {
+    const followsPriorRead = job.status === "running" || job.status === "waiting_human";
+    // A live running or waiting event follows storage of the previous job's
+    // post-completion result. Read again if the earlier request may have been early.
+    if (live && !requestedIdentity && followsPriorRead && hasPriorRead) {
+      enrichTurn(set, get, server, sessionId, turnId, {
+        force: true,
+        live,
+        markEnriched: false,
+      });
+    }
     return;
   }
   if (job.kind === "formatter" || isSubTemplateParent) {
