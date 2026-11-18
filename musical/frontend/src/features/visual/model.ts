@@ -331,11 +331,57 @@ export function isSubTemplateJob(job: Job): boolean {
 /** Return jobs recorded inside one sub-template call namespace. */
 export function subTemplateCallJobs(entry: TurnTimeline, parent: Job): Job[] {
   if (!isSubTemplateJob(parent) || !parent.step_id) return [];
-  const callOrdinal = Math.max(1, parent.iteration ?? 1);
-  const prefix = `${parent.step_id}#${callOrdinal}#`;
+  const namespace = subTemplateCallNamespaceByParent(entry).get(parent.job_id);
+  if (!namespace) return [];
+  const prefix = `${namespace}#`;
   return entry.jobs
     .filter((job) => job.step_id?.startsWith(prefix))
     .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+}
+
+function subTemplateCallNamespaceByParent(entry: TurnTimeline): Map<string, string> {
+  const result = new Map<string, string>();
+  const parentsByStep = new Map<string, Job[]>();
+  for (const parent of entry.jobs.filter(isSubTemplateJob)) {
+    if (!parent.step_id) continue;
+    parentsByStep.set(parent.step_id, [...(parentsByStep.get(parent.step_id) ?? []), parent]);
+  }
+  for (const [stepId, parents] of parentsByStep) {
+    const prefix = `${stepId}#`;
+    const namespaces = new Map<string, number>();
+    for (const job of entry.jobs) {
+      if (!job.step_id?.startsWith(prefix) || job.step_id === stepId) continue;
+      const [ordinal, childStep] = job.step_id.slice(prefix.length).split("#", 2);
+      if (!childStep || !/^\d+$/.test(ordinal)) continue;
+      namespaces.set(`${stepId}#${ordinal}`, Number(ordinal));
+    }
+
+    const used = new Set<string>();
+    for (const parent of parents) {
+      const transition = (entry.transitions ?? []).find((record) => record.from_job_id === parent.job_id);
+      const detail = transition?.detail && typeof transition.detail === "object"
+        ? transition.detail as Record<string, unknown>
+        : null;
+      const recorded = typeof detail?.sub_call === "string" ? detail.sub_call : null;
+      if (recorded?.startsWith(prefix)) {
+        result.set(parent.job_id, recorded);
+        used.add(recorded);
+      }
+    }
+
+    const remainingParents = parents
+      .filter((parent) => !result.has(parent.job_id))
+      .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+    const remainingNamespaces = [...namespaces]
+      .filter(([namespace]) => !used.has(namespace))
+      .sort((left, right) => left[1] - right[1])
+      .map(([namespace]) => namespace);
+    remainingParents.forEach((parent, index) => {
+      const namespace = remainingNamespaces[index];
+      if (namespace) result.set(parent.job_id, namespace);
+    });
+  }
+  return result;
 }
 
 function subTemplateParentByJob(entry: TurnTimeline): Map<string, string> {
@@ -361,7 +407,8 @@ function visibleRegionJobs(
   expandedJobs: readonly Job[],
 ): Job[] {
   const parentByJob = subTemplateParentByJob(entry);
-  const providers = entry.jobs.filter((job) => isProviderJob(job) && !parentByJob.has(job.job_id));
+  const providers = entry.jobs.filter((job) =>
+    isProviderJob(job) && (!parentByJob.has(job.job_id) || !isTerminalStatus(job.status)));
   const running = providers.filter((job) => job.status === "running");
   const runningIds = new Set(running.map((job) => job.job_id));
   const runningKeys = new Set(running.map(providerHistoryKey));

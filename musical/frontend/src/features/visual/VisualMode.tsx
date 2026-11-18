@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent, WheelEvent } from "react";
 
 import { ScrollViewport } from "../../components/ScrollViewport";
-import type { ServerEntry } from "../../lib/api/types";
+import type { Job, ServerEntry } from "../../lib/api/types";
 import { ensureTurnHistoryFor } from "../../lib/ws/client";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import {
@@ -126,7 +126,6 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
     || region.job.kind
     || region.job.step_id
     || "Execution";
-  const regionType = isProviderJob(region.job) ? "provider job" : "execution job";
   const point = projectWorldPoint(region.center, camera);
   return (
     <button
@@ -138,12 +137,65 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
         "--projection-scale": String(point.scale),
         zIndex: Math.round(10_000 - point.depth),
       } as PointStyle}
-      aria-label={`${label}, ${region.job.status} ${regionType}`}
+      aria-label={`${label}, ${region.job.status} provider job`}
       onClick={onSelect}
     >
       <span className={styles.upright}>
         <CrystalGraphic id={`provider-${region.job.job_id}`} provider />
         <span className={styles.objectLabel}>{label}</span>
+        <span className={styles.objectStatus}>{region.job.status}</span>
+      </span>
+    </button>
+  );
+}
+
+function ExecutionMarker({ region, camera, selected, onSelect }: {
+  region: SceneRegion;
+  camera: SceneCamera;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const controlProviders = new Set(["human", "for_each", "loop_count_detector", "sub_template"]);
+  const type = region.job.step_type
+    || (controlProviders.has(region.job.provider ?? "") ? region.job.provider : null)
+    || region.job.kind
+    || "execution";
+  const summary = region.job.execution_summary;
+  const markerText = (job: Job): string => {
+    if (type === "for_each" && summary?.type === "for_each" && summary.total != null) {
+      const position = summary.has_item && summary.index != null ? summary.index + 1 : summary.total;
+      return `${position} / ${summary.total}`;
+    }
+    if (type === "loop_count_detector" && summary?.type === "loop_count_detector"
+      && summary.count != null && summary.limit != null) {
+      return `${summary.count} / ${summary.limit}`;
+    }
+    if (type === "human") return "?";
+    if (type === "sub_template") return "CALL";
+    return job.step_id || "DATA";
+  };
+  const marker = type === "human"
+    ? { kind: "wait marker", text: "?", className: styles.waitMarker }
+    : type === "for_each" || type === "loop_count_detector"
+      ? { kind: "data marker", text: markerText(region.job), className: styles.dataMarker }
+      : { kind: "call marker", text: "CALL", className: styles.callMarker };
+  const point = projectWorldPoint(region.center, camera);
+  return (
+    <button
+      type="button"
+      className={`${styles.sceneObject} ${marker.className} ${selected ? styles.selectedObject : ""}`}
+      style={{
+        "--x": `${point.x}px`,
+        "--y": `${point.y}px`,
+        "--projection-scale": String(point.scale),
+        zIndex: Math.round(10_000 - point.depth),
+      } as PointStyle}
+      aria-label={`${type}, ${region.job.status} ${marker.kind}`}
+      onClick={onSelect}
+    >
+      <span className={styles.upright}>
+        <span className={styles.markerGlyph} aria-hidden="true">{marker.text}</span>
+        <span className={styles.objectLabel}>{type}</span>
         <span className={styles.objectStatus}>{region.job.status}</span>
       </span>
     </button>
@@ -367,7 +419,9 @@ export function VisualMode({
   const chunks = entry ? visualChunks(entry) : [];
   const chunksKey = chunks.map((chunk) => chunk.eventId).join("\u0000");
   const recordsKey = visibleRecords.map((record) => record.id).join("\u0000");
-  const active = scene.regions.filter((region) => region.active).map((region) => region.job);
+  const active = scene.regions
+    .filter((region) => region.active && isProviderJob(region.job))
+    .map((region) => region.job);
   const activeJobId = active.length === 1 ? active[0].job_id : null;
   const activeCount = active.length;
   const counts = entry ? jobCounts(entry) : {};
@@ -771,21 +825,25 @@ export function VisualMode({
         <svg className={styles.ground} viewBox={`0 0 ${SCENE_WIDTH} ${SCENE_HEIGHT}`} aria-hidden="true">
           {projectedGround.map((line) => <line key={line.id} x1={line.from.x} y1={line.from.y} x2={line.to.x} y2={line.to.y} />)}
         </svg>
-        {scene.regions.map((region) => (
-          <ProviderCrystal
-            key={region.job.job_id}
-            region={region}
-            camera={camera}
-            selected={selectedObjectId === `job:${region.job.job_id}`
-              || (expandedCallJobId !== null
-                && selectedObjectId === `job:${expandedCallJobId}`
-                && expandedCallJobIds.has(region.job.job_id))}
-            onSelect={() => {
+        {scene.regions.map((region) => {
+          const selected = selectedObjectId === `job:${region.job.job_id}`
+            || (expandedCallJobId !== null
+              && selectedObjectId === `job:${expandedCallJobId}`
+              && expandedCallJobIds.has(region.job.job_id));
+          const props = {
+            key: region.job.job_id,
+            region,
+            camera,
+            selected,
+            onSelect: () => {
               setSelectedObjectId(`job:${region.job.job_id}`);
               setFollowLive(false);
-            }}
-          />
-        ))}
+            },
+          };
+          return isProviderJob(region.job)
+            ? <ProviderCrystal {...props} />
+            : <ExecutionMarker {...props} />;
+        })}
         {scene.objects.map((object) => (
           <TargetCrystal
             key={object.id}

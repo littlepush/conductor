@@ -242,6 +242,45 @@ describe("Visual mode interaction", () => {
     expect(screen.queryByRole("button", { name: "provider-alpha, completed provider job" })).toBeNull();
   });
 
+  it("keeps a running sub-template provider and its output visible while the call is collapsed", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      {
+        job_id: "jb_call",
+        step_id: "call-template",
+        status: "running",
+        seq: 1,
+        provider: "sub_template",
+        step_type: "sub_template",
+      } as never,
+      {
+        job_id: "jb_nested",
+        step_id: "call-template#3#analyze",
+        status: "running",
+        seq: 2,
+        provider: "provider-alpha",
+        step_type: "agent",
+      } as never,
+    ];
+    entry.visualChunks = [{
+      eventId: "ev_nested",
+      messageId: "m_nested",
+      jobId: "jb_nested",
+      role: "assistant",
+      subagent: null,
+      blockIndex: 0,
+      text: "working",
+      ts: "2026-11-18T10:00:02Z",
+    }];
+    renderVisual(entry);
+
+    expect(screen.getByRole("button", { name: "provider-alpha, running provider job" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Message, running" })).toBeTruthy();
+    expect(screen.getByRole("button", {
+      name: "View execution call-template · Sub-template call · running",
+    }).getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("shows a human-only sub-template call when expanded", () => {
     const entry = makeEntry({ status: "running", finished_at: null });
     entry.jobs = [
@@ -266,11 +305,47 @@ describe("Visual mode interaction", () => {
     ];
     renderVisual(entry);
 
-    expect(screen.queryByRole("button", { name: "human, waiting_human execution job" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "human, waiting_human wait marker" })).toBeNull();
     fireEvent.click(screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · running",
     }));
-    expect(screen.getByRole("button", { name: "human, waiting_human execution job" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "human, waiting_human wait marker" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /waiting_human provider job/ })).toBeNull();
+  });
+
+  it("uses data markers for built-in jobs inside an expanded sub-template call", () => {
+    const entry = makeEntry({ status: "completed" });
+    entry.jobs = [
+      { job_id: "jb_call", step_id: "call-template", status: "completed", seq: 1, provider: "sub_template", step_type: "sub_template" } as never,
+      {
+        job_id: "jb_each",
+        step_id: "call-template#4#each",
+        status: "completed",
+        seq: 2,
+        provider: "for_each",
+        step_type: "for_each",
+        execution_summary: { type: "for_each", index: 0, total: 3, has_item: true },
+      } as never,
+      {
+        job_id: "jb_count",
+        step_id: "call-template#4#count",
+        status: "completed",
+        seq: 3,
+        provider: "loop_count_detector",
+        step_type: "loop_count_detector",
+        execution_summary: { type: "loop_count_detector", count: 2, limit: 4 },
+      } as never,
+    ];
+    renderVisual(entry);
+
+    fireEvent.click(screen.getByRole("button", {
+      name: "View execution call-template · Sub-template call · completed",
+    }));
+    expect(screen.getByRole("button", { name: "for_each, completed data marker" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "loop_count_detector, completed data marker" })).toBeTruthy();
+    expect(screen.getByText("1 / 3")).toBeTruthy();
+    expect(screen.getByText("2 / 4")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /completed provider job/ })).toBeNull();
   });
 
   it("counts a later record completed in the same millisecond", async () => {

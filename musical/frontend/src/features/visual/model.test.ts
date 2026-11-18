@@ -133,13 +133,13 @@ describe("Visual mode model", () => {
     ]));
   });
 
-  it("keeps repeated sub-template calls separated by their recorded call ordinal", () => {
+  it("keeps repeated sub-template calls separated by their recorded namespace", () => {
     const entry = makeEntry({
       jobs: [
         { job_id: "jb_call_1", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
         { job_id: "jb_child_1", step_id: "call#1#run", iteration: 1, seq: 2, provider: "provider-alpha", step_type: "agent", status: "completed" } as never,
         { job_id: "jb_call_2", step_id: "call", iteration: 2, seq: 3, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
-        { job_id: "jb_child_2", step_id: "call#2#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
+        { job_id: "jb_child_2", step_id: "call#3#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
       ],
     });
 
@@ -152,6 +152,51 @@ describe("Visual mode model", () => {
     expect(buildVisualScene(entry, "job:jb_call_2", "jb_call_2").regions).toEqual([
       expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_2" }), callJobId: "jb_call_2" }),
     ]);
+  });
+
+  it("shows a running provider inside a collapsed sub-template call", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_call", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "running" } as never,
+        { job_id: "jb_child", step_id: "call#1#run", iteration: 1, seq: 2, provider: "provider-alpha", step_type: "agent", status: "running" } as never,
+      ],
+      visualChunks: [{
+        eventId: "ev_child",
+        messageId: "m_child",
+        jobId: "jb_child",
+        role: "assistant",
+        subagent: null,
+        blockIndex: 0,
+        text: "working",
+        ts: "2026-11-18T10:00:02Z",
+      }],
+    });
+
+    const scene = buildVisualScene(entry);
+    expect(scene.regions).toEqual([
+      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child" }), callJobId: "jb_call" }),
+    ]);
+    expect(scene.objects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "message:jb_child:main:m_child:message", jobId: "jb_child" }),
+    ]));
+  });
+
+  it("uses the recorded transition identity when sub-template calls overlap", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_call_a", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
+        { job_id: "jb_call_b", step_id: "call", iteration: 2, seq: 2, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
+        { job_id: "jb_child_4", step_id: "call#4#run", iteration: 1, seq: 3, provider: "provider-alpha", step_type: "agent", status: "completed" } as never,
+        { job_id: "jb_child_7", step_id: "call#7#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
+      ],
+      transitions: [
+        { from_job_id: "jb_call_a", detail: { sub_call: "call#7" } } as never,
+        { from_job_id: "jb_call_b", detail: { sub_call: "call#4" } } as never,
+      ],
+    });
+
+    expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual(["jb_child_7"]);
+    expect(subTemplateCallJobs(entry, entry.jobs[1]).map((job) => job.job_id)).toEqual(["jb_child_4"]);
   });
 
   it("shows human and built-in jobs when a sub-template call is expanded", () => {

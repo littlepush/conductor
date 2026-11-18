@@ -126,6 +126,37 @@
   opacity: .76;
 }
 
+.markerGlyph {
+  display: grid;
+  min-width: 42px;
+  height: 26px;
+  padding: 0 var(--space-6);
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  box-shadow: 0 7px 8px var(--bg-base);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.waitMarker .markerGlyph {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.dataMarker .markerGlyph {
+  border-color: var(--info);
+  color: var(--info);
+}
+
+.callMarker .markerGlyph {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .target .crystal {
   width: 38px;
   height: 38px;
@@ -140,7 +171,17 @@
   outline-offset: 4px;
 }
 
+.selectedObject .markerGlyph {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 4px;
+}
+
 .sceneObject:focus-visible .crystal {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
+}
+
+.sceneObject:focus-visible .markerGlyph {
   outline: 2px solid var(--accent);
   outline-offset: 5px;
 }
