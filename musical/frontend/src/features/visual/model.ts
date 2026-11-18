@@ -33,6 +33,39 @@ export interface WorldPoint {
   z: number;
 }
 
+export interface SceneCamera {
+  zoom: number;
+  yaw: number;
+  pitch: number;
+  panX: number;
+  panY: number;
+}
+
+export interface ProjectedPoint {
+  x: number;
+  y: number;
+  scale: number;
+  depth: number;
+}
+
+/** Project every arena element through the same perspective camera. */
+export function projectWorldPoint(point: WorldPoint, camera: SceneCamera): ProjectedPoint {
+  const yaw = (camera.yaw * Math.PI) / 180;
+  const pitch = (camera.pitch * Math.PI) / 180;
+  const relativeX = point.x - SCENE_WIDTH / 2;
+  const relativeZ = point.z - SCENE_HEIGHT / 2;
+  const rotatedX = relativeX * Math.cos(yaw) - relativeZ * Math.sin(yaw);
+  const rotatedZ = relativeX * Math.sin(yaw) + relativeZ * Math.cos(yaw);
+  const depth = Math.max(240, 920 + rotatedZ * Math.sin(pitch) + point.y * Math.cos(pitch));
+  const scale = (920 / depth) * camera.zoom;
+  return {
+    x: SCENE_WIDTH / 2 + camera.panX + rotatedX * scale,
+    y: SCENE_HEIGHT / 2 + camera.panY + (rotatedZ * Math.cos(pitch) - point.y * Math.sin(pitch)) * scale,
+    scale,
+    depth,
+  };
+}
+
 export interface TrajectorySample {
   x: number;
   y: number;
@@ -85,7 +118,7 @@ export function usageRows(usage: TurnUsage): UsageRow[] {
 }
 
 export function activeJobs(entry: TurnTimeline): Job[] {
-  return entry.jobs.filter((job) => job.status === "running");
+  return entry.jobs.filter((job) => job.status === "running" && isProviderJob(job));
 }
 
 export function activeJob(entry: TurnTimeline): Job | null {
@@ -140,8 +173,10 @@ export interface SceneObject {
   label: string;
   status: string;
   jobId: string | null;
+  subagent: string | null;
   messageId: string | null;
   position: WorldPoint;
+  timestamp: string;
 }
 
 export interface VisualScene {
@@ -170,21 +205,52 @@ function regionCenters(count: number): WorldPoint[] {
   });
 }
 
+export function messageObjectId(
+  messageId: string,
+  role: "assistant" | "reasoning",
+  jobId: string | null,
+  subagent: string | null,
+): string {
+  const kind = role === "reasoning" ? "reasoning" : "message";
+  return `message:${jobId ?? "unassigned"}:${subagent ?? "main"}:${messageId}:${kind}`;
+}
+
+function matchingChunkJobId(
+  entry: TurnTimeline,
+  messageId: string,
+  role: "assistant" | "reasoning",
+  subagent: string | null,
+): string | null {
+  const chunks = visualChunks(entry);
+  for (let index = chunks.length - 1; index >= 0; index -= 1) {
+    const chunk = chunks[index];
+    if (chunk.messageId === messageId && chunk.role === role && chunk.subagent === subagent) {
+      return chunk.jobId;
+    }
+  }
+  return null;
+}
+
 function messageObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
   const objects = new Map<string, Omit<SceneObject, "position">>();
   for (const message of entry.messages) {
     if (!(["assistant", "reasoning"] as string[]).includes(message.role)) continue;
-    objects.set(`message:${message.message_id}:${message.role}`, {
-      id: `message:${message.message_id}:${message.role}`,
+    const role = message.role as "assistant" | "reasoning";
+    const jobId = message.job_id ?? matchingChunkJobId(entry, message.message_id, role, message.subagent);
+    const id = messageObjectId(message.message_id, role, jobId, message.subagent);
+    objects.set(id, {
+      id,
       kind: message.role === "reasoning" ? "reasoning" : "message",
       label: message.role === "reasoning" ? "Reasoning" : "Message",
       status: message.ended_at ? "completed" : "running",
-      jobId: message.job_id ?? null,
+      jobId,
+      subagent: message.subagent,
       messageId: message.message_id,
+      timestamp: message.ended_at ?? message.started_at,
     });
   }
   for (const chunk of visualChunks(entry)) {
-    const id = `message:${chunk.messageId}:${chunk.role}`;
+    const id = messageObjectId(chunk.messageId, chunk.role, chunk.jobId, chunk.subagent);
     if (!objects.has(id)) {
       objects.set(id, {
         id,
@@ -192,7 +258,9 @@ function messageObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
         label: chunk.role === "reasoning" ? "Reasoning" : "Message",
         status: "running",
         jobId: chunk.jobId,
+        subagent: chunk.subagent,
         messageId: chunk.messageId,
+        timestamp: chunk.ts,
       });
     }
   }
@@ -200,19 +268,48 @@ function messageObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
 }
 
 function toolObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
+  const providerJobs = entry.jobs.filter(isProviderJob);
   return entry.toolCalls.map((tool) => ({
     id: `tool:${tool.tool_call_id}`,
     kind: "tool",
     label: tool.title || tool.name || "Tool",
     status: tool.status,
-    jobId: tool.job_id ?? (entry.jobs.length === 1 ? entry.jobs[0].job_id : null),
+    jobId: tool.job_id ?? (providerJobs.length === 1 ? providerJobs[0].job_id : null),
+    subagent: tool.subagent,
     messageId: null,
+    timestamp: tool.ended_at ?? tool.started_at ?? "",
   }));
 }
 
+export function isProviderJob(job: Job): boolean {
+  const type = job.step_type ?? job.kind ?? "";
+  return Boolean(job.provider) && !["human", "for_each", "loop_count_detector"].includes(type);
+}
+
+function providerHistoryKey(job: Job): string {
+  return job.step_id ?? `${job.kind}:${job.agent ?? job.provider ?? job.job_id}`;
+}
+
+function visibleProviderJobs(entry: TurnTimeline): Job[] {
+  const providers = entry.jobs.filter(isProviderJob);
+  const running = providers.filter((job) => job.status === "running");
+  const runningIds = new Set(running.map((job) => job.job_id));
+  const runningKeys = new Set(running.map(providerHistoryKey));
+  const latestByStep = new Map<string, Job>();
+  for (const job of providers) {
+    if (runningIds.has(job.job_id)) continue;
+    const key = providerHistoryKey(job);
+    if (runningKeys.has(key)) continue;
+    const previous = latestByStep.get(key);
+    if (!previous || (job.seq ?? 0) >= (previous.seq ?? 0)) latestByStep.set(key, job);
+  }
+  return [...running, ...latestByStep.values()].sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+}
+
 export function buildVisualScene(entry: TurnTimeline): VisualScene {
-  const running = entry.jobs.filter((job) => job.status === "running");
-  const stopped = entry.jobs.filter((job) => job.status !== "running");
+  const providerJobs = visibleProviderJobs(entry);
+  const running = providerJobs.filter((job) => job.status === "running");
+  const stopped = providerJobs.filter((job) => job.status !== "running");
   const jobs = [...running, ...stopped];
   let centers: WorldPoint[];
   if (running.length === 1) {
@@ -238,7 +335,9 @@ export function buildVisualScene(entry: TurnTimeline): VisualScene {
     active: job.status === "running",
   }));
   const regionByJob = new Map(regions.map((region) => [region.job.job_id, region]));
-  const rawObjects = [...messageObjects(entry), ...toolObjects(entry)];
+  const rawObjects = [...messageObjects(entry), ...toolObjects(entry)].filter(
+    (object) => object.jobId == null || regionByJob.has(object.jobId),
+  );
   const grouped = new Map<string, typeof rawObjects>();
   for (const object of rawObjects) {
     const group = object.jobId && regionByJob.has(object.jobId) ? object.jobId : "unassigned";
@@ -248,19 +347,22 @@ export function buildVisualScene(entry: TurnTimeline): VisualScene {
   const objects: SceneObject[] = [];
   for (const [group, entries] of grouped) {
     const center = regionByJob.get(group)?.center ?? unassignedCenter;
-    entries.forEach((object, index) => {
-      const ring = Math.floor(index / 8);
-      const angle = (index % 8) * (Math.PI / 4) - Math.PI / 2;
-      const distance = 112 + ring * 54;
-      objects.push({
-        ...object,
-        position: {
-          x: center.x + Math.cos(angle) * distance,
-          y: PROVIDER_RADIUS / 2,
-          z: center.z + Math.sin(angle) * distance * 0.66,
-        },
+    entries
+      .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
+      .slice(0, 8)
+      .forEach((object, index) => {
+        const ring = Math.floor(index / 8);
+        const angle = (index % 8) * (Math.PI / 4) - Math.PI / 2;
+        const distance = 112 + ring * 54;
+        objects.push({
+          ...object,
+          position: {
+            x: center.x + Math.cos(angle) * distance,
+            y: PROVIDER_RADIUS / 2,
+            z: center.z + Math.sin(angle) * distance * 0.66,
+          },
+        });
       });
-    });
   }
   return { regions, objects };
 }
@@ -276,6 +378,12 @@ export interface CompletedRecord {
   body: string;
   endedAt: string;
   objectId: string | null;
+  attachments: RecordAttachment[];
+}
+
+export interface RecordAttachment {
+  name: string;
+  uri: string;
 }
 
 function readableValue(value: unknown, depth = 0): string {
@@ -295,12 +403,27 @@ function readableValue(value: unknown, depth = 0): string {
   return "";
 }
 
-function userInputBody(message: MessageItem): string {
-  const attachments = message.content
+function inputAttachments(message: MessageItem): RecordAttachment[] {
+  return message.content
     .filter((block): block is Record<string, unknown> => Boolean(block && typeof block === "object"))
     .filter((block) => block.type === "resource_link")
-    .map((block) => String(block.name ?? block.uri ?? "Attachment"));
-  return [message.text.trim(), ...attachments.map((name) => `Attachment: ${name}`)].filter(Boolean).join("\n\n");
+    .map((block) => ({
+      name: String(block.name ?? block.uri ?? "Attachment"),
+      uri: String(block.uri ?? ""),
+    }));
+}
+
+function userInputBody(message: MessageItem): string {
+  const nonTextBlocks = message.content
+    .filter((block): block is Record<string, unknown> => Boolean(block && typeof block === "object"))
+    .filter((block) => !["text", "resource_link"].includes(String(block.type ?? "")))
+    .map((block) => `${String(block.type ?? "Block")}: ${readableValue(block)}`);
+  const attachments = inputAttachments(message);
+  return [
+    message.text.trim(),
+    ...attachments.map((attachment) => `Attachment: ${attachment.name}`),
+    ...nonTextBlocks,
+  ].filter(Boolean).join("\n\n");
 }
 
 function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedRecord | null {
@@ -315,6 +438,7 @@ function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedReco
       body: userInputBody(message),
       endedAt: message.ended_at ?? message.started_at,
       objectId: null,
+      attachments: inputAttachments(message),
     };
   }
   if (!message.ended_at) return null;
@@ -328,7 +452,18 @@ function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedReco
     summary: message.text.trim() || "Output completed",
     body: message.text.trim() || "Output completed",
     endedAt: message.ended_at,
-    objectId: `message:${message.message_id}:${message.role}`,
+    objectId: messageObjectId(
+      message.message_id,
+      message.role as "assistant" | "reasoning",
+      message.job_id ?? matchingChunkJobId(
+        entry,
+        message.message_id,
+        message.role as "assistant" | "reasoning",
+        message.subagent,
+      ),
+      message.subagent,
+    ),
+    attachments: [],
   };
 }
 
@@ -345,6 +480,7 @@ function toolRecord(turnId: string, tool: ToolCall): CompletedRecord | null {
     body: content,
     endedAt: tool.ended_at,
     objectId: `tool:${tool.tool_call_id}`,
+    attachments: [],
   };
 }
 
@@ -358,6 +494,7 @@ function artifactRecord(artifact: Artifact): CompletedRecord {
     body: artifact.content || "Artifact content is not available.",
     endedAt: artifact.created_at,
     objectId: null,
+    attachments: [],
   };
 }
 
@@ -380,20 +517,9 @@ export function completedRecords(timeline: SessionTimeline | undefined): Complet
         body: [request.description, ...request.options.map((option) => `Option: ${option}`)].filter(Boolean).join("\n\n"),
         endedAt: request.closedAt ?? request.ts,
         objectId: null,
+        attachments: [],
       })),
     );
-    if (!entry.messages.some((message) => message.role === "user") && entry.turn.prompt_summary) {
-      records.push({
-        id: `input-summary-${turnId}`,
-        turnId,
-        kind: "input",
-        title: "User input summary",
-        summary: entry.turn.prompt_summary,
-        body: entry.turn.prompt_summary,
-        endedAt: entry.turn.started_at ?? entry.turn.created_at,
-        objectId: null,
-      });
-    }
     const finalAlreadyPresent = records.some((record) => record.turnId === turnId && record.kind === "final");
     if (entry.turn.response && !finalAlreadyPresent) {
       records.push({
@@ -405,6 +531,7 @@ export function completedRecords(timeline: SessionTimeline | undefined): Complet
         body: entry.turn.response,
         endedAt: entry.turn.finished_at ?? entry.turn.created_at,
         objectId: null,
+        attachments: [],
       });
     }
   }
@@ -413,19 +540,7 @@ export function completedRecords(timeline: SessionTimeline | undefined): Complet
 
 export function currentUserInput(entry: TurnTimeline): CompletedRecord | null {
   const message = entry.messages.find((item) => item.role === "user" && item.origin !== "human");
-  if (message) return messageRecord(entry, message);
-  return entry.turn.prompt_summary
-    ? {
-        id: `input-summary-${entry.turn.turn_id}`,
-        turnId: entry.turn.turn_id,
-        kind: "input",
-        title: "User input summary",
-        summary: entry.turn.prompt_summary,
-        body: entry.turn.prompt_summary,
-        endedAt: entry.turn.started_at ?? entry.turn.created_at,
-        objectId: null,
-      }
-    : null;
+  return message ? messageRecord(entry, message) : null;
 }
 
 export function currentFinalResponse(entry: TurnTimeline): CompletedRecord | null {

@@ -465,7 +465,7 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
             ),
           );
         }
-        if (url.includes("tn_done") && url.includes("/events")) {
+        if (url.includes("tn_done") && url.includes("/chunks")) {
           return Promise.resolve(new Response(JSON.stringify({ items: [{
             seq: 1,
             event_id: "ev_done_chunk",
@@ -508,12 +508,12 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     );
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 终态 turn：snapshot 拿结构化最终状态，再从 events 补回真实 message_chunk
+    // A terminal turn loads structured state from the snapshot and recent real chunks from the chunks endpoint.
     await vi.waitFor(() => {
       expect(urls.some((url) => url.includes("tn_done") && url.includes("/snapshot"))).toBe(true);
     });
     await vi.waitFor(() => {
-      expect(urls.some((url) => url.includes("tn_done") && url.includes("/events"))).toBe(true);
+      expect(urls.some((url) => url.includes("tn_done") && url.includes("/chunks"))).toBe(true);
     });
     // 快照折成事件帧：tool_call / usage 各一条（tool_call 事件 data 带合成时间）
     await vi.waitFor(() => {

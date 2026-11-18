@@ -86,6 +86,35 @@ async def get_turn_events(request: web.Request) -> web.Response:
     )
 
 
+async def get_recent_message_chunks(request: web.Request) -> web.Response:
+    """GET .../chunks: return the newest retained output chunks."""
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    store = request.app[KEY_STORE]
+    if await owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn not found or does not belong to this session: {turn_id}")
+    limit, _offset = parse_paging(request)
+    rows = await store.list_recent_message_chunks(turn_id, limit=min(limit, 512))
+    return web.json_response(
+        {
+            "items": [
+                {
+                    "seq": row["seq"],
+                    "event_id": row["event_id"],
+                    "turn_id": row["turn_id"],
+                    "session_id": row["session_id"],
+                    "event": row["event"],
+                    "ts": row["ts"],
+                    "job_id": row["job_id"],
+                    "step_id": row["step_id"],
+                    "payload": json.loads(row["payload_json"]),
+                }
+                for row in rows
+            ]
+        }
+    )
+
+
 async def get_turn_snapshot(request: web.Request) -> web.Response:
     """GET .../snapshot: the terminal-turn record snapshot (structured final state, one response).
 

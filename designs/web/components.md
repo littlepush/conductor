@@ -285,4 +285,4 @@ The Transition panel places a Conversation segmented control after To. Reuse / N
 
 S2.11 的场景组件由四部分组成：每个运行 job 执行区域中央的 provider 晶球、Message / Reasoning / Tool 外围晶球、按真实 chunk 归属计算的输出块轨迹与球面块、左右覆盖信息区。晶球支持指针与键盘选择，provider 名和真实状态通过球下方标签读取。左侧 Messages 卡片覆盖整个会话，按结束时间倒序；阅读时暂停自动移动并恢复正常对比度，新记录通过 `New messages` 返回顶部。卡片可打开完整正文并定位对应对象。右侧 Turn info 面板使用右下偏移底层表达厚度，包含真实耗时、token 数字及分类条形图。窄屏使用 Messages / Turn info 两个可切换抽屉。
 
-窄屏时 Turn info 收窄并固定在右上，完成记录改为底部横向占宽区域；晶球场景继续位于中部。人工等待条固定在场景底部，唯一操作是 `OPEN MESSAGE`。场景所有滚动内容使用 `ScrollViewport`，不得出现原生滚动条。
+窄屏时晶球场景保持完整，Messages / Turn info 通过顶部入口切换为底部抽屉。人工等待条固定在场景底部，唯一操作是 `OPEN MESSAGE`。场景所有滚动内容使用 `ScrollViewport`，不得出现原生滚动条。

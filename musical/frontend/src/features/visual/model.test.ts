@@ -9,6 +9,7 @@ import {
   chunkAppearance,
   completedRecords,
   currentUserInput,
+  projectWorldPoint,
   usageRows,
   visualChunks,
 } from "./model";
@@ -50,6 +51,17 @@ describe("Visual mode model", () => {
     expect(motion.samples[0]).toMatchObject(source);
     expect(motion.samples[2].y).toBeCloseTo(160, 8);
     expect(motion.samples[4]).toMatchObject(destination);
+  });
+
+  it("projects the ground and objects through one perspective camera", () => {
+    const camera = { zoom: 1, yaw: 0, pitch: 54, panX: 0, panY: 0 };
+    const ground = projectWorldPoint({ x: 500, y: 0, z: 315 }, camera);
+    const raised = projectWorldPoint({ x: 500, y: 76, z: 315 }, camera);
+    const unrotated = projectWorldPoint({ x: 650, y: 0, z: 315 }, camera);
+    const rotated = projectWorldPoint({ x: 650, y: 0, z: 315 }, { ...camera, yaw: 90 });
+    expect(raised.y).toBeLessThan(ground.y);
+    expect(raised.scale).toBeLessThan(ground.scale);
+    expect(Math.abs(rotated.x - 500)).toBeLessThan(Math.abs(unrotated.x - 500));
   });
 
   it("keeps missing token categories explicit", () => {
@@ -112,8 +124,46 @@ describe("Visual mode model", () => {
     expect(scene.regions.find((region) => region.job.job_id === "jb_run")?.center).toMatchObject({ x: 500, z: 315 });
     expect(scene.regions.find((region) => region.job.job_id === "jb_wait")?.active).toBe(false);
     expect(scene.objects).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "message:m_1:assistant", jobId: "jb_run", kind: "message" }),
+      expect.objectContaining({ id: "message:jb_run:main:m_1:message", jobId: "jb_run", kind: "message" }),
     ]));
+  });
+
+  it("uses job and producer identity when message ids overlap", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_a", status: "running", seq: 1, provider: "kimi" } as never,
+        { job_id: "jb_b", status: "running", seq: 2, provider: "opencode" } as never,
+      ],
+      visualChunks: [
+        { eventId: "ev_a", messageId: "m_same", jobId: "jb_a", role: "assistant", subagent: null, blockIndex: 0, text: "a", ts: "2026-11-18T10:00:02Z" },
+        { eventId: "ev_b", messageId: "m_same", jobId: "jb_b", role: "assistant", subagent: "reviewer", blockIndex: 0, text: "b", ts: "2026-11-18T10:00:03Z" },
+      ],
+    });
+    expect(buildVisualScene(entry).objects.map((object) => object.id)).toEqual(expect.arrayContaining([
+      "message:jb_a:main:m_same:message",
+      "message:jb_b:reviewer:m_same:message",
+    ]));
+  });
+
+  it("omits non-provider jobs, old attempts, and more than eight outer objects", () => {
+    const jobs = [
+      { job_id: "jb_old", step_id: "run", status: "completed", seq: 1, provider: "kimi", step_type: "agent" },
+      { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "kimi", step_type: "agent" },
+      { job_id: "jb_human", step_id: "ask", status: "running", seq: 3, provider: "kimi", step_type: "human" },
+    ] as never;
+    const visual = Array.from({ length: 12 }, (_, index) => ({
+      eventId: `ev_${index}`,
+      messageId: `m_${index}`,
+      jobId: "jb_new",
+      role: "assistant" as const,
+      subagent: null,
+      blockIndex: index,
+      text: String(index),
+      ts: `2026-11-18T10:00:${String(index).padStart(2, "0")}Z`,
+    }));
+    const scene = buildVisualScene(makeEntry({ jobs, visualChunks: visual }));
+    expect(scene.regions.map((region) => region.job.job_id)).toEqual(["jb_new"]);
+    expect(scene.objects).toHaveLength(8);
   });
 
   it("keeps output block size and surface placement stable", () => {
@@ -140,5 +190,29 @@ describe("Visual mode model", () => {
       expect.objectContaining({ turnId: "tn_1", kind: "final", body: "First answer" }),
       expect.objectContaining({ turnId: "tn_2", kind: "artifact", body: "Report body" }),
     ]));
+  });
+
+  it("keeps attachments and non-text input blocks without substituting prompt summaries", () => {
+    const entry = makeEntry({
+      turn: { ...makeEntry().turn, prompt_summary: "short summary" },
+      messages: [{
+        id: 1,
+        message_id: "m_user",
+        role: "user",
+        origin: "user",
+        text: "Review this",
+        content: [
+          { type: "resource_link", uri: "file:///uploads/plan.pdf", name: "plan.pdf" },
+          { type: "image", source: "inline" },
+        ],
+        started_at: "2026-11-18T10:00:01Z",
+        ended_at: null,
+      } as never],
+    });
+    expect(currentUserInput(entry)).toEqual(expect.objectContaining({
+      body: expect.stringContaining("image: type: image"),
+      attachments: [{ name: "plan.pdf", uri: "file:///uploads/plan.pdf" }],
+    }));
+    expect(currentUserInput(makeEntry({ turn: { ...makeEntry().turn, prompt_summary: "summary only" } }))).toBeNull();
   });
 });

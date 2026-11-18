@@ -1,10 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent, WheelEvent } from "react";
 
 import { ScrollViewport } from "../../components/ScrollViewport";
+import type { ServerEntry } from "../../lib/api/types";
+import { ensureTurnHistoryFor } from "../../lib/ws/client";
+import { useFileViewerStore } from "../../stores/fileViewer";
+import {
+  flushScroll,
+  saveScrollThrottled,
+  selectInstanceUi,
+  useInstanceUiStore,
+} from "../../stores/instanceUi";
 import type { SessionTimeline, TurnTimeline, VisualChunk } from "../console/timeline/model";
+import { useTimelineStore } from "../console/timeline/store";
 import {
   PROVIDER_RADIUS,
+  SCENE_HEIGHT,
   SCENE_WIDTH,
   activeJobs,
   ballisticMotion,
@@ -14,21 +25,31 @@ import {
   currentFinalResponse,
   currentUserInput,
   jobCounts,
+  messageObjectId,
+  projectWorldPoint,
   turnElapsed,
   usageRows,
   visualChunks,
 } from "./model";
-import type { CompletedRecord, SceneObject, SceneRegion } from "./model";
+import type { CompletedRecord, SceneCamera, SceneObject, SceneRegion, WorldPoint } from "./model";
 import styles from "./VisualMode.module.css";
 
 interface VisualModeProps {
   timeline: SessionTimeline | undefined;
   now: number;
   onOpenMessage: () => void;
+  server: ServerEntry;
+  sessionId: string;
+  instanceKey: string;
+  enableHistoryLoad: boolean;
 }
 
-type SceneStyle = CSSProperties & { "--camera-rotation": string };
-type PointStyle = CSSProperties & { "--x": string; "--y": string };
+type PointStyle = CSSProperties & {
+  "--x": string;
+  "--y": string;
+  "--projection-scale": string;
+};
+
 type CubeStyle = CSSProperties & {
   "--size": string;
   "--x25": string;
@@ -43,51 +64,73 @@ type CubeStyle = CSSProperties & {
   "--rotation": string;
 };
 
-interface CameraState {
-  zoom: number;
-  rotation: number;
-  panX: number;
-  panY: number;
-}
-
 interface FlightChunk {
   chunk: VisualChunk;
 }
+
+type SelectedDetail =
+  | { type: "record"; record: CompletedRecord }
+  | { type: "chunk"; chunk: VisualChunk };
 
 function latestEntry(timeline: SessionTimeline | undefined): TurnTimeline | null {
   const id = timeline?.order[timeline.order.length - 1];
   return id ? (timeline?.turns[id] ?? null) : null;
 }
 
-function screenPoint(point: { x: number; y: number; z: number }) {
-  return { x: point.x, y: point.z - point.y };
+function safeSvgId(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, "-");
 }
 
-function ProviderCrystal({
-  region,
-  selected,
-  onSelect,
-}: {
+function CrystalGraphic({ id, provider }: { id: string; provider: boolean }) {
+  const gradientId = `crystal-${safeSvgId(id)}`;
+  return (
+    <svg className={styles.crystal} viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <radialGradient id={gradientId} cx="32%" cy="24%" r="74%">
+          <stop offset="0" stopColor="var(--text-primary)" />
+          <stop offset="0.12" stopColor={provider ? "var(--accent)" : "var(--info)"} />
+          <stop offset="0.56" stopColor={provider ? "var(--accent-soft)" : "var(--info)"} stopOpacity="0.72" />
+          <stop offset="1" stopColor="var(--bg-inset)" />
+        </radialGradient>
+      </defs>
+      <circle className={styles.crystalBody} cx="50" cy="50" r="47" fill={`url(#${gradientId})`} />
+      {provider ? (
+        <g className={styles.crystalFacets}>
+          <path d="M50 4 72 18 72 47 50 61 28 47 28 18Z" />
+          <path d="M28 47 50 61 50 96 24 79Z" />
+          <path d="M72 47 50 61 50 96 76 79Z" />
+          <path d="M28 18 50 32 72 18" />
+          <path d="M50 32V61" />
+        </g>
+      ) : null}
+      <ellipse className={styles.crystalGlint} cx="31" cy="24" rx="9" ry="6" />
+    </svg>
+  );
+}
+
+function ProviderCrystal({ region, camera, selected, onSelect }: {
   region: SceneRegion;
+  camera: SceneCamera;
   selected: boolean;
   onSelect: () => void;
 }) {
   const label = region.job.provider || region.job.agent || region.job.step_id || "Provider";
-  const point = screenPoint(region.center);
+  const point = projectWorldPoint(region.center, camera);
   return (
     <button
       type="button"
       className={`${styles.sceneObject} ${styles.provider} ${region.active ? styles.providerActive : styles.providerStill} ${selected ? styles.selectedObject : ""}`}
-      style={{ "--x": `${point.x}px`, "--y": `${point.y}px` } as PointStyle}
+      style={{
+        "--x": `${point.x}px`,
+        "--y": `${point.y}px`,
+        "--projection-scale": String(point.scale),
+        zIndex: Math.round(10_000 - point.depth),
+      } as PointStyle}
       aria-label={`${label}, ${region.job.status} provider job`}
       onClick={onSelect}
     >
       <span className={styles.upright}>
-        <span className={styles.crystal} aria-hidden="true">
-          <span className={styles.crystalFacet} />
-          <span className={styles.crystalCore} />
-          <span className={styles.crystalGlint} />
-        </span>
+        <CrystalGraphic id={`provider-${region.job.job_id}`} provider />
         <span className={styles.objectLabel}>{label}</span>
         <span className={styles.objectStatus}>{region.job.status}</span>
       </span>
@@ -95,22 +138,28 @@ function ProviderCrystal({
   );
 }
 
-function TargetCrystal({ object, selected, onSelect }: { object: SceneObject; selected: boolean; onSelect: () => void }) {
-  const point = screenPoint(object.position);
+function TargetCrystal({ object, camera, selected, onSelect }: {
+  object: SceneObject;
+  camera: SceneCamera;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const point = projectWorldPoint(object.position, camera);
   return (
     <button
       type="button"
       className={`${styles.sceneObject} ${styles.target} ${styles[`target${object.kind[0].toUpperCase()}${object.kind.slice(1)}`]} ${selected ? styles.selectedObject : ""}`}
-      style={{ "--x": `${point.x}px`, "--y": `${point.y}px` } as PointStyle}
+      style={{
+        "--x": `${point.x}px`,
+        "--y": `${point.y}px`,
+        "--projection-scale": String(point.scale),
+        zIndex: Math.round(10_000 - point.depth),
+      } as PointStyle}
       aria-label={`${object.label}, ${object.status}`}
       onClick={onSelect}
     >
       <span className={styles.upright}>
-        <span className={styles.crystal} aria-hidden="true">
-          <span className={styles.crystalFacet} />
-          <span className={styles.crystalCore} />
-          <span className={styles.crystalGlint} />
-        </span>
+        <CrystalGraphic id={object.id} provider={false} />
         <span className={styles.objectLabel}>{object.label}</span>
         <span className={styles.objectStatus}>{object.status}</span>
       </span>
@@ -130,22 +179,21 @@ function flightMotion(source: SceneRegion, target: SceneObject) {
   };
   sourcePoint.x += (directionX / length) * (PROVIDER_RADIUS * 0.82);
   sourcePoint.z += (directionZ / length) * (PROVIDER_RADIUS * 0.82);
-  const motion = ballisticMotion(PROVIDER_RADIUS, sourcePoint, destination);
-  return { sourcePoint, motion };
+  return { sourcePoint, motion: ballisticMotion(PROVIDER_RADIUS, sourcePoint, destination) };
 }
 
-function flightStyle(chunk: VisualChunk, source: SceneRegion, target: SceneObject): CubeStyle {
+function flightStyle(chunk: VisualChunk, source: SceneRegion, target: SceneObject, camera: SceneCamera): CubeStyle {
   const { sourcePoint, motion } = flightMotion(source, target);
-  const start = screenPoint(sourcePoint);
+  const start = projectWorldPoint(sourcePoint, camera);
   const relative = motion.samples.map((sample) => {
-    const point = screenPoint(sample);
+    const point = projectWorldPoint(sample, camera);
     return { x: point.x - start.x, y: point.y - start.y };
   });
   const appearance = chunkAppearance(chunk.eventId);
   return {
     left: start.x,
     top: start.y,
-    "--size": `${appearance.size}px`,
+    "--size": `${Math.max(3, appearance.size * start.scale)}px`,
     "--x25": `${relative[1].x}px`,
     "--y25": `${relative[1].y}px`,
     "--x50": `${relative[2].x}px`,
@@ -159,43 +207,106 @@ function flightStyle(chunk: VisualChunk, source: SceneRegion, target: SceneObjec
   };
 }
 
-function SurfaceCube({ chunk, target }: { chunk: VisualChunk; target: SceneObject }) {
+function SurfaceCube({ chunk, target, camera, onSelect }: {
+  chunk: VisualChunk;
+  target: SceneObject;
+  camera: SceneCamera;
+  onSelect: () => void;
+}) {
   const appearance = chunkAppearance(chunk.eventId);
-  const targetPoint = screenPoint(target.position);
+  const targetPoint = projectWorldPoint(target.position, camera);
+  const size = Math.max(3, appearance.size * targetPoint.scale);
   return (
-    <span
+    <button
+      type="button"
       className={styles.surfaceCube}
       style={{
-        left: targetPoint.x + appearance.offsetX,
-        top: targetPoint.y + appearance.offsetY,
-        width: appearance.size,
-        height: appearance.size,
+        left: targetPoint.x + appearance.offsetX * targetPoint.scale,
+        top: targetPoint.y + appearance.offsetY * targetPoint.scale,
+        width: size,
+        height: size,
         transform: `rotate(${appearance.rotation}deg)`,
+        zIndex: Math.round(10_000 - targetPoint.depth) + 1,
       }}
       title={chunk.text || `${chunk.role} output block`}
+      aria-label={`Output block ${chunk.eventId}`}
+      onClick={onSelect}
     />
   );
 }
 
-export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
+function groundLines(camera: SceneCamera) {
+  const lines: Array<{ id: string; from: WorldPoint; to: WorldPoint }> = [];
+  for (let x = -200; x <= SCENE_WIDTH + 200; x += 100) {
+    lines.push({ id: `x-${x}`, from: { x, y: 0, z: -180 }, to: { x, y: 0, z: SCENE_HEIGHT + 220 } });
+  }
+  for (let z = -180; z <= SCENE_HEIGHT + 220; z += 80) {
+    lines.push({ id: `z-${z}`, from: { x: -200, y: 0, z }, to: { x: SCENE_WIDTH + 200, y: 0, z } });
+  }
+  return lines.map((line) => ({
+    id: line.id,
+    from: projectWorldPoint(line.from, camera),
+    to: projectWorldPoint(line.to, camera),
+  }));
+}
+
+function targetKey(chunk: VisualChunk): string {
+  return messageObjectId(chunk.messageId, chunk.role, chunk.jobId, chunk.subagent);
+}
+
+function newestRecordTime(records: CompletedRecord[]): string | null {
+  return records.reduce<string | null>(
+    (latest, record) => latest == null || record.endedAt > latest ? record.endedAt : latest,
+    null,
+  );
+}
+
+function attachmentStoredName(uri: string, fallback: string): string {
+  const segment = uri.split("/").filter(Boolean).at(-1);
+  if (!segment) return fallback;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+export function VisualMode({
+  timeline,
+  now,
+  onOpenMessage,
+  server,
+  sessionId,
+  instanceKey,
+  enableHistoryLoad,
+}: VisualModeProps) {
   const entry = latestEntry(timeline);
-  const arenaRef = useRef<HTMLDivElement>(null);
+  const arenaRef = useRef<HTMLElement>(null);
   const recordsRef = useRef<HTMLElement>(null);
-  const dragRef = useRef<{ x: number; y: number; camera: CameraState } | null>(null);
+  const detailBackdropRef = useRef<HTMLDivElement>(null);
+  const detailPanelRef = useRef<HTMLElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const dragRef = useRef<{ x: number; y: number; camera: SceneCamera } | null>(null);
   const knownChunksRef = useRef(new Set<string>());
   const knownTurnRef = useRef<string | null>(null);
   const flightTimersRef = useRef(new Map<string, number>());
   const previousRecordIdsRef = useRef(new Set<string>());
   const recordTimerRef = useRef<number | null>(null);
-  const [camera, setCamera] = useState<CameraState>({ zoom: 0.9, rotation: 0, panX: 0, panY: 0 });
+  const readingAnchorRef = useRef<{ id: string; top: number } | null>(null);
+  const restoredRecordScrollRef = useRef(false);
+  const ensuredTurnsRef = useRef(new Set<string>());
+  const storedUi = useInstanceUiStore((state) => selectInstanceUi(state, instanceKey));
+  const saveInstanceUi = useInstanceUiStore((state) => state.save);
+  const [camera, setCamera] = useState<SceneCamera>({ zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 });
   const [followLive, setFollowLive] = useState(true);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
-  const [selectedRecord, setSelectedRecord] = useState<CompletedRecord | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
   const [inFlight, setInFlight] = useState<FlightChunk[]>([]);
-  const [followingRecords, setFollowingRecords] = useState(true);
-  const [unreadRecords, setUnreadRecords] = useState(0);
+  const [followingRecords, setFollowingRecords] = useState(storedUi.visualFollowingRecords);
+  const [unreadRecords, setUnreadRecords] = useState(storedUi.visualUnreadRecords);
   const [recentRecordIds, setRecentRecordIds] = useState(new Set<string>());
   const [narrowDrawer, setNarrowDrawer] = useState<"messages" | "info" | null>(null);
+  const newestRecordAtRef = useRef(storedUi.visualNewestRecordAt);
 
   const scene = useMemo(() => (entry ? buildVisualScene(entry) : { regions: [], objects: [] }), [entry]);
   const records = useMemo(() => completedRecords(timeline), [timeline]);
@@ -214,11 +325,26 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
   const usagePartial = usage.some((row) => row.value == null);
   const waitingJobs = entry?.jobs.filter((job) => job.status === "waiting_human") ?? [];
   const waitingCount = waitingJobs.length || (entry?.turn.wait_kind || entry?.turn.waiting_request ? 1 : 0);
-  const objectByMessage = useMemo(
-    () => new Map(scene.objects.filter((object) => object.messageId).map((object) => [`${object.messageId}\u0000${object.kind}`, object])),
-    [scene.objects],
-  );
+  const chunkHistoryUnavailable = chunks.length === 0 && Boolean(entry?.messages.some((message) =>
+    message.role === "assistant" || message.role === "reasoning"));
+  const objectById = useMemo(() => new Map(scene.objects.map((object) => [object.id, object])), [scene.objects]);
   const regionByJob = useMemo(() => new Map(scene.regions.map((region) => [region.job.job_id, region])), [scene.regions]);
+  const projectedGround = useMemo(() => groundLines(camera), [camera]);
+
+  useEffect(() => {
+    if (!enableHistoryLoad || !timeline) return;
+    const frame = window.requestAnimationFrame(() => {
+      for (const turnId of timeline.order) {
+        if (ensuredTurnsRef.current.has(turnId)) continue;
+        const turn = timeline.turns[turnId]?.turn;
+        if (!turn) continue;
+        useTimelineStore.getState().hydrateTurn(server, sessionId, turnId);
+        ensureTurnHistoryFor(server.id, sessionId, turn);
+        ensuredTurnsRef.current.add(turnId);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [enableHistoryLoad, server, sessionId, timeline]);
 
   useEffect(() => {
     const currentChunks = entry ? visualChunks(entry) : [];
@@ -236,7 +362,7 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
     if (fresh.length === 0) return;
     setInFlight((current) => [...current, ...fresh.map((chunk) => ({ chunk }))].slice(-96));
     for (const chunk of fresh) {
-      const target = objectByMessage.get(`${chunk.messageId}\u0000${chunk.role === "reasoning" ? "reasoning" : "message"}`);
+      const target = objectById.get(targetKey(chunk));
       const source = chunk.jobId ? regionByJob.get(chunk.jobId) : null;
       const duration = target && source ? flightMotion(source, target).motion.durationMs : 0;
       const timer = window.setTimeout(() => {
@@ -245,28 +371,71 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
       }, duration + 120);
       flightTimersRef.current.set(chunk.eventId, timer);
     }
-  }, [chunksKey, entry, objectByMessage, regionByJob]);
+  }, [chunksKey, entry, objectById, regionByJob]);
 
   useEffect(() => () => {
     for (const timer of flightTimersRef.current.values()) window.clearTimeout(timer);
     if (recordTimerRef.current != null) window.clearTimeout(recordTimerRef.current);
-  }, []);
+    flushScroll(instanceKey, "visualRecordScroll");
+  }, [instanceKey]);
+
+  const recordScroller = useCallback(
+    () => recordsRef.current?.querySelector<HTMLElement>(".overlay-scroll") ?? null,
+    [],
+  );
+  const captureReadingAnchor = useCallback(() => {
+    const scroller = recordScroller();
+    if (!scroller) return;
+    const viewportTop = scroller.getBoundingClientRect().top;
+    const firstVisible = [...scroller.querySelectorAll<HTMLElement>("[data-record-id]")]
+      .find((element) => element.getBoundingClientRect().bottom > viewportTop);
+    readingAnchorRef.current = firstVisible
+      ? { id: firstVisible.dataset.recordId ?? "", top: firstVisible.getBoundingClientRect().top }
+      : null;
+  }, [recordScroller]);
+
+  useLayoutEffect(() => {
+    const scroller = recordScroller();
+    if (!scroller) return;
+    if (!restoredRecordScrollRef.current) {
+      scroller.scrollTop = storedUi.visualRecordScroll;
+      restoredRecordScrollRef.current = true;
+      captureReadingAnchor();
+      return;
+    }
+    if (!followingRecords && readingAnchorRef.current) {
+      const anchor = readingAnchorRef.current;
+      const element = scroller.querySelector<HTMLElement>(`[data-record-id="${CSS.escape(anchor.id)}"]`);
+      if (element) scroller.scrollTop += element.getBoundingClientRect().top - anchor.top;
+    }
+    captureReadingAnchor();
+  }, [captureReadingAnchor, followingRecords, recordScroller, recordsKey, storedUi.visualRecordScroll]);
 
   useEffect(() => {
     const previous = previousRecordIdsRef.current;
-    const added = visibleRecords.filter((record) => !previous.has(record.id)).map((record) => record.id);
+    const added = visibleRecords.filter((record) => !previous.has(record.id));
     previousRecordIdsRef.current = new Set(visibleRecords.map((record) => record.id));
-    if (previous.size === 0 || added.length === 0) return;
+    const previousNewest = newestRecordAtRef.current;
+    const currentNewest = newestRecordTime(visibleRecords);
+    const genuinelyNew = previousNewest == null ? [] : added.filter((record) => record.endedAt > previousNewest);
+    if (currentNewest && (previousNewest == null || currentNewest > previousNewest)) {
+      newestRecordAtRef.current = currentNewest;
+      saveInstanceUi(instanceKey, { visualNewestRecordAt: currentNewest });
+    }
+    if (genuinelyNew.length === 0) return;
     if (followingRecords) {
-      const scroller = recordsRef.current?.querySelector<HTMLElement>(".overlay-scroll");
-      scroller?.scrollTo({ top: 0, behavior: "smooth" });
-      setRecentRecordIds(new Set(added));
+      recordScroller()?.scrollTo({ top: 0, behavior: "smooth" });
+      setRecentRecordIds(new Set(genuinelyNew.map((record) => record.id)));
       if (recordTimerRef.current != null) window.clearTimeout(recordTimerRef.current);
       recordTimerRef.current = window.setTimeout(() => setRecentRecordIds(new Set()), 260);
     } else {
-      setUnreadRecords((count) => count + added.length);
+      setUnreadRecords((count) => count + genuinelyNew.length);
     }
-  }, [recordsKey, visibleRecords, followingRecords]);
+  }, [recordsKey, visibleRecords, followingRecords, instanceKey, recordScroller, saveInstanceUi]);
+
+  useEffect(() => {
+    saveInstanceUi(instanceKey, { visualFollowingRecords: followingRecords, visualUnreadRecords: unreadRecords });
+  }, [followingRecords, instanceKey, saveInstanceUi, unreadRecords]);
 
   useEffect(() => {
     if (!followLive || !entry) return;
@@ -275,70 +444,138 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
         const region = scene.regions.find((item) => item.job.job_id === activeJobId);
         if (region) {
           setSelectedObjectId(`job:${region.job.job_id}`);
-          setCamera({ zoom: 0.78, rotation: 0, panX: SCENE_WIDTH / 2 - region.center.x, panY: 315 - region.center.z });
+          setCamera({ zoom: 0.82, yaw: 0, pitch: 54, panX: SCENE_WIDTH / 2 - region.center.x, panY: 35 });
         }
       } else {
-        setCamera({ zoom: activeCount > 1 ? 0.78 : 0.86, rotation: 0, panX: 0, panY: 0 });
+        setCamera({ zoom: activeCount > 1 ? 0.76 : 0.88, yaw: 0, pitch: 54, panX: 0, panY: 35 });
       }
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activeCount, activeJobId, entry, followLive, scene.regions]);
 
-  const selectForReading = () => {
-    setFollowingRecords(false);
+  const closeDetail = () => {
+    setSelectedDetail(null);
+    window.requestAnimationFrame(() => returnFocusRef.current?.focus());
+  };
+  const openDetail = (detail: SelectedDetail) => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelectedDetail(detail);
   };
 
+  useEffect(() => {
+    if (!selectedDetail) return;
+    const root = arenaRef.current;
+    const backdrop = detailBackdropRef.current;
+    const panel = detailPanelRef.current;
+    if (!root || !backdrop || !panel) return;
+    const background = [...root.children].filter((node) => node !== backdrop) as HTMLElement[];
+    const previous = background.map((node) => ({ node, inert: node.inert, ariaHidden: node.getAttribute("aria-hidden") }));
+    for (const node of background) {
+      node.inert = true;
+      node.setAttribute("aria-hidden", "true");
+    }
+    panel.querySelector<HTMLElement>("[data-detail-close]")?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDetail();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = [...panel.querySelectorAll<HTMLElement>('button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])')];
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      for (const item of previous) {
+        item.node.inert = item.inert;
+        if (item.ariaHidden == null) item.node.removeAttribute("aria-hidden");
+        else item.node.setAttribute("aria-hidden", item.ariaHidden);
+      }
+    };
+  }, [selectedDetail]);
+
+  const selectForReading = () => {
+    captureReadingAnchor();
+    setFollowingRecords(false);
+  };
   const followLatestRecords = () => {
     setFollowingRecords(true);
     setUnreadRecords(0);
-    const scroller = recordsRef.current?.querySelector<HTMLElement>(".overlay-scroll");
-    scroller?.scrollTo({ top: 0, behavior: "smooth" });
+    recordScroller()?.scrollTo({ top: 0, behavior: "smooth" });
   };
-
   const focusRegion = (jobId: string) => {
     const region = regionByJob.get(jobId);
     if (!region) return;
     setFollowLive(false);
     setSelectedObjectId(`job:${jobId}`);
-    setCamera({ zoom: 0.82, rotation: 0, panX: SCENE_WIDTH / 2 - region.center.x, panY: 315 - region.center.z });
+    setCamera({ zoom: 0.84, yaw: 0, pitch: 54, panX: SCENE_WIDTH / 2 - region.center.x, panY: 35 });
   };
-
   const showOverview = () => {
     setFollowLive(false);
-    setCamera({ zoom: scene.regions.length > 1 ? 0.78 : 0.9, rotation: 0, panX: 0, panY: 0 });
+    setCamera({ zoom: scene.regions.length > 1 ? 0.76 : 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 });
   };
-
   const fitScene = () => {
     setFollowLive(false);
-    setCamera({ zoom: 0.7, rotation: 0, panX: 0, panY: 0 });
+    setCamera({ zoom: 0.68, yaw: 0, pitch: 54, panX: 0, panY: 35 });
   };
-
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest("[data-visual-overlay], button")) return;
     dragRef.current = { x: event.clientX, y: event.clientY, camera };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
     setFollowLive(false);
     setCamera({
       ...drag.camera,
-      rotation: Math.max(-18, Math.min(18, drag.camera.rotation + (event.clientX - drag.x) * 0.04)),
-      panY: drag.camera.panY + (event.clientY - drag.y) * 0.35,
+      yaw: drag.camera.yaw + (event.clientX - drag.x) * 0.18,
+      pitch: Math.max(28, Math.min(70, drag.camera.pitch - (event.clientY - drag.y) * 0.12)),
     });
   };
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
     dragRef.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
-  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+  const onWheel = (event: WheelEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest("[data-visual-overlay]")) return;
     setFollowLive(false);
     setCamera((value) => ({ ...value, zoom: Math.min(1.3, Math.max(0.58, value.zoom - event.deltaY * 0.0008)) }));
   };
 
   if (!entry) return <div className={styles.empty}>Visual mode is ready when the session has a turn.</div>;
+
+  const detailTitle = selectedDetail?.type === "record" ? selectedDetail.record.title : "Output block";
+  const detailKind = selectedDetail?.type === "record" ? selectedDetail.record.kind : "chunk";
+  const detailBody = selectedDetail?.type === "record"
+    ? selectedDetail.record.body || "No content reported."
+    : selectedDetail
+      ? [
+          `Event: ${selectedDetail.chunk.eventId}`,
+          `Message: ${selectedDetail.chunk.messageId}`,
+          `Job: ${selectedDetail.chunk.jobId ?? "Not reported"}`,
+          `Producer: ${selectedDetail.chunk.subagent ?? "Main agent"}`,
+          `Block: ${selectedDetail.chunk.blockIndex ?? "Not reported"}`,
+          `Time: ${selectedDetail.chunk.ts}`,
+          "",
+          selectedDetail.chunk.text || "No text content reported.",
+        ].join("\n")
+      : "";
 
   return (
     <section
@@ -352,18 +589,15 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
       onWheel={onWheel}
     >
       <div className={styles.horizon} aria-hidden="true" />
-      <div
-        className={styles.world}
-        style={{
-          transform: `translate3d(calc(-50% + ${camera.panX}px), calc(-50% + ${camera.panY}px), 0) scale(${camera.zoom}) rotate(${camera.rotation}deg)`,
-          "--camera-rotation": `${-camera.rotation}deg`,
-        } as SceneStyle}
-      >
-        <div className={styles.ground} aria-hidden="true" />
+      <div className={styles.world}>
+        <svg className={styles.ground} viewBox={`0 0 ${SCENE_WIDTH} ${SCENE_HEIGHT}`} aria-hidden="true">
+          {projectedGround.map((line) => <line key={line.id} x1={line.from.x} y1={line.from.y} x2={line.to.x} y2={line.to.y} />)}
+        </svg>
         {scene.regions.map((region) => (
           <ProviderCrystal
             key={region.job.job_id}
             region={region}
+            camera={camera}
             selected={selectedObjectId === `job:${region.job.job_id}`}
             onSelect={() => {
               setSelectedObjectId(`job:${region.job.job_id}`);
@@ -375,6 +609,7 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
           <TargetCrystal
             key={object.id}
             object={object}
+            camera={camera}
             selected={selectedObjectId === object.id}
             onSelect={() => {
               setSelectedObjectId(object.id);
@@ -384,36 +619,28 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
         ))}
         <div className={styles.surface} aria-label={`${chunks.length} output blocks retained`}>
           {chunks.map((chunk) => {
-            const target = objectByMessage.get(`${chunk.messageId}\u0000${chunk.role === "reasoning" ? "reasoning" : "message"}`);
-            return target ? <SurfaceCube key={chunk.eventId} chunk={chunk} target={target} /> : null;
+            const target = objectById.get(targetKey(chunk));
+            return target ? (
+              <SurfaceCube key={chunk.eventId} chunk={chunk} target={target} camera={camera} onSelect={() => openDetail({ type: "chunk", chunk })} />
+            ) : null;
           })}
         </div>
         <div className={styles.flight} aria-hidden="true">
           {inFlight.map(({ chunk }) => {
-            const target = objectByMessage.get(`${chunk.messageId}\u0000${chunk.role === "reasoning" ? "reasoning" : "message"}`);
+            const target = objectById.get(targetKey(chunk));
             const source = chunk.jobId ? regionByJob.get(chunk.jobId) : null;
-            return target && source ? (
-              <span key={chunk.eventId} className={styles.flyingCube} style={flightStyle(chunk, source, target)} />
-            ) : null;
+            return target && source ? <span key={chunk.eventId} className={styles.flyingCube} style={flightStyle(chunk, source, target, camera)} /> : null;
           })}
         </div>
-        {scene.objects.some((object) => object.jobId == null) ? (
-          <div className={styles.unassignedLabel}>UNASSIGNED OUTPUT</div>
-        ) : null}
+        {scene.objects.some((object) => object.jobId == null) ? <div className={styles.unassignedLabel}>UNASSIGNED OUTPUT</div> : null}
+        {chunkHistoryUnavailable ? <div className={styles.chunkUnavailable}>Chunk history unavailable</div> : null}
       </div>
 
       <div className={styles.cameraControls} data-visual-overlay>
         <button type="button" onClick={() => active[0] && focusRegion(active[0].job_id)} disabled={active.length === 0}>FOCUS</button>
         <button type="button" onClick={showOverview}>OVERVIEW</button>
         <button type="button" onClick={fitScene}>FIT</button>
-        <button
-          type="button"
-          className={followLive ? styles.controlActive : ""}
-          aria-pressed={followLive}
-          onClick={() => setFollowLive((value) => !value)}
-        >
-          FOLLOW LIVE
-        </button>
+        <button type="button" className={followLive ? styles.controlActive : ""} aria-pressed={followLive} onClick={() => setFollowLive((value) => !value)}>FOLLOW LIVE</button>
       </div>
 
       <div className={styles.narrowTabs} data-visual-overlay>
@@ -427,28 +654,36 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
         data-visual-overlay
         onPointerEnter={selectForReading}
         onFocusCapture={selectForReading}
-        onScrollCapture={selectForReading}
       >
         <div className={styles.overlayTitleRow}>
           <div className={styles.overlayTitle}>MESSAGES</div>
           <button type="button" className={styles.closeNarrow} onClick={() => setNarrowDrawer(null)}>CLOSE</button>
         </div>
         <div className={styles.fixedEntries}>
-          <button type="button" disabled={!currentInput} onClick={() => currentInput && setSelectedRecord(currentInput)}>USER INPUT</button>
-          <button type="button" disabled={!finalResponse} onClick={() => finalResponse && setSelectedRecord(finalResponse)}>FINAL RESPONSE · {finalResponse ? "READY" : "PENDING"}</button>
+          <button type="button" disabled={!currentInput} onClick={() => currentInput && openDetail({ type: "record", record: currentInput })}>USER INPUT{currentInput ? "" : " · UNAVAILABLE"}</button>
+          <button type="button" disabled={!finalResponse} onClick={() => finalResponse && openDetail({ type: "record", record: finalResponse })}>FINAL RESPONSE · {finalResponse ? "READY" : "PENDING"}</button>
         </div>
         <button type="button" className={styles.followRecords} onClick={followLatestRecords}>
           {unreadRecords > 0 ? `NEW MESSAGES (${unreadRecords})` : followingRecords ? "FOLLOWING LATEST" : "RETURN TO LATEST"}
         </button>
-        <ScrollViewport className={styles.recordScroll}>
+        <ScrollViewport
+          className={styles.recordScroll}
+          onScroll={(event) => {
+            const target = event.currentTarget;
+            saveScrollThrottled(instanceKey, "visualRecordScroll", target.scrollTop);
+            captureReadingAnchor();
+            if (target.scrollTop > 2) setFollowingRecords(false);
+          }}
+        >
           {visibleRecords.length === 0 ? <div className={styles.muted}>No completed objects yet</div> : null}
           {visibleRecords.map((record, index) => (
             <button
               type="button"
               key={record.id}
+              data-record-id={record.id}
               className={`${styles.recordCard} ${recentRecordIds.has(record.id) ? styles.recordCardNew : ""}`}
               style={{ opacity: followingRecords ? Math.max(0.25, 1 - index * 0.2) : 1 }}
-              onClick={() => setSelectedRecord(record)}
+              onClick={() => openDetail({ type: "record", record })}
             >
               <span className={styles.recordMeta}>{record.kind.toUpperCase()} · {new Date(record.endedAt).toLocaleTimeString()}</span>
               <span className={styles.recordTitle}>{record.title}</span>
@@ -465,28 +700,26 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
         </div>
         <ScrollViewport className={styles.turnInfoBody}>
           <div className={styles.turnInfoContent}>
-          <div className={styles.statusLine}><span className={styles.statusDot} />{entry.turn.status.toUpperCase()}</div>
-          <dl className={styles.facts}>
-            <div><dt>TURN</dt><dd>{entry.turn.turn_id}</dd></div>
-            <div><dt>TEMPLATE</dt><dd>{entry.turn.template_name || "Simple provider"}</dd></div>
-            <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, now)}</dd></div>
-            <div><dt>REPORTED TOKENS</dt><dd>{reportedTotal > 0 || !usagePartial ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && reportedTotal > 0 ? " · Partial" : ""}</dd></div>
-          </dl>
-          <div className={styles.usageChart}>
-            {usage.map((row) => {
-              const percent = row.value != null && reportedTotal > 0 ? (row.value / reportedTotal) * 100 : 0;
-              return (
-                <div className={styles.usageRow} key={row.label}>
-                  <div><span>{row.label}</span><strong>{row.value == null ? "Not reported" : row.value.toLocaleString()}</strong></div>
-                  <span className={styles.usageTrack} aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
-                </div>
-              );
-            })}
-          </div>
-          <div className={styles.jobCounts}>
-            {Object.entries(counts).map(([status, count]) => <span key={status}>{status} {count}</span>)}
-          </div>
-          {usagePartial ? <div className={styles.partial}>PARTIAL · Missing categories were not reported.</div> : null}
+            <div className={styles.statusLine}><span className={styles.statusDot} />{entry.turn.status.toUpperCase()}</div>
+            <dl className={styles.facts}>
+              <div><dt>TURN</dt><dd>{entry.turn.turn_id}</dd></div>
+              <div><dt>TEMPLATE</dt><dd>{entry.turn.template_name || "Simple provider"}</dd></div>
+              <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, now)}</dd></div>
+              <div><dt>REPORTED TOKENS</dt><dd>{reportedTotal > 0 || !usagePartial ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && reportedTotal > 0 ? " · Partial" : ""}</dd></div>
+            </dl>
+            <div className={styles.usageChart}>
+              {usage.map((row) => {
+                const percent = row.value != null && reportedTotal > 0 ? (row.value / reportedTotal) * 100 : 0;
+                return (
+                  <div className={styles.usageRow} key={row.label}>
+                    <div><span>{row.label}</span><strong>{row.value == null ? "Not reported" : row.value.toLocaleString()}</strong></div>
+                    <span className={styles.usageTrack} aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className={styles.jobCounts}>{Object.entries(counts).map(([status, count]) => <span key={status}>{status} {count}</span>)}</div>
+            {usagePartial ? <div className={styles.partial}>PARTIAL · Missing categories were not reported.</div> : null}
           </div>
         </ScrollViewport>
       </aside>
@@ -499,27 +732,51 @@ export function VisualMode({ timeline, now, onOpenMessage }: VisualModeProps) {
         </div>
       ) : null}
 
-      {selectedRecord ? (
-        <div className={styles.detailBackdrop} data-visual-overlay onPointerDown={(event) => {
-          if (event.target === event.currentTarget) setSelectedRecord(null);
-        }}>
-          <section className={styles.detailPanel} role="dialog" aria-modal="true" aria-label={selectedRecord.title}>
+      {selectedDetail ? (
+        <div
+          ref={detailBackdropRef}
+          className={styles.detailBackdrop}
+          data-visual-overlay
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) closeDetail();
+          }}
+        >
+          <section ref={detailPanelRef} className={styles.detailPanel} role="dialog" aria-modal="true" aria-label={detailTitle} tabIndex={-1}>
             <div className={styles.detailHead}>
-              <div><span>{selectedRecord.kind.toUpperCase()}</span><strong>{selectedRecord.title}</strong></div>
-              <button type="button" onClick={() => setSelectedRecord(null)}>CLOSE</button>
+              <div><span>{detailKind.toUpperCase()}</span><strong>{detailTitle}</strong></div>
+              <button type="button" data-detail-close onClick={closeDetail}>CLOSE</button>
             </div>
-            <ScrollViewport className={styles.detailScroll}>
-              <pre>{selectedRecord.body || "No content reported."}</pre>
-            </ScrollViewport>
-            {selectedRecord.objectId ? (
+            <ScrollViewport className={styles.detailScroll}><pre>{detailBody}</pre></ScrollViewport>
+            {selectedDetail.type === "record" && selectedDetail.record.attachments.length > 0 ? (
+              <div className={styles.detailAttachments}>
+                {selectedDetail.record.attachments.map((attachment) => (
+                  <button
+                    type="button"
+                    key={`${attachment.name}:${attachment.uri}`}
+                    onClick={() => {
+                      useFileViewerStore.getState().open({
+                        kind: "attachment",
+                        serverId: server.id,
+                        sessionId,
+                        name: attachmentStoredName(attachment.uri, attachment.name),
+                      });
+                      closeDetail();
+                    }}
+                  >
+                    OPEN ATTACHMENT · {attachment.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {selectedDetail.type === "record" && selectedDetail.record.objectId ? (
               <button
                 type="button"
                 className={styles.locateButton}
                 onClick={() => {
-                  setSelectedObjectId(selectedRecord.objectId);
-                  const object = scene.objects.find((item) => item.id === selectedRecord.objectId);
+                  setSelectedObjectId(selectedDetail.record.objectId);
+                  const object = scene.objects.find((item) => item.id === selectedDetail.record.objectId);
                   if (object?.jobId) focusRegion(object.jobId);
-                  setSelectedRecord(null);
+                  closeDetail();
                 }}
               >
                 LOCATE OBJECT

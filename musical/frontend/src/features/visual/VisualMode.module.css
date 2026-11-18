@@ -34,23 +34,26 @@
   position: absolute;
   left: 50%;
   top: 50%;
+  z-index: 1;
   width: 1000px;
   height: 620px;
-  transform-origin: center;
-  transition: transform 180ms ease-out;
+  isolation: isolate;
+  transform: translate(-50%, -50%);
 }
 
 .ground {
   position: absolute;
-  inset: -45%;
-  background-color: var(--bg-inset);
-  background-image:
-    linear-gradient(var(--border-subtle) 1px, transparent 1px),
-    linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
-  background-size: 34px 34px;
-  box-shadow: inset 0 0 220px var(--bg-base);
-  transform: perspective(780px) rotateX(58deg) scale(1.25);
-  transform-origin: center 68%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ground line {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 .sceneObject {
@@ -76,7 +79,8 @@
   display: grid;
   justify-items: center;
   gap: 5px;
-  transform: translate(-50%, -50%) rotate(var(--camera-rotation));
+  transform: translate(-50%, -50%) scale(var(--projection-scale));
+  transform-origin: center;
 }
 
 .crystal {
@@ -84,46 +88,34 @@
   display: block;
   width: 76px;
   height: 76px;
-  overflow: hidden;
-  border: 1px solid var(--info);
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 31% 25%, var(--text-primary), transparent 8%),
-    radial-gradient(circle at 42% 40%, var(--info), var(--accent-soft) 43%, var(--bg-elevated) 74%),
-    linear-gradient(135deg, var(--accent-soft), var(--bg-inset));
-  box-shadow:
-    0 18px 16px var(--bg-base),
-    0 0 22px var(--info),
-    0 0 48px var(--accent-soft),
-    inset -12px -16px 24px var(--bg-inset);
+  overflow: visible;
+  filter: drop-shadow(0 10px 8px var(--bg-base)) drop-shadow(0 0 12px var(--info));
 }
 
-.crystalFacet {
-  position: absolute;
-  inset: 8%;
-  border: 1px solid var(--border-strong);
-  border-radius: 44% 56% 48% 52%;
-  transform: rotate(28deg);
+.crystalBody {
+  stroke: var(--info);
+  stroke-width: 1.5;
 }
 
-.crystalCore {
-  position: absolute;
-  inset: 25%;
-  border: 1px solid var(--accent);
-  transform: rotate(45deg);
-  background: var(--accent-soft);
-  box-shadow: 0 0 14px var(--accent);
+.provider .crystal {
+  filter: drop-shadow(0 12px 9px var(--bg-base)) drop-shadow(0 0 13px var(--accent));
+}
+
+.provider .crystalBody {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.crystalFacets {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-opacity: .42;
+  stroke-width: .85;
 }
 
 .crystalGlint {
-  position: absolute;
-  left: 24%;
-  top: 16%;
-  width: 20%;
-  height: 10%;
-  border-radius: 50%;
-  background: var(--text-primary);
-  transform: rotate(-28deg);
+  fill: var(--text-primary);
+  opacity: .68;
 }
 
 .providerActive .crystal {
@@ -131,17 +123,17 @@
 }
 
 .providerStill .crystal {
-  filter: saturate(.72) brightness(.82);
+  opacity: .76;
 }
 
 .target .crystal {
   width: 38px;
   height: 38px;
-  box-shadow: 0 9px 9px var(--bg-base), 0 0 13px var(--info), 0 0 24px var(--accent-soft);
+  filter: drop-shadow(0 7px 6px var(--bg-base)) drop-shadow(0 0 7px var(--info));
 }
 
-.targetReasoning .crystal { border-color: var(--warn); }
-.targetTool .crystal { border-color: var(--ok); }
+.targetReasoning .crystalBody { stroke: var(--warn); }
+.targetTool .crystalBody { stroke: var(--ok); }
 
 .selectedObject .crystal {
   outline: 2px solid var(--text-primary);
@@ -188,9 +180,20 @@
 .flyingCube {
   position: absolute;
   display: block;
+  padding: 0;
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   box-shadow: 0 0 6px var(--accent);
+}
+
+.surfaceCube {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.surfaceCube:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 .flyingCube {
@@ -211,11 +214,25 @@
   position: absolute;
   left: 50%;
   top: 548px;
-  transform: translateX(-50%) rotate(var(--camera-rotation));
+  transform: translateX(-50%);
   color: var(--warn);
   font-family: var(--font-mono);
   font-size: 8px;
   letter-spacing: .8px;
+}
+
+.chunkUnavailable {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
 }
 
 .cameraControls,
@@ -523,6 +540,25 @@
 .detailScroll pre { margin: 0; padding: 16px; color: var(--text-secondary); font-family: var(--font-body); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .locateButton { align-self: flex-end; margin: 10px 12px 12px; border-color: var(--border-strong); color: var(--accent); }
 
+.detailAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  padding: 0 12px 12px;
+}
+
+.detailAttachments button {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-inset);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  cursor: pointer;
+}
+
 .narrowTabs { display: none; }
 
 @keyframes crystal-pulse {
@@ -571,6 +607,5 @@
   .flyingCube,
   .recordCardNew { animation: none; }
   .flyingCube { display: none; }
-  .world,
   .recordCard { transition: none; }
 }

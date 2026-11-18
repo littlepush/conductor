@@ -766,3 +766,37 @@ async def test_events_paging_after_seq(podium_config) -> None:
                 f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}/events"
             ) as resp:
                 assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_recent_message_chunks_returns_tail_in_event_order(podium_config) -> None:
+    """The chunk endpoint skips other events and returns the newest chunk tail."""
+    async with running_podium(fake_config(podium_config)) as pod:
+        created = await create_session_http(pod)
+        session_id, turn_id = created["session_id"], created["turn_id"]
+        for i in range(5):
+            await pod.store.insert_event(
+                event_id=f"chunk_{i}",
+                turn_id=turn_id,
+                session_id=session_id,
+                event="message_chunk",
+                ts=f"2026-10-16T00:00:0{i}.000Z",
+                payload={"n": i},
+            )
+            await pod.store.insert_event(
+                event_id=f"notice_{i}",
+                turn_id=turn_id,
+                session_id=session_id,
+                event="notice",
+                ts=f"2026-10-16T00:00:0{i}.500Z",
+                payload={"n": i},
+            )
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/chunks?limit=2"
+            ) as resp,
+        ):
+            assert resp.status == 200
+            body = await resp.json()
+            assert [item["event_id"] for item in body["items"]] == ["chunk_3", "chunk_4"]

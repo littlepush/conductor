@@ -328,9 +328,9 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 ## S2.11 Visual 执行视图
 
-会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取时间线 store，不建立第二套订阅：运行中的 job 在各自执行区域中央显示 provider 晶球，Message / Reasoning / Tool 是外围晶球，带 `job_id` 与 `message_id` 的 `message_chunk` 决定发射者、目标和球面方块。左侧 Messages 读取整个会话的输入、输出、工具、产物、人工请求与最终回复，卡片可打开完整正文并定位对象；右侧 Turn info 显示真实耗时、token 分类条形图和 job 数量。普通状态复用同一 Composer 并覆盖在完整场景上方，因此草稿、附件、SEND / QUEUE / STOP 与 Message 一致；等待人工时不渲染 Composer，只提供请求数量与 Open Message，返回后定位原人工交互。
+会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取时间线 store，不建立第二套订阅：地面、晶球与输出块共用透视相机；运行中的 provider job 在各自执行区域中央显示晶球，Message / Reasoning / Tool 是外围晶球，`job_id`、subagent 与 `message_id` 共同决定消息对象身份以及 `message_chunk` 的发射者、目标和球面方块。每个区域最多完整显示 8 个外围对象，同一步骤不无限保留旧 job。左侧 Messages 主动装载整个会话各 turn 的历史，展示原始输入、附件、非文本块、输出、工具、产物、人工请求与最终回复；卡片可打开完整正文并定位对象，阅读位置、跟随状态与未读数在视图切换后恢复。右侧 Turn info 显示真实耗时、token 分类条形图和 job 数量。普通状态复用同一 Composer 并覆盖在完整场景上方，因此草稿、附件、SEND / QUEUE / STOP 与 Message 一致；等待人工时不渲染 Composer，只提供请求数量与 Open Message，返回后定位原人工交互。
 
-服务端保留闭合消息的 chunk 事件，并在实时 event 帧与历史 event 条目上携带 job 归属；聚合 message 同样返回 `job_id`。终态快照装载后仍读取真实 `message_chunk`，没有历史块时不根据聚合正文生成块。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。切换视图不重新创建时间线 store，也不重播已存在块。场景提供 Focus、Overview、Fit、Follow live 和键盘对象选择；窄屏使用两个可切换抽屉。实现与定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`、`S2.11.2-visual-narrow.png`。
+服务端保留闭合消息的 chunk 事件，并在实时 event 帧与历史 event 条目上携带 job 归属；聚合 message 同样返回 `job_id`。终态快照装载后通过 recent chunks 接口读取最新 512 个真实 `message_chunk`，不会因长时间输出只恢复早期块。没有历史块时显示 `Chunk history unavailable`，不根据聚合正文生成块；球面块可以打开完整事件详情。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。切换视图不重新创建时间线 store，也不重播已存在块。场景提供 Focus、Overview、Fit、Follow live 和键盘对象选择；详情弹窗限制键盘焦点并在关闭后恢复焦点；窄屏使用两个可切换抽屉。实现与定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`、`S2.11.2-visual-narrow.png`。
 
 ## 视觉对比
 

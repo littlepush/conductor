@@ -40,6 +40,10 @@ describe("save / selectInstanceUi", () => {
       inspectorTab: null,
       inspectorScroll: 0,
       composerFocused: false,
+      visualRecordScroll: 0,
+      visualFollowingRecords: true,
+      visualUnreadRecords: 0,
+      visualNewestRecordAt: null,
     });
   });
 
@@ -96,10 +100,12 @@ describe("saveScrollThrottled / flushScroll", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 111);
     saveScrollThrottled(KEY_A, "inspectorScroll", 222);
+    saveScrollThrottled(KEY_A, "visualRecordScroll", 333);
     vi.advanceTimersByTime(SCROLL_SAVE_THROTTLE_MS);
     const ui = selectInstanceUi(useInstanceUiStore.getState(), KEY_A);
     expect(ui.timelineScroll).toBe(111);
     expect(ui.inspectorScroll).toBe(222);
+    expect(ui.visualRecordScroll).toBe(333);
   });
 
   it("flushScroll 立即写入并取消计时器", () => {

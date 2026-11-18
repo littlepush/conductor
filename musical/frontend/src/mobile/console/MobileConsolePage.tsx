@@ -254,7 +254,15 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       {terminalOpen ? <MobileTerminalDock /> : null}
       {showTimeline && viewMode === "visual" ? (
         <div className={styles.visualStage}>
-          <VisualMode timeline={timeline} now={visualNow} onOpenMessage={openWaitingMessage} />
+          <VisualMode
+            timeline={timeline}
+            now={visualNow}
+            onOpenMessage={openWaitingMessage}
+            server={server}
+            sessionId={sid as string}
+            instanceKey={uiKey}
+            enableHistoryLoad={fixtureTimeline === null}
+          />
           {!visualWaiting ? (
             <div className={styles.visualComposer} data-visual-overlay>
               <MobileComposer server={server} session={session} draftKey={draftKey} />

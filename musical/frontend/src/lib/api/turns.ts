@@ -166,6 +166,19 @@ export function listEvents(
   );
 }
 
+/** Return the newest real message chunks in their original event order. */
+export function listRecentMessageChunks(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  limit = 512,
+): Promise<{ items: StoredEvent[] }> {
+  return get<{ items: StoredEvent[] }>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/chunks?limit=${limit}`,
+  );
+}
+
 /** GET …/snapshot 的返回（终态 turn 的记录快照，结构化最终状态）。 */
 export interface TurnSnapshot {
   /** 每个工具调用一条最终快照（快照字段 + job_id / step_id / subagent 归属） */

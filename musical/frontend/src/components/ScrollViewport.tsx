@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, UIEventHandler } from "react";
 
 import styles from "./ScrollViewport.module.css";
 
@@ -14,13 +14,14 @@ const FADE_DELAY_MS = 1000;
 interface ScrollViewportProps {
   children: ReactNode;
   className?: string;
+  onScroll?: UIEventHandler<HTMLDivElement>;
   /** Height cap in pixels: the viewport grows with its content up to the cap
    * and then scrolls (used by max-height containers such as banner snapshot
    * blocks). Without it the viewport fills its parent's height. */
   maxHeight?: number;
 }
 
-export function ScrollViewport({ children, className, maxHeight }: ScrollViewportProps) {
+export function ScrollViewport({ children, className, maxHeight, onScroll }: ScrollViewportProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -69,9 +70,10 @@ export function ScrollViewport({ children, className, maxHeight }: ScrollViewpor
     };
   }, [syncThumb]);
 
-  const handleScroll = () => {
+  const handleScroll: UIEventHandler<HTMLDivElement> = (event) => {
     syncThumb();
     reveal();
+    onScroll?.(event);
   };
 
   const onThumbPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {

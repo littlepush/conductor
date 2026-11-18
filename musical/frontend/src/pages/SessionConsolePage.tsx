@@ -347,7 +347,15 @@ function SessionConsoleInstance({
       />
       {showTimeline && viewMode === "visual" ? (
         <div className={styles.visualStage}>
-          <VisualMode timeline={visualTimeline} now={visualNow} onOpenMessage={openWaitingMessage} />
+          <VisualMode
+            timeline={visualTimeline}
+            now={visualNow}
+            onOpenMessage={openWaitingMessage}
+            server={server}
+            sessionId={sid as string}
+            instanceKey={uiKey}
+            enableHistoryLoad={fixtureTimeline === null}
+          />
           {!visualWaiting ? (
             <div className={styles.visualComposer} data-visual-overlay>
               <Composer server={server} session={effectiveSession} draftKey={draftKey} />

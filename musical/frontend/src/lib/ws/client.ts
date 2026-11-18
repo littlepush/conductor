@@ -11,6 +11,7 @@ import {
   getTurnSnapshot,
   isTerminalTurnStatus,
   listEvents,
+  listRecentMessageChunks,
   listTurnMessages,
   listTurns,
   type TurnSnapshot,
@@ -549,9 +550,9 @@ class ServerWsConnection {
    * 终态 / 进行中分道（2026-11-04 用户反馈：终态 turn 不需要逐补丁重放，
    * 终态记录应是独立接口而不是在 events 上叠过滤参数）：
    * - 终态 turn：GET …/snapshot 一次拿结构化最终状态（tool_calls 每调用一条
-   *   最终快照、usage 采样、human_requests），再从 events 补回 message_chunk。
-   *   快照不含原始输出块，而 Visual 必须按真实事件恢复块，不得按正文长度生成。
-   *   旧版 podium 没有这个端点（404）时回退 events 全量重放。
+   *   最终快照、usage 采样、human_requests），再从 recent chunks 端点补回最新
+   *   512 个 message_chunk。快照不含原始输出块，而 Visual 必须按真实事件恢复块，
+   *   不得按正文长度生成。旧版 podium 没有相关端点（404）时回退 events 全量重放。
    * - 进行中的 turn：events 全量重放——断线期间的流式文本只在 chunk 事件里，
    *   状态补丁的时序合成也依赖逐补丁到达。
    */
@@ -566,6 +567,11 @@ class ServerWsConnection {
     if (isTerminalTurnStatus(turn.status)) {
       snapshotLoaded = await this.syncTurnSnapshot(sessionId, turn, batch);
       // snapshot 不可用（旧版 podium 404 等）：回退原始事件全量重放
+    }
+
+    if (snapshotLoaded && await this.syncRecentChunks(subscription, sessionId, turn, batch)) {
+      await this.syncTurnMessages(subscription, sessionId, turn, batch);
+      return;
     }
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -596,6 +602,31 @@ class ServerWsConnection {
     }
 
     await this.syncTurnMessages(subscription, sessionId, turn, batch);
+  }
+
+  private async syncRecentChunks(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<boolean> {
+    try {
+      const chunks = await listRecentMessageChunks(this.server, sessionId, turn.turn_id, 512);
+      const fresh = this.deduperFor(subscription, turn.turn_id).mergeBackfill(chunks.items);
+      if (fresh.length > 0) {
+        batch(
+          fresh.map((stored) => ({
+            frame: "event",
+            turn_id: turn.turn_id,
+            job_id: stored.job_id,
+            event: stored.payload as BatonEvent,
+          }) as ClientFrame),
+        );
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**

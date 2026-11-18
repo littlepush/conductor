@@ -2595,6 +2595,26 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def list_recent_message_chunks(
+        self,
+        turn_id: str,
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Return the newest message chunks in ascending event order."""
+        sql = """
+            SELECT * FROM (
+                SELECT * FROM events
+                WHERE turn_id = ? AND event = 'message_chunk'
+                ORDER BY seq DESC
+                LIMIT ?
+            )
+            ORDER BY seq
+        """
+        async with self._conn.execute(sql, (turn_id, limit)) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
     async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
         """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
 

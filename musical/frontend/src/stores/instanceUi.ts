@@ -43,6 +43,11 @@ export interface InstanceUi {
   inspectorScroll: number;
   /** 实例隐藏前焦点是否在输入区（切回时恢复焦点，方案 §4.5 / G13） */
   composerFocused: boolean;
+  /** Visual record list reading state, retained across Message / Visual switches. */
+  visualRecordScroll: number;
+  visualFollowingRecords: boolean;
+  visualUnreadRecords: number;
+  visualNewestRecordAt: string | null;
 }
 
 const DEFAULT_INSTANCE_UI: InstanceUi = {
@@ -51,6 +56,10 @@ const DEFAULT_INSTANCE_UI: InstanceUi = {
   inspectorTab: null,
   inspectorScroll: 0,
   composerFocused: false,
+  visualRecordScroll: 0,
+  visualFollowingRecords: true,
+  visualUnreadRecords: 0,
+  visualNewestRecordAt: null,
 };
 
 interface InstanceUiState {
@@ -89,7 +98,7 @@ export const useInstanceUiStore = create<InstanceUiState>((set, get) => ({
 export const SCROLL_SAVE_THROTTLE_MS = 200;
 
 /** 可节流的滚动通道。 */
-export type ScrollChannel = "timelineScroll" | "inspectorScroll";
+export type ScrollChannel = "timelineScroll" | "inspectorScroll" | "visualRecordScroll";
 
 const scrollTimers = new Map<string, number>();
 const pendingScroll = new Map<string, number>();
@@ -100,7 +109,7 @@ function timerKey(channel: ScrollChannel, key: string): string {
 
 /** 丢弃某实例键两个通道全部挂起中的滚动写入（clear 时调用）。 */
 function dropPendingScroll(key: string): void {
-  for (const channel of ["timelineScroll", "inspectorScroll"] as const) {
+  for (const channel of ["timelineScroll", "inspectorScroll", "visualRecordScroll"] as const) {
     const tKey = timerKey(channel, key);
     const timer = scrollTimers.get(tKey);
     if (timer !== undefined) {
