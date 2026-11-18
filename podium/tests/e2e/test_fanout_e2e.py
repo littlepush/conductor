@@ -119,9 +119,11 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         by_name = {a["name"]: a for a in arts["items"]}
         assert by_name["plan_a.step_response"]["content"] == "方案 A 全文"
         assert by_name["plan_b.step_response"]["content"] == "方案 B 全文"
-        # The activation registry: the two targets of the fan-out wave (wave 1) + judge's two arrivals (one row each)
+        # The activation registry: the turn-start activation for brief, the two
+        # fan-out targets, and judge's two arrivals.
         rows = await pod.store.list_job_activations_by_turn(turn_id)
         assert [(r["target_step_id"], r["wave_seq"], r["state"]) for r in rows] == [
+            ("brief", 0, "entered"),
             ("plan_a", 1, "entered"),
             ("plan_b", 1, "entered"),
             ("judge", 1, "entered"),

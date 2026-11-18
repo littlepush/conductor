@@ -32,6 +32,7 @@ from podium.conductor.human_request import (
 from podium.conductor.input_protocol import (
     ORIGINAL_REQUIREMENT_ARTIFACT,
     TURN_INPUT_SOURCE_USER,
+    original_requirement_declarations,
     validate_startup_paths,
     validate_turn_input_source,
 )
@@ -2470,31 +2471,32 @@ class Store:
         path_index: int,
         paths: list[list[str]],
         created_at: str,
-    ) -> list[dict[str, int]]:
+    ) -> list[int]:
         """Replace one unclaimed path with the branches created before an agent.
 
         The first branch keeps the existing path identity. Additional branches
-        receive new path rows and therefore independent activation identities.
+        receive new path rows. Their receiving activation is recorded later,
+        when each path reaches its first agent.
         """
         validate_startup_paths(paths)
         if isinstance(path_index, bool) or not isinstance(path_index, int) or path_index < 0:
             raise ValueError("startup path index must be a non-negative integer")
         async with self._atomic_write() as conn:
             async with conn.execute(
-                "SELECT id, input_activation_id FROM turn_startup_paths"
+                "SELECT input_activation_id FROM turn_startup_paths"
                 " WHERE turn_id = ? AND path_index = ?",
                 (turn_id, path_index),
             ) as cursor:
                 source = await cursor.fetchone()
             if source is None:
                 raise ValueError("startup path does not exist")
-            if source[1] is not None:
+            if source[0] is not None:
                 raise ValueError("startup path already has an input activation")
             await conn.execute(
                 "UPDATE turn_startup_paths SET path_json = ? WHERE turn_id = ? AND path_index = ?",
                 (json.dumps(paths[0], ensure_ascii=False), turn_id, path_index),
             )
-            results = [{"path_index": path_index, "activation_id": int(source[0])}]
+            results = [path_index]
             async with conn.execute(
                 "SELECT COALESCE(MAX(path_index), -1) FROM turn_startup_paths WHERE turn_id = ?",
                 (turn_id,),
@@ -2511,7 +2513,7 @@ class Store:
                         created_at,
                     ),
                 )
-                results.append({"path_index": next_index, "activation_id": int(cursor.lastrowid)})
+                results.append(next_index)
                 next_index += 1
         return results
 
@@ -2537,6 +2539,15 @@ class Store:
             or activation_id < 1
         ):
             raise ValueError("startup input activation id must be a positive integer")
+        async with self._conn.execute(
+            "SELECT target_step_id FROM job_activations WHERE id = ? AND turn_id = ?",
+            (activation_id, turn_id),
+        ) as cursor:
+            activation = await cursor.fetchone()
+        if activation is None:
+            raise ValueError("startup input activation does not exist in this turn")
+        if activation[0] != path[-1]:
+            raise ValueError("startup input activation target must match the path's last step")
         path_json = json.dumps(path, ensure_ascii=False)
         cursor = await self._conn.execute(
             "UPDATE turn_startup_paths SET path_json = ?, input_activation_id = ?"
@@ -2554,6 +2565,29 @@ class Store:
         )
         await self._commit()
         return cursor.rowcount == 1
+
+    async def create_startup_job_activation(
+        self,
+        *,
+        turn_id: str,
+        seq: int,
+        wave_seq: int,
+        target_step_id: str,
+        created_at: str,
+    ) -> int:
+        """Create the activation for a starting path that begins at an agent.
+
+        A routed path already has an activation created by its preceding step.
+        This method supplies the equivalent registration only when the agent
+        is the first executed step and therefore has no preceding job.
+        """
+        cursor = await self._conn.execute(
+            "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
+            " target_step_id, state, created_at) VALUES (?, ?, ?, '', ?, 'pending', ?)",
+            (turn_id, seq, wave_seq, target_step_id, created_at),
+        )
+        await self._commit()
+        return int(cursor.lastrowid)
 
     # ---- job_transitions (transition decision audit, §7) ----
 
@@ -3521,6 +3555,7 @@ class Store:
                     bodies[str(stored_name)] = parsed
 
             if original_name is None:
+                allowed_original_requirement_declarations = frozenset()
                 if original is not None:
                     raise TemplateWriteError(
                         "original_content_invalid",
@@ -3543,6 +3578,9 @@ class Store:
                         "template_changed",
                         "This template changed. Reload it before saving.",
                     )
+                allowed_original_requirement_declarations = original_requirement_declarations(
+                    current_body
+                )
 
             overlay = dict(bodies)
             if original_name is not None:
@@ -3553,6 +3591,9 @@ class Store:
                 body,
                 ref_loader=overlay.get,
                 agent_ids_by_provider=agent_ids_by_provider,
+                allowed_original_requirement_declarations=(
+                    allowed_original_requirement_declarations
+                ),
             )
             if errors:
                 raise TemplateWriteError(
@@ -3614,10 +3655,18 @@ class Store:
             for parent_name in sorted(parent_names):
                 parent_body = overlay[parent_name]
                 parent_errors, _, parent_issues = validate_template_issue_report(
-                    parent_body, ref_loader=overlay.get
+                    parent_body,
+                    ref_loader=overlay.get,
+                    allowed_original_requirement_declarations=(
+                        original_requirement_declarations(bodies[parent_name])
+                    ),
                 )
                 previous_errors, _, _ = validate_template_issue_report(
-                    bodies.get(parent_name, parent_body), ref_loader=bodies.get
+                    bodies.get(parent_name, parent_body),
+                    ref_loader=bodies.get,
+                    allowed_original_requirement_declarations=(
+                        original_requirement_declarations(bodies[parent_name])
+                    ),
                 )
                 new_errors = [error for error in parent_errors if error not in set(previous_errors)]
                 if new_errors:

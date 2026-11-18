@@ -60,6 +60,10 @@ from podium.conductor.human_request import (
     SUPPORTED_ON_HUMAN_REQUEST_MODES,
     first_enum_entry,
 )
+from podium.conductor.input_protocol import (
+    ORIGINAL_REQUIREMENT_ARTIFACT,
+    original_requirement_declarations,
+)
 from podium.conductor.resume import (
     SUPPORTED_ON_ABNORMAL_EXIT_MODES,
 )
@@ -1702,6 +1706,7 @@ def validate_template(
     *,
     agent_ids_by_provider: dict[str, list[str]] | None = None,
     ref_loader: Any = None,
+    allowed_original_requirement_declarations: frozenset[str] | None = None,
 ) -> None:
     """Validate a v4 template or raise TemplateInvalid with all static errors.
 
@@ -1718,6 +1723,14 @@ def validate_template(
     if not isinstance(body, dict):
         errors.append(f"the template must be a JSON object, got {_type_name(body)}")
         raise TemplateInvalid(list(errors), errors.issues)
+
+    allowed_declarations = allowed_original_requirement_declarations or frozenset()
+    if original_requirement_declarations(body) - allowed_declarations:
+        errors.set_location(path=[])
+        errors.append(
+            f"artifact name {ORIGINAL_REQUIREMENT_ARTIFACT!r} is reserved for the"
+            " built-in original requirement"
+        )
 
     # ---- template name (the __ prefix is reserved for the system implicit-template namespace) ----
     errors.set_location(path=["name"], field="name")
@@ -2503,12 +2516,14 @@ def validate_template_report(
     *,
     agent_ids_by_provider: dict[str, list[str]] | None = None,
     ref_loader: Any = None,
+    allowed_original_requirement_declarations: frozenset[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """The validation report of the API layer: (errors, warnings) — errors do not raise."""
     errors, warnings, _ = validate_template_issue_report(
         body,
         agent_ids_by_provider=agent_ids_by_provider,
         ref_loader=ref_loader,
+        allowed_original_requirement_declarations=allowed_original_requirement_declarations,
     )
     return errors, warnings
 
@@ -2518,10 +2533,16 @@ def validate_template_issue_report(
     *,
     agent_ids_by_provider: dict[str, list[str]] | None = None,
     ref_loader: Any = None,
+    allowed_original_requirement_declarations: frozenset[str] | None = None,
 ) -> tuple[list[str], list[str], list[dict[str, Any]]]:
     """Return errors, warnings, and issues emitted directly by the validation rules."""
     try:
-        validate_template(body, agent_ids_by_provider=agent_ids_by_provider, ref_loader=ref_loader)
+        validate_template(
+            body,
+            agent_ids_by_provider=agent_ids_by_provider,
+            ref_loader=ref_loader,
+            allowed_original_requirement_declarations=allowed_original_requirement_declarations,
+        )
     except TemplateInvalid as exc:
         return exc.errors, [], exc.issues
     computed = compute_warnings(body)

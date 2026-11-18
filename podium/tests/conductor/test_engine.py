@@ -303,9 +303,12 @@ async def test_startup_path_records_first_agent_activation(store) -> None:
     )
 
     paths = await store.list_turn_startup_paths(turn_id)
+    activations = await store.list_job_activations_by_turn(turn_id)
     assert len(paths) == 1
     assert json.loads(paths[0]["path_json"]) == ["a"]
-    assert paths[0]["input_activation_id"] == paths[0]["id"]
+    assert len(activations) == 1
+    assert activations[0]["target_step_id"] == "a"
+    assert paths[0]["input_activation_id"] == activations[0]["id"]
 
 
 @pytest.mark.asyncio
@@ -350,9 +353,13 @@ async def test_startup_path_follows_sub_template_to_first_agent(store) -> None:
     )
 
     paths = await store.list_turn_startup_paths(turn_id)
+    activations = await store.list_job_activations_by_turn(turn_id)
+    child_activation = next(
+        activation for activation in activations if activation["target_step_id"] == "work#0#write"
+    )
     assert len(paths) == 1
     assert json.loads(paths[0]["path_json"]) == ["work", "work#0#write"]
-    assert paths[0]["input_activation_id"] == paths[0]["id"]
+    assert paths[0]["input_activation_id"] == child_activation["id"]
 
 
 @pytest.mark.asyncio
@@ -397,11 +404,18 @@ async def test_startup_fanout_records_each_first_agent(store) -> None:
     )
 
     paths = await store.list_turn_startup_paths(turn_id)
+    activations = await store.list_job_activations_by_turn(turn_id)
+    activation_by_target = {
+        activation["target_step_id"]: activation["id"] for activation in activations
+    }
     assert [json.loads(path["path_json"]) for path in paths] == [
         ["split", "left"],
         ["split", "right"],
     ]
-    assert all(path["input_activation_id"] == path["id"] for path in paths)
+    assert [path["input_activation_id"] for path in paths] == [
+        activation_by_target["left"],
+        activation_by_target["right"],
+    ]
 
 
 @pytest.mark.asyncio

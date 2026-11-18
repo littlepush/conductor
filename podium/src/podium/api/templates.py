@@ -22,6 +22,7 @@ from podium.api.errors import (
     parse_paging,
 )
 from podium.appkeys import KEY_STORE
+from podium.conductor.input_protocol import original_requirement_declarations
 from podium.conductor.subtemplate import sub_template_steps
 from podium.conductor.templates import (
     validate_template_issue_report,
@@ -262,8 +263,16 @@ async def _template_check_report(
     store = request.app[KEY_STORE]
     ref_bodies = await _reference_bodies(store, body)
     agent_ids = await _agent_ids_for_body(store, body)
+    stored_name = request.query.get("original_name") or body.get("name")
+    stored = await store.get_template(str(stored_name)) if stored_name else None
+    previous_body = json.loads(stored["body_json"]) if stored is not None else {}
     return validate_template_issue_report(
-        body, ref_loader=ref_bodies.get, agent_ids_by_provider=agent_ids
+        body,
+        ref_loader=ref_bodies.get,
+        agent_ids_by_provider=agent_ids,
+        allowed_original_requirement_declarations=(
+            original_requirement_declarations(previous_body)
+        ),
     )
 
 

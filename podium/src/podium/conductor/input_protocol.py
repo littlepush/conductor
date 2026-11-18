@@ -8,6 +8,7 @@ identity used to compare that input with the original requirement.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 TURN_INPUT_SOURCE_USER = "user"
@@ -42,6 +43,30 @@ def validate_startup_paths(paths: Any) -> None:
             raise ValueError("each startup path step must be a non-empty string")
 
 
+def original_requirement_declarations(body: dict[str, Any]) -> frozenset[str]:
+    """Identify exact declarations that use the built-in artifact name."""
+    declarations: set[str] = set()
+    declared_inputs = body.get("inputs")
+    if isinstance(declared_inputs, list) and ORIGINAL_REQUIREMENT_ARTIFACT in declared_inputs:
+        declarations.add("inputs")
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return frozenset(declarations)
+    for step_id, step in steps.items():
+        if not isinstance(step, dict):
+            continue
+        for output in step.get("outputs") or []:
+            if isinstance(output, dict) and output.get("name") == ORIGINAL_REQUIREMENT_ARTIFACT:
+                encoded = json.dumps(
+                    output,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                declarations.add(f"steps/{step_id}/outputs/{encoded}")
+    return frozenset(declarations)
+
+
 def template_declares_original_requirement(body: dict[str, Any]) -> bool:
     """Return whether a saved template owns the legacy artifact name.
 
@@ -50,15 +75,4 @@ def template_declares_original_requirement(body: dict[str, Any]) -> bool:
     ``extra_inputs`` is not ownership; that is how a step reads the built-in
     artifact in the new protocol.
     """
-    declared_inputs = body.get("inputs")
-    if isinstance(declared_inputs, list) and ORIGINAL_REQUIREMENT_ARTIFACT in declared_inputs:
-        return True
-    steps = body.get("steps")
-    if not isinstance(steps, dict):
-        return False
-    return any(
-        isinstance(output, dict) and output.get("name") == ORIGINAL_REQUIREMENT_ARTIFACT
-        for step in steps.values()
-        if isinstance(step, dict)
-        for output in (step.get("outputs") or [])
-    )
+    return bool(original_requirement_declarations(body))

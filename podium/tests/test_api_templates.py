@@ -13,6 +13,7 @@ import aiohttp
 import pytest
 
 from conftest import running_podium
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.config import Config
 from podium.ids import now_ts
 
@@ -118,6 +119,95 @@ def save_payload(
         "body": body,
         "canvas": canvas,
     }
+
+
+@pytest.mark.asyncio
+async def test_original_requirement_name_is_reserved_for_new_templates(
+    podium_config,
+) -> None:
+    body = {
+        **VALID_BODY,
+        "name": "reserved-original-requirement",
+        "steps": {
+            "a": {
+                **VALID_BODY["steps"]["a"],
+                "outputs": [
+                    {
+                        "name": ORIGINAL_REQUIREMENT_ARTIFACT,
+                        "format": {"type": "string"},
+                    }
+                ],
+            }
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        status, report = await raw_request_json("POST", f"{base}/validate", json=body)
+        assert status == 200
+        assert any("is reserved" in error for error in report["errors"])
+
+        status, error = await raw_request_json("POST", f"{base}/save", json=save_payload(body))
+        assert status == 400
+        assert error["error"]["code"] == "template_invalid"
+        assert "is reserved" in error["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_saved_legacy_original_requirement_declaration_can_be_kept(
+    podium_config,
+) -> None:
+    legacy = {
+        **VALID_BODY,
+        "name": "legacy-original-requirement",
+        "steps": {
+            "a": {
+                **VALID_BODY["steps"]["a"],
+                "outputs": [
+                    {
+                        "name": ORIGINAL_REQUIREMENT_ARTIFACT,
+                        "format": {"type": "string"},
+                    }
+                ],
+            }
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        await pod.store.insert_template(
+            name=legacy["name"],
+            body_json=json.dumps(legacy, ensure_ascii=False),
+            created_at="t0",
+            updated_at="t0",
+        )
+        base = f"{pod.base_url}/api/templates"
+        original = {"body": legacy, "canvas": None}
+        edited = json.loads(json.dumps(legacy, ensure_ascii=False))
+        edited["steps"]["a"]["config"] = "Unrelated edit"
+        status, saved = await raw_request_json(
+            "POST",
+            f"{base}/save",
+            json=save_payload(
+                edited,
+                original_name=legacy["name"],
+                original=original,
+            ),
+        )
+        assert status == 200
+        assert saved["body"]["steps"]["a"]["outputs"] == legacy["steps"]["a"]["outputs"]
+
+        changed_declaration = json.loads(json.dumps(saved["body"], ensure_ascii=False))
+        changed_declaration["steps"]["a"]["outputs"][0]["format"]["max_length"] = 50
+        status, error = await raw_request_json(
+            "POST",
+            f"{base}/save",
+            json=save_payload(
+                changed_declaration,
+                original_name=legacy["name"],
+                original={"body": saved["body"], "canvas": saved["canvas"]},
+            ),
+        )
+        assert status == 400
+        assert error["error"]["code"] == "template_invalid"
+        assert "is reserved" in error["error"]["message"]
 
 
 @pytest.mark.asyncio

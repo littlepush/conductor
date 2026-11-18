@@ -882,6 +882,31 @@ class Engine:
                     activation_id=int(marker["activation_id"]),
                 )
 
+        async def _ensure_startup_agent_activation(item: dict, step_id: str) -> None:
+            """Ensure every startup marker points at a job activation row."""
+            markers = item.get("startup_markers") or []
+            if not markers:
+                return
+            if item.get("activation_id") is None:
+                activation_seq_box["value"] += 1
+                activation_id = await self._store.create_startup_job_activation(
+                    turn_id=turn_id,
+                    seq=activation_seq_box["value"],
+                    wave_seq=item["wave_seq"],
+                    target_step_id=step_id,
+                    created_at=now_ts(),
+                )
+                item["activation_id"] = activation_id
+                ledger.register(
+                    activation_id,
+                    wave_seq=item["wave_seq"],
+                    target=step_id,
+                    state=ACTIVATION_PENDING,
+                )
+                live_activation_ids.add(activation_id)
+            for marker in markers:
+                marker.setdefault("activation_id", item["activation_id"])
+
         async def _run_branch(
             item: dict,
             merged_ids: tuple[int, ...],
@@ -1759,6 +1784,7 @@ class Engine:
                                 f"step {current_step}: no provider could be resolved",
                             ),
                         )
+                    await _ensure_startup_agent_activation(item, current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
 
                     # ---- three-part assembly (§4.1): inputs are read per the declared
@@ -2402,12 +2428,6 @@ class Engine:
                                 {
                                     "path_index": start_index,
                                     "path": json.loads(startup_path["path_json"]),
-                                    # A startup-path row reserves the stable
-                                    # logical activation identity before its
-                                    # first agent is known. The binding is
-                                    # written only after that agent's first job
-                                    # row exists.
-                                    "activation_id": startup_path["id"],
                                 }
                             ]
                         }
@@ -2565,24 +2585,23 @@ class Engine:
                                 for target, _ in target_activations
                             ]
                             if len(target_paths) == 1:
-                                split_markers = [
-                                    {
-                                        "path_index": marker["path_index"],
-                                        "activation_id": marker["activation_id"],
-                                    }
-                                ]
+                                path_indices = [marker["path_index"]]
                             elif target_paths:
-                                split_markers = await self._store.split_startup_path(
+                                path_indices = await self._store.split_startup_path(
                                     turn_id=turn_id,
                                     path_index=marker["path_index"],
                                     paths=target_paths,
                                     created_at=now_ts(),
                                 )
                             else:
-                                split_markers = []
-                            for index, split_marker in enumerate(split_markers):
+                                path_indices = []
+                            for index, path_index in enumerate(path_indices):
                                 target_startup_markers[index].append(
-                                    {**split_marker, "path": target_paths[index]}
+                                    {
+                                        "path_index": path_index,
+                                        "path": target_paths[index],
+                                        "activation_id": target_activations[index][1],
+                                    }
                                 )
                         for (target, activation_id), startup_markers in zip(
                             target_activations, target_startup_markers, strict=True

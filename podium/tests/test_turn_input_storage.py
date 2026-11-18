@@ -61,27 +61,41 @@ async def test_turn_writes_original_requirement_and_startup_paths(tmp_path: Path
         ["parallel_start"],
     ]
     assert [item["input_activation_id"] for item in paths] == [None, None]
-    assert await store.set_startup_input_activation(
+    first_activation_id = await store.create_startup_job_activation(
         turn_id="tn_original",
-        path_index=0,
-        path=["entry", "first_agent"],
-        activation_id=41,
+        seq=1,
+        wave_seq=0,
+        target_step_id="first_agent",
+        created_at="t1",
+    )
+    other_activation_id = await store.create_startup_job_activation(
+        turn_id="tn_original",
+        seq=2,
+        wave_seq=0,
+        target_step_id="other_agent",
+        created_at="t1",
     )
     assert await store.set_startup_input_activation(
         turn_id="tn_original",
         path_index=0,
         path=["entry", "first_agent"],
-        activation_id=41,
+        activation_id=first_activation_id,
+    )
+    assert await store.set_startup_input_activation(
+        turn_id="tn_original",
+        path_index=0,
+        path=["entry", "first_agent"],
+        activation_id=first_activation_id,
     )
     assert not await store.set_startup_input_activation(
         turn_id="tn_original",
         path_index=0,
         path=["entry", "other_agent"],
-        activation_id=42,
+        activation_id=other_activation_id,
     )
     paths = await store.list_turn_startup_paths("tn_original")
     assert json.loads(paths[0]["path_json"]) == ["entry", "first_agent"]
-    assert paths[0]["input_activation_id"] == 41
+    assert paths[0]["input_activation_id"] == first_activation_id
 
     await store.insert_turn(
         turn_id="tn_restart",
