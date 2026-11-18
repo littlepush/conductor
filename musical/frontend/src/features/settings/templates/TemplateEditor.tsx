@@ -1228,7 +1228,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const templateFields = new Set([
     "name",
     "entry",
-    "inputs",
     "final_response",
     "timeout_seconds",
     "max_parallel",

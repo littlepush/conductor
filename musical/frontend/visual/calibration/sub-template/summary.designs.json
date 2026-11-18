@@ -38,8 +38,8 @@
   {
     "name": "S3.3.8",
     "status": "pass",
-    "ratio": 0.00944,
-    "diffCount": 1453,
+    "ratio": 0.00887,
+    "diffCount": 1365,
     "budget": 0.01,
     "deviation": null,
     "structure": "pass"
