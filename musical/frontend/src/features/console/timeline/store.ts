@@ -43,6 +43,7 @@ interface EnrichOptions {
   force: boolean;
   live: boolean;
   markEnriched: boolean;
+  settleForJobIds?: string[];
 }
 
 interface TimelineStoreState {
@@ -454,18 +455,27 @@ function enrichTurn(
   turnId: string,
   options: EnrichOptions,
 ): void {
-  const { force, live, markEnriched } = options;
+  const { force, live, markEnriched, settleForJobIds = [] } = options;
   const key = turnKey(server.id, sessionId, turnId);
   if (!force && get().enriched[key]) {
     return;
   }
   if (get().enrichInflight[key]) {
     const current = get().enrichQueued[key];
+    const mergedSettleForJobIds = [
+      ...new Set([
+        ...(current?.settleForJobIds ?? []),
+        ...settleForJobIds,
+      ]),
+    ];
     const queued = current
       ? {
           force: current.force || force,
           live: current.live || live,
           markEnriched: current.markEnriched || markEnriched,
+          ...(mergedSettleForJobIds.length > 0
+            ? { settleForJobIds: mergedSettleForJobIds }
+            : {}),
         }
       : options;
     set({ enrichQueued: { ...get().enrichQueued, [key]: queued } });
@@ -474,18 +484,40 @@ function enrichTurn(
   set({ enrichInflight: { ...get().enrichInflight, [key]: true } });
   void (async () => {
     try {
-      const [artifacts, transitions] = await Promise.all([
-        listArtifacts(server, sessionId, turnId),
-        listTransitions(server, sessionId, turnId),
-      ]);
-      const sessionKeyFull = sessionKey(server.id, sessionId);
-      const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-      let next = setArtifacts(current, turnId, artifacts.items, live);
-      next = setTransitions(next, turnId, transitions.items);
-      set({
-        sessions: { ...get().sessions, [sessionKeyFull]: next },
-        ...(markEnriched ? { enriched: { ...get().enriched, [key]: true as const } } : {}),
-      });
+      // The terminal job frame can arrive before its artifacts and transition
+      // are saved. A transition from the completed step is the server's record
+      // that post-processing has finished, so retry only while that record is
+      // absent. The fixed delays limit requests when a turn cannot advance.
+      const retryDelays = settleForJobIds.length > 0 ? [50, 150, 400, 1_000] : [];
+      for (let attempt = 0; ; attempt += 1) {
+        const [artifacts, transitions] = await Promise.all([
+          listArtifacts(server, sessionId, turnId),
+          listTransitions(server, sessionId, turnId),
+        ]);
+        const sessionKeyFull = sessionKey(server.id, sessionId);
+        const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
+        let next = setArtifacts(current, turnId, artifacts.items, live);
+        next = setTransitions(next, turnId, transitions.items);
+        set({
+          sessions: { ...get().sessions, [sessionKeyFull]: next },
+          ...(markEnriched
+            ? { enriched: { ...get().enriched, [key]: true as const } }
+            : {}),
+        });
+        const settledJobIds = new Set(
+          transitions.items.flatMap((record) => {
+            const detail = record.detail && typeof record.detail === "object"
+              ? record.detail as Record<string, unknown>
+              : null;
+            return detail?.job_status === "completed" ? [record.from_job_id] : [];
+          }),
+        );
+        const settled = settleForJobIds.every((jobId) => settledJobIds.has(jobId));
+        if (settled || attempt >= retryDelays.length) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      }
     } catch {
       // A queued request still runs after a failed request, so a later state change can recover.
     } finally {
@@ -513,14 +545,10 @@ function maybeEnrich(
   server: ServerEntry,
   sessionId: string,
   turnId: string,
-  job: Pick<Job, "kind" | "provider" | "status" | "step_type">,
+  job: Job,
   live: boolean,
 ): void {
   const entry = get().sessions[sessionKey(server.id, sessionId)]?.turns[turnId];
-  const cacheKey = turnKey(server.id, sessionId, turnId);
-  const hasPriorRead = Boolean(
-    get().enrichInflight[cacheKey] || get().enriched[cacheKey],
-  );
   const isSubTemplateParent = job.step_type === "sub_template"
     || job.kind === "sub_template"
     || job.provider === "sub_template";
@@ -537,33 +565,33 @@ function maybeEnrich(
       return typeof detail?.sub_call === "string";
     });
   }) ?? false;
-  let requestedIdentity = false;
   if (!isSubTemplateParent && unresolvedRunningCall) {
     enrichTurn(set, get, server, sessionId, turnId, {
       force: true,
       live,
       markEnriched: false,
     });
-    requestedIdentity = true;
   }
   if (!isJobTerminal(job.status)) {
-    const followsPriorRead = job.status === "running" || job.status === "waiting_human";
-    // A live running or waiting event follows storage of the previous job's
-    // post-completion result. Read again if the earlier request may have been early.
-    if (live && !requestedIdentity && followsPriorRead && hasPriorRead) {
-      enrichTurn(set, get, server, sessionId, turnId, {
-        force: true,
-        live,
-        markEnriched: false,
-      });
-    }
     return;
   }
   if (job.kind === "formatter" || isSubTemplateParent) {
+    const formatterParent = job.kind === "formatter"
+      ? [...(entry?.jobs ?? [])].reverse().find((candidate) => (
+          candidate.kind === "step"
+          && candidate.step_id === job.step_id
+          && candidate.iteration === job.iteration
+          && (candidate.seq ?? -1) < (job.seq ?? Number.MAX_SAFE_INTEGER)
+        ))
+      : null;
+    const settleForJobId = job.status === "completed"
+      ? isSubTemplateParent ? job.job_id : formatterParent?.job_id
+      : null;
     enrichTurn(set, get, server, sessionId, turnId, {
       force: true,
       live,
       markEnriched: true,
+      ...(live && settleForJobId ? { settleForJobIds: [settleForJobId] } : {}),
     });
     return;
   }
