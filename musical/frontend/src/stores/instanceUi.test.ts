@@ -44,6 +44,9 @@ describe("save / selectInstanceUi", () => {
       visualFollowingRecords: true,
       visualUnreadRecords: 0,
       visualNewestRecordAt: null,
+      visualCamera: { zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 },
+      visualFollowLive: true,
+      visualSelectedObjectId: null,
     });
   });
 
@@ -56,6 +59,19 @@ describe("save / selectInstanceUi", () => {
     expect(a.timelineScroll).toBe(300);
     expect(a.inspectorTab).toBe("files");
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_B).timelineScroll).toBe(50);
+  });
+
+  it("retains the Visual camera, follow mode, and selected object", () => {
+    useInstanceUiStore.getState().save(KEY_A, {
+      visualCamera: { zoom: 1.1, yaw: 28, pitch: 42, panX: 60, panY: -12 },
+      visualFollowLive: false,
+      visualSelectedObjectId: "message:jb_1:main:m_1:message",
+    });
+    expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual(expect.objectContaining({
+      visualCamera: { zoom: 1.1, yaw: 28, pitch: 42, panX: 60, panY: -12 },
+      visualFollowLive: false,
+      visualSelectedObjectId: "message:jb_1:main:m_1:message",
+    }));
   });
 });
 

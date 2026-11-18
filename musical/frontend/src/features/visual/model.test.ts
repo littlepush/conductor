@@ -9,6 +9,8 @@ import {
   chunkAppearance,
   completedRecords,
   currentUserInput,
+  missingChunkHistoryCount,
+  overflowObjectId,
   projectWorldPoint,
   usageRows,
   visualChunks,
@@ -164,6 +166,27 @@ describe("Visual mode model", () => {
     const scene = buildVisualScene(makeEntry({ jobs, visualChunks: visual }));
     expect(scene.regions.map((region) => region.job.job_id)).toEqual(["jb_new"]);
     expect(scene.objects).toHaveLength(8);
+    expect(scene.objects.some((object) => object.id === overflowObjectId("jb_new"))).toBe(true);
+  });
+
+  it("does not infer a tool job from the number of provider jobs", () => {
+    const scene = buildVisualScene(makeEntry({
+      jobs: [{ job_id: "jb_1", status: "running", seq: 1, provider: "kimi" } as never],
+      toolCalls: [{ tool_call_id: "tc_1", name: "read_file", title: "Read", status: "completed", job_id: null } as never],
+    }));
+    expect(scene.objects.find((object) => object.id === "tool:tc_1")?.jobId).toBeNull();
+  });
+
+  it("reports missing history per completed message but ignores open messages", () => {
+    const entry = makeEntry({
+      messages: [
+        { id: 1, message_id: "m_with", role: "assistant", subagent: null, text: "A", ended_at: "2026-11-18T10:00:02Z" } as never,
+        { id: 2, message_id: "m_missing", role: "reasoning", subagent: null, text: "B", ended_at: "2026-11-18T10:00:03Z" } as never,
+        { id: 3, message_id: "m_open", role: "assistant", subagent: null, text: "C", ended_at: null } as never,
+      ],
+      visualChunks: [{ eventId: "ev_1", messageId: "m_with", jobId: null, role: "assistant", subagent: null, blockIndex: 0, text: "A", ts: "2026-11-18T10:00:02Z" }],
+    });
+    expect(missingChunkHistoryCount(entry)).toBe(1);
   });
 
   it("keeps output block size and surface placement stable", () => {
@@ -214,5 +237,31 @@ describe("Visual mode model", () => {
       attachments: [{ name: "plan.pdf", uri: "file:///uploads/plan.pdf" }],
     }));
     expect(currentUserInput(makeEntry({ turn: { ...makeEntry().turn, prompt_summary: "summary only" } }))).toBeNull();
+  });
+
+  it("keeps waiting requests out of completed records and emits one final response", () => {
+    const entry = makeEntry({
+      turn: {
+        ...makeEntry().turn,
+        status: "waiting_human",
+        response: "Same answer",
+        waiting_request: { request_id: "rq_wait" },
+      } as never,
+      humanRequestId: "rq_wait",
+      humanRequests: [
+        { requestId: "rq_wait", kind: "question", title: "Waiting", description: "Choose", options: [], ts: "2026-11-18T10:00:04Z", subagent: null, closedAt: null },
+        { requestId: "rq_closed", kind: "question", title: "Closed", description: "Done", options: [], ts: "2026-11-18T10:00:01Z", subagent: null, closedAt: "2026-11-18T10:00:02Z" },
+      ],
+      messages: [
+        { id: 1, message_id: "m_a", role: "assistant", text: "Same answer", ended_at: "2026-11-18T10:00:02Z" } as never,
+        { id: 2, message_id: "m_b", role: "assistant", text: "Same answer", ended_at: "2026-11-18T10:00:03Z" } as never,
+      ],
+    });
+    const timeline: SessionTimeline = { turns: { tn_1: entry }, order: ["tn_1"], queue: [] };
+    const records = completedRecords(timeline);
+    expect(records.filter((record) => record.kind === "final")).toHaveLength(1);
+    expect(records.find((record) => record.kind === "final")?.id).toBe("message-2");
+    expect(records.some((record) => record.id === "human-tn_1-rq_wait")).toBe(false);
+    expect(records.some((record) => record.id === "human-tn_1-rq_closed")).toBe(true);
   });
 });

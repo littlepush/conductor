@@ -337,6 +337,16 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     expect(state.turns.tn_1.visualChunks?.[511].eventId).toBe("ev_519");
   });
 
+  it("marks only active connection chunks for Visual animation", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, chunk("ev_history", "history"));
+    state = applyFrame(state, chunk("ev_live", "live"), { live: true });
+    expect(state.turns.tn_1.visualChunks).toEqual([
+      expect.objectContaining({ eventId: "ev_history", live: false }),
+      expect.objectContaining({ eventId: "ev_live", live: true }),
+    ]);
+  });
+
   it("终态消息闭合后重放真实 chunk，只恢复 Visual 块而不重建 live 文本", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });

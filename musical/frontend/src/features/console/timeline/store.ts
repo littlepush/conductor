@@ -195,7 +195,7 @@ function ingestFramesInternal(
         reachedTerminal.push(frame.turn.turn_id);
       }
     }
-    next = applyFrame(next, frame);
+    next = applyFrame(next, frame, { live });
   }
   if (next === current) {
     return;

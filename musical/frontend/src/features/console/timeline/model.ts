@@ -61,6 +61,8 @@ export interface VisualChunk {
   blockIndex: number | null;
   text: string;
   ts: string;
+  /** True only when the chunk arrived from the active connection, never from history replay. */
+  live?: boolean;
 }
 
 /**
@@ -224,7 +226,11 @@ export function isJobTerminal(status: string): boolean {
  * 全部按「按键更新的状态」消费：turn 按 turn_id、job 按 job_id、
  * message 按消息 id、tool_call 按 tool_call_id upsert，乱序/重复安全。
  */
-export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionTimeline {
+export function applyFrame(
+  state: SessionTimeline,
+  frame: ClientFrame,
+  options: { live?: boolean } = {},
+): SessionTimeline {
   switch (frame.frame) {
     case "turn":
       return upsertTurn(state, frame.turn);
@@ -233,7 +239,7 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
     case "message":
       return upsertMessage(state, frame.message);
     case "event":
-      return applyEvent(state, frame.event, frame.turn_id, frame.job_id);
+      return applyEvent(state, frame.event, frame.turn_id, frame.job_id, options.live === true);
     case "queue":
       return applyQueueFrame(state, frame);
     case "session_title":
@@ -415,9 +421,10 @@ function applyEvent(
   event: BatonEvent,
   frameTurnId?: string,
   frameJobId?: string | null,
+  liveArrival = false,
 ): SessionTimeline {
   if (event.event === "message_chunk") {
-    return applyChunk(state, event, frameTurnId, frameJobId);
+    return applyChunk(state, event, frameTurnId, frameJobId, liveArrival);
   }
   if (event.event === "tool_call") {
     const snapshot = toolCallFromEvent(event);
@@ -683,6 +690,7 @@ function applyChunk(
   event: BatonEvent,
   frameTurnId?: string,
   frameJobId?: string | null,
+  liveArrival = false,
 ): SessionTimeline {
   const data = event.data ?? {};
   const messageId = data.message_id;
@@ -711,6 +719,7 @@ function applyChunk(
     blockIndex: typeof data.block_index === "number" ? data.block_index : null,
     text,
     ts: event.ts,
+    live: liveArrival,
   };
   // 同三元组的闭合消息已在（补拉消息先到、chunk 重放后到的乱序形态）：
   // 已终态的 turn 不再建流式聚合——闭合与 live 互斥；进行中的 turn 保留

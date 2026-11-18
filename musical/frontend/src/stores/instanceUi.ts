@@ -48,6 +48,9 @@ export interface InstanceUi {
   visualFollowingRecords: boolean;
   visualUnreadRecords: number;
   visualNewestRecordAt: string | null;
+  visualCamera: { zoom: number; yaw: number; pitch: number; panX: number; panY: number };
+  visualFollowLive: boolean;
+  visualSelectedObjectId: string | null;
 }
 
 const DEFAULT_INSTANCE_UI: InstanceUi = {
@@ -60,6 +63,9 @@ const DEFAULT_INSTANCE_UI: InstanceUi = {
   visualFollowingRecords: true,
   visualUnreadRecords: 0,
   visualNewestRecordAt: null,
+  visualCamera: { zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 },
+  visualFollowLive: true,
+  visualSelectedObjectId: null,
 };
 
 interface InstanceUiState {

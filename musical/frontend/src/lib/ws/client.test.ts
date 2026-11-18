@@ -548,6 +548,9 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     await vi.waitFor(() => {
       expect(urls.some((url) => url.includes("tn_live") && url.includes("/events"))).toBe(true);
     });
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("tn_live") && url.includes("/chunks"))).toBe(true);
+    });
     expect(urls.some((url) => url.includes("tn_live") && url.includes("/snapshot"))).toBe(false);
     channel.close();
   });

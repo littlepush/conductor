@@ -601,6 +601,10 @@ class ServerWsConnection {
       }
     }
 
+    if (!snapshotLoaded) {
+      await this.syncRecentChunks(subscription, sessionId, turn, batch);
+    }
+
     await this.syncTurnMessages(subscription, sessionId, turn, batch);
   }
 
@@ -612,7 +616,12 @@ class ServerWsConnection {
   ): Promise<boolean> {
     try {
       const chunks = await listRecentMessageChunks(this.server, sessionId, turn.turn_id, 512);
-      const fresh = this.deduperFor(subscription, turn.turn_id).mergeBackfill(chunks.items);
+      const deduper = this.deduperFor(subscription, turn.turn_id);
+      // This endpoint returns a sparse tail, not a contiguous event page. Register
+      // identifiers without advancing the events cursor past unseen records.
+      const fresh = chunks.items
+        .filter((stored) => deduper.noteLive(stored.event_id))
+        .sort((left, right) => left.seq - right.seq);
       if (fresh.length > 0) {
         batch(
           fresh.map((stored) => ({

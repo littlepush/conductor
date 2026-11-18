@@ -44,9 +44,9 @@ describe("Visual turn elapsed time", () => {
   });
 });
 
-function renderVisual(entry: TurnTimeline) {
+function visualNode(entry: TurnTimeline) {
   const timeline: SessionTimeline = { turns: { [entry.turn.turn_id]: entry }, order: [entry.turn.turn_id], queue: [] };
-  return render(
+  return (
     <VisualMode
       timeline={timeline}
       now={new Date("2026-11-18T10:00:31Z").getTime()}
@@ -55,8 +55,12 @@ function renderVisual(entry: TurnTimeline) {
       sessionId="cs_1"
       instanceKey={`visual-test-${entry.turn.turn_id}`}
       enableHistoryLoad={false}
-    />,
+    />
   );
+}
+
+function renderVisual(entry: TurnTimeline) {
+  return render(visualNode(entry));
 }
 
 describe("Visual mode interaction", () => {
@@ -73,7 +77,7 @@ describe("Visual mode interaction", () => {
       ended_at: "2026-11-18T10:00:20Z",
     } as never];
     renderVisual(entry);
-    expect(screen.getByText("Chunk history unavailable")).toBeTruthy();
+    expect(screen.getByText(/Chunk history unavailable/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Output block/ })).toBeNull();
   });
 
@@ -101,5 +105,52 @@ describe("Visual mode interaction", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(dialog.isConnected).toBe(false);
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("shows a live block on the target only after its flight ends", async () => {
+    const entry = makeEntry({});
+    entry.jobs = [{ job_id: "jb_1", status: "running", seq: 1, provider: "kimi" } as never];
+    const view = renderVisual(entry);
+    const updated = {
+      ...entry,
+      visualChunks: [{
+        eventId: "ev_live",
+        messageId: "m_live",
+        jobId: "jb_1",
+        role: "assistant" as const,
+        subagent: null,
+        blockIndex: 0,
+        text: "new",
+        ts: "2026-11-18T10:00:10Z",
+        live: true,
+      }],
+    };
+    view.rerender(visualNode(updated));
+    await waitFor(() => expect(view.container.querySelector('[class*="flyingCube"]')).not.toBeNull());
+    expect(screen.queryByRole("button", { name: "Output block ev_live" })).toBeNull();
+    await waitFor(
+      () => expect(screen.getByRole("button", { name: "Output block ev_live" })).toBeTruthy(),
+      { timeout: 1500 },
+    );
+    expect(view.container.querySelector('[class*="flyingCube"]')).toBeNull();
+  });
+
+  it("keeps blocks for hidden message objects on the overflow target", () => {
+    const entry = makeEntry({});
+    entry.jobs = [{ job_id: "jb_1", status: "running", seq: 1, provider: "kimi" } as never];
+    entry.visualChunks = Array.from({ length: 12 }, (_, index) => ({
+      eventId: `ev_${index}`,
+      messageId: `m_${index}`,
+      jobId: "jb_1",
+      role: "assistant" as const,
+      subagent: null,
+      blockIndex: index,
+      text: String(index),
+      ts: `2026-11-18T10:00:${String(index).padStart(2, "0")}Z`,
+      live: false,
+    }));
+    renderVisual(entry);
+    expect(screen.getAllByRole("button", { name: /Output block/ })).toHaveLength(12);
+    expect(screen.getByLabelText("12 output blocks retained")).toBeTruthy();
   });
 });

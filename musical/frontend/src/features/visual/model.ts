@@ -1,5 +1,5 @@
 import type { Artifact, Job, MessageItem, ToolCall, TurnUsage } from "../../lib/api/types";
-import { isTerminalStatus } from "../console/timeline/model";
+import { humanRequestOutcome, isTerminalStatus } from "../console/timeline/model";
 import type { SessionTimeline, TurnTimeline, VisualChunk } from "../console/timeline/model";
 
 export const SCENE_WIDTH = 1000;
@@ -128,6 +128,18 @@ export function activeJob(entry: TurnTimeline): Job | null {
 /** Visual blocks always come from retained message_chunk events. */
 export function visualChunks(entry: TurnTimeline): VisualChunk[] {
   return (entry.visualChunks ?? []).slice(-512);
+}
+
+export function missingChunkHistoryCount(entry: TurnTimeline): number {
+  const chunks = visualChunks(entry);
+  return entry.messages.filter((message) => {
+    if (!message.ended_at || !["assistant", "reasoning"].includes(message.role)) return false;
+    return !chunks.some((chunk) =>
+      chunk.messageId === message.message_id &&
+      chunk.role === message.role &&
+      chunk.subagent === message.subagent &&
+      (message.job_id == null || chunk.jobId === message.job_id));
+  }).length;
 }
 
 function stableHash(value: string): number {
@@ -268,17 +280,20 @@ function messageObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
 }
 
 function toolObjects(entry: TurnTimeline): Omit<SceneObject, "position">[] {
-  const providerJobs = entry.jobs.filter(isProviderJob);
   return entry.toolCalls.map((tool) => ({
     id: `tool:${tool.tool_call_id}`,
     kind: "tool",
     label: tool.title || tool.name || "Tool",
     status: tool.status,
-    jobId: tool.job_id ?? (providerJobs.length === 1 ? providerJobs[0].job_id : null),
+    jobId: tool.job_id ?? null,
     subagent: tool.subagent,
     messageId: null,
     timestamp: tool.ended_at ?? tool.started_at ?? "",
   }));
+}
+
+export function overflowObjectId(jobId: string | null): string {
+  return `overflow:${jobId ?? "unassigned"}`;
 }
 
 export function isProviderJob(job: Job): boolean {
@@ -347,9 +362,23 @@ export function buildVisualScene(entry: TurnTimeline): VisualScene {
   const objects: SceneObject[] = [];
   for (const [group, entries] of grouped) {
     const center = regionByJob.get(group)?.center ?? unassignedCenter;
-    entries
-      .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
-      .slice(0, 8)
+    const sorted = entries.sort((left, right) => right.timestamp.localeCompare(left.timestamp));
+    const visible = sorted.length > 8
+      ? [
+          ...sorted.slice(0, 7),
+          {
+            id: overflowObjectId(group === "unassigned" ? null : group),
+            kind: "message" as const,
+            label: "More outputs",
+            status: "completed",
+            jobId: group === "unassigned" ? null : group,
+            subagent: null,
+            messageId: null,
+            timestamp: sorted[7]?.timestamp ?? "",
+          },
+        ]
+      : sorted;
+    visible
       .forEach((object, index) => {
         const ring = Math.floor(index / 8);
         const angle = (index % 8) * (Math.PI / 4) - Math.PI / 2;
@@ -426,7 +455,11 @@ function userInputBody(message: MessageItem): string {
   ].filter(Boolean).join("\n\n");
 }
 
-function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedRecord | null {
+function messageRecord(
+  entry: TurnTimeline,
+  message: MessageItem,
+  finalMessageId: number | null = null,
+): CompletedRecord | null {
   if (message.role === "user") {
     const human = message.origin === "human";
     return {
@@ -443,7 +476,7 @@ function messageRecord(entry: TurnTimeline, message: MessageItem): CompletedReco
   }
   if (!message.ended_at) return null;
   if (!(["assistant", "reasoning"] as string[]).includes(message.role)) return null;
-  const final = message.role === "assistant" && entry.turn.response === message.text;
+  const final = message.id === finalMessageId;
   return {
     id: `message-${message.id}`,
     turnId: entry.turn.turn_id,
@@ -504,21 +537,33 @@ export function completedRecords(timeline: SessionTimeline | undefined): Complet
   for (const turnId of timeline.order) {
     const entry = timeline.turns[turnId];
     if (!entry) continue;
+    const finalMessage = entry.turn.response
+      ? entry.messages
+          .filter((message) =>
+            message.role === "assistant" && message.ended_at && message.text === entry.turn.response)
+          .sort((left, right) =>
+            (left.ended_at ?? "").localeCompare(right.ended_at ?? "") || left.id - right.id)
+          .at(-1)
+      : null;
     records.push(
-      ...entry.messages.map((message) => messageRecord(entry, message)).filter((record): record is CompletedRecord => record !== null),
+      ...entry.messages
+        .map((message) => messageRecord(entry, message, finalMessage?.id ?? null))
+        .filter((record): record is CompletedRecord => record !== null),
       ...entry.toolCalls.map((tool) => toolRecord(turnId, tool)).filter((record): record is CompletedRecord => record !== null),
       ...(entry.artifacts ?? []).map(artifactRecord),
-      ...entry.humanRequests.map((request): CompletedRecord => ({
-        id: `human-${turnId}-${request.requestId}`,
-        turnId,
-        kind: "human",
-        title: request.title || "Human request",
-        summary: request.closedAt ? "Request closed" : "Waiting for response",
-        body: [request.description, ...request.options.map((option) => `Option: ${option}`)].filter(Boolean).join("\n\n"),
-        endedAt: request.closedAt ?? request.ts,
-        objectId: null,
-        attachments: [],
-      })),
+      ...entry.humanRequests
+        .filter((request) => humanRequestOutcome(entry, request) !== "waiting")
+        .map((request): CompletedRecord => ({
+          id: `human-${turnId}-${request.requestId}`,
+          turnId,
+          kind: "human",
+          title: request.title || "Human request",
+          summary: request.closedAt ? "Request closed" : "Waiting for response",
+          body: [request.description, ...request.options.map((option) => `Option: ${option}`)].filter(Boolean).join("\n\n"),
+          endedAt: request.closedAt ?? request.ts,
+          objectId: null,
+          attachments: [],
+        })),
     );
     const finalAlreadyPresent = records.some((record) => record.turnId === turnId && record.kind === "final");
     if (entry.turn.response && !finalAlreadyPresent) {

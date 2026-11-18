@@ -26,6 +26,8 @@ import {
   currentUserInput,
   jobCounts,
   messageObjectId,
+  missingChunkHistoryCount,
+  overflowObjectId,
   projectWorldPoint,
   turnElapsed,
   usageRows,
@@ -254,6 +256,10 @@ function targetKey(chunk: VisualChunk): string {
   return messageObjectId(chunk.messageId, chunk.role, chunk.jobId, chunk.subagent);
 }
 
+function chunkTarget(chunk: VisualChunk, objectById: Map<string, SceneObject>): SceneObject | undefined {
+  return objectById.get(targetKey(chunk)) ?? objectById.get(overflowObjectId(chunk.jobId));
+}
+
 function newestRecordTime(records: CompletedRecord[]): string | null {
   return records.reduce<string | null>(
     (latest, record) => latest == null || record.endedAt > latest ? record.endedAt : latest,
@@ -297,9 +303,9 @@ export function VisualMode({
   const ensuredTurnsRef = useRef(new Set<string>());
   const storedUi = useInstanceUiStore((state) => selectInstanceUi(state, instanceKey));
   const saveInstanceUi = useInstanceUiStore((state) => state.save);
-  const [camera, setCamera] = useState<SceneCamera>({ zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 });
-  const [followLive, setFollowLive] = useState(true);
-  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [camera, setCamera] = useState<SceneCamera>(storedUi.visualCamera);
+  const [followLive, setFollowLive] = useState(storedUi.visualFollowLive);
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(storedUi.visualSelectedObjectId);
   const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
   const [inFlight, setInFlight] = useState<FlightChunk[]>([]);
   const [followingRecords, setFollowingRecords] = useState(storedUi.visualFollowingRecords);
@@ -325,8 +331,7 @@ export function VisualMode({
   const usagePartial = usage.some((row) => row.value == null);
   const waitingJobs = entry?.jobs.filter((job) => job.status === "waiting_human") ?? [];
   const waitingCount = waitingJobs.length || (entry?.turn.wait_kind || entry?.turn.waiting_request ? 1 : 0);
-  const chunkHistoryUnavailable = chunks.length === 0 && Boolean(entry?.messages.some((message) =>
-    message.role === "assistant" || message.role === "reasoning"));
+  const missingChunkHistories = entry ? missingChunkHistoryCount(entry) : 0;
   const objectById = useMemo(() => new Map(scene.objects.map((object) => [object.id, object])), [scene.objects]);
   const regionByJob = useMemo(() => new Map(scene.regions.map((region) => [region.job.job_id, region])), [scene.regions]);
   const projectedGround = useMemo(() => groundLines(camera), [camera]);
@@ -346,7 +351,7 @@ export function VisualMode({
     return () => window.cancelAnimationFrame(frame);
   }, [enableHistoryLoad, server, sessionId, timeline]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const currentChunks = entry ? visualChunks(entry) : [];
     const turnId = entry?.turn.turn_id ?? null;
     if (knownTurnRef.current !== turnId) {
@@ -357,12 +362,17 @@ export function VisualMode({
       setInFlight([]);
       return;
     }
-    const fresh = currentChunks.filter((chunk) => !knownChunksRef.current.has(chunk.eventId)).slice(-96);
+    const fresh = currentChunks
+      .filter((chunk) => chunk.live === true && !knownChunksRef.current.has(chunk.eventId))
+      .slice(-96);
     currentChunks.forEach((chunk) => knownChunksRef.current.add(chunk.eventId));
     if (fresh.length === 0) return;
-    setInFlight((current) => [...current, ...fresh.map((chunk) => ({ chunk }))].slice(-96));
-    for (const chunk of fresh) {
-      const target = objectById.get(targetKey(chunk));
+    const animated = fresh.filter((chunk) =>
+      chunkTarget(chunk, objectById) && chunk.jobId && regionByJob.has(chunk.jobId));
+    if (animated.length === 0) return;
+    setInFlight((current) => [...current, ...animated.map((chunk) => ({ chunk }))].slice(-96));
+    for (const chunk of animated) {
+      const target = chunkTarget(chunk, objectById);
       const source = chunk.jobId ? regionByJob.get(chunk.jobId) : null;
       const duration = target && source ? flightMotion(source, target).motion.durationMs : 0;
       const timer = window.setTimeout(() => {
@@ -436,6 +446,14 @@ export function VisualMode({
   useEffect(() => {
     saveInstanceUi(instanceKey, { visualFollowingRecords: followingRecords, visualUnreadRecords: unreadRecords });
   }, [followingRecords, instanceKey, saveInstanceUi, unreadRecords]);
+
+  useEffect(() => {
+    saveInstanceUi(instanceKey, {
+      visualCamera: camera,
+      visualFollowLive: followLive,
+      visualSelectedObjectId: selectedObjectId,
+    });
+  }, [camera, followLive, instanceKey, saveInstanceUi, selectedObjectId]);
 
   useEffect(() => {
     if (!followLive || !entry) return;
@@ -576,6 +594,9 @@ export function VisualMode({
           selectedDetail.chunk.text || "No text content reported.",
         ].join("\n")
       : "";
+  const pendingFlightIds = new Set(inFlight.map(({ chunk }) => chunk.eventId));
+  const surfaceChunks = chunks.filter((chunk) =>
+    !pendingFlightIds.has(chunk.eventId) && chunkTarget(chunk, objectById));
 
   return (
     <section
@@ -617,9 +638,9 @@ export function VisualMode({
             }}
           />
         ))}
-        <div className={styles.surface} aria-label={`${chunks.length} output blocks retained`}>
-          {chunks.map((chunk) => {
-            const target = objectById.get(targetKey(chunk));
+        <div className={styles.surface} aria-label={`${surfaceChunks.length} output blocks retained`}>
+          {surfaceChunks.map((chunk) => {
+            const target = chunkTarget(chunk, objectById);
             return target ? (
               <SurfaceCube key={chunk.eventId} chunk={chunk} target={target} camera={camera} onSelect={() => openDetail({ type: "chunk", chunk })} />
             ) : null;
@@ -627,13 +648,17 @@ export function VisualMode({
         </div>
         <div className={styles.flight} aria-hidden="true">
           {inFlight.map(({ chunk }) => {
-            const target = objectById.get(targetKey(chunk));
+            const target = chunkTarget(chunk, objectById);
             const source = chunk.jobId ? regionByJob.get(chunk.jobId) : null;
             return target && source ? <span key={chunk.eventId} className={styles.flyingCube} style={flightStyle(chunk, source, target, camera)} /> : null;
           })}
         </div>
         {scene.objects.some((object) => object.jobId == null) ? <div className={styles.unassignedLabel}>UNASSIGNED OUTPUT</div> : null}
-        {chunkHistoryUnavailable ? <div className={styles.chunkUnavailable}>Chunk history unavailable</div> : null}
+        {missingChunkHistories > 0 ? (
+          <div className={styles.chunkUnavailable}>
+            Chunk history unavailable · {missingChunkHistories} {missingChunkHistories === 1 ? "message" : "messages"}
+          </div>
+        ) : null}
       </div>
 
       <div className={styles.cameraControls} data-visual-overlay>
