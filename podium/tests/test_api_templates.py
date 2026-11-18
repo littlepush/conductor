@@ -178,6 +178,23 @@ async def test_atomic_save_reports_unhashable_template_fields(
         assert any(issue.get("field") == field for issue in error["error"]["details"]["issues"])
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.asyncio
+async def test_atomic_save_rejects_non_finite_json_numbers(podium_config, value: float) -> None:
+    """Non-standard JSON numbers are rejected before request fingerprinting."""
+    async with running_podium(podium_config) as pod:
+        body = {**VALID_BODY, "timeout_seconds": value}
+        payload = json.dumps(save_payload(body))
+        status, error = await raw_request_json(
+            "POST",
+            f"{pod.base_url}/api/templates/save",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        assert status == 400
+        assert error["error"]["code"] == "bad_request"
+
+
 @pytest.mark.asyncio
 async def test_atomic_write_requires_original_content_for_existing_template(podium_config) -> None:
     """Save and delete use the documented code when the opened content is absent."""

@@ -60,7 +60,7 @@ from podium.conductor.renderer import append_environment_hint, render_sugared_si
 from podium.conductor.resume import decide_resume
 from podium.conductor.subtemplate import has_name_references
 from podium.conductor.templates import step_provider_candidates
-from podium.deep_json import loads_deep
+from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store, duration_ms
@@ -640,7 +640,7 @@ class TurnManager:
             self._engine.resume_turn(
                 turn_id=turn_id,
                 session_id=session_id,
-                template=json.loads(row["template_json"]),
+                template=loads_deep(row["template_json"]),
                 workdir=row["workdir"],
                 prompt_blocks=json.loads(row["prompt_json"]),
                 default_provider=session.get("default_provider") if session else None,
@@ -755,7 +755,7 @@ class TurnManager:
             # A fresh flow accepts the task now: every sub-template name
             # reference is resolved into an embedded copy (TemplateRefMissing
             # rejects the accept when a referenced template no longer exists)
-            body = loads_deep(await self._store.expand_template_snapshot(json.dumps(body)))
+            body = loads_deep(await self._store.expand_template_snapshot(dumps_deep(body)))
         # The entry provider recorded on the turn row (C6): the entry agent step's first
         # provider candidate (the old single format reads as its own single candidate), or an
         # empty-string placeholder for built-in entry steps. Publishing does not validate
@@ -794,7 +794,7 @@ class TurnManager:
             created_at=now,
             mode="orchestrated",
             template_name=template_row["name"],
-            template_json=json.dumps(body, ensure_ascii=False),
+            template_json=dumps_deep(body),
             # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
             auto_choose_enabled=auto_choose_enabled,

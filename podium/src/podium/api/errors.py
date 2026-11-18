@@ -7,6 +7,8 @@ Status code semantics: 400 bad_request / 401 unauthorized / 404 not_found /
 
 from __future__ import annotations
 
+import json
+
 from aiohttp import web
 
 DEFAULT_PAGE_LIMIT = 50
@@ -27,8 +29,14 @@ def bad_request(message: str) -> web.Response:
 
 async def parse_json_body(request: web.Request) -> dict | None:
     """Parse the JSON request body; None when invalid or not an object (the caller turns it into 400)."""
+
+    def reject_non_finite(value: str) -> None:
+        raise ValueError(f"non-finite JSON number: {value}")
+
     try:
-        body = await request.json()
+        body = await request.json(
+            loads=lambda text: json.loads(text, parse_constant=reject_non_finite)
+        )
     except Exception:
         return None
     return body if isinstance(body, dict) else None
