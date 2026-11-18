@@ -27,7 +27,9 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "thought_level" in columns
         assert "model" in columns
         assert "auto_choose_enabled" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 26
+        assert "input_source" in columns
+        assert "original_requirement_turn_id" in columns
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 27
         # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
         # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
         # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
@@ -51,7 +53,12 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             conn.execute("PRAGMA table_info(artifacts)") as cursor,
         ):
             artifact_columns = {row[1] for row in await cursor.fetchall()}
-        assert {"consume", "consumed_cohort", "consumed_at"} <= artifact_columns
+        assert {
+            "consume",
+            "consumed_cohort",
+            "consumed_at",
+            "source_turn_id",
+        } <= artifact_columns
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(jobs)") as cursor,
@@ -80,6 +87,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor,
         ):
             tables = {row[0] for row in await cursor.fetchall()}
+        assert "turn_startup_paths" in tables
         for table in (
             "mcp_servers",
             "agents_md_sections",

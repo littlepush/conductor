@@ -528,6 +528,7 @@ def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "version": row["version"],
         "content": row["content"],
         "created_at": row["created_at"],
+        "source_turn_id": row.get("source_turn_id"),
     }
     if row.get("consumed_at"):
         result["consumed_at"] = row["consumed_at"]
@@ -588,6 +589,7 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "model": row["model"],
         "workdir": row["workdir"],
         "prompt": json.loads(row["prompt_json"]),
+        "input_source": row.get("input_source"),
         "conductor_template": (
             {"name": row["template_name"]} if row["template_name"] is not None else None
         ),

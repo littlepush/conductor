@@ -48,6 +48,10 @@ from podium.conductor.human_request import (
     WAIT_KIND_DECLARED,
     SeenHumanRequests,
 )
+from podium.conductor.input_protocol import (
+    TURN_INPUT_SOURCE_SYSTEM,
+    TURN_INPUT_SOURCE_USER,
+)
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
     ActiveTurn,
@@ -60,6 +64,7 @@ from podium.conductor.renderer import append_environment_hint, render_sugared_si
 from podium.conductor.resume import decide_resume
 from podium.conductor.subtemplate import has_name_references
 from podium.conductor.templates import step_provider_candidates
+from podium.conductor.turn_exit import classify_turn_exit
 from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
@@ -451,6 +456,25 @@ class TurnManager:
             return f"{name}:{row['provider']}"
         return f"__single__:{row['provider']}"
 
+    @staticmethod
+    def original_requirement_turn_id(
+        *, previous: dict[str, Any] | None, template_name: str, turn_id: str
+    ) -> str:
+        """Choose the source turn for an orchestration task's original requirement.
+
+        A restart or continuation after an abnormal ending stays in the same
+        task and keeps the previous source. A normally completed task or a
+        template change starts a new task whose source is the new turn.
+        """
+        if (
+            previous is not None
+            and previous.get("template_name") == template_name
+            and classify_turn_exit(previous) is not None
+        ):
+            source = previous.get("original_requirement_turn_id")
+            return str(source or previous["turn_id"])
+        return turn_id
+
     def bridge_payload_for(self, prev_row) -> dict | None:
         """Decide whether this turn bridges relative to the previous turn (a different identity means bridging).
 
@@ -477,6 +501,7 @@ class TurnManager:
         agent: str | None = None,
         thought_level: str | None = None,
         model: str | None = None,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> ActiveTurn:
         """Publish one turn: validate -> register (inside the lock) -> execute asynchronously. Returns the in-flight context.
 
@@ -498,6 +523,7 @@ class TurnManager:
             thought_level=thought_level,
             model=model,
             single_identity=f"__single__:{provider}",
+            input_source=input_source,
         )
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
@@ -662,6 +688,7 @@ class TurnManager:
         default_provider: str | None = None,
         auto_choose_enabled: bool = False,
         startup_recovery: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> ActiveTurn:
         """Publish an orchestration turn (§4.5 / §6.1, the conductor_template publish body).
 
@@ -699,6 +726,7 @@ class TurnManager:
                 default_provider=default_provider,
                 auto_choose_enabled=auto_choose_enabled,
                 startup_recovery=startup_recovery,
+                input_source=input_source,
             )
 
     async def _publish_orchestrated_locked(
@@ -712,6 +740,7 @@ class TurnManager:
         turn_id: str | None = None,
         auto_choose_enabled: bool = False,
         startup_recovery: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> ActiveTurn:
         """The lock-free kernel of publish_orchestrated_turn (the caller must already hold the session's publish lock, D13).
 
@@ -772,6 +801,18 @@ class TurnManager:
             or default_provider
             or ""
         )
+        startup_steps = (
+            [resume_plan.start_step, *resume_plan.extra_starts]
+            if resume_plan is not None
+            else [body["entry"]]
+            if isinstance(body.get("entry"), str) and body["entry"]
+            else []
+        )
+        original_requirement_turn_id = self.original_requirement_turn_id(
+            previous=prev,
+            template_name=template_row["name"],
+            turn_id=turn_id,
+        )
         # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
         # After the in-flight check and before the row insertion — a busy session
         # does not move files; a missing staging entry (cleaned up by timeout or
@@ -798,6 +839,9 @@ class TurnManager:
             # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
             auto_choose_enabled=auto_choose_enabled,
+            input_source=input_source,
+            original_requirement_turn_id=original_requirement_turn_id,
+            startup_paths=[[step_id] for step_id in startup_steps],
         )
         # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
@@ -819,7 +863,11 @@ class TurnManager:
             turn_id=turn_id,
             session_id=session_id,
             event="user_input",
-            data={"text": text_content(prompt_blocks), "blocks": prompt_blocks},
+            data={
+                "text": text_content(prompt_blocks),
+                "blocks": prompt_blocks,
+                "source": input_source,
+            },
             ts=now,
         )
         # Placeholder context: session occupation / cancel entry (real baton contexts
@@ -886,6 +934,7 @@ class TurnManager:
         default_provider: str | None = None,
         auto_choose_enabled: bool = False,
         startup_recovery: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> PublishStarted | PublishEnqueued:
         """The unified publish entry (design §4.3): run directly when idle; enqueue when busy or the queue is non-empty.
 
@@ -927,6 +976,7 @@ class TurnManager:
                         default_provider=default_provider,
                         auto_choose_enabled=auto_choose_enabled,
                         startup_recovery=startup_recovery,
+                        input_source=input_source,
                     )
                 else:
                     ctx = await self._open_turn_locked(
@@ -938,6 +988,7 @@ class TurnManager:
                         thought_level=thought_level,
                         model=model,
                         single_identity=f"__single__:{provider}",
+                        input_source=input_source,
                     )
                     ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
                 return PublishStarted(ctx)
@@ -977,6 +1028,7 @@ class TurnManager:
                 model=model,
                 template_row=template_row,
                 auto_choose_enabled=auto_choose_enabled,
+                input_source=input_source,
             )
             if active is None:
                 # The race branch of idle-but-queue-non-empty (§4.3): the head starts immediately, the FIFO invariant holds
@@ -1012,6 +1064,7 @@ class TurnManager:
         model: str | None = None,
         ensure_session: bool = True,
         single_identity: str | None = None,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> ActiveTurn:
         """Register an in-flight turn (no spawn): "check session -> check in-flight -> insert row -> register" inside the lock.
 
@@ -1035,6 +1088,7 @@ class TurnManager:
                 model=model,
                 ensure_session=ensure_session,
                 single_identity=single_identity,
+                input_source=input_source,
             )
 
     async def _open_turn_locked(
@@ -1050,6 +1104,7 @@ class TurnManager:
         ensure_session: bool = True,
         single_identity: str | None = None,
         turn_id: str | None = None,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> ActiveTurn:
         """The lock-free kernel of open_turn (the caller must already hold the session's publish lock, D13).
 
@@ -1132,6 +1187,7 @@ class TurnManager:
             prompt_blocks=prompt_blocks,
             status="pending",
             created_at=now,
+            input_source=input_source,
         )
         # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
@@ -1176,7 +1232,11 @@ class TurnManager:
             turn_id=turn_id,
             session_id=session_id,
             event="user_input",
-            data={"text": text_content(prompt_blocks), "blocks": prompt_blocks},
+            data={
+                "text": text_content(prompt_blocks),
+                "blocks": prompt_blocks,
+                "source": input_source,
+            },
             job_id=job_id,
             ts=now,
         )
@@ -1459,6 +1519,7 @@ class TurnManager:
                     template_row=template_row,
                     default_provider=row.get("provider"),
                     auto_choose_enabled=bool(row.get("auto_choose_enabled")),
+                    input_source=TURN_INPUT_SOURCE_SYSTEM,
                     # A service restart is an infrastructure event, not a user decision:
                     # recovery always tries to continue from the broken step regardless of
                     # the template's on_abnormal_exit declaration (Issue #234)

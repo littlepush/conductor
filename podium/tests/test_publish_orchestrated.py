@@ -24,6 +24,7 @@ import aiohttp
 import pytest
 
 from conftest import create_template_for_test, make_session, running_podium, wait_turn_terminal
+from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import JobOutcome
 from podium.deep_json import dumps_deep, loads_deep
 
@@ -179,6 +180,65 @@ def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> S
 
 
 # ---- Publish body conductor_template ----
+
+
+@pytest.mark.asyncio
+async def test_orchestrated_publish_persists_input_sources_and_restart_origin(
+    podium_config, tmp_path
+) -> None:
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = {
+            "name": "input-origin",
+            "entry": "begin",
+            "steps": {"begin": {"provider": "fake", "config": "Start"}},
+        }
+        pod.turn_manager._engine.run_turn = AsyncMock()  # noqa: SLF001 - isolate storage
+
+        first = await pod.turn_manager.publish_orchestrated_turn(
+            session_id=session_id,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "Build the page."}],
+            template_row={"name": template["name"], "body_json": dumps_deep(template)},
+        )
+        await first.task
+        first_row = await pod.store.get_turn(first.turn_id)
+        assert first_row is not None
+        assert first_row["input_source"] == "user"
+        assert first_row["original_requirement_turn_id"] == first.turn_id
+        artifact = await pod.store.get_artifact(first.turn_id, ORIGINAL_REQUIREMENT_ARTIFACT)
+        assert artifact is not None
+        assert artifact["content"] == "Build the page."
+        paths = await pod.store.list_turn_startup_paths(first.turn_id)
+        assert [json.loads(item["path_json"]) for item in paths] == [["begin"]]
+
+        await pod.store.update_turn(
+            first.turn_id,
+            status="incomplete",
+            error_code="server_restarted",
+            finished_at="t1",
+        )
+        pod.turn_manager.release_orchestration(first.turn_id)
+
+        restarted = await pod.turn_manager.publish_orchestrated_turn(
+            session_id=session_id,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "continue"}],
+            template_row={"name": template["name"], "body_json": dumps_deep(template)},
+            input_source="system",
+        )
+        await restarted.task
+        restarted_row = await pod.store.get_turn(restarted.turn_id)
+        assert restarted_row is not None
+        assert restarted_row["input_source"] == "system"
+        assert restarted_row["original_requirement_turn_id"] == first.turn_id
+        restarted_artifact = await pod.store.get_artifact(
+            restarted.turn_id, ORIGINAL_REQUIREMENT_ARTIFACT
+        )
+        assert restarted_artifact is not None
+        assert restarted_artifact["content"] == "Build the page."
+        assert restarted_artifact["source_turn_id"] == first.turn_id
+        pod.turn_manager.release_orchestration(restarted.turn_id)
 
 
 @pytest.mark.asyncio
@@ -372,9 +432,10 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
-        # 2 rows: the two steps' built-in response entries (a.step_response / b.step_response, protocol v4)
-        assert status == 200 and arts["total"] == 2
+        # The original requirement plus the two step response entries.
+        assert status == 200 and arts["total"] == 3
         by_name = {item["name"]: item["content"] for item in arts["items"]}
+        assert by_name[ORIGINAL_REQUIREMENT_ARTIFACT] == "用户输入"
         assert by_name["a.step_response"] == "方案正文 OUT"
         status, art = await http_json(
             "GET",

@@ -29,6 +29,12 @@ from podium.conductor.human_request import (
     WAIT_KIND_DECLARED,
     first_enum_entry,
 )
+from podium.conductor.input_protocol import (
+    ORIGINAL_REQUIREMENT_ARTIFACT,
+    TURN_INPUT_SOURCE_USER,
+    validate_startup_paths,
+    validate_turn_input_source,
+)
 from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_ulid, now_ts
 from podium.textutil import prompt_summary, text_content
@@ -911,6 +917,12 @@ class Store:
             " OR turn_id NOT IN (SELECT turn_id FROM turns)",
             (session_id,),
         )
+        await self._conn.execute(
+            "DELETE FROM turn_startup_paths WHERE turn_id IN"
+            " (SELECT turn_id FROM turns WHERE session_id = ?)"
+            " OR turn_id NOT IN (SELECT turn_id FROM turns)",
+            (session_id,),
+        )
         for table in (
             "turns",
             "bindings",
@@ -940,6 +952,7 @@ class Store:
         template_name: str | None = None,
         template_json: str | None = None,
         auto_choose_enabled: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> None:
         """Insert a queued-task row (before dequeue it is not a turn and produces no messages).
 
@@ -949,10 +962,12 @@ class Store:
         hold any number of queued rows at the same time (the primary key is
         queue_id, and session_id has no unique constraint).
         """
+        validate_turn_input_source(input_source)
         await self._conn.execute(
             "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
-            " model, workdir, prompt_json, template_name, template_json, created_at, auto_choose_enabled)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, workdir, prompt_json, template_name, template_json, created_at,"
+            " auto_choose_enabled, input_source)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 queue_id,
                 session_id,
@@ -966,6 +981,7 @@ class Store:
                 template_json,
                 created_at,
                 int(auto_choose_enabled),
+                input_source,
             ),
         )
         await self._commit()
@@ -1023,6 +1039,47 @@ class Store:
         async with self._conn.execute("SELECT DISTINCT session_id FROM queued_tasks") as cursor:
             return [row[0] for row in await cursor.fetchall()]
 
+    async def _insert_original_requirement_artifact(
+        self,
+        *,
+        conn: aiosqlite.Connection,
+        turn_id: str,
+        session_id: str,
+        source_turn_id: str,
+        prompt_blocks: list[dict[str, Any]],
+        created_at: str,
+    ) -> None:
+        """Write the immutable built-in artifact while the caller writes a turn."""
+        source_blocks = prompt_blocks
+        if source_turn_id != turn_id:
+            async with conn.execute(
+                "SELECT prompt_json FROM turns WHERE turn_id = ? AND session_id = ?",
+                (source_turn_id, session_id),
+            ) as cursor:
+                source_row = await cursor.fetchone()
+            if source_row is None:
+                raise ValueError(f"original requirement source turn not found: {source_turn_id}")
+            try:
+                source_blocks = json.loads(source_row[0])
+            except (json.JSONDecodeError, TypeError) as exc:
+                raise ValueError(
+                    f"original requirement source turn has invalid prompt blocks: {source_turn_id}"
+                ) from exc
+        await conn.execute(
+            "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
+            " format_json, update_mode, content, created_at, consume, version, source_turn_id)"
+            " VALUES (?, ?, ?, NULL, 0, NULL, 'overwrite', ?, ?, 'always', ?, ?)",
+            (
+                turn_id,
+                session_id,
+                ORIGINAL_REQUIREMENT_ARTIFACT,
+                text_content(source_blocks),
+                created_at,
+                new_ulid(),
+                source_turn_id,
+            ),
+        )
+
     async def create_failed_turn(
         self,
         *,
@@ -1041,6 +1098,8 @@ class Store:
         template_name: str | None = None,
         template_json: str | None = None,
         resumed_from: str | None = None,
+        input_source: str = TURN_INPUT_SOURCE_USER,
+        original_requirement_turn_id: str | None = None,
     ) -> None:
         """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
@@ -1056,6 +1115,7 @@ class Store:
         transaction, consistent with the other compound writes of the store:
         either both are in or neither is.
         """
+        validate_turn_input_source(input_source)
         conn = self._conn
         async with self._txn_lock:
             self._in_explicit_txn = True
@@ -1068,8 +1128,9 @@ class Store:
                 await conn.execute(
                     "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level,"
                     " model, workdir, prompt_json, status, error_code, error_message, created_at, auto_choose_enabled,"
-                    " mode, template_name, template_json, resumed_from)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " mode, template_name, template_json, resumed_from, input_source,"
+                    " original_requirement_turn_id)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         turn_id,
                         session_id,
@@ -1088,8 +1149,19 @@ class Store:
                         template_name,
                         template_json,
                         resumed_from,
+                        input_source,
+                        original_requirement_turn_id,
                     ),
                 )
+                if original_requirement_turn_id is not None:
+                    await self._insert_original_requirement_artifact(
+                        conn=conn,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        source_turn_id=original_requirement_turn_id,
+                        prompt_blocks=prompt_blocks,
+                        created_at=created_at,
+                    )
                 # A terminal-state turn is established directly: refresh the session per the "most recent task activity" reading
                 # (_commit is skipped while the explicit transaction is in flight; the transaction COMMIT completes the commit)
                 await self.touch_session_activity(session_id, created_at)
@@ -1136,6 +1208,9 @@ class Store:
         template_json: str | None = None,
         resumed_from: str | None = None,
         auto_choose_enabled: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
+        original_requirement_turn_id: str | None = None,
+        startup_paths: list[list[str]] | None = None,
     ) -> None:
         """Insert the turn row (starting at pending; the prompt block list is stored as JSON verbatim).
 
@@ -1147,30 +1222,57 @@ class Store:
         continuation turn). model is the resolved model of a single turn
         (NULL = unspecified; orchestration turns always NULL, Issue #21).
         """
-        await self._conn.execute(
-            "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model, workdir,"
-            " prompt_json, prompt_summary, status, created_at, mode, template_name,"
-            " template_json, resumed_from, auto_choose_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                turn_id,
-                session_id,
-                provider,
-                agent,
-                thought_level,
-                model,
-                workdir,
-                json.dumps(prompt_blocks, ensure_ascii=False),
-                prompt_summary(prompt_blocks),
-                status,
-                created_at,
-                mode,
-                template_name,
-                template_json,
-                resumed_from,
-                int(auto_choose_enabled),
-            ),
+        validate_turn_input_source(input_source)
+        if startup_paths is not None:
+            validate_startup_paths(startup_paths)
+        query = (
+            "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model,"
+            " workdir, prompt_json, prompt_summary, status, created_at, mode, template_name,"
+            " template_json, resumed_from, auto_choose_enabled, input_source,"
+            " original_requirement_turn_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
-        await self._commit()
+        values = (
+            turn_id,
+            session_id,
+            provider,
+            agent,
+            thought_level,
+            model,
+            workdir,
+            json.dumps(prompt_blocks, ensure_ascii=False),
+            prompt_summary(prompt_blocks),
+            status,
+            created_at,
+            mode,
+            template_name,
+            template_json,
+            resumed_from,
+            int(auto_choose_enabled),
+            input_source,
+            original_requirement_turn_id,
+        )
+        if original_requirement_turn_id is None and not startup_paths:
+            await self._conn.execute(query, values)
+            await self._commit()
+            return
+        async with self._atomic_write() as conn:
+            await conn.execute(query, values)
+            if original_requirement_turn_id is not None:
+                await self._insert_original_requirement_artifact(
+                    conn=conn,
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    source_turn_id=original_requirement_turn_id,
+                    prompt_blocks=prompt_blocks,
+                    created_at=created_at,
+                )
+            for path_index, path in enumerate(startup_paths or []):
+                await conn.execute(
+                    "INSERT INTO turn_startup_paths(turn_id, path_index, path_json, created_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (turn_id, path_index, json.dumps(path, ensure_ascii=False), created_at),
+                )
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
         """Take the turn row by id (None when absent)."""
@@ -2206,24 +2308,28 @@ class Store:
         turn_id: str,
         session_id: str,
         name: str,
-        job_id: str,
+        job_id: str | None,
         formatted: bool,
         format_json: str | None,
         update_mode: str,
         content: str,
         created_at: str,
         consume: str,
+        source_turn_id: str | None = None,
     ) -> None:
         """Write one artifact row without committing."""
+        if name == ORIGINAL_REQUIREMENT_ARTIFACT and job_id is not None:
+            raise ValueError(f"artifact {ORIGINAL_REQUIREMENT_ARTIFACT!r} is managed by the system")
         await conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
-            " format_json, update_mode, content, created_at, consume, version)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " format_json, update_mode, content, created_at, consume, version, source_turn_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(turn_id, name) DO UPDATE SET"
             " job_id = excluded.job_id, formatted = excluded.formatted,"
             " format_json = excluded.format_json, update_mode = excluded.update_mode,"
             " content = excluded.content, consume = excluded.consume, version = excluded.version,"
-            " consumed_cohort = NULL, consumed_at = NULL",
+            " consumed_cohort = NULL, consumed_at = NULL,"
+            " source_turn_id = excluded.source_turn_id",
             (
                 turn_id,
                 session_id,
@@ -2236,6 +2342,7 @@ class Store:
                 created_at,
                 consume,
                 new_ulid(),
+                source_turn_id,
             ),
         )
 
@@ -2329,6 +2436,54 @@ class Store:
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- turn startup paths (current turn input delivery plan) ----
+
+    async def list_turn_startup_paths(self, turn_id: str) -> list[dict[str, Any]]:
+        """Read a turn's starting paths in their saved order."""
+        async with self._conn.execute(
+            "SELECT * FROM turn_startup_paths WHERE turn_id = ? ORDER BY path_index",
+            (turn_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def set_startup_input_activation(
+        self,
+        *,
+        turn_id: str,
+        path_index: int,
+        path: list[str],
+        activation_id: int,
+    ) -> bool:
+        """Save the first agent activation selected for one starting path.
+
+        Repeating the same value succeeds so provider retries are idempotent.
+        A different activation cannot replace the first saved value.
+        """
+        validate_startup_paths([path])
+        if isinstance(path_index, bool) or not isinstance(path_index, int) or path_index < 0:
+            raise ValueError("startup path index must be a non-negative integer")
+        if (
+            isinstance(activation_id, bool)
+            or not isinstance(activation_id, int)
+            or activation_id < 1
+        ):
+            raise ValueError("startup input activation id must be a positive integer")
+        cursor = await self._conn.execute(
+            "UPDATE turn_startup_paths SET path_json = ?, input_activation_id = ?"
+            " WHERE turn_id = ? AND path_index = ?"
+            " AND (input_activation_id IS NULL OR input_activation_id = ?)",
+            (
+                json.dumps(path, ensure_ascii=False),
+                activation_id,
+                turn_id,
+                path_index,
+                activation_id,
+            ),
+        )
+        await self._commit()
+        return cursor.rowcount == 1
 
     # ---- job_transitions (transition decision audit, §7) ----
 

@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -113,7 +113,13 @@ CREATE TABLE IF NOT EXISTS turns (
     resumed_from      TEXT,
     -- schema v7: the resolved model of a single turn (NULL = unspecified; orchestration turns always NULL, Issue #21)
     model             TEXT,
-    auto_choose_enabled INTEGER NOT NULL DEFAULT 0
+    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
+    -- schema v27: the exact source of this turn's startup input. NULL means
+    -- the row predates the source protocol.
+    input_source      TEXT,
+    -- schema v27: the turn whose startup blocks are the task's unchanged
+    -- original requirement. NULL on old and non-orchestration rows.
+    original_requirement_turn_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
@@ -223,7 +229,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     turn_id     TEXT NOT NULL,
     session_id  TEXT NOT NULL,
     name        TEXT NOT NULL,
-    job_id      TEXT NOT NULL,
+    -- A built-in turn artifact has no producing job.
+    job_id      TEXT,
     formatted   INTEGER NOT NULL DEFAULT 0,
     format_json TEXT,
     update_mode TEXT NOT NULL DEFAULT 'overwrite',
@@ -233,6 +240,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     consume          TEXT NOT NULL DEFAULT 'always',
     consumed_cohort  TEXT,
     consumed_at      TEXT,
+    -- schema v27: the turn that owns the source blocks of a built-in artifact.
+    source_turn_id    TEXT,
     UNIQUE (turn_id, name)
 );
 
@@ -262,6 +271,21 @@ CREATE TABLE IF NOT EXISTS job_activations (
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(turn_id, target_step_id);
+
+-- schema v27: the paths selected when an orchestration turn starts. The
+-- receiving activation is written once after the first agent on that path is
+-- known; provider retries reuse the same activation.
+CREATE TABLE IF NOT EXISTS turn_startup_paths (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id             TEXT NOT NULL,
+    path_index          INTEGER NOT NULL,
+    path_json           TEXT NOT NULL,
+    input_activation_id INTEGER,
+    created_at          TEXT NOT NULL,
+    UNIQUE (turn_id, path_index)
+);
+CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
+    ON turn_startup_paths(turn_id, path_index);
 
 -- History choices are independent of execution and artifact namespaces.
 CREATE TABLE IF NOT EXISTS conversation_heads (
@@ -317,7 +341,9 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     created_at      TEXT NOT NULL,      -- the FIFO sort key
     -- schema v7: the resolved model (single tasks; NULL for orchestration tasks, Issue #21)
     model           TEXT,
-    auto_choose_enabled INTEGER NOT NULL DEFAULT 0
+    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
+    -- schema v27: user / system for new rows; NULL on rows queued before v27.
+    input_source    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
 
@@ -533,6 +559,42 @@ CREATE TABLE templates_v17 (
 _TEMPLATES_V17_COPY_SQL = """
 INSERT INTO templates_v17(name, body_json, created_at, updated_at)
 SELECT name, body_json, created_at, updated_at FROM templates
+"""
+
+# v26 -> v27 rebuilds artifacts because the built-in OriginalRequirement row
+# has no producing job. SQLite cannot remove a NOT NULL constraint in place.
+_ARTIFACTS_V27_NEW_SQL = """
+CREATE TABLE artifacts_v27 (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id          TEXT NOT NULL,
+    session_id       TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    job_id           TEXT,
+    formatted        INTEGER NOT NULL DEFAULT 0,
+    format_json      TEXT,
+    update_mode      TEXT NOT NULL DEFAULT 'overwrite',
+    content          TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    version          TEXT NOT NULL DEFAULT '',
+    consume          TEXT NOT NULL DEFAULT 'always',
+    consumed_cohort  TEXT,
+    consumed_at      TEXT,
+    source_turn_id   TEXT,
+    UNIQUE (turn_id, name)
+)
+"""
+
+_ARTIFACTS_V27_COPY_SQL = """
+INSERT INTO artifacts_v27(
+    id, turn_id, session_id, name, job_id, formatted, format_json,
+    update_mode, content, created_at, version, consume, consumed_cohort,
+    consumed_at, source_turn_id
+)
+SELECT
+    id, turn_id, session_id, name, job_id, formatted, format_json,
+    update_mode, content, created_at, version, consume, consumed_cohort,
+    consumed_at, NULL
+FROM artifacts
 """
 
 # bindings rows is uniformly 'main'). Runs only when meta.schema_version == 1.
@@ -939,6 +1001,27 @@ class Database:
             pass
         if version is not None and version < 26:
             await self._add_column_if_missing("template_write_operations", "result_json", "TEXT")
+        if version is not None and version < 27:
+            await self._add_column_if_missing("turns", "input_source", "TEXT")
+            await self._add_column_if_missing("turns", "original_requirement_turn_id", "TEXT")
+            await self._add_column_if_missing("queued_tasks", "input_source", "TEXT")
+            async with conn.execute("PRAGMA table_info(artifacts)") as cursor:
+                artifact_columns = {row[1]: row for row in await cursor.fetchall()}
+            job_id_column = artifact_columns.get("job_id")
+            needs_artifact_rebuild = "source_turn_id" not in artifact_columns or (
+                job_id_column is not None and bool(job_id_column[3])
+            )
+            if needs_artifact_rebuild:
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(_ARTIFACTS_V27_NEW_SQL)
+                    await conn.execute(_ARTIFACTS_V27_COPY_SQL)
+                    await conn.execute("DROP TABLE artifacts")
+                    await conn.execute("ALTER TABLE artifacts_v27 RENAME TO artifacts")
+                    await conn.execute("COMMIT")
+                except BaseException:
+                    await conn.execute("ROLLBACK")
+                    raise
         if version is not None and version < 23:
             # v22 -> v23: two additions for execution visibility, both non-destructive.
             # 1) jobs.step_type: the template step kind written at job creation

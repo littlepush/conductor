@@ -490,11 +490,12 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
         # The flow stops at the asking step: later steps do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["ask"]
-        # The asking step did not achieve its goal -> no artifact is written
+        # The asking step did not achieve its goal, so only the turn's built-in
+        # original requirement exists and no step output is written.
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
-        assert arts["items"] == []
+        assert [item["name"] for item in arts["items"]] == ["OriginalRequirement"]
 
 
 @pytest.mark.asyncio

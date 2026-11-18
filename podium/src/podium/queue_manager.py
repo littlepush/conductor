@@ -34,6 +34,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from podium.bus import Bus
+from podium.conductor.input_protocol import (
+    TURN_INPUT_SOURCE_LEGACY_UNKNOWN,
+    TURN_INPUT_SOURCE_USER,
+)
 from podium.conductor.resume import ResumeUnavailable
 from podium.ids import new_queue_id, new_turn_id, now_ts
 from podium.serializers import queued_task_to_api
@@ -88,6 +92,7 @@ class QueueManager:
         model: str | None = None,
         template_row: dict | None = None,
         auto_choose_enabled: bool = False,
+        input_source: str = TURN_INPUT_SOURCE_USER,
     ) -> str:
         """Write one publish request as a queued row (the caller must already hold the session lock); returns queue_id.
 
@@ -109,6 +114,7 @@ class QueueManager:
             template_name=template_row["name"] if template_row else None,
             template_json=template_row["body_json"] if template_row else None,
             auto_choose_enabled=auto_choose_enabled,
+            input_source=input_source,
         )
         row = await self._store.get_queued_task(queue_id)
         assert row is not None
@@ -215,6 +221,7 @@ class QueueManager:
         """
         session_id = item["session_id"]
         prompt_blocks = json.loads(item["prompt_json"])
+        input_source = item.get("input_source") or TURN_INPUT_SOURCE_LEGACY_UNKNOWN
         if item["template_name"] is not None:
             template_row = {
                 "name": item["template_name"],
@@ -228,6 +235,7 @@ class QueueManager:
                 default_provider=item["provider"],
                 turn_id=turn_id,
                 auto_choose_enabled=bool(item["auto_choose_enabled"]),
+                input_source=input_source,
             )
         ctx = await self._manager._open_turn_locked(
             session_id=session_id,
@@ -239,6 +247,7 @@ class QueueManager:
             model=item["model"],
             single_identity=f"__single__:{item['provider']}",
             turn_id=turn_id,
+            input_source=input_source,
         )
         ctx.task = asyncio.get_running_loop().create_task(self._manager._run_turn(ctx))
         return ctx
@@ -272,6 +281,16 @@ class QueueManager:
             template_name=previous["template_name"] if previous else None,
             template_json=previous["template_json"] if previous else None,
             resumed_from=previous["turn_id"] if previous else None,
+            input_source=item.get("input_source") or TURN_INPUT_SOURCE_LEGACY_UNKNOWN,
+            original_requirement_turn_id=(
+                self._manager.original_requirement_turn_id(
+                    previous=previous,
+                    template_name=str(item["template_name"]),
+                    turn_id=turn_id,
+                )
+                if item["template_name"] is not None
+                else None
+            ),
         )
         row = await self._store.get_turn(turn_id)
         if row is not None:

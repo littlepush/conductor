@@ -1097,6 +1097,91 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+async def test_v27_migration_adds_input_storage_and_preserves_artifacts(tmp_path: Path) -> None:
+    path = tmp_path / "v26.db"
+    current = Database(path)
+    await current.connect()
+    await current.init_schema()
+    await current.close()
+
+    async with aiosqlite.connect(path) as conn:
+        await conn.execute(
+            "INSERT INTO artifacts(turn_id, session_id, name, job_id, content, created_at,"
+            " version, consume) VALUES ('tn_old', 'cs_old', 'plan', 'jb_old', 'saved',"
+            " 'now', 'version-old', 'always')"
+        )
+        await conn.execute("ALTER TABLE turns DROP COLUMN input_source")
+        await conn.execute("ALTER TABLE turns DROP COLUMN original_requirement_turn_id")
+        await conn.execute("ALTER TABLE queued_tasks DROP COLUMN input_source")
+        await conn.executescript(
+            """
+            CREATE TABLE artifacts_v26 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                turn_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                job_id TEXT NOT NULL,
+                formatted INTEGER NOT NULL DEFAULT 0,
+                format_json TEXT,
+                update_mode TEXT NOT NULL DEFAULT 'overwrite',
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                version TEXT NOT NULL DEFAULT '',
+                consume TEXT NOT NULL DEFAULT 'always',
+                consumed_cohort TEXT,
+                consumed_at TEXT,
+                UNIQUE (turn_id, name)
+            );
+            INSERT INTO artifacts_v26(
+                id, turn_id, session_id, name, job_id, formatted, format_json,
+                update_mode, content, created_at, version, consume, consumed_cohort,
+                consumed_at
+            )
+            SELECT
+                id, turn_id, session_id, name, job_id, formatted, format_json,
+                update_mode, content, created_at, version, consume, consumed_cohort,
+                consumed_at
+            FROM artifacts;
+            DROP TABLE artifacts;
+            ALTER TABLE artifacts_v26 RENAME TO artifacts;
+            DROP TABLE turn_startup_paths;
+            UPDATE meta SET value = '26' WHERE key = 'schema_version';
+            """
+        )
+        await conn.commit()
+
+    migrated = Database(path)
+    await migrated.connect()
+    try:
+        await migrated.init_schema()
+        assert await read_schema_version(path) == SCHEMA_VERSION == 27
+        assert {"input_source", "original_requirement_turn_id"} <= set(
+            await _columns(migrated.connection, "turns")
+        )
+        assert "input_source" in await _columns(migrated.connection, "queued_tasks")
+        artifact_columns = await _columns(migrated.connection, "artifacts")
+        assert "source_turn_id" in artifact_columns
+        async with migrated.connection.execute("PRAGMA table_info(artifacts)") as cursor:
+            by_name = {row[1]: row for row in await cursor.fetchall()}
+        assert by_name["job_id"][3] == 0
+        async with migrated.connection.execute(
+            "SELECT content, job_id, source_turn_id FROM artifacts WHERE name = 'plan'"
+        ) as cursor:
+            assert tuple(await cursor.fetchone()) == ("saved", "jb_old", None)
+        assert "turn_startup_paths" in {
+            row[0]
+            for row in await (
+                await migrated.connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            ).fetchall()
+        }
+        await migrated.init_schema()
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.asyncio
 async def test_human_prompt_migration_never_partially_rewrites_a_template(tmp_path: Path) -> None:
     """One invalid Human step keeps every step in that template unchanged."""
     path = tmp_path / "human-prompts.db"

@@ -84,10 +84,13 @@ async def test_queued_task_preserves_auto_choose_setting(tmp_path: Path) -> None
         template_name="approval",
         template_json="{}",
         auto_choose_enabled=True,
+        input_source="system",
     )
     row = await store.get_queued_task("qu_choice")
     assert row["auto_choose_enabled"] == 1
+    assert row["input_source"] == "system"
     assert queued_task_to_api(row)["auto_choose_enabled"] is True
+    assert queued_task_to_api(row)["input_source"] == "system"
     await db.close()
 
 
@@ -202,6 +205,7 @@ def test_queued_task_to_api() -> None:
         "model": "acme/big-one",
         "workdir": "/w",
         "prompt_json": '[{"type": "text", "text": "再补充一个常见问题章节"}]',
+        "input_source": "user",
         "template_name": "demo",
         "template_json": "{}",
         "auto_choose_enabled": True,
@@ -218,6 +222,7 @@ def test_queued_task_to_api() -> None:
         "model": "acme/big-one",
         "workdir": "/w",
         "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
+        "input_source": "user",
         "conductor_template": {"name": "demo"},
         "auto_choose_enabled": True,
     }
