@@ -1049,7 +1049,6 @@ export function VisualMode({
               && selectedObjectId === `job:${expandedCallJobId}`
               && expandedCallJobIds.has(region.job.job_id));
           const props = {
-            key: region.job.job_id,
             region,
             camera,
             selected,
@@ -1059,8 +1058,8 @@ export function VisualMode({
             },
           };
           return isProviderJob(region.job)
-            ? <ProviderCrystal {...props} />
-            : <ExecutionMarker {...props} />;
+            ? <ProviderCrystal key={region.job.job_id} {...props} />
+            : <ExecutionMarker key={region.job.job_id} {...props} />;
         })}
         {scene.objects.map((object) => (
           <TargetCrystal
