@@ -356,7 +356,7 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 ### Turn info 用量与耗时
 
 - Turn info 只读取当前 `turn.usage`。简单 turn 使用 `turn_finished.usage`；编排 turn 使用 Podium 已汇总的 job usage，不在前端再次累加 `job.usage`。
-- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0。部分分类缺失且已上报合计大于 0 时，合计旁显示 `Partial`；五类全部缺少时显示 `Not reported`。部分分类缺失且已上报合计为 0 时，合计同样显示 `Not reported`，各分类行仍分别显示已上报的 0 和缺失项的 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
+- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0。只要至少一个分类已上报，合计就显示已知分类之和；分类不完整时在合计旁显示 `Partial`，已知合计为 0 时显示 `0 · Partial`。五类全部缺少时显示 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
 - 每个条形图以已上报分类之和为分母，缺失分类不按 0 参与计算。已上报合计为 0 时显示空条，不进行除法。界面不按正文长度、输出块数量或执行时间估算 token。
 - 耗时优先使用保存的 `duration_ms`；终态缺少该字段时使用 `finished_at - started_at`；运行中每秒按 `started_at` 更新。连接中断时停止增加显示值，恢复后根据保存状态重新计算。
 

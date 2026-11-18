@@ -428,6 +428,7 @@ export function VisualMode({
   const counts = entry ? jobCounts(entry) : {};
   const usage = entry ? usageRows(entry.turn.usage) : [];
   const reportedTotal = usage.reduce((total, row) => total + (row.value ?? 0), 0);
+  const hasReportedUsage = usage.some((row) => row.value != null);
   const usagePartial = usage.some((row) => row.value == null);
   const executions = entry
     ? entry.jobs.filter(isExecutionListJob).sort((left, right) => (right.seq ?? 0) - (left.seq ?? 0))
@@ -948,7 +949,7 @@ export function VisualMode({
               <div><dt>TURN</dt><dd>{entry.turn.turn_id}</dd></div>
               <div><dt>TEMPLATE</dt><dd>{entry.turn.template_name || "Simple provider"}</dd></div>
               <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, now)}</dd></div>
-              <div><dt>REPORTED TOKENS</dt><dd>{reportedTotal > 0 || !usagePartial ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && reportedTotal > 0 ? " · Partial" : ""}</dd></div>
+              <div><dt>REPORTED TOKENS</dt><dd>{hasReportedUsage ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && hasReportedUsage ? " · Partial" : ""}</dd></div>
             </dl>
             <div className={styles.usageChart}>
               {usage.map((row) => {
