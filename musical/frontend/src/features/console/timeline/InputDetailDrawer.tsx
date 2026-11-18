@@ -376,7 +376,12 @@ function InputDetailDrawerInner({ job, server, sessionId, turnId, onClose }: Dra
   // 渲染到 document.body：抽屉挂在时间线子树里会被上级的层叠上下文困住
   // （文件查看器等后绘制的面板盖在抽屉上面），门户逃出所有祖先层叠上下文。
   return createPortal(
-    <div className={styles.overlay}>
+    <div
+      className={styles.overlay}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
       <div className={styles.drawer} role="dialog" aria-label={`Input detail · ${title}`}>
         <div className={styles.header}>
           <span className={styles.title}>{title}</span>
