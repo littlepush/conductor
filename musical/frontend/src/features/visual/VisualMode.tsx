@@ -31,6 +31,7 @@ import {
   missingChunkHistoryCount,
   overflowObjectId,
   projectWorldPoint,
+  subTemplateCallJobs,
   turnElapsed,
   usageRows,
   visualChunks,
@@ -621,16 +622,27 @@ export function VisualMode({
     const region = targetScene.regions.find((item) => item.job.job_id === jobId);
     const execution = entry.jobs.find((job) => job.job_id === jobId && isExecutionListJob(job));
     if (!region && !execution) return false;
+    const callJobIds = new Set(
+      execution ? subTemplateCallJobs(entry, execution).map((job) => job.job_id) : [],
+    );
+    const callRegions = targetScene.regions.filter((item) => callJobIds.has(item.job.job_id));
+    const targetRegions = region ? [region] : callRegions;
     setViewedTurnId(entry.turn.turn_id);
     setFollowLive(false);
     setSelectedObjectId(selectionId);
-    if (region) {
+    if (targetRegions.length > 0) {
+      const center = targetRegions.reduce(
+        (total, item) => ({ x: total.x + item.center.x, z: total.z + item.center.z }),
+        { x: 0, z: 0 },
+      );
+      center.x /= targetRegions.length;
+      center.z /= targetRegions.length;
       setCamera({
-        zoom: 0.84,
+        zoom: targetRegions.length > 1 ? 0.72 : 0.84,
         yaw: 0,
         pitch: 54,
-        panX: SCENE_WIDTH / 2 - region.center.x,
-        panY: 35,
+        panX: SCENE_WIDTH / 2 - center.x,
+        panY: 35 + (315 - center.z) * 0.2,
       });
     }
     return true;
@@ -738,7 +750,8 @@ export function VisualMode({
             key={region.job.job_id}
             region={region}
             camera={camera}
-            selected={selectedObjectId === `job:${region.job.job_id}`}
+            selected={selectedObjectId === `job:${region.job.job_id}`
+              || (region.callJobId !== null && selectedObjectId === `job:${region.callJobId}`)}
             onSelect={() => {
               setSelectedObjectId(`job:${region.job.job_id}`);
               setFollowLive(false);
@@ -868,13 +881,18 @@ export function VisualMode({
                 <div className={styles.executionTitle}>EXECUTIONS</div>
                 {executions.map((job) => {
                   const label = job.step_id || job.agent || job.provider || job.job_id;
-                  const executionType = job.step_type === "sub_template" ? "Sub-template call" : job.provider || "Provider not reported";
+                  const subTemplateCall = job.step_type === "sub_template"
+                    || job.kind === "sub_template"
+                    || job.provider === "sub_template";
+                  const executionType = subTemplateCall ? "Sub-template call" : job.provider || "Provider not reported";
+                  const selected = selectedObjectId === `job:${job.job_id}`;
                   return (
                     <button
                       type="button"
                       key={job.job_id}
-                      className={selectedObjectId === `job:${job.job_id}` ? styles.executionSelected : ""}
+                      className={selected ? styles.executionSelected : ""}
                       aria-label={`View execution ${label} · ${executionType} · ${job.status}`}
+                      aria-expanded={subTemplateCall ? selected : undefined}
                       onClick={() => locateJob(job.job_id)}
                     >
                       <span>{label}</span>

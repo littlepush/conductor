@@ -14,6 +14,7 @@ import {
   missingChunkHistoryCount,
   overflowObjectId,
   projectWorldPoint,
+  subTemplateCallJobs,
   usageRows,
   visualChunks,
 } from "./model";
@@ -129,6 +130,24 @@ describe("Visual mode model", () => {
     expect(scene.regions.find((region) => region.job.job_id === "jb_wait")?.active).toBe(false);
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "message:jb_run:main:m_1:message", jobId: "jb_run", kind: "message" }),
+    ]));
+  });
+
+  it("keeps repeated sub-template calls separated by their recorded call ordinal", () => {
+    const entry = makeEntry({
+      jobs: [
+        { job_id: "jb_call_1", step_id: "call", iteration: 1, seq: 1, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
+        { job_id: "jb_child_1", step_id: "call#0#run", iteration: 1, seq: 2, provider: "provider-alpha", step_type: "agent", status: "completed" } as never,
+        { job_id: "jb_call_2", step_id: "call", iteration: 2, seq: 3, provider: "sub_template", step_type: "sub_template", status: "completed" } as never,
+        { job_id: "jb_child_2", step_id: "call#1#run", iteration: 1, seq: 4, provider: "provider-beta", step_type: "agent", status: "completed" } as never,
+      ],
+    });
+
+    expect(subTemplateCallJobs(entry, entry.jobs[0]).map((job) => job.job_id)).toEqual(["jb_child_1"]);
+    expect(subTemplateCallJobs(entry, entry.jobs[2]).map((job) => job.job_id)).toEqual(["jb_child_2"]);
+    expect(buildVisualScene(entry, "job:jb_call_1").regions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_1" }), callJobId: "jb_call_1" }),
+      expect.objectContaining({ job: expect.objectContaining({ job_id: "jb_child_2" }), callJobId: "jb_call_2" }),
     ]));
   });
 

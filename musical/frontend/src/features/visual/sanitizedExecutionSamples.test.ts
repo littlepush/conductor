@@ -8,6 +8,7 @@ import {
   completedRecords,
   isExecutionListJob,
   isProviderJob,
+  subTemplateCallJobs,
   visualChunks,
 } from "./model";
 
@@ -79,6 +80,18 @@ describe("Visual execution data with sanitized samples", () => {
       expect.objectContaining({ id: "message:job-parallel-a:main:message-parallel-a:message", jobId: "job-parallel-a" }),
       expect.objectContaining({ id: "message:job-parallel-b:main:message-parallel-b:message", jobId: "job-parallel-b" }),
     ]));
+    expect(completedRecords(sampleTimeline(entry))).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: "message-2",
+        kind: "message",
+        objectId: "message:job-parallel-a:main:message-parallel-a:message",
+      }),
+      expect.objectContaining({
+        id: "message-3",
+        kind: "message",
+        objectId: "message:job-parallel-b:main:message-parallel-b:message",
+      }),
+    ]));
   });
 
   it("maps a completed tool snapshot to its recorded job", () => {
@@ -103,8 +116,20 @@ describe("Visual execution data with sanitized samples", () => {
       attempt_no: null,
       started_at: null,
       finished_at: null,
+      execution_summary: expect.objectContaining({ count: 1, limit: 3, reached: false }),
     }));
+    expect(entry.artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: "count.loop",
+        job_id: "job-loop-control",
+        formatted: true,
+        content: "false",
+      }),
+    ]));
     expect(buildVisualScene(entry).regions.map((region) => region.job.job_id)).toEqual(["job-loop-work"]);
+    expect(completedRecords(sampleTimeline(entry))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "artifact-turn-loop-count.loop", kind: "artifact", body: "false" }),
+    ]));
   });
 
   it("keeps a sub-template call selectable without rendering it as a provider", () => {
@@ -114,12 +139,43 @@ describe("Visual execution data with sanitized samples", () => {
     expect(parent).toEqual(expect.objectContaining({ attempt_no: null, started_at: null }));
     expect(isProviderJob(parent!)).toBe(false);
     expect(isExecutionListJob(parent!)).toBe(true);
+    expect(subTemplateCallJobs(entry, parent!).map((job) => job.job_id)).toEqual([
+      "job-sub-template-agent",
+    ]);
+    expect(entry.jobs).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        job_id: "job-sub-template-waiting",
+        status: "waiting_human",
+        step_type: "human",
+        attempt_no: null,
+      }),
+    ]));
+    expect(entry.artifacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: "call-template.step_response",
+        job_id: "job-sub-template-call",
+        content: "Sanitized nested result",
+      }),
+    ]));
 
     const scene = buildVisualScene(entry, "job:job-sub-template-call");
     expect(scene.regions.map((region) => region.job.job_id)).toEqual(["job-sub-template-agent"]);
     expect(scene.objects).toEqual(expect.arrayContaining([
       expect.objectContaining({ messageId: "message-sub-template", jobId: "job-sub-template-agent" }),
     ]));
+    expect(completedRecords(sampleTimeline(entry))).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: "message-2",
+        kind: "message",
+        objectId: "message:job-sub-template-agent:main:message-sub-template:message",
+      }),
+      expect.objectContaining({
+        id: "artifact-turn-sub-template-call-template.step_response",
+        kind: "artifact",
+        body: "Sanitized nested result",
+      }),
+    ]));
+    expect(completedRecords(sampleTimeline(entry)).some((record) => record.id === "human-turn-sub-template-request-sub-template")).toBe(false);
   });
 
   it("keeps the turn running while only the human job waits", () => {

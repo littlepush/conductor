@@ -184,6 +184,7 @@ export interface SceneRegion {
   job: Job;
   center: WorldPoint;
   active: boolean;
+  callJobId: string | null;
 }
 
 export interface SceneObject {
@@ -321,11 +322,31 @@ export function isExecutionListJob(job: Job): boolean {
     || job.provider === SUB_TEMPLATE_JOB_TYPE;
 }
 
+function isSubTemplateJob(job: Job): boolean {
+  return job.step_type === SUB_TEMPLATE_JOB_TYPE
+    || job.kind === SUB_TEMPLATE_JOB_TYPE
+    || job.provider === SUB_TEMPLATE_JOB_TYPE;
+}
+
+/** Return provider jobs recorded inside one sub-template call namespace. */
+export function subTemplateCallJobs(entry: TurnTimeline, parent: Job): Job[] {
+  if (!isSubTemplateJob(parent) || !parent.step_id) return [];
+  const callOrdinal = Math.max(0, (parent.iteration ?? 1) - 1);
+  const prefix = `${parent.step_id}#${callOrdinal}#`;
+  return entry.jobs
+    .filter((job) => isProviderJob(job) && job.step_id?.startsWith(prefix))
+    .sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
+}
+
 function providerHistoryKey(job: Job): string {
   return job.step_id ?? `${job.kind}:${job.agent ?? job.provider ?? job.job_id}`;
 }
 
-function visibleProviderJobs(entry: TurnTimeline, pinnedJobId: string | null): Job[] {
+function visibleProviderJobs(
+  entry: TurnTimeline,
+  pinnedJobId: string | null,
+  expandedJobIds: ReadonlySet<string>,
+): Job[] {
   const providers = entry.jobs.filter(isProviderJob);
   const running = providers.filter((job) => job.status === "running");
   const runningIds = new Set(running.map((job) => job.job_id));
@@ -341,6 +362,11 @@ function visibleProviderJobs(entry: TurnTimeline, pinnedJobId: string | null): J
   const visible = [...running, ...latestByStep.values()];
   const pinned = pinnedJobId ? providers.find((job) => job.job_id === pinnedJobId) : null;
   if (pinned && !visible.some((job) => job.job_id === pinned.job_id)) visible.push(pinned);
+  for (const job of providers) {
+    if (expandedJobIds.has(job.job_id) && !visible.some((item) => item.job_id === job.job_id)) {
+      visible.push(job);
+    }
+  }
   return visible.sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
 }
 
@@ -352,7 +378,17 @@ export function buildVisualScene(entry: TurnTimeline, pinnedSelectionId: string 
   const selectedJobId = pinnedSelectionId?.startsWith("job:")
     ? pinnedSelectionId.slice("job:".length)
     : null;
-  const providerJobs = visibleProviderJobs(entry, pinnedObject?.jobId ?? selectedJobId);
+  const selectedJob = selectedJobId
+    ? entry.jobs.find((job) => job.job_id === selectedJobId) ?? null
+    : null;
+  const expandedJobIds = new Set(
+    selectedJob ? subTemplateCallJobs(entry, selectedJob).map((job) => job.job_id) : [],
+  );
+  const providerJobs = visibleProviderJobs(
+    entry,
+    pinnedObject?.jobId ?? selectedJobId,
+    expandedJobIds,
+  );
   const running = providerJobs.filter((job) => job.status === "running");
   const stopped = providerJobs.filter((job) => job.status !== "running");
   const jobs = [...running, ...stopped];
@@ -374,10 +410,17 @@ export function buildVisualScene(entry: TurnTimeline, pinnedSelectionId: string 
   } else {
     centers = regionCenters(jobs.length);
   }
+  const callParentByJob = new Map<string, string>();
+  for (const parent of entry.jobs.filter(isSubTemplateJob)) {
+    for (const job of subTemplateCallJobs(entry, parent)) {
+      callParentByJob.set(job.job_id, parent.job_id);
+    }
+  }
   const regions = jobs.map((job, index): SceneRegion => ({
     job,
     center: centers[index],
     active: job.status === "running",
+    callJobId: callParentByJob.get(job.job_id) ?? null,
   }));
   const regionByJob = new Map(regions.map((region) => [region.job.job_id, region]));
   const rawObjects = allObjects.filter(

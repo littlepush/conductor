@@ -229,8 +229,13 @@ describe("Visual mode interaction", () => {
     const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · completed",
     });
+    const nested = screen.getByRole("button", { name: "provider-alpha, completed provider job" });
+    expect(call.getAttribute("aria-expanded")).toBe("false");
+    expect(nested.className).not.toContain("selectedObject");
     fireEvent.click(call);
     expect(call.className).toContain("executionSelected");
+    expect(call.getAttribute("aria-expanded")).toBe("true");
+    expect(nested.className).toContain("selectedObject");
   });
 
   it("counts a later record completed in the same millisecond", async () => {
