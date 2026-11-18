@@ -196,6 +196,8 @@ export interface Job {
   input_availability?: string;
   /** 各类型的执行摘要（旧服务端不发；字段契约见 podium api.md §4.2）。 */
   execution_summary?: ExecutionSummary | null;
+  /** True only on the live job frame sent after artifacts and transitions are saved. */
+  execution_data_ready?: boolean;
 }
 
 /** 执行摘要（api.md §4.2）：按 summary.type 分形的只读事实，不含输入全文。

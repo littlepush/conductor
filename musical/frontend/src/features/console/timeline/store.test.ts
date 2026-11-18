@@ -434,6 +434,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         step_id: "call-template#1#analyze",
         seq: 2,
         status: "completed",
+        execution_data_ready: true,
       }),
     } as Parameters<typeof store.ingestFrame>[2]);
 
@@ -534,14 +535,14 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(useTimelineStore.getState().enrichQueued).toEqual({});
   });
 
-  it("step 终态触发常规拉取一次；后续 step 终态不重复拉（enriched 一次性缓存）", async () => {
+  it("each data-ready frame refreshes results for parallel completed steps", async () => {
     const { artifactCalls } = stubFetchCounting();
     seedRunningTurn();
     const store = useTimelineStore.getState();
     store.ingestFrame(SERVER, "cs_1", {
       frame: "job",
       turn_id: "tn_1",
-      job: makeJob({ job_id: "jb_1" }),
+      job: makeJob({ job_id: "jb_1", execution_data_ready: true }),
     } as Parameters<typeof store.ingestFrame>[2]);
     await vi.waitFor(() => {
       expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
@@ -549,12 +550,12 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     store.ingestFrame(SERVER, "cs_1", {
       frame: "job",
       turn_id: "tn_1",
-      job: makeJob({ job_id: "jb_2", seq: 2 }),
+      job: makeJob({ job_id: "jb_2", seq: 2, execution_data_ready: true }),
     } as Parameters<typeof store.ingestFrame>[2]);
     await vi.waitFor(() => {
       expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
     });
-    expect(artifactCalls()).toBe(1);
+    expect(artifactCalls()).toBe(2);
   });
 
   it("turn 从非终态翻到终态 → 跳过缓存强制重拉一次产物", async () => {
@@ -565,7 +566,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     store.ingestFrame(SERVER, "cs_1", {
       frame: "job",
       turn_id: "tn_1",
-      job: makeJob({}),
+      job: makeJob({ execution_data_ready: true }),
     } as Parameters<typeof store.ingestFrame>[2]);
     await vi.waitFor(() => {
       expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
@@ -579,7 +580,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     });
   });
 
-  it("retries a formatter refresh until its parent transition is saved", async () => {
+  it("refreshes a formatted result only after the parent data-ready frame", async () => {
     const artifact = { name: "call-template#1#format.step_response", value: "formatted result" };
     const identityTransition = {
       from_job_id: "jb_call",
@@ -591,28 +592,21 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     };
     let artifactCalls = 0;
     let transitionCalls = 0;
-    let resultAvailable = false;
-    const requestOrder: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/artifacts")) {
           artifactCalls += 1;
-          requestOrder.push("artifacts");
         }
         if (url.endsWith("/transitions")) {
           transitionCalls += 1;
-          requestOrder.push("transitions");
         }
         const items = url.endsWith("/artifacts")
-          ? resultAvailable ? [artifact] : []
+          ? [artifact]
           : url.endsWith("/transitions")
             ? [identityTransition, completedTransition]
             : [];
-        if (url.endsWith("/transitions") && transitionCalls === 1) {
-          queueMicrotask(() => { resultAvailable = true; });
-        }
         return {
           ok: true,
           status: 200,
@@ -656,10 +650,11 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       frame: "job",
       turn_id: "tn_1",
       job: makeJob({
-        job_id: "jb_formatter",
-        kind: "formatter",
+        job_id: "jb_agent",
+        kind: "step",
         step_id: "call-template#1#format",
-        seq: 3,
+        seq: 2,
+        execution_data_ready: true,
       }),
     } as Parameters<typeof store.ingestFrame>[2]);
 
@@ -669,10 +664,9 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         .toEqual([artifact]);
     });
     expect(transitionCalls).toBe(1);
-    expect(requestOrder).toEqual(["transitions", "artifacts"]);
   });
 
-  it("retries a sub-template result without relying on a later job event", async () => {
+  it("reads a sub-template result from its data-ready frame", async () => {
     const artifact = { name: "call-template.step_response", value: "parent result" };
     let artifactCalls = 0;
     const identityTransition = {
@@ -683,7 +677,6 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       from_job_id: "jb_call",
       detail: { job_status: "completed", matched: 0 },
     };
-    let artifactAvailable = false;
     let transitionCalls = 0;
     vi.stubGlobal(
       "fetch",
@@ -692,13 +685,10 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         if (url.endsWith("/artifacts")) artifactCalls += 1;
         if (url.endsWith("/transitions")) transitionCalls += 1;
         const items = url.endsWith("/artifacts")
-          ? artifactAvailable ? [artifact] : []
+          ? [artifact]
           : url.endsWith("/transitions")
-            ? [identityTransition, ...(artifactAvailable ? [completedTransition] : [])]
+            ? [identityTransition, completedTransition]
             : [];
-        if (url.endsWith("/transitions") && transitionCalls === 1) {
-          queueMicrotask(() => { artifactAvailable = true; });
-        }
         return {
           ok: true,
           status: 200,
@@ -718,6 +708,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         provider: "sub_template",
         step_type: "sub_template",
         status: "completed",
+        execution_data_ready: true,
       }),
     } as Parameters<typeof store.ingestFrame>[2]);
 
@@ -738,7 +729,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         .toEqual([artifact]);
     });
     expect(artifactCalls).toBe(1);
-    expect(transitionCalls).toBe(2);
+    expect(transitionCalls).toBe(1);
   });
 
   it("loads every transition page before reading a completed sub-template result", async () => {
@@ -793,6 +784,7 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
         provider: "sub_template",
         step_type: "sub_template",
         status: "completed",
+        execution_data_ready: true,
       }),
     } as Parameters<typeof store.ingestFrame>[2]);
 
@@ -805,6 +797,76 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(transitionUrls[0]).toMatch(/\/transitions$/);
     expect(transitionUrls[1]).toContain("limit=1000&offset=50");
     expect(artifactCalls).toBe(1);
+  });
+
+  it("retries a data-ready refresh after a request failure", async () => {
+    const artifact = { name: "design.step_response", value: "saved result" };
+    let artifactCalls = 0;
+    let transitionCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/artifacts")) {
+          artifactCalls += 1;
+          if (artifactCalls === 1) throw new Error("connection closed");
+        }
+        if (url.endsWith("/transitions")) transitionCalls += 1;
+        const items = url.endsWith("/artifacts") ? [artifact] : [];
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items }),
+        } as Response;
+      }),
+    );
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ execution_data_ready: true }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
+        .toEqual([artifact]);
+    });
+    expect(artifactCalls).toBe(2);
+    expect(transitionCalls).toBe(2);
+  });
+
+  it("does not restore a cleared session after a refresh returns", async () => {
+    let releaseRequests = (): void => undefined;
+    const requestsMayReturn = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
+    const fetchMock = vi.fn(async () => {
+      await requestsMayReturn;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items: [] }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ execution_data_ready: true }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    store.resetSession("srv_local", "cs_1");
+    releaseRequests();
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enrichInflight).toEqual({});
+    });
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"]).toBeUndefined();
+    expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBeUndefined();
+    expect(useTimelineStore.getState().enrichQueued).toEqual({});
   });
 
   it("does not refresh artifact lists for repeated running updates", async () => {

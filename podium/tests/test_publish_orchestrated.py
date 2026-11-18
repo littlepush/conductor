@@ -568,6 +568,10 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
         assert ("a", "running") in statuses
         assert ("a", "completed") in statuses
         assert ("b", "completed") in statuses
+        ready_steps = {
+            frame["step_id"] for frame in job_frames if frame.get("execution_data_ready") is True
+        }
+        assert ready_steps == {"a", "b"}
         # The terminal turn frame carries the response
         assert turn_terminal is not None and turn_terminal["response"] == "B 输出"
         await ws.close()
