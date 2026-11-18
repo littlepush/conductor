@@ -418,6 +418,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const handleEndpointChangeRef = useRef<((edgeId: string, which: "source" | "target", handleId: string, points: Pt[]) => void) | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveConflict, setSaveConflict] = useState(false);
@@ -1244,6 +1245,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setSelectedStep(issue.step_id ?? null);
     if (!issue.step_id && issue.field && templateFields.has(issue.field)) {
       setFocusSection(issue.field === "final_response" ? "final-response" : issue.field);
+      setFocusRequest((value) => value + 1);
     }
     if (!issue.step_id) return;
     const step = draft.steps.find((item) => item.id === issue.step_id);
@@ -1499,7 +1501,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               if (node.type === "terminal") {
                 setSelectedStep(null);
                 setSelectedTerminal(node.id);
-                if (node.id === END_NODE_ID) setFocusSection("final-response");
+                if (node.id === END_NODE_ID) {
+                  setFocusSection("final-response");
+                  setFocusRequest((value) => value + 1);
+                }
               }
             }}
             onPaneClick={() => {
@@ -1619,7 +1624,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onRemoveStep={() => removeStep(selected.id)}
           />
         ) : (
-          <TemplateSettingsPanel draft={draft} onPatch={patchDraft} focusSection={focusSection} />
+          <TemplateSettingsPanel
+            draft={draft}
+            onPatch={patchDraft}
+            focusSection={focusSection}
+            focusRequest={focusRequest}
+          />
         )}
       </div>
 

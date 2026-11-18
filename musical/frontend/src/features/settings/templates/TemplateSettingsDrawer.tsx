@@ -153,9 +153,10 @@ export function TemplateSettingsPanel({
   draft,
   onPatch,
   focusSection,
-}: TemplateSettingsFormProps & { focusSection?: string | null }) {
+  focusRequest,
+}: TemplateSettingsFormProps & { focusSection?: string | null; focusRequest?: number }) {
   return (
-    <PanelShell title="Template level" focusSection={focusSection}>
+    <PanelShell title="Template level" focusSection={focusSection} focusRequest={focusRequest}>
       <TemplateSettingsForm draft={draft} onPatch={onPatch} />
     </PanelShell>
   );

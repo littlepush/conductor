@@ -103,6 +103,27 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
 
     expect(onPatchStep).toHaveBeenLastCalledWith({ formatRetries: "1.0000000000000001" });
   });
+
+  it("accepts a positive decimal step timeout", () => {
+    const onPatchStep = vi.fn();
+    render(
+      <StepInspector
+        draft={draftWith([stepDraft("a")])}
+        step={stepDraft("a")}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "step timeout seconds" }), {
+      target: { value: "1.5" },
+    });
+
+    expect(onPatchStep).toHaveBeenLastCalledWith({ timeoutSeconds: 1.5 });
+  });
 });
 
 // v4（#151）：Outputs 区首行 = 内置条目只读行（执行输出 / 提交文本，禁止编辑
@@ -208,6 +229,27 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("每条只保留一句话说明");
     fireEvent.change(input, { target: { value: "   " } });
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
+  });
+
+  it("keeps an imprecise number boundary as text", () => {
+    const onPatchStep = vi.fn();
+    const step = stepDraft("a", [
+      { name: "score", format: { type: "number" }, updateMode: "overwrite" },
+    ]);
+    render(
+      <IoTab
+        draft={draftWith([step])}
+        step={step}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "number min" }), {
+      target: { value: "1.0000000000000001" },
+    });
+
+    expect(onPatchStage(onPatchStep).outputs[0].format.min).toBe("1.0000000000000001");
   });
 
   it("human 步骤的条目卡不渲染 Instruction 字段", () => {

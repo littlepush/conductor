@@ -18,10 +18,11 @@ export interface PanelShellProps {
   footer?: ReactNode;
   /** 变化时滚动到内容区对应 [data-section] 区块并高亮闪烁（END 节点直达 Final reply 用）。 */
   focusSection?: string | null;
+  focusRequest?: number;
   children: ReactNode;
 }
 
-export function PanelShell({ title, subhead, footer, focusSection, children }: PanelShellProps) {
+export function PanelShell({ title, subhead, footer, focusSection, focusRequest, children }: PanelShellProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,7 +46,7 @@ export function PanelShell({ title, subhead, footer, focusSection, children }: P
       setTimeout(() => el.classList.remove(styles.sectionFlash), 1600);
     }, 60);
     return () => clearTimeout(timer);
-  }, [focusSection]);
+  }, [focusRequest, focusSection]);
 
   return (
     <div className={styles.panel}>

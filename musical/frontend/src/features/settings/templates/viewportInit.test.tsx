@@ -278,6 +278,31 @@ describe("validation issue navigation", () => {
     expect(screen.getByTitle("Second warning").textContent).toContain("2 / 2");
   });
 
+  it("focuses the same template field after each Locate click", async () => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    const message = "timeout_seconds must be a positive finite number or null";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{ severity: "error", message, field: "timeout_seconds", path: ["timeout_seconds"] }],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    const locate = await screen.findByRole("button", { name: "Locate" });
+    fireEvent.click(locate);
+    const input = screen.getByRole("textbox", { name: "turn timeout seconds" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    input.blur();
+
+    fireEvent.click(locate);
+
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
   it("shows only errors when a report also contains warnings", async () => {
     apiMocks.validateTemplateBody.mockResolvedValue({
       errors: ["Broken routing"],

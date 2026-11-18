@@ -64,6 +64,12 @@ function parseOptionalInt(text: string): number | string | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : text;
 }
 
+function parseOptionalPositiveNumber(text: string): number | string | null {
+  if (text.trim() === "") return null;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && value > 0 ? value : text;
+}
+
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
@@ -279,7 +285,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
             <Input
               className={styles.box}
               value={step.timeoutSeconds?.toString() ?? ""}
-              onChange={(text) => onPatchStep({ timeoutSeconds: parseOptionalInt(text) })}
+              onChange={(text) => onPatchStep({ timeoutSeconds: parseOptionalPositiveNumber(text) })}
               placeholder="no limit"
               ariaLabel="step timeout seconds"
             />
@@ -737,8 +743,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
             className={styles.box}
             value={format.min?.toString() ?? ""}
             onChange={(text) => {
-              const value = Number(text);
-              onPatch({ min: text.trim() === "" ? null : Number.isFinite(value) ? value : text });
+              onPatch({ min: text.trim() === "" ? null : parseLosslessNumber(text) });
             }}
             placeholder="min"
             ariaLabel="number min"
@@ -747,8 +752,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
             className={styles.box}
             value={format.max?.toString() ?? ""}
             onChange={(text) => {
-              const value = Number(text);
-              onPatch({ max: text.trim() === "" ? null : Number.isFinite(value) ? value : text });
+              onPatch({ max: text.trim() === "" ? null : parseLosslessNumber(text) });
             }}
             placeholder="max"
             ariaLabel="number max"
