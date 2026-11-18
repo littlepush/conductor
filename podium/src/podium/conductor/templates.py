@@ -1997,7 +1997,6 @@ def validate_template(
                 "timeout_seconds",
                 "on_human_request",
                 "conversation_scope",
-                "extra_inputs",
                 "items",
                 "watch",
                 "limit",

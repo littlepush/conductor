@@ -998,7 +998,10 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
   （不含环境块）；job 行 `prompt_json` 为下发全文（含环境块）；修复重跑的
   `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
   的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
-  与 step job 的 §10.4 口径对齐。
+  与 step job 的 §10.4 口径对齐。A sub-template call with `extra_inputs` is the
+  non-agent exception: its call job stores one standard text block containing the
+  assembled child user input. Continuation restores that exact call through the
+  saved transition link and `from_job_id` instead of reading parent artifacts again.
 - **查询引导**：只指向只读 GET 端点（§5），不暴露写端点与令牌；部署配置了
   访问凭证（§1.1）时该引导不可用（agent 得到 401），文案已含自洽说明。
 
@@ -1133,14 +1136,21 @@ POST /api/templates/delete
 模板可声明 `type: "sub_template"` 的步骤（2026-11-16，Issue #247；规则全文见
 [templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
 `template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
-到本模板的 artifact key。校验接口检查引用存在、映射键一致与引用链无循环；
-保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
+到本模板的 artifact key。步骤级 `extra_inputs` 另外选择调用方可见的 artifacts，
+不要求被引用模板声明输入名。调用进入时，当前调用持有的用户输入与存在的所选
+内容按声明顺序组装；内容只使用通用 `Additional input N` 标题，不带调用方步骤名
+或 artifact key。调用内所有 agent 步骤读取同一份组装文本；嵌套调用继承后仅追加
+自己的选择。校验接口检查引用存在、映射键一致、引用链无循环与
+映射来源；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
 被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
 模板修改或删除不影响该任务及其接续，接受新任务时引用无法解析则
 `400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
 命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
 `provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
 `final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
+配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本；接续缺少
+该状态时返回 `sub_template_input_missing`，不会读取父模板当前产物。未配置时直接
+继承当前调用的用户输入，旧模板行为不变。
 规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
 默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
 例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见

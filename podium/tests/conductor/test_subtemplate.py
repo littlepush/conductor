@@ -386,7 +386,6 @@ def test_sub_template_step_field_rules() -> None:
     for field, value in (
         ("config", "do things"),
         ("provider", "fake"),
-        ("extra_inputs", ["each.item"]),
         ("conversation_scope", "item"),
         ("timeout_seconds", 5),
     ):
@@ -400,6 +399,19 @@ def test_sub_template_step_field_rules() -> None:
     broken = parent_body()
     del broken["steps"]["work"]["template_ref"]
     assert any("template_ref is required" in error for error in _validate(broken))
+
+
+def test_sub_template_accepts_extra_inputs_without_child_declarations() -> None:
+    body = parent_body()
+    body["steps"]["work"]["extra_inputs"] = ["each.item"]
+    child = child_body()
+    child["inputs"] = []
+    body["steps"]["work"].pop("inputs")
+    assert _validate(body, loader_of(CodeReview=child)) == []
+
+    body["steps"]["work"]["extra_inputs"] = ["missing.step_response"]
+    errors = _validate(body, loader_of(CodeReview=child))
+    assert any("missing.step_response" in error and "extra_inputs" in error for error in errors)
 
 
 def test_reference_must_exist_and_mapping_must_match() -> None:

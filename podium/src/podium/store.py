@@ -2184,7 +2184,38 @@ class Store:
         clears the consumption marks — a fresh value is readable again even
         when the previous one was consumed (the slot is re-armed).
         """
-        await self._conn.execute(
+        await self._upsert_artifact_row(
+            conn=self._conn,
+            turn_id=turn_id,
+            session_id=session_id,
+            name=name,
+            job_id=job_id,
+            formatted=formatted,
+            format_json=format_json,
+            update_mode=update_mode,
+            content=content,
+            created_at=created_at,
+            consume=consume,
+        )
+        await self._commit()
+
+    async def _upsert_artifact_row(
+        self,
+        *,
+        conn: aiosqlite.Connection,
+        turn_id: str,
+        session_id: str,
+        name: str,
+        job_id: str,
+        formatted: bool,
+        format_json: str | None,
+        update_mode: str,
+        content: str,
+        created_at: str,
+        consume: str,
+    ) -> None:
+        """Write one artifact row without committing."""
+        await conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
             " format_json, update_mode, content, created_at, consume, version)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -2207,7 +2238,6 @@ class Store:
                 new_ulid(),
             ),
         )
-        await self._commit()
 
     async def mark_artifact_consumed(
         self,
@@ -2234,6 +2264,54 @@ class Store:
         )
         await self._commit()
         return cursor.rowcount == 1
+
+    async def create_sub_template_call(
+        self,
+        *,
+        job: dict[str, Any],
+        consumptions: list[dict[str, Any]],
+        mapped_artifacts: list[dict[str, Any]],
+        transition: dict[str, Any],
+        activations: list[dict[str, Any]],
+    ) -> list[int] | None:
+        """Save one sub-template call and its input consumption as one transaction.
+
+        A consume-once value must not become unavailable before the call job
+        stores the assembled user input. Returning ``None`` means another
+        reader claimed one of the expected artifact versions first; the
+        caller must read the inputs again and retry the transaction.
+        """
+
+        class ConsumptionConflict(Exception):
+            pass
+
+        try:
+            async with self._atomic_write() as txn:
+                for consumption in consumptions:
+                    cursor = await txn.execute(
+                        "UPDATE artifacts SET consumed_cohort = ?, consumed_at = ?"
+                        " WHERE turn_id = ? AND name = ? AND consumed_cohort IS NULL"
+                        " AND version = ?",
+                        (
+                            json.dumps(consumption["cohort"]),
+                            consumption["consumed_at"],
+                            consumption["turn_id"],
+                            consumption["name"],
+                            consumption["expected_version"],
+                        ),
+                    )
+                    if cursor.rowcount != 1:
+                        raise ConsumptionConflict
+                await self._insert_job_row(conn=txn, **job)
+                for artifact in mapped_artifacts:
+                    await self._upsert_artifact_row(conn=txn, **artifact)
+                return await self._insert_transition_with_activations(
+                    conn=txn,
+                    activations=activations,
+                    **transition,
+                )
+        except ConsumptionConflict:
+            return None
 
     async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
         """Take the artifact row by (turn, name) (None when absent)."""
@@ -2343,48 +2421,17 @@ class Store:
                 self._in_explicit_txn = False
                 raise
             try:
-                await conn.execute(
-                    "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
-                    " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        turn_id,
-                        from_job_id,
-                        step_id,
-                        matched,
-                        detail_json,
-                        next_step_id,
-                        created_at,
-                    ),
+                ids = await self._insert_transition_with_activations(
+                    conn=conn,
+                    turn_id=turn_id,
+                    from_job_id=from_job_id,
+                    step_id=step_id,
+                    matched=matched,
+                    detail_json=detail_json,
+                    next_step_id=next_step_id,
+                    created_at=created_at,
+                    activations=activations,
                 )
-                ids: list[int] = []
-                async with conn.execute(
-                    "SELECT session_id FROM turns WHERE turn_id = ?", (turn_id,)
-                ) as cursor:
-                    turn = await cursor.fetchone()
-                for act in activations:
-                    conversation = None
-                    if act.get("history_key") is not None:
-                        conversation = await self._resolve_conversation(
-                            turn[0],
-                            act["history_key"],
-                            act["conversation_default"],
-                            new=act.get("conversation_mode") == "new",
-                        )
-                    cursor = await conn.execute(
-                        "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
-                        " target_step_id, state, created_at, conversation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (
-                            turn_id,
-                            act["seq"],
-                            act["wave_seq"],
-                            act["source_job_id"],
-                            act["target_step_id"],
-                            act["state"],
-                            act["created_at"],
-                            conversation,
-                        ),
-                    )
-                    ids.append(cursor.lastrowid)
             except BaseException:
                 self._in_explicit_txn = False
                 # Rolling back without an active transaction raises again — swallow it, not masking the original exception
@@ -2395,17 +2442,75 @@ class Store:
             await conn.execute("COMMIT")
             return ids
 
+    async def _insert_transition_with_activations(
+        self,
+        *,
+        conn: aiosqlite.Connection,
+        turn_id: str,
+        from_job_id: str,
+        step_id: str,
+        matched: int | None,
+        detail_json: str,
+        next_step_id: str | None,
+        created_at: str,
+        activations: list[dict[str, Any]],
+    ) -> list[int]:
+        """Write a transition and its activation rows without committing."""
+        await conn.execute(
+            "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
+            " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
+        )
+        async with conn.execute(
+            "SELECT session_id FROM turns WHERE turn_id = ?", (turn_id,)
+        ) as cursor:
+            turn = await cursor.fetchone()
+        ids: list[int] = []
+        for act in activations:
+            conversation = None
+            if act.get("history_key") is not None:
+                conversation = await self._resolve_conversation(
+                    turn[0],
+                    act["history_key"],
+                    act["conversation_default"],
+                    new=act.get("conversation_mode") == "new",
+                    conn=conn,
+                )
+            cursor = await conn.execute(
+                "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
+                " target_step_id, state, created_at, conversation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    turn_id,
+                    act["seq"],
+                    act["wave_seq"],
+                    act["source_job_id"],
+                    act["target_step_id"],
+                    act["state"],
+                    act["created_at"],
+                    conversation,
+                ),
+            )
+            ids.append(cursor.lastrowid)
+        return ids
+
     async def _resolve_conversation(
-        self, session_id: str, history_key: str, default: str, *, new: bool = False
+        self,
+        session_id: str,
+        history_key: str,
+        default: str,
+        *,
+        new: bool = False,
+        conn: aiosqlite.Connection | None = None,
     ) -> str:
         """Resolve a history while the caller holds the write transaction lock."""
-        async with self._conn.execute(
+        target = conn or self._conn
+        async with target.execute(
             "SELECT conversation FROM conversation_heads WHERE session_id = ? AND history_key = ?",
             (session_id, history_key),
         ) as cursor:
             row = await cursor.fetchone()
         conversation = "cv_" + new_ulid().lower() if new else row[0] if row else default
-        await self._conn.execute(
+        await target.execute(
             "INSERT INTO conversation_heads(session_id, history_key, conversation) VALUES (?, ?, ?)"
             " ON CONFLICT(session_id, history_key) DO UPDATE SET conversation=excluded.conversation",
             (session_id, history_key, conversation),
