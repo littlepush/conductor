@@ -195,7 +195,12 @@ function SessionConsoleInstance({
     (fixtureSessionItem
       ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 }
       : null);
-  const visualInput = useVisualInputState(visualTimeline, effectiveSession, uiKey);
+  const visualInput = useVisualInputState(
+    visualTimeline,
+    effectiveSession,
+    uiKey,
+    sessionQuery.dataUpdatedAt,
+  );
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）
   useEffect(() => {

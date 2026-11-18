@@ -1208,7 +1208,17 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     });
     const entry = state.turns["tn_1"];
     expect(entry.turn.waiting_request).toBeNull();
+    expect(entry.waitStateRevision).toBe(1);
     expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
+  });
+
+  it("setJobs advances wait evidence when the complete snapshot has no waiting job", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
+    state = setJobs(state, "tn_1", [
+      makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" }),
+    ]);
+
+    expect(state.turns.tn_1.waitStateRevision).toBe(1);
   });
 });
 

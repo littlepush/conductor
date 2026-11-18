@@ -112,7 +112,7 @@ export interface TurnTimeline {
   turn: Turn;
   /** seq 升序（seq 为空时按 created_at 稳定排序） */
   jobs: Job[];
-  /** Incremented whenever the presence of a waiting job changes. */
+  /** Incremented when live wait presence changes or a complete job snapshot arrives. */
   waitStateRevision?: number;
   /** id 升序 */
   messages: MessageItem[];
@@ -992,7 +992,6 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   if (!entry) {
     return state;
   }
-  const wasWaiting = entry.jobs.some((item) => item.status === "waiting_human");
   const merged = [...jobs].sort(compareJobs).map((incoming) => {
     const existing = entry.jobs.find((item) => item.job_id === incoming.job_id);
     if (!existing) {
@@ -1015,8 +1014,7 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   const snapshotIds = new Set(merged.map((item) => item.job_id));
   const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
   const all = [...merged, ...added].sort(compareJobs);
-  const isWaiting = all.some((item) => item.status === "waiting_human");
-  const waitStateRevision = (entry.waitStateRevision ?? 0) + (wasWaiting === isWaiting ? 0 : 1);
+  const waitStateRevision = (entry.waitStateRevision ?? 0) + 1;
   // Recompute the turn-level wait mirror from the loaded jobs, same as the
   // live job-frame path (upsertJob): turn frames from the list endpoint
   // never carry waiting_request, so without this the mirror kept its raw

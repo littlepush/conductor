@@ -208,7 +208,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     || fixtureTimeline !== null
     || (viewMode === "visual" && timeline !== undefined)
   );
-  const visualInput = useVisualInputState(timeline, session, uiKey);
+  const visualInput = useVisualInputState(timeline, session, uiKey, sessionQuery.dataUpdatedAt);
 
   return (
     <div className={styles.page}>

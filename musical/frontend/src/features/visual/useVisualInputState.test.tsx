@@ -31,37 +31,90 @@ function makeTimeline(waitStateRevision: number, status: string | null = null): 
 describe("useVisualInputState", () => {
   it("waits for a new job transition after each session wait notification", () => {
     const { result, rerender } = renderHook(
-      ({ timeline, waiting }) =>
-        useVisualInputState(timeline, { waiting_human: waiting }, "srv_1/cs_1"),
-      { initialProps: { timeline: makeTimeline(5), waiting: false } },
+      ({ timeline, waiting, sessionRevision }) =>
+        useVisualInputState(
+          timeline,
+          { waiting_human: waiting },
+          "srv_1/cs_1",
+          sessionRevision,
+        ),
+      { initialProps: { timeline: makeTimeline(5), waiting: false, sessionRevision: 1 } },
     );
 
     expect(result.current.composerVisible).toBe(true);
 
-    rerender({ timeline: makeTimeline(5), waiting: true });
+    rerender({ timeline: makeTimeline(5), waiting: true, sessionRevision: 2 });
     expect(result.current).toEqual({
       waitingRequestCount: 1,
       waitingDetailsPending: true,
       composerVisible: false,
     });
 
-    rerender({ timeline: makeTimeline(6, "waiting_human"), waiting: true });
+    rerender({ timeline: makeTimeline(6, "waiting_human"), waiting: true, sessionRevision: 2 });
     expect(result.current).toEqual({
       waitingRequestCount: 1,
       waitingDetailsPending: false,
       composerVisible: false,
     });
 
-    rerender({ timeline: makeTimeline(7, "completed"), waiting: true });
+    rerender({ timeline: makeTimeline(7, "completed"), waiting: true, sessionRevision: 2 });
     expect(result.current).toEqual({
       waitingRequestCount: 0,
       waitingDetailsPending: false,
       composerVisible: true,
     });
 
-    rerender({ timeline: makeTimeline(7, "completed"), waiting: false });
-    rerender({ timeline: makeTimeline(7, "completed"), waiting: true });
+    rerender({ timeline: makeTimeline(7, "completed"), waiting: false, sessionRevision: 3 });
+    rerender({ timeline: makeTimeline(7, "completed"), waiting: true, sessionRevision: 4 });
     expect(result.current.waitingDetailsPending).toBe(true);
+    expect(result.current.composerVisible).toBe(false);
+  });
+
+  it("accepts a complete job snapshot as evidence that an earlier wait ended", () => {
+    const { result, rerender } = renderHook(
+      ({ timeline, sessionRevision }) =>
+        useVisualInputState(
+          timeline,
+          { waiting_human: true },
+          "srv_1/cs_1",
+          sessionRevision,
+        ),
+      { initialProps: { timeline: makeTimeline(0), sessionRevision: 1 } },
+    );
+
+    expect(result.current.waitingDetailsPending).toBe(true);
+
+    rerender({ timeline: makeTimeline(1, "completed"), sessionRevision: 1 });
+    expect(result.current).toEqual({
+      waitingRequestCount: 0,
+      waitingDetailsPending: false,
+      composerVisible: true,
+    });
+  });
+
+  it("treats a refreshed true session value as a later wait notification", () => {
+    const { result, rerender } = renderHook(
+      ({ timeline, sessionRevision }) =>
+        useVisualInputState(
+          timeline,
+          { waiting_human: true },
+          "srv_1/cs_1",
+          sessionRevision,
+        ),
+      { initialProps: { timeline: makeTimeline(1, "waiting_human"), sessionRevision: 1 } },
+    );
+
+    expect(result.current.waitingDetailsPending).toBe(false);
+
+    rerender({ timeline: makeTimeline(2, "completed"), sessionRevision: 1 });
+    expect(result.current.composerVisible).toBe(true);
+
+    rerender({ timeline: makeTimeline(2, "completed"), sessionRevision: 2 });
+    expect(result.current.waitingDetailsPending).toBe(true);
+    expect(result.current.composerVisible).toBe(false);
+
+    rerender({ timeline: makeTimeline(3, "waiting_human"), sessionRevision: 2 });
+    expect(result.current.waitingDetailsPending).toBe(false);
     expect(result.current.composerVisible).toBe(false);
   });
 });
