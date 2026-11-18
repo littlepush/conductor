@@ -45,8 +45,7 @@ export function saveTemplate(server: ServerEntry, payload: SaveTemplateRequest):
   return send<Template>(server, "POST", "/api/templates/save", payload);
 }
 
-/** GET /api/templates：模板列表（按名排序，分页）。 */
-export function listTemplates(server: ServerEntry, paging?: { limit?: number; offset?: number }): Promise<Paged<Template>> {
+async function listTemplatePage(server: ServerEntry, paging: { limit?: number; offset?: number }): Promise<Paged<Template>> {
   const params = new URLSearchParams();
   if (paging?.limit !== undefined) {
     params.set("limit", String(paging.limit));
@@ -56,6 +55,21 @@ export function listTemplates(server: ServerEntry, paging?: { limit?: number; of
   }
   const query = params.size > 0 ? `?${params.toString()}` : "";
   return get<Paged<Template>>(server, `/api/templates${query}`);
+}
+
+/** GET /api/templates: an explicit page, or every page when paging is omitted. */
+export async function listTemplates(server: ServerEntry, paging?: { limit?: number; offset?: number }): Promise<Paged<Template>> {
+  if (paging !== undefined) return listTemplatePage(server, paging);
+  const items: Template[] = [];
+  const limit = 200;
+  let total = 0;
+  do {
+    const page = await listTemplatePage(server, { limit, offset: items.length });
+    total = page.total;
+    items.push(...page.items);
+    if (page.items.length === 0) break;
+  } while (items.length < total);
+  return { items, total };
 }
 
 /** GET /api/templates/{name}：读取模板（404 not_found）。 */

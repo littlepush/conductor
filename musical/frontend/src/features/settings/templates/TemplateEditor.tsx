@@ -1224,16 +1224,27 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const displayNodes = nodes.map((node) => invalidSteps.has(node.id) ? { ...node, data: { ...node.data, invalid: true } } : node);
   const displayEdges = edges.map((edge) => invalidBranches.has(parseEdgeId(edge.id)?.branchId ?? "")
     ? { ...edge, className: styles.invalidEdge, style: { ...edge.style, stroke: "var(--err)", strokeWidth: 2 } } : edge);
+  const templateFields = new Set([
+    "name",
+    "entry",
+    "inputs",
+    "final_response",
+    "timeout_seconds",
+    "max_parallel",
+    "on_abnormal_exit",
+    "max_resume_depth",
+  ]);
   const canLocateIssue = (issue: TemplateValidationIssue | undefined) => Boolean(
-    issue?.step_id || issue?.field === "inputs" || issue?.field === "final_response",
+    issue?.step_id || (issue?.field !== undefined && templateFields.has(issue.field)),
   );
   const locateIssue = (issue: typeof currentIssue) => {
     if (!issue) return;
     setSelectedTerminal(null);
     setSelectedEdgeId(null);
     setSelectedStep(issue.step_id ?? null);
-    if (!issue.step_id && issue.field === "inputs") setFocusSection("inputs");
-    if (issue.field === "final_response") setFocusSection("final-response");
+    if (!issue.step_id && issue.field && templateFields.has(issue.field)) {
+      setFocusSection(issue.field === "final_response" ? "final-response" : issue.field);
+    }
     if (!issue.step_id) return;
     const step = draft.steps.find((item) => item.id === issue.step_id);
     const branch = step?.routing[issue.rule_index ?? 0];

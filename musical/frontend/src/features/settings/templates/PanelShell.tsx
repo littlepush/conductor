@@ -30,6 +30,10 @@ export function PanelShell({ title, subhead, footer, focusSection, children }: P
       const el = bodyRef.current?.querySelector(`[data-section="${focusSection}"]`);
       if (!el) return;
       el.scrollIntoView({ block: "start", behavior: "smooth" });
+      const control = el.matches("input, button, [tabindex]")
+        ? el
+        : el.querySelector("input, button, [tabindex]");
+      if (control instanceof HTMLElement) control.focus({ preventScroll: true });
       el.classList.add(styles.sectionFlash);
       setTimeout(() => el.classList.remove(styles.sectionFlash), 1600);
     }, 60);

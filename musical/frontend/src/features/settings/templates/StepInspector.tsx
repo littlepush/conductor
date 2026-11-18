@@ -61,7 +61,7 @@ export interface StepInspectorProps extends SubTemplateContext {
 function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
   const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : text;
+  return Number.isSafeInteger(value) && value > 0 ? value : text;
 }
 
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {

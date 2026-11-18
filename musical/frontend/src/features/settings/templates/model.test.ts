@@ -11,6 +11,7 @@ import {
   newTemplateDraft,
   nextStepName,
   operatorsForSignal,
+  parseLosslessNumber,
   parseTemplateBody,
   renameTemplateStep,
   patchStepDraft,
@@ -385,6 +386,13 @@ describe("serializeTemplateDraft", () => {
     const body = serializeTemplateDraft(draft);
     const steps = body.steps as Record<string, { routing: { when: { value: unknown }[] }[] }>;
     expect(steps.a.routing[0].when[0].value).toBe("");
+  });
+
+  it("无法无损表示的 number 操作数保留原文", () => {
+    expect(parseLosslessNumber("9007199254740993")).toBe("9007199254740993");
+    expect(parseLosslessNumber("9007199254740992")).toBe(9007199254740992);
+    expect(parseLosslessNumber("0.100000000000000005")).toBe("0.100000000000000005");
+    expect(parseLosslessNumber("1.0")).toBe(1);
   });
 
   it("loop_count_detector 序列化：扁平 watch/limit 落盘，不写 config 与 outputs", () => {

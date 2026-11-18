@@ -448,7 +448,9 @@ function InspectorBody() {
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureInspector = fx.kind === "on" ? (fx.data.inspector ?? null) : null;
-  const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
+  const fixtureTemplates = fx.kind === "on" && Array.isArray(fx.data.templates)
+    ? fx.data.templates
+    : null;
 
   const serverId = route.serverId ?? activeServerId;
   const server = servers.find((item) => item.id === serverId) ?? null;

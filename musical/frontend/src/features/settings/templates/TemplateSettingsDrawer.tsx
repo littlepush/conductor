@@ -20,7 +20,7 @@ import styles from "./TemplateSettingsDrawer.module.css";
 export function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
   const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : text;
+  return Number.isSafeInteger(value) && value > 0 ? value : text;
 }
 
 export interface TemplateSettingsFormProps {
@@ -42,10 +42,10 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
   return (
     <>
       <div className={styles.sectionTitle}>Identity</div>
-      <Field label="Name">
+      <Field label="Name" section="name">
         <Input className={styles.box} value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
       </Field>
-      <Field label="Entry">
+      <Field label="Entry" section="entry">
         <Select
           className={styles.selectBox}
           value={draft.entry === "" ? null : draft.entry}
@@ -89,7 +89,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
       )}
 
       <div className={styles.sectionTitle}>Limits</div>
-      <Field label="Timeout (s)">
+      <Field label="Timeout (s)" section="timeout_seconds">
         <Input
           className={styles.box}
           value={draft.timeoutSeconds?.toString() ?? ""}
@@ -98,7 +98,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
           ariaLabel="turn timeout seconds"
         />
       </Field>
-      <Field label="Max parallel">
+      <Field label="Max parallel" section="max_parallel">
         <Input
           className={styles.box}
           value={draft.maxParallel?.toString() ?? ""}
@@ -112,7 +112,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
       </Field>
 
       <div className={styles.sectionTitle}>On abnormal exit</div>
-      <Field label="Action">
+      <Field label="Action" section="on_abnormal_exit">
         <Segmented
           className={styles.seg}
           ariaLabel="on abnormal exit"
@@ -124,7 +124,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
           onChange={(key) => onPatch({ onAbnormalExit: key as TemplateDraft["onAbnormalExit"] })}
         />
       </Field>
-      <Field label="Max depth">
+      <Field label="Max depth" section="max_resume_depth">
         <Input
           className={styles.box}
           value={draft.maxResumeDepth?.toString() ?? ""}

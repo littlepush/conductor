@@ -580,14 +580,35 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Convert operand text by output type. Empty or invalid numeric text remains unchanged for server validation; boolean text becomes a boolean. */
+function canonicalDecimal(text: string): string | null {
+  const match = text.trim().match(/^([+-]?)([0-9]+)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/);
+  if (!match) return null;
+  const negative = match[1] === "-";
+  const fraction = match[3] ?? "";
+  let digits = `${match[2]}${fraction}`.replace(/^0+/, "");
+  let exponent = Number(match[4] ?? "0") - fraction.length;
+  if (digits === "") return "0";
+  while (digits.endsWith("0")) {
+    digits = digits.slice(0, -1);
+    exponent += 1;
+  }
+  return `${negative ? "-" : ""}${digits}e${exponent}`;
+}
+
+/** Parse only when JavaScript can serialize the same decimal value back to JSON. */
+export function parseLosslessNumber(text: string): number | string {
+  if (text.trim() === "") return text;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) return text;
+  return canonicalDecimal(text) === canonicalDecimal(String(parsed)) ? parsed : text;
+}
+
 function typedOperand(
   text: string,
   kind: Exclude<SignalEntry["kind"], "list"> | undefined,
 ): string | number | boolean {
   if (kind === "number") {
-    if (text.trim() === "") return text;
-    const parsed = Number(text);
-    return Number.isFinite(parsed) ? parsed : text;
+    return parseLosslessNumber(text);
   }
   if (kind === "boolean") return text === "true" ? true : text === "false" ? false : text;
   return text;

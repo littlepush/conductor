@@ -82,7 +82,7 @@ export function TemplatesPage() {
     queryKey: queryKeys.templates(activeServer?.id ?? ""),
     enabled: fixtureTemplates === null && online && activeServer !== null,
     staleTime: 5_000,
-    queryFn: () => listTemplates(activeServer!, { limit: 200 }),
+    queryFn: () => listTemplates(activeServer!),
   });
 
   const rows: TemplateRow[] =
