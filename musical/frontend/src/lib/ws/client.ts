@@ -419,6 +419,9 @@ class ServerWsConnection {
         }
         return;
       }
+      case "chunk_history":
+        subscription.emit(frame);
+        return;
       case "message": {
         let known = subscription.messageIds.get(frame.turn_id);
         if (!known) {
@@ -452,6 +455,8 @@ class ServerWsConnection {
         return frame.turn.session_id ?? null;
       case "event":
         return frame.event.session_id ?? null;
+      case "chunk_history":
+        return frame.session_id;
       case "message":
         return frame.message.session_id ?? null;
       case "job":
@@ -626,15 +631,25 @@ class ServerWsConnection {
       const fresh = chunks.items
         .filter((stored) => deduper.noteLive(stored.event_id))
         .sort((left, right) => left.seq - right.seq);
-      if (fresh.length > 0) {
-        batch(
-          fresh.map((stored) => ({
+      const frames: ClientFrame[] = [];
+      if (Array.isArray(chunks.identities)) {
+        frames.push({
+          frame: "chunk_history",
+          session_id: sessionId,
+          turn_id: turn.turn_id,
+          identities: chunks.identities,
+        });
+      }
+      frames.push(
+        ...fresh.map((stored) => ({
             frame: "event",
             turn_id: turn.turn_id,
             job_id: stored.job_id,
             event: stored.payload as BatonEvent,
           }) as ClientFrame),
-        );
+      );
+      if (frames.length > 0) {
+        batch(frames);
       }
       return true;
     } catch {
@@ -696,10 +711,12 @@ class ServerWsConnection {
       ts: string,
       subagent: string | null,
       data: Record<string, unknown>,
+      jobId: string | null = null,
     ): ClientFrame =>
       ({
         frame: "event",
         turn_id: turn.turn_id,
+        job_id: jobId,
         event: {
           frame: "event",
           protocol: 1,
@@ -736,6 +753,7 @@ class ServerWsConnection {
           typeof request.ts === "string" ? request.ts : "",
           (request.subagent as string | null) ?? null,
           request as Record<string, unknown>,
+          request.job_id,
         ),
       );
     }

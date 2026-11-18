@@ -2615,6 +2615,27 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def list_message_chunk_identities(self, turn_id: str) -> list[dict[str, Any]]:
+        """Return each message identity that has at least one stored chunk."""
+        sql = """
+            SELECT
+                MIN(seq) AS first_seq,
+                job_id,
+                json_extract(payload_json, '$.data.message_id') AS message_id,
+                json_extract(payload_json, '$.data.role') AS role,
+                json_extract(payload_json, '$.subagent') AS subagent
+            FROM events
+            WHERE turn_id = ?
+              AND event = 'message_chunk'
+              AND json_type(payload_json, '$.data.message_id') = 'text'
+              AND json_extract(payload_json, '$.data.role') IN ('assistant', 'reasoning')
+            GROUP BY job_id, message_id, role, subagent
+            ORDER BY first_seq
+        """
+        async with self._conn.execute(sql, (turn_id,)) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
     async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
         """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
 

@@ -3,6 +3,7 @@ import {
   humanRequestOutcome,
   humanRequestResolvedAt,
   isTerminalStatus,
+  visualChunkHistoryKey,
 } from "../console/timeline/model";
 import type { SessionTimeline, TurnTimeline, VisualChunk } from "../console/timeline/model";
 
@@ -135,25 +136,16 @@ export function visualChunks(entry: TurnTimeline): VisualChunk[] {
 }
 
 export function missingChunkHistoryCount(entry: TurnTimeline): number {
-  const chunks = visualChunks(entry);
-  const oldestRetainedTs = chunks.length >= 512 ? chunks[0]?.ts ?? null : null;
   return entry.messages.filter((message) => {
     if (!message.ended_at || !["assistant", "reasoning"].includes(message.role)) return false;
     const role = message.role as "assistant" | "reasoning";
-    const exactHistoryKey = JSON.stringify([
+    const historyKey = visualChunkHistoryKey(
       message.message_id,
       role,
       message.subagent,
       message.job_id ?? null,
-    ]);
-    if (entry.visualChunkHistory?.[exactHistoryKey]) return false;
-    const retained = chunks.some((chunk) =>
-      chunk.messageId === message.message_id &&
-      chunk.role === message.role &&
-      chunk.subagent === message.subagent &&
-      (message.job_id == null || chunk.jobId === message.job_id));
-    if (retained) return false;
-    return oldestRetainedTs == null || message.ended_at >= oldestRetainedTs;
+    );
+    return entry.visualChunkHistory?.[historyKey] !== true;
   }).length;
 }
 
@@ -339,12 +331,15 @@ function visibleProviderJobs(entry: TurnTimeline, pinnedJobId: string | null): J
   return visible.sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
 }
 
-export function buildVisualScene(entry: TurnTimeline, pinnedObjectId: string | null = null): VisualScene {
+export function buildVisualScene(entry: TurnTimeline, pinnedSelectionId: string | null = null): VisualScene {
   const allObjects = [...messageObjects(entry), ...toolObjects(entry)];
-  const pinnedObject = pinnedObjectId
-    ? allObjects.find((object) => object.id === pinnedObjectId) ?? null
+  const pinnedObject = pinnedSelectionId
+    ? allObjects.find((object) => object.id === pinnedSelectionId) ?? null
     : null;
-  const providerJobs = visibleProviderJobs(entry, pinnedObject?.jobId ?? null);
+  const selectedJobId = pinnedSelectionId?.startsWith("job:")
+    ? pinnedSelectionId.slice("job:".length)
+    : null;
+  const providerJobs = visibleProviderJobs(entry, pinnedObject?.jobId ?? selectedJobId);
   const running = providerJobs.filter((job) => job.status === "running");
   const stopped = providerJobs.filter((job) => job.status !== "running");
   const jobs = [...running, ...stopped];
@@ -385,7 +380,7 @@ export function buildVisualScene(entry: TurnTimeline, pinnedObjectId: string | n
   for (const [group, entries] of grouped) {
     const center = regionByJob.get(group)?.center ?? unassignedCenter;
     const sorted = entries.sort((left, right) => right.timestamp.localeCompare(left.timestamp));
-    const pinned = pinnedObjectId ? sorted.find((object) => object.id === pinnedObjectId) : null;
+    const pinned = pinnedSelectionId ? sorted.find((object) => object.id === pinnedSelectionId) : null;
     const primary = sorted.slice(0, 7);
     if (pinned && !primary.some((object) => object.id === pinned.id)) {
       primary.splice(6, 1, pinned);
@@ -435,6 +430,16 @@ export interface CompletedRecord {
   endedAt: string;
   objectId: string | null;
   attachments: RecordAttachment[];
+}
+
+export function hasNewCompletedRecord(
+  records: CompletedRecord[],
+  knownIds: ReadonlySet<string>,
+  previousNewestAt: string | null,
+): boolean {
+  return previousNewestAt !== null && records.some(
+    (record) => !knownIds.has(record.id) && record.endedAt > previousNewestAt,
+  );
 }
 
 export interface RecordAttachment {

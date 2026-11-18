@@ -166,14 +166,21 @@ export function listEvents(
   );
 }
 
-/** Return the newest real message chunks in their original event order. */
+export interface MessageChunkIdentity {
+  message_id: string;
+  role: "assistant" | "reasoning";
+  subagent: string | null;
+  job_id: string | null;
+}
+
+/** Return the newest real chunks and every message identity with stored chunk history. */
 export function listRecentMessageChunks(
   server: ServerEntry,
   sessionId: string,
   turnId: string,
   limit = 512,
-): Promise<{ items: StoredEvent[] }> {
-  return get<{ items: StoredEvent[] }>(
+): Promise<{ items: StoredEvent[]; identities?: MessageChunkIdentity[] }> {
+  return get<{ items: StoredEvent[]; identities?: MessageChunkIdentity[] }>(
     server,
     `/api/sessions/${sessionId}/turns/${turnId}/chunks?limit=${limit}`,
   );
@@ -198,7 +205,7 @@ export interface TurnSnapshot {
     cost: { amount: number; currency: string } | null;
   }>;
   /** 人工请求记录（+ ts / subagent） */
-  human_requests: Array<{ request_id: string; [key: string]: unknown }>;
+  human_requests: Array<{ request_id: string; job_id: string | null; [key: string]: unknown }>;
 }
 
 /** 工具调用最终快照的字段（与 tool_call 事件 payload.data 同构）。 */

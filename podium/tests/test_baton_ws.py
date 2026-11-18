@@ -435,6 +435,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
         message_frames = [f for f in collector.frames if f.get("frame") == "message"]
         assert len(message_frames) == 1
         assert message_frames[0]["message"]["origin"] == "human"
+        assert message_frames[0]["message"]["job_id"] == ctx.job_id
         assert message_frames[0]["message"]["text"] == (
             '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
         )

@@ -468,6 +468,12 @@
 
 .jobCounts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
 .jobCounts span { padding: 3px 5px; border: 1px solid var(--border-subtle); border-radius: var(--radius-ctl); }
+.executionList { display: grid; gap: var(--space-4); margin-top: var(--space-12); }
+.executionTitle { color: var(--text-dim); font-family: var(--font-mono); font-size: 8px; letter-spacing: 1px; }
+.executionList button { display: flex; justify-content: space-between; gap: var(--space-8); min-height: 28px; padding: var(--space-4) var(--space-6); border: 1px solid var(--border-subtle); border-radius: var(--radius-ctl); background: var(--bg-inset); color: var(--text-secondary); font-family: var(--font-mono); font-size: 8px; cursor: pointer; }
+.executionList button:hover,
+.executionList .executionSelected { border-color: var(--border-strong); background: var(--accent-soft); color: var(--accent); }
+.executionList button span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .partial { margin-top: 9px; color: var(--warn); line-height: 1.4; }
 
 .cameraHint {

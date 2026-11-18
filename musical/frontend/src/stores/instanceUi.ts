@@ -172,6 +172,7 @@ export const useInstanceUiStore = create<InstanceUiState>((set, get) => ({
     dropPendingScroll(key);
     const next = { ...get().byKey };
     delete next[key];
+    persistVisualUi(next);
     set({ byKey: next });
   },
 }));

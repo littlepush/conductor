@@ -24,6 +24,7 @@ import type {
   WaitingRequest,
 } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame, QueueFrame } from "../../../lib/ws/frames";
+import type { MessageChunkIdentity } from "../../../lib/api/turns";
 
 /** turn 终态判定（podium 状态机口径）：唯一实现在 lib/api/turns.ts，这里转发
     导出保持既有 import 路径不变（Composer / store 都从 model 取）。 */
@@ -98,6 +99,8 @@ export interface HumanRequestRecord {
   ts: string;
   /** 发起提问的子代理（null = 主 agent） */
   subagent: string | null;
+  /** Job that issued the request; null only for history from an older server. */
+  jobId: string | null;
   /** agent 自行结束该请求的时间（human_request_closed 事件登记；null = 未发生）。
    *  部分 agent 对提问有内置计时器（如旧版 zcode 300 秒自动作答并继续执行），
    *  此时的结局是「agent 已自行继续」而不是「已回答」——答案没有送达。 */
@@ -131,6 +134,15 @@ export interface TurnTimeline {
   transitions: TransitionRecord[] | null;
   /** 折叠态（S2.5 折叠行；全部 turn 默认展开，仅用户点行头手动折叠） */
   collapsed: boolean;
+}
+
+export function visualChunkHistoryKey(
+  messageId: string,
+  role: "assistant" | "reasoning",
+  subagent: string | null,
+  jobId: string | null,
+): string {
+  return JSON.stringify([messageId, role, subagent, jobId]);
 }
 
 /** 最新非终态 turn（时间线底部横幅与主输入区接管共用的入口口径；终态清单
@@ -242,12 +254,41 @@ export function applyFrame(
       return upsertMessage(state, frame.message);
     case "event":
       return applyEvent(state, frame.event, frame.turn_id, frame.job_id, options.live === true);
+    case "chunk_history":
+      return applyChunkHistory(state, frame.turn_id, frame.identities);
     case "queue":
       return applyQueueFrame(state, frame);
     case "session_title":
       // 会话元数据帧：不进时间线（标题缓存的即时补丁在页面层做）
       return state;
   }
+}
+
+function applyChunkHistory(
+  state: SessionTimeline,
+  turnId: string,
+  identities: MessageChunkIdentity[],
+): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry || identities.length === 0) return state;
+  const visualChunkHistory = { ...(entry.visualChunkHistory ?? {}) };
+  for (const identity of identities) {
+    visualChunkHistory[
+      visualChunkHistoryKey(
+        identity.message_id,
+        identity.role,
+        identity.subagent,
+        identity.job_id,
+      )
+    ] = true;
+    visualChunkHistory[
+      visualChunkHistoryKey(identity.message_id, identity.role, identity.subagent, null)
+    ] = true;
+  }
+  return {
+    ...state,
+    turns: { ...state.turns, [turnId]: { ...entry, visualChunkHistory } },
+  };
 }
 
 function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
@@ -397,7 +438,10 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
 }
 
 /** 从 human_request 事件提取提问记录（WS 与 REST 重放共用）。 */
-export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | null {
+export function humanRequestFromEvent(
+  event: BatonEvent,
+  jobId: string | null = null,
+): HumanRequestRecord | null {
   if (event.event !== "human_request") {
     return null;
   }
@@ -414,6 +458,7 @@ export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | n
     options: Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === "string") : [],
     ts: event.ts,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
+    jobId,
     closedAt: null,
   };
 }
@@ -444,7 +489,7 @@ function applyEvent(
     );
   }
   if (event.event === "human_request") {
-    const record = humanRequestFromEvent(event);
+    const record = humanRequestFromEvent(event, frameJobId ?? null);
     if (!record) {
       return state;
     }
@@ -712,8 +757,8 @@ function applyChunk(
   }
   const entry = state.turns[turnId];
   const visualAlreadyApplied = (entry.visualChunks ?? []).some((item) => item.eventId === event.event_id);
-  const historyKey = JSON.stringify([messageId, role, subagent, frameJobId ?? null]);
-  const genericHistoryKey = JSON.stringify([messageId, role, subagent, null]);
+  const historyKey = visualChunkHistoryKey(messageId, role, subagent, frameJobId ?? null);
+  const genericHistoryKey = visualChunkHistoryKey(messageId, role, subagent, null);
   const visualChunkHistory = visualAlreadyApplied
     ? (entry.visualChunkHistory ?? {})
     : {
@@ -1387,41 +1432,23 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
   });
 }
 
-/** 提问之后时间线上是否还有任何活动（工具调用 / 消息 / 产物 / 后续提问）。
- *  有 = 提问已被应答、流程继续走了；没有 = 到 turn 结束都没人应答它。 */
-function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
-  return firstActivityAfter(entry, ts) !== null;
+function humanResponseAt(entry: TurnTimeline, record: HumanRequestRecord): string | null {
+  const nextRequestAt = entry.humanRequests
+    .filter((request) => request.jobId === record.jobId && request.ts > record.ts)
+    .map((request) => request.ts)
+    .sort()[0] ?? null;
+  const answer = entry.messages.find((message) =>
+    message.role === "user" &&
+    ["human", "auto_choose"].includes(message.origin) &&
+    (message.job_id ?? null) === record.jobId &&
+    message.started_at >= record.ts &&
+    (nextRequestAt == null || message.started_at < nextRequestAt));
+  return answer?.started_at ?? null;
 }
 
-function firstActivityAfter(entry: TurnTimeline, ts: string): string | null {
-  const times = [
-    ...entry.toolCalls.map((tool) => tool.started_at),
-    ...entry.messages.map((message) => message.started_at),
-    ...(entry.artifacts ?? []).map((artifact) => artifact.created_at),
-    ...entry.humanRequests.map((request) => request.ts),
-  ].filter((value): value is string => typeof value === "string" && value > ts);
-  times.sort();
-  return times[0] ?? null;
-}
-
-/** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
- *  WAITING：turn 非终态、当前确有挂起的人工等待（waiting_request 是
- *  waiting_human 状态 job 的镜像，应答提交后随 job 帧清空），且该行就是
- *  挂起的这条请求——判据是等待镜像携带的 request_id 与该行编号一致
- *  （Issue #226；镜像缺 request_id 的旧服务端退回「最后一条提问事件」
- *  的旧判据）。旧判据只看 humanRequestId 的教训：它记录「最后一条提问
- *  事件」，事件到达后设置、之后不再清除，只看它的话已应答的提问在 turn
- *  继续运行期间会一直误显示等待应答（2026-11-05 用户反馈：应答后横幅
- *  正常消失、agent 已继续执行，提问记录行仍停在等待应答，要到 turn 结束
- *  才自行纠正），还会让一条已失效的旧提问顶掉 declared 等待的真实表单；
- *  重启恢复（error_code=server_restarted）的 turn 里没人能再应答挂起的
- *  提问，直接按「已取消」定性，不再悬成等待中（Issue #226）；
- *  终态 turn 先分清「到结束时仍无人应答」与「已应答」——前者才按 turn 结局
- *  定性（stop_reason = human_request → 已拒绝；其余终态含取消 → 已取消），
- *  后者一律已回答。判据是提问之后时间线上有没有活动：应答后流程必然继续
- *  （工具开跑 / 后续消息 / 下一个提问），没人应答则 turn 直接死在该提问上
- *  （2026-11-05 用户反馈：先点 allow、后按 STOP 取消整轮，较早的提问行被
- *  整 turn 的 cancelled 状态误判成已取消）。 */
+/** Resolve a request from its wait mirror and the human response for the same job.
+ * A response from another parallel job never changes this request. Terminal
+ * requests without a matching response use the turn result. */
 export type HumanRequestOutcome =
   | "waiting"
   | "terminated"
@@ -1438,12 +1465,9 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     return "closed";
   }
   if (!isTerminalStatus(entry.turn.status)) {
-    // 重启杀掉了等待中的 agent（error_code=server_restarted）：服务端恢复时
-    // 已清掉等待，挂起的 agent_question 按定义已死——没人能再应答它。按终态
-    // turn 同一判据定性：提问之后有活动 → 已应答；没有 → 已取消（Issue #226：
-    // 此前这种记录在页面状态里永远悬成「等待中」）。
+    // A restarted job can only count as answered when its own human response was stored.
     if (entry.turn.error_code === "server_restarted") {
-      return hasActivityAfterRequest(entry, record.ts) ? "answered" : "cancelled";
+      return humanResponseAt(entry, record) ? "answered" : "cancelled";
     }
     // 按请求编号绑定，而不是「最后一条提问事件」：等待挂起于这条记录，仅当
     // 当前等待镜像携带的就是它的 request_id（Issue #226——旧判据拿
@@ -1465,9 +1489,9 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     if (pendingId !== null && pendingId === record.requestId) {
       return "waiting";
     }
-    return "answered";
+    return humanResponseAt(entry, record) ? "answered" : "waiting";
   }
-  if (!hasActivityAfterRequest(entry, record.ts)) {
+  if (!humanResponseAt(entry, record)) {
     if (entry.turn.stop_reason === "human_request") {
       return "terminated";
     }
@@ -1481,7 +1505,7 @@ export function humanRequestResolvedAt(entry: TurnTimeline, record: HumanRequest
   if (outcome === "waiting") return null;
   if (outcome === "closed") return record.closedAt;
   if (outcome === "answered") {
-    return firstActivityAfter(entry, record.ts) ?? entry.turn.finished_at ?? record.ts;
+    return humanResponseAt(entry, record);
   }
   return entry.turn.finished_at ?? record.closedAt ?? record.ts;
 }

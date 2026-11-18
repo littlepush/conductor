@@ -24,6 +24,8 @@ import {
   completedRecords,
   currentFinalResponse,
   currentUserInput,
+  hasNewCompletedRecord,
+  isProviderJob,
   jobCounts,
   messageObjectId,
   missingChunkHistoryCount,
@@ -340,7 +342,11 @@ export function VisualMode({
   const records = useMemo(() => completedRecords(timeline), [timeline]);
   const currentInput = entry ? currentUserInput(entry) : null;
   const finalResponse = entry ? currentFinalResponse(entry) : null;
-  const visibleRecords = currentInput ? records.filter((record) => record.id !== currentInput.id) : records;
+  const currentInputId = currentInput?.id ?? null;
+  const visibleRecords = useMemo(
+    () => currentInputId ? records.filter((record) => record.id !== currentInputId) : records,
+    [currentInputId, records],
+  );
   const chunks = entry ? visualChunks(entry) : [];
   const chunksKey = chunks.map((chunk) => chunk.eventId).join("\u0000");
   const recordsKey = visibleRecords.map((record) => record.id).join("\u0000");
@@ -351,6 +357,9 @@ export function VisualMode({
   const usage = entry ? usageRows(entry.turn.usage) : [];
   const reportedTotal = usage.reduce((total, row) => total + (row.value ?? 0), 0);
   const usagePartial = usage.some((row) => row.value == null);
+  const providerExecutions = entry
+    ? entry.jobs.filter(isProviderJob).sort((left, right) => (right.seq ?? 0) - (left.seq ?? 0))
+    : [];
   const waitingJobs = entry?.jobs.filter((job) => job.status === "waiting_human") ?? [];
   const waitingCount = waitingJobs.length || (entry?.turn.wait_kind || entry?.turn.waiting_request ? 1 : 0);
   const missingChunkHistories = entry ? missingChunkHistoryCount(entry) : 0;
@@ -446,6 +455,11 @@ export function VisualMode({
   useLayoutEffect(() => {
     const scroller = recordScroller();
     if (!scroller) return;
+    const hasNewCompletion = hasNewCompletedRecord(
+      visibleRecords,
+      previousRecordIdsRef.current,
+      newestRecordAtRef.current,
+    );
     const next = new Map<string, number>();
     for (const element of scroller.querySelectorAll<HTMLElement>("[data-record-id]")) {
       const id = element.dataset.recordId;
@@ -454,7 +468,7 @@ export function VisualMode({
       next.set(id, top);
       const previousTop = recordPositionsRef.current.get(id);
       const delta = previousTop == null ? 0 : previousTop - top;
-      if (!reducedMotion && Math.abs(delta) >= 1 && typeof element.animate === "function") {
+      if (hasNewCompletion && !reducedMotion && Math.abs(delta) >= 1 && typeof element.animate === "function") {
         element.animate(
           [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }],
           { duration: 200, easing: "ease-out" },
@@ -462,7 +476,7 @@ export function VisualMode({
       }
     }
     recordPositionsRef.current = next;
-  }, [recordScroller, recordsKey, reducedMotion]);
+  }, [recordScroller, recordsKey, reducedMotion, visibleRecords]);
 
   useEffect(() => {
     const previous = previousRecordIdsRef.current;
@@ -586,6 +600,24 @@ export function VisualMode({
     setFollowLive(false);
     setSelectedObjectId(selectionId);
     setCamera({ zoom: 0.84, yaw: 0, pitch: 54, panX: SCENE_WIDTH / 2 - region.center.x, panY: 35 });
+  };
+  const locateJob = (jobId: string): boolean => {
+    if (!entry) return false;
+    const selectionId = `job:${jobId}`;
+    const targetScene = buildVisualScene(entry, selectionId);
+    const region = targetScene.regions.find((item) => item.job.job_id === jobId);
+    if (!region) return false;
+    setViewedTurnId(entry.turn.turn_id);
+    setFollowLive(false);
+    setSelectedObjectId(selectionId);
+    setCamera({
+      zoom: 0.84,
+      yaw: 0,
+      pitch: 54,
+      panX: SCENE_WIDTH / 2 - region.center.x,
+      panY: 35,
+    });
+    return true;
   };
   const locateRecordObject = (record: CompletedRecord): boolean => {
     if (!record.objectId) return false;
@@ -815,6 +847,26 @@ export function VisualMode({
               })}
             </div>
             <div className={styles.jobCounts}>{Object.entries(counts).map(([status, count]) => <span key={status}>{status} {count}</span>)}</div>
+            {providerExecutions.length > 0 ? (
+              <div className={styles.executionList}>
+                <div className={styles.executionTitle}>EXECUTIONS</div>
+                {providerExecutions.map((job) => {
+                  const label = job.step_id || job.agent || job.provider || job.job_id;
+                  return (
+                    <button
+                      type="button"
+                      key={job.job_id}
+                      className={selectedObjectId === `job:${job.job_id}` ? styles.executionSelected : ""}
+                      aria-label={`View execution ${label} · ${job.provider || "Provider not reported"} · ${job.status}`}
+                      onClick={() => locateJob(job.job_id)}
+                    >
+                      <span>{label}</span>
+                      <span>{job.provider || "Not reported"} · {job.status}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
             {usagePartial ? <div className={styles.partial}>PARTIAL · Missing categories were not reported.</div> : null}
           </div>
         </ScrollViewport>

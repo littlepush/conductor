@@ -522,21 +522,27 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
           );
         }
         if (url.includes("tn_done") && url.includes("/chunks")) {
-          return Promise.resolve(new Response(JSON.stringify({ items: [{
-            seq: 1,
-            event_id: "ev_done_chunk",
-            turn_id: "tn_done",
-            session_id: "cs_x",
-            event: "message_chunk",
-            ts: "2026-11-04T09:00:08Z",
-            job_id: "jb_1",
-            payload: {
-              event: "message_chunk",
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              seq: 1,
               event_id: "ev_done_chunk",
+              turn_id: "tn_done",
+              session_id: "cs_x",
+              event: "message_chunk",
               ts: "2026-11-04T09:00:08Z",
-              data: { message_id: "m_done", role: "assistant", content: { type: "text", text: "done" } },
-            },
-          }] }), { status: 200 }));
+              job_id: "jb_1",
+              payload: {
+                event: "message_chunk",
+                event_id: "ev_done_chunk",
+                ts: "2026-11-04T09:00:08Z",
+                data: { message_id: "m_done", role: "assistant", content: { type: "text", text: "done" } },
+              },
+            }],
+            identities: [
+              { message_id: "m_older", role: "assistant", subagent: null, job_id: "jb_1" },
+              { message_id: "m_done", role: "assistant", subagent: null, job_id: "jb_1" },
+            ],
+          }), { status: 200 }));
         }
         if (url.includes("/events")) {
           return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
@@ -591,6 +597,15 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
           (frame as unknown as { event: { event?: string } }).event.event === "usage",
       ),
     ).toBe(true);
+    expect(received).toContainEqual({
+      frame: "chunk_history",
+      session_id: "cs_x",
+      turn_id: "tn_done",
+      identities: [
+        { message_id: "m_older", role: "assistant", subagent: null, job_id: "jb_1" },
+        { message_id: "m_done", role: "assistant", subagent: null, job_id: "jb_1" },
+      ],
+    });
     expect(
       received.some(
         (frame) =>

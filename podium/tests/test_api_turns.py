@@ -781,7 +781,16 @@ async def test_recent_message_chunks_returns_tail_in_event_order(podium_config) 
                 session_id=session_id,
                 event="message_chunk",
                 ts=f"2026-10-16T00:00:0{i}.000Z",
-                payload={"n": i},
+                payload={
+                    "frame": "event",
+                    "event": "message_chunk",
+                    "subagent": None,
+                    "data": {
+                        "message_id": f"message_{i}",
+                        "role": "assistant",
+                    },
+                },
+                job_id="job_1",
             )
             await pod.store.insert_event(
                 event_id=f"notice_{i}",
@@ -800,3 +809,12 @@ async def test_recent_message_chunks_returns_tail_in_event_order(podium_config) 
             assert resp.status == 200
             body = await resp.json()
             assert [item["event_id"] for item in body["items"]] == ["chunk_3", "chunk_4"]
+            assert body["identities"] == [
+                {
+                    "message_id": f"message_{i}",
+                    "role": "assistant",
+                    "subagent": None,
+                    "job_id": "job_1",
+                }
+                for i in range(5)
+            ]

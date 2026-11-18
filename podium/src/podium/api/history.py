@@ -87,7 +87,7 @@ async def get_turn_events(request: web.Request) -> web.Response:
 
 
 async def get_recent_message_chunks(request: web.Request) -> web.Response:
-    """GET .../chunks: return the newest retained output chunks."""
+    """GET .../chunks: return the newest chunks and all stored message identities."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -95,6 +95,7 @@ async def get_recent_message_chunks(request: web.Request) -> web.Response:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     limit, _offset = parse_paging(request)
     rows = await store.list_recent_message_chunks(turn_id, limit=min(limit, 512))
+    identities = await store.list_message_chunk_identities(turn_id)
     return web.json_response(
         {
             "items": [
@@ -110,7 +111,16 @@ async def get_recent_message_chunks(request: web.Request) -> web.Response:
                     "payload": json.loads(row["payload_json"]),
                 }
                 for row in rows
-            ]
+            ],
+            "identities": [
+                {
+                    "message_id": row["message_id"],
+                    "role": row["role"],
+                    "subagent": row["subagent"],
+                    "job_id": row["job_id"],
+                }
+                for row in identities
+            ],
         }
     )
 
@@ -174,5 +184,6 @@ def _snapshot_from_rows(rows: list[dict]) -> dict:
             item = dict(data)
             item["ts"] = row["ts"]
             item["subagent"] = payload.get("subagent")
+            item["job_id"] = row["job_id"]
             human_requests.append(item)
     return {"tool_calls": tool_calls, "usage": usage, "human_requests": human_requests}

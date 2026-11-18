@@ -168,6 +168,7 @@ function makeRequest(overrides: Partial<HumanRequestRecord> = {}): HumanRequestR
     options: ["PostgreSQL", "MySQL"],
     ts: "2026-10-25T14:00:20",
     subagent: null,
+    jobId: "jb_x",
     closedAt: null,
     ...overrides,
   };
@@ -357,6 +358,25 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     expect(state.turns.tn_1.visualChunks).toHaveLength(512);
     expect(state.turns.tn_1.visualChunkHistory?.[
       JSON.stringify(["m_live", "assistant", null, "jb_visual"])
+    ]).toBe(true);
+  });
+
+  it("stores message identities returned separately from the recent chunk list", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, {
+      frame: "chunk_history",
+      session_id: "cs_1",
+      turn_id: "tn_1",
+      identities: [{
+        message_id: "m_older",
+        role: "assistant",
+        subagent: null,
+        job_id: "jb_visual",
+      }],
+    });
+    expect(state.turns.tn_1.visualChunks).toEqual([]);
+    expect(state.turns.tn_1.visualChunkHistory?.[
+      JSON.stringify(["m_older", "assistant", null, "jb_visual"])
     ]).toBe(true);
   });
 
@@ -845,11 +865,30 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
   });
 
   it("ANSWERED：turn 非终态但等待已释放（应答后 waiting_request 已清空），最后一条提问事件不把该行误判成等待（2026-11-05 用户反馈）", () => {
-    expect(humanRequestOutcome(base(), record("rq_1"))).toBe("answered");
+    const entry = makeEntry(base().turn, {
+      ...base(),
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_x",
+        started_at: "2026-10-25T14:00:30",
+      })],
+    });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
   });
 
   it("非当前挂起请求、turn 未终态 → answered（历史提问回看）", () => {
-    expect(humanRequestOutcome(base(waitingTurn), record("rq_old"))).toBe("answered");
+    const current = base(waitingTurn);
+    const entry = makeEntry(current.turn, {
+      ...current,
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_x",
+        started_at: "2026-10-25T14:00:30",
+      })],
+    });
+    expect(humanRequestOutcome(entry, record("rq_old"))).toBe("answered");
   });
 
   it("等待镜像携带 request_id 时按编号绑定：镜像挂的是 rq_9，旧记录 rq_1 不再被判成等待（Issue #226）", () => {
@@ -864,8 +903,18 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
       },
     };
     // entry.humanRequestId 仍是 rq_1（最后一条提问事件）——按编号绑定后旧记录不再等待
-    expect(humanRequestOutcome(base(mirrored), record("rq_1"))).toBe("answered");
-    expect(humanRequestOutcome(base(mirrored), record("rq_9"))).toBe("waiting");
+    const current = base(mirrored);
+    const entry = makeEntry(current.turn, {
+      ...current,
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_x",
+        started_at: "2026-10-25T14:00:30",
+      })],
+    });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
+    expect(humanRequestOutcome(entry, record("rq_9"))).toBe("waiting");
   });
 
   it("declared 等待（request_id 空串）永远不会把 agent_question 记录判成等待——真实表单不再被旧授权卡片顶掉（Issue #226）", () => {
@@ -879,18 +928,28 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
         options: ["同意，开始执行", "不同意，有问题要补充"],
       },
     };
-    expect(humanRequestOutcome(base(declared), record("rq_1"))).toBe("answered");
+    const current = base(declared);
+    const entry = makeEntry(current.turn, {
+      ...current,
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_x",
+        started_at: "2026-10-25T14:00:30",
+      })],
+    });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
   });
 
   it("重启恢复（error_code=server_restarted）的 turn：没人能再应答，提问之后无活动 → cancelled（Issue #226）", () => {
     const restarted = base({ status: "incomplete", error_code: "server_restarted", waiting_request: null });
     expect(humanRequestOutcome(restarted, record("rq_1"))).toBe("cancelled");
-    // 提问之后时间线上有活动（已应答、流程继续过）→ answered
+    // The matching human response proves this request was answered.
     const withActivity = makeEntry(
       makeTurn({ turn_id: "tn_1", status: "incomplete", error_code: "server_restarted" }),
       {
         humanRequestId: "rq_1",
-        messages: [makeMessage({ turn_id: "tn_1", message_id: "m_after", id: 9, role: "assistant", text: "继续", started_at: "2026-10-25T14:01:00" })],
+        messages: [makeMessage({ turn_id: "tn_1", message_id: "m_after", id: 9, role: "user", origin: "human", job_id: "jb_x", text: "继续", started_at: "2026-10-25T14:01:00" })],
       },
     );
     expect(humanRequestOutcome(withActivity, record("rq_1"))).toBe("answered");
@@ -910,10 +969,31 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
     const entry = base({ status: "completed", stop_reason: null });
     const withMessage = makeEntry(entry.turn, {
       ...entry,
-      messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
+      messages: [makeMessage({ role: "user", origin: "human", job_id: "jb_x", started_at: "2026-10-25T14:00:30" })],
     });
     expect(humanRequestOutcome(withMessage, record("rq_1"))).toBe("answered");
     expect(humanRequestResolvedAt(withMessage, record("rq_1"))).toBe("2026-10-25T14:00:30");
+  });
+
+  it("does not use activity from another parallel job as the response", () => {
+    const entry = base({
+      status: "completed",
+      stop_reason: null,
+      finished_at: "2026-10-25T14:01:00",
+    });
+    const withOtherJobActivity = makeEntry(entry.turn, {
+      ...entry,
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_other",
+        started_at: "2026-10-25T14:00:30",
+      })],
+    });
+    expect(humanRequestOutcome(withOtherJobActivity, record("rq_1"))).toBe("cancelled");
+    expect(humanRequestResolvedAt(withOtherJobActivity, record("rq_1"))).toBe(
+      withOtherJobActivity.turn.finished_at,
+    );
   });
 
   it("CLOSED：agent 自行结束（human_request_closed 登记 closedAt）→ agent 已自行继续，不判成已回答（Issue #66）", () => {
@@ -968,32 +1048,17 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
   });
 
   it("先应答后取消的 turn：较早提问 = 已回答，最后挂起的提问 = 已取消（2026-11-05 用户反馈场景）", () => {
-    // 回放：rq_1 点 allow 后工具开跑（started_at 在 rq_1 之后）；rq_2 挂起时
-    // 用户按 STOP 取消整轮——rq_1 不得跟着整轮状态被判成已取消
     const rq1 = makeRequest({ requestId: "rq_1", ts: "2026-10-25T14:00:10" });
     const rq2 = makeRequest({ requestId: "rq_2", ts: "2026-10-25T14:00:30" });
-    // rq_1 被应答后工具开跑（started_at 落在 rq_1 与 rq_2 之间）
-    const tool: ToolCall = {
-      turn_id: "tn_1",
-      tool_call_id: "tc_1",
-      subagent: null,
-      session_id: "cs_1",
-      title: "Bash",
-      name: "Bash",
-      kind: "execute",
-      action: "execute",
-      targets: [],
-      status: "completed",
-      background: false,
-      content: null,
-      locations: null,
-      started_at: "2026-10-25T14:00:20",
-      ended_at: "2026-10-25T14:00:25",
-    };
     const entry = makeEntry(makeTurn({ turn_id: "tn_1", status: "cancelled", stop_reason: "cancelled" }), {
       humanRequestId: "rq_2",
       humanRequests: [rq1, rq2],
-      toolCalls: [tool],
+      messages: [makeMessage({
+        role: "user",
+        origin: "human",
+        job_id: "jb_x",
+        started_at: "2026-10-25T14:00:20",
+      })],
     });
     expect(humanRequestOutcome(entry, rq1)).toBe("answered");
     expect(humanRequestOutcome(entry, rq2)).toBe("cancelled");
@@ -1006,7 +1071,7 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
       humanRequestId: "rq_1",
     });
     expect(() => humanRequestOutcome(entry, record("rq_1"))).not.toThrow();
-    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("waiting");
   });
 });
 
@@ -1021,7 +1086,7 @@ function stripWaitFields(turn: Turn): Turn {
 
 describe("turn ingestion without wait fields — Issue #233 (list endpoint shape)", () => {
   const listShapedTurn = (): Turn => stripWaitFields(makeTurn({ turn_id: "tn_1", status: "running" }));
-  const questionEvent = { frame: "event" as const, turn_id: "tn_1", event: envelope("human_request", { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] }) };
+  const questionEvent = { frame: "event" as const, turn_id: "tn_1", job_id: "jb_1", event: envelope("human_request", { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] }) };
 
   it("upsertTurn folds the missing wait fields to null and the outcome check no longer crashes", () => {
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
@@ -1030,9 +1095,7 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     expect(entry.turn.wait_kind).toBeNull();
     expect(entry.turn.waiting_request).toBeNull();
     expect(entry.humanRequests).toHaveLength(1);
-    // Jobs not loaded yet: no mirror → the record reads as answered until the
-    // waiting job arrives (same reading as an answered-and-cleared mirror).
-    expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
+    expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("waiting");
   });
 
   it("setJobs recomputes the wait mirror, so hydration restores the waiting state", () => {
@@ -1057,6 +1120,17 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: listShapedTurn() });
     state = applyFrame(state, questionEvent);
     state = setJobs(state, "tn_1", [makeJob({ job_id: "jb_1", turn_id: "tn_1", status: "completed" })]);
+    state = applyFrame(state, {
+      frame: "message",
+      turn_id: "tn_1",
+      message: makeMessage({
+        turn_id: "tn_1",
+        role: "user",
+        origin: "human",
+        job_id: "jb_1",
+        started_at: "2026-10-25T14:00:30",
+      }),
+    });
     const entry = state.turns["tn_1"];
     expect(entry.turn.waiting_request).toBeNull();
     expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("answered");
@@ -1070,12 +1144,13 @@ describe("摄取层：human_request 事件登记与 tool_call subagent", () => {
     const frame = {
       frame: "event" as const,
       turn_id: "tn_1",
+      job_id: "jb_1",
       event: envelope("human_request", { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] }),
     };
     state = applyFrame(state, frame);
     state = applyFrame(state, frame);
     expect(state.turns.tn_1.humanRequests).toHaveLength(1);
-    expect(state.turns.tn_1.humanRequests[0]).toMatchObject({ requestId: "rq_1", kind: "question", title: "T" });
+    expect(state.turns.tn_1.humanRequests[0]).toMatchObject({ requestId: "rq_1", kind: "question", title: "T", jobId: "jb_1" });
   });
 
   it("toolCallFromEvent 带信封 subagent（子代理归属，Issue #51 阶段 B 字段）", async () => {

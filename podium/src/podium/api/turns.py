@@ -45,6 +45,7 @@ from podium.serializers import (
     build_legacy_input,
     job_api_view,
     job_transition_to_api,
+    message_to_api,
     waiting_request_to_api,
 )
 from podium.turn_manager import (
@@ -1015,28 +1016,17 @@ async def _submit_agent_answer(
         ended_at=now,
         job_id=job["job_id"],
     )
-    bus.publish(
-        session_id=request.match_info["session_id"],
-        turn_id=turn_id,
-        frame={
-            "frame": "message",
-            "turn_id": turn_id,
-            "message": {
-                "id": row_id,
+    message_row = await store.get_message(row_id)
+    if message_row is not None:
+        bus.publish(
+            session_id=request.match_info["session_id"],
+            turn_id=turn_id,
+            frame={
+                "frame": "message",
                 "turn_id": turn_id,
-                "session_id": request.match_info["session_id"],
-                "message_id": message_id,
-                "role": "user",
-                "subagent": None,
-                "origin": "human",
-                "content": [{"type": "text", "text": answer_text}],
-                "text": answer_text,
-                "synthetic_message_id": False,
-                "started_at": now,
-                "ended_at": now,
+                "message": message_to_api(message_row),
             },
-        },
-    )
+        )
     ctx.human_answer_recorded = True
     delivered = await turn_manager.deliver_human_answer(
         ctx, request_id=request_id, choice=choice, text=text, action=action, answers=answers

@@ -9,6 +9,7 @@ import {
   chunkAppearance,
   completedRecords,
   currentUserInput,
+  hasNewCompletedRecord,
   messageObjectId,
   missingChunkHistoryCount,
   overflowObjectId,
@@ -207,6 +208,9 @@ describe("Visual mode model", () => {
         { id: 3, message_id: "m_open", role: "assistant", subagent: null, text: "C", ended_at: null } as never,
       ],
       visualChunks: [{ eventId: "ev_1", messageId: "m_with", jobId: null, role: "assistant", subagent: null, blockIndex: 0, text: "A", ts: "2026-11-18T10:00:02Z" }],
+      visualChunkHistory: {
+        [JSON.stringify(["m_with", "assistant", null, null])]: true,
+      },
     });
     expect(missingChunkHistoryCount(entry)).toBe(1);
   });
@@ -230,15 +234,52 @@ describe("Visual mode model", () => {
       visualChunks,
       visualChunkHistory: {
         [JSON.stringify(["m_old", "assistant", null, "jb_1"])]: true,
+        [JSON.stringify(["m_recent", "assistant", null, "jb_1"])]: true,
       },
     });
     expect(missingChunkHistoryCount(entry)).toBe(0);
+  });
+
+  it("reports an older aggregate message when no stored chunk identity exists", () => {
+    const entry = makeEntry({
+      messages: [{
+        id: 1,
+        message_id: "m_missing",
+        job_id: "jb_1",
+        role: "assistant",
+        subagent: null,
+        text: "Aggregate only",
+        ended_at: "2026-11-18T09:59:00Z",
+      } as never],
+      visualChunks: Array.from({ length: 512 }, (_, index) => ({
+        eventId: `ev_${index}`,
+        messageId: "m_recent",
+        jobId: "jb_1",
+        role: "assistant" as const,
+        subagent: null,
+        blockIndex: index,
+        text: String(index),
+        ts: "2026-11-18T10:00:00Z",
+      })),
+      visualChunkHistory: {
+        [JSON.stringify(["m_recent", "assistant", null, "jb_1"])]: true,
+      },
+    });
+    expect(missingChunkHistoryCount(entry)).toBe(1);
   });
 
   it("keeps output block size and surface placement stable", () => {
     expect(chunkAppearance("ev_stable")).toEqual(chunkAppearance("ev_stable"));
     expect(chunkAppearance("ev_stable").size).toBeGreaterThanOrEqual(PROVIDER_RADIUS * 0.06);
     expect(chunkAppearance("ev_stable").size).toBeLessThanOrEqual(PROVIDER_RADIUS * 0.12 + 1);
+  });
+
+  it("animates card movement only for a newly completed record", () => {
+    const known = new Set(["record-current"]);
+    const historical = [{ id: "record-history", endedAt: "2026-11-18T09:59:00Z" }] as never;
+    const newlyCompleted = [{ id: "record-new", endedAt: "2026-11-18T10:01:00Z" }] as never;
+    expect(hasNewCompletedRecord(historical, known, "2026-11-18T10:00:00Z")).toBe(false);
+    expect(hasNewCompletedRecord(newlyCompleted, known, "2026-11-18T10:00:00Z")).toBe(true);
   });
 
   it("collects readable records across every turn", () => {
@@ -295,8 +336,8 @@ describe("Visual mode model", () => {
       } as never,
       humanRequestId: "rq_wait",
       humanRequests: [
-        { requestId: "rq_wait", kind: "question", title: "Waiting", description: "Choose", options: [], ts: "2026-11-18T10:00:04Z", subagent: null, closedAt: null },
-        { requestId: "rq_closed", kind: "question", title: "Closed", description: "Done", options: [], ts: "2026-11-18T10:00:01Z", subagent: null, closedAt: "2026-11-18T10:00:02Z" },
+        { requestId: "rq_wait", kind: "question", title: "Waiting", description: "Choose", options: [], ts: "2026-11-18T10:00:04Z", subagent: null, jobId: "jb_1", closedAt: null },
+        { requestId: "rq_closed", kind: "question", title: "Closed", description: "Done", options: [], ts: "2026-11-18T10:00:01Z", subagent: null, jobId: "jb_1", closedAt: "2026-11-18T10:00:02Z" },
       ],
       messages: [
         { id: 1, message_id: "m_a", role: "assistant", text: "Same answer", ended_at: "2026-11-18T10:00:02Z" } as never,
@@ -325,13 +366,17 @@ describe("Visual mode model", () => {
         options: [],
         ts: "2026-11-18T10:00:01Z",
         subagent: null,
+        jobId: "jb_1",
         closedAt: null,
       }],
       messages: [{
         id: 1,
         message_id: "m_after",
-        role: "assistant",
+        role: "user",
+        origin: "human",
+        job_id: "jb_1",
         text: "Continued",
+        content: [],
         started_at: "2026-11-18T10:00:05Z",
         ended_at: "2026-11-18T10:00:06Z",
       } as never],

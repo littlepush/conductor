@@ -185,4 +185,19 @@ describe("Visual mode interaction", () => {
     const selected = screen.getByRole("button", { name: "Message, completed" });
     expect(selected.className).toContain("selectedObject");
   });
+
+  it("opens an older provider job from the execution list without a completed record", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      { job_id: "jb_old", step_id: "run", status: "completed", seq: 1, provider: "old-provider", step_type: "agent" } as never,
+      { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "new-provider", step_type: "agent" } as never,
+    ];
+    renderVisual(entry);
+    expect(screen.queryByRole("button", { name: "old-provider, completed provider job" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", {
+      name: "View execution run · old-provider · completed",
+    }));
+    const selected = screen.getByRole("button", { name: "old-provider, completed provider job" });
+    expect(selected.className).toContain("selectedObject");
+  });
 });

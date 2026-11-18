@@ -288,6 +288,7 @@ const S2_TURN = makeTurnTimeline({
       options: WAITING_REQUEST.options,
       ts: "2026-10-25T14:02:31Z",
       subagent: null,
+      jobId: "jb_clara",
       closedAt: null,
     },
   ],

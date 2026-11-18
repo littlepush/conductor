@@ -111,6 +111,10 @@ describe("clear（实例卸载清理）", () => {
     expect(useInstanceUiStore.getState().byKey[KEY_B]).toBeDefined();
     // 再取走缺省值
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A).timelineScroll).toBe(0);
+    useInstanceUiStore.setState({ byKey: {} });
+    initInstanceUi();
+    expect(useInstanceUiStore.getState().byKey[KEY_A]).toBeUndefined();
+    expect(useInstanceUiStore.getState().byKey[KEY_B]).toBeDefined();
   });
 
   it("clear 丢弃挂起中的滚动写入（避免卸载后计时器又写回脏数据）", () => {
