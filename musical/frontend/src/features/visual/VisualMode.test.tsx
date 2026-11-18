@@ -275,16 +275,23 @@ describe("Visual mode interaction", () => {
       text: "working",
       ts: "2026-11-18T10:00:02Z",
     }];
-    entry.transitions = [
-      { from_job_id: "jb_call", detail: { sub_call: "call-template#3" } } as never,
-    ];
-    renderVisual(entry);
+    const view = renderVisual(entry);
 
     expect(screen.getByRole("button", { name: "provider-alpha, running provider job" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Message, running" })).toBeTruthy();
-    expect(screen.getByRole("button", {
+    const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · running",
-    }).getAttribute("aria-expanded")).toBe("false");
+    });
+    expect(call.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(call);
+    expect(call.getAttribute("aria-expanded")).toBe("false");
+
+    entry.transitions = [
+      { from_job_id: "jb_call", detail: { sub_call: "call-template#3" } } as never,
+    ];
+    view.rerender(visualNode(entry));
+    fireEvent.click(call);
+    expect(call.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("shows a human-only sub-template call when expanded", () => {
@@ -382,10 +389,19 @@ describe("Visual mode interaction", () => {
         execution_summary: { type: "for_each", index: 5, total: 5, has_item: false },
       } as never,
       {
+        job_id: "jb_each_unknown_index",
+        step_id: "each-unknown-index",
+        status: "completed",
+        seq: 3,
+        provider: "for_each",
+        step_type: "for_each",
+        execution_summary: { type: "for_each", index: null, total: 5, has_item: true },
+      } as never,
+      {
         job_id: "jb_count",
         step_id: "count",
         status: "completed",
-        seq: 3,
+        seq: 4,
         provider: "loop_count_detector",
         step_type: "loop_count_detector",
         execution_summary: { type: "loop_count_detector", count: 2, limit: 4 },
@@ -393,10 +409,11 @@ describe("Visual mode interaction", () => {
     ];
     renderVisual(entry);
 
-    expect(screen.getAllByRole("button", { name: "for_each, completed data marker" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "for_each, completed data marker" })).toHaveLength(3);
     expect(screen.getByRole("button", { name: "loop_count_detector, completed data marker" })).toBeTruthy();
     expect(screen.getByText("4 / 5")).toBeTruthy();
     expect(screen.getByText("DONE · 5")).toBeTruthy();
+    expect(screen.getByText("— / 5")).toBeTruthy();
     expect(screen.getByText("2 / 4")).toBeTruthy();
   });
 

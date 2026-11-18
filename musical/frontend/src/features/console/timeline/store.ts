@@ -12,7 +12,7 @@
 import { create } from "zustand";
 
 import { listJobs, listArtifacts, listTransitions } from "../../../lib/api/turns";
-import type { QueueItem, ServerEntry } from "../../../lib/api/types";
+import type { Job, QueueItem, ServerEntry } from "../../../lib/api/types";
 import type { ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
@@ -458,9 +458,30 @@ function maybeEnrich(
   server: ServerEntry,
   sessionId: string,
   turnId: string,
-  job: { kind: string; status: string },
+  job: Pick<Job, "kind" | "provider" | "status" | "step_type">,
   live: boolean,
 ): void {
+  const entry = get().sessions[sessionKey(server.id, sessionId)]?.turns[turnId];
+  const isSubTemplateParent = job.step_type === "sub_template"
+    || job.kind === "sub_template"
+    || job.provider === "sub_template";
+  const unresolvedRunningCall = entry?.jobs.some((candidate) => {
+    const candidateIsParent = candidate.step_type === "sub_template"
+      || candidate.kind === "sub_template"
+      || candidate.provider === "sub_template";
+    if (!candidateIsParent || candidate.status !== "running") return false;
+    return !(entry.transitions ?? []).some((record) => {
+      if (record.from_job_id !== candidate.job_id) return false;
+      const detail = record.detail && typeof record.detail === "object"
+        ? record.detail as Record<string, unknown>
+        : null;
+      return typeof detail?.sub_call === "string";
+    });
+  }) ?? false;
+  if (!isSubTemplateParent && unresolvedRunningCall) {
+    enrichTurn(set, get, server, sessionId, turnId, { force: true, live });
+    return;
+  }
   if (!isJobTerminal(job.status)) {
     return;
   }

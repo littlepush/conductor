@@ -164,7 +164,7 @@ function ExecutionMarker({ region, camera, selected, onSelect }: {
   const markerText = (job: Job): string => {
     if (type === "for_each" && summary?.type === "for_each" && summary.total != null) {
       if (summary.has_item === false) return `DONE · ${summary.total}`;
-      const position = summary.index != null ? summary.index + 1 : 1;
+      const position = summary.index != null ? String(summary.index + 1) : "—";
       return `${position} / ${summary.total}`;
     }
     if (type === "loop_count_detector" && summary?.type === "loop_count_detector"
@@ -697,13 +697,13 @@ export function VisualMode({
       setSelectedObjectId(null);
       return true;
     }
+    const callJobs = subTemplateCall ? subTemplateCallJobs(entry, execution!) : [];
+    if (subTemplateCall && callJobs.length === 0) return false;
     const nextExpandedCallJobId = subTemplateCall ? jobId : null;
     const targetScene = buildVisualScene(entry, selectionId, nextExpandedCallJobId);
     const region = targetScene.regions.find((item) => item.job.job_id === jobId);
     if (!region && !execution) return false;
-    const callJobIds = new Set(
-      subTemplateCall ? subTemplateCallJobs(entry, execution!).map((job) => job.job_id) : [],
-    );
+    const callJobIds = new Set(callJobs.map((job) => job.job_id));
     const callRegions = targetScene.regions.filter((item) => callJobIds.has(item.job.job_id));
     const targetRegions = region ? [region] : callRegions;
     setViewedTurnId(entry.turn.turn_id);

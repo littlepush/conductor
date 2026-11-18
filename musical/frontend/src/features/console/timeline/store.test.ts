@@ -355,6 +355,64 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     );
   }
 
+  it("loads the recorded sub-template identity when an internal job starts", async () => {
+    const transition = {
+      id: 1,
+      turn_id: "tn_1",
+      from_job_id: "jb_call",
+      step_id: "call-template",
+      matched: 0,
+      detail: { sub_call: "call-template#1" },
+      next_step_id: "call-template#1#analyze",
+      created_at: "2026-11-18T10:00:00Z",
+    };
+    let transitionCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const isTransitions = String(input).endsWith("/transitions");
+        if (isTransitions) transitionCalls += 1;
+        const items = isTransitions ? [transition] : [];
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items }),
+        } as Response;
+      }),
+    );
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_call",
+        step_id: "call-template",
+        provider: "sub_template",
+        step_type: "sub_template",
+        status: "running",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    expect(transitionCalls).toBe(0);
+
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_child",
+        step_id: "call-template#1#analyze",
+        seq: 2,
+        status: "running",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.transitions)
+        .toEqual([transition]);
+    });
+    expect(transitionCalls).toBe(1);
+  });
+
   it("step 终态触发常规拉取一次；后续 step 终态不重复拉（enriched 一次性缓存）", async () => {
     const { artifactCalls } = stubFetchCounting();
     seedRunningTurn();
