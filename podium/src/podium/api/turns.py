@@ -39,6 +39,7 @@ from podium.conductor.human_request import (
 )
 from podium.conductor.resume import ResumeUnavailable
 from podium.conductor.subtemplate import TemplateRefMissing, resolve_runtime_step
+from podium.deep_json import loads_deep
 from podium.ids import now_ts
 from podium.serializers import (
     artifact_to_api,
@@ -539,7 +540,7 @@ async def _submit_declared_human_input(
         )
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
-    template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
+    template_body = loads_deep(row["template_json"]) if row.get("template_json") else {}
     _, step = resolve_runtime_step(template_body, job["step_id"])
     if step is None:
         return error_response(

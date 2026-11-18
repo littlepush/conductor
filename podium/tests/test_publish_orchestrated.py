@@ -202,6 +202,11 @@ async def test_deep_template_snapshot_publishes_and_resumes(podium_config, tmp_p
         for _ in range(1200):
             restored = restored["steps"]["child"]["template"]
         assert restored["name"] == "leaf"
+        status, detail = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{active.turn_id}"
+        )
+        assert status == 200
+        assert detail["steps_total"] == 1
 
         await pod.store.update_turn(active.turn_id, status="running")
         assert await pod.turn_manager.resume_orchestrated_turn(active.turn_id, "job_resume")

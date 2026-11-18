@@ -21,6 +21,7 @@ import pytest
 
 from conftest import create_template_for_test, make_session, running_podium
 from podium.conductor.engine import Engine
+from podium.deep_json import dumps_deep, loads_deep
 from podium.store import Store
 
 GATE_TEMPLATE = {
@@ -302,6 +303,43 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
             json={"text": "再提交"},
         )
         assert status == 409
+
+
+@pytest.mark.asyncio
+async def test_human_input_reads_a_deep_template_snapshot(podium_config, tmp_path) -> None:
+    """A verdict submission reads a 1200-level snapshot without call recursion."""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        row = await pod.store.get_turn(turn_id)
+        snapshot = loads_deep(row["template_json"])
+        nested: dict = {"value": "leaf"}
+        for _ in range(1200):
+            nested = {"next": nested}
+        snapshot["deep"] = nested
+        await pod.store._conn.execute(  # noqa: SLF001 - prepare a persisted deep snapshot
+            "UPDATE turns SET template_json = ? WHERE turn_id = ?",
+            (dumps_deep(snapshot), turn_id),
+        )
+        await pod.store._commit()  # noqa: SLF001 - commit the prepared snapshot
+
+        status, response = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "通过"},
+        )
+
+        assert status == 202
+        assert response["status"] == "completed"
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,7 @@ from typing import Any
 
 from podium.conductor.human_request import waiting_request_view
 from podium.conductor.renderer import build_prompt_display_copy, redact_display_text
+from podium.deep_json import loads_deep
 from podium.textutil import prompt_summary
 
 
@@ -25,7 +26,7 @@ def _steps_total_from_template(template_json: Any) -> int | None:
     if not template_json or not isinstance(template_json, str):
         return None
     try:
-        template = json.loads(template_json)
+        template = loads_deep(template_json)
     except (json.JSONDecodeError, TypeError):
         return None
     steps = template.get("steps") if isinstance(template, dict) else None
