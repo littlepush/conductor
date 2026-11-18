@@ -562,6 +562,13 @@ export interface IoTabProps extends SubTemplateContext {
  *  结构声明 + 更新方式）。 */
 export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
+  const patchInputs = (extraInputs: string[]) => {
+    const selected = new Set(extraInputs);
+    const extraInputTitles = Object.fromEntries(
+      Object.entries(step.extraInputTitles).filter(([key]) => selected.has(key)),
+    );
+    onPatchStep({ extraInputs, extraInputTitles });
+  };
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
     patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
   };
@@ -569,7 +576,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabPr
   return (
     <div className={styles.tabBody}>
       <div className={styles.sectionTitle}>Inputs</div>
-      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
+      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={patchInputs} />
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>

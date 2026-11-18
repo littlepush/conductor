@@ -427,6 +427,12 @@ function firstEnumValuesForDraft(outputs: OutputEntry[]): string[] {
 
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
+  if (patch.type && patch.type !== step.type) {
+    const supportsAdditionalInputs = (type: StepType) => ["agent", "human", "sub_template"].includes(type);
+    if (!supportsAdditionalInputs(step.type) || !supportsAdditionalInputs(patch.type)) {
+      patch = { ...patch, extraInputs: [], extraInputTitles: {} };
+    }
+  }
   if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
     patch = { config: "", extraInputs: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputs : [], extraInputTitles: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputTitles : {}, outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
       agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,

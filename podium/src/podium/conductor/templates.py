@@ -2188,8 +2188,8 @@ def validate_template(
                 valid_extra_input_keys = set(extra_inputs)
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
-        extra_input_titles = step.get("extra_input_titles")
-        if extra_input_titles is not None:
+        if "extra_input_titles" in step:
+            extra_input_titles = step["extra_input_titles"]
             errors.set_location(
                 path=["steps", step_id, "extra_input_titles"],
                 step_id=step_id,

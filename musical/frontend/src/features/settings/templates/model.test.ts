@@ -1108,6 +1108,40 @@ describe("human follow-up field edits", () => {
 });
 
 
+describe("additional input type changes", () => {
+  function titledStep() {
+    return parseTemplateBody({ name: "types", entry: "a", steps: {
+      a: {
+        provider: "p",
+        config: "Read",
+        extra_inputs: ["source.step_response"],
+        extra_input_titles: { "source.step_response": "Source result" },
+      },
+      source: { provider: "p", config: "Write" },
+    } }).steps[0];
+  }
+
+  it("preserves inputs between prompt step types", () => {
+    const human = patchStepDraft(titledStep(), { type: "human" });
+    expect(human.extraInputs).toEqual(["source.step_response"]);
+    expect(human.extraInputTitles).toEqual({ "source.step_response": "Source result" });
+  });
+
+  it.each(["loop_count_detector", "for_each"] as const)(
+    "clears inputs when switching to and back from %s",
+    (type) => {
+      const restricted = patchStepDraft(titledStep(), { type });
+      expect(restricted.extraInputs).toEqual([]);
+      expect(restricted.extraInputTitles).toEqual({});
+
+      const agent = patchStepDraft(restricted, { type: "agent" });
+      expect(agent.extraInputs).toEqual([]);
+      expect(agent.extraInputTitles).toEqual({});
+    },
+  );
+});
+
+
 describe("step rename references", () => {
   it("preserves references after serialization and reload without editing user text", () => {
     const body = {

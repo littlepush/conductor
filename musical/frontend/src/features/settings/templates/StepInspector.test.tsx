@@ -202,6 +202,29 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     });
   });
 
+  it("removes the prompt title when its additional input is removed", () => {
+    const onPatchStep = vi.fn();
+    const source = stepDraft("source", [
+      { name: "plan", format: { type: "string" }, updateMode: "overwrite" },
+    ]);
+    const reader = {
+      ...stepDraft("reader"),
+      extraInputs: ["plan"],
+      extraInputTitles: { plan: "Approved plan" },
+    };
+    render(
+      <IoTab
+        draft={draftWith([source, reader])}
+        step={reader}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "plan" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: [], extraInputTitles: {} });
+  });
+
   it("条目卡片不渲染 Via 字段（v4 已删除）", () => {
     render(
       <IoTab

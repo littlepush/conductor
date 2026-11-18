@@ -669,6 +669,10 @@ def test_extra_input_titles_are_checked_at_template_write() -> None:
         make_body(step_a={"extra_input_titles": []}),
         "extra_input_titles must be an object",
     )
+    expect_invalid(
+        make_body(step_a={"extra_input_titles": None}),
+        "extra_input_titles must be an object",
+    )
     orphan = make_body(
         step_a={
             "extra_inputs": ["a.step_response"],
