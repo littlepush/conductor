@@ -330,13 +330,13 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
     call_job = next(job for job in jobs if job["step_id"] == "fix_code")
     combined_input = json.loads(call_job["prompt_json"])[0]["text"]
     assert combined_input == (
-        "develop the feature\n\n## Additional input 1\nThe defect is in the parser."
+        "develop the feature\n\n## find_problem.step_response\nThe defect is in the parser."
     )
     for step_id in ("fix_code#1#write_code", "fix_code#1#review_code"):
         child_job = next(job for job in jobs if job["step_id"] == step_id)
         prompt = json.loads(child_job["prompt_json"])[0]["text"]
         assert combined_input in prompt
-        assert "find_problem.step_response" not in prompt
+        assert "## find_problem.step_response" in prompt
 
 
 @pytest.mark.asyncio
@@ -413,7 +413,7 @@ async def test_call_input_consumption_rolls_back_when_state_write_is_interrupted
     call_job = next(
         job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"
     )
-    assert "## Additional input 1\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
+    assert "## seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -571,7 +571,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     assert review1["conversation"] == review2["conversation"]
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
     assert "develop the feature" in resumed_prompt
-    assert "## Additional input 1\nthe todos" in resumed_prompt
+    assert "## plan.step_response\nthe todos" in resumed_prompt
     assert "# User Input\ncontinue" not in resumed_prompt
     # item two is a fresh call with a different coding slot
     coding1 = [job for job in jobs1 if job["step_id"] == "work#1#coding"][0]
@@ -969,8 +969,8 @@ async def test_nested_calls_append_only_their_selected_inputs(store) -> None:
     assert prompt.count("develop the feature") == 1
     assert prompt.count("Prepared input") == 1
     assert prompt.count("Analysis input") == 1
-    assert "prepare.step_response" not in prompt
-    assert "analyze.step_response" not in prompt
+    assert "## prepare.step_response\nPrepared input" in prompt
+    assert "## analyze.step_response\nAnalysis input" in prompt
 
 
 @pytest.mark.asyncio

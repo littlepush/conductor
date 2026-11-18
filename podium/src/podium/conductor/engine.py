@@ -218,14 +218,12 @@ def blocks_to_user_text(blocks: list[dict]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def append_sub_template_inputs(user_input: str, contents: list[str]) -> str:
-    """Append selected call inputs without exposing parent artifact names."""
-    if not contents:
+def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str]]) -> str:
+    """Append selected call inputs under their declared artifact keys."""
+    if not inputs:
         return user_input
     sections = [user_input]
-    sections.extend(
-        f"## Additional input {index}\n{content}" for index, content in enumerate(contents, start=1)
-    )
+    sections.extend(f"## {key}\n{content}" for key, content in inputs)
     return "\n\n".join(sections)
 
 
@@ -1507,14 +1505,21 @@ class Engine:
                             )
                             if content is not None:
                                 input_values.append((input_name, content))
-                        selected_contents: list[str] = []
+                        selected_contents: list[tuple[str, str]] = []
                         for source_key in selected_inputs:
                             content = source_values[source_key]
                             inputs_snapshot.append(
                                 {"name": source_key, "present": content is not None}
                             )
                             if content is not None:
-                                selected_contents.append(content)
+                                display_key = (
+                                    source_key.removeprefix(
+                                        f"{owner_call['namespace']}{SUB_NS_SEP}"
+                                    )
+                                    if owner_call
+                                    else source_key
+                                )
+                                selected_contents.append((display_key, content))
                         child_user_input = append_sub_template_inputs(
                             current_user_input, selected_contents
                         )
