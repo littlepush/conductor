@@ -283,8 +283,50 @@ Template inputs use ListEditor. Empty declarations display `No inputs declared.`
 The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.
 ## C / Visual Execution Arena
 
-S2.11 的场景组件由四部分组成：每个运行 job 执行区域中央的 provider 晶球、Message / Reasoning / Tool 外围晶球、按真实 chunk 归属计算的输出块轨迹与球面块、左右覆盖信息区。晶球支持指针与键盘选择，provider 名和真实状态通过球下方标签读取。左侧 Messages 卡片覆盖整个会话，按结束时间倒序；阅读时暂停自动移动并恢复正常对比度，新记录通过 `New messages` 返回顶部。卡片可打开完整正文并定位对应对象。右侧 Turn info 面板使用右下偏移底层表达厚度，包含真实耗时、token 数字及分类条形图。窄屏使用 Messages / Turn info 两个可切换抽屉。
+S2.11 的桌面场景占满任务执行台可用区域。左右信息区和底部输入区覆盖在场景上方，不把三维画布
+切成三列，也不随相机移动。当前版本只实现桌面组件；三张窄屏定稿图保留为后续参考。
 
-窄屏时晶球场景保持完整，Messages / Turn info 通过顶部入口切换为底部抽屉。人工等待条固定在场景底部，唯一操作是 `OPEN MESSAGE`。场景所有滚动内容使用 `ScrollViewport`，不得出现原生滚动条。
+### Provider crystal 与执行标记
 
-S2.11.3 单独列出普通输入区的四种状态：空闲空草稿显示禁用 SEND，空闲有草稿显示 SEND，执行中空草稿显示 STOP，执行中有草稿显示 QUEUE。S2.11.4 显示键盘焦点、历史阅读暂停与 `New messages` 入口；减少动态效果时停止动画，但不删除状态文字或对象标签。S2.11.5 与 S2.11.6 分别给出窄屏 Messages 和 Turn info 抽屉，抽屉保留关闭入口，Turn info 抽屉继续显示缺失分类和全部执行记录入口。
+- 每个实际 provider job 的执行区域中央放一个 provider 晶球；球下方必须显示真实 provider、步骤名
+  和状态。晶球支持指针与键盘选择。
+- Message、Reasoning、Tool 使用半尺寸外围晶球，标签显示对象类型；对象身份和输出块归属必须读取
+  `job_id`、subagent、`message_id` 或 `tool_call_id`，不能按显示顺序建立关系。
+- human 使用等待标记；for_each 与 loop detector 使用包含真实索引、总量、计数或结果的数据标记；
+  子模板父任务使用调用标记。上述控制任务不使用 provider 晶球。
+- 一个输出 chunk 对应一个立方体。飞行块与到达后的球面块是同一对象；详情入口必须能读到事件、
+  job、产生者、时间和正文。装饰块不进入输出数量。
+
+### Visual Messages
+
+桌面左上固定高度区域，最多占可用高度的 40%。每条记录是一张独立卡片，使用自己的底色和细
+边线，卡片之间透明，不增加连续底板。新记录放在顶部，旧卡片向下移动并在底部逐渐淡出。用户
+滚动查看历史时暂停移动和自动跟随，新记录只增加 `New messages`；回到最新记录后恢复跟随。
+
+标题区固定提供 `User input`，查看已提交原文、非文本块和附件。卡片提供 `Open` 和 `Locate`：
+`Open` 只打开正文，`Locate` 才移动相机。记录区统一使用 `ScrollViewport`。
+
+### Visual Turn info
+
+桌面右上信息板使用右下偏移底层表达厚度，正面保持文字易读。顶部显示 turn 标识、模板和状态；
+正文显示真实 elapsed、job 状态计数、provider 执行记录入口、token 合计与分类条形图。没有上报的
+分类显示 `Not reported`；部分上报时 `PARTIAL USAGE` 放在已上报合计旁。执行列表列出全部
+provider 执行记录，不能按 job 总数补写不存在的 provider 行。
+
+### Visual Composer 与人工等待
+
+底部输入区复用现有 Composer、当前会话草稿、附件和队列，最大宽度 800。空闲空草稿为禁用
+SEND，空闲有草稿为 SEND，执行中空草稿为 STOP，执行中有草稿为 QUEUE。输入、选择附件和
+操作队列不会移动场景相机，也不会创建晶球或输出块。
+
+人工等待时用固定等待条替换普通输入操作，显示请求数量和 `OPEN MESSAGE`。Visual 不复制人工
+选项、SUBMIT 或应答表单；现有草稿保持不变，用户回到同一会话的 Message 完成操作。
+
+### 定稿图
+
+- 桌面基准：[Running](screens/S2.11-visual-running.png)、[Waiting](screens/S2.11.1-visual-waiting.png)、
+  [Composer states](screens/S2.11.3-visual-composer-states.png)、
+  [Keyboard and reading](screens/S2.11.4-visual-accessibility.png)。
+- 后续窄屏参考：[Narrow](screens/S2.11.2-visual-narrow.png)、
+  [Messages drawer](screens/S2.11.5-visual-narrow-messages.png)、
+  [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png)。

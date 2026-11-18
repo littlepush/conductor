@@ -8,7 +8,7 @@
 | --- | --- |
 | S1 打开会话弹窗 | 新建空白 / 打开历史 双页签 |
 | S2 任务执行台 | 主界面（S2.1 / S2.2 / S2.3 / S2.4 是 running / completed / failed / 空白 draft 四个状态变体，S2.5 – S2.8 是折叠、文件查看、终端面板状态） |
-| S2.11 Visual 执行视图 | 会话头的 MESSAGE / VISUAL 切换进入；普通状态共用输入区，人工等待时 OPEN MESSAGE 返回 Message 处理；窄屏的 Messages 与 Turn info 入口分别打开底部抽屉 |
+| S2.11 Visual 执行视图 | 会话头的 MESSAGE / VISUAL 切换进入；普通状态共用输入区，人工等待时 OPEN MESSAGE 返回 Message 处理；当前版本只实现桌面布局 |
 | S3 设置中心 | 外观（= Appearance） |
 | S3.1 服务器管理 | |
 | S3.2 模板列表 | |
@@ -52,6 +52,30 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | template chip | 页面：S3.3 载入该模板 |
 | 右侧状态文 | 状态：session_id 短格式（前缀 + 8 位，如 `cs_01J9X4KM`）+ 在途 turn 实时状态（WAITING HUMAN / RUNNING 走时 / COMPLETED · 耗时 / FAILED）；不展示 turn_id（⋯ 菜单有 Copy session_id，URL hash 也带 session_id） |
 | ⋯ | 弹层：Rename / Copy session_id / Export Transcript（纯前端实现：由已加载消息本地生成 markdown，服务端没有这个接口）/ Delete |
+| MESSAGE / VISUAL | 状态：切换当前会话的呈现方式；保持当前 turn、草稿、附件和队列，不重启任务；Visual 内不提供会话切换，切换会话仍使用左侧栏 |
+
+## S2.11 Visual 执行视图
+
+当前版本只实现桌面交互。S2.11.2、S2.11.5、S2.11.6 的窄屏入口与抽屉已登记为后续参考，
+不属于本轮实现和验收范围。
+
+| 控件或对象 | 去向 · 结果 |
+| --- | --- |
+| provider 晶球 | 状态：显示真实 provider 与 job 状态；点击或键盘选择后设为当前对象，不直接打开 Message |
+| Message / Reasoning / Tool 晶球 | 状态：选中所属记录；详情动作打开该对象的事件、job、产生者、时间与正文 |
+| 稳定输出块 | 弹层：打开该 chunk 的事件与正文详情；关闭后焦点回到原输出块 |
+| Focus | 状态：把当前 provider 执行区域放到默认取景，保持左右信息区和底部输入区可见 |
+| Overview | 状态：显示当前 turn 的全部执行区域，不改变选择对象 |
+| Fit | 状态：按当前可见对象重新取景；不改变 Follow live 设置 |
+| Follow live | 状态：开启后跟随当前活动 provider；用户手动移动相机或定位历史对象后关闭 |
+| Messages 卡片 | 状态：选中对应记录；`Open` 打开完整正文，`Locate` 才移动相机到对应对象 |
+| User input | 弹层：打开当前 turn 已提交的原始输入、非文本块和附件；这是只读历史，不编辑新草稿 |
+| New messages | 状态：返回最新记录并恢复自动跟随；后补旧记录不增加未读数 |
+| Turn info 执行记录 | 状态：选中对应 provider job，并临时显示被历史规则隐藏的旧对象；详情仍使用现有执行记录入口 |
+| Composer SEND | 动作：使用当前会话草稿创建普通 turn；成功后的清理规则与 Message 相同 |
+| Composer STOP | 动作：停止当前 turn；只在执行中且普通草稿为空时占用发送按钮位置 |
+| Composer QUEUE | 动作：把当前草稿加入现有队列，不向正在运行的 job 追加内容 |
+| Open Message | 页面状态：人工等待时切回同一会话的 Message，并把焦点送到现有人工输入控件；Visual 不显示人工应答表单 |
 
 ## S2 消息区与右侧面板
 

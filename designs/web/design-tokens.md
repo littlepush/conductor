@@ -328,7 +328,23 @@ CSS 写法：颜色和字体只使用本文件的变量；圆角按用途使用 
 
 ## Visual 模式取值
 
-S2.11 系列不新增颜色、字体、圆角或常用间距。场景底、网格、晶球、输出块、记录卡和 Turn info 全部复用本文件已有变量：场景使用 `bg-base` / `bg-inset`，面板使用 `bg-panel` / `bg-elevated`，晶球与输出块使用 `info` / `accent`，人工等待使用 `warn`。三维深度只通过现有底色分层、描边、透明度、缩放和阴影表达。
+S2.11 系列不新增颜色、字体、圆角或常用间距。Visual 在全部皮肤下使用同一组语义变量，
+不能把 terminal 皮肤的具体色值写进组件。
+
+| Visual 内容 | 变量规则 |
+| --- | --- |
+| 场景底与地面网格 | 场景底用 `bg-base`，地面与网格用 `bg-inset` / `border-subtle`；网格只表达距离，不表达任务状态 |
+| provider、Message、Reasoning、Tool 晶球 | 主体从 `info` / `accent` 取色；状态仍按本文件状态语义表覆盖，不按对象数量产生新颜色 |
+| 输出立方体与轨迹提示 | 复用 `accent` / `info`；立方体大小和透明度不表达 token、字数、质量或成功率 |
+| Messages 独立卡片 | 每张卡片使用 `bg-panel`、`border-subtle`、`text-primary` / `text-secondary` / `text-dim`；卡片之间保持透明，不增加整列底色 |
+| Turn info | 正面使用 `bg-panel`，表达厚度的偏移层使用 `bg-elevated`，分隔与条形图只用既有边框和状态变量 |
+| 输入区 | 完整复用 S2 Composer 的颜色、字体、圆角、间距及 SEND / STOP / QUEUE 状态，不增加 Visual 专用变体 |
+| 选中与键盘焦点 | 选中使用 `accent-soft`，焦点使用 `border-strong` / `accent`；必须同时保留文字标签或可访问名称 |
+| 人工等待、失败、完成 | 分别使用 `warn`、`err`、`ok`；减少动态效果时停止动画，但保留颜色、图形和文字状态 |
+
+三维深度只通过已有底色分层、描边、透明度、缩放和阴影表达。阴影、透明度和缩放不能作为
+唯一的数据说明。Visual 画布属于内容区内部；Messages、Turn info、场景控制和输入区使用
+1–20 层级，详情弹窗和后续窄屏抽屉继续使用全局 40 / 50 层级，不另设层级数值。
 
 ## 六、浮层层级（z-index）
 

@@ -46,11 +46,11 @@
 | `S2.9-console-sidebar-empty.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
 | `S2.11-visual-running.png` | 任务执行台 Visual 模式：执行中、输出块轨迹、独立消息卡片、固定结果入口与完整 Turn info 执行列表 |
 | `S2.11.1-visual-waiting.png` | 任务执行台 Visual 模式：等待人工输入与 Open Message 入口 |
-| `S2.11.2-visual-narrow.png` | 任务执行台 Visual 模式：390 × 844 窄屏布局 |
+| `S2.11.2-visual-narrow.png` | 任务执行台 Visual 模式：390 × 844 窄屏参考稿（不属于当前桌面版本的实现和验收范围） |
 | `S2.11.3-visual-composer-states.png` | Visual 输入区：空闲空草稿、空闲有草稿、执行中空草稿、执行中有草稿四种状态 |
 | `S2.11.4-visual-accessibility.png` | Visual 键盘焦点、暂停跟随、新消息入口及减少动态效果说明 |
-| `S2.11.5-visual-narrow-messages.png` | Visual 390 × 844 窄屏 Messages 抽屉 |
-| `S2.11.6-visual-narrow-turn-info.png` | Visual 390 × 844 窄屏 Turn info 抽屉与执行列表 |
+| `S2.11.5-visual-narrow-messages.png` | Visual 390 × 844 窄屏 Messages 抽屉参考稿（后续版本使用） |
+| `S2.11.6-visual-narrow-turn-info.png` | Visual 390 × 844 窄屏 Turn info 抽屉与执行列表参考稿（后续版本使用） |
 | `S3-settings.png` | 设置中心：外观（皮肤卡、密度） |
 | `S3.1-settings-servers.png` | 设置：服务器管理列表 |
 | `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |
@@ -103,15 +103,24 @@
 
 ### S2.11 Visual 画板
 
-| 画板 | Penpot ID | 导出图 |
-| --- | --- | --- |
-| Running and queue | `5692d1be-897c-80fe-8008-f5d2b60579b5` | `screens/S2.11-visual-running.png` |
-| Waiting and Open Message | `5692d1be-897c-80fe-8008-f5d2b7c9306a` | `screens/S2.11.1-visual-waiting.png` |
-| Narrow screen | `5692d1be-897c-80fe-8008-f5d2b97543b2` | `screens/S2.11.2-visual-narrow.png` |
-| Composer states | `e0a5f27e-c432-8029-8008-f6b693539bad` | `screens/S2.11.3-visual-composer-states.png` |
-| Keyboard and reading | `e0a5f27e-c432-8029-8008-f6b6a3233dc3` | `screens/S2.11.4-visual-accessibility.png` |
-| Narrow messages | `e0a5f27e-c432-8029-8008-f6b6dfe9548b` | `screens/S2.11.5-visual-narrow-messages.png` |
-| Narrow turn info | `e0a5f27e-c432-8029-8008-f6b6e18bf67c` | `screens/S2.11.6-visual-narrow-turn-info.png` |
+下表登记 S2.11 的全部 Penpot 定稿画板。当前 Visual 版本只实现和验收桌面画板：
+`S2.11`、`S2.11.1`、`S2.11.3`、`S2.11.4`。三张 390 × 844 画板保留为后续窄屏
+实现参考，本轮不得因这些画板扩大开发和验收范围。
+
+| 画板 | Penpot ID | 导出图 | 当前范围 |
+| --- | --- | --- | --- |
+| Running and queue | `5692d1be-897c-80fe-8008-f5d2b60579b5` | `screens/S2.11-visual-running.png` | 桌面基准 |
+| Waiting and Open Message | `5692d1be-897c-80fe-8008-f5d2b7c9306a` | `screens/S2.11.1-visual-waiting.png` | 桌面基准 |
+| Narrow screen | `5692d1be-897c-80fe-8008-f5d2b97543b2` | `screens/S2.11.2-visual-narrow.png` | 后续参考 |
+| Composer states | `e0a5f27e-c432-8029-8008-f6b693539bad` | `screens/S2.11.3-visual-composer-states.png` | 桌面状态 |
+| Keyboard and reading | `e0a5f27e-c432-8029-8008-f6b6a3233dc3` | `screens/S2.11.4-visual-accessibility.png` | 桌面状态 |
+| Narrow messages | `e0a5f27e-c432-8029-8008-f6b6dfe9548b` | `screens/S2.11.5-visual-narrow-messages.png` | 后续参考 |
+| Narrow turn info | `e0a5f27e-c432-8029-8008-f6b6e18bf67c` | `screens/S2.11.6-visual-narrow-turn-info.png` | 后续参考 |
+
+实现 S2.11 时必须同时读取五份设计文档：本文件负责画板登记；`design-tokens.md` 负责变量；
+`design-spec.md` 负责对象、数据和交互规则；`navigation.md` 负责控件去向；`components.md`
+负责场景对象与覆盖信息区的组成。画板中的示例文字和数字只用于排版，实际界面必须读取真实会话、
+任务、消息、输出块和用量数据。
 
 
 ## Providers 候选区补充（多 provider 顺序切换，2026-11-14）
