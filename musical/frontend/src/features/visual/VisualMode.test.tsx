@@ -70,6 +70,53 @@ beforeEach(() => {
 });
 
 describe("Visual mode interaction", () => {
+  it("switches between the approved camera modes without changing message following", async () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [{
+      job_id: "jb_active",
+      step_id: "run",
+      status: "running",
+      seq: 1,
+      provider: "kimi",
+      step_type: "agent",
+    } as never];
+    renderVisual(entry);
+
+    await waitFor(() => {
+      const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
+      expect(ui.visualFollowLive).toBe(true);
+      expect(ui.visualCamera.zoom).toBe(0.82);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "FIT" }));
+    await waitFor(() => {
+      const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
+      expect(ui.visualFollowLive).toBe(false);
+      expect(ui.visualCamera.zoom).toBe(0.68);
+      expect(ui.visualFollowingRecords).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "OVERVIEW" }));
+    await waitFor(() => {
+      expect(useInstanceUiStore.getState().byKey["visual-test-tn_1"].visualCamera.zoom).toBe(0.9);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "FOCUS" }));
+    await waitFor(() => {
+      const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
+      expect(ui.visualCamera.zoom).toBe(0.84);
+      expect(ui.visualSelectedObjectId).toBe("job:jb_active");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "FOLLOW LIVE" }));
+    await waitFor(() => {
+      const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
+      expect(ui.visualFollowLive).toBe(true);
+      expect(ui.visualCamera.zoom).toBe(0.82);
+      expect(ui.visualFollowingRecords).toBe(true);
+    });
+  });
+
   it("shows a partial zero total when a reported token category is zero", () => {
     renderVisual(makeEntry({ usage: { input_tokens: 0 } }));
     expect(screen.getByText("0 · PARTIAL USAGE")).toBeTruthy();

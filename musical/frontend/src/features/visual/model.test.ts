@@ -58,6 +58,18 @@ describe("Visual mode model", () => {
     expect(motion.samples[4]).toMatchObject(destination);
   });
 
+  it("lands on a lower target after passing the approved apex", () => {
+    const source = { x: 120, y: 80, z: 40 };
+    const destination = { x: 720, y: 20, z: 260 };
+    const motion = ballisticMotion(100, source, destination);
+    const peak = Math.max(...motion.samples.map((sample) => sample.y));
+
+    expect(peak).toBeGreaterThan(source.y);
+    expect(peak).toBeGreaterThan(destination.y);
+    expect(motion.samples[3].y).toBeGreaterThan(motion.samples[4].y);
+    expect(motion.samples[4]).toMatchObject(destination);
+  });
+
   it("projects the ground and objects through one perspective camera", () => {
     const camera = { zoom: 1, yaw: 0, pitch: 54, panX: 0, panY: 0 };
     const ground = projectWorldPoint({ x: 500, y: 0, z: 315 }, camera);
