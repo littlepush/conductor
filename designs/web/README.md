@@ -53,6 +53,7 @@
 | `S3.3.1-step-inspector-agent.png` | 步骤检查面板：agent 步骤的全部字段（BASIC / I/O / ROUTES 三个页签） |
 | `S3.3.2-step-inspector-human.png` | 步骤检查面板：human 步骤的字段差异 |
 | `S3.3.3-list-editor-states.png` | 列表编辑器的五种状态（静态、行悬浮、编辑、新增、拖拽排序） |
+| `S3.3.13-additional-inputs-editor.png` | 步骤附加输入编辑器：有序条目、Prompt title、缺省标题、保存错误与窄屏状态 |
 | `S3.4-settings-providers.png` | 设置：模型服务商列表 |
 | `S3.5-settings-storage.png` | 设置：存储 |
 | `S3.6-settings-about.png` | 设置：关于（版本信息 + 居中大 Logo） |
@@ -131,7 +132,13 @@ The saved-template call controls are specified by these editable Penpot boards o
 | S3.3.8 Template inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Inputs](screens/S3.3.8-sub-template-inputs.png) |
 | S3.3.9 States and mobile | `05b9aaf9-3994-8062-8008-f51b220d63c6` | [States](screens/S3.3.9-sub-template-states.png) |
 
-S3.3.6 places the shared artifact picker under Inputs before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
+S3.3.6 places the ordered Additional inputs list before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
+
+### Additional inputs editor (Issue #270)
+
+Penpot board `ff478610-3b95-8076-8008-f73aa339d51d`, exported as [S3.3.13-additional-inputs-editor.png](screens/S3.3.13-additional-inputs-editor.png), defines the ordered additional-input list shared by agent, human and sub-template steps. It includes two selected inputs, source keys, editable prompt titles, generated heading previews, move and remove actions, the empty state, the artifact-name fallback, the save error, a long value and the 390 px layout.
+
+The S3.3.6 sub-template I/O board uses the same list before Input mapping. Its export now has a height of 890 px so both ordered items and the existing output controls remain visible.
 
 Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 
