@@ -436,6 +436,7 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
         assert len(message_frames) == 1
         assert message_frames[0]["message"]["origin"] == "human"
         assert message_frames[0]["message"]["job_id"] == ctx.job_id
+        assert message_frames[0]["message"]["request_id"] == "hr_1"
         assert message_frames[0]["message"]["text"] == (
             '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
         )
@@ -917,7 +918,10 @@ async def test_auto_choose_answers_question_but_not_permission(podium_config) ->
             assert answer["choice"] == "PostgreSQL"
             assert (await pod.store.get_job(ctx.job_id))["status"] == "running"
             messages = await pod.store.list_job_messages(ctx.turn_id, ctx.job_id)
-            assert any(m["role"] == "system" and m["origin"] == "auto_choose" for m in messages)
+            automatic = next(
+                m for m in messages if m["role"] == "system" and m["origin"] == "auto_choose"
+            )
+            assert automatic["request_id"] == "hr_1"
 
             await send_event(
                 ws,

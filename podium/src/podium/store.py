@@ -2705,6 +2705,7 @@ class Store:
         synthetic: bool = False,
         ended_at: str | None = None,
         job_id: str | None = None,
+        request_id: str | None = None,
     ) -> int:
         """Insert a message row (user prompt: origin=podium; aggregation close: origin=agent).
 
@@ -2733,12 +2734,13 @@ class Store:
             started_at,
             ended_at,
             job_id,
+            request_id,
         )
         try:
             cursor = await self._conn.execute(
                 "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
-                " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id,"
+                " request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params,
             )
             await self._commit()
@@ -2758,11 +2760,13 @@ class Store:
             existing_text = row[2] or ""
             await self._conn.execute(
                 "UPDATE messages SET content_json = ?, content_text = ?,"
-                " ended_at = COALESCE(?, ended_at) WHERE id = ?",
+                " ended_at = COALESCE(?, ended_at), request_id = COALESCE(?, request_id)"
+                " WHERE id = ?",
                 (
                     json.dumps(existing_blocks + list(content_blocks), ensure_ascii=False),
                     existing_text + content_text,
                     ended_at,
+                    request_id,
                     int(row[0]),
                 ),
             )

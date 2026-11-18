@@ -533,6 +533,7 @@ async def _auto_answer_question(
         started_at=now,
         ended_at=now,
         job_id=ctx.job_id,
+        request_id=request_id,
     )
     row = await store.get_message(row_id)
     if row is not None:

@@ -1011,9 +1011,7 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
     expect(humanRequestOutcome(withMessage, closedRecord)).toBe("closed");
   });
 
-  it("assemble：提问卡片归属窗口内的 origin=human 消息为用户答案（Issue #120）", () => {
-    // rq_1 应答消息落在 rq_1 与 rq_2 之间 → 归 rq_1；rq_2 尚无答案 → 空数组；
-    // origin=agent 的 user 消息（prompt 回显）不算答案
+  it("assemble associates a human answer with its request identifier", () => {
     const turn = makeTurn({ turn_id: "tn_1" });
     const rq1 = makeRequest({ requestId: "rq_1", ts: "2026-10-25T14:00:10" });
     const rq2 = makeRequest({ requestId: "rq_2", ts: "2026-10-25T14:00:30" });
@@ -1024,8 +1022,10 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
           id: 1,
           role: "user",
           origin: "human",
+          job_id: "jb_x",
+          request_id: "rq_1",
           text: "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
-          started_at: "2026-10-25T14:00:20",
+          started_at: "2026-10-25T14:00:40",
         }),
         makeMessage({
           id: 2,
@@ -1057,11 +1057,48 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
         role: "user",
         origin: "human",
         job_id: "jb_x",
-        started_at: "2026-10-25T14:00:20",
+        request_id: "rq_1",
+        started_at: "2026-10-25T14:00:40",
       })],
     });
     expect(humanRequestOutcome(entry, rq1)).toBe("answered");
     expect(humanRequestOutcome(entry, rq2)).toBe("cancelled");
+  });
+
+  it("associates out-of-order answers with requests from the same job", () => {
+    const rq1 = makeRequest({ requestId: "rq_1", ts: "2026-10-25T14:00:10" });
+    const rq2 = makeRequest({ requestId: "rq_2", ts: "2026-10-25T14:00:20" });
+    const entry = makeEntry(makeTurn({ turn_id: "tn_1", status: "running" }), {
+      humanRequestId: "rq_2",
+      humanRequests: [rq1, rq2],
+      messages: [
+        makeMessage({
+          role: "user",
+          origin: "human",
+          job_id: "jb_x",
+          request_id: "rq_2",
+          text: "second answer",
+          started_at: "2026-10-25T14:00:30",
+        }),
+        makeMessage({
+          role: "user",
+          origin: "human",
+          job_id: "jb_x",
+          request_id: "rq_1",
+          text: "first answer",
+          started_at: "2026-10-25T14:00:40",
+        }),
+      ],
+    });
+    expect(humanRequestOutcome(entry, rq1)).toBe("answered");
+    expect(humanRequestResolvedAt(entry, rq1)).toBe("2026-10-25T14:00:40");
+    expect(humanRequestOutcome(entry, rq2)).toBe("answered");
+    expect(humanRequestResolvedAt(entry, rq2)).toBe("2026-10-25T14:00:30");
+    const rows = assemble(entry).filter(
+      (node): node is Extract<TimelineNode, { type: "human_request" }> => node.type === "human_request",
+    );
+    expect(rows.find((node) => node.request.requestId === "rq_1")?.answers).toEqual(["first answer"]);
+    expect(rows.find((node) => node.request.requestId === "rq_2")?.answers).toEqual(["second answer"]);
   });
 
   it("mirror absent entirely (key missing) no longer throws — Issue #233 page crash regression", () => {

@@ -63,6 +63,8 @@ export interface MessageItem {
   ended_at: string | null;
   /** Job that produced the message; null for turn-level and legacy rows. */
   job_id?: string | null;
+  /** Agent request resolved by this human response; null for other messages and older rows. */
+  request_id?: string | null;
 }
 
 /** turn 用量汇总（api.md §4.2b：键集合随 provider 而定，agent 未上报时整体为 null）。 */

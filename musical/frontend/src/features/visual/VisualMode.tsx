@@ -484,7 +484,9 @@ export function VisualMode({
     previousRecordIdsRef.current = new Set(visibleRecords.map((record) => record.id));
     const previousNewest = newestRecordAtRef.current;
     const currentNewest = newestRecordTime(visibleRecords);
-    const genuinelyNew = previousNewest == null ? [] : added.filter((record) => record.endedAt > previousNewest);
+    const genuinelyNew = previousNewest == null
+      ? []
+      : added.filter((record) => hasNewCompletedRecord([record], previous, previousNewest));
     if (currentNewest && (previousNewest == null || currentNewest > previousNewest)) {
       newestRecordAtRef.current = currentNewest;
       saveInstanceUi(instanceKey, { visualNewestRecordAt: currentNewest });

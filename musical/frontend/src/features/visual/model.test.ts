@@ -278,8 +278,11 @@ describe("Visual mode model", () => {
     const known = new Set(["record-current"]);
     const historical = [{ id: "record-history", endedAt: "2026-11-18T09:59:00Z" }] as never;
     const newlyCompleted = [{ id: "record-new", endedAt: "2026-11-18T10:01:00Z" }] as never;
+    const sameMillisecond = [{ id: "record-parallel", endedAt: "2026-11-18T10:00:00Z" }] as never;
     expect(hasNewCompletedRecord(historical, known, "2026-11-18T10:00:00Z")).toBe(false);
     expect(hasNewCompletedRecord(newlyCompleted, known, "2026-11-18T10:00:00Z")).toBe(true);
+    expect(hasNewCompletedRecord(sameMillisecond, known, "2026-11-18T10:00:00Z")).toBe(true);
+    expect(hasNewCompletedRecord(sameMillisecond, new Set(), "2026-11-18T10:00:00Z")).toBe(false);
   });
 
   it("collects readable records across every turn", () => {

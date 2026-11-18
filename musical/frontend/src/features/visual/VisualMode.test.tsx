@@ -200,4 +200,43 @@ describe("Visual mode interaction", () => {
     const selected = screen.getByRole("button", { name: "old-provider, completed provider job" });
     expect(selected.className).toContain("selectedObject");
   });
+
+  it("counts a later record completed in the same millisecond", async () => {
+    const endedAt = "2026-11-18T10:00:20.123Z";
+    useInstanceUiStore.getState().save("visual-test-tn_1", {
+      visualFollowingRecords: false,
+      visualNewestRecordAt: endedAt,
+    });
+    const entry = makeEntry({});
+    entry.messages = [{
+      id: 1,
+      message_id: "m_first",
+      role: "assistant",
+      origin: "agent",
+      text: "First parallel result",
+      content: [],
+      started_at: "2026-11-18T10:00:19Z",
+      ended_at: endedAt,
+    } as never];
+    const view = renderVisual(entry);
+    await waitFor(() => expect(screen.getByRole("button", { name: "RETURN TO LATEST" })).toBeTruthy());
+
+    view.rerender(visualNode({
+      ...entry,
+      messages: [
+        ...entry.messages,
+        {
+          id: 2,
+          message_id: "m_second",
+          role: "assistant",
+          origin: "agent",
+          text: "Second parallel result",
+          content: [],
+          started_at: "2026-11-18T10:00:19Z",
+          ended_at: endedAt,
+        } as never,
+      ],
+    }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "NEW MESSAGES (1)" })).toBeTruthy());
+  });
 });

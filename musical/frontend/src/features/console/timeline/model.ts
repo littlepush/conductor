@@ -1309,22 +1309,11 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
     events.push({ type: "tool_call", key: `t${tool.tool_call_id}`, sortTime: tool.started_at ?? "9999", subagent: tool.subagent, tool });
   }
 
-  // 代理提问的用户答案回显（Issue #120）：提交成功的应答由 podium 物化为
-  // origin=human 的用户消息（逐问拼装原文）。归属窗口 = 本条提问之后、同
-  // 一 turn 内下一条提问之前的 origin=human 消息；消息区域同步渲染同一批
-  // 消息（user_input 行），卡片内是就近回显。
-  const requestTimes = [...entry.humanRequests].map((request) => request.ts).sort();
+  // Agent-request answers carry request_id on new message rows. Old rows
+  // without it are shown only when the job has one request.
   const humanAnswers = (request: HumanRequestRecord): string[] => {
-    const upper = requestTimes.find((ts) => ts > request.ts) ?? "9999";
-    return entry.messages
-      .filter(
-        (message) =>
-          message.role === "user" &&
-          message.origin === "human" &&
-          message.started_at > request.ts &&
-          message.started_at < upper &&
-          (message.text ?? "").trim() !== "",
-      )
+    return humanResponseMessages(entry, request)
+      .filter((message) => (message.text ?? "").trim() !== "")
       .map((message) => message.text);
   };
   for (const request of entry.humanRequests) {
@@ -1432,18 +1421,33 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
   });
 }
 
+function humanResponseMessages(entry: TurnTimeline, record: HumanRequestRecord): MessageItem[] {
+  const candidates = entry.messages.filter((message) =>
+    ((message.role === "user" && message.origin === "human") ||
+      (message.role === "system" && message.origin === "auto_choose")) &&
+    (message.job_id ?? null) === record.jobId);
+  const exact = candidates
+    .filter((message) => message.request_id === record.requestId)
+    .sort((left, right) => left.started_at.localeCompare(right.started_at) || left.id - right.id);
+  if (exact.length > 0) return exact;
+
+  // Older message rows have no request_id. A time-based association is safe
+  // only when this job has one request; otherwise the response remains
+  // unassociated instead of being attached to the wrong request.
+  const requestIdsForJob = new Set(
+    entry.humanRequests
+      .filter((request) => request.jobId === record.jobId)
+      .map((request) => request.requestId),
+  );
+  requestIdsForJob.add(record.requestId);
+  if (requestIdsForJob.size !== 1) return [];
+  return candidates
+    .filter((message) => message.request_id == null && message.started_at >= record.ts)
+    .sort((left, right) => left.started_at.localeCompare(right.started_at) || left.id - right.id);
+}
+
 function humanResponseAt(entry: TurnTimeline, record: HumanRequestRecord): string | null {
-  const nextRequestAt = entry.humanRequests
-    .filter((request) => request.jobId === record.jobId && request.ts > record.ts)
-    .map((request) => request.ts)
-    .sort()[0] ?? null;
-  const answer = entry.messages.find((message) =>
-    message.role === "user" &&
-    ["human", "auto_choose"].includes(message.origin) &&
-    (message.job_id ?? null) === record.jobId &&
-    message.started_at >= record.ts &&
-    (nextRequestAt == null || message.started_at < nextRequestAt));
-  return answer?.started_at ?? null;
+  return humanResponseMessages(entry, record)[0]?.started_at ?? null;
 }
 
 /** Resolve a request from its wait mirror and the human response for the same job.

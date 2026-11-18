@@ -27,7 +27,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "thought_level" in columns
         assert "model" in columns
         assert "auto_choose_enabled" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 24
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 25
         # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
         # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
         # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
@@ -130,6 +130,50 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             ) as cursor,
         ):
             assert await cursor.fetchone() is None
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(messages)") as cursor,
+        ):
+            message_columns = {row[1] for row in await cursor.fetchall()}
+        assert "request_id" in message_columns
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v24_to_v25_migration_adds_message_request_id(tmp_path: Path) -> None:
+    """A v24 database keeps its messages and adds the request identifier column."""
+    db_path = tmp_path / "podium.db"
+    async with aiosqlite.connect(db_path) as conn:
+        await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '24')")
+        await conn.execute(
+            "CREATE TABLE messages ("
+            " id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL, session_id TEXT NOT NULL,"
+            " message_id TEXT NOT NULL, role TEXT NOT NULL, subagent TEXT, origin TEXT NOT NULL,"
+            " content_json TEXT NOT NULL, content_text TEXT NOT NULL,"
+            " synthetic_message_id INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL,"
+            " ended_at TEXT, job_id TEXT)"
+        )
+        await conn.execute(
+            "INSERT INTO messages(id, turn_id, session_id, message_id, role, origin,"
+            " content_json, content_text, started_at)"
+            " VALUES (1, 'tn_1', 'cs_1', 'm_1', 'user', 'human', '[]', 'kept', 't1')"
+        )
+        await conn.commit()
+
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        assert await read_schema_version(db_path) == SCHEMA_VERSION
+        async with db.connection.execute("PRAGMA table_info(messages)") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        assert "request_id" in columns
+        async with db.connection.execute(
+            "SELECT content_text, request_id FROM messages WHERE id = 1"
+        ) as cursor:
+            assert await cursor.fetchone() == ("kept", None)
     finally:
         await db.close()
 

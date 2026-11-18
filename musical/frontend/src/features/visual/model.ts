@@ -437,9 +437,12 @@ export function hasNewCompletedRecord(
   knownIds: ReadonlySet<string>,
   previousNewestAt: string | null,
 ): boolean {
-  return previousNewestAt !== null && records.some(
-    (record) => !knownIds.has(record.id) && record.endedAt > previousNewestAt,
-  );
+  if (previousNewestAt === null) return false;
+  return records.some((record) =>
+    !knownIds.has(record.id) && (
+      record.endedAt > previousNewestAt ||
+      (knownIds.size > 0 && record.endedAt === previousNewestAt)
+    ));
 }
 
 export interface RecordAttachment {

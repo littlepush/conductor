@@ -1015,6 +1015,7 @@ async def _submit_agent_answer(
         started_at=now,
         ended_at=now,
         job_id=job["job_id"],
+        request_id=request_id,
     )
     message_row = await store.get_message(row_id)
     if message_row is not None:
