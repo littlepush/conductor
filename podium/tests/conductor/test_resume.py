@@ -725,7 +725,10 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
         error_code=None,
         stop_reason="human_request",
     )
-    await add_job(store, "t1", step_id="a", status="completed", texts=["请确认数据库类型"])
+    asking_job = await add_job(
+        store, "t1", step_id="a", status="completed", texts=["请确认数据库类型"]
+    )
+    await store.update_job(asking_job, stop_reason="human_request")
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None
     assert plan.start_step == "a"
@@ -772,6 +775,42 @@ async def test_human_request_child_remains_extra_when_another_branch_is_pending(
     assert plan is not None, reason
     assert plan.start_step == "other"
     assert plan.extra_starts == ["develop#1#write"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("later_step", ["other", "done"])
+async def test_human_request_child_is_primary_when_another_job_was_created_later(
+    store, later_step
+) -> None:
+    """Without pending activations, a later job cannot replace the child that asked the question."""
+    await make_session(store)
+    template = make_parallel_sub_template()
+    prev = await make_turn(
+        store,
+        "t1",
+        template=template,
+        status="completed",
+        error_code=None,
+        stop_reason="human_request",
+    )
+    parent_job = await add_job(store, "t1", step_id="develop", seq=1, status="cancelled")
+    asking_job = await add_job(store, "t1", step_id="develop#1#write", seq=2, status="completed")
+    await store.update_job(asking_job, stop_reason="human_request")
+    await add_job(store, "t1", step_id=later_step, seq=3, status="completed")
+    await add_activation(
+        store,
+        "t1",
+        seq=1,
+        wave_seq=1,
+        source_job_id=parent_job,
+        target_step_id="develop#1#write",
+        state="entered",
+    )
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "develop#1#write"
+    assert plan.extra_starts == []
 
 
 @pytest.mark.asyncio

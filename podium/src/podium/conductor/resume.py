@@ -267,13 +267,14 @@ async def find_disconnected_steps(
 ) -> tuple[list[str], list[str]]:
     """Derive the broken steps: (start steps, extra start steps) — ([], []) when not continuable.
 
-    The primary reading (unchanged behavior): the start step = the first
+    The primary reading: the start step = the first
     continuable target of unconsumed pending activations (registration order),
-    else the last step job whose goal was not reached and that still has a
-    follow-up path (the T2-split extension and the for_each same-entry rule
-    live here). The remaining pending targets are NOT part of the plan — the
-    engine's pending-activation restore path re-enters them with their
-    arrival payloads (decision #21).
+    else the job that recorded a human-request close, or the last step job for
+    other abnormal endings. The selected job must still have a follow-up path
+    (the T2-split extension and the for_each same-entry rule live here). The
+    remaining pending targets are NOT part of the plan — the engine's
+    pending-activation restore path re-enters them with their arrival payloads
+    (decision #21).
 
     extra_starts (Task #235): the OTHER steps whose last job did not reach its
     goal — the entered-but-unfinished branches of an interrupted parallel
@@ -294,20 +295,33 @@ async def find_disconnected_steps(
             break
     jobs = await store.list_jobs_by_turn(prev_turn["turn_id"])
     step_jobs = [job for job in jobs if job.get("kind") == "step"] or jobs
-    if start is None and step_jobs:
-        # 2) The existing reading: the last step job's goal was not reached and it
-        # still has a follow-up path (the for_each same-entry rule short-circuits
-        # the goal / follow-up checks)
-        last = step_jobs[-1]
-        last_sid = str(last.get("step_id") or "")
-        last_resolved = _continuable_step(template, last_sid)
-        last_type = last_resolved[1].get("type") if last_resolved else None
-        if last_type == "for_each" or (
-            last_sid
-            and has_outgoing_transition(template, last_sid)
-            and not goal_reached(last, exit_kind)
+    human_request_jobs = (
+        [job for job in step_jobs if job.get("stop_reason") == ABNORMAL_EXIT_HUMAN_REQUEST]
+        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST
+        else []
+    )
+    human_request_job_ids = {str(job.get("job_id") or "") for job in human_request_jobs}
+    if start is None:
+        # 2) Human-request turns select the job that persisted the request.
+        # Other abnormal endings retain the existing last-job reading. The
+        # for_each same-entry rule short-circuits the goal / follow-up checks.
+        primary = None
+        if human_request_jobs:
+            primary = human_request_jobs[-1]
+        elif step_jobs and exit_kind != ABNORMAL_EXIT_HUMAN_REQUEST:
+            primary = step_jobs[-1]
+        primary_sid = str((primary or {}).get("step_id") or "")
+        primary_resolved = _continuable_step(template, primary_sid)
+        primary_type = primary_resolved[1].get("type") if primary_resolved else None
+        if primary is not None and (
+            primary_type == "for_each"
+            or (
+                primary_sid
+                and has_outgoing_transition(template, primary_sid)
+                and not goal_reached(primary, exit_kind)
+            )
         ):
-            start = last_sid
+            start = primary_sid
     if start is None:
         # Not continuable at all (no broken step): restart, exactly as before —
         # extras alone never rescue a turn the primary reading gave up on
@@ -322,15 +336,6 @@ async def find_disconnected_steps(
         sid = str(job.get("step_id") or "")
         if sid:
             last_by_step[sid] = job
-    human_request_job_ids = (
-        {
-            str(job.get("job_id") or "")
-            for job in step_jobs
-            if job.get("stop_reason") == ABNORMAL_EXIT_HUMAN_REQUEST
-        }
-        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST
-        else set()
-    )
     candidates: list[tuple[str, dict[str, Any], tuple[dict, dict] | None]] = []
     for sid, job in last_by_step.items():
         if sid == start or not has_outgoing_transition(template, sid):
