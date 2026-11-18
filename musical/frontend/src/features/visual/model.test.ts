@@ -288,7 +288,7 @@ describe("Visual mode model", () => {
     expect(hasNewCompletedRecord(newlyCompleted, known, "2026-11-18T10:00:00Z")).toBe(true);
     expect(hasNewCompletedRecord(sameMillisecond, known, "2026-11-18T10:00:00Z")).toBe(true);
     expect(hasNewCompletedRecord(sameMillisecondHistory, known, "2026-11-18T10:00:00Z")).toBe(false);
-    expect(hasNewCompletedRecord(sameMillisecond, new Set(), "2026-11-18T10:00:00Z")).toBe(false);
+    expect(hasNewCompletedRecord(sameMillisecond, new Set(), null)).toBe(true);
   });
 
   it("collects readable records across every turn", () => {

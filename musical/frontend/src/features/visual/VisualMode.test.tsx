@@ -280,4 +280,70 @@ describe("Visual mode interaction", () => {
     await waitFor(() => expect(screen.getByText("History page result")).toBeTruthy());
     expect(screen.queryByRole("button", { name: /NEW MESSAGES/ })).toBeNull();
   });
+
+  it("counts the first live completion after mounting with an empty list", async () => {
+    useInstanceUiStore.getState().save("visual-test-tn_1", {
+      visualFollowingRecords: false,
+    });
+    const entry = makeEntry({ status: "running", finished_at: null });
+    const view = renderVisual(entry);
+    view.rerender(visualNode({
+      ...entry,
+      liveRecordIds: { "message-1": true },
+      messages: [{
+        id: 1,
+        message_id: "m_first",
+        role: "assistant",
+        origin: "agent",
+        text: "First live result",
+        content: [],
+        started_at: "2026-11-18T10:00:19Z",
+        ended_at: "2026-11-18T10:00:20Z",
+      } as never],
+    }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "NEW MESSAGES (1)" })).toBeTruthy());
+  });
+
+  it("does not replay records received while Visual was unmounted", async () => {
+    const endedAt = "2026-11-18T10:00:20.123Z";
+    useInstanceUiStore.getState().save("visual-test-tn_1", {
+      visualFollowingRecords: false,
+      visualNewestRecordAt: endedAt,
+    });
+    const entry = makeEntry({});
+    entry.messages = [{
+      id: 1,
+      message_id: "m_first",
+      role: "assistant",
+      origin: "agent",
+      text: "First result",
+      content: [],
+      started_at: "2026-11-18T10:00:19Z",
+      ended_at: endedAt,
+    } as never];
+    const firstView = renderVisual(entry);
+    firstView.unmount();
+
+    renderVisual({
+      ...entry,
+      liveRecordIds: { "message-2": true },
+      messages: [
+        ...entry.messages,
+        {
+          id: 2,
+          message_id: "m_while_hidden",
+          role: "assistant",
+          origin: "agent",
+          text: "Completed while Message was open",
+          content: [],
+          started_at: "2026-11-18T10:00:21Z",
+          ended_at: "2026-11-18T10:00:22Z",
+        } as never,
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByText("Completed while Message was open")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /NEW MESSAGES/ })).toBeNull();
+  });
 });

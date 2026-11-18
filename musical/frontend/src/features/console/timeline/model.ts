@@ -322,6 +322,7 @@ function markLiveCompletedRecords(state: SessionTimeline, frame: ClientFrame): S
     const entry = state.turns[frame.turn.turn_id];
     if (!entry) return state;
     return addLiveRecordIds(state, frame.turn.turn_id, [
+      ...(frame.turn.response ? [`final-${frame.turn.turn_id}`] : []),
       ...entry.toolCalls
         .filter((tool) => isToolTerminal(tool.status))
         .map((tool) => `tool-${tool.tool_call_id}`),

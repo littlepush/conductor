@@ -280,6 +280,25 @@ describe("applyFrame：job / message 按键 upsert", () => {
     expect(state.turns.tn_1.liveRecordIds).toEqual({ "message-8": true });
   });
 
+  it("把实时终态 turn 的独立最终回复标记为实时记录", () => {
+    const running = makeTurn({ turn_id: "tn_1" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: running });
+    const completed = {
+      ...running,
+      status: "completed",
+      response: "Final result without a message row",
+      finished_at: "2026-10-25T14:00:12",
+    };
+
+    state = applyFrame(
+      state,
+      { frame: "turn", turn_id: "tn_1", turn: completed },
+      { live: true },
+    );
+
+    expect(state.turns.tn_1.liveRecordIds).toEqual({ "final-tn_1": true });
+  });
+
   it("job 帧到达后重推 turn 的等待镜像：应答帧把 turn 上旧的 waiting_request 清掉（横幅显隐第二数据源，2026-11-04 用户反馈）", () => {
     const waitingRequest = { kind: "question", title: "q", description: "d", options: ["a", "b"] };
     const waitingJob = makeJob({

@@ -314,6 +314,7 @@ export function VisualMode({
   const recordTimerRef = useRef<number | null>(null);
   const readingAnchorRef = useRef<{ id: string; top: number } | null>(null);
   const recordPositionsRef = useRef(new Map<string, number>());
+  const recordBaselineReadyRef = useRef(false);
   const restoredRecordScrollRef = useRef(false);
   const ensuredTurnsRef = useRef(new Set<string>());
   const storedUi = useInstanceUiStore((state) => selectInstanceUi(state, instanceKey));
@@ -436,6 +437,17 @@ export function VisualMode({
   }, [recordScroller]);
 
   useLayoutEffect(() => {
+    if (recordBaselineReadyRef.current) return;
+    previousRecordIdsRef.current = new Set(visibleRecords.map((record) => record.id));
+    const currentNewest = newestRecordTime(visibleRecords);
+    if (currentNewest && currentNewest !== newestRecordAtRef.current) {
+      newestRecordAtRef.current = currentNewest;
+      saveInstanceUi(instanceKey, { visualNewestRecordAt: currentNewest });
+    }
+    recordBaselineReadyRef.current = true;
+  }, [instanceKey, saveInstanceUi, visibleRecords]);
+
+  useLayoutEffect(() => {
     const scroller = recordScroller();
     if (!scroller) return;
     if (!restoredRecordScrollRef.current) {
@@ -484,9 +496,8 @@ export function VisualMode({
     previousRecordIdsRef.current = new Set(visibleRecords.map((record) => record.id));
     const previousNewest = newestRecordAtRef.current;
     const currentNewest = newestRecordTime(visibleRecords);
-    const genuinelyNew = previousNewest == null
-      ? []
-      : added.filter((record) => hasNewCompletedRecord([record], previous, previousNewest));
+    const genuinelyNew = added.filter((record) =>
+      hasNewCompletedRecord([record], previous, previousNewest));
     if (currentNewest && (previousNewest == null || currentNewest > previousNewest)) {
       newestRecordAtRef.current = currentNewest;
       saveInstanceUi(instanceKey, { visualNewestRecordAt: currentNewest });

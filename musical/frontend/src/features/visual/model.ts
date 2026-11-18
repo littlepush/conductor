@@ -439,11 +439,9 @@ export function hasNewCompletedRecord(
   knownIds: ReadonlySet<string>,
   previousNewestAt: string | null,
 ): boolean {
-  if (previousNewestAt === null) return false;
   return records.some((record) =>
     record.live === true && !knownIds.has(record.id) && (
-      record.endedAt > previousNewestAt ||
-      (knownIds.size > 0 && record.endedAt === previousNewestAt)
+      previousNewestAt === null || record.endedAt >= previousNewestAt
     ));
 }
 
