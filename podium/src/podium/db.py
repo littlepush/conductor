@@ -29,7 +29,7 @@ A v7 legacy database gets the tool_calls.subagent column added at startup
 (v7→v8, Issue #51: the owning subagent of a tool call snapshot): nullable,
 NULL on old rows (a tool call without a subagent attribution), a
 non-destructive migration.
-Schema v25 adds messages.request_id so a human answer can refer to the exact
+Schema v27 adds messages.request_id so a human answer can refer to the exact
 agent request it resolves. Existing messages keep NULL.
 
 This module only handles connecting, creating tables, and migrations; the
@@ -50,7 +50,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 25
+SCHEMA_VERSION = 27
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS template_canvas (
     canvas_json TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS template_write_operations (
+    request_id         TEXT PRIMARY KEY,
+    operation          TEXT NOT NULL,
+    request_fingerprint TEXT NOT NULL,
+    result_name        TEXT,
+    result_json        TEXT,
+    created_at         TEXT NOT NULL
 );
 
 -- Custom skins (api.md §4.8, 2026-11-11: the appearance page's custom skins follow
@@ -929,6 +938,12 @@ class Database:
             await self._add_column_if_missing("jobs", "previous_job_id", "TEXT")
         if version is not None and version < 24:
             await self._add_column_if_missing("job_activations", "conversation", "TEXT")
+        if version is not None and version < 25:
+            # v24 -> v25 adds only the template write idempotency table. The
+            # complete schema creates it before this version gate.
+            pass
+        if version is not None and version < 26:
+            await self._add_column_if_missing("template_write_operations", "result_json", "TEXT")
         if version is not None and version < 23:
             # v22 -> v23: two additions for execution visibility, both non-destructive.
             # 1) jobs.step_type: the template step kind written at job creation
@@ -942,8 +957,8 @@ class Database:
             #    needs an explicit idempotent ALTER here, and the version number
             #    is written back at the end of the function.
             await self._add_column_if_missing("jobs", "step_type", "TEXT")
-        if version is not None and version < 25:
-            # v24 -> v25: identify the agent request resolved by a human
+        if version is not None and version < 27:
+            # v26 -> v27: identify the agent request resolved by a human
             # response message. Old messages remain NULL and are read with the
             # conservative compatibility rule in the client.
             await self._add_column_if_missing("messages", "request_id", "TEXT")

@@ -30,7 +30,7 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import make_session, running_podium, update_template_for_test
 from e2e.test_orchestration_e2e import create_template, orch_config, wait_turn_terminal
 from podium.conductor.renderer import async_work_rule_block, environment_hint_block
 
@@ -375,9 +375,7 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
         turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np")
         await wait_turn(pod.store, turn_id)
         # Overwrite the template's step provider: the next turn snapshots the new body
-        status, _ = await http_json(
-            "PUT", f"{pod.base_url}/api/templates/orch-np", json=ORCH_ENTRY_FAKE2
-        )
+        status, _ = await update_template_for_test(pod, "orch-np", ORCH_ENTRY_FAKE2)
         assert status == 200
         turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np")
         await wait_turn(pod.store, turn_id)

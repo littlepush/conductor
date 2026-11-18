@@ -43,13 +43,20 @@ from podium.ids import now_ts
 from podium.store import Store
 
 # The content cap of a written artifact (§4.4.4: including the append accumulation; truncation would silently corrupt data, so it fails strictly)
-MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
+MAX_ARTIFACT_BYTES: int | None = 2 * 1024 * 1024
+ARTIFACT_LIMIT_CONFIG = "PODIUM_MAX_ARTIFACT_BYTES"
 # The authoritative separator of the append mode (the original text is kept in templates.md)
 APPEND_SEPARATOR = "\n\n---\n\n"
 
 
 class ArtifactOverflow(Exception):
-    """The artifact content exceeds 2 MiB (error_code=artifact_overflow)."""
+    """The artifact content exceeds the configured byte limit."""
+
+
+def configure_artifact_byte_limit(limit: int | None) -> None:
+    """Apply the validated deployment artifact limit; None disables it."""
+    global MAX_ARTIFACT_BYTES
+    MAX_ARTIFACT_BYTES = limit
 
 
 def merge_append(existing: str | None, new_content: str) -> str:
@@ -98,9 +105,10 @@ async def write_artifact(
         existing = await read_artifact_chain(store, chain_turn_ids or [turn_id], name)
         content = merge_append(existing, content)
     size = len(content.encode("utf-8"))
-    if size > MAX_ARTIFACT_BYTES:
+    if MAX_ARTIFACT_BYTES is not None and size > MAX_ARTIFACT_BYTES:
         raise ArtifactOverflow(
-            f"artifact {name!r} content is too large: {size} bytes, limit is {MAX_ARTIFACT_BYTES} bytes"
+            f"artifact {name!r} content is too large: {size} bytes, "
+            f"{ARTIFACT_LIMIT_CONFIG} is {MAX_ARTIFACT_BYTES} bytes"
         )
     await store.upsert_artifact(
         turn_id=turn_id,
@@ -228,12 +236,58 @@ async def read_artifact_versioned(
     live_activation_ids: set[int] | None = None,
 ) -> tuple[str, str] | None:
     """Consume the latest visible value and return its content and version."""
+    preview = await preview_artifact_for_prompt(
+        store,
+        chain_turn_ids,
+        name,
+        reader_activation_id=reader_activation_id,
+        live_activation_ids=live_activation_ids,
+    )
+    if preview is None:
+        return None
+    content, version, consumption = preview
+    if consumption is None:
+        return content, version
+    claimed = await store.mark_artifact_consumed(
+        consumption["turn_id"],
+        consumption["name"],
+        cohort=consumption["cohort"],
+        consumed_at=consumption["consumed_at"],
+        expected_version=consumption["expected_version"],
+    )
+    if claimed:
+        return content, version
+    return await read_artifact_versioned(
+        store,
+        chain_turn_ids,
+        name,
+        reader_activation_id=reader_activation_id,
+        live_activation_ids=live_activation_ids,
+    )
+
+
+async def preview_artifact_for_prompt(
+    store: Store,
+    chain_turn_ids: list[str],
+    name: str,
+    *,
+    reader_activation_id: int | None,
+    live_activation_ids: set[int] | None = None,
+) -> tuple[str, str, dict[str, Any] | None] | None:
+    """Read a prompt value and describe any required consume-once update.
+
+    This function does not write the consumption mark. Sub-template calls use
+    the returned description to save that mark and the assembled call state in
+    one transaction. Ordinary prompt readers keep using
+    :func:`read_artifact_versioned`, which applies the same description
+    immediately.
+    """
     for turn_id in chain_turn_ids:
         row = await store.get_artifact(turn_id, name)
         if row is None:
             continue
         if row.get("consume") != "once":
-            return row["content"], row["version"]
+            return row["content"], row["version"], None
         cohort_raw = row.get("consumed_cohort")
         if cohort_raw is None:
             cohort = {
@@ -243,23 +297,18 @@ async def read_artifact_versioned(
             }
             if reader_activation_id is not None:
                 cohort.add(f"{chain_turn_ids[0]}#{reader_activation_id}")
-            claimed = await store.mark_artifact_consumed(
-                turn_id,
-                name,
-                cohort=sorted(cohort),
-                consumed_at=now_ts(),
-                expected_version=row["version"],
+            return (
+                row["content"],
+                row["version"],
+                {
+                    "turn_id": turn_id,
+                    "name": name,
+                    "cohort": sorted(cohort),
+                    "consumed_at": now_ts(),
+                    "expected_version": row["version"],
+                },
             )
-            if not claimed:
-                return await read_artifact_versioned(
-                    store,
-                    chain_turn_ids,
-                    name,
-                    reader_activation_id=reader_activation_id,
-                    live_activation_ids=live_activation_ids,
-                )
-            return row["content"], row["version"]
         if _visible_to_reader(row, chain_turn_ids, turn_id, reader_activation_id):
-            return row["content"], row["version"]
+            return row["content"], row["version"], None
         return None
     return None

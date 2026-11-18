@@ -82,6 +82,48 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
     expect(screen.getByText("Advanced")).toBeTruthy();
     expect(screen.queryByText("Routes")).toBeNull();
   });
+
+  it("keeps an imprecise format retry value as text", () => {
+    const onPatchStep = vi.fn();
+    render(
+      <StepInspector
+        draft={draftWith([stepDraft("a")])}
+        step={stepDraft("a")}
+        tab="advanced"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "format retries" }), {
+      target: { value: "1.0000000000000001" },
+    });
+
+    expect(onPatchStep).toHaveBeenLastCalledWith({ formatRetries: "1.0000000000000001" });
+  });
+
+  it("accepts a positive decimal step timeout", () => {
+    const onPatchStep = vi.fn();
+    render(
+      <StepInspector
+        draft={draftWith([stepDraft("a")])}
+        step={stepDraft("a")}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "step timeout seconds" }), {
+      target: { value: "1.5" },
+    });
+
+    expect(onPatchStep).toHaveBeenLastCalledWith({ timeoutSeconds: 1.5 });
+  });
 });
 
 // v4（#151）：Outputs 区首行 = 内置条目只读行（执行输出 / 提交文本，禁止编辑
@@ -187,6 +229,27 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("每条只保留一句话说明");
     fireEvent.change(input, { target: { value: "   " } });
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
+  });
+
+  it("keeps an imprecise number boundary as text", () => {
+    const onPatchStep = vi.fn();
+    const step = stepDraft("a", [
+      { name: "score", format: { type: "number" }, updateMode: "overwrite" },
+    ]);
+    render(
+      <IoTab
+        draft={draftWith([step])}
+        step={step}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "number min" }), {
+      target: { value: "1.0000000000000001" },
+    });
+
+    expect(onPatchStage(onPatchStep).outputs[0].format.min).toBe("1.0000000000000001");
   });
 
   it("human 步骤的条目卡不渲染 Instruction 字段", () => {
@@ -497,14 +560,14 @@ describe("Providers 候选区（列表写法）", () => {
 // 两段式补充输入（Issue #219）：human 步骤声明了 enum 条目时，Basic 出
 // Follow-up input 勾选区（chips 取值域 = 第一个 enum 条目）+ Follow-up prompt
 // 输入框；无 enum 条目的纯文本 human 步骤不渲染该区。
-describe("human 两段式补充输入区（Issue #219）", () => {
+describe("human per-option follow-up prompts", () => {
   const enumOutput: OutputEntry = {
     name: "decision",
     format: { type: "enum", values: ["通过", "驳回"] },
     updateMode: "overwrite",
   };
 
-  it("有 enum 条目的 human 步骤渲染勾选区；点选值切换 input_values", () => {
+  it("enables a prompt for one enum value", () => {
     const onPatchStep = vi.fn();
     render(
       <BasicTab
@@ -515,33 +578,31 @@ describe("human 两段式补充输入区（Issue #219）", () => {
         onPatchStep={onPatchStep}
       />,
     );
-    expect(screen.getByText("Follow-up input")).toBeTruthy();
-    expect(screen.getByText("Follow-up prompt")).toBeTruthy();
-    // 点选「驳回」chip = 加入 input_values
+    expect(screen.getByText("Follow-up prompts")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "驳回" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputValues: ["驳回"] });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "" } });
   });
 
-  it("已勾选的值再点一次 = 移出 input_values", () => {
+  it("disables only the selected value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputValues: ["通过", "驳回"] };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "通过": "通过理由", "驳回": "驳回理由" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "驳回" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputValues: ["通过"] });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "通过": "通过理由" } });
   });
 
-  it("prompt 输入框绑定 input_config", () => {
+  it("updates the prompt belonging to one value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputValues: ["驳回"], inputConfig: "请补充意见" };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "驳回": "请补充意见" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
-    const input = screen.getByLabelText("follow-up prompt") as HTMLInputElement;
+    const input = screen.getByLabelText("follow-up prompt for 驳回") as HTMLInputElement;
     expect(input.value).toBe("请补充意见");
     fireEvent.change(input, { target: { value: "请写下驳回理由" } });
-    expect(onPatchStep).toHaveBeenCalledWith({ inputConfig: "请写下驳回理由" });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "请写下驳回理由" } });
   });
 
   it("无 enum 条目的纯文本 human 步骤不渲染该区（没有可标记的值）", () => {

@@ -20,7 +20,7 @@ import {
 } from "../../features/settings/templates/model";
 import { useTemplateValidation } from "../../features/settings/templates/useTemplateValidation";
 import { fetchMetadata } from "../../lib/api/providers";
-import { getTemplate, updateTemplate } from "../../lib/api/templates";
+import { getTemplate, saveTemplate, type TemplateOriginal } from "../../lib/api/templates";
 import type { MetadataEnvelope } from "../../lib/api/types";
 import type { TemplateCanvasFixture } from "../../pages/settings/TemplateCanvasPage";
 import { useFixture } from "../../lib/fixture";
@@ -79,11 +79,13 @@ export function MobileTemplateCanvasPage() {
 
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
   const [baseline, setBaseline] = useState<TemplateDraft | null>(null);
+  const [original, setOriginal] = useState<TemplateOriginal | null>(null);
   const loaded = templateQuery.data ?? fixtureCanvas?.template ?? null;
   if (loaded && baseline?.name !== loaded.name) {
     const parsed = parseTemplateBody(loaded.body, loaded.name);
     setDraft(parsed);
     setBaseline(parsed);
+    setOriginal({ body: loaded.body, canvas: loaded.canvas ?? null });
   }
 
   const [inspectorStepId, setInspectorStepId] = useState<string | null>(null);
@@ -100,9 +102,22 @@ export function MobileTemplateCanvasPage() {
   const dirty = draft !== null && baseline !== null && JSON.stringify(serializeTemplateDraft(draft)) !== JSON.stringify(serializeTemplateDraft(baseline));
 
   const saveMutation = useMutation({
-    mutationFn: () => updateTemplate(server!, name!, serializeTemplateDraft(draft!)),
-    onSuccess: () => {
+    mutationFn: () => saveTemplate(server!, {
+      request_id: crypto.randomUUID(),
+      original_name: name!,
+      original,
+      body: serializeTemplateDraft(draft!),
+      canvas: original?.canvas ?? null,
+    }),
+    onSuccess: (saved) => {
+      if (saved.current === false) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.templates(server?.id ?? "") });
+        navigate(`/m/settings/templates?server=${encodeURIComponent(server?.id ?? "")}`, { replace: true });
+        return;
+      }
       setBaseline(draft ? { ...draft } : null);
+      setOriginal({ body: saved.body, canvas: saved.canvas ?? null });
+      queryClient.setQueryData(queryKeys.template(server?.id ?? "", name ?? ""), saved);
       void queryClient.invalidateQueries({ queryKey: queryKeys.templates(server?.id ?? "") });
     },
   });

@@ -24,7 +24,14 @@ from podium.llm_title import LlmTitleConfig, chat_completions_url
 
 logger = logging.getLogger("podium.llm_extract")
 
-REQUEST_TIMEOUT_SECONDS = 60
+REQUEST_TIMEOUT_SECONDS: float | None = 60
+
+
+def configure_request_timeout(timeout: float | None) -> None:
+    """Apply the validated LLM request timeout; None disables it."""
+    global REQUEST_TIMEOUT_SECONDS
+    REQUEST_TIMEOUT_SECONDS = timeout
+
 
 _SYSTEM_PROMPT = """You are a formatted-information extractor. The user gives you a piece of text and the format requirements.
 Your only task is to call the submit_formatted_result tool and submit the extracted result as its tool argument.

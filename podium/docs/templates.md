@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1）；2026-11-15 更新（Issue #219）：human 步骤两段式补充输入（`input_values` / `input_config`，选择后按需收文本，§7.5）；2026-11-15 更新（模板执行可见性）：模板 DSL 无变化——各步骤 job 的执行事实（装配 prompt、人工请求与应答、内置步骤输入输出）与摘要经 api.md §4.2c-1 对外提供（`execution-records` 端点与 job 条目 `execution_summary`），前端时间线的摘要行与输入详情抽屉消费该数据；2026-11-16 更新（Issue #247）：子模板步骤 `sub_template`（按名称引用已保存模板、任务接受时内嵌快照、调用身份隔离 agent 历史，§4.4.2）与模板级 `inputs` 输入声明 |
+| 日期 | 2026-11-12 协议 v4（v2 / v3 迁移口径见 §4.6）；2026-11-18 更新：human 步骤使用逐选项 `input_prompts`，移除固定数值上限，写入校验返回带位置的结构化问题，模板正文与画布通过原始内容比较原子保存；子模板引用、格式化与人工输入的完整规则见对应章节 |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -41,12 +41,12 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | --- | --- | --- | --- |
 | `name` | 字符串 | 是 | 模板名；**不得以 `__` 开头**（双下划线前缀保留给系统隐式模板命名空间） |
 | `entry` | 字符串 | 是 | 入口步骤 id，必须是 `steps` 中已声明的步骤 |
-| `steps` | 对象 | 是 | 步骤定义表，1–16 个 |
+| `steps` | 对象 | 是 | 步骤定义表，至少 1 个，无固定数量上限 |
 | `final_response` | 对象 | 否 | turn 最终回复取值，只允许 `{"artifact": "<key>"}` 形态（§5） |
 | `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时终止全部在途进程后 turn 失败（error_code=turn_timeout；已交付） |
-| `max_parallel` | 整数 | 否 | 单 turn 并发在途 job 上限（T3 并行交付）：1–8，缺省 3；formatter job 计入合计口径（§4.3） |
+| `max_parallel` | 正整数 | 否 | 单 turn 并发在途 job 上限（T3 并行交付），缺省 3；formatter job 计入合计口径（§4.3） |
 | `on_abnormal_exit` | 字符串 | 否 | turn 异常收尾后用户再输入时的处理方式：`restart`（缺省，新 turn 从入口步骤从头跑）/ `resume`（新 turn 从断开步骤接着跑，产物与循环预算在接续链上继承，§8.5） |
-| `max_resume_depth` | 整数 | 否 | 接续链长度上限（链上的 turn 个数，含新 turn），1–10，缺省 3；超出后拒绝接续，不自动重跑（§8.5） |
+| `max_resume_depth` | 正整数 | 否 | 接续链长度上限（链上的 turn 个数，含新 turn），缺省 3；超出后拒绝接续，不自动重跑（§8.5） |
 | `formatter` | 对象 | 否 | 语义格式化退化到 agent job 时共用的执行体（§6.3 选路链）：只允许 `provider`（非空字符串，必填）与 `agent`（可空）两个键；未设置时复用当前步骤自身的 provider 与默认 agent |
 | `inputs` | 字符串列表 | 否 | 模板对外声明的输入名（供其他模板以 `sub_template` 步骤引用时映射，§4.4.2）：每项匹配步骤名规则、不重复、不得与模板内任何 outputs 条目名冲突。直接执行该模板时这些名字没有值，内部步骤按缺失省略（§3 的省略规则） |
 
@@ -63,15 +63,14 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
 | `timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持；到点终止进程。human 步骤不能设置此字段，等待时间没有上限 |
 | `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
-| `input_values` | 字符串列表 | 否 | 仅 human 步骤支持：属于**第一个 enum 输出条目**取值域的值（至少一项、不重复）；人工选中其中任一值时，同一 job 的等待切换为补充文本段（两段式，§7.5）。不声明 = 单段模式（现状行为） |
-| `input_config` | 字符串 | 否 | 仅 human 步骤支持：补充文本段的提示文案（第二段等待的横幅标题）；声明 `input_values` 时必填非空，未声明时不得出现 |
+| `input_prompts` | 字符串映射 | 否 | 仅 human 步骤支持：enum 值到补充文本提示的映射。人工选中映射中的值时，同一 job 切换到对应提示的补充文本段（§7.5）。不声明 = 单段模式 |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
-| `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
+| `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入，不生成子模板本地的「输入信息」段 |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
 | `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。三种步骤通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
-| `template_ref` | 字符串 | sub_template 步骤必填 | 引用的已保存模板名（§4.4.2）。保存时校验该模板存在；被引用模板允许删除，删除后父模板保留名称引用，用该父模板接受新任务时按引用不存在拒绝 |
+| `template_ref` | 字符串 | sub_template 步骤必填 | 引用的已保存模板名（§4.4.2）。保存时校验该模板存在；被引用模板不能删除，删除接口返回引用位置 |
 | `inputs`（步骤级） | 对象 | 否 | 仅 `sub_template` 步骤：从被引用模板声明的输入名（模板级 `inputs`）到本模板 artifact key 的映射，如 `{"task": "each.item"}`。键集合必须与被引用模板声明的输入名完全一致；映射值必须是本模板产物池中存在写入方的 key（§9）。每次调用在进入时按 consume 规则读取并固定快照 |
-| `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
+| `format_retries` | 非负整数 | 否 | 条目加工失败后的修复重试次数，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`pause`（缺省，挂起等待人工应答，同一 turn 从等待处继续，§8.3）/ `terminate`（问题直接作为回复交付给用户，不等待应答）。缺省值由 terminate 改为 pause（Issue #91）：一次提问不该静默终止整个编排，且简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧默认 terminate 的模板请显式声明该属性。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
 | `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤路由评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。parallel 模板可声明 `on_abnormal_exit: "resume"`（Task #235 起支持：中断的分流轮按断开步骤组全分支接续，§8.5.2） |
@@ -111,7 +110,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - 模板级 formatter 未声明 provider 时，使用**实际成功的那一家**（切过家后不再是第一个候选）。
 - 最后一个候选也失败时，turn 失败信息列出每次尝试的 provider 与失败原因（`step <id> failed (<code>) after N provider attempt(s) (...)`）。
 - **步骤重入**（路由回到该步骤）与 `on_abnormal_exit: resume` 的接续 turn（§8.5）都从**第一家重新开始**，不继承上次进行到第几家；同一 provider 的对话槽位仍按现有 binding 规则接续原生会话。
-- **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 1 MiB 提示词上限，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
+- **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
 - **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
 ## 3. 三段式提示词拼接（固定格式，作者只写第三段）
@@ -151,7 +150,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - 本步骤没有 `extra_inputs` 声明、或所有 key 都取不到值 → 「输入信息」**整段
   省略**；有值的 key 按 `extra_inputs` 声明顺序排列，每个 key 一个 `## <key>`
   子标题，渲染产物值全文；
-- 拼接结果超过 **1 MiB** → turn 终态失败（`prompt_assembly_error`），不做截断。
+- 拼接结果超过 `PODIUM_MAX_PROMPT_BYTES` → turn 终态失败（`prompt_assembly_error`），不做截断。默认值为 1 MiB，部署时可以调整，设为 `0` 可关闭该限制。
   大内容应在 config 中要求步骤写磁盘、response 只留路径与总结。
 
 **保留名与内置条目**：条目名不得为 `step_response`、不得以 `.step_response`
@@ -163,6 +162,9 @@ overwrite、缺省 always 可读，前端展示为 StepResponse）。产物名�
 接续场景（§8.5）的补充：新 turn 从断开步骤起跑时，「用户输入」是本次新输入，
 断开步骤的输入按自身 `extra_inputs` 声明**非消费地**取接续链上的继承值——断开
 步骤拿回的就是它上一环看到的东西（含它当时已消费过的 once 值）。
+恢复到旧子模板调用时，调用保存的原任务与选入内容另外放在「用户输入」段内的
+`# Saved Call Input` 小节，位于本次输入之后。本 turn 中执行的每个 agent 步骤
+都看到本次输入；新创建的子模板调用沿用现有拼接，不重复添加同一输入。
 
 返工不需要专门的返工提示词：审查步骤判「需修改」转回上游时，上游声明读
 `review-opinion` 条目（consume=once），回流后自然只看到新的审查意见。
@@ -398,11 +400,18 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
   "type": "sub_template",
   "template_ref": "CodeReview",
   "inputs": {"task": "each.item"},
+  "extra_inputs": ["find_problem.step_response"],
   "routing": [{"when": true, "to": "each"}]
 }
 ```
 
-被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / extra_inputs / items / watch / limit / default_value / input_values / input_config；允许声明 `step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
+被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / items / watch / limit / default_value / input_values / input_config / input_prompts；允许声明 `extra_inputs`、`step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
+
+`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. It does not add a runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
+
+Every agent step in that call receives the same assembled user input. A nested call inherits that text and appends only its own selected contents. The root turn input and sibling calls remain unchanged. The call job saves the assembled text as a standard text block before the child entry becomes active, and continuation follows the saved transition link and job id to restore the exact call. If a configured call has already entered its child flow but the saved text is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again. Calls without `extra_inputs` inherit the owning template's user input and keep the existing storage form.
+
+When a later turn resumes a saved call, each agent step receives that turn's user input first, followed by `# Saved Call Input` and the call's saved text. A call created in the current turn already contains that input and does not add it again. The same rule applies to nested calls and to later agent steps in the resumed turn; saved call text is not replaced or reread from current artifacts.
 
 **调用与 agent 历史**：每次进入该步骤都是一次独立调用，内部步骤、输入、产物、转移和激活记录使用独立命名空间（如 `work#1#coding`）。独立调用不要求新建 agent 历史。进入该步骤的 transition 使用 `conversation: "reuse"`（默认）时，各内部 agent 步骤沿用该调用位置上一次使用的各自历史；使用 `conversation: "new"` 时，整个子模板调用改用新的历史，所有内部步骤从新历史开始。子模板内部的 transition 也可以为自己的目标选择 New / Reuse。不同调用位置互不复用；同一个 Conductor session 的后续 turn 可以复用该位置的历史。整个调用仍在同一个 Conductor turn 内运行。
 
@@ -412,7 +421,7 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
 
 **接续**：中断发生时，断开步骤是子模板的内部步骤（或调用的完成步骤）；`resume` / 重启自动接续从该内部步骤继续，同一调用的绑定、游标与产物原样沿用，不重新创建调用；该调用的父步骤 job 行由接续的完成事件标记为完成。
 
-**写入校验（保存 / 更新 / validate 接口）**：被引用模板必须存在；映射键集合与被引用模板声明的输入名完全一致；引用链无循环（回到本模板或重复出现任一名称均拒绝）；展开后的步骤总数 ≤ 16、路由规则总数 ≤ 64（每个引用按出现次数计入）。创建或更新被引用模板时，所有直接或间接引用它的父模板按写入后的状态重新校验——修改会破坏输入映射、产生循环或超出展开上限时，拒绝本次写入（错误信息列出具体父模板）。
+**写入校验（save / validate 接口）**：被引用模板必须存在；映射键集合与被引用模板声明的输入名完全一致；引用链无循环（回到本模板或重复出现任一名称均拒绝）；步骤与路由规则没有固定数量上限。保存被引用模板时，所有直接或间接引用它的父模板按写入后的状态重新校验；删除被引用模板时返回引用位置并拒绝删除。
 
 ### 4.4.3 Transition conversation
 
@@ -509,7 +518,7 @@ step 的产出 = **内置条目 + `outputs` 条目列表**。每条声明条目�
 | `object` | `{"type":"object","fields":[…]}` | fields 非空；去掉 `[]` 后字段名非空且不重复；结果必须恰好包含声明字段，`[]` 字段为字符串数组，其他字段允许任意 JSON 值。object 不参与路由；需要路由的清单单独声明为 list |
 | `number` | `{"type":"number"}` | `min` / `max` 为有限数且 min ≤ max；声明与结果均排除 bool、NaN 和 Infinity |
 | `boolean` | `{"type":"boolean"}` | 无 |
-| `string` | `{"type":"string"}` | `max_length` 为 [1, 65536] 内整数且排除 bool；按字符数限制结果长度 |
+| `string` | `{"type":"string"}` | `max_length` 为正整数且排除 bool；按字符数限制结果长度 |
 | `list` | `{"type":"list","items":{…}}` | `items` 必填，元素只允许 number / boolean / enum / string 四种标量，递归复用其声明与结果约束（不允许嵌套 list） |
 
 `format.instruction`（可选字符串）：模板作者写给 formatter 的**提取意图说明**。
@@ -590,7 +599,7 @@ instruction 使用要点对两条通道一致）。
 
 ### 6.5 失败语义（统一，按通道分野）
 
-两条通道的 `format_retries=N` 均表示首次执行后最多 N 次修复，N 为 0–2，
+两条通道的 `format_retries=N` 均表示首次执行后最多 N 次修复，N 为非负整数，
 因此最多执行 1+N 次；每次结果都会检查，包括最后一次。formatter 重跑保持
 同一 job_id 和首次 started_at，仅在决定重跑时递增 format_retry_count。
 
@@ -686,7 +695,7 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   步骤双必填」是实现偏离）：声明了 enum 条目的步骤只交
   `{"verdict": "<结论>"}`（必填且 ∈ 枚举，带非空 text → 400）；未声明
   enum 条目的步骤只交 `{"text": "<意见全文>"}`（必填非空，不允许 verdict）；
-  无等待中的人工确认（重复 / 迟到提交）→ 409；声明了 `input_values` 的
+  无等待中的人工确认（重复 / 迟到提交）→ 409；所选值存在于 `input_prompts` 的
   两段式步骤按等待阶段各收一种（§7.5）；
 - **契约值直接取自 verdict**：无文本提取、无格式修复重跑（§4.3 human 例外）；
   自由文本意见需语义路由时，组合「判断步骤」承载（human 无契约输出 → 判断
@@ -761,7 +770,7 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 ```
 
 糖化 single 的桥接 prompt 无「你要做的事情」段（即：用户输入 + 上一轮任务
-的结果 + 背景说明）。桥接段受 1 MiB 拼接上限约束。
+的结果 + 背景说明）。桥接段受 `PODIUM_MAX_PROMPT_BYTES` 限制约束。
 
 **历史消息记录口径**：桥接 turn 落库的 user 消息记录**用户原始输入**；
 `prompt_json` 与实际下发的 prompt 为桥接全文——历史 API（GET /messages）
@@ -771,25 +780,26 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
 现状一致。
 
-### 7.5 两段式补充输入（input_values / input_config，已交付）
+### 7.5 按选项补充输入（input_prompts）
 
-human 步骤声明 `input_values` 后是**两段式**：把「先让人工选一个值、选到
-某些值时还要人工补充一段文本」的既有两步组合（选择步骤 → 条件转入的自由
-文本步骤）收敛为一个步骤、一个 job、一次路由评估。不声明 = 单段模式，
-行为与现状完全一致（提交体、横幅、产物、路由全部不变）。
+human 步骤可用 `input_prompts` 为各 enum 选项分别声明补充文本提示。选择映射中
+的值后，同一个 job 进入第二次等待；选择未映射的值时仍按单段方式完成。
+不声明该字段时，提交体、横幅、产物与路由行为均不变。
 
 ```json
 "human_confirm": {
   "type": "human",
   "config": "请针对本轮审查过程中提出的意见进行人工确认",
   "default_value": "同意，使用推荐方案",
-  "input_values": ["不同意，我接下来会再补充"],
-  "input_config": "请输入你的意见",
+  "input_prompts": {
+    "需要修改": "请说明需要修改的内容",
+    "不同意": "请说明不同意的原因"
+  },
   "extra_inputs": ["review.step_response"],
   "outputs": [{"name": "confirm_result",
-               "format": {"type": "enum", "values": ["同意，使用推荐方案", "不同意，我接下来会再补充"]}}],
+               "format": {"type": "enum", "values": ["同意，使用推荐方案", "需要修改", "不同意"]}}],
   "routing": [
-    {"when": [{"output": "confirm_result", "op": "match", "value": "不同意，我接下来会再补充"}], "to": "design", "reset": true},
+    {"when": [{"output": "confirm_result", "op": "in", "value": ["需要修改", "不同意"]}], "to": "design", "reset": true},
     {"when": [{"output": "confirm_result", "op": "match", "value": "同意，使用推荐方案"}], "to": "design"}
   ]
 }
@@ -797,27 +807,25 @@ human 步骤声明 `input_values` 后是**两段式**：把「先让人工选一
 
 **声明规则**（写入时校验，§9）：
 
-- `input_values`：非空字符串数组、无重复、逐项 ∈ **第一个 enum 输出条目**
-  的取值域（与横幅 options、提交写入、default_value 定位的是同一条目）；
-  步骤没有 enum 条目时拒绝（纯文本单段步骤没有可标记的值）；
-- `input_config`：与 `input_values` 成对——声明 `input_values` 时必填非空
-  （纯空白视为空），未声明时不得出现；
-- `default_value` 不得 ∈ `input_values`：自动选择路径无法代替人工打字；
-- 两个字段只允许出现在 `type: human` 步骤上。
+- human 步骤最多声明一个 enum 输出条目；
+- `input_prompts` 必须是非空对象；每个键都属于该 enum 的值域，每个提示都是
+  非空字符串；
+- `default_value` 不得是 `input_prompts` 中的键，因为自动选择不能代替人工输入；
+- `input_prompts` 只允许出现在 `type: human` 步骤上。
 
 **运行语义**（同一个 job 内两次等待）：
 
 - **选择段**：job 进入 `waiting_human`，横幅形态 = declared·verdict（现状），
   等待载荷多一个 `phase: "choice"` 标记（单段步骤不带该字段，客户端按
   缺失处理为单段）；
-- **提交 verdict ∈ input_values**：按现行逻辑写 enum 条目产物、物化所选值
+- **提交 verdict ∈ input_prompts 的键集合**：按现行逻辑写 enum 条目产物、物化所选值
   消息（origin=human，归属本 job）；**job 不完成、引擎不被唤醒**，等待载荷
-  切换为补充文本段（`kind="input"`、`options=[]`、`title=input_config`、
+  切换为补充文本段（`kind="input"`、`options=[]`、`title=input_prompts[verdict]`、
   `phase="input"`，inputs = 第一段快照条目（原顺序）+ 所选值条目（name =
   enum 条目名，content = 所选值）——不重读产物，第一段快照的读取是消费式
   的）；接口应答 `202 {"status": "waiting_input"}`，job 状态保持
   `waiting_human`，turn 保持 `running`；
-- **提交 verdict ∉ input_values**：现行单段完成路径（完成 job + 唤醒），
+- **提交 verdict 不在 input_prompts 中**：现行单段完成路径（完成 job + 唤醒），
   行为不变；
 - **补充文本段**：横幅自动变为 declared·input（主输入区接管，Issue #204
   的现有形态），只收 `{"text": "<全文>"}`（必填非空，交 verdict → 400）；
@@ -828,7 +836,7 @@ human 步骤声明 `input_values` 后是**两段式**：把「先让人工选一
   的取值规则）；enum 条目产物 = 所选值（选择段提交时已写入，中途取消也
   留存供排查）；路由评估一次，条件引用 enum 条目（与单段步骤相同，引擎
   的等待创建与唤醒逻辑零改动）；文本段收尾后 `reset` 等规则声明照常生效；
-- **自动选择（default_value）**：default ∉ input_values，现行自动选择路径
+- **自动选择（default_value）**：default 不是映射键，现行自动选择路径
   原样可用（不等待、立即完成）；
 - **取消 / 重启 / 接续**：两段中都可取消（waiting_human 的现行处理）；第二
   段期间重启，等待载荷已是文本段形态，直接续等文本；`on_abnormal_exit:
@@ -838,7 +846,9 @@ human 步骤声明 `input_values` 后是**两段式**：把「先让人工选一
 **与旧两步写法的等价性**：下游读所选值请读 enum 条目名，读补充文本请读
 `<step_id>.step_response`；`outputs[].consume` / `step_response.consume`
 按需设 once 即可复刻旧写法的消费行为。自由文本要驱动路由时仍按 §7.3 组合
-判断步骤（本节的路由恒按所选值评估）。
+判断步骤（本节的路由恒按所选值评估）。旧记录中的合法
+`input_values` / `input_config` 组合会在启动事务中转换为逐值映射；无法明确转换
+的记录保持原样，编辑后需按新字段保存。
 
 ## 8. agent 发起的人工请求与异常收尾后的接续（已交付）
 
@@ -1026,7 +1036,9 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
   形成一条显式的接续链（两条 turn 记录都在，关联可查）；
 - 引擎**不从入口步骤开始，从断开步骤起**：
   - 断开步骤的 job **重跑**（它上一次没达成目标，重跑是接续的语义要求）；
-  - 三段拼接：「用户输入」= 本次新输入（通常含人工答案）；「输入信息」=
+  - 三段拼接：「用户输入」= 本次新输入（通常含人工答案）；若恢复到旧子模板调用，
+    后接 `# Saved Call Input` 和该调用保存的原任务及选入内容。本 turn 后续进入的
+    agent 步骤也携带本次输入，已在本 turn 新建的调用不重复拼接。「输入信息」=
     按断开步骤自身 `extra_inputs` 声明**非消费地**读接续链上的继承值（断开
     步骤拿回的正是它上一环看到的东西，含它当时已消费过的 once 值；没有隐式的
     来源 job 输出段，需要上游全文就读 `<step_id>.step_response`）；
@@ -1096,22 +1108,22 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 
 | 类别 | 规则 |
 | --- | --- |
-| 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 拒收（v3 已废除）；`deliverables` 拒收（v4 已废除）；从 entry 可达至少一个终态路径（终态步骤或 `to:"end"` 规则）；步骤数 ≤ 16、路由规则总数 ≤ 64；`"end"` / `"failed"` 为保留步骤名 |
-| 命名 | 步骤名匹配 `^[a-z][a-z0-9_]{0,31}$`，不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
-| 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列该步骤路由规则的最后一条、不得声明 `continue`；routingCondition 列表逐原子校验——`output` 必须是本步骤声明的非 object 条目（detector 为内置 `loop`）、op 按条目类型合法（enum → match/in 且值 ∈ 枚举域；number/boolean/string → match/in 且值类型一致；list → contains/contains_any）、`in` / `contains_any` 操作数非空、不重复、≤ 32 项、值列表不带多余键；规则级 `reset`（Issue #158）必须为布尔、声明 `true` 仅限单目标规则（不得为目标列表 / `"end"` / 与 continue 组合）、目标必须是至少一个 loop_count_detector 的 `watch` |
+| 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 与 `deliverables` 拒收；从 entry 可达至少一个终态路径；步骤与路由规则没有固定数量上限；`"end"` / `"failed"` 为保留步骤名 |
+| 命名 | 步骤名以小写字母开头，后续只含小写字母、数字或下划线，不设固定长度上限；不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
+| 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列最后、不得声明 `continue`；条件引用本步骤声明的非 object 条目，操作符与值类型必须匹配；列表操作数非空且不重复，不设固定数量上限；规则级 `reset` 的约束见 §4.4 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
 | 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |
-| outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾（保留给内置条目）；format 必须是合法结构声明对象（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量）；条目级 `via` / `routing` 拒收（v4 已废除，指引见 §6.3 / §4.1）；`origin` 字符串格式拒收（v4 已废除——原文由内置条目承载） |
-| format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量 |
+| outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾；format 必须是合法结构声明对象；条目级 `via` / `routing` 与字符串 `origin` 拒收 |
+| format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` 为正整数；list `items` 必填且元素类型只允许四种标量，条件值按其元素类型检查 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
-| human | 不得声明 provider / providers / agent / thought_level / model；outputs 条目只允许 enum；两段式字段（Issue #219，§7.5）：`input_values` 必须是非空、无重复的字符串数组且逐项 ∈ 第一个 enum 条目的取值域（无 enum 条目拒绝），`input_config` 与 `input_values` 成对（声明时必填非空、未声明时不得出现），`default_value` ∉ `input_values`，两个字段不得出现在其他步骤类型上 |
+| human | 不得声明 provider / providers / agent / thought_level / model；最多一个 enum 输出条目；`input_prompts` 是 enum 值到非空提示的非空映射，`default_value` 不能是映射键，且该字段不得出现在其他步骤类型上 |
 | providers | agent 步骤专属（human / loop_count_detector / for_each 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
-| 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
+| 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是正整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（内置布尔条目 loop）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；模板级 `max_parallel` 必须是 1–8 的整数；同一分流轮的目标之间（同表规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
-| 子模板 | `sub_template` 步骤：`template_ref` 必填且指向已保存模板；步骤级 `inputs` 映射的键集合与被引用模板声明的模板级 `inputs` 完全一致（多映射、少映射均拒绝），映射值必须是本模板产物池中存在写入方的 key；引用链无循环；展开后步骤总数 ≤ 16、规则总数 ≤ 64；模板级 `inputs` 每项匹配步骤名规则、不重复、不与 outputs 条目名冲突；sub_template 步骤不得声明 config / provider 等执行字段（§4.4.2 列表）。更新被引用模板时所有直接 / 间接父模板按写入后状态复检，违例拒绝写入 |
+| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板必须显式声明 `final_response`；loop_count_detector 的 `limit` 与模板级 `max_parallel` 必须是正整数；其余约束见 §4.4 |
+| 子模板 | `sub_template` 步骤的引用、输入映射与引用链在写入时检查；`extra_inputs` 可选择调用方可见的产物，不要求被引用模板声明同名输入；展开后的步骤和规则没有固定数量上限；更新被引用模板会复检父模板，删除被引用模板会返回引用位置并拒绝删除 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
 | 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
@@ -1272,13 +1284,14 @@ manual_review）。业务收尾 manual_review 完成即成功收尾。
 | code | 含义 | 来源 |
 | --- | --- | --- |
 | `template_invalid` | 模板静态校验失败（message 为全部违例说明） | 模板创建 / 更新 |
-| `prompt_assembly_error` | 三段拼接结果（含条目提示词）超过 1 MiB | 运行期（已交付） |
+| `prompt_assembly_error` | 三段拼接结果（含条目提示词）超过 `PODIUM_MAX_PROMPT_BYTES`；默认 1 MiB，`0` 关闭 | 运行期（已交付） |
 | `output_format_error` | 条目加工失败：提交缺失 / 校验失败且重试预算耗尽，或语义格式化直连路径的 HTTP 失败（不耗预算） | 运行期（已交付） |
-| `artifact_overflow` | 条目内容（含 append 累计）超过 2 MiB | 运行期（已交付） |
+| `artifact_overflow` | 条目内容（含 append 累计）超过 `PODIUM_MAX_ARTIFACT_BYTES`；默认 2 MiB，`0` 关闭 | 运行期（已交付） |
 | `artifact_missing` | 读取未写入的条目 key（静态校验的运行期防御） | 运行期（已交付） |
 | `artifact_not_found` | 声明了条目但 job 无 assistant 消息可写入 | 运行期（已交付） |
 | `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |
 | `sub_template_snapshot_missing` | sub_template 步骤缺少内嵌模板副本（快照损坏的运行期防御） | 运行期 |
+| `sub_template_input_missing` | configured sub-template call entered its child flow without the saved assembled user input | 运行期 |
 | `template_ref_missing` | 接受任务时名称引用无法解析（被引用模板已删除） | 任务发布（api.md §4.1 / §4.2） |
 | `no_transition` | 步骤完成后路由规则全部未命中且无默认规则 | 运行期（v3） |
 | `join_deadlock` | 分流分支互相等待成环、无法推进（错误信息列出等待中的步骤及其阻塞来源） | 运行期（T2 分流交付） |

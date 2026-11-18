@@ -88,9 +88,13 @@ from podium.appkeys import (
 )
 from podium.auth import access_control, is_api_or_ws_path
 from podium.bus import Bus
+from podium.conductor.artifacts import configure_artifact_byte_limit
+from podium.conductor.llm_extract import configure_request_timeout
+from podium.conductor.renderer import configure_prompt_byte_limit
 from podium.config import Config
 from podium.db import Database
 from podium.extensions import ExtensionStore
+from podium.ids import now_ts
 from podium.internal import baton_ws, binding
 from podium.logging_setup import (
     AccessLogger,
@@ -105,7 +109,7 @@ from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
 from podium.store import Store
 from podium.turn_manager import TurnManager
-from podium.uploads import CLEANUP_INTERVAL_SECONDS, MAX_UPLOAD_BYTES, UploadStore
+from podium.uploads import CLEANUP_INTERVAL_SECONDS, UploadStore
 
 PROTOCOL_VERSION = 1
 BATON_PROBE_TIMEOUT_SECONDS = 5.0
@@ -214,6 +218,9 @@ async def _shutdown_hook(app: web.Application) -> None:
 async def _lifecycle(app: web.Application) -> None:
     """App lifecycle: create directories, open the database and create tables, assemble the core components, startup recovery; reap children and close the database on exit."""
     config: Config = app[KEY_CONFIG]
+    configure_prompt_byte_limit(config.max_prompt_bytes)
+    configure_artifact_byte_limit(config.max_artifact_bytes)
+    configure_request_timeout(config.llm_request_timeout_seconds)
     config.ensure_dirs()
     db = Database(config.db_path)
     await db.connect()
@@ -242,6 +249,8 @@ async def _lifecycle(app: web.Application) -> None:
         spawn_env=app[KEY_SPAWN_ENV],
         uploads_home=config.home / "uploads",
         llm_home=config.home,
+        startup_timeout_seconds=config.job_startup_timeout_seconds,
+        submit_grace_seconds=config.submit_grace_seconds,
     )
     app[KEY_DB] = db
     app[KEY_STORE] = store
@@ -278,6 +287,12 @@ async def _lifecycle(app: web.Application) -> None:
     # request can read them; every drop (status rules / max_loops / to:"failed"
     # / message) is logged for the author
     await _migrate_templates_v3(store)
+    skipped_human_migrations = await store.migrate_human_input_prompts(updated_at=now_ts())
+    for template_name in skipped_human_migrations:
+        _logger.warning(
+            "template %s: legacy Human follow-up fields could not be converted; edit and save the template",
+            template_name,
+        )
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
@@ -322,7 +337,7 @@ def create_app(
         # 50 MiB per-file upload limit: the aiohttp request body default of
         # 1 MiB would 413 at the transport layer; the extra 1 MiB leaves room
         # for multipart boundaries and form fields
-        client_max_size=MAX_UPLOAD_BYTES + 1024 * 1024,
+        client_max_size=config.http_max_body_bytes or 0,
     )
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version

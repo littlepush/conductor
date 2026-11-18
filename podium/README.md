@@ -68,6 +68,15 @@ podium v0.1.0 started
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 | —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续：启动恢复后对每个被重启中断的会话自动发布一条 `continue` 输入；`0` / `false` / `no` / `off` 关闭 |
+| —（仅环境变量） | `PODIUM_MAX_PROMPT_BYTES` | `1048576` | 编排提示词的 UTF-8 字节限制；正整数生效，`0` 关闭此限制 |
+| —（仅环境变量） | `PODIUM_MAX_ARTIFACT_BYTES` | `2097152` | 单个产物（append 按累计值）的 UTF-8 字节限制；正整数生效，`0` 关闭此限制 |
+| —（仅环境变量） | `PODIUM_HTTP_MAX_BODY_BYTES` | `53477376` | HTTP 请求正文的传输限制；正整数生效，`0` 关闭应用内限制 |
+| —（仅环境变量） | `PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES` | `16777216` | WebSocket 单条消息的传输限制；正整数生效，`0` 关闭应用内限制 |
+| —（仅环境变量） | `PODIUM_LLM_REQUEST_TIMEOUT_SECONDS` | `60` | 自建 LLM HTTP 请求等待时间，可用正数小数；`0` 关闭独立等待限制 |
+| —（仅环境变量） | `PODIUM_JOB_STARTUP_TIMEOUT_SECONDS` | `180` | job 启动等待时间，可用正数小数；`0` 关闭独立等待限制 |
+| —（仅环境变量） | `PODIUM_SUBMIT_GRACE_SECONDS` | `10` | 提交后的进程退出等待时间，可用正数小数；`0` 关闭独立等待限制 |
+
+上述字节数与等待时间是部署默认值，不是模板业务上限。环境变量必须是有限的非负数；字节项必须是整数。外部代理、模型服务和操作系统仍可能有自己的限制。
 
 > musical 与 podium 是两个独立发布、独立安装的产物：podium 的 PyInstaller
 > 二进制不内嵌 musical（`podium.spec` 无内嵌逻辑）。裸二进制直接

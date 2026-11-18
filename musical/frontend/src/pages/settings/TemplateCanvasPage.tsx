@@ -11,7 +11,7 @@ import {
 import type { FixtureHealth } from "../../features/settings/hooks";
 import { useServersHealth } from "../../features/settings/hooks";
 import { fetchMetadata } from "../../lib/api/providers";
-import { getTemplate, getTemplateCanvas } from "../../lib/api/templates";
+import { getTemplate } from "../../lib/api/templates";
 import type { MetadataEnvelope } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
@@ -61,18 +61,6 @@ export function TemplateCanvasPage() {
     queryFn: () => getTemplate(server!, routeName),
   });
 
-  // 画布形态资源（api.md §11.5）：与模板并行加载；404（canvas_not_found /
-  // not_found）都按「无记录」处理，编辑器走旧记忆迁移 / 自动布局
-  const canvasQuery = useQuery({
-    queryKey: queryKeys.templateCanvas(server?.id ?? "", routeName),
-    enabled: fixtureCanvas === null && online && !isNew && server !== null,
-    retry: 0,
-    staleTime: 5_000,
-    queryFn: () => getTemplateCanvas(server!, routeName),
-  });
-  // 挂载门控：模板与画布都落定（成功或 404）再进编辑器，保证初始草稿一次性算出
-  const canvasSettled = isNew || fixtureCanvas !== null || canvasQuery.isSuccess || canvasQuery.isError;
-
   const metadataQuery = useQuery({
     queryKey: queryKeys.metadata(server?.id ?? "", undefined),
     enabled: fixtureCanvas === null && online && server !== null,
@@ -112,8 +100,8 @@ export function TemplateCanvasPage() {
     source = { kind: "new" };
   } else if (fixtureCanvas) {
     source = { kind: "template", template: fixtureCanvas.template, canvas: null };
-  } else if (templateQuery.data && canvasSettled) {
-    source = { kind: "template", template: templateQuery.data, canvas: canvasQuery.data?.canvas ?? null };
+  } else if (templateQuery.data) {
+    source = { kind: "template", template: templateQuery.data, canvas: templateQuery.data.canvas ?? null };
   } else if (templateQuery.isError) {
     source = { kind: "missing" };
   } else {

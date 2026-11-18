@@ -13,7 +13,6 @@ from typing import Any
 
 FORMAT_TYPES = ("number", "boolean", "enum", "string", "list", "object")
 FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
-STRING_MAX_LENGTH_RANGE = (1, 65536)
 
 
 def _finite_number(value: Any) -> bool:
@@ -62,13 +61,12 @@ def validate_format_schema(format_spec: Any, errors: list[str], where: str) -> N
             errors.append(f"{where}: number.min must not be greater than number.max")
     elif ftype == "string":
         max_length = format_spec.get("max_length")
-        low, high = STRING_MAX_LENGTH_RANGE
         if max_length is not None and (
             not isinstance(max_length, int) or isinstance(max_length, bool)
         ):
             errors.append(f"{where}: string.max_length must be an integer")
-        elif max_length is not None and not low <= max_length <= high:
-            errors.append(f"{where}: string.max_length must be within [{low}, {high}]")
+        elif max_length is not None and max_length < 1:
+            errors.append(f"{where}: string.max_length must be a positive integer")
     elif ftype == "list":
         items = format_spec.get("items")
         if not isinstance(items, dict):

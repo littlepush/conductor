@@ -167,14 +167,14 @@ Outputs 区的 StepResponse 标题行与 Consume 字段放进同一个外框，�
 
 选中态 chip 的行尾可选 ×（12 圆形热区，行负边距贴近文字；点 × 只移除，阻止冒泡不触发主体切换；主体点击行为保持原样）。用于步骤面板 Inputs 已选产物、转移面板 To 已选目标。× 不改变 chip 三态规范（S0.3），仅在 selected 且可移除时渲染。
 
-### Follow-up input 区（human 步骤 Basic 页签，2026-11-15，Issue #219）
+### Follow-up prompts 区（human 步骤 Basic 页签，2026-11-18）
 
-human 步骤的两段式补充输入声明区（选择后按需收文本）。显示条件：步骤类型 human 且第一个 enum 输出条目存在（纯文本单段步骤没有可标记的值，整区不渲染）。位于 Default value 字段之后，两个字段行：
+human 步骤的按选项补充输入区。显示条件：步骤类型 human 且唯一的 enum 输出条目存在；位于 Default value 之后。
 
-- **Follow-up input**（勾选区）：enum 取值 chips 平铺（与转移面板 ValueChips 同款：flex wrap gap 4、点击切换 selected 态），值域 = 第一个 enum 条目的 values；勾选值写入 `input_values`，全不勾 = 单段模式（序列化不写键）；
-- **Follow-up prompt**（输入框）：通栏 Input（34 高，占位 "required when a value is marked"），写入 `input_config`；与 input_values 成对由服务端保存校验把关（缺省 / 空串不写键）。
+- **Follow-up prompts**：每个 enum 值占一行，左侧为只读 value chip，右侧为对应提示输入框（34 高，占位 "No follow-up input"）。非空提示写入 `input_prompts[value]`；空提示表示该选项单段完成。
+- enum 值改名或调整顺序时，先按值保留提示，再按原位置迁移仍未匹配的提示；删除值时删除对应提示。
 
-**画板定稿图待改板重导出**（S3.3.2 基准图本轮未更新——Penpot 连接后把画板加高补画本区再重出；现基准 483 高装不下新区，fixture 维持单段形态对齐基准，本区由单元测试覆盖，不触既有基准图）。
+定稿见 S3.3.12：同时展示桌面和移动端逐选项提示、字段定位、保存冲突弹窗与重试状态。
 
 ### To 目标选择器（下拉添加 + 已选 chips）
 
@@ -273,9 +273,9 @@ S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error bo
 
 ### Sub-template controls (Issue #248)
 
-Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O contains Field + Select rows for declared input mappings and the built-in StepResponse with Consume. Custom outputs use the ordinary format editor. Advanced contains Join, Mode and Format retries. Existing unsupported source fields survive an unchanged round trip; an explicit type change confirms before removing incompatible fields.
+Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O begins with Inputs and the shared ArtifactPicker, then shows Field + Select rows for declared input mappings, the built-in StepResponse with Consume, and custom outputs in the ordinary format editor. Inputs remains available when the selected template declares no names. Advanced contains Join, Mode and Format retries. Selected inputs survive reference changes and explicit changes between agent, human and sub-template types; unsupported types clear them with the existing confirmation. Existing unsupported source fields survive an unchanged round trip.
 
-Template inputs use ListEditor. Empty declarations display `No inputs declared.`; a selected template without inputs displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
+Template level does not render a ListEditor for named inputs or the `No inputs declared.` empty state. Existing saved declarations remain readable for legacy sub-template mappings. A selected template without saved declarations displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
 
 
 ### Transition history and sub-template outputs (Issue #249)

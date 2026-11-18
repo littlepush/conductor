@@ -18,10 +18,11 @@ export interface PanelShellProps {
   footer?: ReactNode;
   /** 变化时滚动到内容区对应 [data-section] 区块并高亮闪烁（END 节点直达 Final reply 用）。 */
   focusSection?: string | null;
+  focusRequest?: number;
   children: ReactNode;
 }
 
-export function PanelShell({ title, subhead, footer, focusSection, children }: PanelShellProps) {
+export function PanelShell({ title, subhead, footer, focusSection, focusRequest, children }: PanelShellProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -30,11 +31,22 @@ export function PanelShell({ title, subhead, footer, focusSection, children }: P
       const el = bodyRef.current?.querySelector(`[data-section="${focusSection}"]`);
       if (!el) return;
       el.scrollIntoView({ block: "start", behavior: "smooth" });
+      let control = el.matches("input, button, [tabindex]")
+        ? el
+        : el.querySelector("input, button, [tabindex]");
+      let sibling = el.nextElementSibling;
+      while (!control && sibling && !sibling.hasAttribute("data-section")) {
+        control = sibling.matches("input, button, [tabindex]")
+          ? sibling
+          : sibling.querySelector("input, button, [tabindex]");
+        sibling = sibling.nextElementSibling;
+      }
+      if (control instanceof HTMLElement) control.focus({ preventScroll: true });
       el.classList.add(styles.sectionFlash);
       setTimeout(() => el.classList.remove(styles.sectionFlash), 1600);
     }, 60);
     return () => clearTimeout(timer);
-  }, [focusSection]);
+  }, [focusRequest, focusSection]);
 
   return (
     <div className={styles.panel}>

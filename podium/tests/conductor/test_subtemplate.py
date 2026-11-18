@@ -22,6 +22,7 @@ from podium.conductor.subtemplate import (
     rewrite_sub_template,
 )
 from podium.conductor.templates import TemplateInvalid, validate_template
+from podium.deep_json import dumps_deep, loads_deep
 
 
 def child_body() -> dict:
@@ -325,6 +326,43 @@ def test_expansion_totals_count_every_occurrence() -> None:
     assert steps == 5 and rules == 6
 
 
+def test_deep_reference_chains_do_not_use_python_recursion() -> None:
+    """Reference checks and snapshot expansion support chains deeper than the call stack."""
+    depth = 1200
+    bodies = {
+        f"child_{index}": {
+            "name": f"child_{index}",
+            "entry": "call",
+            "steps": {
+                "call": (
+                    {"provider": "fake", "config": "done"}
+                    if index == depth - 1
+                    else {
+                        "type": "sub_template",
+                        "template_ref": f"child_{index + 1}",
+                    }
+                )
+            },
+        }
+        for index in range(depth)
+    }
+    root = {
+        "name": "root",
+        "entry": "call",
+        "steps": {"call": {"type": "sub_template", "template_ref": "child_0"}},
+    }
+    assert find_reference_cycle(root, "root", bodies.get) is None
+    assert expansion_totals(root, bodies.get) == (depth + 1, 0)
+    expanded = expand_template_refs(root, bodies.get)
+    expanded = loads_deep(dumps_deep(expanded))
+    current = expanded
+    for _ in range(depth):
+        current = current["steps"]["call"]["template"]
+    assert current["steps"]["call"]["config"] == "done"
+    rewritten, _ = rewrite_sub_template(expanded["steps"]["call"]["template"], "root#1")
+    assert rewritten["entry"] == "root#1#call"
+
+
 # ---- write-time validation ----
 
 
@@ -348,7 +386,6 @@ def test_sub_template_step_field_rules() -> None:
     for field, value in (
         ("config", "do things"),
         ("provider", "fake"),
-        ("extra_inputs", ["each.item"]),
         ("conversation_scope", "item"),
         ("timeout_seconds", 5),
     ):
@@ -362,6 +399,19 @@ def test_sub_template_step_field_rules() -> None:
     broken = parent_body()
     del broken["steps"]["work"]["template_ref"]
     assert any("template_ref is required" in error for error in _validate(broken))
+
+
+def test_sub_template_accepts_extra_inputs_without_child_declarations() -> None:
+    body = parent_body()
+    body["steps"]["work"]["extra_inputs"] = ["each.item"]
+    child = child_body()
+    child["inputs"] = []
+    body["steps"]["work"].pop("inputs")
+    assert _validate(body, loader_of(CodeReview=child)) == []
+
+    body["steps"]["work"]["extra_inputs"] = ["missing.step_response"]
+    errors = _validate(body, loader_of(CodeReview=child))
+    assert any("missing.step_response" in error and "extra_inputs" in error for error in errors)
 
 
 def test_reference_must_exist_and_mapping_must_match() -> None:
@@ -401,10 +451,13 @@ def test_reference_cycle_rejected_at_write_time() -> None:
     assert any("form a cycle" in error for error in errors)
 
 
-def test_expanded_totals_are_capped() -> None:
-    ids = [f"s{i}" for i in range(13)]
+@pytest.mark.parametrize("child_step_count", [13, 17, 40])
+def test_expanded_step_count_has_no_fixed_limit(child_step_count: int) -> None:
+    """Sub-template composition may exceed sixteen total steps."""
+    ids = [f"s{i}" for i in range(child_step_count)]
     child = {
         "name": "big",
+        "inputs": ["task"],
         "entry": ids[0],
         "steps": {
             step_id: (
@@ -418,9 +471,28 @@ def test_expanded_totals_are_capped() -> None:
     assert _validate(child) == []
     body = parent_body()
     body["steps"]["work"]["template_ref"] = "big"
-    # 4 parent steps + 13 child steps exceed the 16-step cap
-    errors = _validate(body, loader_of(big=child))
-    assert any("must not exceed 16 steps" in error for error in errors)
+    assert _validate(body, loader_of(big=child)) == []
+
+
+def test_expanded_routing_rules_have_no_fixed_limit() -> None:
+    """Sub-template expansion does not impose a fixed routing rule count."""
+    child = {
+        "name": "big",
+        "inputs": ["task"],
+        "entry": "s0",
+        "steps": {
+            f"s{index}": {
+                "provider": "fake",
+                "config": "work",
+                "routing": [{"when": True, "to": "end"}],
+            }
+            for index in range(64)
+        },
+    }
+    assert _validate(child) == []
+    body = parent_body()
+    body["steps"]["work"]["template_ref"] = "big"
+    assert _validate(body, loader_of(big=child)) == []
 
 
 def test_template_inputs_declaration_rules() -> None:
@@ -478,6 +550,8 @@ def test_sub_template_supports_formatted_outputs_and_routing() -> None:
     ]
     assert not _validate(body, loader_of(CodeReview=child_body()))
     step["format_retries"] = 3
+    assert not _validate(body, loader_of(CodeReview=child_body()))
+    step["format_retries"] = -1
     assert any("format_retries" in e for e in _validate(body, loader_of(CodeReview=child_body())))
 
 

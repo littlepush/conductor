@@ -11,6 +11,7 @@ import {
   newTemplateDraft,
   nextStepName,
   operatorsForSignal,
+  parseLosslessNumber,
   parseTemplateBody,
   renameTemplateStep,
   patchStepDraft,
@@ -387,6 +388,13 @@ describe("serializeTemplateDraft", () => {
     expect(steps.a.routing[0].when[0].value).toBe("");
   });
 
+  it("无法无损表示的 number 操作数保留原文", () => {
+    expect(parseLosslessNumber("9007199254740993")).toBe("9007199254740993");
+    expect(parseLosslessNumber("9007199254740992")).toBe(9007199254740992);
+    expect(parseLosslessNumber("0.100000000000000005")).toBe("0.100000000000000005");
+    expect(parseLosslessNumber("1.0")).toBe(1);
+  });
+
   it("loop_count_detector 序列化：扁平 watch/limit 落盘，不写 config 与 outputs", () => {
     const draft = newTemplateDraft();
     draft.name = "loop";
@@ -486,6 +494,40 @@ describe("signalEntries / operatorsForSignal（条件词汇表）", () => {
     expect(operatorsForSignal("string")).toEqual(["match", "in"]);
     expect(operatorsForSignal("list")).toEqual(["contains", "contains_any"]);
   });
+
+  it("serializes list operands with the declared element type", () => {
+    const draft = parseTemplateBody({
+      name: "lists",
+      entry: "a",
+      steps: {
+        a: {
+          provider: "fake",
+          config: "Route",
+          outputs: [
+            { name: "numbers", format: { type: "list", items: { type: "number" } } },
+            { name: "flags", format: { type: "list", items: { type: "boolean" } } },
+          ],
+          routing: [
+            {
+              when: [
+                { output: "numbers", op: "contains_any", values: ["2", "bad"] },
+                { output: "flags", op: "contains_any", values: ["true", "bad"] },
+              ],
+              to: "end",
+            },
+          ],
+        },
+      },
+    });
+    const signals = signalEntries(draft.steps[0]);
+    expect(signals[0].itemKind).toBe("number");
+    expect(signals[1].itemKind).toBe("boolean");
+    draft.steps[0] = patchStepDraft(draft.steps[0], { routing: draft.steps[0].routing });
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, { routing: Array<{ when: Array<Record<string, unknown>> }> }>).a;
+    expect(step.routing[0].when[0].values).toEqual([2, "bad"]);
+    expect(step.routing[0].when[1].values).toEqual([true, "bad"]);
+  });
 });
 
 describe("内置条目（step_response）", () => {
@@ -539,7 +581,7 @@ describe("human 默认值", () => {
   });
 });
 
-describe("human 两段式补充输入（Issue #219）", () => {
+describe("human per-option follow-up prompts", () => {
   const twoPhaseBody = {
     name: "two-phase",
     entry: "confirm",
@@ -547,31 +589,90 @@ describe("human 两段式补充输入（Issue #219）", () => {
       confirm: {
         type: "human",
         config: "请确认",
-        input_values: ["驳回"],
-        input_config: "请补充驳回意见",
+        input_prompts: { "驳回": "请补充驳回意见" },
         outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
       },
     },
   };
 
-  it("读取并保存 input_values / input_config（human 步骤）", () => {
-    const draft = parseTemplateBody(twoPhaseBody);
-    expect(draft.steps[0].inputValues).toEqual(["驳回"]);
-    expect(draft.steps[0].inputConfig).toBe("请补充驳回意见");
-    const body = serializeTemplateDraft(draft);
-    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_values).toEqual(["驳回"]);
-    expect(step.input_config).toBe("请补充驳回意见");
-  });
+  function editChoices(values: string[], overrides: Record<string, unknown> = {}) {
+    const draft = parseTemplateBody({
+      ...twoPhaseBody,
+      steps: { confirm: { ...twoPhaseBody.steps.confirm, ...overrides } },
+    });
+    const step = draft.steps[0];
+    draft.steps[0] = patchStepDraft(step, {
+      outputs: [{ ...step.outputs[0], format: { type: "enum", values } }],
+    });
+    return (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
+  }
 
-  it("空勾选不写 input_values；input_config 空串不写键（两键成对交给服务端校验点名）", () => {
-    const draft = parseTemplateBody(twoPhaseBody);
-    draft.steps[0].inputValues = [];
-    draft.steps[0].inputConfig = "";
-    const body = serializeTemplateDraft(draft);
-    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
+  it("migrates a renamed follow-up choice and removes legacy fields on edit", () => {
+    const step = editChoices(["通过", "Revise"], {
+      input_prompts: undefined, input_values: ["驳回"], input_config: "Explain",
+    });
+    expect(step.input_prompts).toEqual({ Revise: "Explain" });
     expect(step).not.toHaveProperty("input_values");
     expect(step).not.toHaveProperty("input_config");
+  });
+
+  it("removes a deleted choice without transferring its prompt to the next row", () => {
+    expect(editChoices(["驳回"], { input_prompts: { "通过": "Explain" } })).not.toHaveProperty("input_prompts");
+    expect(editChoices([])).not.toHaveProperty("input_prompts");
+  });
+
+  it("keeps prompts attached to their values when reordered or inserted", () => {
+    expect(editChoices(["驳回", "通过"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(editChoices(["New", "通过", "驳回"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+  });
+
+  it("drops stale prompt keys when the enum is explicitly edited", () => {
+    expect(editChoices(["通过", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
+      .toEqual({ Revise: "Explain" });
+  });
+
+  it("renames or clears a referenced default with the enum edit", () => {
+    expect(editChoices(["Approve", "驳回"], { default_value: "通过" }).default_value).toBe("Approve");
+    expect(editChoices(["驳回"], { default_value: "通过" })).not.toHaveProperty("default_value");
+  });
+
+  it("clears hidden old selections when a visible follow-up prompt is edited", () => {
+    const draft = parseTemplateBody({
+      ...twoPhaseBody,
+      steps: { confirm: { ...twoPhaseBody.steps.confirm, input_values: ["Missing"], input_config: "Explain", input_prompts: undefined } },
+    });
+    draft.steps[0] = patchStepDraft(draft.steps[0], {
+      inputPrompts: { ...draft.steps[0].inputPrompts, "驳回": "New prompt" },
+    });
+    const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step.input_prompts).toEqual({ "驳回": "New prompt" });
+    expect(step).not.toHaveProperty("input_values");
+    expect(step).not.toHaveProperty("input_config");
+  });
+
+  it("uses only the first enum when another output is edited", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    const step = draft.steps[0];
+    draft.steps[0] = patchStepDraft(step, {
+      outputs: [...step.outputs, { name: "extra", format: { type: "enum", values: ["Other"] }, updateMode: "overwrite" }],
+    });
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
+  });
+
+  it("reads and saves input_prompts", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step.input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+  });
+
+  it("omits an empty prompt map", () => {
+    const draft = parseTemplateBody(twoPhaseBody);
+    draft.steps[0].inputPrompts = {};
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
+    expect(step).not.toHaveProperty("input_prompts");
   });
 
   it("非 human 步骤即使草稿残留也不写这两个键（服务端拒收其他类型声明）", () => {
@@ -580,12 +681,10 @@ describe("human 两段式补充输入（Issue #219）", () => {
       entry: "a",
       steps: { a: { provider: "p", config: "x" } },
     });
-    draft.steps[0].inputValues = ["通过"];
-    draft.steps[0].inputConfig = "残留";
+    draft.steps[0].inputPrompts = { "通过": "残留" };
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).a;
-    expect(step).not.toHaveProperty("input_values");
-    expect(step).not.toHaveProperty("input_config");
+    expect(step).not.toHaveProperty("input_prompts");
   });
 });
 
@@ -915,13 +1014,13 @@ describe("stepTargetLine（画布节点执行者行）", () => {
     expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
   });
 
-  it("两段式 human 步骤（勾选了 input_values）节点行加 choice+input 标记", () => {
+  it("marks a human step that has follow-up prompts", () => {
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: ["驳回"] }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "驳回": "请补充" } }),
     ).toBe("type: human · choice+input");
     // 勾选清空后回到单段标记
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: [] }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: {} }),
     ).toBe("type: human");
   });
 });
@@ -987,7 +1086,7 @@ describe("human follow-up field edits", () => {
     const draft = parseTemplateBody({ name: "raw-human", entry: "a", steps: {
       a: { type: "human", config: "Confirm", input_values: null, input_config: 42, extension: "keep" },
     } });
-    draft.steps[0] = patchStepDraft(draft.steps[0], { inputValues: [], inputConfig: "" });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { inputPrompts: {} });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
     expect(step).toEqual({ type: "human", config: "Confirm", extension: "keep" });
   });
@@ -997,7 +1096,7 @@ describe("human follow-up field edits", () => {
       a: { type: "human", config: "Confirm", input_values: null, input_config: 42 },
     } });
     draft.steps[0] = patchStepDraft(draft.steps[0], {
-      type: "agent", provider: "codex", inputValues: undefined, inputConfig: undefined,
+      type: "agent", provider: "codex", inputPrompts: undefined,
     });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
     expect(step).toEqual({ provider: "codex", config: "Confirm" });

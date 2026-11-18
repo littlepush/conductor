@@ -13,12 +13,14 @@ and a fresh database is created directly at the latest schema.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
 from podium.db import _SCHEMA_SQL, SCHEMA_VERSION, Database, read_schema_version
+from podium.store import Store
 
 # v1 DDL (identical to the finalized schema v1; used to build a v1 database first)
 _V1_SCHEMA = """
@@ -1095,5 +1097,47 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
             assert tuple(row) == ("work", None)
         assert await read_schema_version(path) == SCHEMA_VERSION
         await db.init_schema()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_human_prompt_migration_never_partially_rewrites_a_template(tmp_path: Path) -> None:
+    """One invalid Human step keeps every step in that template unchanged."""
+    path = tmp_path / "human-prompts.db"
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    store = Store(db.connection, db.txn_connection)
+    body = {
+        "name": "legacy",
+        "entry": "first",
+        "steps": {
+            "first": {
+                "type": "human",
+                "config": "Review",
+                "input_values": ["revise"],
+                "input_config": "Explain",
+                "outputs": [{"name": "decision", "format": {"type": "enum", "values": ["revise"]}}],
+            },
+            "second": {
+                "type": "human",
+                "config": "Review again",
+                "input_values": ["yes"],
+                "input_config": "Explain",
+                "outputs": [
+                    {"name": "first", "format": {"type": "enum", "values": ["yes"]}},
+                    {"name": "second", "format": {"type": "enum", "values": ["yes"]}},
+                ],
+            },
+        },
+    }
+    raw = json.dumps(body, ensure_ascii=False)
+    await store.insert_template(name="legacy", body_json=raw, created_at="now", updated_at="now")
+    try:
+        assert await store.migrate_human_input_prompts(updated_at="later") == ["legacy"]
+        row = await store.get_template("legacy")
+        assert row is not None
+        assert row["body_json"] == raw
     finally:
         await db.close()

@@ -55,9 +55,9 @@ WAIT_KIND_DECLARED = "declared"  # the wait of a template-declared human step (n
 WAIT_KIND_AGENT_QUESTION = "agent_question"  # an agent-requested pause (has a process)
 
 # Wait phases of a declared wait (the phase field of waiting_request_json): a
-# human step that declares input_values waits twice in the SAME job — first for
+# human step that declares input_prompts waits twice in the SAME job — first for
 # a verdict (choice), then for the follow-up free text (input) when the picked
-# value is one of input_values. A single-phase human step carries no phase field
+# value is a key in input_prompts. A single-phase human step carries no phase field
 # (a missing field reads as single-phase, the same convention as wait_kind).
 WAIT_PHASE_CHOICE = "choice"
 WAIT_PHASE_INPUT = "input"
@@ -199,8 +199,31 @@ def first_enum_entry(step: dict) -> dict | None:
     return None
 
 
+def step_input_prompts(step: dict) -> dict[str, str]:
+    """Return the per-verdict follow-up prompts of a human step.
+
+    The legacy input_values/input_config pair remains readable until persisted
+    templates have passed through the one-shot migration.
+    """
+    prompts = step.get("input_prompts")
+    if isinstance(prompts, dict):
+        return {
+            key: value
+            for key, value in prompts.items()
+            if isinstance(key, str) and isinstance(value, str)
+        }
+    values = step.get("input_values")
+    prompt = step.get("input_config")
+    if not isinstance(values, list) or not isinstance(prompt, str):
+        return {}
+    return {value: prompt for value in values if isinstance(value, str)}
+
+
 def step_input_values(step: dict) -> list[str]:
-    """The input_values declaration of a human step as a plain string list (empty = single-phase)."""
+    """Return verdict values that require a follow-up input."""
+    prompts = step_input_prompts(step)
+    if prompts:
+        return list(prompts)
     values = step.get("input_values")
     if not isinstance(values, list):
         return []
@@ -221,7 +244,7 @@ def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = 
       non-consuming at wait entry — the engine takes the snapshot so a parallel
       branch writing the same key cannot change what the confirming human
       sees); the client renders one block per key below the title;
-    - a step declaring input_values (the two-phase form) additionally carries
+    - a step declaring input_prompts (the two-phase form) additionally carries
       phase = "choice" — the verdict submit then switches the same job's wait
       to the follow-up text phase (declared_followup_input_request) instead of
       completing it;
@@ -253,12 +276,12 @@ def declared_followup_input_request(
 ) -> dict:
     """The waiting_request payload of the follow-up text phase (the second wait of a two-phase human step).
 
-    The verdict submit picked an input_values member, so the same job keeps
+    The verdict submit picked an input_prompts member, so the same job keeps
     waiting — now for free text. The payload:
 
     - kind = "input" with empty options: the client switches to the free-text
       form (the composer takeover of a declared input wait) with no code change;
-    - title takes the step's input_config (the prompt of the text phase);
+    - title takes the prompt assigned to the selected verdict;
     - inputs reuses the snapshot stored in the phase-1 payload verbatim plus one
       appended block for the picked verdict — the phase-1 snapshot read was
       consuming for once entries, so re-reading artifacts here would break the
@@ -272,7 +295,7 @@ def declared_followup_input_request(
     payload = waiting_request_payload(
         request_id="",
         kind="input",
-        title=str(step.get("input_config") or "").strip(),
+        title=step_input_prompts(step).get(verdict, "").strip(),
         description="",
         options=[],
     )

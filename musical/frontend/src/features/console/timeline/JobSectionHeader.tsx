@@ -32,6 +32,9 @@ function executorText(job: Job): string {
   }
   // 人工 / 内置步骤由引擎或人工执行、没有 provider：显示定稿图标签
   //（Human / For each / Loop count detector）；agent 步骤仍显示真实执行者
+  if (job.step_type === "sub_template" || job.provider === "sub_template") {
+    return "Sub-template";
+  }
   if (job.step_type === "human") {
     return STEP_TYPE_LABELS.human;
   }

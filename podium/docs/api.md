@@ -46,12 +46,13 @@
 
 ### 1.3 分页
 
-列表接口统一 `?limit=`（默认 50，上限 1000）与 `?offset=`，响应 `{"items": […], "total": N}`。
+列表接口统一 `?limit=`（默认 50，无固定单页上限）与 `?offset=`，响应 `{"items": […], "total": N}`。
 
 ### 1.4 WS 帧上限
 
-三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧上限
-均为 **16 MiB**（协议 §1；aiohttp 默认 4 MiB，不显式配置会静默断大帧）。
+三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧默认限制
+均为 **16 MiB**，由 `PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES` 调整，设为 `0` 可关闭
+podium 内的限制。外部代理仍可能限制帧大小。
 
 ## 2. 内部端点与安全模型（D15 + D16）
 
@@ -173,7 +174,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `resumed_from` | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 `null`（接续判定规则见 §4.2g） |
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
-| `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：`kind='step'` 的 job 按 `step_id` 去重计数（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
+| `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：仅对顶层 `kind='step'` 的 job 按 `step_id` 去重计数；带 `#` 命名空间的子模板内部步骤不计入分子（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
 | `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` / `reasoning_output_tokens`（token 数，五类互斥；`cache_read_tokens` 为 2026-11-06 新增键，`cache_write_tokens` / `reasoning_output_tokens` 同日补入）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 
@@ -284,11 +285,11 @@ completeness: "hint_only", redactions}…]}`，纠正提示不完整（`complete
 `waiting_human`，等待人工经 `POST …/human-input` 提交输入后继续推进。
 
 - 提交协议与校验矩阵见 §5 端点表；契约值直接取 `verdict`（无文本提取）；
-- **两段式补充输入（Issue #219，DSL 见 templates.md §7.5）**：步骤声明
-  `input_values` 时同一 job 等两次——选择段（`waiting_request.phase =
-  "choice"`）收 `{verdict}`；所选值 ∈ `input_values` 时 job 不完成，等待
+- **按选项补充输入（DSL 见 templates.md §7.5）**：步骤声明
+  `input_prompts` 时同一 job 最多等待两次——选择段（`waiting_request.phase =
+  "choice"`）收 `{verdict}`；所选值是映射键时 job 不完成，等待
   载荷切换为补充文本段（`kind = "input"`、`options = []`、
-  `phase = "input"`、`title` = 步骤 `input_config`、`inputs` = 第一段快照
+  `phase = "input"`、`title` = 该值对应的提示、`inputs` = 第一段快照
   原样 + 所选值一块 `{name: enum 条目名, content: 所选值}`——不重读产物），
   接口应答 `202 {"job_id","status":"waiting_input"}`；文本段只收
   `{text}`（交 `verdict` → 400），提交后 `202 …"completed"`，
@@ -962,7 +963,7 @@ Note`：列明前任 provider / 前任 job id / 失败原因与当前 session / 
 `GET …/turns/{tid}/jobs/{previous_job_id}`、`GET …/turns/{tid}/messages`、
 `GET …/turns/{tid}/snapshot`、`GET …/turns/{tid}/events?after_seq=0&limit=200`），
 要求接手的 provider 先核对记录与工作目录再继续原目标、401 不重试、不凭前任的
-文字断定动作已完成。原任务文本仍是第一块；该块计入 1 MiB 上限，超限按
+文字断定动作已完成。原任务文本仍是第一块；该块计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按
 `prompt_assembly_error` 失败（不截断、不切换）。podium 不复制前任的完整历史进
 提示词；接手尝试的记录以 job 行（`attempt_no` / `previous_job_id`）与各自的消息、
 事件为准。它是普通 prompt 文本块，不具有底层 provider 的 system 消息优先级；
@@ -973,7 +974,7 @@ agent 回复仍使用用户指定的语言。规则全文如下：
 Conductor runs this agent for one turn at a time. When you finish this turn, Conductor closes the agent process. Conductor does not monitor background work after you finish, resume you when it completes, or notify the user on your behalf. Any child agents, commands, or other asynchronous work that you start must be completed within this turn. Use the available tools to wait for each task, inspect its result, and finish the user's request before sending a final response. You may report progress while waiting, but do not imply that unfinished work will continue after you exit. If you cannot wait or obtain a result, clearly state what remains unfinished and why. Follow the user's instructions if they explicitly ask you to pause, cancel, or stop early. Continue to use the language requested by the user for your response.
 ```
 
-执行规则与环境信息均计入编排路径的 1 MiB 长度限制。turn 行与用户消息仍保留原始
+执行规则与环境信息均计入编排路径的 `PODIUM_MAX_PROMPT_BYTES` 限制（默认 1 MiB）。turn 行与用户消息仍保留原始
 输入；job 行保存实际下发的全部文本块。该规则要求 agent 自己等待异步工作，不改变
 baton 的退出机制，也不保证模型一定遵守。
 
@@ -999,7 +1000,7 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 * 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）：GET {server_base_url}/api/sessions/{session_id}/messages
 * 查询本会话所有 Turn 的基础信息（分页返回）：GET {server_base_url}/api/sessions/{session_id}/turns
 * 查询当前 Turn 的详情（含编排步骤与执行记录）：GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}
-* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取
+* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，无固定单页上限）与 ?offset=N 逐页翻取
 * 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试
 ```
 
@@ -1018,7 +1019,10 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
   （不含环境块）；job 行 `prompt_json` 为下发全文（含环境块）；修复重跑的
   `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
   的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
-  与 step job 的 §10.4 口径对齐。
+  与 step job 的 §10.4 口径对齐。A sub-template call with `extra_inputs` is the
+  non-agent exception: its call job stores one standard text block containing the
+  assembled child user input. Continuation restores that exact call through the
+  saved transition link and `from_job_id` instead of reading parent artifacts again.
 - **查询引导**：只指向只读 GET 端点（§5），不暴露写端点与令牌；部署配置了
   访问凭证（§1.1）时该引导不可用（agent 得到 401），文案已含自洽说明。
 
@@ -1053,39 +1057,71 @@ providers 候选和 formatter.agent），只返回 warning、不阻止保存；G
 在读取 metadata 前处理：create/update 返回 400 template_invalid，validate 返回
 200 且 errors 非空。
 
-### 11.1 创建模板
+### 11.1 原子保存模板
 
-```
-POST /api/templates
+```text
+POST /api/templates/save
 Content-Type: application/json
 
-{"name": "demo", "entry": "a",
- "steps": {"a": {"provider": "opencode", "config": "Summarize the task.",
-                "outputs": [{"name": "out", "format": {"type": "string"}, "consume": "once"}],
-                "routing": [{"when": true, "to": "end"}]}}}
+{
+  "request_id": "client-generated-id",
+  "original_name": "demo",
+  "original": {"body": {…}, "canvas": {…}},
+  "body": {"name": "demo", "entry": "a", "steps": {…}},
+  "canvas": {…}
+}
 ```
 
-多 provider 候选写法（2026-11-14，字段规则见 templates.md §2.3；与四个单字段
-互斥，混用 400 `template_invalid`；`POST /api/templates/validate` 同一套检查）：
+新建时 `original_name` 与 `original` 都为 null；更新和改名时必须发送编辑器打开时
+取得的完整正文与画布。服务端在一个事务中比较原始内容、校验新正文、保存正文
+与画布、改写直接父模板的 `template_ref`，并记录 `request_id`。对象键顺序不影响
+比较，数组顺序与 JSON 值类型参与比较。内容先修改后恢复成打开时的完整内容仍可
+保存；系统不记录中间修改，也没有模板版本号、修订号、历史或替代标识。
 
+- 201 / 200 → 保存后的模板、`affected_parents`、`replayed`、`warnings` 与 `issues`；
+- 400 `template_invalid` / `canvas_invalid` → 写入校验失败；
+- 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
+- 409 `template_exists` → 新建或改名后的名称已存在；
+- 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
+
+相同 `request_id` 与相同请求内容重试时返回已提交状态，不重复写入。操作记录只保存
+请求指纹、结果名称、时间、warning 与位置等结果元数据，不保存正文或画布副本。
+若结果名称仍存在，响应带该名称的当前内容；若它后来被改名或删除，响应仍带
+`committed: true`、`replayed: true`、`current: false`，客户端刷新模板列表。
+旧的 `POST /api/templates`、`PUT /api/templates/{name}`、
+`DELETE /api/templates/{name}` 与 `PUT /api/templates/{name}/canvas` 均返回
+410 `template_write_api_removed`。
+
+`body` 示例（多 provider 候选与单 provider 写法遵循 templates.md §2.3）：
+
+```json
+{
+  "name": "demo",
+  "entry": "a",
+  "steps": {
+    "a": {
+      "provider": "opencode",
+      "config": "Summarize the task.",
+      "outputs": [{"name": "out", "format": {"type": "string"}, "consume": "once"}],
+      "routing": [{"when": true, "to": "end"}]
+    }
+  }
+}
 ```
-POST /api/templates
-Content-Type: application/json
 
-{"name": "multi", "entry": "a",
- "steps": {"a": {"providers": [{"provider": "opencode", "agent": "reviewer"},
-                               {"provider": "codex"}],
-                 "config": "Review the change.",
-                 "routing": [{"when": true, "to": "end"}]}}}
+```json
+{
+  "name": "multi",
+  "entry": "review",
+  "steps": {
+    "review": {
+      "providers": [{"provider": "opencode", "agent": "reviewer"}, {"provider": "codex"}],
+      "config": "Review the change.",
+      "routing": [{"when": true, "to": "end"}]
+    }
+  }
+}
 ```
-
-- 201 → `{"name": "demo", "body": {…}, "created_at": "…", "updated_at": "…"}`
-- 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例；含子模板引用
-  检查与**父模板复检**——创建 / 更新一个被（直接或间接）引用的模板时，所有
-  引用它的父模板按写入后的状态重新校验，破坏输入映射、产生循环或超出展开
-  上限的写入被拒绝，message 列出具体父模板；`sub_template` / 模板级 `inputs`
-  规则见 templates.md §4.4.2）
-- 409 → `template_exists`（重名；更新走 PUT）
 
 ### 11.2 模板列表
 
@@ -1095,15 +1131,21 @@ GET /api/templates?limit=50&offset=0
 
 200 → `{"items": [<同创建响应>], "total": N}`，按名排序，分页约定同 §1.3。
 
-### 11.3 读取 / 更新 / 删除
+### 11.3 读取 / 删除
 
 ```
-GET    /api/templates/{name}   # 200 / 404 not_found
-PUT    /api/templates/{name}   # 覆盖更新；200 / 400 / 404
-DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
+GET  /api/templates/{name}     # 200 / 404 not_found；响应含 canvas
+
+POST /api/templates/delete
+{"name":"demo", "request_id":"client-generated-id",
+ "original":{"body":{…}, "canvas":{…}}}
 ```
 
-PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 400 `bad_request`。
+删除同样比较编辑器打开时的完整正文与画布，并记录请求 id。内容变化返回
+409 `template_changed`；仍被其它模板引用时返回 409 `template_in_use`，
+`details.references` 给出父模板与步骤位置；成功返回 `{"deleted":"demo"}`。
+
+读取正文与画布使用同一条数据库查询，响应中的两部分始终属于同一次读取状态。
 
 模板体支持的字段全表见 templates.md §2（模板级字段含 `on_abnormal_exit` 与
 `max_resume_depth`，语义见 §8.5）。
@@ -1115,14 +1157,22 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 模板可声明 `type: "sub_template"` 的步骤（2026-11-16，Issue #247；规则全文见
 [templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
 `template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
-到本模板的 artifact key。校验接口检查引用存在、映射键一致、引用链无循环与
-展开数量上限；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
+到本模板的 artifact key。步骤级 `extra_inputs` 另外选择调用方可见的 artifacts，
+不要求被引用模板声明输入名。调用进入时，当前调用持有的用户输入与存在的所选
+内容按声明顺序组装；每段使用配置中的 artifact key 作为标题，例如
+`## find_problem.step_response`，不添加运行时命名空间。调用内所有 agent
+步骤读取同一份组装文本；嵌套调用继承后仅追加自己的选择。校验接口检查
+引用存在、映射键一致、引用链无循环与
+映射来源；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
 被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
 模板修改或删除不影响该任务及其接续，接受新任务时引用无法解析则
 `400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
 命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
 `provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
 `final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
+配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本；接续缺少
+该状态时返回 `sub_template_input_missing`，不会读取父模板当前产物。未配置时直接
+继承当前调用的用户输入，旧模板行为不变。
 规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
 默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
 例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见
@@ -1140,23 +1190,24 @@ Content-Type: application/json
 前获取校验结果——校验规则只在服务端实现一份，前端不自行实现（模板校验
 单点化，musical Issue #92）。
 
-- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"message": "…", "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
+- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"severity":"error", "code":"invalid_value", "message": "…", "path":["steps","design","extra_inputs"], "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
   errors 非空表示该内容会在保存时被 `400 template_invalid` 拒收（errors 以
   「；」拼接后与保存接口的 message 逐字一致）；warnings 与模板 CRUD 响应的
   `warnings` 同源（同一段检查代码）。
-  `issues` 与 `errors` 顺序相同，保留原始 `message`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0 开始的 `rule_index`。无法确定位置的错误只返回 `message`。这些位置来自同一次校验结果，不增加校验规则。旧客户端仍可使用 `errors`。
+  `issues` 同时包含 error 与 warning，带稳定的 `severity`、`code`、`message` 与
+  JSON `path`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0
+  开始的 `rule_index`。未知字段是 warning 且原值保留；明确禁止的字段、封闭
+  对象中的多余字段以及非法值是 error。旧客户端仍可使用 `errors` / `warnings`。
 - 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
 
-边界：不做重名检查（`409 template_exists` 与保存动作绑定，仍由创建 / 更新
-接口返回）；`name` 语义与创建相同（必填，缺失记入 errors）。`validate` 为
-保留路径段——名为 `validate` 的模板其 GET / PUT / DELETE 仍按 `{name}` 路由
-正常工作（POST 与 `{name}` 路由的方法不重叠，无冲突）。
+边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，
+缺失记入 errors。读取、发布、发送、查询与调度不重复校验已保存模板。
 
 ### 11.5 模板画布（2026-11-09 新增，schema v18；校验接口占 §11.4）
 
-模板编辑器的画布形态是独立于规则体的持久化资源（SQLite `template_canvas`
-表，主键 = 模板名）：存节点位置、画布视口、连线连接点与转折点等视觉
-信息。规则体（`templates.body_json`）零改动——指向终态的转移照旧用
+模板编辑器的画布形态存于 SQLite `template_canvas` 表（主键 = 模板名），记录
+节点位置、画布视口、连线连接点与转折点。它与规则正文通过 §11.1 的保存接口
+在同一事务提交。指向终态的转移照旧用
 `to: null` / `to: "failed"` 表达，规则 DSL 里没有「终态节点存在」的概念，
 END / FAILED 节点在画布上的显示与否只由画布 `nodes` 键的有无决定。
 
@@ -1166,14 +1217,11 @@ GET /api/templates/{name}/canvas
   404 canvas_not_found → 模板存在但从未保存过画布
   404 not_found        → 模板不存在
 
-PUT /api/templates/{name}/canvas    # 请求体即画布 JSON 本身（覆盖更新）
-  200 → 同 GET 响应
-  400 canvas_invalid → 结构校验失败（违例说明以「；」分隔随 message 返回）
-  409 canvas_version_conflict → 已保存 version 3 画布时，旧客户端不得以 version 2 覆盖
-  404 not_found      → 模板不存在
+PUT /api/templates/{name}/canvas
+  410 template_write_api_removed → 使用 POST /api/templates/save
 ```
 
-`DELETE /api/templates/{name}` 删除模板时**级联删除**同名画布记录（同一事务）。
+`POST /api/templates/delete` 删除模板时在同一事务删除同名画布记录。
 
 画布 JSON 结构（当前 `version: 3`；客户端仍能读取 version 2，保存时写 version 3。
 version 1 的曲线记录不再读取）：
@@ -1184,13 +1232,11 @@ version 1 的曲线记录不再读取）：
 | `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end`；`$failed` 随 v3 失败终止目标删除，遗留记录读取时忽略），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
 | `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号从 0 起），version 3 的值为 `{sourceHandle, targetHandle, turningPoints?}`。连接点 id 为 `out-left/right/top/bottom`、`in-left/right/top/bottom` |
 | `turningPoints` | 可选的转折点数组，按从起点到终点的顺序记录 `{x, y}`；允许空数组，不限制点数。每个坐标必须是有限数值，且相邻两个转折点必须共轴（x 相同或 y 相同，连线只允许正交折线），违反返回 400。两端连接点固定在节点边框上，不存入此数组 |
-| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为旧路线偏移，幅值 ≤ 500；`waypoints` 最多 6 个点，相邻点同样必须共轴。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
+| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为有限数值，`waypoints` 为共轴点列表，不设固定数量或幅值上限。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
 | `viewport` | 可选；画布视口 `{x, y, zoom}`（数值），缺省 `{0, 0, 1}` |
 
-校验口径：**只查结构，不查与规则体的交叉引用**——画布与规则体是两个独立
-更新的资源，先后顺序不保证；规则体里已不存在的条目（多余键 / 超出转移条数
-的平行序号）由客户端在读取与保存时清理，服务端照单全收。同一结构版本内，
-最后写入生效；旧版本覆盖新版本时返回 409。
+校验口径：**只查结构，不查与规则体的交叉引用**。规则体里已不存在的条目由
+客户端清理；服务端保存收到的结构，并以完整原始正文与画布比较并发变化。
 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。
@@ -1346,7 +1392,7 @@ curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/content?path=src/util.py"
 }
 ```
 
-- 单文件读取上限 **2 MiB**（与产物上限一致）：超出截断到上限并置
+- 单文件预览读取上限 **2 MiB**：超出截断到上限并置
   `truncated=true`，预览场景不报错；`size` 如实给磁盘全量大小；
 - 二进制检测：文件前 **8 KiB** 含 NUL 字节即判定 `binary=true`——此时
   `content` 为 null、`encoding` 为 null（只做文本预览，不提供二进制下载）；
@@ -1675,8 +1721,8 @@ native transfer starts are handled by the browser download manager.
   （按 upload_id 目录修改时间判定，无数据库登记）；
 - 上传文件在 podium 本机，baton / agent 与 podium 同机运行，`file://`
   路径可直接读取——远程服务器场景的附件送达问题随上传接口一并解决；
-- 请求体传输层上限随本端点**全局**上调到 50 MiB + 1 MiB（aiohttp 默认
-  1 MiB 会在传输层 413；上限是应用级的，对全部端点生效，不单判上传路径）；
+- 请求体传输层默认限制为 51 MiB，由 `PODIUM_HTTP_MAX_BODY_BYTES` 调整，设为
+  `0` 可关闭 podium 内的限制；该设置对全部端点生效，不单判上传路径；
   multipart 之外的请求体 → 400 `bad_request`。
 
 ## 16. 服务器终端通道（W9）

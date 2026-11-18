@@ -1,4 +1,5 @@
-/* S3.3.5–S3.3.8: 296 × 620 panel exports. */
+/* S3.3.5–S3.3.7 use 296 × 620 exports. The S3.3.8 Template level
+   target uses a 296 × 520 viewport after removing named inputs. */
 .page {
   display: flex;
   width: 296px;

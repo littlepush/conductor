@@ -72,6 +72,7 @@ EVENT_STREAM_DRAIN_POLL_INTERVAL = 0.01
 # (120s) so a new baton's own clean failure (exit 4 + error event) wins, and
 # this check stays the last line of defense for old batons or a lost event.
 STARTUP_TIMEOUT_SECONDS = 180.0
+_DEFAULT_STARTUP_TIMEOUT = object()
 
 
 class CommandChannel(Protocol):
@@ -247,16 +248,26 @@ class JobRunner:
         baton_exec: str,
         *,
         spawn_env: dict[str, str] | None = None,
+        startup_timeout_seconds: float | None | object = _DEFAULT_STARTUP_TIMEOUT,
     ) -> None:
         self._store = store
         self._bus = bus
         self._baton_exec = baton_exec
         self._spawn_env = dict(spawn_env or {})
+        self._startup_timeout_seconds = startup_timeout_seconds
         # The server address injected into spawns (set by serve() to the actual loopback address after listening starts)
         self.server_base_url = ""
         # The rerun trigger decision of format-repair reruns (the contract parsing wiring point of C3): the signature is
         # async def decide(ctx) -> bool; always None in the C1 phase (no rerun triggered)
         self.retry_decider: Callable[[_JobLike], Awaitable[bool]] | None = None
+
+    def _effective_startup_timeout(self) -> float | None:
+        """Return the configured timeout while preserving the test and library default hook."""
+        if self._startup_timeout_seconds is _DEFAULT_STARTUP_TIMEOUT:
+            return STARTUP_TIMEOUT_SECONDS
+        if self._startup_timeout_seconds is None:
+            return None
+        return float(self._startup_timeout_seconds)
 
     # ---- spawn ----
 
@@ -462,7 +473,7 @@ class JobRunner:
                 "failed",
                 "startup_timeout",
                 f"the agent did not report session_started within "
-                f"{STARTUP_TIMEOUT_SECONDS:.0f}s and the job was terminated; retry the "
+                f"{self._effective_startup_timeout():.0f}s and the job was terminated; retry the "
                 f"turn, and if it repeats check the provider CLI",
             )
         if (
@@ -517,15 +528,16 @@ class JobRunner:
         turn should end as cancelled, not failed).
         """
         started_flag = getattr(ctx, "session_started", None)
+        startup_timeout = self._effective_startup_timeout()
         # Same tolerant access as _execute_once: contexts without the flag skip the guard
-        if started_flag is None or started_flag.is_set():
+        if startup_timeout is None or started_flag is None or started_flag.is_set():
             return
         started = asyncio.create_task(started_flag.wait())
         exited = asyncio.create_task(proc.wait())
         try:
             await asyncio.wait(
                 {started, exited},
-                timeout=STARTUP_TIMEOUT_SECONDS,
+                timeout=startup_timeout,
                 return_when=asyncio.FIRST_COMPLETED,
             )
         finally:
@@ -539,7 +551,7 @@ class JobRunner:
         logger.warning(
             "job %s startup timeout: no session_started within %.0fs, terminating the job",
             ctx.job_id,
-            STARTUP_TIMEOUT_SECONDS,
+            startup_timeout,
         )
         ctx.stop_cause = "startup_timeout"
         await self.terminate_job(ctx)

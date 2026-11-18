@@ -14,6 +14,7 @@ import pytest
 
 from podium.conductor.renderer import (
     PromptAssemblyError,
+    configure_prompt_byte_limit,
     describe_format_schema,
     render_formatter_prompt,
     render_step_prompt,
@@ -105,6 +106,17 @@ def test_oversize_prompt_names_offending_section() -> None:
     # The exact boundary under the limit: within 1 MiB returns normally
     ok = render_step_prompt(user_input="字" * 1000, config="c")
     assert len(ok.encode("utf-8")) <= 1024 * 1024
+
+
+def test_prompt_byte_limit_can_be_increased_or_disabled() -> None:
+    content = "x" * (1024 * 1024 + 1)
+    try:
+        configure_prompt_byte_limit(2 * 1024 * 1024)
+        assert content in render_step_prompt(user_input=content, config="Review")
+        configure_prompt_byte_limit(None)
+        assert content in render_step_prompt(user_input=content, config="Review")
+    finally:
+        configure_prompt_byte_limit(1024 * 1024)
 
 
 # ---- Formatter prompt ----

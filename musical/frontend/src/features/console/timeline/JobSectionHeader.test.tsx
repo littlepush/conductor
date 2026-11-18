@@ -69,6 +69,11 @@ describe("JobSectionHeader 尝试标记（providers 候选切换）", () => {
 });
 
 describe("JobSectionHeader 执行者展示（模板执行可见性）", () => {
+  it("labels sub-template wrappers without inventing an agent", () => {
+    render(<JobSection header={headerNode(makeJob({ step_type: "sub_template", provider: "sub_template", started_at: null, duration_ms: null }))} nodes={[]} renderNode={() => null} />);
+    expect(screen.getByText("Sub-template")).toBeTruthy();
+    expect(screen.queryByText(/^sub_template$/)).toBeNull();
+  });
   it("agent 步骤显示真实执行者 provider · agent，不显示类型标签", () => {
     render(
       <JobSection

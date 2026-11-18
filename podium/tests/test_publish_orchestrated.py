@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import create_template_for_test, make_session, running_podium, wait_turn_terminal
 from podium.conductor.jobs import JobOutcome
+from podium.deep_json import dumps_deep, loads_deep
 
 
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
@@ -134,8 +136,30 @@ class ScriptedRunner:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, _ = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, _ = await create_template_for_test(pod, body)
     assert status == 201
+
+
+def deeply_embedded_template(depth: int) -> dict:
+    """Build a saved execution snapshot with nested embedded sub-templates."""
+    body = {
+        "name": "leaf",
+        "entry": "run",
+        "steps": {"run": {"provider": "fake", "config": "run"}},
+    }
+    for index in range(depth):
+        body = {
+            "name": f"level_{index}",
+            "entry": "child",
+            "steps": {
+                "child": {
+                    "type": "sub_template",
+                    "template_ref": body["name"],
+                    "template": body,
+                }
+            },
+        }
+    return body
 
 
 async def wait_turn(store, turn_id: str) -> dict:
@@ -155,6 +179,43 @@ def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> S
 
 
 # ---- Publish body conductor_template ----
+
+
+@pytest.mark.asyncio
+async def test_deep_template_snapshot_publishes_and_resumes(podium_config, tmp_path) -> None:
+    """Publish and restart recovery both accept a 1200-level execution snapshot."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = deeply_embedded_template(1200)
+        pod.turn_manager._engine.run_turn = AsyncMock()  # noqa: SLF001 - isolate persistence
+        pod.turn_manager._engine.resume_turn = AsyncMock()  # noqa: SLF001 - inspect recovery
+
+        active = await pod.turn_manager.publish_orchestrated_turn(
+            session_id=session_id,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "run"}],
+            template_row={"name": template["name"], "body_json": dumps_deep(template)},
+        )
+        await active.task
+        row = await pod.store.get_turn(active.turn_id)
+        restored = loads_deep(row["template_json"])
+        for _ in range(1200):
+            restored = restored["steps"]["child"]["template"]
+        assert restored["name"] == "leaf"
+        status, detail = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{active.turn_id}"
+        )
+        assert status == 200
+        assert detail["steps_total"] == 1
+
+        await pod.store.update_turn(active.turn_id, status="running")
+        assert await pod.turn_manager.resume_orchestrated_turn(active.turn_id, "job_resume")
+        resumed = pod.turn_manager._orchestrations[active.turn_id]  # noqa: SLF001
+        await resumed.task
+        recovered = pod.turn_manager._engine.resume_turn.await_args.kwargs["template"]  # noqa: SLF001
+        for _ in range(1200):
+            recovered = recovered["steps"]["child"]["template"]
+        assert recovered["name"] == "leaf"
 
 
 @pytest.mark.asyncio
@@ -215,7 +276,7 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
                 "h": {"type": "human", "config": "等人工", "model": "acme/x"},
             },
         }
-        status, body = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
+        status, body = await create_template_for_test(pod, template)
         assert status == 400
         assert "a human step must not declare model" in body["error"]["message"]
 
@@ -408,9 +469,7 @@ async def test_write_time_provider_validation_and_no_publish_check(podium_config
                 "b": {"config": "做 B"},
             },
         }
-        status, body = await http_json(
-            "POST", f"{pod.base_url}/api/templates", json=no_provider_template
-        )
+        status, body = await create_template_for_test(pod, no_provider_template)
         assert status == 400
         assert body["error"]["code"] == "template_invalid"
         assert "provider" in body["error"]["message"]

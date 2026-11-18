@@ -139,18 +139,17 @@ def test_seen_human_requests_guards_resend_only() -> None:
     assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_1") is True
 
 
-# ---- the two-phase declared wait (input_values, Issue #219) ----
+# ---- the two-phase declared wait (input_prompts) ----
 
 
 def test_declared_waiting_request_marks_choice_phase() -> None:
-    """A step declaring input_values carries phase="choice" in its wait payload; a
+    """A step declaring input_prompts carries phase="choice" in its wait payload; a
     single-phase step (with or without an enum) carries no phase field."""
     two_phase = declared_waiting_request(
         {
             "type": "human",
             "config": "请确认",
-            "input_values": ["驳回"],
-            "input_config": "请补充意见",
+            "input_prompts": {"驳回": "请补充意见"},
             "outputs": [
                 {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
             ],
@@ -177,15 +176,14 @@ def test_declared_waiting_request_marks_choice_phase() -> None:
 
 
 def test_followup_input_request_reuses_snapshot_and_appends_verdict() -> None:
-    """The follow-up payload: free-text form (options empty) titled by input_config,
+    """The follow-up payload uses the prompt assigned to the chosen verdict,
     the stored phase-1 snapshot kept verbatim plus one block for the picked verdict
     (no artifact re-read — the phase-1 snapshot read was consuming), and the verdict
     recorded for the submit endpoint."""
     step = {
         "type": "human",
         "config": "请确认",
-        "input_values": ["驳回"],
-        "input_config": "请补充驳回意见",
+        "input_prompts": {"驳回": "请补充驳回意见"},
         "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
     }
     followup = declared_followup_input_request(
@@ -218,7 +216,7 @@ def test_waiting_request_view_exposes_phase_when_present() -> None:
     # inputs block, not this field)
     followup = declared_followup_input_request(
         {
-            "input_config": "t",
+            "input_prompts": {"a": "t"},
             "outputs": [{"name": "v", "format": {"type": "enum", "values": ["a"]}}],
         },
         verdict="a",

@@ -10,6 +10,7 @@ import { OfflineNotice } from "../../features/settings/OfflineNotice";
 import type { FixtureHealth } from "../../features/settings/hooks";
 import { useServersHealth } from "../../features/settings/hooks";
 import { deleteTemplate, listTemplates } from "../../lib/api/templates";
+import { ApiError } from "../../lib/api/request";
 import type { Template } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { formatSessionTime } from "../../lib/format";
@@ -81,7 +82,7 @@ export function TemplatesPage() {
     queryKey: queryKeys.templates(activeServer?.id ?? ""),
     enabled: fixtureTemplates === null && online && activeServer !== null,
     staleTime: 5_000,
-    queryFn: () => listTemplates(activeServer!, { limit: 200 }),
+    queryFn: () => listTemplates(activeServer!),
   });
 
   const rows: TemplateRow[] =
@@ -93,16 +94,20 @@ export function TemplatesPage() {
 
   const [confirming, setConfirming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const remove = async (name: string) => {
     if (!activeServer || deleting) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       await deleteTemplate(activeServer, name);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(activeServer.id) });
+      setConfirming(null);
+    } catch (error) {
+      setDeleteError(error instanceof ApiError ? `${error.code} · ${error.message}` : String(error));
     } finally {
       setDeleting(false);
-      setConfirming(null);
     }
   };
 
@@ -123,10 +128,10 @@ export function TemplatesPage() {
         <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
         {/* 走查批 G14：列内只显示纯计数，「数量 / 上限」的旧写法被读成
             「第 n 个 / 共 16 个」；上限挪到列头 tooltip（画布状态栏校验同口径） */}
-        <span className={`${styles.cellSteps} text-field-label`} title="steps · capacity 16">
+        <span className={`${styles.cellSteps} text-field-label`}>
           STEPS
         </span>
-        <span className={`${styles.cellRules} text-field-label`} title="rules · capacity 64">
+        <span className={`${styles.cellRules} text-field-label`}>
           RULES
         </span>
         <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
@@ -163,7 +168,7 @@ export function TemplatesPage() {
                   icon="trash-2"
                   size={13}
                   label={`delete ${row.name}`}
-                  onClick={() => setConfirming(row.name)}
+                  onClick={() => { setDeleteError(null); setConfirming(row.name); }}
                 />
               </span>
             </div>
@@ -177,13 +182,14 @@ export function TemplatesPage() {
       {/* 删除确认（Issue #87：行内确认条改弹窗）。DELETE /api/templates/{name} 是服务端物理删除 */}
       <ConfirmModal
         open={confirming !== null}
-        onClose={() => setConfirming(null)}
+        onClose={() => { setConfirming(null); setDeleteError(null); }}
         title="DELETE TEMPLATE"
         onConfirm={() => {
           if (confirming !== null) void remove(confirming);
         }}
       >
         Template "{confirming ?? ""}" will be permanently deleted from the server. This cannot be undone.
+        {deleteError && <p role="alert">{deleteError}</p>}
       </ConfirmModal>
     </div>
   );

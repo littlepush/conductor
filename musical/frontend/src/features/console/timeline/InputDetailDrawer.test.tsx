@@ -514,6 +514,21 @@ describe("InputDetailDrawer 增量链式补读", () => {
 });
 
 describe("InputDetailDrawer 关闭与焦点", () => {
+  it("closes when the backdrop is clicked but stays open when the drawer is clicked", async () => {
+    listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
+    const onClose = vi.fn();
+    render(<InputDetailDrawer job={makeJob()} server={server} sessionId="cs_1" turnId="tn_1" onClose={onClose} />);
+    const dialog = await screen.findByRole("dialog");
+    const backdrop = dialog.parentElement;
+    expect(backdrop).not.toBeNull();
+
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(backdrop!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("Esc 关闭抽屉并把焦点还给打开前的元素", async () => {
     listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
     const onClose = vi.fn();

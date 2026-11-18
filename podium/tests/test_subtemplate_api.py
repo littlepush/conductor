@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from uuid import uuid4
 
 import aiohttp
 import pytest
@@ -17,6 +18,44 @@ from podium.conductor.subtemplate import TemplateRefMissing
 
 
 async def request_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
+    """Translate legacy test calls to the atomic template write contract."""
+    marker = "/api/templates"
+    if marker in url and not url.endswith("/validate") and not url.endswith("/save"):
+        prefix, suffix = url.split(marker, 1)
+        base = prefix + marker
+        if method == "POST" and suffix == "":
+            url = f"{base}/save"
+            kwargs = {
+                "json": {
+                    "request_id": str(uuid4()),
+                    "original_name": None,
+                    "original": None,
+                    "body": kwargs.get("json"),
+                    "canvas": None,
+                }
+            }
+        elif method in {"PUT", "DELETE"} and suffix:
+            name = suffix.removeprefix("/")
+            status, current = await request_json("GET", f"{base}/{name}")
+            if status != 200:
+                return status, current
+            original = {"body": current["body"], "canvas": current.get("canvas")}
+            if method == "PUT":
+                method = "POST"
+                url = f"{base}/save"
+                kwargs = {
+                    "json": {
+                        "request_id": str(uuid4()),
+                        "original_name": name,
+                        "original": original,
+                        "body": kwargs.get("json"),
+                        "canvas": current.get("canvas"),
+                    }
+                }
+            else:
+                method = "POST"
+                url = f"{base}/delete"
+                kwargs = {"json": {"request_id": str(uuid4()), "name": name, "original": original}}
     async with aiohttp.ClientSession() as session, session.request(method, url, **kwargs) as resp:
         body = await resp.json()
         return resp.status, body
@@ -148,6 +187,57 @@ async def publish(pod, tmp_path, template: str, text: str = "develop") -> tuple[
 
 
 @pytest.mark.asyncio
+async def test_large_templates_validate_save_update_and_execute(podium_config, tmp_path) -> None:
+    """Flat and repeated child templates can exceed sixteen steps through the API."""
+    child = {
+        "name": "LargeChild",
+        "entry": "s0",
+        "steps": {
+            f"s{index}": {
+                "provider": "fake",
+                "config": "work",
+                "routing": [{"when": True, "to": f"s{index + 1}" if index < 16 else "end"}],
+            }
+            for index in range(17)
+        },
+    }
+    parent = {
+        "name": "LargeParent",
+        "entry": "first",
+        "steps": {
+            "first": {
+                "type": "sub_template",
+                "template_ref": "LargeChild",
+                "routing": [{"when": True, "to": "second"}],
+            },
+            "second": {"type": "sub_template", "template_ref": "LargeChild"},
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        for template in (child, parent):
+            status, report = await request_json("POST", f"{base}/validate", json=template)
+            assert status == 200
+            assert report["errors"] == []
+            assert report["issues"] == []
+            status, _ = await request_json("POST", base, json=template)
+            assert status == 201
+        # Updating the child also checks every referencing parent.
+        child["steps"]["s0"]["config"] = "updated work"
+        for template in (child, parent):
+            status, _ = await request_json("PUT", f"{base}/{template['name']}", json=template)
+            assert status == 200
+        install_runner(pod, {}, {})
+        status, body = await publish(pod, tmp_path, "LargeParent")
+        assert status == 202
+        row = await wait_turn(pod.store, body["turn_id"])
+        assert row["status"] == "completed"
+        snapshot = json.loads(row["template_json"])
+        for step in snapshot["steps"].values():
+            assert len(step["template"]["steps"]) == 17
+
+
+@pytest.mark.asyncio
 async def test_parent_rejects_missing_reference_and_bad_mappings(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
@@ -165,30 +255,23 @@ async def test_parent_rejects_missing_reference_and_bad_mappings(podium_config) 
         broken_child["inputs"] = ["task", "extra"]
         status, body = await request_json("PUT", f"{base}/CodeReview", json=broken_child)
         assert status == 400 and "FeatureDevelop" in body["error"]["message"]
-        # deleting the child leaves the stored parent with a dangling name
-        status, _ = await request_json("DELETE", f"{base}/CodeReview")
-        assert status == 200
-        # recreating the name with a body the parent cannot map is rejected
-        status, body = await request_json("POST", base, json=broken_child)
-        assert status == 400 and "FeatureDevelop" in body["error"]["message"]
-        # recreating it with the matching body completes the reference again
-        status, _ = await request_json("POST", base, json=CHILD)
-        assert status == 201
+        # a referenced template cannot be deleted
+        status, body = await request_json("DELETE", f"{base}/CodeReview")
+        assert status == 409 and body["error"]["code"] == "template_in_use"
         status, _ = await request_json("PUT", f"{base}/FeatureDevelop", json=PARENT)
         assert status == 200
 
 
 @pytest.mark.asyncio
-async def test_delete_allows_dangling_but_task_acceptance_rejects(podium_config, tmp_path) -> None:
+async def test_delete_rejects_referenced_template(podium_config, tmp_path) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
         await request_json("POST", base, json=CHILD)
         await request_json("POST", base, json=PARENT)
-        # deleting the referenced template is allowed (the parent keeps the name)
-        status, deleted = await request_json("DELETE", f"{base}/CodeReview")
-        assert status == 200
-        status, body = await publish(pod, tmp_path, "FeatureDevelop")
-        assert status == 400 and body["error"]["code"] == "template_ref_missing"
+        status, body = await request_json("DELETE", f"{base}/CodeReview")
+        assert status == 409
+        assert body["error"]["code"] == "template_in_use"
+        assert body["error"]["details"]["references"][0]["step_id"] == "work"
 
 
 @pytest.mark.asyncio
@@ -238,6 +321,7 @@ async def test_edits_after_accept_do_not_affect_the_running_task(podium_config, 
         snapshot_before = json.loads(row["template_json"])["steps"]["work"]["template"]
         # deleting the referenced template after completion changes nothing
         # about the finished task; the snapshot keeps its embedded copy
+        await request_json("DELETE", f"{base}/FeatureDevelop")
         await request_json("DELETE", f"{base}/CodeReview")
         row_after = await pod.store.get_turn(turn_id)
         assert (
@@ -280,6 +364,7 @@ async def test_queue_freezes_the_expanded_snapshot(podium_config, tmp_path) -> N
         frozen = json.loads(queued_rows[0]["template_json"])
         assert isinstance(frozen["steps"]["work"].get("template"), dict)
         # the referenced template is deleted while the task waits
+        await request_json("DELETE", f"{base}/FeatureDevelop")
         await request_json("DELETE", f"{base}/CodeReview")
         # reinstall the scripted runner BEFORE releasing the blocker, so the
         # dequeued turn cannot start on the blocking runner
@@ -391,9 +476,9 @@ async def test_revalidation_ignores_unrelated_dangling_references(podium_config)
         }
         status, _ = await request_json("POST", base, json=parent)
         assert status == 201
-        # deleting one leaves the parent with a dangling name (allowed)
-        status, _ = await request_json("DELETE", f"{base}/Other")
-        assert status == 200
+        # both referenced children remain protected
+        status, body = await request_json("DELETE", f"{base}/Other")
+        assert status == 409 and body["error"]["code"] == "template_in_use"
         # an unrelated edit of the other referenced template still succeeds
         edited = json.loads(json.dumps(CHILD))
         edited["steps"]["coding"]["config"] = "changed wording"

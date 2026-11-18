@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from podium.conductor.turn_exit import ABNORMAL_EXIT_HUMAN_REQUEST, classify_turn_exit
+from podium.deep_json import loads_deep
 
 logger = logging.getLogger("podium.resume")
 
@@ -63,8 +64,6 @@ SUPPORTED_ON_ABNORMAL_EXIT_MODES = (ON_ABNORMAL_EXIT_RESTART, ON_ABNORMAL_EXIT_R
 
 # The continuation chain length cap (configurable at the template level; default 3)
 DEFAULT_MAX_RESUME_DEPTH = 3
-# The value range of the continuation chain length cap (the static validation admits against this range)
-MAX_RESUME_DEPTH_RANGE = (1, 10)
 
 
 def resolve_on_abnormal_exit(template: dict) -> str:
@@ -242,18 +241,42 @@ def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
     return str(job.get("status") or "") == "completed"
 
 
+def _sub_template_call_namespace(
+    job: dict[str, Any], activation_rows: list[dict[str, Any]]
+) -> str | None:
+    """Return the call namespace started by one sub-template parent job."""
+    job_id = str(job.get("job_id") or "")
+    step_id = str(job.get("step_id") or "")
+    prefix = f"{step_id}#"
+    if not job_id or not step_id:
+        return None
+    for row in activation_rows:
+        if str(row.get("source_job_id") or "") != job_id:
+            continue
+        target = str(row.get("target_step_id") or "")
+        if not target.startswith(prefix):
+            continue
+        call_ordinal, separator, _child_step = target[len(prefix) :].partition("#")
+        if call_ordinal and separator:
+            return f"{prefix}{call_ordinal}"
+    return None
+
+
 async def find_disconnected_steps(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
 ) -> tuple[list[str], list[str]]:
     """Derive the broken steps: (start steps, extra start steps) — ([], []) when not continuable.
 
-    The primary reading (unchanged behavior): the start step = the first
+    The primary reading: the start step = the first
     continuable target of unconsumed pending activations (registration order),
-    else the last step job whose goal was not reached and that still has a
-    follow-up path (the T2-split extension and the for_each same-entry rule
-    live here). The remaining pending targets are NOT part of the plan — the
-    engine's pending-activation restore path re-enters them with their
-    arrival payloads (decision #21).
+    else the job that recorded a human-request close, or the last step job for
+    other abnormal endings. The selected job must still have a follow-up path.
+    When a human-request job is terminal, another unfinished step with a
+    follow-up path becomes the start instead (the T2-split extension and the
+    for_each same-entry rule live here). The remaining pending targets are NOT
+    part of the plan — the engine's
+    pending-activation restore path re-enters them with their arrival payloads
+    (decision #21).
 
     extra_starts (Task #235): the OTHER steps whose last job did not reach its
     goal — the entered-but-unfinished branches of an interrupted parallel
@@ -274,66 +297,91 @@ async def find_disconnected_steps(
             break
     jobs = await store.list_jobs_by_turn(prev_turn["turn_id"])
     step_jobs = [job for job in jobs if job.get("kind") == "step"] or jobs
-    if start is None and step_jobs:
-        # 2) The existing reading: the last step job's goal was not reached and it
-        # still has a follow-up path (the for_each same-entry rule short-circuits
-        # the goal / follow-up checks)
-        last = step_jobs[-1]
-        last_sid = str(last.get("step_id") or "")
-        last_resolved = _continuable_step(template, last_sid)
-        last_type = last_resolved[1].get("type") if last_resolved else None
-        if last_type == "for_each" or (
-            last_sid
-            and has_outgoing_transition(template, last_sid)
-            and not goal_reached(last, exit_kind)
+    human_request_jobs = (
+        [job for job in step_jobs if job.get("stop_reason") == ABNORMAL_EXIT_HUMAN_REQUEST]
+        if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST
+        else []
+    )
+    human_request_job_ids = {str(job.get("job_id") or "") for job in human_request_jobs}
+    if start is None:
+        # 2) Human-request turns select the job that persisted the request.
+        # Other abnormal endings retain the existing last-job reading. The
+        # for_each same-entry rule short-circuits the goal / follow-up checks.
+        primary = None
+        if human_request_jobs:
+            primary = human_request_jobs[-1]
+        elif step_jobs and exit_kind != ABNORMAL_EXIT_HUMAN_REQUEST:
+            primary = step_jobs[-1]
+        primary_sid = str((primary or {}).get("step_id") or "")
+        primary_resolved = _continuable_step(template, primary_sid)
+        primary_type = primary_resolved[1].get("type") if primary_resolved else None
+        if primary is not None and (
+            primary_type == "for_each"
+            or (
+                primary_sid
+                and has_outgoing_transition(template, primary_sid)
+                and not goal_reached(primary, exit_kind)
+            )
         ):
-            start = last_sid
+            start = primary_sid
+        if start is None and exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST:
+            # A terminal question cannot continue itself, but it must not hide
+            # another interrupted branch that can still make progress.
+            for job in reversed(step_jobs):
+                job_id = str(job.get("job_id") or "")
+                if job_id in human_request_job_ids or str(job.get("status") or "") == "completed":
+                    continue
+                step_id = str(job.get("step_id") or "")
+                resolved = _continuable_step(template, step_id)
+                step_type = resolved[1].get("type") if resolved else None
+                if step_type == "for_each" or (
+                    step_id and has_outgoing_transition(template, step_id)
+                ):
+                    start = step_id
+                    break
     if start is None:
         # Not continuable at all (no broken step): restart, exactly as before —
         # extras alone never rescue a turn the primary reading gave up on
         return [], []
     # 3) The other broken branches (Task #235): last job per step, not completed,
-    # follow-up path still declared; order follows job seq. The criterion is the
-    # plain completed status — NOT goal_reached: the human-request special case
-    # (completed but the goal was not reached) belongs to the asking job, which
-    # the primary reading already picks as the start; applying it to siblings
-    # would re-run every step that had finished before the question
+    # follow-up path still declared; order follows job seq. A human-request turn
+    # also includes the job whose own stop reason records that request, even when
+    # a pending activation from another branch became the primary start. Other
+    # completed siblings remain excluded.
     last_by_step: dict[str, dict[str, Any]] = {}
     for job in step_jobs:
         sid = str(job.get("step_id") or "")
         if sid:
             last_by_step[sid] = job
-    extras: list[str] = []
+    candidates: list[tuple[str, dict[str, Any], tuple[dict, dict] | None]] = []
     for sid, job in last_by_step.items():
         if sid == start or not has_outgoing_transition(template, sid):
             continue
         resolved = _continuable_step(template, sid)
         if resolved is not None and resolved[1].get("type") == "for_each":
             continue
-        if str(job.get("status") or "") == "completed":
+        is_human_request_job = str(job.get("job_id") or "") in human_request_job_ids
+        if str(job.get("status") or "") == "completed" and not is_human_request_job:
             continue
-        if (
-            resolved is not None
-            and resolved[1].get("type") == "sub_template"
-            and (
-                any(
-                    other != sid
-                    and other.startswith(f"{sid}#")
-                    and str(last_by_step[other].get("status") or "") != "completed"
-                    for other in last_by_step
-                )
-                or any(
-                    row.get("state") == "pending"
-                    and str(row.get("target_step_id") or "").startswith(f"{sid}#")
-                    for row in rows
-                )
-            )
-        ):
-            # A sub-template step whose call broke inside is continued through
-            # its broken child step or its still-pending completion step (the
-            # primary start or another extra); re-entering the step would
-            # restart the call on top of it
-            continue
+        candidates.append((sid, job, resolved))
+
+    recovered_steps = {start}
+    recovered_steps.update(sid for sid, _job, _resolved in candidates)
+    recovered_steps.update(
+        str(row.get("target_step_id") or "") for row in rows if row.get("state") == "pending"
+    )
+    extras: list[str] = []
+    for sid, job, resolved in candidates:
+        if resolved is not None and resolved[1].get("type") == "sub_template":
+            call_namespace = _sub_template_call_namespace(job, rows)
+            if call_namespace is not None and any(
+                step_id.startswith(f"{call_namespace}#") for step_id in recovered_steps
+            ):
+                # This exact call continues through one of its child steps or
+                # its pending return step. Starting its parent job again would
+                # create another call. A different call at the same parent
+                # position remains an extra start.
+                continue
         extras.append(sid)
     return [start], extras
 
@@ -372,7 +420,7 @@ async def decide_resume(
         raise ResumeUnavailable("The previous turn has no template snapshot. Start a new session.")
     # Saved declarations already passed write-time validation. Continuation uses
     # the execution's copy, including its resume policy, never the edited catalog entry.
-    template = json.loads(raw)
+    template = loads_deep(raw)
     if (
         not ignore_mode_declaration
         and resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME

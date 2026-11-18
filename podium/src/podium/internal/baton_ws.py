@@ -38,6 +38,7 @@ from podium import __version__
 from podium.aggregator import AggregatedMessage, message_origin
 from podium.appkeys import (
     KEY_BUS,
+    KEY_CONFIG,
     KEY_STORE,
     KEY_TURN_MANAGER,
     KEY_WS_BATON_CONNS,
@@ -54,6 +55,8 @@ from podium.conductor.human_request import (
     waiting_request_payload,
 )
 from podium.conductor.renderer import build_prompt_display_copy
+from podium.conductor.subtemplate import resolve_step
+from podium.deep_json import loads_deep
 from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
 from podium.serializers import job_api_view, message_to_api
@@ -64,8 +67,6 @@ logger = logging.getLogger("podium.baton_ws")
 
 # Protocol v1 (constants of the same source as baton events.py; podium does not import the baton package)
 PROTOCOL_VERSION = 1
-# The per-frame cap (protocol §1): explicitly configured to 16 MiB (the aiohttp default of 4 MiB silently drops large frames)
-WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 # The wait timeout of the attach first frame
 ATTACH_TIMEOUT = 10.0
 # The WS close code of a rejected attach (policy violation)
@@ -106,7 +107,10 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
     # finally 在事件排干之后显式 close——"baton 的 close 握手返回"从此等于
     # "事件已全部持久化"（协议 §2.11 的优雅关闭语义；自动应答会让 baton
     # 在尾部事件写库前就继续走进程退出对账）
-    ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE, autoclose=False)
+    ws = web.WebSocketResponse(
+        max_msg_size=request.app[KEY_CONFIG].websocket_max_message_bytes or 0,
+        autoclose=False,
+    )
     await ws.prepare(request)
     conn = BatonConnection(ws=ws)
     # Register in the shutdown registry: added once ws.prepare() succeeds (covering the not-yet-attached waiting period), removed in the finally below
@@ -349,11 +353,13 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> str:
     if turn_row is None or not turn_row.get("template_json"):
         return SIMPLE_TURN_ON_HUMAN_REQUEST
     try:
-        body = json.loads(turn_row["template_json"])
+        body = loads_deep(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
         return ON_HUMAN_REQUEST_TERMINATE
-    steps = body.get("steps") if isinstance(body, dict) else None
-    step = steps.get(job_row["step_id"]) if isinstance(steps, dict) else None
+    step_id = job_row.get("step_id")
+    step = None
+    if isinstance(body, dict) and isinstance(step_id, str):
+        _, step = resolve_step(body, step_id)
     if not isinstance(step, dict):
         return ON_HUMAN_REQUEST_TERMINATE
     return resolve_on_human_request(step)

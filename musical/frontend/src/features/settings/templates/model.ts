@@ -28,6 +28,7 @@ export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
 export type OnHumanRequest = "terminate" | "pause";
 export type OnAbnormalExit = "restart" | "resume";
+export type NumericDraft = number | string | null;
 
 export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "object";
 
@@ -37,9 +38,9 @@ export interface FormatSchema {
   values?: string[];
   /** Object field names. Object outputs cannot be used as routing conditions. */
   fields?: string[];
-  min?: number | null;
-  max?: number | null;
-  maxLength?: number | null;
+  min?: NumericDraft;
+  max?: NumericDraft;
+  maxLength?: NumericDraft;
   /** List element schema: four scalar types only, without nested lists. */
   items?: FormatSchema | null;
   instruction?: string;
@@ -91,7 +92,7 @@ export interface BranchDraft {
 /** A loop detector declares watch and limit, and produces the built-in boolean loop without an outputs declaration. */
 export interface LoopDetectorSpec {
   watch: string;
-  limit: number;
+  limit: number | string;
 }
 
 /** One ordered provider candidate. provider is required; null/undefined overrides use provider defaults. The first candidate executes first. */
@@ -158,12 +159,10 @@ export interface StepDraft {
   /** Ordered candidates for an agent step. New drafts write either this list or the singular fields. Existing mixed syntax remains unchanged until explicitly edited. */
   providers?: ProviderCandidate[];
   workdir?: string;
-  timeoutSeconds?: number | null;
+  timeoutSeconds?: NumericDraft;
   defaultValue?: string | null;
-  /** Human follow-up input: selected values from the first enum require additional
-   * text, using inputConfig as the follow-up prompt. Empty means single-phase. */
-  inputValues?: string[];
-  inputConfig?: string;
+  /** Human follow-up input prompts keyed by values from the single enum output. */
+  inputPrompts?: Record<string, string>;
   /** Loop detector declaration: watch and limit. */
   detector?: LoopDetectorSpec;
   /** List artifact read by a for_each step. */
@@ -181,7 +180,7 @@ export interface StepDraft {
   /** Consumption of the built-in raw response; defaults to always and is independent of custom outputs. */
   stepResponseConsume?: OutputConsume;
   /** Repair retries after the initial attempt, from 0 through 2 (§6.5). */
-  formatRetries?: number;
+  formatRetries?: number | string;
   onHumanRequest?: OnHumanRequest;
   join?: JoinMode;
   mode?: RunMode;
@@ -203,10 +202,10 @@ export interface TemplateDraft {
   /** Declaration order follows key order in the body.steps object. */
   steps: StepDraft[];
   finalResponse: FinalResponse;
-  timeoutSeconds: number | null;
-  maxParallel: number | null;
+  timeoutSeconds: NumericDraft;
+  maxParallel: NumericDraft;
   onAbnormalExit: OnAbnormalExit;
-  maxResumeDepth: number | null;
+  maxResumeDepth: NumericDraft;
   formatter: FormatterDraft | null;
   extra: Record<string, unknown>;
 }
@@ -220,6 +219,8 @@ export interface SignalEntry {
   kind: "enum" | "number" | "boolean" | "string" | "list";
   /** Enum domain; null for other output types. */
   enumValues: string[] | null;
+  /** Scalar element type used by list condition operands. */
+  itemKind?: "enum" | "number" | "boolean" | "string";
 }
 
 /** Signals available to this step's routing conditions. */
@@ -237,7 +238,14 @@ export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
     signals.push({
       name: entry.name,
       kind: entry.format.type,
-      enumValues: entry.format.type === "enum" ? (entry.format.values ?? []) : null,
+      enumValues: entry.format.type === "enum"
+        ? (entry.format.values ?? [])
+        : entry.format.type === "list" && entry.format.items?.type === "enum"
+          ? (entry.format.items.values ?? [])
+          : null,
+      ...(entry.format.type === "list" && entry.format.items && entry.format.items.type !== "list" && entry.format.items.type !== "object"
+        ? { itemKind: entry.format.items.type }
+        : {}),
     });
   }
   return signals;
@@ -397,7 +405,7 @@ const WIRE_FIELDS: Record<string, string[]> = {
   templateRef: ["template_ref"], inputBindings: ["inputs"],
   thoughtLevel: ["thought_level"], extraInputs: ["extra_inputs"],
   timeoutSeconds: ["timeout_seconds"], defaultValue: ["default_value"],
-  inputValues: ["input_values"], inputConfig: ["input_config"],
+  inputPrompts: ["input_prompts", "input_values", "input_config"],
   conversationScope: ["conversation_scope"], formatRetries: ["format_retries"],
   onHumanRequest: ["on_human_request"], stepResponseConsume: ["step_response"],
   detector: ["watch", "limit"],
@@ -410,20 +418,56 @@ function editedSource(source: SourceState | undefined, patch: object): SourceSta
   return { ...source, edited: [...new Set([...(source.edited ?? []), ...edited])] };
 }
 
+function firstEnumValuesForDraft(outputs: OutputEntry[]): string[] {
+  const entry = outputs.find((output) => output.format.type === "enum");
+  return entry?.format.values ?? [];
+}
+
 /** Apply a form edit, including an explicit choice equal to its display default. */
 export function patchStepDraft(step: StepDraft, patch: Partial<StepDraft>): StepDraft {
   if (patch.type && patch.type !== step.type && (patch.type === "sub_template" || step.type === "sub_template")) {
-    patch = { config: "", extraInputs: [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
+    patch = { config: "", extraInputs: ["agent", "human", "sub_template"].includes(patch.type) ? step.extraInputs : [], outputs: ["agent", "sub_template"].includes(patch.type) ? step.outputs : [], provider: undefined, providers: undefined,
       agent: null, model: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: undefined,
       formatRetries: ["agent", "sub_template"].includes(patch.type) ? step.formatRetries : undefined, onHumanRequest: undefined, conversationScope: undefined,
-      items: undefined, detector: undefined, defaultValue: undefined, inputValues: undefined,
-      inputConfig: undefined, templateRef: undefined, inputBindings: undefined, ...patch };
+      items: undefined, detector: undefined, defaultValue: undefined, inputPrompts: undefined,
+      templateRef: undefined, inputBindings: undefined, ...patch };
     // Mark all source keys so forbidden historical fields cannot survive a deliberate type change.
     const raw = asRecord(step.source?.raw);
     const common = new Set(["routing", "join", "mode", "step_response"]);
     const extra = Object.fromEntries(Object.entries(step.extra).filter(([key]) => common.has(key)));
     step = { ...step, extra, source: step.source ? { ...step.source,
       edited: [...new Set([...(step.source.edited ?? []), ...Object.keys(raw)])] } : undefined };
+  }
+  if (patch.outputs && step.type === "human") {
+    const previousValues = firstEnumValuesForDraft(step.outputs);
+    const nextValues = firstEnumValuesForDraft(patch.outputs);
+    // A row edit replaces one value in place. Deletion and reordering must
+    // never transfer a prompt or default to the value now occupying that row.
+    const changedIndexes = previousValues.flatMap((value, index) => value !== nextValues[index] ? [index] : []);
+    const renameIndex = previousValues.length === nextValues.length && changedIndexes.length === 1
+      ? changedIndexes[0] : undefined;
+    const renamedFrom = renameIndex === undefined ? undefined : previousValues[renameIndex];
+    const renamedTo = renameIndex === undefined ? undefined : nextValues[renameIndex];
+    if (step.inputPrompts && patch.inputPrompts === undefined) {
+      const prompts: Record<string, string> = {};
+      for (const value of nextValues) {
+        const prompt = step.inputPrompts[value] ?? (value === renamedTo && renamedFrom !== undefined
+          ? step.inputPrompts[renamedFrom] : undefined);
+        if (prompt !== undefined) prompts[value] = prompt;
+      }
+      patch = { ...patch, inputPrompts: prompts };
+    }
+    if (step.defaultValue != null && patch.defaultValue === undefined) {
+      const defaultValue = step.defaultValue === renamedFrom ? renamedTo : step.defaultValue;
+      patch = { ...patch, defaultValue: defaultValue !== undefined && nextValues.includes(defaultValue) ? defaultValue : null };
+    }
+  }
+  if (step.type === "human" && patch.inputPrompts) {
+    // Editing a visible choice also removes stale selections from older drafts.
+    const values = firstEnumValuesForDraft(patch.outputs ?? step.outputs);
+    patch = { ...patch, inputPrompts: Object.fromEntries(
+      Object.entries(patch.inputPrompts).filter(([value]) => values.includes(value)),
+    ) };
   }
   const source = editedSource(step.source, patch);
   const next = { ...step, ...patch, source };
@@ -456,7 +500,7 @@ function parseProviderCandidate(raw: unknown): ProviderCandidate {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_values, input_config, step_response, ...rest } =
+  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_prompts, input_values, input_config, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "sub_template" ? "sub_template" : type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
@@ -490,8 +534,11 @@ function parseStep(id: string, raw: unknown): StepDraft {
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     defaultValue: typeof default_value === "string" ? default_value : null,
-    inputValues: Array.isArray(input_values) ? asStringList(input_values) : undefined,
-    inputConfig: typeof input_config === "string" ? input_config : undefined,
+    inputPrompts: input_prompts && typeof input_prompts === "object" && !Array.isArray(input_prompts)
+      ? Object.fromEntries(Object.entries(input_prompts).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+      : Array.isArray(input_values) && typeof input_config === "string"
+        ? Object.fromEntries(asStringList(input_values).map((value) => [value, input_config]))
+        : undefined,
     detector:
       stepType === "loop_count_detector"
         ? parseDetector({ watch, limit })
@@ -554,18 +601,43 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Convert operand text by output type. Empty or invalid numeric text remains unchanged for server validation; boolean text becomes a boolean. */
-function typedOperand(text: string, kind: SignalEntry["kind"] | undefined): string | number | boolean {
-  if (kind === "number") {
-    if (text.trim() === "") return text;
-    const parsed = Number(text);
-    return Number.isFinite(parsed) ? parsed : text;
+function canonicalDecimal(text: string): string | null {
+  const match = text.trim().match(/^([+-]?)([0-9]+)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?$/);
+  if (!match) return null;
+  const negative = match[1] === "-";
+  const fraction = match[3] ?? "";
+  let digits = `${match[2]}${fraction}`.replace(/^0+/, "");
+  let exponent = Number(match[4] ?? "0") - fraction.length;
+  if (digits === "") return "0";
+  while (digits.endsWith("0")) {
+    digits = digits.slice(0, -1);
+    exponent += 1;
   }
-  if (kind === "boolean") return text === "true";
+  return `${negative ? "-" : ""}${digits}e${exponent}`;
+}
+
+/** Parse only when JavaScript can serialize the same decimal value back to JSON. */
+export function parseLosslessNumber(text: string): number | string {
+  if (text.trim() === "") return text;
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) return text;
+  return canonicalDecimal(text) === canonicalDecimal(String(parsed)) ? parsed : text;
+}
+
+function typedOperand(
+  text: string,
+  kind: Exclude<SignalEntry["kind"], "list"> | undefined,
+): string | number | boolean {
+  if (kind === "number") {
+    return parseLosslessNumber(text);
+  }
+  if (kind === "boolean") return text === "true" ? true : text === "false" ? false : text;
   return text;
 }
 
 function serializeAtom(atom: RoutingAtom, signalBy: Map<string, SignalEntry>): Record<string, unknown> {
-  const kind = signalBy.get(atom.output)?.kind;
+  const signal = signalBy.get(atom.output);
+  const kind = signal?.kind === "list" ? signal.itemKind : signal?.kind;
   if (atom.op === "in" || atom.op === "contains_any") {
     return { output: atom.output, op: atom.op, values: atom.values.map((value) => typedOperand(value, kind)) };
   }
@@ -618,6 +690,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     record.type = "sub_template";
     record.template_ref = step.templateRef ?? "";
     if (step.inputBindings && Object.keys(step.inputBindings).length) record.inputs = { ...step.inputBindings };
+    if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
     if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
     if (step.join !== undefined) record.join = step.join;
     if (step.mode !== undefined) record.mode = step.mode;
@@ -644,13 +717,8 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.type === "agent" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   if (step.type === "human" && step.defaultValue != null) record.default_value = step.defaultValue;
-  // Human follow-up fields are written as a pair. Empty selections or prompts
-  // are omitted; the server reports incomplete pairs on save.
-  if (step.type === "human" && step.inputValues !== undefined && step.inputValues.length > 0) {
-    record.input_values = [...step.inputValues];
-  }
-  if (step.type === "human" && step.inputConfig !== undefined && step.inputConfig !== "") {
-    record.input_config = step.inputConfig;
+  if (step.type === "human" && step.inputPrompts && Object.keys(step.inputPrompts).length > 0) {
+    record.input_prompts = { ...step.inputPrompts };
   }
   if (step.type === "loop_count_detector" && step.detector) {
     record.watch = step.detector.watch;
@@ -721,7 +789,7 @@ export function stepTargetLine(step: StepDraft): string {
   if (step.type === "sub_template") return `Sub-template · ${step.templateRef || "Select a template"}`;
   if (step.type === "human") {
     // Mark human steps that request additional text after a selected choice.
-    return step.inputValues && step.inputValues.length > 0
+    return step.inputPrompts && Object.keys(step.inputPrompts).length > 0
       ? "type: human · choice+input"
       : "type: human";
   }

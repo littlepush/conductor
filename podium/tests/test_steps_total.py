@@ -19,7 +19,7 @@ import json
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import make_session, running_podium, update_template_for_test, wait_turn_terminal
 from podium.serializers import turn_to_api
 from test_publish_orchestrated import TEMPLATE, ScriptedRunner, create_template, install_runner
 
@@ -220,9 +220,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
                 "c": {"provider": "fake", "config": "做 C"},
             },
         }
-        status, _ = await http_json(
-            "PUT", f"{pod.base_url}/api/templates/demo-pipeline", json=revised
-        )
+        status, _ = await update_template_for_test(pod, "demo-pipeline", revised)
         assert status == 200
         status, second = await http_json(
             "POST",

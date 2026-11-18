@@ -23,6 +23,7 @@ import aiohttp
 import pytest
 
 from conftest import make_event, make_session, running_podium
+from podium.deep_json import dumps_deep
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 
@@ -278,7 +279,7 @@ async def open_orchestrated_job_turn(
         mode="orchestrated",
         auto_choose_enabled=auto_choose_enabled,
         template_name=template.get("name", "t"),
-        template_json=json.dumps(template, ensure_ascii=False),
+        template_json=dumps_deep(template),
     )
     await pod.store.insert_job(
         job_id=job_id,
@@ -1015,6 +1016,102 @@ async def test_human_request_uses_step_attribute(podium_config) -> None:
             assert frame["action"] == "terminate"
         finally:
             await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_human_request_reads_deep_template_snapshot(podium_config) -> None:
+    """Agent questions resolve step policy from snapshots deeper than the call stack."""
+    embedded = {
+        "name": "leaf",
+        "entry": "run",
+        "steps": {"run": {"provider": "fake", "config": "run"}},
+    }
+    for index in range(1200):
+        embedded = {
+            "name": f"nested_{index}",
+            "entry": "child",
+            "steps": {
+                "child": {
+                    "type": "sub_template",
+                    "template_ref": embedded["name"],
+                    "template": embedded,
+                }
+            },
+        }
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {"provider": "fake", "config": "c", "on_human_request": "terminate"},
+            "unused_nested_template": {
+                "type": "sub_template",
+                "template_ref": embedded["name"],
+                "template": embedded,
+            },
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/deep")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_deep"))
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "terminate"
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.parametrize("declare_pause", [True, False], ids=["declared", "default"])
+@pytest.mark.asyncio
+async def test_sub_template_human_request_uses_child_step_policy(
+    podium_config,
+    declare_pause: bool,
+) -> None:
+    """A namespaced child agent pauses for human input using its own step policy."""
+    child_step = {"provider": "fake", "config": "ask"}
+    if declare_pause:
+        child_step["on_human_request"] = "pause"
+    template = {
+        "name": "root",
+        "entry": "call",
+        "steps": {
+            "call": {
+                "type": "sub_template",
+                "template_ref": "child",
+                "template": {
+                    "name": "child",
+                    "entry": "ask",
+                    "steps": {"ask": child_step},
+                },
+            }
+        },
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(
+            pod,
+            session_id,
+            template,
+            step_id="call#1#ask",
+        )
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance=f"baton@test/sub-{declare_pause}")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_sub"))
+            await assert_no_command(ws, 0.5)
+        finally:
+            await close_ws(ws_session)
+
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
+        assert ctx.human_request["action"] == "pause"
 
 
 @pytest.mark.asyncio

@@ -76,6 +76,20 @@ async def read(
 
 
 @pytest.mark.asyncio
+async def test_artifact_byte_limit_can_be_increased_or_disabled(store: Store) -> None:
+    try:
+        artifacts_mod.configure_artifact_byte_limit(5)
+        with pytest.raises(artifacts_mod.ArtifactOverflow, match="PODIUM_MAX_ARTIFACT_BYTES"):
+            await write(store, "limited", "123456")
+        artifacts_mod.configure_artifact_byte_limit(10)
+        await write(store, "limited", "123456")
+        artifacts_mod.configure_artifact_byte_limit(None)
+        await write(store, "limited", "789012", update_mode="append")
+    finally:
+        artifacts_mod.configure_artifact_byte_limit(2 * 1024 * 1024)
+
+
+@pytest.mark.asyncio
 async def test_once_first_read_marks_cohort_and_members_reread(store: Store) -> None:
     """The first read (activation 3, with siblings 4/5 alive) returns the value and marks the
     cohort; the siblings and a same-activation rerun still see it."""

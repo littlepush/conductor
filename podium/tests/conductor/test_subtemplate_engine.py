@@ -10,6 +10,7 @@ broken child step.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -18,6 +19,7 @@ import pytest_asyncio
 from test_engine import FakeRunner, make_turn
 
 from podium.bus import Bus
+from podium.conductor import artifacts as artifacts_mod
 from podium.conductor.engine import Engine
 from podium.conductor.resume import decide_resume
 from podium.db import Database
@@ -30,7 +32,7 @@ async def store(tmp_path):
     db = Database(tmp_path / "sub.db")
     await db.connect()
     await db.init_schema()
-    s = Store(db.connection)
+    s = Store(db.connection, db.txn_connection)
     yield s
     await db.close()
 
@@ -286,6 +288,135 @@ async def test_child_final_response_becomes_the_step_response(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
+    """A child with no declared inputs receives the selected parent output on every agent step."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "find_problem",
+        "steps": {
+            "find_problem": {
+                "provider": "fake",
+                "config": "Find the problem",
+                "routing": [{"when": True, "to": "fix_code"}],
+            },
+            "fix_code": {
+                "type": "sub_template",
+                "template_ref": "Develop",
+                "extra_inputs": ["find_problem.step_response"],
+                "template": {
+                    "name": "Develop",
+                    "entry": "write_code",
+                    "steps": {
+                        "write_code": {
+                            "provider": "fake",
+                            "config": "Write code",
+                            "routing": [{"when": True, "to": "review_code"}],
+                        },
+                        "review_code": {"provider": "fake", "config": "Review code"},
+                    },
+                },
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "find_problem", (["The defect is in the parser."], "completed"))
+    runner.script("step", "fix_code#1#write_code", (["Code written"], "completed"))
+    runner.script("step", "fix_code#1#review_code", (["Code reviewed"], "completed"))
+
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    jobs = await store.list_jobs_by_turn(turn_id)
+    call_job = next(job for job in jobs if job["step_id"] == "fix_code")
+    combined_input = json.loads(call_job["prompt_json"])[0]["text"]
+    assert combined_input == (
+        "develop the feature\n\n## find_problem.step_response\nThe defect is in the parser."
+    )
+    for step_id in ("fix_code#1#write_code", "fix_code#1#review_code"):
+        child_job = next(job for job in jobs if job["step_id"] == step_id)
+        prompt = json.loads(child_job["prompt_json"])[0]["text"]
+        assert combined_input in prompt
+        assert "## find_problem.step_response" in prompt
+
+
+@pytest.mark.asyncio
+async def test_call_input_consumption_rolls_back_when_state_write_is_interrupted(
+    store, monkeypatch
+) -> None:
+    """An interruption during the call transaction leaves a once value readable."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    await artifacts_mod.write_artifact(
+        store,
+        turn_id=turn_id,
+        session_id="cs_s",
+        name="seed",
+        job_id="seed_job",
+        content="Saved once",
+        consume="once",
+        created_at=now_ts(),
+    )
+    template = {
+        "entry": "work",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "extra_inputs": ["seed"],
+                "template": {
+                    "entry": "write",
+                    "steps": {"write": {"provider": "fake", "config": "Write"}},
+                },
+            }
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "work#0#write", (["Done"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    original_insert = store._insert_job_row
+    interrupted = False
+
+    async def interrupt_after_consumption(**kwargs) -> None:
+        nonlocal interrupted
+        if kwargs.get("step_type") == "sub_template" and not interrupted:
+            interrupted = True
+            raise asyncio.CancelledError
+        await original_insert(**kwargs)
+
+    monkeypatch.setattr(store, "_insert_job_row", interrupt_after_consumption)
+    with pytest.raises(asyncio.CancelledError):
+        await engine.run_turn(
+            turn_id=turn_id,
+            session_id="cs_s",
+            template=template,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+            default_provider="fake",
+        )
+
+    artifact = await store.get_artifact(turn_id, "seed")
+    assert artifact is not None and artifact["consumed_cohort"] is None
+    assert await store.list_jobs_by_turn(turn_id) == []
+    assert await store.list_job_transitions_by_turn(turn_id) == []
+
+    monkeypatch.setattr(store, "_insert_job_row", original_insert)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_s",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row is not None and row["status"] == "completed"
+    call_job = next(
+        job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"
+    )
+    assert "## seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("items", [[], ["one"]])
 async def test_empty_list_skips_the_call(store, items) -> None:
     """An empty list never enters the sub-template step; a non-empty one does."""
@@ -347,6 +478,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     """A failed review inside call 1 continues from that child step, keeps the call identity, and the next item is a fresh call."""
     template = embedded_parent(on_abnormal_exit="resume")
     template["steps"]["each"]["routing"][0]["conversation"] = "new"
+    template["steps"]["work"]["extra_inputs"] = ["plan.step_response"]
     await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
     # turn 1 carries the expanded snapshot the way the publisher writes it
@@ -398,7 +530,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
         provider="fake",
         agent=None,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "continue"}],
+        prompt_blocks=[{"type": "text", "text": "review the remaining changes"}],
         status="pending",
         created_at=now_ts(),
         mode="orchestrated",
@@ -422,7 +554,7 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
         session_id="cs_s",
         template=plan.template,
         workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "continue"}],
+        prompt_blocks=[{"type": "text", "text": "review the remaining changes"}],
         default_provider="fake",
         resume_plan=plan,
     )
@@ -437,6 +569,16 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     review1 = [job for job in jobs1 if job["step_id"] == "work#1#review"][-1]
     review2 = [job for job in jobs2 if job["step_id"] == "work#1#review"][0]
     assert review1["conversation"] == review2["conversation"]
+    resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
+    assert "develop the feature" in resumed_prompt
+    assert "## plan.step_response\nthe todos" in resumed_prompt
+    assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
+    assert "# Saved Call Input\ndevelop the feature" in resumed_prompt
+    assert resumed_prompt.count("review the remaining changes") == 1
+    for step_id in ("work#2#coding", "work#2#review", "mr"):
+        job = next(job for job in jobs2 if job["step_id"] == step_id)
+        prompt = json.loads(job["prompt_json"])[0]["text"]
+        assert prompt.count("review the remaining changes") == 1
     # item two is a fresh call with a different coding slot
     coding1 = [job for job in jobs1 if job["step_id"] == "work#1#coding"][0]
     coding2 = [job for job in jobs2 if job["step_id"] == "work#2#coding"][0]
@@ -450,6 +592,128 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     assert len(work2) == 1 and work2[0]["status"] == "completed"
     # the merge request runs once, after the whole list
     assert len([job for job in jobs2 if job["step_id"] == "mr"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_human_request_call_resumes_only_the_asking_child(store) -> None:
+    """A completed child question resumes inside its existing call without starting the parent again."""
+    template = embedded_parent(on_abnormal_exit="resume")
+    template["steps"]["work"]["extra_inputs"] = ["plan.step_response"]
+    template["steps"]["work"]["template"]["steps"]["coding"]["on_human_request"] = "terminate"
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
+    turn1 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    runner = StepKeyedRunner(store)
+    runner.submit_value = SubmitQueue({"plan": [["one"]]})
+    runner.script("step", "plan", (["the todos"], "completed"))
+    runner.script("step", "work#1#coding", (["Which approach should I use?"], "completed"))
+    runner.human_request(
+        "step",
+        "work#1#coding",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "Choose an approach",
+            "description": "Which approach should I use?",
+            "action": "terminate",
+        },
+    )
+    row1 = await run_engine(store, template, turn1, runner)
+    assert row1["status"] == "completed"
+    assert row1["stop_reason"] == "human_request"
+    asking_job = next(
+        job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work#1#coding"
+    )
+    # FakeRunner does not pass through baton_ws, so mirror the stop reason that
+    # the real event handler persists on the asking job.
+    await store.update_job(asking_job["job_id"], stop_reason="human_request")
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=row1, new_turn_id="next")
+    assert plan is not None, reason
+    assert plan.start_step == "work#1#coding"
+    assert plan.extra_starts == []
+
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "use approach three"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="FeatureDevelop",
+        template_json=json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.submit_value = SubmitQueue({"work#1#review": ["needs_changes", "approved"]})
+    runner2.script(
+        "step",
+        "work#1#coding",
+        (["code one"], "completed"),
+        (["rework one"], "completed"),
+    )
+    runner2.script(
+        "step",
+        "work#1#review",
+        (["review one"], "completed"),
+        (["review one again"], "completed"),
+    )
+    runner2.script("step", "mr", (["merge request opened"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    runner2.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "use approach three"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed"
+    assert row2["response_text"] == "merge request opened"
+    jobs1 = await store.list_jobs_by_turn(turn1)
+    jobs2 = await store.list_jobs_by_turn(turn2)
+    assert [job["step_id"] for job in jobs2 if job["kind"] == "step"] == [
+        "work#1#coding",
+        "work#1#review",
+        "work#1#coding",
+        "work#1#review",
+        "each",
+        "mr",
+    ]
+    for job in jobs2:
+        if job["kind"] == "step" and job["step_id"] in {
+            "work#1#coding",
+            "work#1#review",
+            "mr",
+        }:
+            prompt = json.loads(job["prompt_json"])[0]["text"]
+            assert prompt.startswith("# User Input\nuse approach three")
+            assert prompt.count("use approach three") == 1
+    coding_prompt = json.loads(jobs2[0]["prompt_json"])[0]["text"]
+    assert "# Saved Call Input\ndevelop the feature" in coding_prompt
+    call_jobs = [job for job in [*jobs1, *jobs2] if job["step_id"] == "work"]
+    assert len(call_jobs) == 1
+    assert call_jobs[0]["status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -780,6 +1044,181 @@ async def test_nested_sub_template_history_follows_outer_transition(store, mode)
     jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"].endswith("#write")]
     assert len(jobs) == 2
     assert (jobs[0]["conversation"] == jobs[1]["conversation"]) == (mode == "reuse")
+
+
+@pytest.mark.asyncio
+async def test_nested_calls_append_only_their_selected_inputs(store) -> None:
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "prepare",
+        "steps": {
+            "prepare": {
+                "provider": "fake",
+                "config": "Prepare",
+                "routing": [{"when": True, "to": "outer"}],
+            },
+            "outer": {
+                "type": "sub_template",
+                "template_ref": "Outer",
+                "extra_inputs": ["prepare.step_response"],
+                "template": {
+                    "entry": "analyze",
+                    "steps": {
+                        "analyze": {
+                            "provider": "fake",
+                            "config": "Analyze",
+                            "routing": [{"when": True, "to": "inner"}],
+                        },
+                        "inner": {
+                            "type": "sub_template",
+                            "template_ref": "Inner",
+                            "extra_inputs": ["analyze.step_response"],
+                            "template": {
+                                "entry": "write",
+                                "steps": {"write": {"provider": "fake", "config": "Write"}},
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "prepare", (["Prepared input"], "completed"))
+    runner.script("step", "outer#1#analyze", (["Analysis input"], "completed"))
+    runner.script("step", "outer#1#inner#1#write", (["Written"], "completed"))
+
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    jobs = await store.list_jobs_by_turn(turn_id)
+    leaf = next(job for job in jobs if job["step_id"] == "outer#1#inner#1#write")
+    prompt = json.loads(leaf["prompt_json"])[0]["text"]
+    assert prompt.count("develop the feature") == 1
+    assert prompt.count("Prepared input") == 1
+    assert prompt.count("Analysis input") == 1
+    assert "## prepare.step_response\nPrepared input" in prompt
+    assert "## analyze.step_response\nAnalysis input" in prompt
+
+
+@pytest.mark.asyncio
+async def test_nested_resume_rejects_missing_outer_call_input(store) -> None:
+    """A nested continuation checks saved inputs for every enclosing call."""
+    template = {
+        "name": "Nested",
+        "entry": "prepare",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "prepare": {
+                "provider": "fake",
+                "config": "Prepare",
+                "routing": [{"when": True, "to": "outer"}],
+            },
+            "outer": {
+                "type": "sub_template",
+                "template_ref": "Outer",
+                "extra_inputs": ["prepare.step_response"],
+                "template": {
+                    "entry": "analyze",
+                    "steps": {
+                        "analyze": {
+                            "provider": "fake",
+                            "config": "Analyze",
+                            "routing": [{"when": True, "to": "inner"}],
+                        },
+                        "inner": {
+                            "type": "sub_template",
+                            "template_ref": "Inner",
+                            "extra_inputs": ["analyze.step_response"],
+                            "template": {
+                                "entry": "write",
+                                "steps": {
+                                    "write": {
+                                        "provider": "fake",
+                                        "config": "Write",
+                                        "routing": [{"when": True, "to": "finish"}],
+                                    },
+                                    "finish": {"provider": "fake", "config": "Finish"},
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
+    turn1 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "develop the feature"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="Nested",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    runner = StepKeyedRunner(store)
+    runner.script("step", "prepare", (["Prepared input"], "completed"))
+    runner.script("step", "outer#1#analyze", (["Analysis input"], "completed"))
+    runner.script("step", "outer#1#inner#1#write", ([], "failed"))
+    row1 = await run_engine(store, template, turn1, runner)
+    assert row1["status"] == "failed"
+
+    outer_job = next(
+        job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "outer"
+    )
+    await store._conn.execute(
+        "UPDATE jobs SET prompt_json = '[]' WHERE job_id = ?", (outer_job["job_id"],)
+    )
+    await store._conn.commit()
+
+    plan, _reason = await decide_resume(
+        store,
+        template=template,
+        prev_turn=await store.get_turn(turn1),
+        new_turn_id="next",
+    )
+    assert plan is not None, _reason
+    assert plan.start_step == "outer#1#inner#1#write"
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="Nested",
+        template_json=json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.script("step", "outer#1#inner#1#write", (["Must not run"], "completed"))
+    runner2.script("step", "outer#1#inner#1#finish", (["Must not run"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    runner2.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "failed"
+    assert row2["error_code"] == "sub_template_input_missing"
+    assert "outer#1" in (row2["error_message"] or "")
+    assert await store.list_jobs_by_turn(turn2) == []
 
 
 @pytest.mark.asyncio

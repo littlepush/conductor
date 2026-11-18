@@ -60,6 +60,7 @@ from podium.conductor.renderer import append_environment_hint, render_sugared_si
 from podium.conductor.resume import decide_resume
 from podium.conductor.subtemplate import has_name_references
 from podium.conductor.templates import step_provider_candidates
+from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store, duration_ms
@@ -81,6 +82,7 @@ _CANCEL_ESCALATE_POLL_SECONDS = 0.05
 # The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
 # process are usually far faster than the 2-second event drain cap, 10 seconds is the ceiling
 RECONCILE_TASK_TIMEOUT_SECONDS = 10.0
+_DEFAULT_RUNTIME_TIMEOUT = object()
 
 # Re-exports: ActiveTurn / CommandChannel moved from the former turn_manager
 # location to conductor.jobs (existing import paths keep working)
@@ -151,14 +153,28 @@ class TurnManager:
         spawn_env: dict[str, str] | None = None,
         uploads_home: Path | None = None,
         llm_home: Path | None = None,
+        startup_timeout_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
+        submit_grace_seconds: float | None | object = _DEFAULT_RUNTIME_TIMEOUT,
     ) -> None:
         self._store = store
         self._reconcile_task_timeout = reconcile_task_timeout
         self._bus = bus
-        self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
+        runner_kwargs: dict[str, object] = {"spawn_env": spawn_env}
+        if startup_timeout_seconds is not _DEFAULT_RUNTIME_TIMEOUT:
+            runner_kwargs["startup_timeout_seconds"] = startup_timeout_seconds
+        self._runner = JobRunner(store, bus, baton_exec, **runner_kwargs)
         # llm_home: the podium home directory for the llm_endpoint channel to read llm.json (None disables the channel)
         self._engine = Engine(
-            store=store, bus=bus, runner=self._runner, manager=self, home=llm_home
+            store=store,
+            bus=bus,
+            runner=self._runner,
+            manager=self,
+            home=llm_home,
+            **(
+                {"submit_grace_seconds": submit_grace_seconds}
+                if submit_grace_seconds is not _DEFAULT_RUNTIME_TIMEOUT
+                else {}
+            ),
         )
         # W11 attachment ownership rewrite: None = not wired (directly constructed
         # test instances etc.), the staging ownership logic is skipped at publish;
@@ -624,7 +640,7 @@ class TurnManager:
             self._engine.resume_turn(
                 turn_id=turn_id,
                 session_id=session_id,
-                template=json.loads(row["template_json"]),
+                template=loads_deep(row["template_json"]),
                 workdir=row["workdir"],
                 prompt_blocks=json.loads(row["prompt_json"]),
                 default_provider=session.get("default_provider") if session else None,
@@ -717,7 +733,7 @@ class TurnManager:
         now = now_ts()
         # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
-        body: dict = json.loads(template_row["body_json"])
+        body: dict = loads_deep(template_row["body_json"])
         # Select the saved execution template before resolving providers or claiming uploads.
         # startup_recovery (the startup auto-continue) skips the on_abnormal_exit gate: a
         # service restart is not a user decision, so recovery tries to resume regardless
@@ -739,7 +755,7 @@ class TurnManager:
             # A fresh flow accepts the task now: every sub-template name
             # reference is resolved into an embedded copy (TemplateRefMissing
             # rejects the accept when a referenced template no longer exists)
-            body = json.loads(await self._store.expand_template_snapshot(json.dumps(body)))
+            body = loads_deep(await self._store.expand_template_snapshot(dumps_deep(body)))
         # The entry provider recorded on the turn row (C6): the entry agent step's first
         # provider candidate (the old single format reads as its own single candidate), or an
         # empty-string placeholder for built-in entry steps. Publishing does not validate
@@ -778,7 +794,7 @@ class TurnManager:
             created_at=now,
             mode="orchestrated",
             template_name=template_row["name"],
-            template_json=json.dumps(body, ensure_ascii=False),
+            template_json=dumps_deep(body),
             # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
             auto_choose_enabled=auto_choose_enabled,
@@ -940,7 +956,7 @@ class TurnManager:
                     "provider is missing (neither the publish parameters nor the session default has one)"
                 )
             if template_row is not None and has_name_references(
-                json.loads(template_row["body_json"])
+                loads_deep(template_row["body_json"])
             ):
                 # The queue freezes the snapshot at enqueue time, so the name
                 # references are resolved into embedded copies right here (a

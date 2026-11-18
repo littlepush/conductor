@@ -19,7 +19,7 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import create_template_for_test, make_session, running_podium
 
 E2E_DIR = Path(__file__).parent
 FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
@@ -107,7 +107,7 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, resp = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, resp = await create_template_for_test(pod, body)
     assert status == 201, resp
 
 
@@ -260,14 +260,11 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert status == 202
         assert body["job_id"] == job["job_id"]
         assert body["status"] == "running"
+        # A completed turn guarantees the fake baton has finished writing the decision.
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
         # The answer is passed through to the agent (baton records the decision command)
         resolve_file = resolve_dir / "ask.resolve.json"
-        for _ in range(100):
-            if resolve_file.exists():
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise AssertionError("回答决定未送达 baton")
         frame = json.loads(resolve_file.read_text(encoding="utf-8"))
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "answer"
@@ -275,8 +272,6 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert frame["text"] == "用 PostgreSQL"
         assert frame["request_id"] == "hr_1"
         # The agent continues -> the job completes -> the flow advances to the next step
-        detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "completed"
         assert detail["response"] == "继续做完了"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
@@ -331,14 +326,11 @@ async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> Non
         assert status == 202
         assert body["job_id"] == job["job_id"]
         assert body["status"] == "running"
+        # A completed turn guarantees the fake baton has finished writing the decision.
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
         # The decision is passed through to the agent with the decline action (choice / text empty)
         resolve_file = resolve_dir / "ask.resolve.json"
-        for _ in range(100):
-            if resolve_file.exists():
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise AssertionError("拒绝决定未送达 baton")
         frame = json.loads(resolve_file.read_text(encoding="utf-8"))
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "decline"
@@ -346,8 +338,6 @@ async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> Non
         assert frame["text"] == ""
         assert frame["request_id"] == "hr_1"
         # The agent continues after the rejection -> the flow advances to the next step
-        detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "completed"
         assert detail["response"] == "改完了"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["status"] for j in jobs] == ["completed", "completed"]
@@ -448,13 +438,10 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         status, body = await http_json("POST", url, json={"answers": ["帮我取消", "只记偏差清单"]})
         assert status == 202
         assert body["status"] == "running"
+        # A completed turn guarantees the fake baton has finished writing the decision.
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
         resolve_file = resolve_dir / "ask.resolve.json"
-        for _ in range(100):
-            if resolve_file.exists():
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise AssertionError("回答决定未送达 baton")
         frame = json.loads(resolve_file.read_text(encoding="utf-8"))
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "answer"
@@ -462,8 +449,6 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         assert frame["text"] == ""
         assert frame["answers"] == [{"choice": "帮我取消"}, {"choice": "只记偏差清单"}]
         assert frame["request_id"] == "hr_m1"
-        detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "completed"
         assert detail["response"] == "继续做完了"
 
 
@@ -513,13 +498,10 @@ async def test_pause_wait_single_question_with_questions_list(podium_config, tmp
         status, body = await http_json("POST", url, json={"choice": "Approve"})
         assert status == 202
         assert body["status"] == "running"
+        # A completed turn guarantees the fake baton has finished writing the decision.
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
         resolve_file = resolve_dir / "ask.resolve.json"
-        for _ in range(100):
-            if resolve_file.exists():
-                break
-            await asyncio.sleep(0.1)
-        else:
-            raise AssertionError("回答决定未送达 baton")
         frame = json.loads(resolve_file.read_text(encoding="utf-8"))
         assert frame["cmd"] == "human_request_resolve"
         assert frame["action"] == "answer"
@@ -527,8 +509,6 @@ async def test_pause_wait_single_question_with_questions_list(podium_config, tmp
         assert frame["text"] == ""
         assert "answers" not in frame  # 单问题决定不带逐问列表
         assert frame["request_id"] == "hr_s1"
-        detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "completed"
         assert detail["response"] == "继续做完了"
 
 

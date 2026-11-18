@@ -334,4 +334,5 @@
 .issueButton { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .issueAction { flex-shrink: 0; }
 .issueButton:hover, .issueAction:hover { text-decoration: underline; }
+.warningIssue { color: var(--warn); }
 .canvas :global(.react-flow__edge).invalidEdge :global(.react-flow__edge-path) { filter: none; }

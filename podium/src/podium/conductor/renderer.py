@@ -45,8 +45,9 @@ from typing import Any
 from podium import __version__ as CONDUCTOR_VERSION
 from podium.conductor.formats import describe_format_schema as describe_format_schema
 
-# The overall length cap of the assembled result: 1 MiB (§4.1 length protection; over the cap fails instead of truncating)
-MAX_PROMPT_BYTES = 1024 * 1024
+# The default assembled prompt limit; deployments may change or disable it.
+MAX_PROMPT_BYTES: int | None = 1024 * 1024
+PROMPT_LIMIT_CONFIG = "PODIUM_MAX_PROMPT_BYTES"
 
 PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
@@ -70,6 +71,12 @@ class PromptAssemblyError(Exception):
         super().__init__(message)
 
 
+def configure_prompt_byte_limit(limit: int | None) -> None:
+    """Apply the validated deployment prompt limit; None disables it."""
+    global MAX_PROMPT_BYTES
+    MAX_PROMPT_BYTES = limit
+
+
 def _join_sections(sections: list[str]) -> str:
     """Join the sections with a blank line between every two sections."""
     return "\n\n".join(sections)
@@ -83,9 +90,9 @@ def ensure_prompt_size(prompt: str) -> None:
     append_contract.
     """
     size = len(prompt.encode("utf-8"))
-    if size > MAX_PROMPT_BYTES:
+    if MAX_PROMPT_BYTES is not None and size > MAX_PROMPT_BYTES:
         raise PromptAssemblyError(
-            f"assembled prompt is too large: total {size} bytes, limit is {MAX_PROMPT_BYTES} bytes"
+            f"assembled prompt is too large: total {size} bytes, {PROMPT_LIMIT_CONFIG} is {MAX_PROMPT_BYTES} bytes"
         )
 
 
@@ -100,7 +107,7 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     """
     prompt = _join_sections([text for _, text in sections])
     size = len(prompt.encode("utf-8"))
-    if size <= MAX_PROMPT_BYTES:
+    if MAX_PROMPT_BYTES is None or size <= MAX_PROMPT_BYTES:
         return prompt
     sizes = [(name, len(text.encode("utf-8"))) for name, text in sections]
     biggest_name, biggest_size = max(sizes, key=lambda item: item[1])
@@ -110,7 +117,7 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     else:
         detail = f"largest section is '{biggest_name}' ({biggest_size} bytes)"
     raise PromptAssemblyError(
-        f"assembled prompt is too large: total {size} bytes, limit is {MAX_PROMPT_BYTES} bytes ({detail})"
+        f"assembled prompt is too large: total {size} bytes, {PROMPT_LIMIT_CONFIG} is {MAX_PROMPT_BYTES} bytes ({detail})"
     )
 
 

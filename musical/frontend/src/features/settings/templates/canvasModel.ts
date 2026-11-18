@@ -24,9 +24,6 @@ export interface CanvasViewport {
   zoom: number;
 }
 
-/** 旧版连线偏移的幅值上限，与服务端 version 2 校验一致。 */
-export const CANVAS_OFFSET_LIMIT = 500;
-
 /** 连线的连接点和转折点。内部保留 offset 字段以读取旧画布记录；
  *  waypoints 是内部转折点数组，保存为 version 3 的 turningPoints。 */
 export interface CanvasEdgeSpec {
@@ -35,9 +32,6 @@ export interface CanvasEdgeSpec {
   offset: number;
   waypoints?: CanvasPoint[];
 }
-
-/** 仅用于读取 version 2 记录的旧数量限制；version 3 不限制转折点数量。 */
-export const MAX_EDGE_WAYPOINTS = 6;
 
 /** 节点拖动的对齐吸附容差（画布坐标像素；Issue #119 问题 3）。 */
 export const NODE_ALIGNMENT_TOLERANCE = 6;
@@ -211,10 +205,10 @@ function asSpec(value: unknown, version: number): CanvasEdgeSpec | null {
   const spec: CanvasEdgeSpec = {
     sourceHandle: record.sourceHandle,
     targetHandle: record.targetHandle,
-    offset: Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, number)),
+    offset: number,
   };
   const waypoints = record.waypoints;
-  if (Array.isArray(waypoints) && waypoints.length > 0 && waypoints.length <= MAX_EDGE_WAYPOINTS) {
+  if (Array.isArray(waypoints) && waypoints.length > 0) {
     const corners: CanvasPoint[] = [];
     for (const entry of waypoints) {
       const point = asPoint(entry);

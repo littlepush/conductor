@@ -682,6 +682,13 @@ describe("applyFrame：queue 动作", () => {
 });
 
 describe("stepProgress：STEP n/m 口径（§4.2b）", () => {
+  it("counts root steps independently of nested calls and retries", () => {
+    const turn = makeTurn({ steps_total: 5 });
+    const ids = ["find_problem", "find_problem#0#find_problem", "human_confirm", "create_worktree", "fix_problem", "fix_problem#1#write_code", "fix_problem#1#code_review", "merge_request", "fix_problem#2#write_code", "fix_problem#2#nested#0#review"];
+    const jobs = ids.map((step_id, i) => makeJob({ job_id: `j${i}`, kind: "step", step_id }));
+    expect(stepProgress(turn, jobs)).toEqual({ n: 5, m: 5 });
+    expect(stepProgress(turn, jobs.slice(0, 7))).toEqual({ n: 4, m: 5 });
+  });
   it("kind=step 按 step_id 去重；formatter 不计；同步骤多迭代计 1", () => {
     const turn = makeTurn({ steps_total: 5 });
     const jobs = [

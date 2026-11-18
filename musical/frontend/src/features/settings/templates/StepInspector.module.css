@@ -48,6 +48,19 @@
   gap: 4px;
 }
 
+.followupList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.followupRow {
+  display: grid;
+  grid-template-columns: minmax(88px, auto) 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
 .seg {
   display: flex;
   width: 100%;

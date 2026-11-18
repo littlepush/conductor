@@ -22,9 +22,6 @@ export const STUB_LENGTH = 24;
 /** 拐角圆角半径（画布像素，与旧 smoothstep 的 borderRadius 同值）。 */
 export const CORNER_RADIUS = 8;
 
-/** 主干偏移的幅值上限（与画布记录 offset 的 ±500 口径一致）。 */
-export const ROUTE_OFFSET_LIMIT = 500;
-
 /** 连接点所在边的向外法线（与 in / out 无关，只由在哪条边决定）：
  *  左缘 → (-1,0)、右缘 → (1,0)、顶缘 → (0,-1)、底缘 → (0,1)。 */
 export function outwardNormal(handleId: string): Vec {
@@ -375,9 +372,9 @@ function segLength(segment: RouteSegment): number {
   return Math.hypot(segment.b.x - segment.a.x, segment.b.y - segment.a.y);
 }
 
-/** 收敛 offset 到 ±500（与画布记录 / 服务端校验同口径）。 */
+/** Keep the route offset finite; storage does not impose a fixed magnitude cap. */
 export function clampOffset(offset: number): number {
-  return Math.max(-ROUTE_OFFSET_LIMIT, Math.min(ROUTE_OFFSET_LIMIT, offset));
+  return Number.isFinite(offset) ? offset : 0;
 }
 
 /** 去重与共线合并：移除重复点与方向不变的中间折点（叉积为零）。 */

@@ -110,7 +110,7 @@ musical/
 | `#/settings/appearance` | 设置中心 - 外观（S3：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
 | `#/settings/servers` | 设置 - 服务器管理（S3.1：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
 | `#/settings/templates` | 设置 - 模板列表（S3.2：字段 + NEW TEMPLATE + ✎ / 🗑 行内确认） |
-| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 右栏三态：模板设置 · Step 检查 · 转移规则面板（点连线打开，Issue #95 方案 B）/ 模板设置抽屉 / 服务端校验（调 POST /api/templates/validate 展示，模板校验单点化）/ SAVE 双写规则体与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话 |
+| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验 / POST `/api/templates/save` 原子保存正文与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话 |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头；Issue #184 起全量接口为 podium 缓存拼装——REFRESH 异步强刷（立即返回旧值、按钮进入 COLLECTING… 状态、`metadata_updated` 帧驱动逐 provider 更新、collecting 名单清空后恢复），查询键与 Composer 同用 metadata 键随帧自动重拉） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
 | `#/settings/statistics` | 设置 - 统计（S3.7：7/30 天 token 总量、provider 占比与分类、每日趋势及 turn 结果） |
@@ -136,7 +136,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
 | `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |
 | `conductor.panels` | 面板折叠状态（服务器级记忆）：`{serverId, sidebarCollapsed}[]`。**右栏折叠已改为按会话实例记忆**（多实例方案 §4.6，instanceUi store，内存态），**终端开关已废弃**（多实例方案 §4.7，terminalSessions store 内存态、刷新默认收起，阶段 3 起不再写入本键位）；旧版本写入的 `inspectorCollapsed` 字段读取时保留（作该服务器新实例的折叠初值）、`terminalOpen` 字段读取时忽略；写回时 inspectorCollapsed 透传保留（作新实例折叠初值来源）、terminalOpen 写回丢弃；S3.5 Storage 页 CLEAR 行为不变 |
-| `conductor.templateLayout` | **旧版画布记忆（已降级为一次性迁移源，2026-11-09 画布优化后不再写入）**：`{serverId, template, positions: {节点id: {x,y}}, viewport?, handles?}[]`。画布形态（节点位置 / 视口 / 连线连接点与走向偏移）自 2026-11-09 起升级为服务端资源 `GET/PUT /api/templates/{name}/canvas`（api.md §11.5，与规则体分开存储），任何浏览器打开同一模板还原同一张画布；本键位只在服务端无画布记录时读取一次并静默迁移到服务端，此后不再参与读写。S3.5 Storage 页 CLEAR 行为不变（`src/lib/storage/templateLayout.ts`） |
+| `conductor.templateLayout` | **旧版画布记忆（只读迁移源）**：`{serverId, template, positions: {节点id: {x,y}}, viewport?, handles?}[]`。服务端无画布时读取一次；下一次 SAVE 随正文通过 `/api/templates/save` 提交，不再单独写画布。本键此后不参与读写。S3.5 Storage 页 CLEAR 行为不变 |
 
 连线路线从画布记录 version 3 起由两端连接点与任意数量的转折点组成。拖动线段、连接点或节点时逐帧保持水平和竖直线段，松手保存最后显示的路线；吸附及合并规则见 `designs/web/components.md`。旧版 version 2 的连线记录仍可读取，保存时转为 version 3。旧客户端不能覆盖已经保存的 version 3 画布。
 
@@ -233,7 +233,7 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 | S2 消息区回到底部浮动按钮无定稿图 | 纯实现落地（2026-11-07 用户反馈：上翻后不便回到底部），以设计文档为定稿依据：组件规格见 components.md「C / Scroll To Bottom Button」、交互与定位修订见 navigation.md「S2 消息区与右侧面板」修订记录（2026-11-08）。按钮仅在距底 ≥40px 时浮现——各 fixture 基准截图的消息区均处于贴底 / 近底形态（S2.5 内容整体在视口内），按钮不出现，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整；右栏 turn 定位修订（折叠目标自动展开 + 顶部对齐 8px + 实例内查询）无视觉形态变化 | 2026-11-08 登记；待设计平台迁移后如遇 S2 改版可一并补图 |
 | S3.3.1 / S3.3.2 定稿图待重导出 | 步骤检查面板 2026-11-07 再次改版（Template 页面重设计：页签 Basic/I/O/Advanced + 堆叠字段行 + 底部删除 footer + Inputs/Deliverables 产物多选 + 规则取值组件 + 文案白话化；画布三类节点连接点统一四边中心）；2026-11-09 ROUTES 页签收敛为只读清单（Issue #97：行点击定位画布连线，编辑唯一入口是转移规则面板）；2026-11-10 ROUTES 页签整体删除（Issue #110：连线可直接选中编辑后清单页签没有独有功能，页签恢复 Basic/I/O/Advanced 三项——S3.3 系基准图里的四页签 / ROUTES 清单形态全部过期）。S3.3 / S3.3.1 / S3.3.2 / S3.3.3 基准 PNG 仍是旧设计，**待 Penpot 按 GitLab Wiki《Template 页面重设计方案（2026-11-07）》重出后重定基线与偏差线，替换定稿图须经用户确认**；visual:self 三皮肤基线已随实现刷新 | 2026-11-07 登记；设计方案见 GitLab Wiki《Template 页面重设计方案（2026-11-07）》；2026-11-09 / 2026-11-10 增补见 navigation.md 修订记录（Issue #97 / #110） |
 | S3.3.1 / C-Step_Node 多 provider 候选区待改板重导出 | agent 步骤新增 providers 候选列表（多 provider 顺序切换，feat/agent-step-provider-list）：Basic 页签的 Provider / Agent / Thought / Model 四个平铺字段升级为候选区——旧单候选格式维持原四个字段 + Add provider 入口（未改动继续按旧格式保存），加第二行起切列表写法（候选卡片：grip 拖拽调优先级、首行 default 标记、行删除，每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点 / 移动端节点执行者行在列表写法下显示第一家与候选总数 ×N；时间线 job 芯片对切换后的尝试追加 a{n} 标记（分段头 provider 即该次尝试的实际执行者）。**Penpot 的 S3.3 / S3.3.1 / C-Step_Node 画板更新与定稿图重导出待 Penpot 连接后补做**（MCP 插件本轮未连接，走查用户确认改板优先级后补），此前以本条目与 components.md「Providers 候选区」规格为准；新增形态不触既有基准图（旧格式界面除新增 Add provider 按钮外零变化），visual:self 三皮肤基线随实现刷新 | 2026-11-14 登记（providers 候选列表功能） |
-| S3.3.2 Follow-up input 区待改板重导出 | human 步骤新增两段式补充输入区（选择后按需收文本，Issue #219）：Basic 页签 Default value 之后新增 Follow-up input 勾选 chips（值域 = 第一个 enum 条目取值，勾选值写入 `input_values`）+ Follow-up prompt 输入框（`input_config`）；画布 human 节点执行者行对声明了 input_values 的步骤显示 `type: human · choice+input`；运行台两段式第二段横幅复用 declared·input 形态（meta 行加 phase=input 标记）。**Penpot 的 S3.3.2 画板待加高补画本区后重导出**（MCP 插件本轮未连接；现基准 483 高装不下新区，走查用户确认改板优先级后补），此前以 components.md「Follow-up input 区」规格为准；S3.3.2 解剖 fixture 维持单段形态对齐现基准（两段态由 StepInspector 单元测试覆盖），其余基准图零变化，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整 | 2026-11-15 登记（两段式 human 步骤，Issue #219） |
+| S3.3.12 Human prompts and save conflict | 已在 Penpot 的 PushLab 团队完成定稿：逐 enum 选项提示、桌面与移动端布局、结构化校验定位、Template changed 弹窗和相同请求重试状态。画板 `f4e31fe5-b60b-8025-8008-f6456431a9b6`，导出见 `designs/web/screens/S3.3.12-human-follow-up-prompts.png` | 2026-11-18 模板修复 |
 | S2 消息区根外文件链接与正文文件链接无定稿图 | 文件查看器放开根外路径（Issue #232，api.md §13.4 新口径）：tool 行 / FILES 行的根外目标改为可点，以文件所在目录为浏览根打开抽屉（取数走 api.md §13.6 workdir 级端点，chip 显示该目录）；agent 正文（think / message / 最终回复）markdown 里指向服务器文件的链接（`/` 绝对、`~` 家目录、`file://` 本地）渲染为文件链接进同一抽屉，用户消息与抽屉内预览不链接。**Penpot 的 S2 系消息区画板待补画根外行可点态与正文文件链接形态后重导出**（MCP 插件本轮未连接），此前以 components.md「C / ToolCall Row」2026-11-15 增补为准；既有 fixture 不含根外链接与正文文件链接，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整 | 2026-11-15 登记（根外文件查看，Issue #232） |
 
 ### DEV 控制台句柄
@@ -537,21 +537,34 @@ preserves its other fields; reordering moves the original data with that row.
 Switching provider syntax explicitly writes the selected form. New agent steps
 must specify a provider; an omitted provider does not inherit a session default.
 Human-step follow-up controls use the same field tracking: editing or clearing
-`input_values` / `input_config` replaces only that field. Switching away from the
-human type explicitly removes both fields, including malformed original values.
+an option prompt updates `input_prompts` without changing other step fields.
+Switching away from the human type explicitly removes the field, including a
+malformed original value.
+
+### Human enum edits (Issue #264)
+
+Renaming a value in the first enum output moves its follow-up prompt and default
+selection to the new value. Deleting a value removes those references. Reordering
+or inserting choices keeps prompts attached to their original values. Editing a
+follow-up prompt clears hidden choices left in older drafts and writes the
+current per-option prompt format.
 
 ### Template rename and validation errors (Issue #227)
 
 Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.
 
-Validation errors mark the affected nodes and transitions in red, including selected nodes. The footer shows the current error and its count. Click the message or Locate to open the affected step or transition; Next cycles through errors. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
+Validation errors mark the affected nodes and transitions in red, including selected nodes. Warnings use the warning color and do not mark nodes as invalid. The footer lists every error and warning; Next cycles through each list. Locate appears only when the API supplies a usable location. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
 
 
 ### Editing a sub-template call
 
-In the called template, open Template level, add `task` under Inputs, and save. In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, bind `task` to an available source such as `each.item`; configure Consume if the returned StepResponse should be consumed once. Connect the step to its next target and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
+In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, use Inputs to select artifacts such as `find_problem.step_response`. The call appends their contents to the current user input, so the called template does not need to declare or know the parent names. Input mapping remains available below Inputs when the called template declares named inputs such as `task`; bind those names to sources such as `each.item`. Configure Consume if the returned StepResponse should be consumed once, connect the step, and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
 
 Edit template opens the called template and asks how to handle a modified parent draft. Server rejection preserves the draft and its full error message, including parent compatibility errors. Template names and mappings remain visible when a reference disappears. No-input templates omit empty mappings when saved. Mobile supports the same Basic, I/O and Advanced controls and Template level input declarations.
+
+Template canvas zoom uses build-time display settings `VITE_TEMPLATE_MIN_ZOOM` and
+`VITE_TEMPLATE_MAX_ZOOM`. They default to `0.2` and `2`; both must be positive, and the
+maximum must be greater than the minimum. Fit view remains available with either setting.
 
 The new design targets can be checked with:
 

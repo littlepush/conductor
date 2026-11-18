@@ -27,7 +27,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "thought_level" in columns
         assert "model" in columns
         assert "auto_choose_enabled" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 25
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 27
         # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
         # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
         # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
@@ -141,12 +141,12 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_v24_to_v25_migration_adds_message_request_id(tmp_path: Path) -> None:
-    """A v24 database keeps its messages and adds the request identifier column."""
+async def test_v26_to_v27_migration_adds_message_request_id(tmp_path: Path) -> None:
+    """A v26 database keeps its messages and adds the request identifier column."""
     db_path = tmp_path / "podium.db"
     async with aiosqlite.connect(db_path) as conn:
         await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '24')")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '26')")
         await conn.execute(
             "CREATE TABLE messages ("
             " id INTEGER PRIMARY KEY, turn_id TEXT NOT NULL, session_id TEXT NOT NULL,"

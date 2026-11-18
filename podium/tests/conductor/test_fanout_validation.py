@@ -82,7 +82,7 @@ def test_to_list_ok_and_single_element_list_ok() -> None:
     # A single-element list is also a valid syntactic form (fan-out is determined by syntax)
     body = valid_fanout_body()
     body["steps"]["brief"]["routing"] = [{"when": True, "to": ["plan_a"]}]
-    body["steps"]["plan_b"]["routing"] = []  # plan_b becomes unreachable; warnings only
+    body["steps"]["plan_b"].pop("routing")  # plan_b becomes unreachable; warnings only
     validate_template(body)
 
 
@@ -244,7 +244,6 @@ def test_operand_list_rejections() -> None:
     for operand, fragment in [
         ([], "must be a non-empty list"),
         (["a", "a"], "must not contain duplicates"),
-        ([str(i) for i in range(33)], "must not exceed 32 items"),
         ("风险", "must be a non-empty list"),
     ]:
         assert_rejected(
@@ -259,6 +258,23 @@ def test_operand_list_rejections() -> None:
             ),
             fragment,
         )
+    validate_template(
+        entry_routing_body(
+            list_entry,
+            [
+                {
+                    "when": [
+                        {
+                            "output": "tags",
+                            "op": "contains_any",
+                            "values": [str(index) for index in range(33)],
+                        }
+                    ],
+                    "to": "end",
+                }
+            ],
+        )
+    )
 
 
 def test_enum_literal_checks() -> None:
@@ -331,7 +347,9 @@ def test_max_parallel_range() -> None:
     body = valid_fanout_body()
     body["max_parallel"] = 2
     validate_template(body)
-    for bad in (0, 9, "3", True, 2.5):
+    body["max_parallel"] = 1000
+    validate_template(body)
+    for bad in (0, "3", True, 2.5):
         body = valid_fanout_body()
         body["max_parallel"] = bad
         assert_rejected(body, "max_parallel")

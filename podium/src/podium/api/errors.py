@@ -7,10 +7,11 @@ Status code semantics: 400 bad_request / 401 unauthorized / 404 not_found /
 
 from __future__ import annotations
 
+import json
+
 from aiohttp import web
 
 DEFAULT_PAGE_LIMIT = 50
-MAX_PAGE_LIMIT = 1000
 
 
 def error_response(status: int, code: str, message: str) -> web.Response:
@@ -28,15 +29,21 @@ def bad_request(message: str) -> web.Response:
 
 async def parse_json_body(request: web.Request) -> dict | None:
     """Parse the JSON request body; None when invalid or not an object (the caller turns it into 400)."""
+
+    def reject_non_finite(value: str) -> None:
+        raise ValueError(f"non-finite JSON number: {value}")
+
     try:
-        body = await request.json()
+        body = await request.json(
+            loads=lambda text: json.loads(text, parse_constant=reject_non_finite)
+        )
     except Exception:
         return None
     return body if isinstance(body, dict) else None
 
 
 def parse_paging(request: web.Request) -> tuple[int, int]:
-    """Parse ?limit= and ?offset= (defaulting to 50 / 0; the limit caps at 1000; invalid values take the defaults)."""
+    """Parse ?limit= and ?offset= (defaulting to 50 / 0; invalid values take the defaults)."""
 
     def _int(name: str, default: int) -> int:
         raw = request.query.get(name)
@@ -47,6 +54,6 @@ def parse_paging(request: web.Request) -> tuple[int, int]:
         except ValueError:
             return default
 
-    limit = min(max(_int("limit", DEFAULT_PAGE_LIMIT), 0), MAX_PAGE_LIMIT)
+    limit = max(_int("limit", DEFAULT_PAGE_LIMIT), 0)
     offset = max(_int("offset", 0), 0)
     return limit, offset

@@ -6,7 +6,7 @@ no-enum step takes only {text} (required, verdict rejected) / 409 in three
 states), the submission flow (materialized message / contract value /
 transition), the startup-recovery exception (waiting_human stays
 waiting, the turn stays running, and submission after a restart resumes to
-completion), and the two-phase human form (input_values, Issue #219: an
+completion), and the two-phase human form (input_prompts: an
 input pick keeps the same job waiting for the follow-up text; step_response
 takes the text).
 """
@@ -19,8 +19,9 @@ import json
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import create_template_for_test, make_session, running_podium
 from podium.conductor.engine import Engine
+from podium.deep_json import dumps_deep, loads_deep
 from podium.store import Store
 
 GATE_TEMPLATE = {
@@ -55,8 +56,7 @@ SUB_TEMPLATE_GATE = {
         "gate": {
             "type": "human",
             "config": "choose the outcome",
-            "input_values": ["reject"],
-            "input_config": "explain the rejection",
+            "input_prompts": {"reject": "explain the rejection"},
             "outputs": [
                 {"name": "verdict", "format": {"type": "enum", "values": ["accept", "reject"]}}
             ],
@@ -77,7 +77,7 @@ SUB_TEMPLATE_PARENT = {
     },
 }
 
-# The two-phase human form (Issue #219): picking the input_values member keeps
+# The two-phase human form: picking a value with an input prompt keeps
 # the same job waiting for the follow-up text; the plain pick completes at once.
 TWO_PHASE_TEMPLATE = {
     "name": "two-phase-api",
@@ -86,8 +86,7 @@ TWO_PHASE_TEMPLATE = {
         "confirm": {
             "type": "human",
             "config": "请确认方案",
-            "input_values": ["驳回"],
-            "input_config": "请补充驳回意见",
+            "input_prompts": {"驳回": "请补充驳回意见"},
             "outputs": [
                 {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
             ],
@@ -189,7 +188,7 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 
 
 async def create_template(pod, body: dict) -> None:
-    status, _ = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    status, _ = await create_template_for_test(pod, body)
     assert status == 201
 
 
@@ -304,6 +303,43 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
             json={"text": "再提交"},
         )
         assert status == 409
+
+
+@pytest.mark.asyncio
+async def test_human_input_reads_a_deep_template_snapshot(podium_config, tmp_path) -> None:
+    """A verdict submission reads a 1200-level snapshot without call recursion."""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        row = await pod.store.get_turn(turn_id)
+        snapshot = loads_deep(row["template_json"])
+        nested: dict = {"value": "leaf"}
+        for _ in range(1200):
+            nested = {"next": nested}
+        snapshot["deep"] = nested
+        await pod.store._conn.execute(  # noqa: SLF001 - prepare a persisted deep snapshot
+            "UPDATE turns SET template_json = ? WHERE turn_id = ?",
+            (dumps_deep(snapshot), turn_id),
+        )
+        await pod.store._commit()  # noqa: SLF001 - commit the prepared snapshot
+
+        status, response = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"verdict": "通过"},
+        )
+
+        assert status == 202
+        assert response["status"] == "completed"
 
 
 @pytest.mark.asyncio
@@ -627,7 +663,7 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
         assert pod.turn_manager._orchestrations[turn_id].task is task1
 
 
-# ---- the two-phase human form (input_values, Issue #219) ----
+# ---- the two-phase human form (input_prompts) ----
 
 
 async def start_two_phase_turn(pod, tmp_path) -> tuple[str, str, dict]:
@@ -683,7 +719,7 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
         followup = json.loads(still["waiting_request_json"])
         assert followup["kind"] == "input"
         assert followup["options"] == []
-        assert followup["title"] == "请补充驳回意见"  # input_config
+        assert followup["title"] == "请补充驳回意见"
         assert followup["phase"] == "input"
         assert followup["verdict"] == "驳回"
         # The banner context: the choice phase had no snapshot keys, so the picked
@@ -729,7 +765,7 @@ async def test_two_phase_input_pick_switches_wait_then_text_completes(
 
 @pytest.mark.asyncio
 async def test_two_phase_plain_pick_completes_directly(podium_config, tmp_path) -> None:
-    """A pick outside input_values keeps the single-phase behavior: complete at once,
+    """A pick without an input prompt keeps the single-phase behavior: complete at once,
     step_response takes the verdict, no follow-up wait."""
     async with running_podium(podium_config) as pod:
         session_id, turn_id, job = await start_two_phase_turn(pod, tmp_path)

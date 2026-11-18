@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   alignCanvasToDraft,
   alignWaypointEndCorners,
-  CANVAS_OFFSET_LIMIT,
   canvasFromLegacy,
   deriveEdgeSpec,
   edgeKey,
@@ -111,7 +110,7 @@ describe("parseCanvas / serializeCanvas", () => {
       edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 99999 }, bad: 1 },
     });
     expect(parsed?.nodes).toEqual({ a: { x: 1, y: 2 } });
-    expect(parsed?.edges["a->b#0"]?.offset).toBe(CANVAS_OFFSET_LIMIT);
+    expect(parsed?.edges["a->b#0"]?.offset).toBe(99999);
     expect(parsed?.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
   });
 

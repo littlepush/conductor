@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 
 ENV_HOME = "PODIUM_HOME"
@@ -37,6 +38,13 @@ ENV_WEBROOT = "PODIUM_WEBROOT"
 ENV_CORS_ORIGIN = "PODIUM_CORS_ORIGIN"
 # Startup auto-continue switch (Issue #225): "0" / "false" / "no" / "off" turns it off
 ENV_AUTO_CONTINUE = "PODIUM_AUTO_CONTINUE"
+ENV_MAX_PROMPT_BYTES = "PODIUM_MAX_PROMPT_BYTES"
+ENV_MAX_ARTIFACT_BYTES = "PODIUM_MAX_ARTIFACT_BYTES"
+ENV_HTTP_MAX_BODY_BYTES = "PODIUM_HTTP_MAX_BODY_BYTES"
+ENV_WEBSOCKET_MAX_MESSAGE_BYTES = "PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES"
+ENV_LLM_REQUEST_TIMEOUT_SECONDS = "PODIUM_LLM_REQUEST_TIMEOUT_SECONDS"
+ENV_JOB_STARTUP_TIMEOUT_SECONDS = "PODIUM_JOB_STARTUP_TIMEOUT_SECONDS"
+ENV_SUBMIT_GRACE_SECONDS = "PODIUM_SUBMIT_GRACE_SECONDS"
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 4099
@@ -139,6 +147,13 @@ class Config:
     # the recovery-path assertions); the behavior is covered by
     # test_turn_manager.
     auto_continue_restarted: bool = True
+    max_prompt_bytes: int | None = 1024 * 1024
+    max_artifact_bytes: int | None = 2 * 1024 * 1024
+    http_max_body_bytes: int | None = 51 * 1024 * 1024
+    websocket_max_message_bytes: int | None = 16 * 1024 * 1024
+    llm_request_timeout_seconds: float | None = 60.0
+    job_startup_timeout_seconds: float | None = 180.0
+    submit_grace_seconds: float | None = 10.0
 
     @property
     def effective_webroot(self) -> Path:
@@ -205,6 +220,25 @@ def _env(name: str) -> str | None:
     return value or None
 
 
+def _optional_positive_number(
+    name: str, default: int | float, *, integer: bool
+) -> int | float | None:
+    """Read a non-negative deployment value; zero disables its limit."""
+    raw = _env(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw) if integer else float(raw)
+    except ValueError:
+        kind = "integer" if integer else "number"
+        raise ValueError(f"environment variable {name} must be a non-negative {kind}") from None
+    if isinstance(value, float) and not isfinite(value):
+        raise ValueError(f"environment variable {name} must be finite")
+    if value < 0:
+        raise ValueError(f"environment variable {name} must be non-negative")
+    return None if value == 0 else value
+
+
 def load_config(
     *,
     cli_host: str | None = None,
@@ -262,6 +296,24 @@ def load_config(
     ):
         auto_continue_restarted = False
 
+    max_prompt_bytes = _optional_positive_number(ENV_MAX_PROMPT_BYTES, 1024 * 1024, integer=True)
+    max_artifact_bytes = _optional_positive_number(
+        ENV_MAX_ARTIFACT_BYTES, 2 * 1024 * 1024, integer=True
+    )
+    http_max_body_bytes = _optional_positive_number(
+        ENV_HTTP_MAX_BODY_BYTES, 51 * 1024 * 1024, integer=True
+    )
+    websocket_max_message_bytes = _optional_positive_number(
+        ENV_WEBSOCKET_MAX_MESSAGE_BYTES, 16 * 1024 * 1024, integer=True
+    )
+    llm_request_timeout_seconds = _optional_positive_number(
+        ENV_LLM_REQUEST_TIMEOUT_SECONDS, 60.0, integer=False
+    )
+    job_startup_timeout_seconds = _optional_positive_number(
+        ENV_JOB_STARTUP_TIMEOUT_SECONDS, 180.0, integer=False
+    )
+    submit_grace_seconds = _optional_positive_number(ENV_SUBMIT_GRACE_SECONDS, 10.0, integer=False)
+
     return Config(
         host=host,
         port=port,
@@ -273,4 +325,19 @@ def load_config(
         webroot=webroot,
         cors_origin=cors_origin,
         auto_continue_restarted=auto_continue_restarted,
+        max_prompt_bytes=max_prompt_bytes if isinstance(max_prompt_bytes, int) else None,
+        max_artifact_bytes=max_artifact_bytes if isinstance(max_artifact_bytes, int) else None,
+        http_max_body_bytes=http_max_body_bytes if isinstance(http_max_body_bytes, int) else None,
+        websocket_max_message_bytes=(
+            websocket_max_message_bytes if isinstance(websocket_max_message_bytes, int) else None
+        ),
+        llm_request_timeout_seconds=(
+            float(llm_request_timeout_seconds) if llm_request_timeout_seconds is not None else None
+        ),
+        job_startup_timeout_seconds=(
+            float(job_startup_timeout_seconds) if job_startup_timeout_seconds is not None else None
+        ),
+        submit_grace_seconds=(
+            float(submit_grace_seconds) if submit_grace_seconds is not None else None
+        ),
     )

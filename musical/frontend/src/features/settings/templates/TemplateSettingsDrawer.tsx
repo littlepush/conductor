@@ -1,9 +1,8 @@
-import { ListEditor } from "./ListEditor";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import type { TemplateDraft } from "./model";
-import { builtinArtifactOptions, builtinLabelOf } from "./model";
+import { builtinArtifactOptions, builtinLabelOf, parseLosslessNumber } from "./model";
 import { artifactKeysOf } from "./options";
 import { Field } from "./Field";
 import { PanelShell } from "./PanelShell";
@@ -17,10 +16,16 @@ import styles from "./TemplateSettingsDrawer.module.css";
 // v4（#151）：final_response 的 key 空间 = artifacts 池（声明条目 + 内置条目
 // <step_id>.step_response，后者在下拉里显示「<步骤> · 执行输出 / 提交文本」）。
 
-export function parseOptionalInt(text: string): number | null {
+export function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
-  const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : null;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : text;
+}
+
+export function parseOptionalPositiveNumber(text: string): number | string | null {
+  if (text.trim() === "") return null;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && value > 0 ? value : text;
 }
 
 export interface TemplateSettingsFormProps {
@@ -42,10 +47,10 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
   return (
     <>
       <div className={styles.sectionTitle}>Identity</div>
-      <Field label="Name">
+      <Field label="Name" section="name">
         <Input className={styles.box} value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
       </Field>
-      <Field label="Entry">
+      <Field label="Entry" section="entry">
         <Select
           className={styles.selectBox}
           value={draft.entry === "" ? null : draft.entry}
@@ -56,9 +61,6 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
         />
       </Field>
 
-      <div className={styles.sectionTitle} data-section="inputs">Inputs</div>
-      <ListEditor values={draft.inputs ?? []} onChange={(inputs) => onPatch({ inputs })} placeholder="input name" ariaLabel="template inputs" />
-      {(draft.inputs ?? []).length === 0 && <div className="text-note">No inputs declared.</div>}
       <div className={styles.sectionTitle} data-section="final-response">Final reply · optional</div>
       <Field label="Source">
         <Segmented
@@ -89,22 +91,22 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
       )}
 
       <div className={styles.sectionTitle}>Limits</div>
-      <Field label="Timeout (s)">
+      <Field label="Timeout (s)" section="timeout_seconds">
         <Input
           className={styles.box}
           value={draft.timeoutSeconds?.toString() ?? ""}
-          onChange={(text) => onPatch({ timeoutSeconds: parseOptionalInt(text) })}
+          onChange={(text) => onPatch({ timeoutSeconds: parseOptionalPositiveNumber(text) })}
           placeholder="no limit"
           ariaLabel="turn timeout seconds"
         />
       </Field>
-      <Field label="Max parallel">
+      <Field label="Max parallel" section="max_parallel">
         <Input
           className={styles.box}
           value={draft.maxParallel?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
-            onPatch({ maxParallel: value === null ? null : Math.min(value, 8) });
+            onPatch({ maxParallel: value });
           }}
           placeholder="3"
           ariaLabel="max parallel"
@@ -112,7 +114,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
       </Field>
 
       <div className={styles.sectionTitle}>On abnormal exit</div>
-      <Field label="Action">
+      <Field label="Action" section="on_abnormal_exit">
         <Segmented
           className={styles.seg}
           ariaLabel="on abnormal exit"
@@ -124,13 +126,13 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
           onChange={(key) => onPatch({ onAbnormalExit: key as TemplateDraft["onAbnormalExit"] })}
         />
       </Field>
-      <Field label="Max depth">
+      <Field label="Max depth" section="max_resume_depth">
         <Input
           className={styles.box}
           value={draft.maxResumeDepth?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
-            onPatch({ maxResumeDepth: value === null ? null : Math.min(value, 10) });
+            onPatch({ maxResumeDepth: value });
           }}
           placeholder="3"
           ariaLabel="max resume depth"
@@ -147,9 +149,10 @@ export function TemplateSettingsPanel({
   draft,
   onPatch,
   focusSection,
-}: TemplateSettingsFormProps & { focusSection?: string | null }) {
+  focusRequest,
+}: TemplateSettingsFormProps & { focusSection?: string | null; focusRequest?: number }) {
   return (
-    <PanelShell title="Template level" focusSection={focusSection}>
+    <PanelShell title="Template level" focusSection={focusSection} focusRequest={focusRequest}>
       <TemplateSettingsForm draft={draft} onPatch={onPatch} />
     </PanelShell>
   );

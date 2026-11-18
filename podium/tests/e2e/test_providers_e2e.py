@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import create_template_for_test, make_session, running_podium
 
 E2E_DIR = Path(__file__).parent
 FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
@@ -107,9 +107,7 @@ async def test_provider_switch_quota_error_then_continuation(orch_config, tmp_pa
     )
 
     async with running_podium(orch_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        status, resp = await http_json(
-            "POST", f"{pod.base_url}/api/templates", json=PROVIDERS_PIPELINE
-        )
+        status, resp = await create_template_for_test(pod, PROVIDERS_PIPELINE)
         assert status == 201, resp
         session_id = await make_session(pod.store, session_id="cs_providers")
         status, body = await http_json(

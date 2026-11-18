@@ -13,10 +13,8 @@ import { TemplateEditor, type CanvasFixtureState, type CanvasSource } from "./Te
 // 既有用例是 fixture 态（不发请求、不保存），不受此 mock 影响。
 const apiMocks = vi.hoisted(() => ({
   validateTemplateBody: vi.fn(),
-  createTemplate: vi.fn(),
-  updateTemplate: vi.fn(),
+  saveTemplate: vi.fn(),
   deleteTemplate: vi.fn(),
-  updateTemplateCanvas: vi.fn(),
   getTemplate: vi.fn(),
   getTemplateCanvas: vi.fn(),
   listTemplates: vi.fn(),
@@ -161,30 +159,22 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
     created_at: "2026-01-02T00:00:00Z",
     updated_at: "2026-01-02T00:00:00Z",
     warnings: [],
+    canvas: canvasRecord({ x: 12, y: 34, zoom: 1 }),
   };
 
   beforeEach(() => {
     apiMocks.validateTemplateBody.mockReset();
-    apiMocks.createTemplate.mockReset();
-    apiMocks.updateTemplate.mockReset();
+    apiMocks.saveTemplate.mockReset();
     apiMocks.deleteTemplate.mockReset();
-    apiMocks.updateTemplateCanvas.mockReset();
     apiMocks.getTemplate.mockReset();
     apiMocks.getTemplateCanvas.mockReset();
     apiMocks.listTemplates.mockReset();
     apiMocks.validateTemplateBody.mockResolvedValue({ errors: [], warnings: [] });
-    apiMocks.createTemplate.mockResolvedValue(created);
-    apiMocks.updateTemplate.mockResolvedValue(created);
+    apiMocks.saveTemplate.mockResolvedValue(created);
     apiMocks.deleteTemplate.mockResolvedValue({ deleted: template.name });
-    apiMocks.updateTemplateCanvas.mockResolvedValue({
-      name: created.name,
-      canvas: canvasRecord({ x: 12, y: 34, zoom: 1 }),
-      created_at: created.created_at,
-      updated_at: created.updated_at,
-    });
     // 读取按名字分派：旧名 → 初始模板；新名 → 保存后的响应（缓存失效重取用）
     apiMocks.getTemplate.mockImplementation((_server: ServerEntry, name: string) =>
-      Promise.resolve(name === created.name ? created : template),
+      Promise.resolve(name === created.name ? created : { ...template, canvas: canvasRecord({ x: 12, y: 34, zoom: 2 }) }),
     );
     apiMocks.getTemplateCanvas.mockImplementation((_server: ServerEntry, name: string) =>
       Promise.resolve({
@@ -227,8 +217,7 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
     const saveButton = screen.getAllByRole("button").find((button) => button.textContent?.includes("SAVE"));
     expect(saveButton).toBeTruthy();
     fireEvent.click(saveButton!);
-    await waitFor(() => expect(apiMocks.createTemplate).toHaveBeenCalledTimes(1));
-    expect(apiMocks.deleteTemplate).toHaveBeenCalledWith(server, template.name);
+    await waitFor(() => expect(apiMocks.saveTemplate).toHaveBeenCalledTimes(1));
 
     // 修复 a：新名字的模板详情缓存已预写——navigate 后详情查询立即有数据，
     // 页面不会先渲染「载入中」把编辑器卸掉再重挂（页面跳动的来源）
@@ -269,5 +258,79 @@ describe("validation issue navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(screen.getByText("Transition")).toBeTruthy();
     expect(screen.getByTitle(errors[1]).textContent).toContain("2 / 2");
+  });
+
+  it("keeps warnings out of the error count and hides Locate for global warnings", async () => {
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [],
+      warnings: ["First warning", "Second warning"],
+      issues: [
+        { severity: "warning", message: "First warning", path: [] },
+        { severity: "warning", message: "Second warning", path: [] },
+      ],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    expect((await screen.findByTitle("First warning")).textContent).toContain("1 / 2");
+    expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getByTitle("Second warning").textContent).toContain("2 / 2");
+  });
+
+  it("does not offer Locate for template inputs errors", async () => {
+    const message = "inputs must be a list of unique non-empty strings";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{ severity: "error", message, field: "inputs", path: ["inputs"] }],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+
+    expect((await screen.findByTitle(message)).textContent).toContain("1 / 1");
+    expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
+  });
+
+  it("focuses the same template field after each Locate click", async () => {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: vi.fn(),
+    });
+    const message = "timeout_seconds must be a positive finite number or null";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{ severity: "error", message, field: "timeout_seconds", path: ["timeout_seconds"] }],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    const locate = await screen.findByRole("button", { name: "Locate" });
+    fireEvent.click(locate);
+    const input = screen.getByRole("textbox", { name: "turn timeout seconds" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    input.blur();
+
+    fireEvent.click(locate);
+
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it("shows only errors when a report also contains warnings", async () => {
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: ["Broken routing"],
+      warnings: ["Optional warning"],
+      issues: [
+        { severity: "error", message: "Broken routing", step_id: "a", field: "routing", rule_index: 0 },
+        { severity: "warning", message: "Optional warning", path: [] },
+      ],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+    expect((await screen.findByTitle("Broken routing")).textContent).toContain("1 / 1");
+    expect(screen.queryByText("Optional warning")).toBeNull();
   });
 });
