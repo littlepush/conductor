@@ -72,7 +72,7 @@ beforeEach(() => {
 describe("Visual mode interaction", () => {
   it("shows a partial zero total when a reported token category is zero", () => {
     renderVisual(makeEntry({ usage: { input_tokens: 0 } }));
-    expect(screen.getByText("0 · Partial")).toBeTruthy();
+    expect(screen.getByText("0 · PARTIAL USAGE")).toBeTruthy();
   });
 
   it("reports unavailable chunk history without creating output blocks", () => {

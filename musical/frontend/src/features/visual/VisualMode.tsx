@@ -949,7 +949,7 @@ export function VisualMode({
               <div><dt>TURN</dt><dd>{entry.turn.turn_id}</dd></div>
               <div><dt>TEMPLATE</dt><dd>{entry.turn.template_name || "Simple provider"}</dd></div>
               <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, now)}</dd></div>
-              <div><dt>REPORTED TOKENS</dt><dd>{hasReportedUsage ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && hasReportedUsage ? " · Partial" : ""}</dd></div>
+              <div><dt>REPORTED TOKENS</dt><dd>{hasReportedUsage ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && hasReportedUsage ? " · PARTIAL USAGE" : ""}</dd></div>
             </dl>
             <div className={styles.usageChart}>
               {usage.map((row) => {
