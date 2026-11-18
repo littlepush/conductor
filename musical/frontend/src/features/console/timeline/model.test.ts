@@ -318,11 +318,13 @@ describe("applyFrame：job / message 按键 upsert", () => {
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
     state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waitingJob });
     expect(state.turns.tn_1.turn.waiting_request).toEqual(waitingRequest);
+    expect(state.turns.tn_1.waitingJobObserved).toBe(true);
     // 应答帧：job 回 running、等待字段清空 → turn 镜像同步清空
     const resumed = { ...waitingJob, status: "running", wait_kind: null, waiting_request: null };
     state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: resumed });
     expect(state.turns.tn_1.turn.wait_kind).toBeNull();
     expect(state.turns.tn_1.turn.waiting_request).toBeNull();
+    expect(state.turns.tn_1.waitingJobObserved).toBe(true);
     // 另一个 job 又进入等待：镜像跟随新的等待 job
     const waiting2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", status: "waiting_human", wait_kind: "agent_question" });
     state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waiting2 });
@@ -1185,6 +1187,7 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
     ]);
     const entry = state.turns["tn_1"];
     expect(entry.turn.waiting_request?.request_id).toBe("rq_1");
+    expect(entry.waitingJobObserved).toBe(true);
     expect(humanRequestOutcome(entry, entry.humanRequests[0])).toBe("waiting");
   });
 

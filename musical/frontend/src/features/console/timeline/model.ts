@@ -112,6 +112,8 @@ export interface TurnTimeline {
   turn: Turn;
   /** seq 升序（seq 为空时按 created_at 稳定排序） */
   jobs: Job[];
+  /** True after this turn has received a waiting job from a live frame or snapshot. */
+  waitingJobObserved?: boolean;
   /** id 升序 */
   messages: MessageItem[];
   /** tool_call 事件累积的全量快照（首见顺序） */
@@ -420,7 +422,14 @@ function upsertJob(state: SessionTimeline, job: Job): SessionTimeline {
   const index = turnEntry.jobs.findIndex((item) => item.job_id === job.job_id);
   const jobs = index >= 0 ? turnEntry.jobs.map((item) => (item.job_id === job.job_id ? job : item)) : [...turnEntry.jobs, job];
   jobs.sort(compareJobs);
-  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [job.turn_id]: { ...turnEntry, jobs } } }, job.turn_id);
+  const waitingJobObserved = turnEntry.waitingJobObserved === true || job.status === "waiting_human";
+  return syncTurnWaitMirror({
+    ...state,
+    turns: {
+      ...state.turns,
+      [job.turn_id]: { ...turnEntry, jobs, waitingJobObserved },
+    },
+  }, job.turn_id);
 }
 
 /** turn 级 wait_kind / waiting_request 是「当前等待 job」的镜像（服务端
@@ -1003,11 +1012,19 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   const snapshotIds = new Set(merged.map((item) => item.job_id));
   const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
   const all = [...merged, ...added].sort(compareJobs);
+  const waitingJobObserved = entry.waitingJobObserved === true
+    || all.some((item) => item.status === "waiting_human");
   // Recompute the turn-level wait mirror from the loaded jobs, same as the
   // live job-frame path (upsertJob): turn frames from the list endpoint
   // never carry waiting_request, so without this the mirror kept its raw
   // list value until some live job frame happened to arrive (Issue #233).
-  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: all } } }, turnId);
+  return syncTurnWaitMirror({
+    ...state,
+    turns: {
+      ...state.turns,
+      [turnId]: { ...entry, jobs: all, waitingJobObserved },
+    },
+  }, turnId);
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */

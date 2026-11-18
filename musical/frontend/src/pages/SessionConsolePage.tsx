@@ -6,6 +6,7 @@ import { Composer } from "../features/console/Composer";
 import { EmptyState } from "../features/console/EmptyState";
 import { SessionHeader } from "../features/console/SessionHeader";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
+import { latestActiveTurn } from "../features/console/timeline/model";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
 import { VisualMode } from "../features/visual/VisualMode";
@@ -126,6 +127,12 @@ function SessionConsoleInstance({
   const visualTimeline = useTimelineStore((s) =>
     serverId && sid ? s.sessions[`${serverId}/${sid}`] : undefined,
   );
+  const latestVisualTurnJobsLoaded = useTimelineStore((s) => {
+    const latestTurnId = latestActiveTurn(visualTimeline)?.turn.turn_id;
+    return serverId !== null && sid !== null && latestTurnId !== undefined
+      ? s.hydrated[`${serverId}/${sid}/${latestTurnId}`] === true
+      : false;
+  });
   const visualNow = useTimelineStore((s) => timelineNow(s));
 
   useEffect(() => {
@@ -325,7 +332,11 @@ function SessionConsoleInstance({
     || fixtureTimeline !== null
     || (viewMode === "visual" && visualTimeline !== undefined)
   );
-  const visualInput = visualInputState(visualTimeline, effectiveSession);
+  const visualInput = visualInputState(
+    visualTimeline,
+    effectiveSession,
+    fixtureTimeline !== null || latestVisualTurnJobsLoaded,
+  );
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
   const openWaitingMessage = () => {
     setViewMode("message");

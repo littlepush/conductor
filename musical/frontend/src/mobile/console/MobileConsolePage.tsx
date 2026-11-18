@@ -11,6 +11,7 @@ import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { patchSessionTitle } from "../../lib/sessionTitle";
 import { useServerStatus } from "../../features/settings/hooks";
+import { latestActiveTurn } from "../../features/console/timeline/model";
 import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
 import { VisualMode } from "../../features/visual/VisualMode";
 import { visualInputState } from "../../features/visual/model";
@@ -202,13 +203,23 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const terminalOpen = useTerminalSessionsStore((s) => s.open);
   const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
+  const latestTurnJobsLoaded = useTimelineStore((s) => {
+    const latestTurnId = latestActiveTurn(timeline)?.turn.turn_id;
+    return sid !== null && latestTurnId !== undefined
+      ? s.hydrated[`${server.id}/${sid}/${latestTurnId}`] === true
+      : false;
+  });
   const visualNow = useTimelineStore((s) => timelineNow(s));
   const showTimeline = sid !== null && (
     serverOnline
     || fixtureTimeline !== null
     || (viewMode === "visual" && timeline !== undefined)
   );
-  const visualInput = visualInputState(timeline, session);
+  const visualInput = visualInputState(
+    timeline,
+    session,
+    fixtureTimeline !== null || latestTurnJobsLoaded,
+  );
 
   return (
     <div className={styles.page}>

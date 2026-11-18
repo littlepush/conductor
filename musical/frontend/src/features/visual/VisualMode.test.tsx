@@ -158,12 +158,19 @@ describe("Visual mode interaction", () => {
     expect(screen.getByText("0 · PARTIAL USAGE")).toBeTruthy();
   });
 
-  it("shows Open Message from the session wait state before jobs load", () => {
+  it("shows Open Message when a Message wait target is available", () => {
     const entry = makeEntry({ status: "running", finished_at: null });
     render(visualNode(entry, { waitingRequestCount: 1 }));
 
     expect(screen.getByText("WAITING")).toBeTruthy();
     expect(screen.getByRole("button", { name: "OPEN MESSAGE" })).toBeTruthy();
+  });
+
+  it("does not show Open Message without a Message wait target", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    render(visualNode(entry));
+
+    expect(screen.queryByRole("button", { name: "OPEN MESSAGE" })).toBeNull();
   });
 
   it("shows terminal final-response states and retries a failed read", async () => {

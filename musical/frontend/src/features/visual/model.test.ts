@@ -74,9 +74,13 @@ describe("Visual mode model", () => {
     expect(latestWaitingRequestCount(timeline)).toBe(2);
   });
 
-  it("uses turn wait metadata when no waiting job is present", () => {
+  it("uses a turn request when no waiting job is present", () => {
     const latest = makeEntry({
-      turn: { ...makeEntry().turn, wait_kind: "agent_question" },
+      turn: {
+        ...makeEntry().turn,
+        wait_kind: "agent_question",
+        waiting_request: { request_id: "rq_1" } as never,
+      },
     });
     const timeline: SessionTimeline = {
       turns: { tn_1: latest },
@@ -88,24 +92,70 @@ describe("Visual mode model", () => {
     expect(latestWaitingRequestCount(undefined)).toBe(0);
   });
 
-  it("keeps the Composer unavailable until the session state is known", () => {
+  it("does not show Open Message when wait metadata cannot render the Message request", () => {
+    const timeline: SessionTimeline = {
+      turns: {
+        tn_1: makeEntry({
+          turn: { ...makeEntry().turn, wait_kind: "declared" },
+        }),
+      },
+      order: ["tn_1"],
+      queue: [],
+    };
+
+    expect(latestWaitingRequestCount(timeline)).toBe(0);
+  });
+
+  it("keeps the Composer unavailable until the session and latest jobs are known", () => {
     const timeline: SessionTimeline = {
       turns: { tn_1: makeEntry() },
       order: ["tn_1"],
       queue: [],
     };
 
-    expect(visualInputState(timeline, null)).toEqual({
+    expect(visualInputState(timeline, null, false)).toEqual({
       waitingRequestCount: 0,
       composerVisible: false,
     });
-    expect(visualInputState(timeline, { waiting_human: true })).toEqual({
-      waitingRequestCount: 1,
+    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
+      waitingRequestCount: 0,
       composerVisible: false,
     });
-    expect(visualInputState(timeline, { waiting_human: false })).toEqual({
+    expect(visualInputState(timeline, { waiting_human: false }, false)).toEqual({
       waitingRequestCount: 0,
       composerVisible: true,
+    });
+  });
+
+  it("uses loaded or live jobs before a stale session wait flag", () => {
+    const timeline: SessionTimeline = {
+      turns: { tn_1: makeEntry() },
+      order: ["tn_1"],
+      queue: [],
+    };
+
+    expect(visualInputState(timeline, { waiting_human: true }, true)).toEqual({
+      waitingRequestCount: 0,
+      composerVisible: true,
+    });
+
+    timeline.turns.tn_1.jobs = [{ job_id: "jb_old", status: "completed" } as never];
+    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
+      waitingRequestCount: 0,
+      composerVisible: false,
+    });
+
+    timeline.turns.tn_1.waitingJobObserved = true;
+    timeline.turns.tn_1.jobs = [{ job_id: "jb_wait", status: "completed" } as never];
+    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
+      waitingRequestCount: 0,
+      composerVisible: true,
+    });
+
+    timeline.turns.tn_1.jobs = [{ job_id: "jb_wait", status: "waiting_human" } as never];
+    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
+      waitingRequestCount: 1,
+      composerVisible: false,
     });
   });
 
