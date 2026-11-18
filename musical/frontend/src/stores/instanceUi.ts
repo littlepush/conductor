@@ -51,6 +51,7 @@ export interface InstanceUi {
   visualCamera: { zoom: number; yaw: number; pitch: number; panX: number; panY: number };
   visualFollowLive: boolean;
   visualSelectedObjectId: string | null;
+  visualTurnId: string | null;
 }
 
 const DEFAULT_INSTANCE_UI: InstanceUi = {
@@ -66,7 +67,82 @@ const DEFAULT_INSTANCE_UI: InstanceUi = {
   visualCamera: { zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 },
   visualFollowLive: true,
   visualSelectedObjectId: null,
+  visualTurnId: null,
 };
+
+const VISUAL_INSTANCE_UI_KEY = "conductor.instanceUi.visual";
+
+type PersistedVisualUi = Pick<
+  InstanceUi,
+  | "visualRecordScroll"
+  | "visualFollowingRecords"
+  | "visualUnreadRecords"
+  | "visualNewestRecordAt"
+  | "visualCamera"
+  | "visualFollowLive"
+  | "visualSelectedObjectId"
+  | "visualTurnId"
+>;
+
+function validCamera(value: unknown): value is InstanceUi["visualCamera"] {
+  if (!value || typeof value !== "object") return false;
+  const camera = value as Record<string, unknown>;
+  return ["zoom", "yaw", "pitch", "panX", "panY"].every(
+    (key) => typeof camera[key] === "number" && Number.isFinite(camera[key]),
+  );
+}
+
+function validPersistedVisualUi(value: unknown): value is PersistedVisualUi {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<PersistedVisualUi>;
+  return (
+    typeof item.visualRecordScroll === "number" &&
+    Number.isFinite(item.visualRecordScroll) &&
+    typeof item.visualFollowingRecords === "boolean" &&
+    typeof item.visualUnreadRecords === "number" &&
+    Number.isFinite(item.visualUnreadRecords) &&
+    (item.visualNewestRecordAt === null || typeof item.visualNewestRecordAt === "string") &&
+    validCamera(item.visualCamera) &&
+    typeof item.visualFollowLive === "boolean" &&
+    (item.visualSelectedObjectId === null || typeof item.visualSelectedObjectId === "string") &&
+    (item.visualTurnId === null || typeof item.visualTurnId === "string")
+  );
+}
+
+function loadPersistedVisualUi(): Record<string, PersistedVisualUi> {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(VISUAL_INSTANCE_UI_KEY) ?? "null") as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const envelope = parsed as { version?: unknown; items?: unknown };
+    if (envelope.version !== 1 || !envelope.items || typeof envelope.items !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(envelope.items as Record<string, unknown>)
+        .filter((entry): entry is [string, PersistedVisualUi] => validPersistedVisualUi(entry[1])),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function persistVisualUi(byKey: Record<string, InstanceUi>): void {
+  const items = Object.fromEntries(
+    Object.entries(byKey).map(([key, item]) => [key, {
+      visualRecordScroll: item.visualRecordScroll,
+      visualFollowingRecords: item.visualFollowingRecords,
+      visualUnreadRecords: item.visualUnreadRecords,
+      visualNewestRecordAt: item.visualNewestRecordAt,
+      visualCamera: item.visualCamera,
+      visualFollowLive: item.visualFollowLive,
+      visualSelectedObjectId: item.visualSelectedObjectId,
+      visualTurnId: item.visualTurnId,
+    } satisfies PersistedVisualUi]),
+  );
+  try {
+    sessionStorage.setItem(VISUAL_INSTANCE_UI_KEY, JSON.stringify({ version: 1, items }));
+  } catch {
+    // Memory state remains available when browser storage is disabled or full.
+  }
+}
 
 interface InstanceUiState {
   /** 按实例键存放；没有条目的实例取缺省值 */
@@ -87,7 +163,9 @@ export const useInstanceUiStore = create<InstanceUiState>((set, get) => ({
 
   save: (key, patch) => {
     const current = get().byKey[key] ?? DEFAULT_INSTANCE_UI;
-    set({ byKey: { ...get().byKey, [key]: { ...current, ...patch } } });
+    const byKey = { ...get().byKey, [key]: { ...current, ...patch } };
+    persistVisualUi(byKey);
+    set({ byKey });
   },
 
   clear: (key) => {
@@ -97,6 +175,14 @@ export const useInstanceUiStore = create<InstanceUiState>((set, get) => ({
     set({ byKey: next });
   },
 }));
+
+export function initInstanceUi(): void {
+  const persisted = loadPersistedVisualUi();
+  const byKey = Object.fromEntries(
+    Object.entries(persisted).map(([key, item]) => [key, { ...DEFAULT_INSTANCE_UI, ...item }]),
+  );
+  useInstanceUiStore.setState({ byKey });
+}
 
 // ---------- 滚动节流的挂起值与计时器（模块级，按「通道:实例键」分键） ----------
 

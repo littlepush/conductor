@@ -117,6 +117,8 @@ export interface TurnTimeline {
   live: Record<string, LiveMessage>;
   /** Retained message chunks in arrival order, capped for bounded rendering. */
   visualChunks?: VisualChunk[];
+  /** Message identities that have received at least one real chunk, retained beyond the render cap. */
+  visualChunkHistory?: Record<string, true>;
   /** human_request 事件的 request_id（横幅头部展示；declared 等待为 null） */
   humanRequestId: string | null;
   /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
@@ -710,6 +712,15 @@ function applyChunk(
   }
   const entry = state.turns[turnId];
   const visualAlreadyApplied = (entry.visualChunks ?? []).some((item) => item.eventId === event.event_id);
+  const historyKey = JSON.stringify([messageId, role, subagent, frameJobId ?? null]);
+  const genericHistoryKey = JSON.stringify([messageId, role, subagent, null]);
+  const visualChunkHistory = visualAlreadyApplied
+    ? (entry.visualChunkHistory ?? {})
+    : {
+        ...(entry.visualChunkHistory ?? {}),
+        [historyKey]: true as const,
+        [genericHistoryKey]: true as const,
+      };
   const visualChunk: VisualChunk = {
     eventId: event.event_id,
     messageId,
@@ -738,6 +749,7 @@ function applyChunk(
         [turnId]: {
           ...entry,
           visualChunks: [...(entry.visualChunks ?? []), visualChunk].slice(-512),
+          visualChunkHistory,
         },
       },
     };
@@ -766,7 +778,12 @@ function applyChunk(
     ...state,
     turns: {
       ...state.turns,
-      [turnId]: { ...entry, live: { ...entry.live, [key]: live }, visualChunks },
+      [turnId]: {
+        ...entry,
+        live: { ...entry.live, [key]: live },
+        visualChunks,
+        visualChunkHistory,
+      },
     },
   };
 }
@@ -1373,13 +1390,18 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
 /** 提问之后时间线上是否还有任何活动（工具调用 / 消息 / 产物 / 后续提问）。
  *  有 = 提问已被应答、流程继续走了；没有 = 到 turn 结束都没人应答它。 */
 function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
-  const later = (t: string | null | undefined): boolean => typeof t === "string" && t > ts;
-  return (
-    entry.toolCalls.some((tool) => later(tool.started_at)) ||
-    entry.messages.some((message) => later(message.started_at)) ||
-    (entry.artifacts ?? []).some((artifact) => later(artifact.created_at)) ||
-    entry.humanRequests.some((request) => request.ts > ts)
-  );
+  return firstActivityAfter(entry, ts) !== null;
+}
+
+function firstActivityAfter(entry: TurnTimeline, ts: string): string | null {
+  const times = [
+    ...entry.toolCalls.map((tool) => tool.started_at),
+    ...entry.messages.map((message) => message.started_at),
+    ...(entry.artifacts ?? []).map((artifact) => artifact.created_at),
+    ...entry.humanRequests.map((request) => request.ts),
+  ].filter((value): value is string => typeof value === "string" && value > ts);
+  times.sort();
+  return times[0] ?? null;
 }
 
 /** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
@@ -1452,6 +1474,16 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     return "cancelled";
   }
   return "answered";
+}
+
+export function humanRequestResolvedAt(entry: TurnTimeline, record: HumanRequestRecord): string | null {
+  const outcome = humanRequestOutcome(entry, record);
+  if (outcome === "waiting") return null;
+  if (outcome === "closed") return record.closedAt;
+  if (outcome === "answered") {
+    return firstActivityAfter(entry, record.ts) ?? entry.turn.finished_at ?? record.ts;
+  }
+  return entry.turn.finished_at ?? record.closedAt ?? record.ts;
 }
 
 /** FILES 行 #n 注记专用的 job 归属（时间窗内 / 开始前最近）：只服务右栏

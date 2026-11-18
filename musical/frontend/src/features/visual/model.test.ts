@@ -9,6 +9,7 @@ import {
   chunkAppearance,
   completedRecords,
   currentUserInput,
+  messageObjectId,
   missingChunkHistoryCount,
   overflowObjectId,
   projectWorldPoint,
@@ -169,6 +170,27 @@ describe("Visual mode model", () => {
     expect(scene.objects.some((object) => object.id === overflowObjectId("jb_new"))).toBe(true);
   });
 
+  it("temporarily includes an old job and hidden object when that object is selected", () => {
+    const jobs = [
+      { job_id: "jb_old", step_id: "run", status: "completed", seq: 1, provider: "kimi", step_type: "agent" },
+      { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "kimi", step_type: "agent" },
+    ] as never;
+    const visual = Array.from({ length: 12 }, (_, index) => ({
+      eventId: `ev_${index}`,
+      messageId: `m_${index}`,
+      jobId: index === 0 ? "jb_old" : "jb_new",
+      role: "assistant" as const,
+      subagent: null,
+      blockIndex: index,
+      text: String(index),
+      ts: `2026-11-18T10:00:${String(index).padStart(2, "0")}Z`,
+    }));
+    const objectId = messageObjectId("m_0", "assistant", "jb_old", null);
+    const scene = buildVisualScene(makeEntry({ jobs, visualChunks: visual }), objectId);
+    expect(scene.regions.map((region) => region.job.job_id)).toContain("jb_old");
+    expect(scene.objects.some((object) => object.id === objectId)).toBe(true);
+  });
+
   it("does not infer a tool job from the number of provider jobs", () => {
     const scene = buildVisualScene(makeEntry({
       jobs: [{ job_id: "jb_1", status: "running", seq: 1, provider: "kimi" } as never],
@@ -187,6 +209,30 @@ describe("Visual mode model", () => {
       visualChunks: [{ eventId: "ev_1", messageId: "m_with", jobId: null, role: "assistant", subagent: null, blockIndex: 0, text: "A", ts: "2026-11-18T10:00:02Z" }],
     });
     expect(missingChunkHistoryCount(entry)).toBe(1);
+  });
+
+  it("does not report messages whose blocks left the normal render limit", () => {
+    const visualChunks = Array.from({ length: 512 }, (_, index) => ({
+      eventId: `ev_${index}`,
+      messageId: "m_recent",
+      jobId: "jb_1",
+      role: "assistant" as const,
+      subagent: null,
+      blockIndex: index,
+      text: String(index),
+      ts: `2026-11-18T10:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}Z`,
+    }));
+    const entry = makeEntry({
+      messages: [
+        { id: 1, message_id: "m_old", job_id: "jb_1", role: "assistant", subagent: null, text: "Old", ended_at: "2026-11-18T09:59:00Z" } as never,
+        { id: 2, message_id: "m_recent", job_id: "jb_1", role: "assistant", subagent: null, text: "Recent", ended_at: "2026-11-18T10:09:00Z" } as never,
+      ],
+      visualChunks,
+      visualChunkHistory: {
+        [JSON.stringify(["m_old", "assistant", null, "jb_1"])]: true,
+      },
+    });
+    expect(missingChunkHistoryCount(entry)).toBe(0);
   });
 
   it("keeps output block size and surface placement stable", () => {
@@ -262,6 +308,37 @@ describe("Visual mode model", () => {
     expect(records.filter((record) => record.kind === "final")).toHaveLength(1);
     expect(records.find((record) => record.kind === "final")?.id).toBe("message-2");
     expect(records.some((record) => record.id === "human-tn_1-rq_wait")).toBe(false);
-    expect(records.some((record) => record.id === "human-tn_1-rq_closed")).toBe(true);
+    expect(records.find((record) => record.id === "human-tn_1-rq_closed")).toEqual(expect.objectContaining({
+      summary: "Request closed",
+      endedAt: "2026-11-18T10:00:02Z",
+    }));
+  });
+
+  it("uses the resolved result and time for an answered request", () => {
+    const entry = makeEntry({
+      humanRequestId: "rq_answered",
+      humanRequests: [{
+        requestId: "rq_answered",
+        kind: "question",
+        title: "Answered",
+        description: "Choose",
+        options: [],
+        ts: "2026-11-18T10:00:01Z",
+        subagent: null,
+        closedAt: null,
+      }],
+      messages: [{
+        id: 1,
+        message_id: "m_after",
+        role: "assistant",
+        text: "Continued",
+        started_at: "2026-11-18T10:00:05Z",
+        ended_at: "2026-11-18T10:00:06Z",
+      } as never],
+    });
+    const timeline: SessionTimeline = { turns: { tn_1: entry }, order: ["tn_1"], queue: [] };
+    expect(completedRecords(timeline).find((record) => record.id === "human-tn_1-rq_answered")).toEqual(
+      expect.objectContaining({ summary: "Response submitted", endedAt: "2026-11-18T10:00:05Z" }),
+    );
   });
 });

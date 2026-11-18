@@ -19,6 +19,7 @@ import {
   finalResponseRedundant,
   foldInfo,
   humanRequestOutcome,
+  humanRequestResolvedAt,
   latestActiveTurn,
   liveKey,
   relativizePath,
@@ -345,6 +346,18 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
       expect.objectContaining({ eventId: "ev_history", live: false }),
       expect.objectContaining({ eventId: "ev_live", live: true }),
     ]);
+  });
+
+  it("remembers message chunk history after old blocks leave the render list", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, chunk("ev_old", "old"));
+    for (let index = 0; index < 512; index += 1) {
+      state = applyFrame(state, chunk(`ev_new_${index}`, "new", "m_new"));
+    }
+    expect(state.turns.tn_1.visualChunks).toHaveLength(512);
+    expect(state.turns.tn_1.visualChunkHistory?.[
+      JSON.stringify(["m_live", "assistant", null, "jb_visual"])
+    ]).toBe(true);
   });
 
   it("终态消息闭合后重放真实 chunk，只恢复 Visual 块而不重建 live 文本", () => {
@@ -900,6 +913,7 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
       messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
     });
     expect(humanRequestOutcome(withMessage, record("rq_1"))).toBe("answered");
+    expect(humanRequestResolvedAt(withMessage, record("rq_1"))).toBe("2026-10-25T14:00:30");
   });
 
   it("CLOSED：agent 自行结束（human_request_closed 登记 closedAt）→ agent 已自行继续，不判成已回答（Issue #66）", () => {

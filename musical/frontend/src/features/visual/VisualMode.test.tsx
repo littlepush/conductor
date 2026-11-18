@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { useInstanceUiStore } from "../../stores/instanceUi";
 import type { SessionTimeline, TurnTimeline } from "../console/timeline/model";
 import { VisualMode } from "./VisualMode";
 import { turnElapsed } from "./model";
@@ -62,6 +63,11 @@ function visualNode(entry: TurnTimeline) {
 function renderVisual(entry: TurnTimeline) {
   return render(visualNode(entry));
 }
+
+beforeEach(() => {
+  sessionStorage.clear();
+  useInstanceUiStore.setState({ byKey: {} });
+});
 
 describe("Visual mode interaction", () => {
   it("reports unavailable chunk history without creating output blocks", () => {
@@ -152,5 +158,31 @@ describe("Visual mode interaction", () => {
     renderVisual(entry);
     expect(screen.getAllByRole("button", { name: /Output block/ })).toHaveLength(12);
     expect(screen.getByLabelText("12 output blocks retained")).toBeTruthy();
+  });
+
+  it("locates an object from an older job that is normally omitted", async () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      { job_id: "jb_old", step_id: "run", status: "completed", seq: 1, provider: "kimi", step_type: "agent" } as never,
+      { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "kimi", step_type: "agent" } as never,
+    ];
+    entry.messages = [{
+      id: 1,
+      message_id: "m_old",
+      job_id: "jb_old",
+      role: "assistant",
+      origin: "agent",
+      subagent: null,
+      text: "Old response",
+      content: [],
+      started_at: "2026-11-18T10:00:01Z",
+      ended_at: "2026-11-18T10:00:02Z",
+    } as never];
+    renderVisual(entry);
+    fireEvent.click(screen.getByText("Old response").closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "LOCATE OBJECT" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const selected = screen.getByRole("button", { name: "Message, completed" });
+    expect(selected.className).toContain("selectedObject");
   });
 });

@@ -277,6 +277,19 @@ function attachmentStoredName(uri: string, fallback: string): string {
   }
 }
 
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() =>
+    typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduced(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return reduced;
+}
+
 export function VisualMode({
   timeline,
   now,
@@ -286,7 +299,6 @@ export function VisualMode({
   instanceKey,
   enableHistoryLoad,
 }: VisualModeProps) {
-  const entry = latestEntry(timeline);
   const arenaRef = useRef<HTMLElement>(null);
   const recordsRef = useRef<HTMLElement>(null);
   const detailBackdropRef = useRef<HTMLDivElement>(null);
@@ -299,6 +311,7 @@ export function VisualMode({
   const previousRecordIdsRef = useRef(new Set<string>());
   const recordTimerRef = useRef<number | null>(null);
   const readingAnchorRef = useRef<{ id: string; top: number } | null>(null);
+  const recordPositionsRef = useRef(new Map<string, number>());
   const restoredRecordScrollRef = useRef(false);
   const ensuredTurnsRef = useRef(new Set<string>());
   const storedUi = useInstanceUiStore((state) => selectInstanceUi(state, instanceKey));
@@ -306,6 +319,7 @@ export function VisualMode({
   const [camera, setCamera] = useState<SceneCamera>(storedUi.visualCamera);
   const [followLive, setFollowLive] = useState(storedUi.visualFollowLive);
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(storedUi.visualSelectedObjectId);
+  const [viewedTurnId, setViewedTurnId] = useState<string | null>(storedUi.visualTurnId);
   const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
   const [inFlight, setInFlight] = useState<FlightChunk[]>([]);
   const [followingRecords, setFollowingRecords] = useState(storedUi.visualFollowingRecords);
@@ -313,8 +327,16 @@ export function VisualMode({
   const [recentRecordIds, setRecentRecordIds] = useState(new Set<string>());
   const [narrowDrawer, setNarrowDrawer] = useState<"messages" | "info" | null>(null);
   const newestRecordAtRef = useRef(storedUi.visualNewestRecordAt);
+  const reducedMotion = useReducedMotion();
 
-  const scene = useMemo(() => (entry ? buildVisualScene(entry) : { regions: [], objects: [] }), [entry]);
+  const latest = latestEntry(timeline);
+  const entry = !followLive && viewedTurnId && timeline?.turns[viewedTurnId]
+    ? timeline.turns[viewedTurnId]
+    : latest;
+  const scene = useMemo(
+    () => (entry ? buildVisualScene(entry, selectedObjectId) : { regions: [], objects: [] }),
+    [entry, selectedObjectId],
+  );
   const records = useMemo(() => completedRecords(timeline), [timeline]);
   const currentInput = entry ? currentUserInput(entry) : null;
   const finalResponse = entry ? currentFinalResponse(entry) : null;
@@ -366,7 +388,7 @@ export function VisualMode({
       .filter((chunk) => chunk.live === true && !knownChunksRef.current.has(chunk.eventId))
       .slice(-96);
     currentChunks.forEach((chunk) => knownChunksRef.current.add(chunk.eventId));
-    if (fresh.length === 0) return;
+    if (fresh.length === 0 || reducedMotion) return;
     const animated = fresh.filter((chunk) =>
       chunkTarget(chunk, objectById) && chunk.jobId && regionByJob.has(chunk.jobId));
     if (animated.length === 0) return;
@@ -381,7 +403,7 @@ export function VisualMode({
       }, duration + 120);
       flightTimersRef.current.set(chunk.eventId, timer);
     }
-  }, [chunksKey, entry, objectById, regionByJob]);
+  }, [chunksKey, entry, objectById, reducedMotion, regionByJob]);
 
   useEffect(() => () => {
     for (const timer of flightTimersRef.current.values()) window.clearTimeout(timer);
@@ -421,6 +443,27 @@ export function VisualMode({
     captureReadingAnchor();
   }, [captureReadingAnchor, followingRecords, recordScroller, recordsKey, storedUi.visualRecordScroll]);
 
+  useLayoutEffect(() => {
+    const scroller = recordScroller();
+    if (!scroller) return;
+    const next = new Map<string, number>();
+    for (const element of scroller.querySelectorAll<HTMLElement>("[data-record-id]")) {
+      const id = element.dataset.recordId;
+      if (!id) continue;
+      const top = element.getBoundingClientRect().top;
+      next.set(id, top);
+      const previousTop = recordPositionsRef.current.get(id);
+      const delta = previousTop == null ? 0 : previousTop - top;
+      if (!reducedMotion && Math.abs(delta) >= 1 && typeof element.animate === "function") {
+        element.animate(
+          [{ transform: `translateY(${delta}px)` }, { transform: "translateY(0)" }],
+          { duration: 200, easing: "ease-out" },
+        );
+      }
+    }
+    recordPositionsRef.current = next;
+  }, [recordScroller, recordsKey, reducedMotion]);
+
   useEffect(() => {
     const previous = previousRecordIdsRef.current;
     const added = visibleRecords.filter((record) => !previous.has(record.id));
@@ -434,14 +477,14 @@ export function VisualMode({
     }
     if (genuinelyNew.length === 0) return;
     if (followingRecords) {
-      recordScroller()?.scrollTo({ top: 0, behavior: "smooth" });
+      recordScroller()?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
       setRecentRecordIds(new Set(genuinelyNew.map((record) => record.id)));
       if (recordTimerRef.current != null) window.clearTimeout(recordTimerRef.current);
       recordTimerRef.current = window.setTimeout(() => setRecentRecordIds(new Set()), 260);
     } else {
       setUnreadRecords((count) => count + genuinelyNew.length);
     }
-  }, [recordsKey, visibleRecords, followingRecords, instanceKey, recordScroller, saveInstanceUi]);
+  }, [recordsKey, visibleRecords, followingRecords, instanceKey, recordScroller, reducedMotion, saveInstanceUi]);
 
   useEffect(() => {
     saveInstanceUi(instanceKey, { visualFollowingRecords: followingRecords, visualUnreadRecords: unreadRecords });
@@ -452,8 +495,9 @@ export function VisualMode({
       visualCamera: camera,
       visualFollowLive: followLive,
       visualSelectedObjectId: selectedObjectId,
+      visualTurnId: viewedTurnId,
     });
-  }, [camera, followLive, instanceKey, saveInstanceUi, selectedObjectId]);
+  }, [camera, followLive, instanceKey, saveInstanceUi, selectedObjectId, viewedTurnId]);
 
   useEffect(() => {
     if (!followLive || !entry) return;
@@ -534,14 +578,33 @@ export function VisualMode({
   const followLatestRecords = () => {
     setFollowingRecords(true);
     setUnreadRecords(0);
-    recordScroller()?.scrollTo({ top: 0, behavior: "smooth" });
+    recordScroller()?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
   };
-  const focusRegion = (jobId: string) => {
+  const focusRegion = (jobId: string, selectionId = `job:${jobId}`) => {
     const region = regionByJob.get(jobId);
     if (!region) return;
     setFollowLive(false);
-    setSelectedObjectId(`job:${jobId}`);
+    setSelectedObjectId(selectionId);
     setCamera({ zoom: 0.84, yaw: 0, pitch: 54, panX: SCENE_WIDTH / 2 - region.center.x, panY: 35 });
+  };
+  const locateRecordObject = (record: CompletedRecord): boolean => {
+    if (!record.objectId) return false;
+    const targetEntry = timeline?.turns[record.turnId];
+    if (!targetEntry) return false;
+    const targetScene = buildVisualScene(targetEntry, record.objectId);
+    const object = targetScene.objects.find((item) => item.id === record.objectId);
+    if (!object) return false;
+    setViewedTurnId(record.turnId);
+    setFollowLive(false);
+    setSelectedObjectId(object.id);
+    setCamera({
+      zoom: 0.94,
+      yaw: 0,
+      pitch: 54,
+      panX: SCENE_WIDTH / 2 - object.position.x,
+      panY: 35,
+    });
+    return true;
   };
   const showOverview = () => {
     setFollowLive(false);
@@ -550,6 +613,14 @@ export function VisualMode({
   const fitScene = () => {
     setFollowLive(false);
     setCamera({ zoom: 0.68, yaw: 0, pitch: 54, panX: 0, panY: 35 });
+  };
+  const toggleFollowLive = () => {
+    const next = !followLive;
+    setFollowLive(next);
+    if (next) {
+      setViewedTurnId(null);
+      setSelectedObjectId(null);
+    }
   };
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest("[data-visual-overlay], button")) return;
@@ -665,7 +736,7 @@ export function VisualMode({
         <button type="button" onClick={() => active[0] && focusRegion(active[0].job_id)} disabled={active.length === 0}>FOCUS</button>
         <button type="button" onClick={showOverview}>OVERVIEW</button>
         <button type="button" onClick={fitScene}>FIT</button>
-        <button type="button" className={followLive ? styles.controlActive : ""} aria-pressed={followLive} onClick={() => setFollowLive((value) => !value)}>FOLLOW LIVE</button>
+        <button type="button" className={followLive ? styles.controlActive : ""} aria-pressed={followLive} onClick={toggleFollowLive}>FOLLOW LIVE</button>
       </div>
 
       <div className={styles.narrowTabs} data-visual-overlay>
@@ -798,10 +869,7 @@ export function VisualMode({
                 type="button"
                 className={styles.locateButton}
                 onClick={() => {
-                  setSelectedObjectId(selectedDetail.record.objectId);
-                  const object = scene.objects.find((item) => item.id === selectedDetail.record.objectId);
-                  if (object?.jobId) focusRegion(object.jobId);
-                  closeDetail();
+                  if (locateRecordObject(selectedDetail.record)) closeDetail();
                 }}
               >
                 LOCATE OBJECT

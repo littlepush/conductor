@@ -574,7 +574,8 @@ class ServerWsConnection {
       return;
     }
 
-    for (let page = 0; page < MAX_PAGES; page += 1) {
+    while (true) {
+      const previousSeq = deduper.afterSeq;
       const events = await listEvents(
         this.server,
         sessionId,
@@ -597,6 +598,9 @@ class ServerWsConnection {
         );
       }
       if (events.items.length < 1000) {
+        break;
+      }
+      if (deduper.afterSeq <= previousSeq) {
         break;
       }
     }

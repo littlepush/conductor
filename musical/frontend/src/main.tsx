@@ -12,6 +12,7 @@ import { router } from "./router";
 import { routeEntryForDevice } from "./lib/platform";
 import { refreshCustomSkins, reconcileCustomSkinSelection } from "./stores/customSkins";
 import { refreshOpenedSessions } from "./stores/openedSessions";
+import { initInstanceUi } from "./stores/instanceUi";
 import { initPanels } from "./stores/panels";
 import { initServers, useServersStore } from "./stores/servers";
 import { initUiPrefs } from "./stores/ui";
@@ -33,6 +34,7 @@ initServers(window.location.origin);
 // 渲染前读入侧栏折叠记忆（conductor.panels 只剩侧栏折叠；终端开合是内存态，
 // 见 terminalSessions store；右栏折叠已并入 initUiPrefs 的全局偏好）
 initPanels();
+initInstanceUi();
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）
 installSessionRouteSync(router);

@@ -7,6 +7,7 @@ import {
   BLANK_INSTANCE_KEY,
   SCROLL_SAVE_THROTTLE_MS,
   flushScroll,
+  initInstanceUi,
   instanceUiKey,
   saveScrollThrottled,
   selectInstanceUi,
@@ -17,6 +18,7 @@ const KEY_A = "srv_a/s1";
 const KEY_B = "srv_a/s2";
 
 beforeEach(() => {
+  sessionStorage.clear();
   useInstanceUiStore.setState({ byKey: {} });
 });
 
@@ -47,6 +49,7 @@ describe("save / selectInstanceUi", () => {
       visualCamera: { zoom: 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 },
       visualFollowLive: true,
       visualSelectedObjectId: null,
+      visualTurnId: null,
     });
   });
 
@@ -66,11 +69,34 @@ describe("save / selectInstanceUi", () => {
       visualCamera: { zoom: 1.1, yaw: 28, pitch: 42, panX: 60, panY: -12 },
       visualFollowLive: false,
       visualSelectedObjectId: "message:jb_1:main:m_1:message",
+      visualTurnId: "tn_1",
     });
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual(expect.objectContaining({
       visualCamera: { zoom: 1.1, yaw: 28, pitch: 42, panX: 60, panY: -12 },
       visualFollowLive: false,
       visualSelectedObjectId: "message:jb_1:main:m_1:message",
+      visualTurnId: "tn_1",
+    }));
+  });
+
+  it("restores Visual state after the store is recreated", () => {
+    useInstanceUiStore.getState().save(KEY_A, {
+      visualRecordScroll: 240,
+      visualFollowingRecords: false,
+      visualCamera: { zoom: 1.05, yaw: 18, pitch: 47, panX: 22, panY: -8 },
+      visualFollowLive: false,
+      visualSelectedObjectId: "message:jb_1:main:m_1:message",
+      visualTurnId: "tn_1",
+    });
+    useInstanceUiStore.setState({ byKey: {} });
+    initInstanceUi();
+    expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual(expect.objectContaining({
+      visualRecordScroll: 240,
+      visualFollowingRecords: false,
+      visualCamera: { zoom: 1.05, yaw: 18, pitch: 47, panX: 22, panY: -8 },
+      visualFollowLive: false,
+      visualSelectedObjectId: "message:jb_1:main:m_1:message",
+      visualTurnId: "tn_1",
     }));
   });
 });

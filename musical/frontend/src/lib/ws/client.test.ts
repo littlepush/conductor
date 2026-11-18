@@ -142,6 +142,62 @@ describe("subscribeSession 通道选择", () => {
 });
 
 describe("WS 连接行为", () => {
+  it("loads every event page for a long running turn", async () => {
+    const eventCursors: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/events")) {
+          const after = Number(new URL(url).searchParams.get("after_seq") ?? 0);
+          eventCursors.push(after);
+          const items = after >= 21_000
+            ? []
+            : Array.from({ length: 1000 }, (_, index) => {
+                const seq = after + index + 1;
+                return {
+                  seq,
+                  event_id: `ev_${seq}`,
+                  turn_id: "tn_long",
+                  session_id: "cs_x",
+                  event: "notice",
+                  ts: "2026-11-18T10:00:00Z",
+                  job_id: null,
+                  step_id: null,
+                  payload: {
+                    frame: "event",
+                    protocol: 1,
+                    event: "notice",
+                    event_id: `ev_${seq}`,
+                    ts: "2026-11-18T10:00:00Z",
+                    session_id: "cs_x",
+                    data: {},
+                  },
+                };
+              });
+          return Promise.resolve(new Response(JSON.stringify({ items }), { status: 200 }));
+        }
+        if (url.includes("/turns") && !url.includes("/messages") && !url.includes("/chunks")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              turn_id: "tn_long",
+              session_id: "cs_x",
+              status: "running",
+              created_at: "2026-11-18T10:00:00Z",
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const channel = subscribeSession(makeServer({ type: "none" }), "cs_x", () => {}, {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    await vi.waitFor(() => expect(eventCursors).toContain(21_000), { timeout: 5000 });
+    expect(eventCursors.length).toBeGreaterThan(20);
+    channel.close();
+  });
+
   it("连接打开后重新订阅全部会话（onopen 补发 subscribe）", () => {
     const server = makeServer({ type: "none" });
     const channel = subscribeSession(server, "cs_x", () => {}, { WebSocketImpl: FakeWebSocket as never });
