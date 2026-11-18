@@ -539,7 +539,7 @@ describe("human 默认值", () => {
   });
 });
 
-describe("human 两段式补充输入（Issue #219）", () => {
+describe("human per-option follow-up prompts", () => {
   const twoPhaseBody = {
     name: "two-phase",
     entry: "confirm",
@@ -547,31 +547,26 @@ describe("human 两段式补充输入（Issue #219）", () => {
       confirm: {
         type: "human",
         config: "请确认",
-        input_values: ["驳回"],
-        input_config: "请补充驳回意见",
+        input_prompts: { "驳回": "请补充驳回意见" },
         outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
       },
     },
   };
 
-  it("读取并保存 input_values / input_config（human 步骤）", () => {
+  it("reads and saves input_prompts", () => {
     const draft = parseTemplateBody(twoPhaseBody);
-    expect(draft.steps[0].inputValues).toEqual(["驳回"]);
-    expect(draft.steps[0].inputConfig).toBe("请补充驳回意见");
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_values).toEqual(["驳回"]);
-    expect(step.input_config).toBe("请补充驳回意见");
+    expect(step.input_prompts).toEqual({ "驳回": "请补充驳回意见" });
   });
 
-  it("空勾选不写 input_values；input_config 空串不写键（两键成对交给服务端校验点名）", () => {
+  it("omits an empty prompt map", () => {
     const draft = parseTemplateBody(twoPhaseBody);
-    draft.steps[0].inputValues = [];
-    draft.steps[0].inputConfig = "";
+    draft.steps[0].inputPrompts = {};
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step).not.toHaveProperty("input_values");
-    expect(step).not.toHaveProperty("input_config");
+    expect(step).not.toHaveProperty("input_prompts");
   });
 
   it("非 human 步骤即使草稿残留也不写这两个键（服务端拒收其他类型声明）", () => {
@@ -580,12 +575,10 @@ describe("human 两段式补充输入（Issue #219）", () => {
       entry: "a",
       steps: { a: { provider: "p", config: "x" } },
     });
-    draft.steps[0].inputValues = ["通过"];
-    draft.steps[0].inputConfig = "残留";
+    draft.steps[0].inputPrompts = { "通过": "残留" };
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).a;
-    expect(step).not.toHaveProperty("input_values");
-    expect(step).not.toHaveProperty("input_config");
+    expect(step).not.toHaveProperty("input_prompts");
   });
 });
 
@@ -915,13 +908,13 @@ describe("stepTargetLine（画布节点执行者行）", () => {
     expect(stepTargetLine({ ...base, type: "human" as const, provider: undefined })).toBe("type: human");
   });
 
-  it("两段式 human 步骤（勾选了 input_values）节点行加 choice+input 标记", () => {
+  it("marks a human step that has follow-up prompts", () => {
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: ["驳回"] }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "驳回": "请补充" } }),
     ).toBe("type: human · choice+input");
     // 勾选清空后回到单段标记
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputValues: [] }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: {} }),
     ).toBe("type: human");
   });
 });
@@ -987,7 +980,7 @@ describe("human follow-up field edits", () => {
     const draft = parseTemplateBody({ name: "raw-human", entry: "a", steps: {
       a: { type: "human", config: "Confirm", input_values: null, input_config: 42, extension: "keep" },
     } });
-    draft.steps[0] = patchStepDraft(draft.steps[0], { inputValues: [], inputConfig: "" });
+    draft.steps[0] = patchStepDraft(draft.steps[0], { inputPrompts: {} });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
     expect(step).toEqual({ type: "human", config: "Confirm", extension: "keep" });
   });
@@ -997,7 +990,7 @@ describe("human follow-up field edits", () => {
       a: { type: "human", config: "Confirm", input_values: null, input_config: 42 },
     } });
     draft.steps[0] = patchStepDraft(draft.steps[0], {
-      type: "agent", provider: "codex", inputValues: undefined, inputConfig: undefined,
+      type: "agent", provider: "codex", inputPrompts: undefined,
     });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a;
     expect(step).toEqual({ provider: "codex", config: "Confirm" });

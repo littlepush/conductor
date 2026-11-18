@@ -13,10 +13,8 @@ import { TemplateEditor, type CanvasFixtureState, type CanvasSource } from "./Te
 // 既有用例是 fixture 态（不发请求、不保存），不受此 mock 影响。
 const apiMocks = vi.hoisted(() => ({
   validateTemplateBody: vi.fn(),
-  createTemplate: vi.fn(),
-  updateTemplate: vi.fn(),
+  saveTemplate: vi.fn(),
   deleteTemplate: vi.fn(),
-  updateTemplateCanvas: vi.fn(),
   getTemplate: vi.fn(),
   getTemplateCanvas: vi.fn(),
   listTemplates: vi.fn(),
@@ -161,30 +159,22 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
     created_at: "2026-01-02T00:00:00Z",
     updated_at: "2026-01-02T00:00:00Z",
     warnings: [],
+    canvas: canvasRecord({ x: 12, y: 34, zoom: 1 }),
   };
 
   beforeEach(() => {
     apiMocks.validateTemplateBody.mockReset();
-    apiMocks.createTemplate.mockReset();
-    apiMocks.updateTemplate.mockReset();
+    apiMocks.saveTemplate.mockReset();
     apiMocks.deleteTemplate.mockReset();
-    apiMocks.updateTemplateCanvas.mockReset();
     apiMocks.getTemplate.mockReset();
     apiMocks.getTemplateCanvas.mockReset();
     apiMocks.listTemplates.mockReset();
     apiMocks.validateTemplateBody.mockResolvedValue({ errors: [], warnings: [] });
-    apiMocks.createTemplate.mockResolvedValue(created);
-    apiMocks.updateTemplate.mockResolvedValue(created);
+    apiMocks.saveTemplate.mockResolvedValue(created);
     apiMocks.deleteTemplate.mockResolvedValue({ deleted: template.name });
-    apiMocks.updateTemplateCanvas.mockResolvedValue({
-      name: created.name,
-      canvas: canvasRecord({ x: 12, y: 34, zoom: 1 }),
-      created_at: created.created_at,
-      updated_at: created.updated_at,
-    });
     // 读取按名字分派：旧名 → 初始模板；新名 → 保存后的响应（缓存失效重取用）
     apiMocks.getTemplate.mockImplementation((_server: ServerEntry, name: string) =>
-      Promise.resolve(name === created.name ? created : template),
+      Promise.resolve(name === created.name ? created : { ...template, canvas: canvasRecord({ x: 12, y: 34, zoom: 2 }) }),
     );
     apiMocks.getTemplateCanvas.mockImplementation((_server: ServerEntry, name: string) =>
       Promise.resolve({
@@ -227,8 +217,7 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
     const saveButton = screen.getAllByRole("button").find((button) => button.textContent?.includes("SAVE"));
     expect(saveButton).toBeTruthy();
     fireEvent.click(saveButton!);
-    await waitFor(() => expect(apiMocks.createTemplate).toHaveBeenCalledTimes(1));
-    expect(apiMocks.deleteTemplate).toHaveBeenCalledWith(server, template.name);
+    await waitFor(() => expect(apiMocks.saveTemplate).toHaveBeenCalledTimes(1));
 
     // 修复 a：新名字的模板详情缓存已预写——navigate 后详情查询立即有数据，
     // 页面不会先渲染「载入中」把编辑器卸掉再重挂（页面跳动的来源）

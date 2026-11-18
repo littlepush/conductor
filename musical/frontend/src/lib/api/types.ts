@@ -490,6 +490,10 @@ export interface Template {
   updated_at: string;
   /** T2 分流交付：提示级分支出口检查结果，不阻断保存 */
   warnings: string[];
+  /** The canvas captured in the same read as body; null when it has never been saved. */
+  canvas?: Record<string, unknown> | null;
+  affected_parents?: string[];
+  replayed?: boolean;
 }
 
 /** 模板画布形态资源（api.md §11.5）：与规则体分开存储的纯视觉信息

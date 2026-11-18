@@ -17,10 +17,10 @@ import styles from "./TemplateSettingsDrawer.module.css";
 // v4（#151）：final_response 的 key 空间 = artifacts 池（声明条目 + 内置条目
 // <step_id>.step_response，后者在下拉里显示「<步骤> · 执行输出 / 提交文本」）。
 
-export function parseOptionalInt(text: string): number | null {
+export function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
   const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return Number.isInteger(value) && value > 0 ? value : text;
 }
 
 export interface TemplateSettingsFormProps {
@@ -104,7 +104,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
           value={draft.maxParallel?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
-            onPatch({ maxParallel: value === null ? null : Math.min(value, 8) });
+            onPatch({ maxParallel: value });
           }}
           placeholder="3"
           ariaLabel="max parallel"
@@ -130,7 +130,7 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
           value={draft.maxResumeDepth?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
-            onPatch({ maxResumeDepth: value === null ? null : Math.min(value, 10) });
+            onPatch({ maxResumeDepth: value });
           }}
           placeholder="3"
           ariaLabel="max resume depth"

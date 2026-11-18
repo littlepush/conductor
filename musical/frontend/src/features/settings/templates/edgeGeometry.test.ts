@@ -266,10 +266,11 @@ describe("roundedPath", () => {
 });
 
 describe("clampOffset / segmentMidpoint / segmentIsHorizontal", () => {
-  it("offset 收敛到 ±500", () => {
-    expect(clampOffset(999)).toBe(500);
-    expect(clampOffset(-999)).toBe(-500);
+  it("keeps finite offsets without a fixed cap", () => {
+    expect(clampOffset(999)).toBe(999);
+    expect(clampOffset(-999)).toBe(-999);
     expect(clampOffset(42)).toBe(42);
+    expect(clampOffset(Number.POSITIVE_INFINITY)).toBe(0);
   });
 
   it("段中点与横向判定", () => {

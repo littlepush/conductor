@@ -26,7 +26,7 @@ import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import type { MetadataEnvelope, ServerEntry, Template } from "../../../lib/api/types";
 import { ApiError } from "../../../lib/api/request";
-import { type TemplateValidationIssue, createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } from "../../../lib/api/templates";
+import { saveTemplate, type TemplateOriginal, type TemplateValidationIssue } from "../../../lib/api/templates";
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
@@ -380,6 +380,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   const [baselineDraft, setBaselineDraft] = useState<TemplateDraft>(() => draft);
   const [baselineCanvas, setBaselineCanvas] = useState<CanvasDraft>(() => canvasDraft);
+  const [baselineOriginal, setBaselineOriginal] = useState<TemplateOriginal | null>(() =>
+    source.kind === "template" ? { body: source.template.body, canvas: source.canvas } : null,
+  );
+  const pendingSaveRef = useRef<{ key: string; requestId: string } | null>(null);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
   const [selectedTerminal, setSelectedTerminal] = useState<string | null>(null);
   // 终态选中的事件回调读取口（onEdgesDelete 判断「删线」还是「删节点连带」用）
@@ -405,6 +409,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveConflict, setSaveConflict] = useState(false);
   const [viewportLabel, setViewportLabel] = useState("100%");
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [terminalConfirm, setTerminalConfirm] = useState<{ id: string; ruleCount: number } | null>(null);
@@ -441,35 +446,19 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       setCanvasDraft(nextCanvas);
       setBaselineDraft(nextDraft);
       setBaselineCanvas(nextCanvas);
+      setBaselineOriginal(
+        source.kind === "template" ? { body: source.template.body, canvas: source.canvas } : null,
+      );
+      pendingSaveRef.current = null;
       setSelectedStep(fixture?.selectedStep ?? null);
       setSelectedTerminal(null);
       setSelectedEdgeId(null);
       setTab(fixture?.tab ?? "basic");
       setSaveError(null);
+      setSaveConflict(false);
     }
   }
   /* eslint-enable react-hooks/refs */
-
-  // 旧版 localStorage 画布记忆一次性迁移：静默写回服务端（失败不打扰，下次
-  // SAVE 会带上同样内容），成功后刷新画布资源缓存；来源基线预对齐（画布记录
-  // 出现不触发编辑器整体重置，正在进行的编辑原地保留）。
-  const legacyMigratedRef = useRef(false);
-  useEffect(() => {
-    if (legacyMigratedRef.current || fixture || isNew || source.kind !== "template" || source.canvas !== null) return;
-    const legacy = loadTemplateLayout(server.id, routeName);
-    if (!legacy) return;
-    legacyMigratedRef.current = true;
-    const parsed = parseTemplateBody(source.template.body);
-    const payload = serializeCanvas(canvasFromLegacy(parsed, legacy));
-    void updateTemplateCanvas(server, routeName, payload)
-      .then((saved) => {
-        queryClient.setQueryData(queryKeys.templateCanvas(server.id, routeName), saved);
-        setPrevSourceKey(`${server.id}:${routeName}:template:${source.template.name}@${source.template.updated_at}@1`);
-      })
-      .catch(() => undefined);
-    // 迁移只在来源模板首次无记录挂载时跑一次（sourceKey 变化重建编辑器状态）
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sourceKey]);
 
   // 视口初始化（Issue #96）：M2-M4 重构删除了初版的视口恢复逻辑，画布重开后
   // 视口跳回原点（既不还原上次位置，也不按内容居中）。挂载与来源切换后应用
@@ -1263,46 +1252,57 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (aligned !== canvasDraft) setCanvasDraft(aligned);
     const body = serializeTemplateDraft(draft);
     const canvasBody = serializeCanvas(aligned, reactFlow.getViewport());
+    const payloadKey = JSON.stringify({
+      original_name: isNew ? null : routeName,
+      original: baselineOriginal,
+      body,
+      canvas: canvasBody,
+    });
+    if (pendingSaveRef.current?.key !== payloadKey) {
+      pendingSaveRef.current = { key: payloadKey, requestId: crypto.randomUUID() };
+    }
     try {
+      const updated = await saveTemplate(server, {
+        request_id: pendingSaveRef.current.requestId,
+        original_name: isNew ? null : routeName,
+        original: isNew ? null : baselineOriginal,
+        body,
+        canvas: canvasBody,
+      });
+      pendingSaveRef.current = null;
+      setBaselineOriginal({ body: updated.body, canvas: updated.canvas ?? null });
+      setSaveConflict(false);
       if (isNew || draft.name !== routeName) {
-        // 新建、或改名（服务端无改名语义：POST 新名 + DELETE 旧名 + 画布跟随）
-        const created = await createTemplate(server, body);
-        if (!isNew) {
-          await deleteTemplate(server, routeName);
-        }
-        await updateTemplateCanvas(server, created.name, canvasBody);
         // 保存后的来源键同步登记（先于任何缓存写入，Issue #113）
-        const savedKey = `${server.id}:${created.name}:template:${created.name}@${created.updated_at}@1`;
+        const savedKey = `${server.id}:${updated.name}:template:${updated.name}@${updated.updated_at}@1`;
         savedSourceKeyRef.current = savedKey;
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
         // 新名字的模板详情缓存也要预写（Issue #202）：navigate 后新路由的详情
         // 查询没有缓存就会先渲染「载入中」，编辑器整个卸载再重挂——页面跳动、
         // 视口重置的来源。预写后路由切换瞬间就有数据，编辑器原地保留。
-        queryClient.setQueryData(queryKeys.template(server.id, created.name), created);
-        queryClient.setQueryData(queryKeys.templateCanvas(server.id, created.name), {
-          name: created.name,
-          canvas: canvasBody,
-          created_at: created.created_at,
-          updated_at: created.updated_at,
+        queryClient.setQueryData(queryKeys.template(server.id, updated.name), updated);
+        queryClient.setQueryData(queryKeys.templateCanvas(server.id, updated.name), {
+          name: updated.name,
+          canvas: updated.canvas ?? null,
+          created_at: updated.created_at,
+          updated_at: updated.updated_at,
         });
         // 保存成功后预对齐来源基线：路由 / 缓存切换不再触发编辑器整体重置，
         // 选中步骤 / 页签 / 画布视口原地保留（Issue #84 口径延伸到画布）
         setBaselineDraft(draft);
         setBaselineCanvas(aligned);
         setPrevSourceKey(savedKey);
-        navigate(`/settings/templates/${encodeURIComponent(created.name)}?server=${encodeURIComponent(server.id)}`, {
+        navigate(`/settings/templates/${encodeURIComponent(updated.name)}?server=${encodeURIComponent(server.id)}`, {
           replace: true,
         });
         return true;
       }
-      const updated = await updateTemplate(server, routeName, body);
-      await updateTemplateCanvas(server, routeName, canvasBody);
       // 保存后的来源键同步登记（先于任何缓存写入，Issue #113）
       const savedKey = `${server.id}:${routeName}:template:${routeName}@${updated.updated_at}@1`;
       savedSourceKeyRef.current = savedKey;
       queryClient.setQueryData(queryKeys.templateCanvas(server.id, routeName), {
         name: routeName,
-        canvas: canvasBody,
+        canvas: updated.canvas ?? null,
         created_at: updated.created_at,
         updated_at: updated.updated_at,
       });
@@ -1316,11 +1316,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       return true;
     } catch (error) {
       setSaveError(error instanceof ApiError ? `${error.code} · ${error.message}` : String(error));
+      if (error instanceof ApiError && error.code === "template_changed") setSaveConflict(true);
       return false;
     } finally {
       setSaving(false);
     }
-  }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow]);
+  }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow, baselineOriginal]);
 
   const [openTarget, setOpenTarget] = useState<string | null>(null);
   const openTemplate = (name: string) => navigate(`/settings/templates/${encodeURIComponent(name)}?server=${encodeURIComponent(server.id)}`);
@@ -1340,6 +1341,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   return (
     <div className={styles.editor}>
+      <Modal
+        open={saveConflict}
+        onClose={() => setSaveConflict(false)}
+        title="Template changed"
+        footer={<>
+          <Button variant="ghost" onClick={() => setSaveConflict(false)}>Keep editing</Button>
+          <Button onClick={() => window.location.reload()}>Reload template</Button>
+        </>}
+      >
+        This template changed after you opened it. Reload before saving again. Your edits remain here until you reload.
+      </Modal>
       <Modal open={openTarget !== null} onClose={() => setOpenTarget(null)} title="Open template" footer={<>
         <Button variant="ghost" onClick={() => setOpenTarget(null)}>Cancel</Button>
         <Button variant="danger" onClick={() => { if (openTarget) openTemplate(openTarget); setOpenTarget(null); }}>Discard and open</Button>

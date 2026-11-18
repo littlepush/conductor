@@ -57,11 +57,11 @@ export interface StepInspectorProps extends SubTemplateContext {
   onRemoveStep: () => void;
 }
 
-/** 正整数输入解析：空串 = null（不限制 / 缺省），非法 = null。 */
-function parseOptionalInt(text: string): number | null {
+/** Keep invalid text so the server can report the exact write-time error. */
+function parseOptionalInt(text: string): number | string | null {
   if (text.trim() === "") return null;
   const value = Number(text);
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return Number.isInteger(value) && value > 0 ? value : text;
 }
 
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
@@ -137,10 +137,7 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
         <Input
           className={styles.box}
           value={detector.limit.toString()}
-          onChange={(text) => {
-            const value = Number(text);
-            onPatchStep({ detector: { ...detector, limit: Number.isInteger(value) && value >= 1 && value <= 10 ? value : detector.limit } });
-          }}
+          onChange={(text) => onPatchStep({ detector: { ...detector, limit: parseOptionalInt(text) ?? "" } })}
           placeholder="3"
           ariaLabel="loop limit"
         />
@@ -235,8 +232,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
               defaultValue: nextType === "human" ? step.defaultValue : null,
               // 两段式补充输入只对 human 合法（服务端校验拒收其他类型），切走时
               // 清掉，避免序列化把残留键带进模板体
-              inputValues: nextType === "human" ? step.inputValues : undefined,
-              inputConfig: nextType === "human" ? step.inputConfig : undefined,
+              inputPrompts: nextType === "human" ? step.inputPrompts : undefined,
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
@@ -309,39 +305,34 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
       )}
 
       {isHuman && firstEnumValues(step).length > 0 && (
-        <>
-          {/* 两段式补充输入（Issue #219）：勾选的枚举值在被选中后，同一个等待
-              会切到补充文本段（提交体 {text}），文本写入 StepResponse；未勾选任何
-              值 = 单段模式（现状）。值域 = 第一个 enum 条目的取值（与横幅选项、
-              提交写入、default_value 同一条目）。 */}
-          <Field label="Follow-up input">
-            <div className={styles.valueChips}>
-              {firstEnumValues(step).map((value) => (
+        <Field label="Follow-up prompts">
+          <div className={styles.followupList}>
+            {firstEnumValues(step).map((value) => {
+              const selected = Object.hasOwn(step.inputPrompts ?? {}, value);
+              return (
+                <div className={styles.followupRow} key={value}>
                 <Chip
-                  key={value}
                   label={value}
-                  selected={(step.inputValues ?? []).includes(value)}
+                  selected={selected}
                   onClick={() => {
-                    const current = step.inputValues ?? [];
-                    const next = current.includes(value)
-                      ? current.filter((item) => item !== value)
-                      : [...current, value];
-                    onPatchStep({ inputValues: next });
+                    const next = { ...(step.inputPrompts ?? {}) };
+                    if (selected) delete next[value];
+                    else next[value] = "";
+                    onPatchStep({ inputPrompts: next });
                   }}
                 />
-              ))}
-            </div>
-          </Field>
-          <Field label="Follow-up prompt">
-            <Input
-              className={styles.box}
-              value={step.inputConfig ?? ""}
-              onChange={(inputConfig) => onPatchStep({ inputConfig })}
-              placeholder="required when a value is marked"
-              ariaLabel="follow-up prompt"
-            />
-          </Field>
-        </>
+                <Input
+                  className={styles.box}
+                  value={step.inputPrompts?.[value] ?? ""}
+                  onChange={(prompt) => onPatchStep({ inputPrompts: { ...(step.inputPrompts ?? {}), [value]: prompt } })}
+                  placeholder={selected ? "required" : "type to enable"}
+                  ariaLabel={`follow-up prompt for ${value}`}
+                />
+              </div>
+              );
+            })}
+          </div>
+        </Field>
       )}
     </div>
   );
@@ -747,7 +738,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
             value={format.min?.toString() ?? ""}
             onChange={(text) => {
               const value = Number(text);
-              onPatch({ min: text.trim() === "" || Number.isNaN(value) ? null : value });
+              onPatch({ min: text.trim() === "" ? null : Number.isFinite(value) ? value : text });
             }}
             placeholder="min"
             ariaLabel="number min"
@@ -757,7 +748,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
             value={format.max?.toString() ?? ""}
             onChange={(text) => {
               const value = Number(text);
-              onPatch({ max: text.trim() === "" || Number.isNaN(value) ? null : value });
+              onPatch({ max: text.trim() === "" ? null : Number.isFinite(value) ? value : text });
             }}
             placeholder="max"
             ariaLabel="number max"
@@ -774,7 +765,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
           value={format.maxLength?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
-            onPatch({ maxLength: value === null ? null : Math.min(value, 65536) });
+            onPatch({ maxLength: value });
           }}
           placeholder="—"
           ariaLabel="string max length"
@@ -871,9 +862,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
               return;
             }
             const value = Number(text);
-            if (Number.isInteger(value) && value >= 0 && value <= 2) {
-              onPatchStep({ formatRetries: value });
-            }
+            onPatchStep({ formatRetries: Number.isInteger(value) && value >= 0 ? value : text });
           }}
           placeholder="1"
           ariaLabel="format retries"
