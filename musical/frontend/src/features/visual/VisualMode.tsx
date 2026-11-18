@@ -25,7 +25,7 @@ import {
   currentFinalResponse,
   currentUserInput,
   hasNewCompletedRecord,
-  isProviderJob,
+  isExecutionListJob,
   jobCounts,
   messageObjectId,
   missingChunkHistoryCount,
@@ -358,8 +358,8 @@ export function VisualMode({
   const usage = entry ? usageRows(entry.turn.usage) : [];
   const reportedTotal = usage.reduce((total, row) => total + (row.value ?? 0), 0);
   const usagePartial = usage.some((row) => row.value == null);
-  const providerExecutions = entry
-    ? entry.jobs.filter(isProviderJob).sort((left, right) => (right.seq ?? 0) - (left.seq ?? 0))
+  const executions = entry
+    ? entry.jobs.filter(isExecutionListJob).sort((left, right) => (right.seq ?? 0) - (left.seq ?? 0))
     : [];
   const waitingJobs = entry?.jobs.filter((job) => job.status === "waiting_human") ?? [];
   const waitingCount = waitingJobs.length || (entry?.turn.wait_kind || entry?.turn.waiting_request ? 1 : 0);
@@ -619,17 +619,20 @@ export function VisualMode({
     const selectionId = `job:${jobId}`;
     const targetScene = buildVisualScene(entry, selectionId);
     const region = targetScene.regions.find((item) => item.job.job_id === jobId);
-    if (!region) return false;
+    const execution = entry.jobs.find((job) => job.job_id === jobId && isExecutionListJob(job));
+    if (!region && !execution) return false;
     setViewedTurnId(entry.turn.turn_id);
     setFollowLive(false);
     setSelectedObjectId(selectionId);
-    setCamera({
-      zoom: 0.84,
-      yaw: 0,
-      pitch: 54,
-      panX: SCENE_WIDTH / 2 - region.center.x,
-      panY: 35,
-    });
+    if (region) {
+      setCamera({
+        zoom: 0.84,
+        yaw: 0,
+        pitch: 54,
+        panX: SCENE_WIDTH / 2 - region.center.x,
+        panY: 35,
+      });
+    }
     return true;
   };
   const locateRecordObject = (record: CompletedRecord): boolean => {
@@ -860,21 +863,22 @@ export function VisualMode({
               })}
             </div>
             <div className={styles.jobCounts}>{Object.entries(counts).map(([status, count]) => <span key={status}>{status} {count}</span>)}</div>
-            {providerExecutions.length > 0 ? (
+            {executions.length > 0 ? (
               <div className={styles.executionList}>
                 <div className={styles.executionTitle}>EXECUTIONS</div>
-                {providerExecutions.map((job) => {
+                {executions.map((job) => {
                   const label = job.step_id || job.agent || job.provider || job.job_id;
+                  const executionType = job.step_type === "sub_template" ? "Sub-template call" : job.provider || "Provider not reported";
                   return (
                     <button
                       type="button"
                       key={job.job_id}
                       className={selectedObjectId === `job:${job.job_id}` ? styles.executionSelected : ""}
-                      aria-label={`View execution ${label} · ${job.provider || "Provider not reported"} · ${job.status}`}
+                      aria-label={`View execution ${label} · ${executionType} · ${job.status}`}
                       onClick={() => locateJob(job.job_id)}
                     >
                       <span>{label}</span>
-                      <span>{job.provider || "Not reported"} · {job.status}</span>
+                      <span>{executionType} · {job.status}</span>
                     </button>
                   );
                 })}

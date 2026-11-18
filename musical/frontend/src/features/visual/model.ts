@@ -304,12 +304,21 @@ export function overflowObjectId(jobId: string | null): string {
 }
 
 const CONTROL_JOB_TYPES = new Set(["human", "for_each", "loop_count_detector", "sub_template"]);
+const SUB_TEMPLATE_JOB_TYPE = "sub_template";
 
 export function isProviderJob(job: Job): boolean {
   return Boolean(job.provider)
     && !CONTROL_JOB_TYPES.has(job.step_type ?? "")
     && !CONTROL_JOB_TYPES.has(job.kind ?? "")
     && !CONTROL_JOB_TYPES.has(job.provider ?? "");
+}
+
+/** List provider executions and sub-template calls without rendering control jobs as providers. */
+export function isExecutionListJob(job: Job): boolean {
+  return isProviderJob(job)
+    || job.step_type === SUB_TEMPLATE_JOB_TYPE
+    || job.kind === SUB_TEMPLATE_JOB_TYPE
+    || job.provider === SUB_TEMPLATE_JOB_TYPE;
 }
 
 function providerHistoryKey(job: Job): string {

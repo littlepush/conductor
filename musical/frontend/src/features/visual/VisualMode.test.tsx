@@ -201,6 +201,38 @@ describe("Visual mode interaction", () => {
     expect(selected.className).toContain("selectedObject");
   });
 
+  it("selects a sub-template call from the execution list without a provider sphere", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    entry.jobs = [
+      {
+        job_id: "jb_call",
+        step_id: "call-template",
+        status: "completed",
+        seq: 1,
+        provider: "sub_template",
+        step_type: "sub_template",
+        attempt_no: null,
+      } as never,
+      {
+        job_id: "jb_nested",
+        step_id: "call-template#0#analyze",
+        status: "completed",
+        seq: 2,
+        provider: "provider-alpha",
+        step_type: "agent",
+        attempt_no: 1,
+      } as never,
+    ];
+    renderVisual(entry);
+
+    expect(screen.queryByRole("button", { name: "sub_template, completed provider job" })).toBeNull();
+    const call = screen.getByRole("button", {
+      name: "View execution call-template · Sub-template call · completed",
+    });
+    fireEvent.click(call);
+    expect(call.className).toContain("executionSelected");
+  });
+
   it("counts a later record completed in the same millisecond", async () => {
     const endedAt = "2026-11-18T10:00:20.123Z";
     useInstanceUiStore.getState().save("visual-test-tn_1", {
