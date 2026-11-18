@@ -462,13 +462,14 @@ describe("HumanBanner 两段式等待的第二段（Issue #219）", () => {
         description: "",
         options: [],
         phase: "input",
-        inputs: [{ name: "verdict", content: "驳回" }],
+        inputs: [{ name: "verdict", content: "驳回", prompt_title: "Review decision" }],
       },
       "declared",
     );
     expect(screen.getByText("wait_kind=declared · phase=input")).toBeTruthy();
     expect(screen.getByText("请补充驳回意见")).toBeTruthy();
-    expect(screen.getByText("verdict")).toBeTruthy();
+    expect(screen.getByText("Review decision")).toBeTruthy();
+    expect(screen.queryByText("verdict")).toBeNull();
     expect(screen.getByText("驳回")).toBeTruthy();
     // 只读信息条：提交入口在主输入区（本横幅无提交控件）
     expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();

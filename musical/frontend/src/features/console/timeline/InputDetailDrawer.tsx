@@ -157,8 +157,10 @@ function humanRequestedLines(payload: Record<string, unknown>): string[] {
       if (input && typeof input === "object") {
         const record = input as Record<string, unknown>;
         const name = typeof record.name === "string" ? record.name : "input";
+        const promptTitle =
+          typeof record.prompt_title === "string" ? record.prompt_title : name;
         const state = typeof record.present === "boolean" ? (record.present ? "present" : "missing") : "";
-        lines.push(`input · ${name}${state ? ` · ${state}` : ""}`);
+        lines.push(`input · ${promptTitle}${state ? ` · ${state}` : ""}`);
       }
     }
   }

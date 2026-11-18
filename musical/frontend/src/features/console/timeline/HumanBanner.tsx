@@ -346,7 +346,7 @@ function HumanBannerInner({
           承接（浮动拇指、原生滚动条隐藏，design-spec §三，Issue #222） */}
       {request?.inputs?.map((input) => (
         <div key={input.name} className={styles.inputBlock}>
-          <div className={styles.inputName}>{input.name}</div>
+          <div className={styles.inputName}>{input.prompt_title ?? input.name}</div>
           <ScrollViewport maxHeight={180}>
             <div className={styles.inputContent}>{input.content}</div>
           </ScrollViewport>

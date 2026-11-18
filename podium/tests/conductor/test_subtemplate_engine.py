@@ -488,6 +488,9 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     template = embedded_parent(on_abnormal_exit="resume")
     template["steps"]["each"]["routing"][0]["conversation"] = "new"
     template["steps"]["work"]["extra_inputs"] = ["plan.step_response"]
+    review_step = template["steps"]["work"]["template"]["steps"]["review"]
+    review_step["extra_inputs"] = ["task"]
+    review_step["extra_input_titles"] = {"task": "Review task"}
     await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
     # turn 1 carries the expanded snapshot the way the publisher writes it
@@ -518,6 +521,14 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     runner.script("step", "work#1#review", ([], "failed"))
     row1 = await run_engine(store, template, turn1, runner)
     assert row1["status"] == "failed"
+
+    old_saved_call_input = "develop the feature\n\n# Input Data\n## plan.step_response\nthe todos"
+    call_job = next(job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work")
+    await store._conn.execute(
+        "UPDATE jobs SET prompt_json = ? WHERE job_id = ?",
+        (json.dumps([{"type": "text", "text": old_saved_call_input}]), call_job["job_id"]),
+    )
+    await store._conn.commit()
 
     # A later history selection must not change the interrupted job's choice.
     await store._conn.execute(
@@ -580,9 +591,10 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     assert review1["conversation"] == review2["conversation"]
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
     assert "develop the feature" in resumed_prompt
-    assert "# Additional Input: plan\\.step\\_response\nthe todos" in resumed_prompt
     assert resumed_prompt.startswith("# User Input\nreview the remaining changes")
-    assert "# Saved Call Input\ndevelop the feature" in resumed_prompt
+    assert (
+        f'# Saved Call Input\n{old_saved_call_input}\n\n# Additional Input: Review task\n"one"'
+    ) in resumed_prompt
     assert resumed_prompt.count("review the remaining changes") == 1
     for step_id in ("work#2#coding", "work#2#review", "mr"):
         job = next(job for job in jobs2 if job["step_id"] == step_id)
