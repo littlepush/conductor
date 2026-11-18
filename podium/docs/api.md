@@ -691,7 +691,7 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
 | `GET /api/sessions/{sid}/turns/{tid}/chunks?limit=` | 最近的 `message_chunk` 历史，`limit` 最大 512；数据库按事件倒序取尾部后按事件顺序返回，供 Visual 为终态和运行中的长时间输出恢复最新真实块。`items` 条目字段与 events 接口一致；`identities` 返回曾经保存过 chunk 的全部消息身份 `{message_id, role, subagent, job_id}`，不受 512 个显示上限影响。 |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。闭合消息的 `message_chunk` 继续保留，用于断线恢复与 Visual 输出块重建。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |
-| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **终态 turn 的记录快照**（结构化最终状态，一次返回；2026-11-04 用户反馈：终态不需要逐补丁重放，也不该在 events 翻页上叠过滤参数）。返回 `{tool_calls, usage, human_requests}`：`tool_calls` = 每个工具调用一条最终快照（快照为全量替换语义，取最后一个补丁的完整数据，含 raw / content；首末补丁 ts 合成进 `started_at` / `ended_at`，真实上报缺这两项；带 `job_id` / `step_id` / `subagent` 归属）；`usage` = 上下文 token 采样 `{ts, used, size, cost}`（used 相同的连续双发已合并，保留每段末条）；`human_requests` = 人工请求记录 + `ts` / `subagent`。正文在 messages 端点（聚合落库）、STEP 头在 jobs 端点——两者本就是聚合接口，快照不重复携带；`message_chunk` 不参与快照。进行中的 turn 也能取（返回当前累积状态），但 S2 客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧 |
+| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **终态 turn 的记录快照**（结构化最终状态，一次返回；2026-11-04 用户反馈：终态不需要逐补丁重放，也不该在 events 翻页上叠过滤参数）。返回 `{tool_calls, usage, human_requests}`：`tool_calls` = 每个工具调用一条最终快照（快照为全量替换语义，取最后一个补丁的完整数据，含 raw / content；首末补丁 ts 合成进 `started_at` / `ended_at`，真实上报缺这两项；带 `job_id` / `step_id` / `subagent` 归属）；`usage` = 上下文 token 采样 `{ts, used, size, cost}`（used 相同的连续双发已合并，保留每段末条）；`human_requests` = 人工请求记录 + `ts` / `subagent` / `job_id`，其中旧记录的 `job_id` 可以为 null。正文在 messages 端点（聚合保存）、STEP 头在 jobs 端点——两者本就是聚合接口，快照不重复携带；`message_chunk` 不参与快照。进行中的 turn 也能取（返回当前累积状态），但 S2 客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧 |
 | `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |
 | `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
 
@@ -716,6 +716,23 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
 - agent 主动发起的人工请求获得回答时，对应的 `origin=human` 或 `origin=auto_choose` 消息带请求的 `request_id`；多个请求可以按 `job_id + request_id` 分别确定回答；
 - `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
 - `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
+
+消息身份与结束规则：
+
+- 持久消息身份为 `(turn_id, job_id, message_id, role, subagent)`；数据库字段 `id`
+  是该行的查询标识。`message_id` 只在产生它的执行范围内使用，不得跨 job 单独
+  判断同一消息；turn 级记录和字段加入前的旧记录允许 `job_id = null`；
+- Baton 事件不含 `turn_id` / `job_id`。Podium 根据已绑定的执行连接写入这两个
+  字段，并在客户端 event 帧外层携带 `job_id`；不得从到达时间、provider 名称或
+  `subagent` 推测 job；
+- 完整 `message` 事件自带结束事实。流式聚合在消息身份变化、显式 `message_end`
+  或 `turn_finished` 时写入 `ended_at`；进程退出时的最后保存没有结束事实，保持
+  `ended_at = null`。消费方不得按静默时间判断消息已经结束；
+- 闭合消息的 `message_chunk` 事件继续保存在 events 表。`GET .../chunks` 的
+  `identities` 用于区分“该消息曾保存 chunk”和“最近 512 个返回项没有包含该
+  消息”；两者都不能用聚合正文替代原始 chunk；
+- 相同身份的重复结束写入合并到原消息行，保留原 `id`；迟到内容更新原记录，不
+  产生第二个逻辑消息。
 
 **服务关停**：关停窗口内的人工接续提交（human-input）返回 503
 `server_shutting_down`（§1.2）；declared 路径的提交落库（job 完成 + 消息

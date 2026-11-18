@@ -328,9 +328,39 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 ## S2.11 Visual 执行视图
 
-会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取时间线 store，不建立第二套订阅：地面、晶球与输出块共用透视相机；运行中的 provider job 在各自执行区域中央显示晶球，Message / Reasoning / Tool 是外围晶球，`job_id`、subagent 与 `message_id` 共同决定消息对象身份以及 `message_chunk` 的发射者、目标和球面方块。每个区域最多完整显示 8 个外围对象，超出的消息由 `More outputs` 晶球显示真实块，同一步骤不无限保留旧 job；从记录定位被隐藏的对象时，会临时显示该对象和所属 provider。右侧 Turn info 的执行记录列表可以打开没有完成记录的旧 provider job。左侧 Messages 主动装载整个会话各 turn 的历史，展示原始输入、附件、非文本块、输出、工具、产物、已结束的人工请求与唯一最终回复；卡片可打开完整正文并定位对象。阅读位置、跟随状态、未读数、相机、Follow live、选中对象和当前查看的 turn 保存到当前标签页的 `sessionStorage`，切换视图或刷新后恢复；关闭实例时删除对应状态。右侧 Turn info 显示真实耗时、token 分类条形图和 job 数量。普通状态复用同一 Composer 并覆盖在完整场景上方，因此草稿、附件、SEND / QUEUE / STOP 与 Message 一致；等待人工时不渲染 Composer，只提供请求数量与 Open Message，返回后定位原人工交互。
+会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取 Message 使用的时间线 store，不建立第二套订阅。切换视图不会重启任务或重新创建时间线；草稿、附件、SEND / QUEUE / STOP 继续使用同一 Composer。等待人工输入时不显示 Composer，只显示请求数量与 Open Message；人工回答和会话切换仍在 Message 完成。
 
-服务端保留闭合消息的 chunk 事件，并在实时 event 帧与历史 event 条目上携带 job 归属；聚合 message 同样返回 `job_id`。运行中的 turn 按事件编号读取全部事件页，终态与运行中的 turn 也通过 recent chunks 接口读取最新 512 个真实 `message_chunk`，该接口另行返回所有保存过 chunk 的消息身份。历史加载与断线恢复的块不播放动画，后补记录也不播放卡片位移动画；连接期间的新块到达目标后才显示为稳定块。前端按真实消息身份判断 `Chunk history unavailable`，不依据时间或 512 个显示上限推断，也不会根据聚合正文生成块。人工请求按 `job_id + request_id` 确定处理结果和时间；同一 job 的多个请求可以按各自编号单独处理。同一毫秒内后到达的完成记录仍计入未读数，并为已显示卡片播放位移动画。稳定块可以打开完整事件详情。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。切换视图不重新创建时间线 store。场景提供 Focus、Overview、Fit、Follow live 和键盘对象选择；详情弹窗限制键盘焦点并在关闭后恢复焦点；窄屏使用两个可切换抽屉。实现与定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`、`S2.11.2-visual-narrow.png`。
+地面、晶球与输出块使用透视相机；Messages、Turn info 和 Composer 固定在屏幕坐标中，不随相机移动。运行中的 provider job 在各自执行区域中央显示晶球，Message / Reasoning / Tool 是外围晶球。每个区域最多完整显示 8 个外围对象，超出的消息由 `More outputs` 晶球表示；从记录定位被隐藏的对象时，临时显示该对象和所属 provider。场景提供 Focus、Overview、Fit、Follow live 和键盘对象选择，详情弹窗限制键盘焦点并在关闭后恢复焦点。
+
+### Visual 对象身份
+
+| 对象 | 身份 | 使用规则 |
+| --- | --- | --- |
+| provider 执行 | `server_id + session_id + turn_id + job_id` | 每个 job 是一次实际执行；循环、候选切换和并行不会复用另一个 job 的对象。 |
+| 消息 | `turn_id + job_id + message_id + role + subagent` | `job_id = null` 只用于 turn 级记录或旧数据。相同 `message_id` 出现在不同 job 时仍是不同消息。 |
+| 输出块 | `event_id` | 一个保存的 `message_chunk` 对应一个逻辑块，并用消息身份确定发射者和目标；`block_index` 只表示消息内部位置，不作为全局身份。 |
+| 工具调用 | `turn_id + job_id + tool_call_id` | 同一调用的完整快照更新原对象，不重复增加完成记录。 |
+| 人工请求与回答 | `turn_id + job_id + request_id` | 同一 job 的多个请求分别处理。旧回答没有 `request_id` 时，仅在该 job 只有一个请求的情况下关联；否则保持未关联。 |
+| 产物 | `turn_id + name` | 新版本更新原产物记录，不按版本数量创建多个对象。 |
+| 最终回复 | `turn_id` | 每个 turn 最多一条；Messages 标题区保留固定入口，卡片移出可见区域后仍可打开。 |
+
+实时 event 帧和历史 event 条目都带 job 归属，聚合 message 返回 `job_id`。运行中的 turn 按 `seq` 读取全部事件页；终态与运行中的 turn 都通过 chunks 接口读取最新 512 个真实 `message_chunk`，同时读取不受该数量限制的全部消息身份。历史加载、断线恢复和迟到记录只恢复状态，不播放输出块或卡片移动动画。前端仅在已结束消息的身份不在 chunks 接口的 `identities` 中时显示 `Chunk history unavailable`；不按静默时间、512 个显示上限或聚合正文推测输出块。
+
+### 记录结束规则
+
+- 完整 `message` 事件自带结束事实。流式消息在身份变化、显式 `message_end` 或 `turn_finished` 时结束；进程退出时保存但没有结束事实的消息保持 `ended_at = null`。
+- Messages 仅为真实结束的消息、终态工具调用、已处理或已关闭的人工请求、产物和最终回复增加完成记录。等待中或运行中的对象继续在场景和执行列表显示，不提前创建完成记录。
+- 消息停止输出、界面静默或动画完成都不是结束条件。失败、取消、中断和 `Unresolved` 分别保留真实状态，不改成成功。
+- 重复事件按 `event_id` 忽略；迟到内容更新原身份的记录，不改变其结束顺序。同一毫秒内首次到达的新完成记录仍按保存顺序计入未读数。
+
+### Turn info 用量与耗时
+
+- Turn info 只读取当前 `turn.usage`。简单 turn 使用 `turn_finished.usage`；编排 turn 使用 Podium 已汇总的 job usage，不在前端再次累加 `job.usage`。
+- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0；部分分类存在时显示 `Partial`，全部缺少时显示 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
+- 条形图以已上报分类中的最大值为分母；所有已上报值均为 0 时显示 0 和空条，不进行除法。界面不按正文长度、输出块数量或执行时间估算 token。
+- 耗时优先使用保存的 `duration_ms`；终态缺少该字段时使用 `finished_at - started_at`；运行中每秒按 `started_at` 更新。连接中断时停止增加显示值，恢复后根据保存状态重新计算。
+
+阅读位置、跟随状态、未读数、相机、Follow live、选中对象和当前查看的 turn 保存在当前标签页的 `sessionStorage`，关闭实例时删除对应状态。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。实现与桌面定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`。
 
 ## 视觉对比
 
