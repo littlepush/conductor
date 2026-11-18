@@ -112,8 +112,10 @@ export interface TurnTimeline {
   turn: Turn;
   /** seq 升序（seq 为空时按 created_at 稳定排序） */
   jobs: Job[];
-  /** Order of the latest live job update that changed whether this turn is waiting. */
-  liveWaitStateOrder?: number;
+  /** Latest live update order for each job. */
+  liveJobUpdateOrders?: Record<string, number>;
+  /** Latest live update order for a job that was or is waiting for a human. */
+  liveWaitJobUpdateOrder?: number;
   /** Start order of the latest complete job snapshot request. */
   jobSnapshotStartedOrder?: number;
   /** id 升序 */
@@ -425,19 +427,27 @@ function upsertJob(
   if (!turnEntry) {
     return state;
   }
-  const wasWaiting = turnEntry.jobs.some((item) => item.status === "waiting_human");
   const index = turnEntry.jobs.findIndex((item) => item.job_id === job.job_id);
+  const previous = index >= 0 ? turnEntry.jobs[index] : null;
   const jobs = index >= 0 ? turnEntry.jobs.map((item) => (item.job_id === job.job_id ? job : item)) : [...turnEntry.jobs, job];
   jobs.sort(compareJobs);
-  const isWaiting = jobs.some((item) => item.status === "waiting_human");
-  const liveWaitStateOrder = wasWaiting === isWaiting
-    ? turnEntry.liveWaitStateOrder
-    : waitObservationOrder ?? turnEntry.liveWaitStateOrder;
+  const liveJobUpdateOrders = waitObservationOrder === undefined
+    ? turnEntry.liveJobUpdateOrders
+    : { ...turnEntry.liveJobUpdateOrders, [job.job_id]: waitObservationOrder };
+  const updatesWaitJob = previous?.status === "waiting_human" || job.status === "waiting_human";
+  const liveWaitJobUpdateOrder = updatesWaitJob && waitObservationOrder !== undefined
+    ? waitObservationOrder
+    : turnEntry.liveWaitJobUpdateOrder;
   return syncTurnWaitMirror({
     ...state,
     turns: {
       ...state.turns,
-      [job.turn_id]: { ...turnEntry, jobs, liveWaitStateOrder },
+      [job.turn_id]: {
+        ...turnEntry,
+        jobs,
+        liveJobUpdateOrders,
+        liveWaitJobUpdateOrder,
+      },
     },
   }, job.turn_id);
 }
@@ -1007,17 +1017,13 @@ export function setJobs(
   if (!entry) {
     return state;
   }
-  const snapshotPredatesLiveWaitChange = snapshotStartedOrder !== undefined
-    && (entry.liveWaitStateOrder ?? 0) > snapshotStartedOrder;
   const merged = [...jobs].sort(compareJobs).map((incoming) => {
     const existing = entry.jobs.find((item) => item.job_id === incoming.job_id);
     if (!existing) {
       return incoming;
     }
-    if (
-      snapshotPredatesLiveWaitChange
-      && (existing.status === "waiting_human" || incoming.status === "waiting_human")
-    ) {
+    const liveJobUpdateOrder = entry.liveJobUpdateOrders?.[incoming.job_id] ?? 0;
+    if (snapshotStartedOrder !== undefined && liveJobUpdateOrder > snapshotStartedOrder) {
       return existing;
     }
     const existingRevision = existing.execution_revision;

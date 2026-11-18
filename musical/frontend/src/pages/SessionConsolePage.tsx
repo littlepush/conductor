@@ -11,6 +11,7 @@ import { timelineNow, useTimelineStore } from "../features/console/timeline/stor
 import { getSessionWithWaitObservation } from "../features/console/timeline/waitOrdering";
 import { VisualMode } from "../features/visual/VisualMode";
 import { useVisualInputState } from "../features/visual/useVisualInputState";
+import { useVisualWaitJobRefresh } from "../features/visual/useVisualWaitJobRefresh";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServerStatus } from "../features/settings/hooks";
@@ -199,6 +200,13 @@ function SessionConsoleInstance({
       ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 }
       : null);
   const visualInput = useVisualInputState(visualTimeline, effectiveSession);
+  useVisualWaitJobRefresh(
+    server,
+    sid,
+    visualTimeline,
+    effectiveSession,
+    visible && viewMode === "visual" && fixtureTimeline === null,
+  );
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）
   useEffect(() => {

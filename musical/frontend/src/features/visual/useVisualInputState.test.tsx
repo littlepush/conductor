@@ -5,7 +5,7 @@ import type { SessionTimeline, TurnTimeline } from "../console/timeline/model";
 import { useVisualInputState } from "./useVisualInputState";
 
 function makeTimeline(
-  liveWaitStateOrder: number,
+  liveWaitJobUpdateOrder: number,
   jobSnapshotStartedOrder: number,
   status: string | null = null,
 ): SessionTimeline {
@@ -18,7 +18,7 @@ function makeTimeline(
       waiting_request: null,
     } as never,
     jobs: status === null ? [] : [{ job_id: "jb_1", turn_id: "tn_1", status } as never],
-    liveWaitStateOrder,
+    liveWaitJobUpdateOrder,
     jobSnapshotStartedOrder,
     messages: [],
     toolCalls: [],

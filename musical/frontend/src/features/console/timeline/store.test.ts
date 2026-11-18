@@ -427,6 +427,41 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(useTimelineStore.getState().inflight["srv_local/cs_1/tn_1"]).toBe(false);
   });
 
+  it("refreshes a hydrated job list when explicitly requested", async () => {
+    const firstJob = makeJob({ status: "running" });
+    const secondJob = makeJob({ status: "completed" });
+    let jobRequestCount = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const isJobRequest = String(input).endsWith("/jobs");
+      if (isJobRequest) jobRequestCount += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          items: isJobRequest
+            ? [jobRequestCount === 1 ? firstJob : secondJob]
+            : [],
+        }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedRunningTurn();
+
+    useTimelineStore.getState().hydrateTurn(SERVER, "cs_1", "tn_1");
+    await vi.waitFor(() => {
+      const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+      expect(entry.jobs[0]?.status).toBe("running");
+      expect(useTimelineStore.getState().hydrated["srv_local/cs_1/tn_1"]).toBe(true);
+    });
+
+    useTimelineStore.getState().refreshTurnJobs(SERVER, "cs_1", "tn_1");
+    await vi.waitFor(() => {
+      const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+      expect(entry.jobs[0]?.status).toBe("completed");
+    });
+    expect(jobRequestCount).toBe(2);
+  });
+
   it("does not cache the identity request before the internal job completes", async () => {
     const transition = {
       id: 1,

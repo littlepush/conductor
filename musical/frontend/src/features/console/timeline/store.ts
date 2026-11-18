@@ -108,6 +108,8 @@ interface TimelineStoreState {
    */
   ingestFrames: (server: ServerEntry, sessionId: string, frames: ClientFrame[]) => void;
   hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
+  /** Reload one turn's complete job list even when it was already hydrated. */
+  refreshTurnJobs: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 展开指定 turn（幂等，不反转折叠态）：右栏点击定位前确保目标内容可见 */
   expandTurn: (serverId: string, sessionId: string, turnId: string) => void;
@@ -327,6 +329,17 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         }
       }
     })();
+  },
+
+  refreshTurnJobs: (server, sessionId, turnId) => {
+    const key = turnKey(server.id, sessionId, turnId);
+    if (get().inflight[key]) {
+      return;
+    }
+    const hydrated = { ...get().hydrated };
+    delete hydrated[key];
+    set({ hydrated });
+    get().hydrateTurn(server, sessionId, turnId);
   },
 
   toggleTurn: (serverId, sessionId, turnId) => {

@@ -14,6 +14,7 @@ import { useServerStatus } from "../../features/settings/hooks";
 import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
 import { VisualMode } from "../../features/visual/VisualMode";
 import { useVisualInputState } from "../../features/visual/useVisualInputState";
+import { useVisualWaitJobRefresh } from "../../features/visual/useVisualWaitJobRefresh";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
@@ -209,6 +210,13 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     || (viewMode === "visual" && timeline !== undefined)
   );
   const visualInput = useVisualInputState(timeline, session);
+  useVisualWaitJobRefresh(
+    server,
+    sid,
+    timeline,
+    session,
+    viewMode === "visual" && fixtureTimeline === null,
+  );
 
   return (
     <div className={styles.page}>

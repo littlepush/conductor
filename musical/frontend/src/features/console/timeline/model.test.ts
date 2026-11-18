@@ -322,7 +322,8 @@ describe("applyFrame：job / message 按键 upsert", () => {
       { waitObservationOrder: 10 },
     );
     expect(state.turns.tn_1.turn.waiting_request).toEqual(waitingRequest);
-    expect(state.turns.tn_1.liveWaitStateOrder).toBe(10);
+    expect(state.turns.tn_1.liveWaitJobUpdateOrder).toBe(10);
+    expect(state.turns.tn_1.liveJobUpdateOrders?.jb_1).toBe(10);
     // 应答帧：job 回 running、等待字段清空 → turn 镜像同步清空
     const resumed = { ...waitingJob, status: "running", wait_kind: null, waiting_request: null };
     state = applyFrame(
@@ -332,7 +333,8 @@ describe("applyFrame：job / message 按键 upsert", () => {
     );
     expect(state.turns.tn_1.turn.wait_kind).toBeNull();
     expect(state.turns.tn_1.turn.waiting_request).toBeNull();
-    expect(state.turns.tn_1.liveWaitStateOrder).toBe(20);
+    expect(state.turns.tn_1.liveWaitJobUpdateOrder).toBe(20);
+    expect(state.turns.tn_1.liveJobUpdateOrders?.jb_1).toBe(20);
     // 另一个 job 又进入等待：镜像跟随新的等待 job
     const waiting2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", status: "waiting_human", wait_kind: "agent_question" });
     state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waiting2 });
@@ -2232,7 +2234,8 @@ describe("setJobs 请求期间的新增作业与终态保护", () => {
     const waitingJob = makeJob({ job_id: "jb_1", status: "waiting_human" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, {
       jobs: [waitingJob],
-      liveWaitStateOrder: 20,
+      liveJobUpdateOrders: { jb_1: 20 },
+      liveWaitJobUpdateOrder: 20,
     }));
     const staleSnapshot = [makeJob({ job_id: "jb_1", status: "completed" })];
 
@@ -2245,12 +2248,78 @@ describe("setJobs 请求期间的新增作业与终态保护", () => {
     const resumedJob = makeJob({ job_id: "jb_1", status: "running" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, {
       jobs: [resumedJob],
-      liveWaitStateOrder: 20,
+      liveJobUpdateOrders: { jb_1: 20 },
+      liveWaitJobUpdateOrder: 20,
     }));
     const staleSnapshot = [makeJob({ job_id: "jb_1", status: "waiting_human" })];
 
     const next = setJobs(timeline, turn.turn_id, staleSnapshot, 10);
 
     expect(next.turns[turn.turn_id].jobs[0].status).toBe("running");
+  });
+
+  it("records one completed wait while another wait remains active", () => {
+    const firstWaiting = makeJob({
+      job_id: "jb_1",
+      turn_id: turn.turn_id,
+      status: "waiting_human",
+      seq: 1,
+    });
+    const secondWaiting = makeJob({
+      job_id: "jb_2",
+      turn_id: turn.turn_id,
+      status: "waiting_human",
+      seq: 2,
+    });
+    let timeline = seedTurn(emptyTimeline(), makeEntry(turn, {
+      jobs: [firstWaiting, secondWaiting],
+    }));
+    timeline = applyFrame(
+      timeline,
+      {
+        frame: "job",
+        turn_id: turn.turn_id,
+        job: { ...firstWaiting, status: "completed" },
+      },
+      { waitObservationOrder: 30 },
+    );
+
+    expect(timeline.turns[turn.turn_id].liveWaitJobUpdateOrder).toBe(30);
+    const staleSnapshot = [firstWaiting, secondWaiting];
+    const next = setJobs(timeline, turn.turn_id, staleSnapshot, 20);
+    expect(next.turns[turn.turn_id].jobs.find((job) => job.job_id === "jb_1")?.status)
+      .toBe("completed");
+    expect(next.turns[turn.turn_id].jobs.find((job) => job.job_id === "jb_2")?.status)
+      .toBe("waiting_human");
+  });
+
+  it("does not restore an earlier request after the waiting stage changes", () => {
+    const firstRequest = {
+      request_id: "rq_1",
+      kind: "question",
+      title: "First",
+      description: "First stage",
+      options: ["continue"],
+    };
+    const secondRequest = { ...firstRequest, request_id: "rq_2", title: "Second" };
+    const firstStage = makeJob({
+      job_id: "jb_1",
+      turn_id: turn.turn_id,
+      status: "waiting_human",
+      waiting_request: firstRequest,
+    });
+    let timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [firstStage] }));
+    timeline = applyFrame(
+      timeline,
+      {
+        frame: "job",
+        turn_id: turn.turn_id,
+        job: { ...firstStage, waiting_request: secondRequest },
+      },
+      { waitObservationOrder: 30 },
+    );
+
+    const next = setJobs(timeline, turn.turn_id, [firstStage], 20);
+    expect(next.turns[turn.turn_id].jobs[0].waiting_request?.request_id).toBe("rq_2");
   });
 });

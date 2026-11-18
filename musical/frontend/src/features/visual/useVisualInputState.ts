@@ -13,12 +13,12 @@ export function useVisualInputState(
   const latestEntry = latestActiveTurn(timeline);
   const sessionWaiting = session?.waiting_human === true;
   const observation = session?.waitObservation;
-  const liveWaitStateOrder = latestEntry?.liveWaitStateOrder ?? 0;
+  const liveWaitJobUpdateOrder = latestEntry?.liveWaitJobUpdateOrder ?? 0;
   const jobSnapshotStartedOrder = latestEntry?.jobSnapshotStartedOrder ?? 0;
   const sessionWaitPending = sessionWaiting && (
     observation === undefined
     || (
-      liveWaitStateOrder <= observation.requestStartedOrder
+      liveWaitJobUpdateOrder <= observation.requestStartedOrder
       && jobSnapshotStartedOrder <= observation.responseReceivedOrder
     )
   );
