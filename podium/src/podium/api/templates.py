@@ -167,6 +167,12 @@ async def save_template(request: web.Request) -> web.Response:
         return bad_request("original_name must be a non-empty string or null")
     if original_name is None and original is not None:
         return bad_request("original must be null when original_name is null")
+    if original_name is not None and original is None:
+        return error_response(
+            400,
+            "original_content_required",
+            "original must contain the full body and canvas opened by the editor",
+        )
     if original_name is not None and (
         not isinstance(original, dict)
         or set(original) != {"body", "canvas"}
@@ -217,6 +223,12 @@ async def delete_template_atomic(request: web.Request) -> web.Response:
         return bad_request("name must be a non-empty string")
     if not isinstance(request_id, str) or not request_id:
         return bad_request("request_id must be a non-empty string")
+    if original is None:
+        return error_response(
+            400,
+            "original_content_required",
+            "original must contain the full body and canvas opened by the editor",
+        )
     if (
         not isinstance(original, dict)
         or set(original) != {"body", "canvas"}

@@ -27,11 +27,33 @@ def test_missing_input_and_routing_locations() -> None:
     )
 
 
-def test_global_errors_and_overlapping_step_names() -> None:
+def test_template_field_errors_and_overlapping_step_names() -> None:
     body = {"steps": {"a": {}, "a routing": {}}}
     _, _, issues = validate_template_issue_report(body)
     assert any(item.get("step_id") == "a routing" for item in issues)
-    assert any(item["path"] == [] and "name" in item["message"] for item in issues)
+    assert any(item["path"] == ["name"] and item.get("field") == "name" for item in issues)
+    assert any(item["path"] == ["entry"] and item.get("field") == "entry" for item in issues)
+
+
+def test_template_limits_have_direct_field_locations() -> None:
+    body = {
+        "name": "limits",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "Run"}},
+        "timeout_seconds": "large",
+        "max_parallel": 0,
+        "on_abnormal_exit": "wait",
+        "max_resume_depth": 0,
+    }
+    _, _, issues = validate_template_issue_report(body)
+    assert {
+        (tuple(item["path"]), item.get("field")) for item in issues if item["severity"] == "error"
+    } >= {
+        (("timeout_seconds",), "timeout_seconds"),
+        (("max_parallel",), "max_parallel"),
+        (("on_abnormal_exit",), "on_abnormal_exit"),
+        (("max_resume_depth",), "max_resume_depth"),
+    }
 
 
 def test_forbidden_null_field_has_its_declared_path() -> None:

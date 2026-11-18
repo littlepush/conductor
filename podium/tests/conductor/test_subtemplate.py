@@ -22,6 +22,7 @@ from podium.conductor.subtemplate import (
     rewrite_sub_template,
 )
 from podium.conductor.templates import TemplateInvalid, validate_template
+from podium.deep_json import dumps_deep, loads_deep
 
 
 def child_body() -> dict:
@@ -353,10 +354,13 @@ def test_deep_reference_chains_do_not_use_python_recursion() -> None:
     assert find_reference_cycle(root, "root", bodies.get) is None
     assert expansion_totals(root, bodies.get) == (depth + 1, 0)
     expanded = expand_template_refs(root, bodies.get)
+    expanded = loads_deep(dumps_deep(expanded))
     current = expanded
     for _ in range(depth):
         current = current["steps"]["call"]["template"]
     assert current["steps"]["call"]["config"] == "done"
+    rewritten, _ = rewrite_sub_template(expanded["steps"]["call"]["template"], "root#1")
+    assert rewritten["entry"] == "root#1#call"
 
 
 # ---- write-time validation ----

@@ -29,6 +29,7 @@ from podium.conductor.human_request import (
     WAIT_KIND_DECLARED,
     first_enum_entry,
 )
+from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_ulid, now_ts
 from podium.textutil import prompt_summary, text_content
 
@@ -59,36 +60,6 @@ def _json_strict_equal(left: Any, right: Any) -> bool:
             _json_strict_equal(a, b) for a, b in zip(left, right, strict=True)
         )
     return left == right
-
-
-def _json_dumps_deep(value: Any) -> str:
-    """Encode deeply nested JSON values without using Python call recursion."""
-    output: list[str] = []
-    pending: list[tuple[str, Any]] = [("value", value)]
-    while pending:
-        kind, item = pending.pop()
-        if kind == "text":
-            output.append(item)
-        elif isinstance(item, dict):
-            output.append("{")
-            entries = list(item.items())
-            pending.append(("text", "}"))
-            for index, (key, child) in enumerate(reversed(entries)):
-                if index:
-                    pending.append(("text", ","))
-                pending.append(("value", child))
-                pending.append(("text", ":"))
-                pending.append(("text", json.dumps(str(key), ensure_ascii=False)))
-        elif isinstance(item, list):
-            output.append("[")
-            pending.append(("text", "]"))
-            for index, child in enumerate(reversed(item)):
-                if index:
-                    pending.append(("text", ","))
-                pending.append(("value", child))
-        else:
-            output.append(json.dumps(item, ensure_ascii=False, allow_nan=False))
-    return "".join(output)
 
 
 # The cache_key of the baton version row in metadata_snapshots (Issue #184): every
@@ -3246,7 +3217,22 @@ class Store:
             overlay = dict(bodies)
             if original_name is not None:
                 overlay.pop(original_name, None)
-            overlay[target_name] = body
+            if isinstance(target_name, str):
+                overlay[target_name] = body
+            errors, warnings, issues = validate_template_issue_report(
+                body,
+                ref_loader=overlay.get,
+                agent_ids_by_provider=agent_ids_by_provider,
+            )
+            if errors:
+                raise TemplateWriteError(
+                    "template_invalid",
+                    "; ".join(errors),
+                    details={
+                        "errors": errors,
+                        "issues": [issue for issue in issues if issue["severity"] == "error"],
+                    },
+                )
             affected: dict[str, dict[str, Any]] = {}
             if original_name is not None and target_name != original_name:
                 for parent_name, parent_body in list(overlay.items()):
@@ -3283,20 +3269,6 @@ class Store:
                             pending.append(child)
                 return False
 
-            errors, warnings, issues = validate_template_issue_report(
-                body,
-                ref_loader=overlay.get,
-                agent_ids_by_provider=agent_ids_by_provider,
-            )
-            if errors:
-                raise TemplateWriteError(
-                    "template_invalid",
-                    "; ".join(errors),
-                    details={
-                        "errors": errors,
-                        "issues": [issue for issue in issues if issue["severity"] == "error"],
-                    },
-                )
             if target_name in bodies and target_name != original_name:
                 raise TemplateWriteError(
                     "template_exists", f"template already exists: {target_name}"
@@ -3549,7 +3521,7 @@ class Store:
         # Function-level import: the conductor package owns the expansion logic
         from podium.conductor.subtemplate import expand_template_refs, sub_template_steps
 
-        body = json.loads(body_json)
+        body = loads_deep(body_json)
         if not isinstance(body, dict):
             return body_json
         bodies: dict[str, dict[str, Any] | None] = {}
@@ -3586,7 +3558,7 @@ class Store:
             try:
                 await collect(body)
                 expanded = expand_template_refs(body, bodies.get)
-                result = _json_dumps_deep(expanded)
+                result = dumps_deep(expanded)
             except BaseException:
                 self._in_explicit_txn = False
                 with contextlib.suppress(Exception):

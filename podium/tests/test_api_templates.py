@@ -157,6 +157,45 @@ async def test_atomic_save_conflict_and_idempotent_retry(podium_config) -> None:
         assert status == 409 and conflict["error"]["code"] == "request_id_conflict"
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [("name", ["bad"]), ("name", {"bad": 1}), ("entry", ["a"]), ("entry", {"bad": 1})],
+)
+@pytest.mark.asyncio
+async def test_atomic_save_reports_unhashable_template_fields(
+    podium_config, field: str, value: object
+) -> None:
+    """Array and object field values are structured validation errors, not server failures."""
+    async with running_podium(podium_config) as pod:
+        body = {**VALID_BODY, field: value}
+        status, error = await raw_request_json(
+            "POST",
+            f"{pod.base_url}/api/templates/save",
+            json=save_payload(body),
+        )
+        assert status == 400
+        assert error["error"]["code"] == "template_invalid"
+        assert any(issue.get("field") == field for issue in error["error"]["details"]["issues"])
+
+
+@pytest.mark.asyncio
+async def test_atomic_write_requires_original_content_for_existing_template(podium_config) -> None:
+    """Save and delete use the documented code when the opened content is absent."""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        save = save_payload(VALID_BODY, original_name="demo")
+        status, error = await raw_request_json("POST", f"{base}/save", json=save)
+        assert status == 400
+        assert error["error"]["code"] == "original_content_required"
+        status, error = await raw_request_json(
+            "POST",
+            f"{base}/delete",
+            json={"request_id": str(uuid4()), "name": "demo"},
+        )
+        assert status == 400
+        assert error["error"]["code"] == "original_content_required"
+
+
 @pytest.mark.asyncio
 async def test_save_retry_returns_committed_result_after_later_rename(podium_config) -> None:
     """A retry reads the saved response record, not the template's later state."""

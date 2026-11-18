@@ -26,12 +26,12 @@ Usage examples:
 
 from __future__ import annotations
 
-import copy
 import hashlib
 from collections.abc import Callable
 from typing import Any
 
 from podium.conductor.templates import END_LITERAL
+from podium.deep_json import clone_deep
 
 # The step type of a sub-template call in a parent template
 SUB_TEMPLATE_TYPE = "sub_template"
@@ -94,7 +94,7 @@ def expand_template_refs(
     template does not exist; a reference chain that loops is reported the same
     way (stored templates are cycle-free by validation, so this is defense).
     """
-    result = copy.deepcopy(body)
+    result = clone_deep(body)
     pending: list[tuple[dict, tuple[str, ...]]] = [(result, _path)]
     while pending:
         current, path = pending.pop()
@@ -121,7 +121,7 @@ def expand_template_refs(
                 raise TemplateRefMissing(
                     f"step {step_id}: the referenced template {ref!r} does not exist"
                 )
-            embedded = copy.deepcopy(child)
+            embedded = clone_deep(child)
             step["template"] = embedded
             pending.append((embedded, (*path, ref)))
     return result
@@ -242,7 +242,7 @@ def _rewrite_step(step: dict, prefix: str) -> dict:
     The embedded ``template`` object of a nested sub-template step stays
     verbatim — it is rewritten with its own namespace when its own call runs.
     """
-    step = copy.deepcopy(step)
+    step = clone_deep(step)
     if isinstance(step.get("extra_inputs"), list):
         step["extra_inputs"] = _rewrite_key_list(step["extra_inputs"], prefix)
     if isinstance(step.get("items"), str) and step["items"]:
@@ -280,7 +280,7 @@ def rewrite_sub_template(child: dict, namespace: str) -> tuple[dict, str]:
     step when that step runs. Returns (rewritten template, return step id).
     """
     prefix = namespaced(namespace, "")
-    child = copy.deepcopy(child)
+    child = clone_deep(child)
     raw_steps = child.get("steps") or {}
     base = SUB_RETURN_BASE
     while base in raw_steps:

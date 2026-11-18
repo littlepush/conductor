@@ -1720,6 +1720,7 @@ def validate_template(
         raise TemplateInvalid(list(errors), errors.issues)
 
     # ---- template name (the __ prefix is reserved for the system implicit-template namespace) ----
+    errors.set_location(path=["name"], field="name")
     name = body.get("name")
     if not isinstance(name, str) or name == "":
         errors.append("name must be a non-empty string")
@@ -1729,11 +1730,13 @@ def validate_template(
         )
 
     if "transitions" in body:
+        errors.set_location(path=["transitions"], field="transitions")
         errors.append(
             "the top-level transitions field is removed (v3): routing tables are declared on"
             " each step's routing; legacy templates go through migration on write"
         )
     if "deliverables" in body:
+        errors.set_location(path=["deliverables"], field="deliverables")
         errors.append(
             "the deliverables field is removed (v4): the artifacts pool is consumable"
             " directly (extra_inputs / final_response reference artifact keys)"
@@ -1743,6 +1746,7 @@ def validate_template(
     # The names a caller maps when referencing this template as a sub-template
     # step; a direct run simply sees them missing (the omit-if-missing rule)
     template_input_names: set[str] = set()
+    errors.set_location(path=["inputs"], field="inputs")
     declared_inputs = body.get("inputs")
     if declared_inputs is not None:
         if (
@@ -1765,6 +1769,7 @@ def validate_template(
     entry = body.get("entry")
 
     # ---- steps ----
+    errors.set_location(path=["steps"], field="steps")
     steps = body.get("steps")
     if not isinstance(steps, dict) or not steps:
         errors.append("steps must be a non-empty object")
@@ -2334,10 +2339,11 @@ def validate_template(
             " sibling result is needed"
         )
 
-    errors.set_location(path=[])
-
     # ---- graph checks: entry exists, a terminal path is reachable, keys, final_response ----
-    if entry not in steps:
+    errors.set_location(path=["entry"], field="entry")
+    if not isinstance(entry, str) or not STEP_ID_PATTERN.match(entry):
+        errors.append("entry must be a step name matching the step name pattern")
+    elif entry not in steps:
         errors.append(f"entry references an undeclared step: {entry!r}")
     else:
         reachable = _reachable_steps(entry, _table_edges(tables_by_step))
@@ -2380,6 +2386,7 @@ def validate_template(
                     )
         _check_key_writers(writers=artifact_writers, readers=readers, errors=errors)
         if body.get("final_response") is not None:
+            errors.set_location(path=["final_response"], field="final_response")
             _check_final_response(
                 body["final_response"],
                 entry=entry,
@@ -2437,9 +2444,8 @@ def validate_template(
                 errors.append("the sub-template references form a cycle: " + " -> ".join(cycle))
         expansion_totals(body, ref_loader)
 
-    errors.set_location(path=[])
-
     # ---- template-level optional fields ----
+    errors.set_location(path=["timeout_seconds"], field="timeout_seconds")
     timeout = body.get("timeout_seconds")
     if timeout is not None and (
         not isinstance(timeout, (int, float))
@@ -2448,6 +2454,7 @@ def validate_template(
         or timeout <= 0
     ):
         errors.append("timeout_seconds must be a positive finite number or null")
+    errors.set_location(path=["max_parallel"], field="max_parallel")
     parallel_limit = body.get("max_parallel")
     if parallel_limit is not None and (
         not isinstance(parallel_limit, int)
@@ -2455,6 +2462,7 @@ def validate_template(
         or parallel_limit < 1
     ):
         errors.append("max_parallel must be a positive integer")
+    errors.set_location(path=["on_abnormal_exit"], field="on_abnormal_exit")
     exit_mode = body.get("on_abnormal_exit")
     if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
         errors.append(
@@ -2463,9 +2471,11 @@ def validate_template(
         )
     # parallel + resume is allowed since Task #235: an interrupted wave continues
     # ALL its broken branches (the plan carries them as extra starts)
+    errors.set_location(path=["max_resume_depth"], field="max_resume_depth")
     depth = body.get("max_resume_depth")
     if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth < 1):
         errors.append("max_resume_depth must be a positive integer")
+    errors.set_location(path=["formatter"], field="formatter")
     formatter = body.get("formatter")
     if formatter is not None:
         if not isinstance(formatter, dict):
