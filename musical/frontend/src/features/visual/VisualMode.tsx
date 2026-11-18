@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent, WheelEvent } from "react";
 
 import { ScrollViewport } from "../../components/ScrollViewport";
-import type { Job, ServerEntry } from "../../lib/api/types";
+import { getTurn, isTerminalTurnStatus } from "../../lib/api/turns";
+import type { Job, ServerEntry, Turn } from "../../lib/api/types";
 import { ensureTurnHistoryFor } from "../../lib/ws/client";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import {
@@ -20,9 +21,11 @@ import {
   ballisticMotion,
   buildVisualScene,
   chunkAppearance,
+  chunkSurfacePoint,
   completedRecords,
   currentFinalResponse,
   currentUserInput,
+  fitCameraToPoints,
   hasNewCompletedRecord,
   isExecutionListJob,
   isProviderJob,
@@ -48,6 +51,7 @@ interface VisualModeProps {
   sessionId: string;
   instanceKey: string;
   enableHistoryLoad: boolean;
+  connectionState: "online" | "reconnecting" | "offline";
 }
 
 type PointStyle = CSSProperties & {
@@ -126,6 +130,7 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
     || region.job.kind
     || region.job.step_id
     || "Execution";
+  const stepName = region.job.step_id || region.job.kind || "Step not reported";
   const point = projectWorldPoint(region.center, camera);
   return (
     <button
@@ -137,12 +142,13 @@ function ProviderCrystal({ region, camera, selected, onSelect }: {
         "--projection-scale": String(point.scale),
         zIndex: Math.round(10_000 - point.depth),
       } as PointStyle}
-      aria-label={`${label}, ${region.job.status} provider job`}
+      aria-label={`${label}, ${stepName}, ${region.job.status} provider job`}
       onClick={onSelect}
     >
       <span className={styles.upright}>
         <CrystalGraphic id={`provider-${region.job.job_id}`} provider />
         <span className={styles.objectLabel}>{label}</span>
+        <span className={styles.objectStep}>{stepName}</span>
         <span className={styles.objectStatus}>{region.job.status}</span>
       </span>
     </button>
@@ -232,23 +238,19 @@ function TargetCrystal({ object, camera, selected, onSelect }: {
   );
 }
 
-function flightMotion(source: SceneRegion, target: SceneObject) {
+function flightMotion(chunk: VisualChunk, source: SceneRegion, target: SceneObject) {
   const sourcePoint = { ...source.center, y: PROVIDER_RADIUS * 1.45 };
   const directionX = target.position.x - source.center.x;
   const directionZ = target.position.z - source.center.z;
   const length = Math.max(1, Math.hypot(directionX, directionZ));
-  const destination = {
-    x: target.position.x - (directionX / length) * (PROVIDER_RADIUS * 0.5),
-    y: PROVIDER_RADIUS * 0.5,
-    z: target.position.z - (directionZ / length) * (PROVIDER_RADIUS * 0.5),
-  };
+  const destination = chunkSurfacePoint(chunk.eventId, target.position);
   sourcePoint.x += (directionX / length) * (PROVIDER_RADIUS * 0.82);
   sourcePoint.z += (directionZ / length) * (PROVIDER_RADIUS * 0.82);
   return { sourcePoint, motion: ballisticMotion(PROVIDER_RADIUS, sourcePoint, destination) };
 }
 
 function flightStyle(chunk: VisualChunk, source: SceneRegion, target: SceneObject, camera: SceneCamera): CubeStyle {
-  const { sourcePoint, motion } = flightMotion(source, target);
+  const { sourcePoint, motion } = flightMotion(chunk, source, target);
   const start = projectWorldPoint(sourcePoint, camera);
   const relative = motion.samples.map((sample) => {
     const point = projectWorldPoint(sample, camera);
@@ -279,15 +281,15 @@ function SurfaceCube({ chunk, target, camera, onSelect }: {
   onSelect: () => void;
 }) {
   const appearance = chunkAppearance(chunk.eventId);
-  const targetPoint = projectWorldPoint(target.position, camera);
+  const targetPoint = projectWorldPoint(chunkSurfacePoint(chunk.eventId, target.position), camera);
   const size = Math.max(3, appearance.size * targetPoint.scale);
   return (
     <button
       type="button"
       className={styles.surfaceCube}
       style={{
-        left: targetPoint.x + appearance.offsetX * targetPoint.scale,
-        top: targetPoint.y + appearance.offsetY * targetPoint.scale,
+        left: targetPoint.x,
+        top: targetPoint.y,
         width: size,
         height: size,
         transform: `rotate(${appearance.rotation}deg)`,
@@ -330,6 +332,18 @@ function newestRecordTime(records: CompletedRecord[]): string | null {
   );
 }
 
+function dataUpdatedAt(entry: TurnTimeline): string | null {
+  const timestamps = [
+    entry.turn.finished_at,
+    entry.turn.started_at,
+    entry.turn.created_at,
+    ...entry.messages.flatMap((message) => [message.ended_at, message.started_at]),
+    ...(entry.visualChunks ?? []).map((chunk) => chunk.ts),
+  ].filter((value): value is string => Boolean(value));
+  return timestamps.reduce<string | null>((latest, value) =>
+    latest === null || value > latest ? value : latest, null);
+}
+
 function attachmentStoredName(uri: string, fallback: string): string {
   const segment = uri.split("/").filter(Boolean).at(-1);
   if (!segment) return fallback;
@@ -361,6 +375,7 @@ export function VisualMode({
   sessionId,
   instanceKey,
   enableHistoryLoad,
+  connectionState,
 }: VisualModeProps) {
   const arenaRef = useRef<HTMLElement>(null);
   const recordsRef = useRef<HTMLElement>(null);
@@ -386,6 +401,13 @@ export function VisualMode({
   const [expandedCallJobId, setExpandedCallJobId] = useState<string | null>(null);
   const [viewedTurnId, setViewedTurnId] = useState<string | null>(storedUi.visualTurnId);
   const [selectedDetail, setSelectedDetail] = useState<SelectedDetail | null>(null);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const [finalResponseRead, setFinalResponseRead] = useState<{
+    turnId: string;
+    status: "loading" | "loaded" | "error";
+    turn: Turn | null;
+  } | null>(null);
+  const [lastConnectedNow, setLastConnectedNow] = useState(now);
   const [inFlight, setInFlight] = useState<FlightChunk[]>([]);
   const [followingRecords, setFollowingRecords] = useState(storedUi.visualFollowingRecords);
   const [unreadRecords, setUnreadRecords] = useState(storedUi.visualUnreadRecords);
@@ -398,6 +420,9 @@ export function VisualMode({
   const entry = !followLive && viewedTurnId && timeline?.turns[viewedTurnId]
     ? timeline.turns[viewedTurnId]
     : latest;
+  const displayEntry = entry && finalResponseRead?.turnId === entry.turn.turn_id && finalResponseRead.turn
+    ? { ...entry, turn: { ...entry.turn, ...finalResponseRead.turn } }
+    : entry;
   const scene = useMemo(
     () => (entry
       ? buildVisualScene(entry, selectedObjectId, expandedCallJobId)
@@ -410,8 +435,8 @@ export function VisualMode({
     return new Set(parent ? subTemplateCallJobs(entry, parent).map((job) => job.job_id) : []);
   }, [entry, expandedCallJobId]);
   const records = useMemo(() => completedRecords(timeline), [timeline]);
-  const currentInput = entry ? currentUserInput(entry) : null;
-  const finalResponse = entry ? currentFinalResponse(entry) : null;
+  const currentInput = displayEntry ? currentUserInput(displayEntry) : null;
+  const finalResponse = displayEntry ? currentFinalResponse(displayEntry) : null;
   const currentInputId = currentInput?.id ?? null;
   const visibleRecords = useMemo(
     () => currentInputId ? records.filter((record) => record.id !== currentInputId) : records,
@@ -439,6 +464,37 @@ export function VisualMode({
   const objectById = useMemo(() => new Map(scene.objects.map((object) => [object.id, object])), [scene.objects]);
   const regionByJob = useMemo(() => new Map(scene.regions.map((region) => [region.job.job_id, region])), [scene.regions]);
   const projectedGround = useMemo(() => groundLines(camera), [camera]);
+
+  const readFinalResponse = useCallback(async (turnId: string) => {
+    setFinalResponseRead({ turnId, status: "loading", turn: null });
+    try {
+      const turn = await getTurn(server, sessionId, turnId);
+      setFinalResponseRead({ turnId, status: "loaded", turn });
+    } catch {
+      setFinalResponseRead({ turnId, status: "error", turn: null });
+    }
+  }, [server, sessionId]);
+
+  useEffect(() => {
+    if (
+      !enableHistoryLoad
+      || connectionState !== "online"
+      || !entry
+      || entry.turn.response
+      || !isTerminalTurnStatus(entry.turn.status)
+      || finalResponseRead?.turnId === entry.turn.turn_id
+    ) return;
+    const frame = window.requestAnimationFrame(() => {
+      void readFinalResponse(entry.turn.turn_id);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [connectionState, enableHistoryLoad, entry, finalResponseRead?.turnId, readFinalResponse]);
+
+  useEffect(() => {
+    if (connectionState !== "online") return;
+    const frame = window.requestAnimationFrame(() => setLastConnectedNow(now));
+    return () => window.cancelAnimationFrame(frame);
+  }, [connectionState, now]);
 
   useEffect(() => {
     if (!enableHistoryLoad || !timeline) return;
@@ -478,7 +534,7 @@ export function VisualMode({
     for (const chunk of animated) {
       const target = chunkTarget(chunk, objectById);
       const source = chunk.jobId ? regionByJob.get(chunk.jobId) : null;
-      const duration = target && source ? flightMotion(source, target).motion.durationMs : 0;
+      const duration = target && source ? flightMotion(chunk, source, target).motion.durationMs : 0;
       const timer = window.setTimeout(() => {
         setInFlight((current) => current.filter((item) => item.chunk.eventId !== chunk.eventId));
         flightTimersRef.current.delete(chunk.eventId);
@@ -751,8 +807,10 @@ export function VisualMode({
     setCamera({ zoom: scene.regions.length > 1 ? 0.76 : 0.9, yaw: 0, pitch: 54, panX: 0, panY: 35 });
   };
   const fitScene = () => {
-    setFollowLive(false);
-    setCamera({ zoom: 0.68, yaw: 0, pitch: 54, panX: 0, panY: 35 });
+    setCamera(fitCameraToPoints([
+      ...scene.regions.map((region) => region.center),
+      ...scene.objects.map((object) => object.position),
+    ]));
   };
   const toggleFollowLive = () => {
     const next = !followLive;
@@ -809,6 +867,23 @@ export function VisualMode({
   const pendingFlightIds = new Set(inFlight.map(({ chunk }) => chunk.eventId));
   const surfaceChunks = chunks.filter((chunk) =>
     !pendingFlightIds.has(chunk.eventId) && chunkTarget(chunk, objectById));
+  const finalReadStatus = finalResponseRead?.turnId === entry.turn.turn_id
+    ? finalResponseRead.status
+    : null;
+  const terminal = isTerminalTurnStatus(entry.turn.status);
+  const finalResponseStatus = finalResponse
+    ? entry.turn.status === "completed"
+      ? "READY"
+      : `${entry.turn.status.toUpperCase()} · RESULT AVAILABLE`
+    : !terminal
+      ? "PENDING"
+      : finalReadStatus === "loading"
+        ? "LOADING FINAL RESPONSE"
+        : finalReadStatus === "error"
+          ? "COULD NOT LOAD FINAL RESPONSE"
+          : `${entry.turn.status.toUpperCase()} · NO FINAL RESPONSE`;
+  const updatedAt = dataUpdatedAt(entry);
+  const elapsedNow = connectionState === "online" ? now : lastConnectedNow;
 
   return (
     <section
@@ -905,7 +980,12 @@ export function VisualMode({
         </div>
         <div className={styles.fixedEntries}>
           <button type="button" disabled={!currentInput} onClick={() => currentInput && openDetail({ type: "record", record: currentInput })}>USER INPUT{currentInput ? "" : " · UNAVAILABLE"}</button>
-          <button type="button" disabled={!finalResponse} onClick={() => finalResponse && openDetail({ type: "record", record: finalResponse })}>FINAL RESPONSE · {finalResponse ? "READY" : "PENDING"}</button>
+          <div className={styles.finalResponseEntry}>
+            <button type="button" disabled={!finalResponse} onClick={() => finalResponse && openDetail({ type: "record", record: finalResponse })}>FINAL RESPONSE · {finalResponseStatus}</button>
+            {!finalResponse && finalReadStatus === "error" ? (
+              <button type="button" onClick={() => void readFinalResponse(entry.turn.turn_id)}>RETRY</button>
+            ) : null}
+          </div>
         </div>
         <button type="button" className={styles.followRecords} onClick={followLatestRecords}>
           {unreadRecords > 0 ? `NEW MESSAGES (${unreadRecords})` : followingRecords ? "FOLLOWING LATEST" : "RETURN TO LATEST"}
@@ -921,18 +1001,37 @@ export function VisualMode({
         >
           {visibleRecords.length === 0 ? <div className={styles.muted}>No completed objects yet</div> : null}
           {visibleRecords.map((record, index) => (
-            <button
-              type="button"
+            <article
               key={record.id}
               data-record-id={record.id}
-              className={`${styles.recordCard} ${recentRecordIds.has(record.id) ? styles.recordCardNew : ""}`}
+              className={`${styles.recordCard} ${selectedRecordId === record.id ? styles.recordCardSelected : ""} ${recentRecordIds.has(record.id) ? styles.recordCardNew : ""}`}
               style={{ opacity: followingRecords ? Math.max(0.25, 1 - index * 0.2) : 1 }}
-              onClick={() => openDetail({ type: "record", record })}
             >
-              <span className={styles.recordMeta}>{record.kind.toUpperCase()} · {new Date(record.endedAt).toLocaleTimeString()}</span>
-              <span className={styles.recordTitle}>{record.title}</span>
-              <span className={styles.recordSummary}>{record.summary}</span>
-            </button>
+              <button
+                type="button"
+                className={styles.recordSelect}
+                aria-label={`Select ${record.title}`}
+                aria-pressed={selectedRecordId === record.id}
+                onClick={() => setSelectedRecordId(record.id)}
+              >
+                <span className={styles.recordMeta}>{record.kind.toUpperCase()} · {new Date(record.endedAt).toLocaleTimeString()}</span>
+                <span className={styles.recordTitle}>{record.title}</span>
+                <span className={styles.recordSummary}>{record.summary}</span>
+              </button>
+              <div className={styles.recordActions}>
+                <button type="button" onClick={() => openDetail({ type: "record", record })}>OPEN</button>
+                <button
+                  type="button"
+                  disabled={!record.objectId}
+                  onClick={() => {
+                    setSelectedRecordId(record.id);
+                    locateRecordObject(record);
+                  }}
+                >
+                  LOCATE
+                </button>
+              </div>
+            </article>
           ))}
         </ScrollViewport>
       </aside>
@@ -948,7 +1047,13 @@ export function VisualMode({
             <dl className={styles.facts}>
               <div><dt>TURN</dt><dd>{entry.turn.turn_id}</dd></div>
               <div><dt>TEMPLATE</dt><dd>{entry.turn.template_name || "Simple provider"}</dd></div>
-              <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, now)}</dd></div>
+              <div><dt>ELAPSED</dt><dd>{turnElapsed(entry, elapsedNow)}</dd></div>
+              {connectionState !== "online" ? (
+                <>
+                  <div><dt>CONNECTION</dt><dd>{connectionState.toUpperCase()}</dd></div>
+                  <div><dt>DATA UPDATED</dt><dd>{updatedAt ? new Date(updatedAt).toLocaleTimeString() : "Not reported"}</dd></div>
+                </>
+              ) : null}
               <div><dt>REPORTED TOKENS</dt><dd>{hasReportedUsage ? reportedTotal.toLocaleString() : "Not reported"}{usagePartial && hasReportedUsage ? " · PARTIAL USAGE" : ""}</dd></div>
             </dl>
             <div className={styles.usageChart}>

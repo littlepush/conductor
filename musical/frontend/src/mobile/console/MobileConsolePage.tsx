@@ -10,7 +10,7 @@ import type { SessionChannel } from "../../lib/ws/client";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { patchSessionTitle } from "../../lib/sessionTitle";
-import { useServersHealth } from "../../features/settings/hooks";
+import { useServerStatus } from "../../features/settings/hooks";
 import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
 import { VisualMode } from "../../features/visual/VisualMode";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
@@ -84,8 +84,8 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   }, [saveInstanceUi, sid, uiKey]);
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth([server], fixtureHealth);
-  const serverOnline = health[0]?.kind === "ok";
+  const serverStatus = useServerStatus([server], fixtureHealth)[0]?.kind ?? "online";
+  const serverOnline = serverStatus !== "offline";
 
   const queryClient = useQueryClient();
   const sessionQuery = useQuery({
@@ -202,7 +202,11 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
   const visualNow = useTimelineStore((s) => timelineNow(s));
-  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const showTimeline = sid !== null && (
+    serverOnline
+    || fixtureTimeline !== null
+    || (viewMode === "visual" && timeline !== undefined)
+  );
   const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
   const latestEntry = latestTurnId ? timeline?.turns[latestTurnId] : null;
   const visualWaiting = Boolean(
@@ -262,6 +266,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
             sessionId={sid as string}
             instanceKey={uiKey}
             enableHistoryLoad={fixtureTimeline === null}
+            connectionState={fixtureTimeline === null ? serverStatus : "online"}
           />
           {!visualWaiting ? (
             <div className={styles.visualComposer} data-visual-overlay>

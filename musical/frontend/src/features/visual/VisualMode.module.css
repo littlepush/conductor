@@ -187,6 +187,7 @@
 }
 
 .objectLabel,
+.objectStep,
 .objectStatus {
   max-width: 150px;
   padding: 2px 6px;
@@ -197,6 +198,20 @@
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objectStep {
+  max-width: 150px;
+  margin-top: -4px;
+  padding: 1px 6px;
+  overflow: hidden;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 8px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -394,6 +409,16 @@
   text-align: left;
 }
 
+.finalResponseEntry {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.finalResponseEntry button:last-child:not(:first-child) {
+  width: auto;
+  color: var(--warn);
+}
+
 .followRecords {
   margin-bottom: 6px;
   color: var(--accent);
@@ -409,21 +434,64 @@
   width: calc(100% - 4px);
   min-height: 72px;
   margin: 0 4px 8px 0;
-  padding: 9px 10px;
+  padding: 0;
   border: 1px solid var(--border-subtle);
   border-left: 2px solid var(--accent);
   border-radius: var(--radius-ctl);
   background: var(--bg-elevated);
   color: var(--text-primary);
   text-align: left;
-  cursor: pointer;
   transition: opacity 180ms ease, transform 200ms ease;
 }
 
 .recordCard:hover,
-.recordCard:focus-visible {
+.recordCardSelected {
   border-color: var(--border-strong);
   opacity: 1 !important;
+}
+
+.recordSelect {
+  display: grid;
+  padding: 9px 10px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.recordSelect:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.recordActions {
+  display: flex;
+  gap: var(--space-4);
+  padding: 0 8px 7px;
+}
+
+.recordActions button {
+  min-height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.recordActions button:hover,
+.recordActions button:focus-visible {
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+
+.recordActions button:disabled {
+  opacity: .4;
+  cursor: default;
 }
 
 .recordCardNew { animation: record-enter 220ms ease-out; }

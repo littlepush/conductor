@@ -53,6 +53,38 @@ export interface ProjectedPoint {
   depth: number;
 }
 
+/** Fit the currently visible scene points inside the unobstructed arena area. */
+export function fitCameraToPoints(points: WorldPoint[]): SceneCamera {
+  const baseCamera: SceneCamera = { zoom: 1, yaw: 0, pitch: 54, panX: 0, panY: 0 };
+  if (points.length === 0) return { ...baseCamera, zoom: 0.9, panY: 35 };
+
+  const extent = points.flatMap((point) => [
+    { ...point, x: point.x - PROVIDER_RADIUS },
+    { ...point, x: point.x + PROVIDER_RADIUS },
+    { ...point, y: point.y - PROVIDER_RADIUS },
+    { ...point, y: point.y + PROVIDER_RADIUS },
+    { ...point, z: point.z - PROVIDER_RADIUS },
+    { ...point, z: point.z + PROVIDER_RADIUS },
+  ]);
+  const baseProjection = extent.map((point) => projectWorldPoint(point, baseCamera));
+  const width = Math.max(1, Math.max(...baseProjection.map((point) => point.x))
+    - Math.min(...baseProjection.map((point) => point.x)));
+  const height = Math.max(1, Math.max(...baseProjection.map((point) => point.y))
+    - Math.min(...baseProjection.map((point) => point.y)));
+  const zoom = Math.max(0.58, Math.min(1.12, 760 / width, 420 / height));
+  const fitted = { ...baseCamera, zoom };
+  const projection = extent.map((point) => projectWorldPoint(point, fitted));
+  const centerX = (Math.min(...projection.map((point) => point.x))
+    + Math.max(...projection.map((point) => point.x))) / 2;
+  const centerY = (Math.min(...projection.map((point) => point.y))
+    + Math.max(...projection.map((point) => point.y))) / 2;
+  return {
+    ...fitted,
+    panX: SCENE_WIDTH / 2 - centerX,
+    panY: SCENE_HEIGHT / 2 - centerY,
+  };
+}
+
 /** Project every arena element through the same perspective camera. */
 export function projectWorldPoint(point: WorldPoint, camera: SceneCamera): ProjectedPoint {
   const yaw = (camera.yaw * Math.PI) / 180;
@@ -175,6 +207,16 @@ export function chunkAppearance(eventId: string): ChunkAppearance {
     offsetX: Math.cos(angle) * distance,
     offsetY: Math.sin(angle) * distance,
     rotation: (hash >>> 13) % 90,
+  };
+}
+
+/** Return the shared landing point used by the flying and retained chunk object. */
+export function chunkSurfacePoint(eventId: string, target: WorldPoint): WorldPoint {
+  const appearance = chunkAppearance(eventId);
+  return {
+    x: target.x + appearance.offsetX,
+    y: target.y + appearance.offsetY,
+    z: target.z,
   };
 }
 

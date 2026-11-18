@@ -11,7 +11,7 @@ import { timelineNow, useTimelineStore } from "../features/console/timeline/stor
 import { VisualMode } from "../features/visual/VisualMode";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
-import { useServersHealth } from "../features/settings/hooks";
+import { useServerStatus } from "../features/settings/hooks";
 import { getSession } from "../lib/api/sessions";
 import type { ServerEntry } from "../lib/api/types";
 import { useFixture } from "../lib/fixture";
@@ -160,8 +160,9 @@ function SessionConsoleInstance({
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth(server ? [server] : [], fixtureHealth);
-  const serverOnline = server ? health[0]?.kind === "ok" : false;
+  const statuses = useServerStatus(server ? [server] : [], fixtureHealth);
+  const serverStatus = server ? (statuses[0]?.kind ?? "online") : "offline";
+  const serverOnline = serverStatus !== "offline";
 
   const draftKey = sid ?? DRAFT_KEY_BLANK;
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
@@ -318,7 +319,11 @@ function SessionConsoleInstance({
   }
 
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
-  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const showTimeline = sid !== null && (
+    serverOnline
+    || fixtureTimeline !== null
+    || (viewMode === "visual" && visualTimeline !== undefined)
+  );
   const latestVisualId = visualTimeline?.order[visualTimeline.order.length - 1] ?? null;
   const latestVisualEntry = latestVisualId ? visualTimeline?.turns[latestVisualId] : null;
   const visualWaiting = Boolean(
@@ -355,6 +360,7 @@ function SessionConsoleInstance({
             sessionId={sid as string}
             instanceKey={uiKey}
             enableHistoryLoad={fixtureTimeline === null}
+            connectionState={fixtureTimeline === null ? serverStatus : "online"}
           />
           {!visualWaiting ? (
             <div className={styles.visualComposer} data-visual-overlay>

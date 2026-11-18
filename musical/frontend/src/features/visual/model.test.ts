@@ -7,8 +7,10 @@ import {
   ballisticMotion,
   buildVisualScene,
   chunkAppearance,
+  chunkSurfacePoint,
   completedRecords,
   currentUserInput,
+  fitCameraToPoints,
   hasNewCompletedRecord,
   messageObjectId,
   missingChunkHistoryCount,
@@ -79,6 +81,23 @@ describe("Visual mode model", () => {
     expect(raised.y).toBeLessThan(ground.y);
     expect(raised.scale).toBeLessThan(ground.scale);
     expect(Math.abs(rotated.x - 500)).toBeLessThan(Math.abs(unrotated.x - 500));
+  });
+
+  it("fits the camera to the current visible point distribution", () => {
+    const compact = fitCameraToPoints([{ x: 500, y: 20, z: 310 }]);
+    const spread = fitCameraToPoints([
+      { x: 80, y: 20, z: 60 },
+      { x: 920, y: 20, z: 570 },
+    ]);
+
+    expect(compact.zoom).toBeGreaterThan(spread.zoom);
+    expect(spread.zoom).toBeGreaterThanOrEqual(0.58);
+  });
+
+  it("uses one stable chunk landing point before and after arrival", () => {
+    const target = { x: 680, y: 19, z: 300 };
+    expect(chunkSurfacePoint("ev_1", target)).toEqual(chunkSurfacePoint("ev_1", target));
+    expect(chunkSurfacePoint("ev_1", target)).not.toEqual(chunkSurfacePoint("ev_2", target));
   });
 
   it("keeps missing token categories explicit", () => {

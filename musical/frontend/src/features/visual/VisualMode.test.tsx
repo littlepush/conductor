@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as turnsApi from "../../lib/api/turns";
 import { useInstanceUiStore } from "../../stores/instanceUi";
 import type { SessionTimeline, TurnTimeline } from "../console/timeline/model";
 import { VisualMode } from "./VisualMode";
@@ -45,17 +46,22 @@ describe("Visual turn elapsed time", () => {
   });
 });
 
-function visualNode(entry: TurnTimeline) {
+function visualNode(entry: TurnTimeline, options: {
+  now?: number;
+  enableHistoryLoad?: boolean;
+  connectionState?: "online" | "reconnecting" | "offline";
+} = {}) {
   const timeline: SessionTimeline = { turns: { [entry.turn.turn_id]: entry }, order: [entry.turn.turn_id], queue: [] };
   return (
     <VisualMode
       timeline={timeline}
-      now={new Date("2026-11-18T10:00:31Z").getTime()}
+      now={options.now ?? new Date("2026-11-18T10:00:31Z").getTime()}
       onOpenMessage={() => undefined}
       server={{ id: "srv_1" } as never}
       sessionId="cs_1"
       instanceKey={`visual-test-${entry.turn.turn_id}`}
-      enableHistoryLoad={false}
+      enableHistoryLoad={options.enableHistoryLoad ?? false}
+      connectionState={options.connectionState ?? "online"}
     />
   );
 }
@@ -67,6 +73,10 @@ function renderVisual(entry: TurnTimeline) {
 beforeEach(() => {
   sessionStorage.clear();
   useInstanceUiStore.setState({ byKey: {} });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("Visual mode interaction", () => {
@@ -91,8 +101,8 @@ describe("Visual mode interaction", () => {
     fireEvent.click(screen.getByRole("button", { name: "FIT" }));
     await waitFor(() => {
       const ui = useInstanceUiStore.getState().byKey["visual-test-tn_1"];
-      expect(ui.visualFollowLive).toBe(false);
-      expect(ui.visualCamera.zoom).toBe(0.68);
+      expect(ui.visualFollowLive).toBe(true);
+      expect(ui.visualCamera.zoom).toBeGreaterThan(0.82);
       expect(ui.visualFollowingRecords).toBe(true);
     });
 
@@ -120,6 +130,73 @@ describe("Visual mode interaction", () => {
   it("shows a partial zero total when a reported token category is zero", () => {
     renderVisual(makeEntry({ usage: { input_tokens: 0 } }));
     expect(screen.getByText("0 · PARTIAL USAGE")).toBeTruthy();
+  });
+
+  it("shows terminal final-response states and retries a failed read", async () => {
+    const entry = makeEntry({ response: null });
+    const getTurn = vi.spyOn(turnsApi, "getTurn")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ...entry.turn, response: "Recovered response" } as never);
+    render(visualNode(entry, { enableHistoryLoad: true }));
+
+    await waitFor(() => expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · COULD NOT LOAD FINAL RESPONSE",
+    })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "RETRY" }));
+    await waitFor(() => expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · READY",
+    })).toBeTruthy());
+    expect(getTurn).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the real terminal status when a failed turn has a response", () => {
+    renderVisual(makeEntry({ status: "failed", response: "Partial result" }));
+    expect(screen.getByRole("button", {
+      name: "FINAL RESPONSE · FAILED · RESULT AVAILABLE",
+    })).toBeTruthy();
+  });
+
+  it("freezes elapsed time and reports stale data while disconnected", async () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    const view = render(visualNode(entry));
+    expect(screen.getByText("00:31")).toBeTruthy();
+
+    view.rerender(visualNode(entry, {
+      now: new Date("2026-11-18T10:05:31Z").getTime(),
+      connectionState: "offline",
+    }));
+    expect(screen.getByText("00:31")).toBeTruthy();
+    expect(screen.getByText("OFFLINE")).toBeTruthy();
+    expect(screen.getByText("DATA UPDATED")).toBeTruthy();
+  });
+
+  it("selects, opens, and locates message records with separate controls", async () => {
+    const entry = makeEntry({});
+    entry.jobs = [{ job_id: "jb_1", status: "completed", seq: 1, provider: "kimi" } as never];
+    entry.messages = [{
+      id: 2,
+      message_id: "m_answer",
+      job_id: "jb_1",
+      role: "assistant",
+      origin: "agent",
+      text: "Completed answer",
+      content: [],
+      started_at: "2026-11-18T10:00:10Z",
+      ended_at: "2026-11-18T10:00:20Z",
+    } as never];
+    renderVisual(entry);
+
+    const select = screen.getByRole("button", { name: "Select Assistant output" });
+    fireEvent.click(select);
+    expect(select.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const card = select.closest("[data-record-id]") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "OPEN" }));
+    expect(screen.getByRole("dialog", { name: "Assistant output" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "CLOSE" }));
+    fireEvent.click(within(card).getByRole("button", { name: "LOCATE" }));
+    await waitFor(() => expect(useInstanceUiStore.getState().byKey["visual-test-tn_1"].visualSelectedObjectId)
+      .toBe("message:jb_1:main:m_answer:message"));
   });
 
   it("reports unavailable chunk history without creating output blocks", () => {
@@ -231,9 +308,8 @@ describe("Visual mode interaction", () => {
       ended_at: "2026-11-18T10:00:02Z",
     } as never];
     renderVisual(entry);
-    fireEvent.click(screen.getByText("Old response").closest("button")!);
-    fireEvent.click(screen.getByRole("button", { name: "LOCATE OBJECT" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const card = screen.getByText("Old response").closest("[data-record-id]")!;
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "LOCATE" }));
     const selected = screen.getByRole("button", { name: "Message, completed" });
     expect(selected.className).toContain("selectedObject");
   });
@@ -245,11 +321,11 @@ describe("Visual mode interaction", () => {
       { job_id: "jb_new", step_id: "run", status: "running", seq: 2, provider: "new-provider", step_type: "agent" } as never,
     ];
     renderVisual(entry);
-    expect(screen.queryByRole("button", { name: "old-provider, completed provider job" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "old-provider, run, completed provider job" })).toBeNull();
     fireEvent.click(screen.getByRole("button", {
       name: "View execution run · old-provider · completed",
     }));
-    const selected = screen.getByRole("button", { name: "old-provider, completed provider job" });
+    const selected = screen.getByRole("button", { name: "old-provider, run, completed provider job" });
     expect(selected.className).toContain("selectedObject");
   });
 
@@ -286,16 +362,16 @@ describe("Visual mode interaction", () => {
       name: "View execution call-template · Sub-template call · completed",
     });
     expect(call.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "provider-alpha, completed provider job" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "provider-alpha, call-template#1#analyze, completed provider job" })).toBeNull();
     fireEvent.click(call);
-    const nested = screen.getByRole("button", { name: "provider-alpha, completed provider job" });
+    const nested = screen.getByRole("button", { name: "provider-alpha, call-template#1#analyze, completed provider job" });
     expect(call.className).toContain("executionSelected");
     expect(call.getAttribute("aria-expanded")).toBe("true");
     expect(nested.className).toContain("selectedObject");
     fireEvent.click(call);
     expect(call.className).not.toContain("executionSelected");
     expect(call.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("button", { name: "provider-alpha, completed provider job" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "provider-alpha, call-template#1#analyze, completed provider job" })).toBeNull();
   });
 
   it("keeps a running sub-template provider and its output visible while the call is collapsed", () => {
@@ -330,7 +406,7 @@ describe("Visual mode interaction", () => {
     }];
     const view = renderVisual(entry);
 
-    expect(screen.getByRole("button", { name: "provider-alpha, running provider job" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "provider-alpha, call-template#3#analyze, running provider job" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Message, running" })).toBeTruthy();
     const call = screen.getByRole("button", {
       name: "View execution call-template · Sub-template call · running",
