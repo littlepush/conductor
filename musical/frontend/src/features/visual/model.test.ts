@@ -12,6 +12,7 @@ import {
   currentUserInput,
   fitCameraToPoints,
   hasNewCompletedRecord,
+  latestWaitingRequestCount,
   messageObjectId,
   missingChunkHistoryCount,
   overflowObjectId,
@@ -50,6 +51,42 @@ function makeEntry(overrides: Partial<TurnTimeline> = {}): TurnTimeline {
 }
 
 describe("Visual mode model", () => {
+  it("uses the latest turn for the shared composer waiting state", () => {
+    const olderWaiting = makeEntry({
+      turn: { ...makeEntry().turn, turn_id: "tn_old" },
+      jobs: [{ job_id: "jb_old", status: "waiting_human" } as never],
+    });
+    const latestRunning = makeEntry({
+      turn: { ...makeEntry().turn, turn_id: "tn_latest" },
+    });
+    const timeline: SessionTimeline = {
+      turns: { tn_old: olderWaiting, tn_latest: latestRunning },
+      order: ["tn_old", "tn_latest"],
+      queue: [],
+    };
+
+    expect(latestWaitingRequestCount(timeline)).toBe(0);
+    timeline.turns.tn_latest.jobs = [
+      { job_id: "jb_wait_1", status: "waiting_human" } as never,
+      { job_id: "jb_wait_2", status: "waiting_human" } as never,
+    ];
+    expect(latestWaitingRequestCount(timeline)).toBe(2);
+  });
+
+  it("uses turn wait metadata when no waiting job is present", () => {
+    const latest = makeEntry({
+      turn: { ...makeEntry().turn, wait_kind: "agent_question" },
+    });
+    const timeline: SessionTimeline = {
+      turns: { tn_1: latest },
+      order: ["tn_1"],
+      queue: [],
+    };
+
+    expect(latestWaitingRequestCount(timeline)).toBe(1);
+    expect(latestWaitingRequestCount(undefined)).toBe(0);
+  });
+
   it("uses the approved ballistic path and duration", () => {
     const source = { x: 0, y: 100, z: 0 };
     const destination = { x: 600, y: 100, z: 0 };

@@ -31,6 +31,7 @@ import {
   isProviderJob,
   isSubTemplateJob,
   jobCounts,
+  latestWaitingRequestCount,
   messageObjectId,
   missingChunkHistoryCount,
   overflowObjectId,
@@ -586,8 +587,7 @@ export function VisualMode({
   const executions = entry
     ? entry.jobs.filter(isExecutionListJob).sort((left, right) => (right.seq ?? 0) - (left.seq ?? 0))
     : [];
-  const waitingJobs = entry?.jobs.filter((job) => job.status === "waiting_human") ?? [];
-  const waitingCount = waitingJobs.length || (entry?.turn.wait_kind || entry?.turn.waiting_request ? 1 : 0);
+  const waitingCount = latestWaitingRequestCount(timeline);
   const missingChunkHistories = entry ? missingChunkHistoryCount(entry) : 0;
   const objectById = useMemo(() => new Map(scene.objects.map((object) => [object.id, object])), [scene.objects]);
   const regionByJob = useMemo(() => new Map(scene.regions.map((region) => [region.job.job_id, region])), [scene.regions]);

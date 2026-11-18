@@ -819,3 +819,11 @@ export function jobCounts(entry: TurnTimeline): Record<string, number> {
   for (const job of entry.jobs) counts[job.status] = (counts[job.status] ?? 0) + 1;
   return counts;
 }
+
+export function latestWaitingRequestCount(timeline: SessionTimeline | undefined): number {
+  const latestTurnId = timeline?.order[timeline.order.length - 1];
+  const latestEntry = latestTurnId ? timeline?.turns[latestTurnId] : undefined;
+  if (!latestEntry) return 0;
+  const waitingJobs = latestEntry.jobs.filter((job) => job.status === "waiting_human");
+  return waitingJobs.length || (latestEntry.turn.wait_kind || latestEntry.turn.waiting_request ? 1 : 0);
+}

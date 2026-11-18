@@ -9,6 +9,7 @@ import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
 import { VisualMode } from "../features/visual/VisualMode";
+import { latestWaitingRequestCount } from "../features/visual/model";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServerStatus } from "../features/settings/hooks";
@@ -324,14 +325,7 @@ function SessionConsoleInstance({
     || fixtureTimeline !== null
     || (viewMode === "visual" && visualTimeline !== undefined)
   );
-  const latestVisualId = visualTimeline?.order[visualTimeline.order.length - 1] ?? null;
-  const latestVisualEntry = latestVisualId ? visualTimeline?.turns[latestVisualId] : null;
-  const visualWaiting = Boolean(
-    latestVisualEntry &&
-      (latestVisualEntry.turn.wait_kind ||
-        latestVisualEntry.turn.waiting_request ||
-        latestVisualEntry.jobs.some((job) => job.status === "waiting_human")),
-  );
+  const visualWaiting = latestWaitingRequestCount(visualTimeline) > 0;
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
   const openWaitingMessage = () => {
     setViewMode("message");
