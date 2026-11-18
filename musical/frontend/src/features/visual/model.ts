@@ -303,9 +303,13 @@ export function overflowObjectId(jobId: string | null): string {
   return `overflow:${jobId ?? "unassigned"}`;
 }
 
+const CONTROL_JOB_TYPES = new Set(["human", "for_each", "loop_count_detector", "sub_template"]);
+
 export function isProviderJob(job: Job): boolean {
-  const type = job.step_type ?? job.kind ?? "";
-  return Boolean(job.provider) && !["human", "for_each", "loop_count_detector"].includes(type);
+  return Boolean(job.provider)
+    && !CONTROL_JOB_TYPES.has(job.step_type ?? "")
+    && !CONTROL_JOB_TYPES.has(job.kind ?? "")
+    && !CONTROL_JOB_TYPES.has(job.provider ?? "");
 }
 
 function providerHistoryKey(job: Job): string {
