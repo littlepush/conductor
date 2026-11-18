@@ -106,7 +106,7 @@ describe("Visual mode model", () => {
     expect(latestWaitingRequestCount(timeline)).toBe(0);
   });
 
-  it("keeps the Composer unavailable until the session and latest jobs are known", () => {
+  it("shows a pending Message wait target while session wait details load", () => {
     const timeline: SessionTimeline = {
       turns: { tn_1: makeEntry() },
       order: ["tn_1"],
@@ -115,46 +115,38 @@ describe("Visual mode model", () => {
 
     expect(visualInputState(timeline, null, false)).toEqual({
       waitingRequestCount: 0,
+      waitingDetailsPending: false,
       composerVisible: false,
     });
-    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
-      waitingRequestCount: 0,
+    expect(visualInputState(timeline, { waiting_human: true }, true)).toEqual({
+      waitingRequestCount: 1,
+      waitingDetailsPending: true,
       composerVisible: false,
     });
     expect(visualInputState(timeline, { waiting_human: false }, false)).toEqual({
       waitingRequestCount: 0,
+      waitingDetailsPending: false,
       composerVisible: true,
     });
   });
 
-  it("uses loaded or live jobs before a stale session wait flag", () => {
+  it("uses a later job wait transition before a stale session wait flag", () => {
     const timeline: SessionTimeline = {
       turns: { tn_1: makeEntry() },
       order: ["tn_1"],
       queue: [],
     };
 
-    expect(visualInputState(timeline, { waiting_human: true }, true)).toEqual({
-      waitingRequestCount: 0,
-      composerVisible: true,
-    });
-
-    timeline.turns.tn_1.jobs = [{ job_id: "jb_old", status: "completed" } as never];
     expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
       waitingRequestCount: 0,
-      composerVisible: false,
-    });
-
-    timeline.turns.tn_1.waitingJobObserved = true;
-    timeline.turns.tn_1.jobs = [{ job_id: "jb_wait", status: "completed" } as never];
-    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
-      waitingRequestCount: 0,
+      waitingDetailsPending: false,
       composerVisible: true,
     });
 
     timeline.turns.tn_1.jobs = [{ job_id: "jb_wait", status: "waiting_human" } as never];
-    expect(visualInputState(timeline, { waiting_human: true }, false)).toEqual({
+    expect(visualInputState(timeline, { waiting_human: true }, true)).toEqual({
       waitingRequestCount: 1,
+      waitingDetailsPending: false,
       composerVisible: false,
     });
   });

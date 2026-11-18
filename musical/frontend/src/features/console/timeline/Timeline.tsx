@@ -59,6 +59,7 @@ interface TimelineProps {
   draftKey: string;
   /** 实例是否可见（display:none 隐藏的实例也在挂载中）：驱动滚动位置的显式保存 / 恢复 */
   visible: boolean;
+  waitingDetailsPending?: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
 }
@@ -301,7 +302,16 @@ const TurnItems = memo(function TurnItems({
   );
 });
 
-function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueueChanged, onError }: TimelineProps) {
+function TimelineInner({
+  server,
+  sessionId,
+  timeline,
+  draftKey,
+  visible,
+  waitingDetailsPending = false,
+  onQueueChanged,
+  onError,
+}: TimelineProps) {
   // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送方信号 / 新 turn 到达时
   // 跳底并恢复跟随。
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -576,7 +586,8 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
 
   // 固定条（bottomDock）显隐：排队区有内容、或存在等待人工的横幅时渲染；
   // 顺序 = S2 定稿图序（QUEUED 在上、横幅在下）。
-  const bannerVisible = Boolean(waitingEntry && (waitingJob !== null || request !== null));
+  const bannerVisible = waitingDetailsPending
+    || Boolean(waitingEntry && (waitingJob !== null || request !== null));
 
   return (
     <>
@@ -640,6 +651,7 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
               requestId={waitingEntry?.humanRequestId ?? null}
               waitKind={waitKind}
               stepLabel={waitingJob?.step_id ?? null}
+              detailsPending={waitingDetailsPending}
               onSubmitted={onQueueChanged}
               onError={onError}
             />

@@ -833,16 +833,18 @@ export function latestWaitingRequestCount(timeline: SessionTimeline | undefined)
 export function visualInputState(
   timeline: SessionTimeline | undefined,
   session: Pick<SessionItem, "waiting_human"> | null,
-  latestTurnJobsLoaded: boolean,
-): { waitingRequestCount: number; composerVisible: boolean } {
-  const latestEntry = latestActiveTurn(timeline);
-  const waitingRequestCount = latestWaitingRequestCount(timeline);
-  const latestJobStateKnown = latestEntry !== null
-    && (latestTurnJobsLoaded || latestEntry.waitingJobObserved === true);
+  sessionWaitPending: boolean,
+): {
+  waitingRequestCount: number;
+  waitingDetailsPending: boolean;
+  composerVisible: boolean;
+} {
+  const timelineWaitingRequestCount = latestWaitingRequestCount(timeline);
+  const waitingDetailsPending = sessionWaitPending && timelineWaitingRequestCount === 0;
+  const waitingRequestCount = timelineWaitingRequestCount || (waitingDetailsPending ? 1 : 0);
   return {
     waitingRequestCount,
-    composerVisible: session !== null
-      && waitingRequestCount === 0
-      && (session.waiting_human !== true || latestJobStateKnown),
+    waitingDetailsPending,
+    composerVisible: session !== null && waitingRequestCount === 0,
   };
 }

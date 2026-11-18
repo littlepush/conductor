@@ -112,8 +112,8 @@ export interface TurnTimeline {
   turn: Turn;
   /** seq 升序（seq 为空时按 created_at 稳定排序） */
   jobs: Job[];
-  /** True after this turn has received a waiting job from a live frame or snapshot. */
-  waitingJobObserved?: boolean;
+  /** Incremented whenever the presence of a waiting job changes. */
+  waitStateRevision?: number;
   /** id 升序 */
   messages: MessageItem[];
   /** tool_call 事件累积的全量快照（首见顺序） */
@@ -419,15 +419,17 @@ function upsertJob(state: SessionTimeline, job: Job): SessionTimeline {
   if (!turnEntry) {
     return state;
   }
+  const wasWaiting = turnEntry.jobs.some((item) => item.status === "waiting_human");
   const index = turnEntry.jobs.findIndex((item) => item.job_id === job.job_id);
   const jobs = index >= 0 ? turnEntry.jobs.map((item) => (item.job_id === job.job_id ? job : item)) : [...turnEntry.jobs, job];
   jobs.sort(compareJobs);
-  const waitingJobObserved = turnEntry.waitingJobObserved === true || job.status === "waiting_human";
+  const isWaiting = jobs.some((item) => item.status === "waiting_human");
+  const waitStateRevision = (turnEntry.waitStateRevision ?? 0) + (wasWaiting === isWaiting ? 0 : 1);
   return syncTurnWaitMirror({
     ...state,
     turns: {
       ...state.turns,
-      [job.turn_id]: { ...turnEntry, jobs, waitingJobObserved },
+      [job.turn_id]: { ...turnEntry, jobs, waitStateRevision },
     },
   }, job.turn_id);
 }
@@ -990,6 +992,7 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   if (!entry) {
     return state;
   }
+  const wasWaiting = entry.jobs.some((item) => item.status === "waiting_human");
   const merged = [...jobs].sort(compareJobs).map((incoming) => {
     const existing = entry.jobs.find((item) => item.job_id === incoming.job_id);
     if (!existing) {
@@ -1012,8 +1015,8 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   const snapshotIds = new Set(merged.map((item) => item.job_id));
   const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
   const all = [...merged, ...added].sort(compareJobs);
-  const waitingJobObserved = entry.waitingJobObserved === true
-    || all.some((item) => item.status === "waiting_human");
+  const isWaiting = all.some((item) => item.status === "waiting_human");
+  const waitStateRevision = (entry.waitStateRevision ?? 0) + (wasWaiting === isWaiting ? 0 : 1);
   // Recompute the turn-level wait mirror from the loaded jobs, same as the
   // live job-frame path (upsertJob): turn frames from the list endpoint
   // never carry waiting_request, so without this the mirror kept its raw
@@ -1022,7 +1025,7 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
     ...state,
     turns: {
       ...state.turns,
-      [turnId]: { ...entry, jobs: all, waitingJobObserved },
+      [turnId]: { ...entry, jobs: all, waitStateRevision },
     },
   }, turnId);
 }

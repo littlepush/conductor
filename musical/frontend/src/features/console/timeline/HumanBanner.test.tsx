@@ -107,6 +107,7 @@ const verdictRequest: WaitingRequest = {
 function renderBanner(
   request: WaitingRequest | null = questionRequest,
   waitKind: string | null = "agent_question",
+  detailsPending = false,
 ) {
   return render(
     <HumanBanner
@@ -117,6 +118,7 @@ function renderBanner(
       requestId="hr_1"
       waitKind={waitKind}
       stepLabel="review"
+      detailsPending={detailsPending}
       onSubmitted={() => undefined}
       onError={() => undefined}
     />,
@@ -126,6 +128,14 @@ function renderBanner(
 beforeEach(() => {
   submitHumanInput.mockClear();
   cancelTurn.mockClear();
+});
+
+it("shows a non-interactive wait target while request details load", () => {
+  renderBanner(null, null, true);
+
+  expect(screen.getByText("WAITING FOR DETAILS")).toBeTruthy();
+  expect(screen.getByText("The request details are still loading")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
 });
 
 describe("HumanBanner question 应答（选填补充说明）", () => {

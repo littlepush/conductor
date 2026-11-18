@@ -6,11 +6,10 @@ import { Composer } from "../features/console/Composer";
 import { EmptyState } from "../features/console/EmptyState";
 import { SessionHeader } from "../features/console/SessionHeader";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
-import { latestActiveTurn } from "../features/console/timeline/model";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
 import { VisualMode } from "../features/visual/VisualMode";
-import { visualInputState } from "../features/visual/model";
+import { useVisualInputState } from "../features/visual/useVisualInputState";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServerStatus } from "../features/settings/hooks";
@@ -127,12 +126,6 @@ function SessionConsoleInstance({
   const visualTimeline = useTimelineStore((s) =>
     serverId && sid ? s.sessions[`${serverId}/${sid}`] : undefined,
   );
-  const latestVisualTurnJobsLoaded = useTimelineStore((s) => {
-    const latestTurnId = latestActiveTurn(visualTimeline)?.turn.turn_id;
-    return serverId !== null && sid !== null && latestTurnId !== undefined
-      ? s.hydrated[`${serverId}/${sid}/${latestTurnId}`] === true
-      : false;
-  });
   const visualNow = useTimelineStore((s) => timelineNow(s));
 
   useEffect(() => {
@@ -202,6 +195,7 @@ function SessionConsoleInstance({
     (fixtureSessionItem
       ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 }
       : null);
+  const visualInput = useVisualInputState(visualTimeline, effectiveSession, uiKey);
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）
   useEffect(() => {
@@ -332,11 +326,6 @@ function SessionConsoleInstance({
     || fixtureTimeline !== null
     || (viewMode === "visual" && visualTimeline !== undefined)
   );
-  const visualInput = visualInputState(
-    visualTimeline,
-    effectiveSession,
-    fixtureTimeline !== null || latestVisualTurnJobsLoaded,
-  );
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
   const openWaitingMessage = () => {
     setViewMode("message");
@@ -381,6 +370,7 @@ function SessionConsoleInstance({
           draftKey={draftKey}
           visible={visible}
           fixtureActive={fixtureTimeline !== null}
+          waitingDetailsPending={visualInput.waitingDetailsPending}
           onQueueChanged={afterWrite}
           onError={setTimelineError}
           error={timelineError}
@@ -402,7 +392,7 @@ function SessionConsoleInstance({
           </div>
         </div>
       )}
-      {viewMode !== "visual" || !showTimeline ? (
+      {(viewMode !== "visual" || !showTimeline) && !visualInput.waitingDetailsPending ? (
         <Composer server={server} session={effectiveSession} draftKey={draftKey} />
       ) : null}
     </div>
@@ -416,6 +406,7 @@ function TimelineView({
   draftKey,
   visible,
   fixtureActive,
+  waitingDetailsPending,
   onQueueChanged,
   onError,
   error,
@@ -425,6 +416,7 @@ function TimelineView({
   draftKey: string;
   visible: boolean;
   fixtureActive: boolean;
+  waitingDetailsPending: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
   error: string | null;
@@ -446,6 +438,7 @@ function TimelineView({
         timeline={timeline ?? { turns: {}, order: [], queue: [] }}
         draftKey={draftKey}
         visible={visible}
+        waitingDetailsPending={waitingDetailsPending}
         onQueueChanged={onQueueChanged}
         onError={onError}
       />
