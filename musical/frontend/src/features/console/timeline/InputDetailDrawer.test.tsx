@@ -357,6 +357,7 @@ describe("InputDetailDrawer 记录正文细节（执行时记录口径）", () =
               options: ["PostgreSQL", "MySQL"],
               inputs: [
                 { name: "db_type", present: false, prompt_title: "Database type" },
+                { name: "migration_plan", present: true },
               ],
             },
           },
@@ -366,8 +367,8 @@ describe("InputDetailDrawer 记录正文细节（执行时记录口径）", () =
     renderDrawer(makeJob({ step_type: "human" }));
     await waitFor(() => { expect(screen.getByText(/请确认数据库类型/)).toBeTruthy(); });
     expect(screen.getByText(/options: PostgreSQL \/ MySQL/)).toBeTruthy();
-    expect(screen.getByText(/input · Database type · missing/)).toBeTruthy();
-    expect(screen.queryByText(/input · db_type · missing/)).toBeNull();
+    expect(screen.getByText(/input · Database type · source: db_type · missing/)).toBeTruthy();
+    expect(screen.getByText(/input · migration_plan · present/)).toBeTruthy();
   });
 
   it("builtin_completed：输入与输出都显示", async () => {
