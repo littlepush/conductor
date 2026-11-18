@@ -137,5 +137,6 @@ Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 | --- | --- | --- |
 | S3.3.10 Transition conversation | `a408edec-5827-8078-8008-f53229da1a6e` | [Transition](screens/S3.3.10-transition-conversation.png) |
 | S3.3.11 Mobile transition | `fb34fdd6-5951-8011-8008-f534c01b54d4` | [Mobile interaction](screens/S3.3.11-mobile-transition.png) |
+| S3.3.12 Human prompts and save conflict | `f4e31fe5-b60b-8025-8008-f6456431a9b6` | [Prompts and conflict](screens/S3.3.12-human-follow-up-prompts.png) |
 
 Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.9 documents missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.

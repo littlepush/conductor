@@ -284,11 +284,11 @@ completeness: "hint_only", redactions}…]}`，纠正提示不完整（`complete
 `waiting_human`，等待人工经 `POST …/human-input` 提交输入后继续推进。
 
 - 提交协议与校验矩阵见 §5 端点表；契约值直接取 `verdict`（无文本提取）；
-- **两段式补充输入（Issue #219，DSL 见 templates.md §7.5）**：步骤声明
-  `input_values` 时同一 job 等两次——选择段（`waiting_request.phase =
-  "choice"`）收 `{verdict}`；所选值 ∈ `input_values` 时 job 不完成，等待
+- **按选项补充输入（DSL 见 templates.md §7.5）**：步骤声明
+  `input_prompts` 时同一 job 最多等待两次——选择段（`waiting_request.phase =
+  "choice"`）收 `{verdict}`；所选值是映射键时 job 不完成，等待
   载荷切换为补充文本段（`kind = "input"`、`options = []`、
-  `phase = "input"`、`title` = 步骤 `input_config`、`inputs` = 第一段快照
+  `phase = "input"`、`title` = 该值对应的提示、`inputs` = 第一段快照
   原样 + 所选值一块 `{name: enum 条目名, content: 所选值}`——不重读产物），
   接口应答 `202 {"job_id","status":"waiting_input"}`；文本段只收
   `{text}`（交 `verdict` → 400），提交后 `202 …"completed"`，
@@ -1032,39 +1032,68 @@ providers 候选和 formatter.agent），只返回 warning、不阻止保存；G
 在读取 metadata 前处理：create/update 返回 400 template_invalid，validate 返回
 200 且 errors 非空。
 
-### 11.1 创建模板
+### 11.1 原子保存模板
 
-```
-POST /api/templates
+```text
+POST /api/templates/save
 Content-Type: application/json
 
-{"name": "demo", "entry": "a",
- "steps": {"a": {"provider": "opencode", "config": "Summarize the task.",
-                "outputs": [{"name": "out", "format": {"type": "string"}, "consume": "once"}],
-                "routing": [{"when": true, "to": "end"}]}}}
+{
+  "request_id": "client-generated-id",
+  "original_name": "demo",
+  "original": {"body": {…}, "canvas": {…}},
+  "body": {"name": "demo", "entry": "a", "steps": {…}},
+  "canvas": {…}
+}
 ```
 
-多 provider 候选写法（2026-11-14，字段规则见 templates.md §2.3；与四个单字段
-互斥，混用 400 `template_invalid`；`POST /api/templates/validate` 同一套检查）：
+新建时 `original_name` 与 `original` 都为 null；更新和改名时必须发送编辑器打开时
+取得的完整正文与画布。服务端在一个事务中比较原始内容、校验新正文、保存正文
+与画布、改写直接父模板的 `template_ref`，并记录 `request_id`。对象键顺序不影响
+比较，数组顺序与 JSON 值类型参与比较。内容先修改后恢复成打开时的完整内容仍可
+保存；系统不记录中间修改，也没有模板版本号、修订号、历史或替代标识。
 
+- 201 / 200 → 保存后的模板、`affected_parents`、`replayed`、`warnings` 与 `issues`；
+- 400 `template_invalid` / `canvas_invalid` → 写入校验失败；
+- 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
+- 409 `template_exists` → 新建或改名后的名称已存在；
+- 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
+
+相同 `request_id` 与相同请求内容重试时返回第一次提交的结果，不重复写入。
+旧的 `POST /api/templates`、`PUT /api/templates/{name}`、
+`DELETE /api/templates/{name}` 与 `PUT /api/templates/{name}/canvas` 均返回
+410 `template_write_api_removed`。
+
+`body` 示例（多 provider 候选与单 provider 写法遵循 templates.md §2.3）：
+
+```json
+{
+  "name": "demo",
+  "entry": "a",
+  "steps": {
+    "a": {
+      "provider": "opencode",
+      "config": "Summarize the task.",
+      "outputs": [{"name": "out", "format": {"type": "string"}, "consume": "once"}],
+      "routing": [{"when": true, "to": "end"}]
+    }
+  }
+}
 ```
-POST /api/templates
-Content-Type: application/json
 
-{"name": "multi", "entry": "a",
- "steps": {"a": {"providers": [{"provider": "opencode", "agent": "reviewer"},
-                               {"provider": "codex"}],
-                 "config": "Review the change.",
-                 "routing": [{"when": true, "to": "end"}]}}}
+```json
+{
+  "name": "multi",
+  "entry": "review",
+  "steps": {
+    "review": {
+      "providers": [{"provider": "opencode", "agent": "reviewer"}, {"provider": "codex"}],
+      "config": "Review the change.",
+      "routing": [{"when": true, "to": "end"}]
+    }
+  }
+}
 ```
-
-- 201 → `{"name": "demo", "body": {…}, "created_at": "…", "updated_at": "…"}`
-- 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例；含子模板引用
-  检查与**父模板复检**——创建 / 更新一个被（直接或间接）引用的模板时，所有
-  引用它的父模板按写入后的状态重新校验，破坏输入映射、产生循环或超出展开
-  上限的写入被拒绝，message 列出具体父模板；`sub_template` / 模板级 `inputs`
-  规则见 templates.md §4.4.2）
-- 409 → `template_exists`（重名；更新走 PUT）
 
 ### 11.2 模板列表
 
@@ -1074,15 +1103,19 @@ GET /api/templates?limit=50&offset=0
 
 200 → `{"items": [<同创建响应>], "total": N}`，按名排序，分页约定同 §1.3。
 
-### 11.3 读取 / 更新 / 删除
+### 11.3 读取 / 删除
 
 ```
-GET    /api/templates/{name}   # 200 / 404 not_found
-PUT    /api/templates/{name}   # 覆盖更新；200 / 400 / 404
-DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
+GET  /api/templates/{name}     # 200 / 404 not_found；响应含 canvas
+
+POST /api/templates/delete
+{"name":"demo", "request_id":"client-generated-id",
+ "original":{"body":{…}, "canvas":{…}}}
 ```
 
-PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 400 `bad_request`。
+删除同样比较编辑器打开时的完整正文与画布，并记录请求 id。内容变化返回
+409 `template_changed`；仍被其它模板引用时返回 409 `template_in_use`，
+`details.references` 给出父模板与步骤位置；成功返回 `{"deleted":"demo"}`。
 
 模板体支持的字段全表见 templates.md §2（模板级字段含 `on_abnormal_exit` 与
 `max_resume_depth`，语义见 §8.5）。
@@ -1094,8 +1127,8 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 模板可声明 `type: "sub_template"` 的步骤（2026-11-16，Issue #247；规则全文见
 [templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
 `template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
-到本模板的 artifact key。校验接口检查引用存在、映射键一致、引用链无循环与
-展开数量上限；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
+到本模板的 artifact key。校验接口检查引用存在、映射键一致与引用链无循环；
+保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
 被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
 模板修改或删除不影响该任务及其接续，接受新任务时引用无法解析则
 `400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
@@ -1119,23 +1152,24 @@ Content-Type: application/json
 前获取校验结果——校验规则只在服务端实现一份，前端不自行实现（模板校验
 单点化，musical Issue #92）。
 
-- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"message": "…", "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
+- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"severity":"error", "code":"invalid_value", "message": "…", "path":["steps","design","extra_inputs"], "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
   errors 非空表示该内容会在保存时被 `400 template_invalid` 拒收（errors 以
   「；」拼接后与保存接口的 message 逐字一致）；warnings 与模板 CRUD 响应的
   `warnings` 同源（同一段检查代码）。
-  `issues` 与 `errors` 顺序相同，保留原始 `message`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0 开始的 `rule_index`。无法确定位置的错误只返回 `message`。这些位置来自同一次校验结果，不增加校验规则。旧客户端仍可使用 `errors`。
+  `issues` 同时包含 error 与 warning，带稳定的 `severity`、`code`、`message` 与
+  JSON `path`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0
+  开始的 `rule_index`。未知字段是 warning 且原值保留；明确禁止的字段、封闭
+  对象中的多余字段以及非法值是 error。旧客户端仍可使用 `errors` / `warnings`。
 - 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
 
-边界：不做重名检查（`409 template_exists` 与保存动作绑定，仍由创建 / 更新
-接口返回）；`name` 语义与创建相同（必填，缺失记入 errors）。`validate` 为
-保留路径段——名为 `validate` 的模板其 GET / PUT / DELETE 仍按 `{name}` 路由
-正常工作（POST 与 `{name}` 路由的方法不重叠，无冲突）。
+边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，
+缺失记入 errors。读取、发布、发送、查询与调度不重复校验已保存模板。
 
 ### 11.5 模板画布（2026-11-09 新增，schema v18；校验接口占 §11.4）
 
-模板编辑器的画布形态是独立于规则体的持久化资源（SQLite `template_canvas`
-表，主键 = 模板名）：存节点位置、画布视口、连线连接点与转折点等视觉
-信息。规则体（`templates.body_json`）零改动——指向终态的转移照旧用
+模板编辑器的画布形态存于 SQLite `template_canvas` 表（主键 = 模板名），记录
+节点位置、画布视口、连线连接点与转折点。它与规则正文通过 §11.1 的保存接口
+在同一事务提交。指向终态的转移照旧用
 `to: null` / `to: "failed"` 表达，规则 DSL 里没有「终态节点存在」的概念，
 END / FAILED 节点在画布上的显示与否只由画布 `nodes` 键的有无决定。
 
@@ -1145,14 +1179,11 @@ GET /api/templates/{name}/canvas
   404 canvas_not_found → 模板存在但从未保存过画布
   404 not_found        → 模板不存在
 
-PUT /api/templates/{name}/canvas    # 请求体即画布 JSON 本身（覆盖更新）
-  200 → 同 GET 响应
-  400 canvas_invalid → 结构校验失败（违例说明以「；」分隔随 message 返回）
-  409 canvas_version_conflict → 已保存 version 3 画布时，旧客户端不得以 version 2 覆盖
-  404 not_found      → 模板不存在
+PUT /api/templates/{name}/canvas
+  410 template_write_api_removed → 使用 POST /api/templates/save
 ```
 
-`DELETE /api/templates/{name}` 删除模板时**级联删除**同名画布记录（同一事务）。
+`POST /api/templates/delete` 删除模板时在同一事务删除同名画布记录。
 
 画布 JSON 结构（当前 `version: 3`；客户端仍能读取 version 2，保存时写 version 3。
 version 1 的曲线记录不再读取）：
@@ -1163,13 +1194,11 @@ version 1 的曲线记录不再读取）：
 | `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end`；`$failed` 随 v3 失败终止目标删除，遗留记录读取时忽略），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
 | `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号从 0 起），version 3 的值为 `{sourceHandle, targetHandle, turningPoints?}`。连接点 id 为 `out-left/right/top/bottom`、`in-left/right/top/bottom` |
 | `turningPoints` | 可选的转折点数组，按从起点到终点的顺序记录 `{x, y}`；允许空数组，不限制点数。每个坐标必须是有限数值，且相邻两个转折点必须共轴（x 相同或 y 相同，连线只允许正交折线），违反返回 400。两端连接点固定在节点边框上，不存入此数组 |
-| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为旧路线偏移，幅值 ≤ 500；`waypoints` 最多 6 个点，相邻点同样必须共轴。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
+| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为有限数值，`waypoints` 为共轴点列表，不设固定数量或幅值上限。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
 | `viewport` | 可选；画布视口 `{x, y, zoom}`（数值），缺省 `{0, 0, 1}` |
 
-校验口径：**只查结构，不查与规则体的交叉引用**——画布与规则体是两个独立
-更新的资源，先后顺序不保证；规则体里已不存在的条目（多余键 / 超出转移条数
-的平行序号）由客户端在读取与保存时清理，服务端照单全收。同一结构版本内，
-最后写入生效；旧版本覆盖新版本时返回 409。
+校验口径：**只查结构，不查与规则体的交叉引用**。规则体里已不存在的条目由
+客户端清理；服务端保存收到的结构，并以完整原始正文与画布比较并发变化。
 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。
