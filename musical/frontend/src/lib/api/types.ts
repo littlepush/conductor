@@ -196,7 +196,7 @@ export interface Job {
   input_availability?: string;
   /** 各类型的执行摘要（旧服务端不发；字段契约见 podium api.md §4.2）。 */
   execution_summary?: ExecutionSummary | null;
-  /** True only on the live job frame sent after artifacts and transitions are saved. */
+  /** True when a saved completed transition proves the step data is ready to read. */
   execution_data_ready?: boolean;
 }
 

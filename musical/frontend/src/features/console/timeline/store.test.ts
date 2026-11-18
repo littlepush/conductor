@@ -85,6 +85,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   useTimelineStore.setState({
     sessions: {},
+    sessionVersions: {},
     selection: {},
     hydrated: {},
     inflight: {},
@@ -867,6 +868,58 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     expect(useTimelineStore.getState().sessions["srv_local/cs_1"]).toBeUndefined();
     expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBeUndefined();
     expect(useTimelineStore.getState().enrichQueued).toEqual({});
+  });
+
+  it("does not let an older refresh replace data after the same session reopens", async () => {
+    const oldArtifact = { name: "design.step_response", value: "old result" };
+    const newArtifact = { name: "design.step_response", value: "new result" };
+    let releaseOldRequests = (): void => undefined;
+    const oldRequestsMayReturn = new Promise<void>((resolve) => {
+      releaseOldRequests = resolve;
+    });
+    let requestCount = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      requestCount += 1;
+      const belongsToOldRequest = requestCount <= 2;
+      if (belongsToOldRequest) await oldRequestsMayReturn;
+      const items = String(input).endsWith("/artifacts")
+        ? [belongsToOldRequest ? oldArtifact : newArtifact]
+        : [];
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ items }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ execution_data_ready: true }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    useTimelineStore.getState().resetSession("srv_local", "cs_1");
+    seedRunningTurn();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ execution_data_ready: true }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
+        .toEqual([newArtifact]);
+    });
+
+    releaseOldRequests();
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enrichInflight).toEqual({});
+    });
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
+      .toEqual([newArtifact]);
+    expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
   });
 
   it("does not refresh artifact lists for repeated running updates", async () => {

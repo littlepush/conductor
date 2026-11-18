@@ -51,6 +51,8 @@ const ENRICH_RETRY_DELAYS_MS = [100, 500, 1_500];
 interface TimelineStoreState {
   /** key = `${serverId}/${sessionId}` */
   sessions: Record<string, SessionTimeline>;
+  /** Incremented when a session is cleared so older requests cannot update a reopened session. */
+  sessionVersions: Record<string, number>;
   /** 已补齐 REST 详情的 turn（`${serverId}/${sessionId}/${turnId}`，jobs/tool_calls） */
   hydrated: Record<string, true>;
   /** 已拉产物/转移的 turn */
@@ -260,6 +262,7 @@ const FOLLOW_REQUEST_TTL_MS = 10_000;
 
 export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   sessions: {},
+  sessionVersions: {},
   hydrated: {},
   enriched: {},
   inflight: {},
@@ -401,8 +404,13 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, request] of Object.entries(get().enrichQueued)) {
       if (!cacheKey.startsWith(prefix)) enrichQueued[cacheKey] = request;
     }
+    const sessionVersions = {
+      ...get().sessionVersions,
+      [key]: (get().sessionVersions[key] ?? 0) + 1,
+    };
     set({
       sessions,
+      sessionVersions,
       selection,
       followRequests,
       locateRequests,
@@ -481,6 +489,7 @@ function enrichTurn(
   const { force, live, markEnriched } = options;
   const key = turnKey(server.id, sessionId, turnId);
   const sessionKeyFull = sessionKey(server.id, sessionId);
+  const sessionVersion = get().sessionVersions[sessionKeyFull] ?? 0;
   if (!get().sessions[sessionKeyFull]?.turns[turnId]) {
     return;
   }
@@ -508,7 +517,10 @@ function enrichTurn(
         listAllTransitions(server, sessionId, turnId),
       ]);
       const current = get().sessions[sessionKeyFull];
-      if (!current?.turns[turnId]) {
+      if (
+        (get().sessionVersions[sessionKeyFull] ?? 0) !== sessionVersion
+        || !current?.turns[turnId]
+      ) {
         return;
       }
       let next = setArtifacts(current, turnId, artifacts.items, live);
@@ -523,29 +535,34 @@ function enrichTurn(
       const retryCount = options.retryCount ?? 0;
       if (
         retryCount < ENRICH_RETRY_DELAYS_MS.length
+        && (get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion
         && get().sessions[sessionKeyFull]?.turns[turnId]
       ) {
         retryAfterFailure = { ...options, retryCount: retryCount + 1 };
       }
     } finally {
-      const queued = get().enrichQueued[key];
-      const enrichQueued = { ...get().enrichQueued };
-      const enrichInflight = { ...get().enrichInflight };
-      delete enrichQueued[key];
-      delete enrichInflight[key];
-      set({
-        enrichInflight,
-        enrichQueued,
-      });
-      if (queued) {
-        enrichTurn(set, get, server, sessionId, turnId, queued);
-      } else if (retryAfterFailure) {
-        const retryOptions = retryAfterFailure;
-        const retryCount = retryOptions.retryCount ?? 1;
-        const delay = ENRICH_RETRY_DELAYS_MS[retryCount - 1];
-        setTimeout(() => {
-          enrichTurn(set, get, server, sessionId, turnId, retryOptions);
-        }, delay);
+      if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+        const queued = get().enrichQueued[key];
+        const enrichQueued = { ...get().enrichQueued };
+        const enrichInflight = { ...get().enrichInflight };
+        delete enrichQueued[key];
+        delete enrichInflight[key];
+        set({
+          enrichInflight,
+          enrichQueued,
+        });
+        if (queued) {
+          enrichTurn(set, get, server, sessionId, turnId, queued);
+        } else if (retryAfterFailure) {
+          const retryOptions = retryAfterFailure;
+          const retryCount = retryOptions.retryCount ?? 1;
+          const delay = ENRICH_RETRY_DELAYS_MS[retryCount - 1];
+          setTimeout(() => {
+            if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+              enrichTurn(set, get, server, sessionId, turnId, retryOptions);
+            }
+          }, delay);
+        }
       }
     }
   })();
@@ -581,10 +598,10 @@ function maybeEnrich(
       return typeof detail?.sub_call === "string";
     });
   }) ?? false;
-  if (live && job.execution_data_ready) {
+  if (job.execution_data_ready) {
     enrichTurn(set, get, server, sessionId, turnId, {
       force: true,
-      live: true,
+      live,
       markEnriched: true,
     });
     return;

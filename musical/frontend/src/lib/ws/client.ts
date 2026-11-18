@@ -11,6 +11,7 @@ import {
   getTurnSnapshot,
   isTerminalTurnStatus,
   listEvents,
+  listJobs,
   listRecentMessageChunks,
   listTurnMessages,
   listTurns,
@@ -276,7 +277,7 @@ class ServerWsConnection {
       // 重连成功：重新订阅全部会话，然后逐会话补洞 + 队列快照重建
       for (const sessionId of this.sessions.keys()) {
         this.sendSubscribe(sessionId);
-        void this.syncSession(sessionId);
+        void this.syncSession(sessionId, isReconnect);
       }
       // 断线恢复（首连不触发）：断线期间的服务器作用域帧不补发，接线层在
       // 这里重拉列表与清单补齐遗漏（api.md §7）
@@ -491,7 +492,7 @@ class ServerWsConnection {
    * 按「滚到谁装谁」驱动（ensureTurnHistory），不再打开会话就全量拉二十
    * 几个 turn 的事件和消息。
    */
-  private async syncSession(sessionId: string): Promise<void> {
+  private async syncSession(sessionId: string, recoverJobs = false): Promise<void> {
     const subscription = this.sessions.get(sessionId);
     if (!subscription) {
       return;
@@ -506,6 +507,9 @@ class ServerWsConnection {
       latestTurnId = turns[0]?.turn_id ?? null;
       if (latestTurnId !== null) {
         const latest = turns[0];
+        if (recoverJobs && !isTerminalTurnStatus(latest.status)) {
+          await this.syncTurnJobs(subscription, sessionId, latest, subscription.emitBatch);
+        }
         await this.syncTurn(subscription, sessionId, latest, subscription.emitBatch);
       }
     } catch (error) {
@@ -515,6 +519,32 @@ class ServerWsConnection {
     try {
       const queue = await getQueue(this.server, sessionId);
       subscription.queueSync.resetSnapshot(queue.items, (frame) => subscription.emit(frame));
+    } catch (error) {
+      this.options.onError?.(error);
+    }
+  }
+
+  /** Reload active jobs after reconnect so saved completion facts missed while offline are delivered. */
+  private async syncTurnJobs(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<void> {
+    if (!this.sessions.has(sessionId)) {
+      return;
+    }
+    try {
+      const jobs = await listJobs(this.server, sessionId, turn.turn_id);
+      if (jobs.items.length > 0 && this.sessions.get(sessionId) === subscription) {
+        batch(
+          jobs.items.map((job) => ({
+            frame: "job",
+            turn_id: turn.turn_id,
+            job,
+          }) as ClientFrame),
+        );
+      }
     } catch (error) {
       this.options.onError?.(error);
     }

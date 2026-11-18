@@ -2256,6 +2256,22 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def has_completed_job_transition(self, job_id: str) -> bool:
+        """Return whether a job has a saved completed transition evaluation."""
+        async with self._conn.execute(
+            "SELECT detail_json FROM job_transitions WHERE from_job_id = ? ORDER BY id DESC",
+            (job_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        for row in rows:
+            try:
+                detail = json.loads(row[0])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(detail, dict) and detail.get("job_status") == "completed":
+                return True
+        return False
+
     async def list_job_transitions_page(
         self, turn_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:

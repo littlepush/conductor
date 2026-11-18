@@ -456,8 +456,9 @@ async def job_api_view(
     provider); when even the snapshot cannot say, step_type stays null and
     the summary type is unknown. `redaction_secrets` (the known injected
     values, e.g. the server address) apply to the summary's preview texts.
-    `store` needs execution_summary_inputs and get_turn only (duck-typed, so
-    the api and the internal layers share one implementation).
+    `store` needs execution_summary_inputs, has_completed_job_transition and
+    get_turn (duck-typed, so the api and the internal layers share one
+    implementation).
     """
     effective = dict(row)
     if (
@@ -490,6 +491,7 @@ async def job_api_view(
         legacy_hint_count=_legacy_hint_count(row) if availability == "legacy" else 0,
         redaction_secrets=redaction_secrets,
     )
+    api["execution_data_ready"] = await store.has_completed_job_transition(effective["job_id"])
     return api
 
 

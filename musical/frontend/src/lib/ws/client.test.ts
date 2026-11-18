@@ -293,6 +293,74 @@ describe("WS 连接行为", () => {
     expect(second.sent.some((data) => data.includes('"subscribe"'))).toBe(true);
     channel.close();
   });
+
+  it("reconnect reloads active jobs so missed execution data is delivered", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/jobs")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              job_id: "jb_ready",
+              turn_id: "tn_live",
+              session_id: "cs_x",
+              status: "completed",
+              execution_data_ready: true,
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        if (url.includes("/turns") && !url.includes("/messages")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              turn_id: "tn_live",
+              session_id: "cs_x",
+              status: "running",
+              created_at: "2026-11-18T10:00:00Z",
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const received: ClientFrame[] = [];
+    const server = makeServer({ type: "none" });
+    const channel = subscribeSession(
+      server,
+      "cs_x",
+      (frame) => received.push(frame),
+      {
+        WebSocketImpl: FakeWebSocket as never,
+        backoffBaseMs: 100,
+        backoffMaxMs: 1000,
+      },
+      (frames) => received.push(...frames),
+    );
+    const first = FakeWebSocket.instances[0];
+    first.doOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(received.some((frame) => frame.frame === "job")).toBe(false);
+
+    first.doClose();
+    await vi.advanceTimersByTimeAsync(150);
+    const second = FakeWebSocket.instances[1];
+    second.doOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.waitFor(() => {
+      expect(received).toContainEqual({
+        frame: "job",
+        turn_id: "tn_live",
+        job: expect.objectContaining({
+          job_id: "jb_ready",
+          execution_data_ready: true,
+        }),
+      });
+    });
+    channel.close();
+  });
 });
 
 describe("WS 心跳保活与连接状态广播（2026-11-06 用户反馈：断网静默断开无提示）", () => {

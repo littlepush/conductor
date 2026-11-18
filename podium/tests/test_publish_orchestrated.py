@@ -298,6 +298,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
         )
         assert status == 200 and jobs["total"] == 2
+        assert all(item["execution_data_ready"] is True for item in jobs["items"])
         job_id = jobs["items"][0]["job_id"]
         status, job = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
