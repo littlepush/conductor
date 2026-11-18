@@ -592,16 +592,23 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     let artifactCalls = 0;
     let transitionCalls = 0;
     let resultAvailable = false;
+    const requestOrder: string[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.endsWith("/artifacts")) artifactCalls += 1;
-        if (url.endsWith("/transitions")) transitionCalls += 1;
+        if (url.endsWith("/artifacts")) {
+          artifactCalls += 1;
+          requestOrder.push("artifacts");
+        }
+        if (url.endsWith("/transitions")) {
+          transitionCalls += 1;
+          requestOrder.push("transitions");
+        }
         const items = url.endsWith("/artifacts")
           ? resultAvailable ? [artifact] : []
           : url.endsWith("/transitions")
-            ? [identityTransition, ...(resultAvailable ? [completedTransition] : [])]
+            ? [identityTransition, completedTransition]
             : [];
         if (url.endsWith("/transitions") && transitionCalls === 1) {
           queueMicrotask(() => { resultAvailable = true; });
@@ -657,11 +664,12 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
     } as Parameters<typeof store.ingestFrame>[2]);
 
     await vi.waitFor(() => {
-      expect(artifactCalls).toBe(2);
+      expect(artifactCalls).toBe(1);
       expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
         .toEqual([artifact]);
     });
-    expect(transitionCalls).toBe(2);
+    expect(transitionCalls).toBe(1);
+    expect(requestOrder).toEqual(["transitions", "artifacts"]);
   });
 
   it("retries a sub-template result without relying on a later job event", async () => {
@@ -729,8 +737,74 @@ describe("timeline store enrich（产物拉取时机，#107）", () => {
       expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1.artifacts)
         .toEqual([artifact]);
     });
-    expect(artifactCalls).toBe(2);
+    expect(artifactCalls).toBe(1);
     expect(transitionCalls).toBe(2);
+  });
+
+  it("loads every transition page before reading a completed sub-template result", async () => {
+    const artifact = { name: "call-template.step_response", value: "parent result" };
+    const firstPage = Array.from({ length: 50 }, (_, index) => ({
+      from_job_id: `jb_old_${index}`,
+      detail: { job_status: "completed" },
+    }));
+    const identityTransition = {
+      from_job_id: "jb_call",
+      detail: { job_status: "running", sub_call: "call-template#51" },
+    };
+    const completedTransition = {
+      from_job_id: "jb_call",
+      detail: { job_status: "completed", matched: 0 },
+    };
+    const transitionUrls: string[] = [];
+    let artifactCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/transitions")) {
+          transitionUrls.push(url);
+          const items = url.includes("offset=50")
+            ? [identityTransition, completedTransition]
+            : firstPage;
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ items, total: 52 }),
+          } as Response;
+        }
+        if (url.endsWith("/artifacts")) artifactCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ items: [artifact] }),
+        } as Response;
+      }),
+    );
+    seedRunningTurn();
+    useTimelineStore.setState({ enriched: { "srv_local/cs_1/tn_1": true } });
+    const store = useTimelineStore.getState();
+
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({
+        job_id: "jb_call",
+        step_id: "call-template",
+        provider: "sub_template",
+        step_type: "sub_template",
+        status: "completed",
+      }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+
+    await vi.waitFor(() => {
+      const entry = useTimelineStore.getState().sessions["srv_local/cs_1"].turns.tn_1;
+      expect(entry.artifacts).toEqual([artifact]);
+      expect(entry.transitions).toHaveLength(52);
+    });
+    expect(transitionUrls).toHaveLength(2);
+    expect(transitionUrls[0]).toMatch(/\/transitions$/);
+    expect(transitionUrls[1]).toContain("limit=1000&offset=50");
+    expect(artifactCalls).toBe(1);
   });
 
   it("does not refresh artifact lists for repeated running updates", async () => {

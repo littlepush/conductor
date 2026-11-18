@@ -441,6 +441,28 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 type Set = (partial: Partial<TimelineStoreState>) => void;
 type Get = () => TimelineStoreState;
 
+async function listAllTransitions(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): ReturnType<typeof listTransitions> {
+  const first = await listTransitions(server, sessionId, turnId);
+  const items = [...first.items];
+  let total = typeof first.total === "number" ? first.total : items.length;
+  while (items.length < total) {
+    const page = await listTransitions(server, sessionId, turnId, {
+      limit: 1_000,
+      offset: items.length,
+    });
+    if (page.items.length === 0) {
+      break;
+    }
+    items.push(...page.items);
+    total = Math.max(total, page.total);
+  }
+  return { items, total };
+}
+
 /**
  * Fetch artifacts and transitions for a turn. A standard terminal step marks
  * the result as enriched, while formatter and turn completion force a newer
@@ -485,24 +507,42 @@ function enrichTurn(
   void (async () => {
     try {
       // The terminal job frame can arrive before its artifacts and transition
-      // are saved. A transition from the completed step is the server's record
-      // that post-processing has finished, so retry only while that record is
-      // absent. The fixed delays limit requests when a turn cannot advance.
-      const retryDelays = settleForJobIds.length > 0 ? [50, 150, 400, 1_000] : [];
-      for (let attempt = 0; ; attempt += 1) {
-        const [artifacts, transitions] = await Promise.all([
-          listArtifacts(server, sessionId, turnId),
-          listTransitions(server, sessionId, turnId),
-        ]);
+      // are saved. The server saves artifacts before the completed transition,
+      // so read every transition page first and fetch artifacts only after the
+      // target transition exists. Keep checking while the turn remains live;
+      // the interval grows to limit requests during long post-processing.
+      let retryDelay = 50;
+      for (;;) {
+        if (settleForJobIds.length === 0) {
+          const [artifacts, transitions] = await Promise.all([
+            listArtifacts(server, sessionId, turnId),
+            listAllTransitions(server, sessionId, turnId),
+          ]);
+          const sessionKeyFull = sessionKey(server.id, sessionId);
+          const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
+          let next = setArtifacts(current, turnId, artifacts.items, live);
+          next = setTransitions(next, turnId, transitions.items);
+          set({
+            sessions: { ...get().sessions, [sessionKeyFull]: next },
+            ...(markEnriched
+              ? { enriched: { ...get().enriched, [key]: true as const } }
+              : {}),
+          });
+          break;
+        }
+
+        const transitions = await listAllTransitions(server, sessionId, turnId);
         const sessionKeyFull = sessionKey(server.id, sessionId);
-        const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-        let next = setArtifacts(current, turnId, artifacts.items, live);
-        next = setTransitions(next, turnId, transitions.items);
+        const current = get().sessions[sessionKeyFull];
+        const entry = current?.turns[turnId];
+        if (!current || !entry) {
+          break;
+        }
         set({
-          sessions: { ...get().sessions, [sessionKeyFull]: next },
-          ...(markEnriched
-            ? { enriched: { ...get().enriched, [key]: true as const } }
-            : {}),
+          sessions: {
+            ...get().sessions,
+            [sessionKeyFull]: setTransitions(current, turnId, transitions.items),
+          },
         });
         const settledJobIds = new Set(
           transitions.items.flatMap((record) => {
@@ -513,10 +553,26 @@ function enrichTurn(
           }),
         );
         const settled = settleForJobIds.every((jobId) => settledJobIds.has(jobId));
-        if (settled || attempt >= retryDelays.length) {
+        if (!settled && !isTerminalStatus(entry.turn.status)) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelay));
+          retryDelay = Math.min(retryDelay * 2, 5_000);
+          continue;
+        }
+
+        const artifacts = await listArtifacts(server, sessionId, turnId);
+        const latest = get().sessions[sessionKeyFull];
+        if (!latest?.turns[turnId]) {
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        let next = setArtifacts(latest, turnId, artifacts.items, live);
+        next = setTransitions(next, turnId, transitions.items);
+        set({
+          sessions: { ...get().sessions, [sessionKeyFull]: next },
+          ...(markEnriched
+            ? { enriched: { ...get().enriched, [key]: true as const } }
+            : {}),
+        });
+        break;
       }
     } catch {
       // A queued request still runs after a failed request, so a later state change can recover.
