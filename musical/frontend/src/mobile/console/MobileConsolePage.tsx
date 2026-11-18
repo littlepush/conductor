@@ -13,7 +13,7 @@ import { patchSessionTitle } from "../../lib/sessionTitle";
 import { useServerStatus } from "../../features/settings/hooks";
 import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
 import { VisualMode } from "../../features/visual/VisualMode";
-import { latestWaitingRequestCount } from "../../features/visual/model";
+import { visualInputState } from "../../features/visual/model";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
@@ -208,7 +208,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     || fixtureTimeline !== null
     || (viewMode === "visual" && timeline !== undefined)
   );
-  const visualWaiting = latestWaitingRequestCount(timeline) > 0;
+  const visualInput = visualInputState(timeline, session);
 
   return (
     <div className={styles.page}>
@@ -261,8 +261,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
             instanceKey={uiKey}
             enableHistoryLoad={fixtureTimeline === null}
             connectionState={fixtureTimeline === null ? serverStatus : "online"}
+            waitingRequestCount={visualInput.waitingRequestCount}
           />
-          {!visualWaiting ? (
+          {visualInput.composerVisible ? (
             <div className={styles.visualComposer} data-visual-overlay>
               <MobileComposer server={server} session={session} draftKey={draftKey} />
             </div>

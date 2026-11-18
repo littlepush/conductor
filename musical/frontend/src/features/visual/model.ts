@@ -1,4 +1,4 @@
-import type { Artifact, Job, MessageItem, ToolCall, TurnUsage } from "../../lib/api/types";
+import type { Artifact, Job, MessageItem, SessionItem, ToolCall, TurnUsage } from "../../lib/api/types";
 import {
   humanRequestOutcome,
   humanRequestResolvedAt,
@@ -820,10 +820,26 @@ export function jobCounts(entry: TurnTimeline): Record<string, number> {
   return counts;
 }
 
-export function latestWaitingRequestCount(timeline: SessionTimeline | undefined): number {
+export function latestWaitingRequestCount(
+  timeline: SessionTimeline | undefined,
+  sessionWaitingHuman = false,
+): number {
   const latestTurnId = timeline?.order[timeline.order.length - 1];
   const latestEntry = latestTurnId ? timeline?.turns[latestTurnId] : undefined;
-  if (!latestEntry) return 0;
-  const waitingJobs = latestEntry.jobs.filter((job) => job.status === "waiting_human");
-  return waitingJobs.length || (latestEntry.turn.wait_kind || latestEntry.turn.waiting_request ? 1 : 0);
+  if (!latestEntry) return sessionWaitingHuman ? 1 : 0;
+  const waitingJobCount = latestEntry.jobs.filter((job) => job.status === "waiting_human").length;
+  if (waitingJobCount > 0) return waitingJobCount;
+  return latestEntry.turn.wait_kind || latestEntry.turn.waiting_request || sessionWaitingHuman ? 1 : 0;
+}
+
+/** Return the waiting count and whether Visual may show the shared Composer. */
+export function visualInputState(
+  timeline: SessionTimeline | undefined,
+  session: Pick<SessionItem, "waiting_human"> | null,
+): { waitingRequestCount: number; composerVisible: boolean } {
+  const waitingRequestCount = latestWaitingRequestCount(timeline, session?.waiting_human === true);
+  return {
+    waitingRequestCount,
+    composerVisible: session !== null && waitingRequestCount === 0,
+  };
 }

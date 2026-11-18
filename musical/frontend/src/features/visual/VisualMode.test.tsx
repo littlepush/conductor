@@ -50,6 +50,7 @@ function visualNode(entry: TurnTimeline, options: {
   now?: number;
   enableHistoryLoad?: boolean;
   connectionState?: "online" | "reconnecting" | "offline";
+  waitingRequestCount?: number;
 } = {}) {
   const timeline: SessionTimeline = { turns: { [entry.turn.turn_id]: entry }, order: [entry.turn.turn_id], queue: [] };
   return (
@@ -62,6 +63,7 @@ function visualNode(entry: TurnTimeline, options: {
       instanceKey={`visual-test-${entry.turn.turn_id}`}
       enableHistoryLoad={options.enableHistoryLoad ?? false}
       connectionState={options.connectionState ?? "online"}
+      waitingRequestCount={options.waitingRequestCount ?? 0}
     />
   );
 }
@@ -154,6 +156,14 @@ describe("Visual mode interaction", () => {
   it("shows a partial zero total when a reported token category is zero", () => {
     renderVisual(makeEntry({ usage: { input_tokens: 0 } }));
     expect(screen.getByText("0 · PARTIAL USAGE")).toBeTruthy();
+  });
+
+  it("shows Open Message from the session wait state before jobs load", () => {
+    const entry = makeEntry({ status: "running", finished_at: null });
+    render(visualNode(entry, { waitingRequestCount: 1 }));
+
+    expect(screen.getByText("WAITING")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "OPEN MESSAGE" })).toBeTruthy();
   });
 
   it("shows terminal final-response states and retries a failed read", async () => {

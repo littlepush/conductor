@@ -19,6 +19,7 @@ import {
   projectWorldPoint,
   subTemplateCallJobs,
   usageRows,
+  visualInputState,
   visualChunks,
 } from "./model";
 
@@ -85,6 +86,27 @@ describe("Visual mode model", () => {
 
     expect(latestWaitingRequestCount(timeline)).toBe(1);
     expect(latestWaitingRequestCount(undefined)).toBe(0);
+  });
+
+  it("keeps the Composer unavailable until the session state is known", () => {
+    const timeline: SessionTimeline = {
+      turns: { tn_1: makeEntry() },
+      order: ["tn_1"],
+      queue: [],
+    };
+
+    expect(visualInputState(timeline, null)).toEqual({
+      waitingRequestCount: 0,
+      composerVisible: false,
+    });
+    expect(visualInputState(timeline, { waiting_human: true })).toEqual({
+      waitingRequestCount: 1,
+      composerVisible: false,
+    });
+    expect(visualInputState(timeline, { waiting_human: false })).toEqual({
+      waitingRequestCount: 0,
+      composerVisible: true,
+    });
   });
 
   it("uses the approved ballistic path and duration", () => {

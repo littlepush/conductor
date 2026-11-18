@@ -9,7 +9,7 @@ import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
 import { VisualMode } from "../features/visual/VisualMode";
-import { latestWaitingRequestCount } from "../features/visual/model";
+import { visualInputState } from "../features/visual/model";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServerStatus } from "../features/settings/hooks";
@@ -325,7 +325,7 @@ function SessionConsoleInstance({
     || fixtureTimeline !== null
     || (viewMode === "visual" && visualTimeline !== undefined)
   );
-  const visualWaiting = latestWaitingRequestCount(visualTimeline) > 0;
+  const visualInput = visualInputState(visualTimeline, effectiveSession);
   const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
   const openWaitingMessage = () => {
     setViewMode("message");
@@ -355,8 +355,9 @@ function SessionConsoleInstance({
             instanceKey={uiKey}
             enableHistoryLoad={fixtureTimeline === null}
             connectionState={fixtureTimeline === null ? serverStatus : "online"}
+            waitingRequestCount={visualInput.waitingRequestCount}
           />
-          {!visualWaiting ? (
+          {visualInput.composerVisible ? (
             <div className={styles.visualComposer} data-visual-overlay>
               <Composer server={server} session={effectiveSession} draftKey={draftKey} />
             </div>
