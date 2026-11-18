@@ -1100,6 +1100,7 @@ class Store:
         resumed_from: str | None = None,
         input_source: str = TURN_INPUT_SOURCE_USER,
         original_requirement_turn_id: str | None = None,
+        create_original_requirement_artifact: bool = True,
     ) -> None:
         """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
@@ -1153,7 +1154,10 @@ class Store:
                         original_requirement_turn_id,
                     ),
                 )
-                if original_requirement_turn_id is not None:
+                if (
+                    original_requirement_turn_id is not None
+                    and create_original_requirement_artifact
+                ):
                     await self._insert_original_requirement_artifact(
                         conn=conn,
                         turn_id=turn_id,
@@ -1210,6 +1214,7 @@ class Store:
         auto_choose_enabled: bool = False,
         input_source: str = TURN_INPUT_SOURCE_USER,
         original_requirement_turn_id: str | None = None,
+        create_original_requirement_artifact: bool = True,
         startup_paths: list[list[str]] | None = None,
     ) -> None:
         """Insert the turn row (starting at pending; the prompt block list is stored as JSON verbatim).
@@ -1252,13 +1257,15 @@ class Store:
             input_source,
             original_requirement_turn_id,
         )
-        if original_requirement_turn_id is None and not startup_paths:
+        if (
+            original_requirement_turn_id is None or not create_original_requirement_artifact
+        ) and not startup_paths:
             await self._conn.execute(query, values)
             await self._commit()
             return
         async with self._atomic_write() as conn:
             await conn.execute(query, values)
-            if original_requirement_turn_id is not None:
+            if original_requirement_turn_id is not None and create_original_requirement_artifact:
                 await self._insert_original_requirement_artifact(
                     conn=conn,
                     turn_id=turn_id,
@@ -2319,7 +2326,15 @@ class Store:
     ) -> None:
         """Write one artifact row without committing."""
         if name == ORIGINAL_REQUIREMENT_ARTIFACT and job_id is not None:
-            raise ValueError(f"artifact {ORIGINAL_REQUIREMENT_ARTIFACT!r} is managed by the system")
+            async with conn.execute(
+                "SELECT job_id, source_turn_id FROM artifacts WHERE turn_id = ? AND name = ?",
+                (turn_id, ORIGINAL_REQUIREMENT_ARTIFACT),
+            ) as cursor:
+                existing = await cursor.fetchone()
+            if existing is not None and existing[0] is None and existing[1] is not None:
+                raise ValueError(
+                    f"artifact {ORIGINAL_REQUIREMENT_ARTIFACT!r} is managed by the system"
+                )
         await conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
             " format_json, update_mode, content, created_at, consume, version, source_turn_id)"
@@ -2448,6 +2463,58 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def split_startup_path(
+        self,
+        *,
+        turn_id: str,
+        path_index: int,
+        paths: list[list[str]],
+        created_at: str,
+    ) -> list[dict[str, int]]:
+        """Replace one unclaimed path with the branches created before an agent.
+
+        The first branch keeps the existing path identity. Additional branches
+        receive new path rows and therefore independent activation identities.
+        """
+        validate_startup_paths(paths)
+        if isinstance(path_index, bool) or not isinstance(path_index, int) or path_index < 0:
+            raise ValueError("startup path index must be a non-negative integer")
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT id, input_activation_id FROM turn_startup_paths"
+                " WHERE turn_id = ? AND path_index = ?",
+                (turn_id, path_index),
+            ) as cursor:
+                source = await cursor.fetchone()
+            if source is None:
+                raise ValueError("startup path does not exist")
+            if source[1] is not None:
+                raise ValueError("startup path already has an input activation")
+            await conn.execute(
+                "UPDATE turn_startup_paths SET path_json = ? WHERE turn_id = ? AND path_index = ?",
+                (json.dumps(paths[0], ensure_ascii=False), turn_id, path_index),
+            )
+            results = [{"path_index": path_index, "activation_id": int(source[0])}]
+            async with conn.execute(
+                "SELECT COALESCE(MAX(path_index), -1) FROM turn_startup_paths WHERE turn_id = ?",
+                (turn_id,),
+            ) as cursor:
+                next_index = int((await cursor.fetchone())[0]) + 1
+            for path in paths[1:]:
+                cursor = await conn.execute(
+                    "INSERT INTO turn_startup_paths"
+                    " (turn_id, path_index, path_json, created_at) VALUES (?, ?, ?, ?)",
+                    (
+                        turn_id,
+                        next_index,
+                        json.dumps(path, ensure_ascii=False),
+                        created_at,
+                    ),
+                )
+                results.append({"path_index": next_index, "activation_id": int(cursor.lastrowid)})
+                next_index += 1
+        return results
+
     async def set_startup_input_activation(
         self,
         *,
@@ -2470,16 +2537,19 @@ class Store:
             or activation_id < 1
         ):
             raise ValueError("startup input activation id must be a positive integer")
+        path_json = json.dumps(path, ensure_ascii=False)
         cursor = await self._conn.execute(
             "UPDATE turn_startup_paths SET path_json = ?, input_activation_id = ?"
             " WHERE turn_id = ? AND path_index = ?"
-            " AND (input_activation_id IS NULL OR input_activation_id = ?)",
+            " AND (input_activation_id IS NULL"
+            " OR (input_activation_id = ? AND path_json = ?))",
             (
-                json.dumps(path, ensure_ascii=False),
+                path_json,
                 activation_id,
                 turn_id,
                 path_index,
                 activation_id,
+                path_json,
             ),
         )
         await self._commit()

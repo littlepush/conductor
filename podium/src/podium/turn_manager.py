@@ -51,6 +51,7 @@ from podium.conductor.human_request import (
 from podium.conductor.input_protocol import (
     TURN_INPUT_SOURCE_SYSTEM,
     TURN_INPUT_SOURCE_USER,
+    template_declares_original_requirement,
 )
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
@@ -459,12 +460,15 @@ class TurnManager:
     @staticmethod
     def original_requirement_turn_id(
         *, previous: dict[str, Any] | None, template_name: str, turn_id: str
-    ) -> str:
+    ) -> str | None:
         """Choose the source turn for an orchestration task's original requirement.
 
         A restart or continuation after an abnormal ending stays in the same
-        task and keeps the previous source. A normally completed task or a
-        template change starts a new task whose source is the new turn.
+        task only when the previous row already identifies its source. Legacy
+        rows without that identity remain unknown instead of treating a later
+        ``again`` or ``continue`` input as the original requirement. A normally
+        completed task or a template change starts a new task whose source is
+        the new turn.
         """
         if (
             previous is not None
@@ -472,7 +476,7 @@ class TurnManager:
             and classify_turn_exit(previous) is not None
         ):
             source = previous.get("original_requirement_turn_id")
-            return str(source or previous["turn_id"])
+            return str(source) if source else None
         return turn_id
 
     def bridge_payload_for(self, prev_row) -> dict | None:
@@ -813,6 +817,10 @@ class TurnManager:
             template_name=template_row["name"],
             turn_id=turn_id,
         )
+        create_original_requirement_artifact = (
+            original_requirement_turn_id is not None
+            and not template_declares_original_requirement(body)
+        )
         # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
         # After the in-flight check and before the row insertion — a busy session
         # does not move files; a missing staging entry (cleaned up by timeout or
@@ -841,6 +849,7 @@ class TurnManager:
             auto_choose_enabled=auto_choose_enabled,
             input_source=input_source,
             original_requirement_turn_id=original_requirement_turn_id,
+            create_original_requirement_artifact=create_original_requirement_artifact,
             startup_paths=[[step_id] for step_id in startup_steps],
         )
         # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)

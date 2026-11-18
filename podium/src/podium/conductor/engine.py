@@ -860,6 +860,28 @@ class Engine:
                 )
             )
 
+        def _copy_startup_marker(item: dict, result: dict) -> None:
+            """Carry an unclaimed startup path through a non-agent step."""
+            markers = item.get("startup_markers") or []
+            if not markers:
+                return
+            result["startup_markers"] = [
+                {**marker, "path": list(marker["path"])} for marker in markers
+            ]
+
+        async def _claim_startup_input(item: dict, step_id: str) -> None:
+            """Bind one startup path to its first agent entry."""
+            for marker in item.pop("startup_markers", []):
+                path = list(marker["path"])
+                if not path or path[-1] != step_id:
+                    path.append(step_id)
+                await self._store.set_startup_input_activation(
+                    turn_id=turn_id,
+                    path_index=marker["path_index"],
+                    path=path,
+                    activation_id=int(marker["activation_id"]),
+                )
+
         async def _run_branch(
             item: dict,
             merged_ids: tuple[int, ...],
@@ -1667,7 +1689,7 @@ class Engine:
                     # The branch result mirrors a transition evaluation: the
                     # child entry is the single activation produced; the parent
                     # step itself is not completed (not a turn-level success)
-                    return {
+                    result = {
                         "step": current_step,
                         "wave": item["wave_seq"],
                         "status": "completed",
@@ -1683,6 +1705,8 @@ class Engine:
                         "activation_ids": activation_ids,
                         "extracted_output": None,
                     }
+                    _copy_startup_marker(item, result)
+                    return result
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
@@ -1909,6 +1933,8 @@ class Engine:
                             # every attempt row carries the same step_type
                             step_type="agent",
                         )
+                        if attempt_no == 1:
+                            await _claim_startup_input(item, current_step)
                         jctx = ActiveTurn(
                             turn_id=turn_id,
                             session_id=session_id,
@@ -2118,6 +2144,7 @@ class Engine:
                 result["iteration"] = iterations.get(current_step, 1)
                 result["human_request"] = human_request
                 result["skipped"] = False
+                _copy_startup_marker(item, result)
                 return result
             finally:
                 for ctx in branch_ctxs:
@@ -2207,11 +2234,17 @@ class Engine:
                     continue  # same-step re-entry queues up
                 # Ready: consume all queue items of this step (merged into a single entry across waves) and the arrivals
                 queue.pop(index)
+                merged_items = [q for q in queue if q["step"] == step]
                 merged_ids = tuple(
-                    q["activation_id"]
-                    for q in queue
-                    if q["step"] == step and q["activation_id"] is not None
+                    q["activation_id"] for q in merged_items if q["activation_id"] is not None
                 )
+                merged_startup_markers = [
+                    marker
+                    for queued_item in merged_items
+                    for marker in queued_item.get("startup_markers") or []
+                ]
+                if merged_startup_markers:
+                    item.setdefault("startup_markers", []).extend(merged_startup_markers)
                 queue[:] = [q for q in queue if q["step"] != step]
                 # The arrival payloads only serve the join decisions (the
                 # completed-arrival check of join=any / the all-failed
@@ -2305,6 +2338,9 @@ class Engine:
                 activation_rows = await self._store.list_job_activations_by_turn(turn_id)
                 wave_box["value"] = max((row["wave_seq"] for row in activation_rows), default=0)
                 activation_seq_box["value"] = len(activation_rows)
+            startup_paths = {
+                row["path_index"]: row for row in await self._store.list_turn_startup_paths(turn_id)
+            }
             # Pending activations not consumed by the old run (§4.2.4 / decision #21): dimension two
             # looks up each link turn of the continuation chain, C5 looks up this
             # turn; all are rebuilt into the ready queue by (chain position from
@@ -2358,6 +2394,24 @@ class Engine:
                 }
                 if resume_job is not None and start_index == 0:
                     start_item["resume_job"] = resume_job
+                startup_path = startup_paths.get(start_index)
+                if startup_path is not None and startup_path["input_activation_id"] is None:
+                    start_item.update(
+                        {
+                            "startup_markers": [
+                                {
+                                    "path_index": start_index,
+                                    "path": json.loads(startup_path["path_json"]),
+                                    # A startup-path row reserves the stable
+                                    # logical activation identity before its
+                                    # first agent is known. The binding is
+                                    # written only after that agent's first job
+                                    # row exists.
+                                    "activation_id": startup_path["id"],
+                                }
+                            ]
+                        }
+                    )
                 queue.append(start_item)
             # All old pending activations are restored (decision #21: the ready
             # queue and the wait sets are rebuilt from the activation registrations):
@@ -2498,8 +2552,40 @@ class Engine:
                             # branch reaching a successful ending no longer decides the
                             # turn terminal state by itself (the wave completion decision, §4.2.3)
                             success_seen = True
-                        for target, activation_id in zip(  # B905
-                            result["targets"], result["activation_ids"], strict=True
+                        target_activations = list(
+                            zip(result["targets"], result["activation_ids"], strict=True)
+                        )
+                        target_startup_markers: list[list[dict]] = [[] for _ in target_activations]
+                        for marker in result.get("startup_markers") or []:
+                            base_path = list(marker["path"])
+                            target_paths = [
+                                [*base_path, target]
+                                if not base_path or base_path[-1] != target
+                                else base_path
+                                for target, _ in target_activations
+                            ]
+                            if len(target_paths) == 1:
+                                split_markers = [
+                                    {
+                                        "path_index": marker["path_index"],
+                                        "activation_id": marker["activation_id"],
+                                    }
+                                ]
+                            elif target_paths:
+                                split_markers = await self._store.split_startup_path(
+                                    turn_id=turn_id,
+                                    path_index=marker["path_index"],
+                                    paths=target_paths,
+                                    created_at=now_ts(),
+                                )
+                            else:
+                                split_markers = []
+                            for index, split_marker in enumerate(split_markers):
+                                target_startup_markers[index].append(
+                                    {**split_marker, "path": target_paths[index]}
+                                )
+                        for (target, activation_id), startup_markers in zip(
+                            target_activations, target_startup_markers, strict=True
                         ):
                             wave = result["waves"][target]
                             if wave != result["wave"] and wave not in wave_modes:
@@ -2514,6 +2600,8 @@ class Engine:
                                 "step": target,
                                 "wave_seq": wave,
                             }
+                            if startup_markers:
+                                new_item["startup_markers"] = startup_markers
                             queue.append(new_item)
                             arrivals.setdefault(target, []).append(
                                 {

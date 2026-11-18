@@ -40,3 +40,25 @@ def validate_startup_paths(paths: Any) -> None:
             raise ValueError("each startup path must be a non-empty list")
         if not all(isinstance(step_id, str) and step_id for step_id in path):
             raise ValueError("each startup path step must be a non-empty string")
+
+
+def template_declares_original_requirement(body: dict[str, Any]) -> bool:
+    """Return whether a saved template owns the legacy artifact name.
+
+    A template-level input or a step output with this name predates the built-in
+    artifact and must keep its existing meaning. Merely selecting the name in
+    ``extra_inputs`` is not ownership; that is how a step reads the built-in
+    artifact in the new protocol.
+    """
+    declared_inputs = body.get("inputs")
+    if isinstance(declared_inputs, list) and ORIGINAL_REQUIREMENT_ARTIFACT in declared_inputs:
+        return True
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return False
+    return any(
+        isinstance(output, dict) and output.get("name") == ORIGINAL_REQUIREMENT_ARTIFACT
+        for step in steps.values()
+        if isinstance(step, dict)
+        for output in (step.get("outputs") or [])
+    )

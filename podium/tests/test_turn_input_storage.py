@@ -111,7 +111,7 @@ async def test_turn_writes_original_requirement_and_startup_paths(tmp_path: Path
 
 
 @pytest.mark.asyncio
-async def test_turn_input_write_rejects_unknown_source_and_reserved_artifact(
+async def test_turn_input_write_rejects_unknown_source_and_protects_builtin_artifact(
     tmp_path: Path,
 ) -> None:
     db = Database(tmp_path / "turn-input-validation.db")
@@ -133,9 +133,22 @@ async def test_turn_input_write_rejects_unknown_source_and_reserved_artifact(
             input_source="automatic",
         )
 
+    await store.insert_turn(
+        turn_id="tn_builtin",
+        session_id="cs_input",
+        provider="fake",
+        agent=None,
+        workdir="/work",
+        prompt_blocks=[{"type": "text", "text": "Original task"}],
+        status="pending",
+        created_at="t1",
+        input_source="user",
+        original_requirement_turn_id="tn_builtin",
+    )
+
     with pytest.raises(ValueError, match="managed by the system"):
         await store.upsert_artifact(
-            turn_id="tn_any",
+            turn_id="tn_builtin",
             session_id="cs_input",
             name=ORIGINAL_REQUIREMENT_ARTIFACT,
             job_id="jb_user",
@@ -145,4 +158,33 @@ async def test_turn_input_write_rejects_unknown_source_and_reserved_artifact(
             content="replacement",
             created_at="t1",
         )
+
+    await store.insert_turn(
+        turn_id="tn_legacy_name",
+        session_id="cs_input",
+        provider="fake",
+        agent=None,
+        workdir="/work",
+        prompt_blocks=[{"type": "text", "text": "New task"}],
+        status="pending",
+        created_at="t2",
+        input_source="user",
+        original_requirement_turn_id="tn_legacy_name",
+        create_original_requirement_artifact=False,
+    )
+    await store.upsert_artifact(
+        turn_id="tn_legacy_name",
+        session_id="cs_input",
+        name=ORIGINAL_REQUIREMENT_ARTIFACT,
+        job_id="jb_legacy",
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        content="Legacy template value",
+        created_at="t2",
+    )
+    legacy_artifact = await store.get_artifact("tn_legacy_name", ORIGINAL_REQUIREMENT_ARTIFACT)
+    assert legacy_artifact is not None
+    assert legacy_artifact["job_id"] == "jb_legacy"
+    assert legacy_artifact["source_turn_id"] is None
     await db.close()

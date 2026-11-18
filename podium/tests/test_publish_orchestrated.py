@@ -242,6 +242,100 @@ async def test_orchestrated_publish_persists_input_sources_and_restart_origin(
 
 
 @pytest.mark.asyncio
+async def test_legacy_restart_does_not_infer_original_requirement(podium_config, tmp_path) -> None:
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = {
+            "name": "legacy-restart",
+            "entry": "begin",
+            "steps": {"begin": {"provider": "fake", "config": "Start"}},
+        }
+        await pod.store.insert_turn(
+            turn_id="tn_legacy_previous",
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "continue"}],
+            status="incomplete",
+            created_at="t0",
+            mode="orchestrated",
+            template_name=template["name"],
+            template_json=dumps_deep(template),
+            input_source="legacy_unknown",
+        )
+        pod.turn_manager._engine.run_turn = AsyncMock()  # noqa: SLF001
+
+        restarted = await pod.turn_manager.publish_orchestrated_turn(
+            session_id=session_id,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "again"}],
+            template_row={"name": template["name"], "body_json": dumps_deep(template)},
+            input_source="system",
+        )
+        await restarted.task
+        row = await pod.store.get_turn(restarted.turn_id)
+        assert row is not None
+        assert row["original_requirement_turn_id"] is None
+        assert (
+            await pod.store.get_artifact(restarted.turn_id, ORIGINAL_REQUIREMENT_ARTIFACT) is None
+        )
+        pod.turn_manager.release_orchestration(restarted.turn_id)
+
+
+@pytest.mark.asyncio
+async def test_legacy_template_artifact_keeps_original_requirement_name(
+    podium_config, tmp_path
+) -> None:
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = {
+            "name": "legacy-artifact-name",
+            "entry": "begin",
+            "steps": {
+                "begin": {
+                    "provider": "fake",
+                    "config": "Start",
+                    "outputs": [
+                        {
+                            "name": ORIGINAL_REQUIREMENT_ARTIFACT,
+                            "format": {"type": "string"},
+                        }
+                    ],
+                }
+            },
+        }
+        pod.turn_manager._engine.run_turn = AsyncMock()  # noqa: SLF001
+
+        active = await pod.turn_manager.publish_orchestrated_turn(
+            session_id=session_id,
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "Build the page."}],
+            template_row={"name": template["name"], "body_json": dumps_deep(template)},
+        )
+        await active.task
+        row = await pod.store.get_turn(active.turn_id)
+        assert row is not None
+        assert row["original_requirement_turn_id"] == active.turn_id
+        assert await pod.store.get_artifact(active.turn_id, ORIGINAL_REQUIREMENT_ARTIFACT) is None
+        await pod.store.upsert_artifact(
+            turn_id=active.turn_id,
+            session_id=session_id,
+            name=ORIGINAL_REQUIREMENT_ARTIFACT,
+            job_id="jb_legacy_output",
+            formatted=True,
+            format_json=json.dumps({"type": "string"}),
+            update_mode="overwrite",
+            content=json.dumps("Template value"),
+            created_at="t1",
+        )
+        artifact = await pod.store.get_artifact(active.turn_id, ORIGINAL_REQUIREMENT_ARTIFACT)
+        assert artifact is not None
+        assert artifact["job_id"] == "jb_legacy_output"
+        pod.turn_manager.release_orchestration(active.turn_id)
+
+
+@pytest.mark.asyncio
 async def test_deep_template_snapshot_publishes_and_resumes(podium_config, tmp_path) -> None:
     """Publish and restart recovery both accept a 1200-level execution snapshot."""
     async with running_podium(podium_config) as pod:

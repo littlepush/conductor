@@ -37,8 +37,10 @@ from podium.bus import Bus
 from podium.conductor.input_protocol import (
     TURN_INPUT_SOURCE_LEGACY_UNKNOWN,
     TURN_INPUT_SOURCE_USER,
+    template_declares_original_requirement,
 )
 from podium.conductor.resume import ResumeUnavailable
+from podium.deep_json import loads_deep
 from podium.ids import new_queue_id, new_turn_id, now_ts
 from podium.serializers import queued_task_to_api
 from podium.store import Store
@@ -265,6 +267,11 @@ class QueueManager:
         previous = (
             await self._store.get_last_turn(item["session_id"]) if resume_unavailable else None
         )
+        previous_template = (
+            loads_deep(previous["template_json"])
+            if previous is not None and previous.get("template_json")
+            else None
+        )
         await self._store.create_failed_turn(
             turn_id=turn_id,
             session_id=item["session_id"],
@@ -290,6 +297,10 @@ class QueueManager:
                 )
                 if item["template_name"] is not None
                 else None
+            ),
+            create_original_requirement_artifact=(
+                previous_template is None
+                or not template_declares_original_requirement(previous_template)
             ),
         )
         row = await self._store.get_turn(turn_id)

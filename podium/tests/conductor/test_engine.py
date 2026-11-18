@@ -265,6 +265,146 @@ def jobs_of(store: Store, turn_id: str):
 
 
 @pytest.mark.asyncio
+async def test_startup_path_records_first_agent_activation(store) -> None:
+    turn_id = new_turn_id()
+    await store.insert_session(session_id="cs_startup", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id="cs_startup",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        startup_paths=[["a"]],
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["Done"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_startup",
+        template={
+            "name": "startup",
+            "entry": "a",
+            "steps": {
+                "a": {
+                    "provider": "fake",
+                    "config": "Run",
+                    "routing": [{"when": True, "to": "end"}],
+                }
+            },
+        },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        default_provider="fake",
+    )
+
+    paths = await store.list_turn_startup_paths(turn_id)
+    assert len(paths) == 1
+    assert json.loads(paths[0]["path_json"]) == ["a"]
+    assert paths[0]["input_activation_id"] == paths[0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_startup_path_follows_sub_template_to_first_agent(store) -> None:
+    turn_id = new_turn_id()
+    await store.insert_session(session_id="cs_sub_startup", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id="cs_sub_startup",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        startup_paths=[["work"]],
+    )
+    template = {
+        "name": "parent",
+        "entry": "work",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template_ref": "child",
+                "template": {
+                    "name": "child",
+                    "entry": "write",
+                    "steps": {"write": {"provider": "fake", "config": "Write"}},
+                },
+            }
+        },
+    }
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_sub_startup",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        default_provider="fake",
+    )
+
+    paths = await store.list_turn_startup_paths(turn_id)
+    assert len(paths) == 1
+    assert json.loads(paths[0]["path_json"]) == ["work", "work#0#write"]
+    assert paths[0]["input_activation_id"] == paths[0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_startup_fanout_records_each_first_agent(store) -> None:
+    turn_id = new_turn_id()
+    await store.insert_session(session_id="cs_fanout_startup", created_at=now_ts())
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id="cs_fanout_startup",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        startup_paths=[["split"]],
+    )
+    template = {
+        "name": "startup-fanout",
+        "entry": "split",
+        "steps": {
+            "split": {
+                "type": "loop_count_detector",
+                "watch": "left",
+                "limit": 1,
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["left", "right"]}],
+            },
+            "left": {"provider": "fake", "config": "Left"},
+            "right": {"provider": "fake", "config": "Right"},
+        },
+    }
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_fanout_startup",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "Start"}],
+        default_provider="fake",
+    )
+
+    paths = await store.list_turn_startup_paths(turn_id)
+    assert [json.loads(path["path_json"]) for path in paths] == [
+        ["split", "left"],
+        ["split", "right"],
+    ]
+    assert all(path["input_activation_id"] == path["id"] for path in paths)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("items", [[], ["one"], ["one", "two", "three"]])
 @pytest.mark.parametrize("finish_after_loop", [False, True])
 async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> None:
