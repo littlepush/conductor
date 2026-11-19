@@ -71,14 +71,17 @@ function sameOrigin(baseUrl: string, origin: string): boolean {
 
 /**
  * The podium serving this page: the server entry whose baseUrl is the
- * page origin. When no entry matches (e.g. the local entry was deleted
- * while other entries remain), requests still go to the serving origin
- * per the design, with no auth headers; a podium that requires auth then
- * answers 401 and the page shows the error.
+ * page origin. The entry may store a path (e.g. http://host/web); the API
+ * still lives at the serving podium's root, so the returned entry keeps
+ * the stored auth but rewrites baseUrl to the origin. When no entry
+ * matches (e.g. the local entry was deleted while other entries remain),
+ * requests still go to the serving origin per the design, with no auth
+ * headers; a podium that requires auth then answers 401 and the page
+ * shows the error.
  */
 function resolveServingServer(servers: ServerEntry[], origin: string): ServerEntry {
   const entry = servers.find((server) => sameOrigin(server.baseUrl, origin));
-  if (entry) return entry;
+  if (entry) return { ...entry, baseUrl: origin };
   return {
     id: SERVING_FALLBACK_ID,
     name: "SERVING",

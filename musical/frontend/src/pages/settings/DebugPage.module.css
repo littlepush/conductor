@@ -130,15 +130,14 @@
   font-size: 12px;
 }
 
-/* Submitting SAVE: the S3.9.1 SUBMITTING board draws a muted green fill.
-   Literal colors are not allowed (design token rules), and no registered
-   token equals the board-measured fill, so this uses the closest
-   registered pair: accent-soft fill with dim text. The small color
-   difference is recorded in the deviation note. */
+/* Submitting SAVE: the S3.9.1 SUBMITTING board draws a muted green fill,
+   registered as the --accent-disabled / --accent-disabled-text design
+   tokens (per-skin values in tokens.css). Custom skins stored before these
+   tokens existed fall back to the shared disabled look. */
 .saveBusy:disabled {
-  background: var(--accent-soft);
+  background: var(--accent-disabled, var(--accent-soft));
   border-color: transparent;
-  color: var(--text-dim);
+  color: var(--accent-disabled-text, var(--text-dim));
 }
 
 /* ---------- Directory candidates (S3.9.1 CANDIDATES board: no header, no

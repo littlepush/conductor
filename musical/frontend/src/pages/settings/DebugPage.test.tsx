@@ -168,6 +168,18 @@ describe("DebugBody requests", () => {
     }
   });
 
+  it("keeps the stored auth but targets the origin root when the entry has a path", async () => {
+    const withAuth = {
+      ...makeServer(`${window.location.origin}/web`),
+      auth: { type: "token" as const, token: "t-1" },
+    };
+    renderBody([withAuth]);
+    expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();
+    expect(getWebroot).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: window.location.origin, auth: { type: "token", token: "t-1" } }),
+    );
+  });
+
   it("falls back to the page origin when no server entry matches", async () => {
     renderBody([makeServer("http://elsewhere.example")]);
     expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();

@@ -22,6 +22,8 @@
   --text-dim: #54684f;
   --accent: #4aff8a;
   --accent-soft: #16301f;
+  --accent-disabled: #216337;
+  --accent-disabled-text: #1b4c2b;
   --ok: #4aff8a;
   --warn: #ffb84a;
   --err: #ff5f5f;
@@ -42,6 +44,8 @@
   --text-dim: #5d5d82;
   --accent: #5ae0ff;
   --accent-soft: #12303c;
+  --accent-disabled: #275666;
+  --accent-disabled-text: #1f404f;
   --ok: #5affc8;
   --warn: #ffb84a;
   --err: #ff6a8a;
@@ -62,6 +66,8 @@
   --text-dim: #9a9e8b;
   --accent: #0e7a3d;
   --accent-soft: #ddeedd;
+  --accent-disabled: #a2c7ad;
+  --accent-disabled-text: #b9d2be;
   --ok: #1d8a4c;
   --warn: #b06900;
   --err: #c23a3a;
@@ -86,6 +92,8 @@
   --text-dim: #75715e;
   --accent: #ffd866;
   --accent-soft: #383115;
+  --accent-disabled: #6c5f33;
+  --accent-disabled-text: #564c2c;
   --ok: #a6e22e;
   --warn: #fd971f;
   --err: #f92672;
@@ -107,6 +115,8 @@
   --text-dim: #6272a4;
   --accent: #bd93f9;
   --accent-soft: #302a4d;
+  --accent-disabled: #52446f;
+  --accent-disabled-text: #423859;
   --ok: #50fa7b;
   --warn: #ffb86c;
   --err: #ff5555;
@@ -128,6 +138,8 @@
   --text-dim: #6f7d94;
   --accent: #88c0d0;
   --accent-soft: #2c3e49;
+  --accent-disabled: #485f6b;
+  --accent-disabled-text: #3e505c;
   --ok: #a3be8c;
   --warn: #ebcb8b;
   --err: #bf616a;
@@ -149,6 +161,8 @@
   --text-dim: #565f89;
   --accent: #7aa2f7;
   --accent-soft: #20304f;
+  --accent-disabled: #384669;
+  --accent-disabled-text: #2e3854;
   --ok: #9ece6a;
   --warn: #e0af68;
   --err: #f7768e;
@@ -170,6 +184,8 @@
   --text-dim: #5c6370;
   --accent: #61afef;
   --accent-soft: #26344a;
+  --accent-disabled: #375570;
+  --accent-disabled-text: #31485c;
   --ok: #98c379;
   --warn: #e5c07b;
   --err: #e06c75;
@@ -205,6 +221,11 @@
   --radius-panel: 4px;
   --radius-page: 8px;
   --radius-chip: 14px;
+  /* 6px corner of the S3.9.1 state board panels (pixel-comparison shell). */
+  --radius-board: 6px;
+
+  /* 像素对比基准画板的外框画布色（S3.9.1 导出图底色，不随皮肤变） */
+  --board-canvas: #e8e9ea;
 
   /* 间距 */
   --space-6: 6px;
