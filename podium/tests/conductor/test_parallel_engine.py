@@ -264,29 +264,49 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
 
 @pytest.mark.asyncio
 async def test_parallel_wave_branches_overlap(store) -> None:
-    """mode=parallel: two branches of the wave are in flight at the same time (overlapping concurrency intervals), and
-    join is entered with two sources (all multi-source subsections are rendered; the order is not asserted — under
-    parallelism it is the completion-evaluation order)."""
+    """Parallel branches overlap while the prompt keeps the declared B-then-C input order.
+
+    C is released and completes before B, so this test fails if prompt assembly
+    follows completion order instead of the extra_inputs array.
+    """
     runner = GatedRunner(store)
     runner.gate("b")
     runner.gate("c")
-    runner.release_when_started = {"b", "c"}
     template = dispatch_template(mode="parallel")
     template["steps"]["join"]["extra_input_titles"] = {
         "b.step_response": "Branch B result",
         "c.step_response": "Branch C result",
     }
-    turn_id, row = await run_engine(store, template, runner)
+    run_task = asyncio.create_task(run_engine(store, template, runner))
+    for _ in range(200):
+        if {"b", "c"} <= {step for step, _ in runner.started}:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        run_task.cancel()
+        await asyncio.gather(run_task, return_exceptions=True)
+        raise AssertionError("the parallel branches did not both start")
+    runner.gates["c"].set()
+    for _ in range(200):
+        if any(step == "c" for step, _ in runner.finished):
+            break
+        await asyncio.sleep(0.01)
+    else:
+        run_task.cancel()
+        await asyncio.gather(run_task, return_exceptions=True)
+        raise AssertionError("branch c did not finish before branch b was released")
+    assert not any(step == "b" for step, _ in runner.finished)
+    runner.gates["b"].set()
+    turn_id, row = await asyncio.wait_for(run_task, timeout=10)
     assert row["status"] == "completed"
-    # Release one by one only after both branches have started — the concurrency overlap (task level)
     started_steps = {step for step, _ in runner.started}
     assert {"b", "c"} <= started_steps
-    # b's and c's time intervals overlap: each completes only after both have started
     b_start = next(t for step, t in runner.started if step == "b")
     c_start = next(t for step, t in runner.started if step == "c")
     b_finish = next(t for step, t in runner.finished if step == "b")
     c_finish = next(t for step, t in runner.finished if step == "c")
     assert b_start < c_finish and c_start < b_finish
+    assert c_finish < b_finish
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]

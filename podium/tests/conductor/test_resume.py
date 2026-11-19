@@ -1221,8 +1221,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
 
 @pytest.mark.asyncio
 async def test_engine_resume_from_provider_step_starts_at_first_candidate(store) -> None:
-    """on_abnormal_exit=resume 的接续 turn 从断开步骤重跑时，候选从第一家重新开始：
-    新 turn 的尝试链不继承上一 turn 已试到第几家。"""
+    """A resumed provider step starts from its first candidate with the saved input title."""
     await make_session(store)
     template = make_template(
         steps={
@@ -1246,7 +1245,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
         }
     )
     prev = await make_turn(store, "t1", template=template)
-    # 上一 turn：a 的两家候选都失败（尝试链完整记录）
+    # Both candidates failed in the previous turn.
     await add_job(store, "t1", step_id="a", seq=1, status="error")
     await add_job(store, "t1", step_id="a", seq=2, status="error")
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -1271,7 +1270,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert row is not None and row["status"] == "completed"
     jobs = await store.list_jobs_by_turn("t2")
     step_a_jobs = [job for job in jobs if job["step_id"] == "a"]
-    # 从第一候选重新开始：attempt_no=1、previous_job_id 为空、provider 是第一家
+    # The new turn starts a new attempt chain from the first candidate.
     assert len(step_a_jobs) == 1
     assert step_a_jobs[0]["provider"] == "kimi"
     assert step_a_jobs[0]["attempt_no"] == 1

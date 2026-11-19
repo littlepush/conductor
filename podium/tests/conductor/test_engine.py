@@ -2401,7 +2401,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
 
     review-opinion (string, consume=once) and human-verdict (enum, consume=once)
     are both consume=once entries:
-    - design(1): the 输入信息 section is omitted entirely (neither key has a value)
+    - design(1): additional input sections are omitted entirely (neither key has a value)
     - design(2): only review-opinion v1 (the first read marks the reader cohort)
     - design(3): only human-verdict (review-opinion v2 was consumed by the human
       banner's snapshot read — the value shown to the confirming human is delivered)
@@ -2481,8 +2481,8 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         (["意见 v3：需修改"], "completed"),
         (["终审意见：通过"], "completed"),
     )
-    # review 的 formatter 槽逐轮提交两个条目的值（声明顺序：review-result 枚举在前、
-    # review-opinion 字符串在后，每轮两个 spec）
+    # The review formatter submits two values per round in declaration order:
+    # the review-result enum first, followed by the review-opinion string.
     runner.script(
         "formatter",
         "review__formatter",
@@ -2505,7 +2505,7 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
             default_provider="fake",
         )
     )
-    # 等待 human_confirm 进入等待
+    # Wait until human_confirm has persisted its request and registered its waiter.
     for _ in range(200):
         job = await store.get_waiting_human_job(turn_id)
         if job is not None:
@@ -2519,7 +2519,8 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         await asyncio.sleep(0.01)
     else:
         raise AssertionError("the engine did not register the human waiter")
-    # 横幅输入快照：v2 在进入等待时被消费式读取（字符串条目的值以 JSON 文本落库）
+    # The banner snapshot consumes v2 when the wait begins. Formatted string
+    # values are stored as JSON text.
     banner = json.loads(job["waiting_request_json"])
     expected_human_input = {
         "name": "review-opinion",
@@ -2533,8 +2534,8 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     records = await store.list_execution_records(job["job_id"])
     assert records[0]["record_type"] == "human_requested"
     assert records[0]["payload"]["inputs"] == [expected_human_input]
-    # 提交（复制提交端点的落库动作：verdict 条目按声明的 consume 写入；
-    # 提交全文由引擎写为内置条目 human_confirm.step_response）
+    # Reproduce the submit endpoint writes: the verdict uses its declared
+    # consume setting, and the engine writes the submitted text to the built-in output.
     await write_artifact(
         store,
         turn_id=turn_id,
@@ -2573,19 +2574,19 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
 
     prompts = design_prompts()
     assert len(prompts) == 4, prompts
-    # design(1)：输入段整体省略
+    # design(1): no additional input has a value.
     assert "# Additional Input:" not in prompts[0]
-    # design(2)：仅 review-opinion v1（格式化条目值以 JSON 文本注入）
+    # design(2): only review-opinion v1 is available.
     assert '# Additional Input: Review notes\n"意见 v1：需修改"' in prompts[1]
     assert "# Additional Input: Human decision" not in prompts[1]
-    # design(3)：仅 human-verdict（v2 已被人工横幅消费）
+    # design(3): only human-verdict is available because the banner consumed v2.
     assert '# Additional Input: Human decision\n"打回"' in prompts[2]
     assert "# Additional Input: Review notes" not in prompts[2]
-    # design(4)：仅 review-opinion v3（review(3) 重写后重新可用；human-verdict
-    # 仍是已消费——人工只提交了一次，槽位未重写）
+    # design(4): review(3) rewrote review-opinion, while human-verdict remains
+    # consumed because it was submitted only once.
     assert '# Additional Input: Review notes\n"意见 v3：需修改"' in prompts[3]
     assert "# Additional Input: Human decision" not in prompts[3]
-    # 每次进入的输入快照记录（可观测性）
+    # Every entry stores the ordered input snapshot and its configured titles.
     design_jobs = [
         j
         for j in await store.list_jobs_by_turn(turn_id)
@@ -3025,8 +3026,9 @@ async def test_provider_all_candidates_failed_lists_every_attempt(store) -> None
 
 @pytest.mark.asyncio
 async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None:
-    """第二家成功：下游步骤读到成功 job 的产物；turn 用量聚合含失败尝试的用量。"""
+    """Both provider attempts receive the same input; downstream reads the successful result."""
     runner = FakeRunner(store)
+    runner.script("step", "seed", (["stable context"], "completed"))
     runner.script(
         "step",
         "a",
@@ -3036,11 +3038,18 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
     runner.script("step", "b", (["step b saw the artifact"], "completed"))
     template = {
         "name": "t",
-        "entry": "a",
+        "entry": "seed",
         "steps": {
+            "seed": {
+                "provider": "fake",
+                "config": "Prepare context",
+                "routing": [{"when": True, "to": "a"}],
+            },
             "a": {
                 "providers": [{"provider": "kimi"}, {"provider": "codex"}],
                 "config": "做 A",
+                "extra_inputs": ["seed.step_response"],
+                "extra_input_titles": {"seed.step_response": "Stable context"},
                 "routing": [{"when": True, "to": "b"}],
             },
             "b": {
@@ -3055,10 +3064,18 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
     turn_id = await run_providers_turn(store, runner, template)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
+    attempt_prompts = [
+        execution["prompt"]
+        for execution in runner.executions
+        if execution["kind"] == "step" and execution["step"] == "a"
+    ]
+    expected_input = "# Additional Input: Stable context\nstable context"
+    assert len(attempt_prompts) == 2
+    assert all(prompt.count(expected_input) == 1 for prompt in attempt_prompts)
     b_prompt = runner.executions[-1]["prompt"]
     assert "# Additional Input: Successful provider result\nstep a done" in b_prompt
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["a", "a", "b"]
+    assert [j["step_id"] for j in jobs] == ["seed", "a", "a", "b"]
 
 
 @pytest.mark.asyncio

@@ -349,10 +349,33 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_call_reads_same_once_source_for_mapping_and_additional_input(store) -> None:
+async def test_call_reads_same_once_source_for_mapping_and_additional_input(
+    store, monkeypatch
+) -> None:
     """One source can fill a child input and the saved call input with one consume-once read."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_s", turn_id)
+    previewed_names: list[str] = []
+    original_preview = artifacts_mod.preview_artifact_for_prompt
+
+    async def counted_preview(
+        store_arg: Store,
+        chain_turn_ids: list[str],
+        name: str,
+        *,
+        reader_activation_id: int | None,
+        live_activation_ids: set[int] | None = None,
+    ) -> Any:
+        previewed_names.append(name)
+        return await original_preview(
+            store_arg,
+            chain_turn_ids,
+            name,
+            reader_activation_id=reader_activation_id,
+            live_activation_ids=live_activation_ids,
+        )
+
+    monkeypatch.setattr(artifacts_mod, "preview_artifact_for_prompt", counted_preview)
     template = {
         "entry": "prepare",
         "steps": {
@@ -407,6 +430,7 @@ async def test_call_reads_same_once_source_for_mapping_and_additional_input(stor
     assert mapped is not None and mapped["content"] == "Prepared content"
     source = await store.get_artifact(turn_id, "prepare.step_response")
     assert source is not None and source["consumed_cohort"] is not None
+    assert previewed_names.count("prepare.step_response") == 1
 
 
 @pytest.mark.asyncio
