@@ -98,6 +98,26 @@ S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage /
 - 列表类内容（文本域、列表编辑器、规则行、chip 多选）不受字段行约束，通栏放置。
 - 危险操作（删除步骤）固定在面板底部 footer：通栏 danger 按钮，上方加分隔线；删除规则的 danger 按钮在转移规则面板内右对齐，上方加分隔线。
 
+### Additional inputs 有序列表
+
+agent、human 与 Sub-template 的 I/O 页签使用同一个 Additional inputs 列表。数组顺序
+就是 prompt 顺序；每个条目把序号、来源与 Prompt title 作为一个整体移动。桌面端
+支持拖动排序，并提供 Move up / Move down 图标按钮作为键盘可操作的同等入口；首项
+禁用 Move up，末项禁用 Move down。Add input 把新来源追加到末尾，并把焦点移到该项
+的 Prompt title。Remove 删除该项及其标题。
+
+Prompt title 使用单行输入框，下面始终显示最终标题预览
+`# Additional Input: <title>`。空输入框显示 `Add a descriptive title` placeholder；
+预览改用 artifact key，并显示 `Using artifact name. Add a descriptive title.`。标题
+含 ASCII 标点时，预览显示实际传给 agent 的反斜杠转义文本。服务端返回标题错误时，
+对应输入框使用 error 状态并在下方显示完整错误；错误 footer 的 Locate 打开 I/O 并
+定位步骤，标题框保留用户输入。
+
+列表为空时显示 `No additional inputs selected.`，Add input 仍在空态下可用。窄屏沿用
+相同字段顺序，操作按钮保持可点，来源、预览与错误文字允许换行，条目高度随内容增加。
+右侧检查面板和移动端 sheet 继续使用各自现有的 `ScrollViewport`，列表不增加内层滚动
+容器。颜色、字体、圆角和间距全部复用现有设计变量。
+
 ### 文字
 
 | 用途 | 样式 |
@@ -186,3 +206,97 @@ detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
 ### Sub-template panels (Issue #248)
 
 The 296 px inspector uses the existing fixed header, tab row and delete footer. PanelShell delegates scrolling to ScrollViewport. Input mappings use stacked fields and shared Select controls. The mobile sheet uses the same three tabs at full sheet width, with one content scroller; its header settings icon opens Template level. Terminal and paper skins use the existing tokens. Missing-reference, no-input and confirmation states are documented in S3.3.9.
+## S2.11 Visual 执行视图
+
+### 范围与模式边界
+
+Visual 是 Message 的同会话替代视图，不创建新的执行模型。两种视图共享当前会话、turn、草稿、
+附件和队列；切换视图不重启任务、不重复订阅，也不重放历史动画。Visual 不提供会话列表或会话
+切换器，需要切换会话时回到 Message。当前版本只实现和验收桌面布局；S2.11.2、S2.11.5、
+S2.11.6 只登记为后续窄屏参考。
+
+### 场景对象与输出块
+
+- 地面、晶球与输出块使用同一个透视相机投影，在环绕与缩放时保持三维位置关系。单个运行中的
+  provider job 使用位于执行区域中央的晶球；并行 provider job 各自拥有独立执行区域。
+- human、for_each、loop detector 和子模板父任务使用等待、数据或调用标记，不显示为 provider
+  晶球。子模板内部只有实际 provider job 使用中心晶球，归属只读取服务端记录的真实调用身份。
+- 同一步骤只保留当前运行或最近一次结束的 provider job。每个 Focus 区域最多完整显示 8 个外围
+  对象；超过上限的消息由一个 `More outputs` 晶球承接真实输出块。
+- Message、Reasoning 与 Tool 使用外围半尺寸晶球。消息身份包含 `job_id`、subagent 和
+  `message_id`；输出块按完整身份从所属 provider 飞向对应晶球。缺少归属时显示
+  `Unassigned output`，不得按顺序、数量、颜色或位置推断归属。
+- 一个标准化 `message_chunk` 事件只产生一个立方体。轨迹按实际起点和终点计算，使用
+  `h = 0.6R`、`g = 30R/s²`，常见飞行时间约 0.4–0.5 秒；到达前只显示飞行位置，到达后才
+  固定到晶球表面。立方体尺寸由事件身份稳定决定，不表达 token、字数、质量或成功率。
+- 同屏最多绘制 96 个飞行块，外围晶球最多保留最近 512 个真实 chunk。已结束消息缺少 chunk
+  历史时显示 `Chunk history unavailable`；尚未产生首块的进行中消息不显示该提示。每个稳定块
+  都能打开事件、消息、job、产生者、时间和正文详情。
+- 运行中的 turn 按顺序读取全部事件页，不能只读取首屏或最新页。最近块接口除最多 512 个可绘制
+  chunk 外，还必须返回全部曾保存 chunk 的消息身份。已结束消息的完整身份不在接口返回的
+  `identities` 中时显示 `Chunk history unavailable`；不能根据绘制数量限制、消息时间或当前是否
+  可见推断。
+- 历史加载、断线恢复和迟到历史数据不播放轨迹；只为当前连接期间新到达的块播放。消息和工具的
+  结束状态只读取已保存事实，不用静默时间或其他 job 的活动推断。
+
+### Messages、Turn info 与输入区
+
+左侧 Messages 是固定高度的独立卡片列表，不使用整列底色，桌面高度不超过可用区域的 40%。
+已提交原始输入、附件与非文本块使用固定 `User input` 入口；每个已闭合消息或终态工具调用使用
+一张独立卡片，`prompt_summary` 不能替代原始输入。新记录置顶，旧记录向下移动并在底部逐渐
+淡出。用户阅读历史时保持当前卡片位置并暂停跟随；后补旧记录不计为新记录，也不播放卡片移动。
+内容区使用统一 `ScrollViewport`，`New messages` 返回最新记录。
+
+指针进入卡片列表、键盘焦点进入、触屏轻点卡片或用户手动滚动历史时，暂停卡片位移，恢复当前
+可见卡片的正常文字对比度，取消底部文字渐隐并保留阅读位置。离开指针悬停不能自动恢复跟随；
+只有用户点击 `Following latest` 或 `New messages` 才返回最新记录并恢复卡片移动与底部渐隐。
+Messages 的阅读跟随状态与场景相机的 Follow live 分开保存，改变其中一项不能改变另一项。
+
+Messages 标题区必须固定提供 `Final response` 入口，不受卡片移动、渐隐或可见数量限制影响。
+真实结果到达后，入口打开完整正文或定位对应卡片；若结果已关联现有消息，只更新该消息的类型或
+标记，不重复创建卡片或增加记录数。服务端提供独立结果时只创建一个稳定的 turn 结果记录。
+结果尚未产生时显示 `Pending`；turn 已结束但结果仍在读取时显示 `Loading final response` 和重试
+操作；读取失败显示错误和重试操作。失败、取消和人工中断显示真实状态及已有结果，不显示成功文案。
+
+右侧 Turn info 使用右下偏移层表达厚度，顶部显示 turn 标识、模板和状态，并展示真实 elapsed、
+job 状态计数、全部 provider 执行记录入口和 provider 上报的 token 分类。执行记录入口可以临时
+显示没有完成记录的旧 job。缺失分类显示 `Not reported`；部分上报时，`PARTIAL USAGE` 必须紧邻
+已上报 token 合计，不得把未知值显示为 0。
+
+Turn info 的数字按以下规则计算：
+
+- Elapsed 优先使用已保存的 `duration_ms`；终态缺少该字段时使用 `finished_at - started_at`；
+  运行中从 `started_at` 计算并每秒更新。未开始或终态缺少足够时间信息时显示 `—`，并行 job
+  耗时不相加。连接断开时显示连接状态和数据更新时间，并停止耗时刷新；恢复连接后按已保存状态
+  重新计算。
+- Reported tokens 只对当前 `turn.usage` 已上报的 input、output、cache read、cache write 和
+  reasoning output 分类求和，不叠加 `job.usage`，不累加重复快照，也不把 `used`、`size` 或
+  `cost` 当作 token 分类。
+- 每个条形图的分母是当前 turn 已上报分类之和。缺失分类显示 `Not reported`，不按 0 参与分母；
+  分类不完整时在已知合计旁显示 `PARTIAL USAGE`。全部已知分类真实为 0 时显示 0 和空条形图，
+  不执行除法。
+
+普通状态复用 Message Composer，并覆盖在完整场景上方，不缩小三维画布。S2.11.3 定义四种状态：
+
+| 当前 turn | 草稿 | 按钮 |
+| --- | --- | --- |
+| 无执行中 | 空 | SEND（禁用） |
+| 无执行中 | 有内容 | SEND |
+| 执行中 | 空 | STOP |
+| 执行中 | 有内容 | QUEUE |
+
+等待人工时 Visual 不复制选项、确认按钮或应答表单，只显示请求数量与 `Open Message`；现有普通
+草稿保持不变。`Open Message` 返回同一会话的等待界面并把焦点移到现有输入控件。未结束的人工
+请求不进入完成卡片列表；已处理请求必须按同一 job 和 `request_id` 显示结果与处理时间。
+
+### 相机、状态保存与无障碍
+
+场景支持 Focus、Overview、Fit、Follow live、拖拽环绕、滚轮缩放和键盘对象选择。用户手动定位
+后关闭 Follow live；滚动卡片、阅读详情或编辑草稿不改变相机。相机、选择对象、记录阅读位置、
+相机 Follow live、Messages 阅读跟随状态和未读数按浏览器标签页与会话分别保存，关闭对应实例时
+删除。
+
+晶球和标记必须有可读文字，不能只靠颜色、大小或运动表达状态。详情弹窗打开后将焦点移入弹窗，
+Tab 焦点限制在弹窗内，关闭后恢复触发控件焦点。减少动态效果开启时停止晶球、输出块和列表移动
+动画，滚动立即完成，但所有状态、对象标签和操作仍由文字与 DOM 结构提供。S2.11.4 是键盘焦点、
+暂停跟随、`New messages` 和减少动态效果的桌面定稿依据。

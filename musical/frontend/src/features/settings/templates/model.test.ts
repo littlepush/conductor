@@ -373,6 +373,7 @@ describe("serializeTemplateDraft", () => {
       provider: "p",
       config: "x",
       extraInputs: [],
+      extraInputTitles: {},
       outputs: [{ name: "score", format: { type: "number" }, updateMode: "overwrite" }],
       routing: [
         {
@@ -399,7 +400,7 @@ describe("serializeTemplateDraft", () => {
     const draft = newTemplateDraft();
     draft.name = "loop";
     draft.entry = "review";
-    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], routing: [], outputs: [], extra: {} });
+    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
     const check = newStepDraft("loop_check", "loop_count_detector", undefined);
     check.detector = { watch: "review", limit: 3 };
     draft.steps.push(check);
@@ -755,7 +756,7 @@ describe("autoLayout", () => {
 describe("nextStepName", () => {
   it("取第一个未被占用的 step_N / human_N / loop_N", () => {
     const draft = newTemplateDraft();
-    draft.steps.push({ id: "step_1", type: "agent", provider: "p", config: "x", extraInputs: [], routing: [], outputs: [], extra: {} });
+    draft.steps.push({ id: "step_1", type: "agent", provider: "p", config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
     expect(nextStepName(draft, "agent")).toBe("step_2");
     expect(nextStepName(draft, "human")).toBe("human_1");
     expect(nextStepName(draft, "loop_count_detector")).toBe("loop_1");
@@ -828,6 +829,7 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
       provider: "p",
       config: "c",
       extraInputs: [],
+      extraInputTitles: {},
       routing: [],
       outputs: [],
       extra: {},
@@ -846,6 +848,7 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
       provider: "p",
       config: "c",
       extraInputs: [],
+      extraInputTitles: {},
       routing: [],
       outputs: [],
       extra: {},
@@ -864,6 +867,7 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
       type: "human",
       config: "x",
       extraInputs: [],
+      extraInputTitles: {},
       routing: [],
       outputs: [],
       extra: {},
@@ -989,7 +993,7 @@ describe("providers 候选列表（解析与序列化）", () => {
 });
 
 describe("stepTargetLine（画布节点执行者行）", () => {
-  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], routing: [], outputs: [], extra: {} };
+  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} };
 
   it("providers 列表显示第一家与候选总数 ×N", () => {
     expect(
@@ -1104,6 +1108,70 @@ describe("human follow-up field edits", () => {
 });
 
 
+describe("additional input type changes", () => {
+  function titledStep() {
+    return parseTemplateBody({ name: "types", entry: "a", steps: {
+      a: {
+        provider: "p",
+        config: "Read",
+        extra_inputs: ["source.step_response"],
+        extra_input_titles: { "source.step_response": "Source result" },
+      },
+      source: { provider: "p", config: "Write" },
+    } }).steps[0];
+  }
+
+  it("preserves inputs between prompt step types", () => {
+    const human = patchStepDraft(titledStep(), { type: "human" });
+    expect(human.extraInputs).toEqual(["source.step_response"]);
+    expect(human.extraInputTitles).toEqual({ "source.step_response": "Source result" });
+  });
+
+  it.each(["loop_count_detector", "for_each"] as const)(
+    "clears inputs when switching to and back from %s",
+    (type) => {
+      const restricted = patchStepDraft(titledStep(), { type });
+      expect(restricted.extraInputs).toEqual([]);
+      expect(restricted.extraInputTitles).toEqual({});
+
+      const agent = patchStepDraft(restricted, { type: "agent" });
+      expect(agent.extraInputs).toEqual([]);
+      expect(agent.extraInputTitles).toEqual({});
+    },
+  );
+});
+
+describe("additional input serialization", () => {
+  it("preserves prompt order and titles across parse, save, and reload", () => {
+    const body = {
+      name: "ordered-inputs",
+      entry: "reader",
+      steps: {
+        reader: {
+          provider: "p",
+          config: "Read",
+          extra_inputs: ["each.item", "design.step_response"],
+          extra_input_titles: {
+            "each.item": "Current task",
+            "design.step_response": "Approved plan",
+          },
+        },
+        design: { provider: "p", config: "Design" },
+        each: { type: "for_each", items: "tasks" },
+      },
+    };
+
+    const saved = serializeTemplateDraft(parseTemplateBody(body));
+    const reloaded = parseTemplateBody(saved).steps[0];
+    expect(reloaded.extraInputs).toEqual(["each.item", "design.step_response"]);
+    expect(reloaded.extraInputTitles).toEqual({
+      "each.item": "Current task",
+      "design.step_response": "Approved plan",
+    });
+  });
+});
+
+
 describe("step rename references", () => {
   it("preserves references after serialization and reload without editing user text", () => {
     const body = {
@@ -1111,7 +1179,7 @@ describe("step rename references", () => {
       steps: {
         old: { type: "human", config: "Keep old.step_response in this instruction", routing: [{ when: true, to: "reader" }] },
         old_copy: { provider: "fake", config: "Other" },
-        reader: { provider: "fake", config: "Read", extra_inputs: ["old.step_response", "old_copy.step_response", "old.custom"], routing: [{ when: true, to: "old" }], outputs: [{ name: "old.custom", format: { type: "string" } }] },
+        reader: { provider: "fake", config: "Read", extra_inputs: ["old.step_response", "old_copy.step_response", "old.custom"], extra_input_titles: { "old.step_response": "Original result", "old.custom": "Custom result" }, routing: [{ when: true, to: "old" }], outputs: [{ name: "old.custom", format: { type: "string" } }] },
         detector: { type: "loop_count_detector", watch: "old", limit: 3 },
       },
     };
@@ -1121,6 +1189,7 @@ describe("step rename references", () => {
     expect(renamed.final_response).toEqual({ artifact: "new.step_response" });
     expect(steps.old).toBeUndefined();
     expect(steps.reader.extra_inputs).toEqual(["new.step_response", "old_copy.step_response", "old.custom"]);
+    expect(steps.reader.extra_input_titles).toEqual({ "new.step_response": "Original result", "old.custom": "Custom result" });
     expect(steps.reader.routing).toEqual([{ when: true, to: "new" }]);
     expect(steps.detector.watch).toBe("new");
     expect(steps.new.config).toBe(body.steps.old.config);

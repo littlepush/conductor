@@ -59,6 +59,7 @@ interface HumanBannerProps {
   waitKind: string | null;
   /** 正在等待的 job（状态展示用） */
   stepLabel: string | null;
+  detailsPending?: boolean;
   onSubmitted: () => void;
   onError: (message: string) => void;
 }
@@ -76,6 +77,7 @@ function HumanBannerInner({
   requestId,
   waitKind,
   stepLabel,
+  detailsPending = false,
   onSubmitted,
   onError,
 }: HumanBannerProps) {
@@ -102,6 +104,21 @@ function HumanBannerInner({
       : { key: questionsKey, choices: questions.map(() => [] as string[]), texts: questions.map(() => "") };
   const multiChoices = multi.choices;
   const multiTexts = multi.texts;
+
+  if (detailsPending) {
+    return (
+      <div className={styles.banner} data-human-wait tabIndex={-1}>
+        <div className={styles.head}>
+          <span className={styles.kind}>
+            <Icon name="hand" size={13} />
+            HUMAN REQUEST
+          </span>
+          <span className={styles.meta}>WAITING FOR DETAILS</span>
+        </div>
+        <div className={styles.hintRow}>The request details are still loading</div>
+      </div>
+    );
+  }
 
   // agent 提问形态（有请求原文）：kind 或 wait_kind 命中即走提问表单
   const isQuestion =
@@ -327,7 +344,7 @@ function HumanBannerInner({
   };
 
   return (
-    <div className={styles.banner}>
+    <div className={styles.banner} data-human-wait tabIndex={-1}>
       <div className={styles.head}>
         <span className={styles.kind}>
           <Icon name="hand" size={13} />
@@ -346,7 +363,7 @@ function HumanBannerInner({
           承接（浮动拇指、原生滚动条隐藏，design-spec §三，Issue #222） */}
       {request?.inputs?.map((input) => (
         <div key={input.name} className={styles.inputBlock}>
-          <div className={styles.inputName}>{input.name}</div>
+          <div className={styles.inputName}>{input.prompt_title ?? input.name}</div>
           <ScrollViewport maxHeight={180}>
             <div className={styles.inputContent}>{input.content}</div>
           </ScrollViewport>

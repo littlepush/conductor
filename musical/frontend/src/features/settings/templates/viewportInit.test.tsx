@@ -240,6 +240,38 @@ describe("改名保存不重置视口（Issue #202：改个字段点保存不是
 
 
 describe("validation issue navigation", () => {
+  it("shows a prompt title error on the matching input after Locate", async () => {
+    const message = "Prompt title must be a non-empty single line.";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{
+        severity: "error",
+        message,
+        step_id: "a",
+        field: "extra_input_titles",
+        path: ["steps", "a", "extra_input_titles", "a.step_response"],
+      }],
+    });
+    const current = { ...template, body: { name: template.name, entry: "a", steps: {
+      a: {
+        provider: "fake",
+        config: "Read",
+        extra_inputs: ["a.step_response"],
+        extra_input_titles: { "a.step_response": "two\nlines" },
+        routing: [{ when: true, to: "end" }],
+      },
+    } } };
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template: current, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Locate" }));
+    const input = screen.getByRole("textbox", { name: "Prompt title for a.step_response" });
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain(message);
+  });
+
   it("locates inputs, cycles to a routing error, and selects the affected rule", async () => {
     const errors = ["step a: extra_inputs missing writer", "step a routing[0]: missing target"];
     apiMocks.validateTemplateBody.mockResolvedValue({ errors, warnings: [], issues: [
@@ -253,7 +285,7 @@ describe("validation issue navigation", () => {
       <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template: current, canvas: null }} metadata={null} fixture={null} />
     </MemoryRouter></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "Locate" }));
-    expect(screen.getByText("Inputs")).toBeTruthy();
+    expect(screen.getByText("Additional inputs")).toBeTruthy();
     expect(reactFlowSpy.fitView).toHaveBeenCalledWith({ nodes: [{ id: "a" }], maxZoom: 1, duration: 200 });
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(screen.getByText("Transition")).toBeTruthy();
@@ -276,6 +308,21 @@ describe("validation issue navigation", () => {
     expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Next →" }));
     expect(screen.getByTitle("Second warning").textContent).toContain("2 / 2");
+  });
+
+  it("does not offer Locate for template inputs errors", async () => {
+    const message = "inputs must be a list of unique non-empty strings";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{ severity: "error", message, field: "inputs", path: ["inputs"] }],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+
+    expect((await screen.findByTitle(message)).textContent).toContain("1 / 1");
+    expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
   });
 
   it("focuses the same template field after each Locate click", async () => {

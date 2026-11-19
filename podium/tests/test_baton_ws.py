@@ -436,6 +436,8 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
         message_frames = [f for f in collector.frames if f.get("frame") == "message"]
         assert len(message_frames) == 1
         assert message_frames[0]["message"]["origin"] == "human"
+        assert message_frames[0]["message"]["job_id"] == ctx.job_id
+        assert message_frames[0]["message"]["request_id"] == "hr_1"
         assert message_frames[0]["message"]["text"] == (
             '请确认数据库类型: chose "PostgreSQL", added "选 PG"'
         )
@@ -917,7 +919,10 @@ async def test_auto_choose_answers_question_but_not_permission(podium_config) ->
             assert answer["choice"] == "PostgreSQL"
             assert (await pod.store.get_job(ctx.job_id))["status"] == "running"
             messages = await pod.store.list_job_messages(ctx.turn_id, ctx.job_id)
-            assert any(m["role"] == "system" and m["origin"] == "auto_choose" for m in messages)
+            automatic = next(
+                m for m in messages if m["role"] == "system" and m["origin"] == "auto_choose"
+            )
+            assert automatic["request_id"] == "hr_1"
 
             await send_event(
                 ws,
@@ -1638,9 +1643,8 @@ async def test_ack_command_downlink_after_persist(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_closed_message_chunks_pruned_after_ack(podium_config) -> None:
-    """闭合 chunk 修剪（协议 §6 写确认的存储回收面）：消息闭合 + ack 下发成功后，
-    该消息的 chunk 行被删除；打开消息的 chunk 保留；待删队列清空。"""
+async def test_closed_message_chunks_retained_after_ack(podium_config) -> None:
+    """Acknowledgement keeps closed chunks available for Visual history."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -1669,8 +1673,7 @@ async def test_closed_message_chunks_pruned_after_ack(podium_config) -> None:
                     role="assistant",
                 ),
             )
-            # 等闭合批次的 ack 帧到达（回调里 ack 下发成功后同步完成修剪，
-            # 收到该帧即修剪已完成；跳过更早批次的 ack——首批无闭合也会立即确认）
+            # Skip the first acknowledgement and wait for the message boundary.
             deadline = asyncio.get_running_loop().time() + 5
             while True:
                 assert asyncio.get_running_loop().time() < deadline, "等闭合批次 ack 超时"
@@ -1683,7 +1686,7 @@ async def test_closed_message_chunks_pruned_after_ack(podium_config) -> None:
                     break
             rows = await pod.store.get_events(ctx.turn_id)
             ids = [row["event_id"] for row in rows if row["event"] != "user_input"]
-            assert ids == ["ev_k2"], f"闭合消息的 chunk 应已删、打开消息的 chunk 应保留：{ids}"
+            assert ids == ["ev_k1", "ev_k2"]
         finally:
             await close_ws(ws_session)
 

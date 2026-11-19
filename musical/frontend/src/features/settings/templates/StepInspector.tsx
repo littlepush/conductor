@@ -10,11 +10,13 @@ import { PromptInput } from "../../../components/prompt-input/PromptInput";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
+import type { TemplateValidationIssue } from "../../../lib/api/templates";
 import type { MetadataEnvelope } from "../../../lib/api/types";
+import { AdditionalInputsEditor } from "./AdditionalInputsEditor";
+import { hasDeclaredOriginalRequirement } from "./ArtifactPicker";
 import { SubTemplateFields, type SubTemplateContext } from "./SubTemplateFields";
 import { parseLosslessNumber, patchProviderCandidate } from "./model";
 import type { FormatSchema, OutputEntry, ProviderCandidate, StepDraft, TemplateDraft } from "./model";
-import { ArtifactPicker } from "./ArtifactPicker";
 import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
 import { PanelShell } from "./PanelShell";
@@ -53,6 +55,7 @@ export interface StepInspectorProps extends SubTemplateContext {
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   metadata: MetadataEnvelope | null;
+  validationIssues?: readonly TemplateValidationIssue[];
   onPatchStep: (patch: Partial<StepDraft>) => void;
   onRemoveStep: () => void;
 }
@@ -70,7 +73,7 @@ function parseOptionalPositiveNumber(text: string): number | string | null {
   return typeof value === "number" && value > 0 ? value : text;
 }
 
-export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
+export function StepInspector({ draft, step, tab, onTabChange, metadata, validationIssues = [], onPatchStep, onRemoveStep, ...context }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
   const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
@@ -94,7 +97,16 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
         {activeTab === "basic" && (
           <BasicTab {...context} draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
-        {activeTab === "io" && !isDetector && <IoTab {...context} draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
+        {activeTab === "io" && !isDetector && (
+          <IoTab
+            {...context}
+            draft={draft}
+            step={step}
+            isHuman={isHuman}
+            validationIssues={validationIssues}
+            onPatchStep={onPatchStep}
+          />
+        )}
         {activeTab === "advanced" && !isHuman && !isDetector && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
@@ -555,21 +567,56 @@ export interface IoTabProps extends SubTemplateContext {
   draft: TemplateDraft;
   step: StepDraft;
   isHuman: boolean;
+  validationIssues?: readonly TemplateValidationIssue[];
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
 /** I/O 页签：Inputs（产物多选）/ Outputs（首行内置条目只读行 + 声明条目列表：
  *  结构声明 + 更新方式）。 */
-export function IoTab({ draft, step, isHuman, onPatchStep, ...context }: IoTabProps) {
+export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep, ...context }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
+  const originalRequirementIsDeclared = hasDeclaredOriginalRequirement(draft);
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
     patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
   };
+  const titleErrors: Record<string, string> = {};
+  for (const issue of validationIssues) {
+    const path = issue.path ?? [];
+    const key = path[0] === "steps" && path[1] === step.id && path[2] === "extra_input_titles"
+      ? path[3]
+      : undefined;
+    if (
+      issue.severity !== "warning"
+      && issue.field === "extra_input_titles"
+      && typeof key === "string"
+      && titleErrors[key] === undefined
+    ) {
+      titleErrors[key] = issue.message;
+    }
+  }
 
   return (
     <div className={styles.tabBody}>
-      <div className={styles.sectionTitle}>Inputs</div>
-      <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
+      <div className={styles.additionalInputsSection}>
+        <div className={styles.sectionTitle}>Additional inputs</div>
+        <div className={styles.sectionHelp}>Inputs appear in the prompt from top to bottom.</div>
+        <AdditionalInputsEditor
+          draft={draft}
+          excludeStepId={step.id}
+          values={step.extraInputs}
+          titles={step.extraInputTitles}
+          titleErrors={titleErrors}
+          onChange={(extraInputs, extraInputTitles) => onPatchStep({ extraInputs, extraInputTitles })}
+        />
+        {!originalRequirementIsDeclared && (
+          <div className={styles.sectionHelp}>
+            Select Original requirement to read the task&apos;s initial request.
+          </div>
+        )}
+        <div className={styles.sectionHelp}>
+          The current turn&apos;s startup input is delivered only to its starting execution.
+        </div>
+      </div>
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>

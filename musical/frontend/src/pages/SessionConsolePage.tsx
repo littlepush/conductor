@@ -7,11 +7,14 @@ import { EmptyState } from "../features/console/EmptyState";
 import { SessionHeader } from "../features/console/SessionHeader";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
-import { useTimelineStore } from "../features/console/timeline/store";
+import { timelineNow, useTimelineStore } from "../features/console/timeline/store";
+import { getSessionWithWaitObservation } from "../features/console/timeline/waitOrdering";
+import { VisualMode } from "../features/visual/VisualMode";
+import { useVisualInputState } from "../features/visual/useVisualInputState";
+import { useVisualWaitJobRefresh } from "../features/visual/useVisualWaitJobRefresh";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
 import { useFileViewerStore } from "../stores/fileViewer";
-import { useServersHealth } from "../features/settings/hooks";
-import { getSession } from "../lib/api/sessions";
+import { useServerStatus } from "../features/settings/hooks";
 import type { ServerEntry } from "../lib/api/types";
 import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
@@ -118,6 +121,19 @@ function SessionConsoleInstance({
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const instanceRootRef = useRef<HTMLDivElement>(null);
+  const uiKey = instanceUiKey(serverId, sid);
+  const viewMode = useInstanceUiStore((s) => selectInstanceUi(s, uiKey).viewMode);
+  const saveInstanceUi = useInstanceUiStore((s) => s.save);
+  const visualTimeline = useTimelineStore((s) =>
+    serverId && sid ? s.sessions[`${serverId}/${sid}`] : undefined,
+  );
+  const visualNow = useTimelineStore((s) => timelineNow(s));
+
+  useEffect(() => {
+    if (visible && sid && new URLSearchParams(window.location.search).get("view") === "visual") {
+      saveInstanceUi(uiKey, { viewMode: "visual" });
+    }
+  }, [saveInstanceUi, sid, uiKey, visible]);
 
   // 切回自动恢复输入焦点（方案 §4.5 / G13）：实例隐藏前焦点在输入区的
   // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
@@ -146,8 +162,9 @@ function SessionConsoleInstance({
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth(server ? [server] : [], fixtureHealth);
-  const serverOnline = server ? health[0]?.kind === "ok" : false;
+  const statuses = useServerStatus(server ? [server] : [], fixtureHealth);
+  const serverStatus = server ? (statuses[0]?.kind ?? "online") : "offline";
+  const serverOnline = serverStatus !== "offline";
 
   const draftKey = sid ?? DRAFT_KEY_BLANK;
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
@@ -157,7 +174,10 @@ function SessionConsoleInstance({
     queryKey: queryKeys.session(serverId ?? "", sid ?? ""),
     // 离线不取数（§4.4 不展示过期数据）；fixture 态用固定数据（此处会话页不进 s2-4 目标）
     enabled: server !== null && sid !== null && serverOnline && fixtureHealth === null,
-    queryFn: () => getSession(server as NonNullable<typeof server>, sid as string),
+    queryFn: () => getSessionWithWaitObservation(
+      server as NonNullable<typeof server>,
+      sid as string,
+    ),
     retry: 0,
   });
   const session = sessionQuery.data ?? null;
@@ -179,6 +199,14 @@ function SessionConsoleInstance({
     (fixtureSessionItem
       ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 }
       : null);
+  const visualInput = useVisualInputState(visualTimeline, effectiveSession);
+  useVisualWaitJobRefresh(
+    server,
+    sid,
+    visualTimeline,
+    effectiveSession,
+    visible,
+  );
 
   // fixture 态：把确定性数据种子进 store（幂等；StrictMode 双跑安全）
   useEffect(() => {
@@ -304,7 +332,18 @@ function SessionConsoleInstance({
   }
 
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
-  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const showTimeline = sid !== null && (
+    serverOnline
+    || fixtureTimeline !== null
+    || (viewMode === "visual" && visualTimeline !== undefined)
+  );
+  const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
+  const openWaitingMessage = () => {
+    setViewMode("message");
+    window.requestAnimationFrame(() => {
+      instanceRootRef.current?.querySelector<HTMLElement>("[data-human-wait]")?.focus();
+    });
+  };
 
   return (
     <div ref={instanceRootRef} className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
@@ -313,14 +352,36 @@ function SessionConsoleInstance({
         session={effectiveSession}
         draftTemplate={fixtureTemplateChip ?? draft.template}
         draftWorkdir={draft.workdir}
+        viewMode={viewMode}
+        onViewModeChange={sid ? setViewMode : undefined}
       />
-      {showTimeline ? (
+      {showTimeline && viewMode === "visual" ? (
+        <div className={styles.visualStage}>
+          <VisualMode
+            timeline={visualTimeline}
+            now={visualNow}
+            onOpenMessage={openWaitingMessage}
+            server={server}
+            sessionId={sid as string}
+            instanceKey={uiKey}
+            enableHistoryLoad={fixtureTimeline === null}
+            connectionState={fixtureTimeline === null ? serverStatus : "online"}
+            waitingRequestCount={visualInput.waitingRequestCount}
+          />
+          {visualInput.composerVisible ? (
+            <div className={styles.visualComposer} data-visual-overlay>
+              <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+            </div>
+          ) : null}
+        </div>
+      ) : showTimeline ? (
         <TimelineView
           server={server}
           sessionId={sid as string}
           draftKey={draftKey}
           visible={visible}
           fixtureActive={fixtureTimeline !== null}
+          waitingDetailsPending={visualInput.waitingDetailsPending}
           onQueueChanged={afterWrite}
           onError={setTimelineError}
           error={timelineError}
@@ -342,7 +403,9 @@ function SessionConsoleInstance({
           </div>
         </div>
       )}
-      <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+      {(viewMode !== "visual" || !showTimeline) && !visualInput.waitingDetailsPending ? (
+        <Composer server={server} session={effectiveSession} draftKey={draftKey} />
+      ) : null}
     </div>
   );
 }
@@ -354,6 +417,7 @@ function TimelineView({
   draftKey,
   visible,
   fixtureActive,
+  waitingDetailsPending,
   onQueueChanged,
   onError,
   error,
@@ -363,6 +427,7 @@ function TimelineView({
   draftKey: string;
   visible: boolean;
   fixtureActive: boolean;
+  waitingDetailsPending: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
   error: string | null;
@@ -384,6 +449,7 @@ function TimelineView({
         timeline={timeline ?? { turns: {}, order: [], queue: [] }}
         draftKey={draftKey}
         visible={visible}
+        waitingDetailsPending={waitingDetailsPending}
         onQueueChanged={onQueueChanged}
         onError={onError}
       />

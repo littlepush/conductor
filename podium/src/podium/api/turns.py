@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Any
 
 from aiohttp import web
 
@@ -46,8 +47,10 @@ from podium.serializers import (
     build_legacy_input,
     job_api_view,
     job_transition_to_api,
+    message_to_api,
     waiting_request_to_api,
 )
+from podium.store import Store
 from podium.turn_manager import (
     InvalidPromptBlock,
     ProviderMissing,
@@ -59,6 +62,26 @@ from podium.turn_manager import (
 from podium.uploads import UploadNameConflict
 
 logger = logging.getLogger("podium.api.turns")
+
+
+async def _job_views(
+    store: Store,
+    jobs: list[dict[str, Any]],
+    redaction_secrets: list[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """Serialize one turn's jobs after loading completed transition facts once."""
+    if not jobs:
+        return []
+    completed_job_ids = await store.completed_job_ids_by_turn(jobs[0]["turn_id"])
+    return [
+        await job_api_view(
+            store,
+            job,
+            redaction_secrets=redaction_secrets,
+            execution_data_ready=job["job_id"] in completed_job_ids,
+        )
+        for job in jobs
+    ]
 
 
 async def append_turn(request: web.Request) -> web.Response:
@@ -172,10 +195,9 @@ async def get_turn(request: web.Request) -> web.Response:
     if row is None:
         return not_found(f"turn not found or does not belong to this session: {turn_id}")
     detail = turn_to_api(row)
-    detail["jobs"] = [
-        await job_api_view(store, job, redaction_secrets=redaction_secrets)
-        for job in await store.list_jobs_by_turn(turn_id)
-    ]
+    detail["jobs"] = await _job_views(
+        store, await store.list_jobs_by_turn(turn_id), redaction_secrets
+    )
     waiting = await store.get_waiting_human_job(turn_id)
     detail["wait_kind"] = (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting else None
     detail["waiting_request"] = (
@@ -217,7 +239,7 @@ async def list_jobs(request: web.Request) -> web.Response:
     turn_manager = request.app[KEY_TURN_MANAGER]
     redaction_secrets = [("server_address", turn_manager.server_base_url)]
     jobs = await store.list_jobs_by_turn(turn_id)
-    items = [await job_api_view(store, job, redaction_secrets=redaction_secrets) for job in jobs]
+    items = await _job_views(store, jobs, redaction_secrets)
     return web.json_response({"items": items, "total": len(items)})
 
 
@@ -1015,29 +1037,19 @@ async def _submit_agent_answer(
         started_at=now,
         ended_at=now,
         job_id=job["job_id"],
+        request_id=request_id,
     )
-    bus.publish(
-        session_id=request.match_info["session_id"],
-        turn_id=turn_id,
-        frame={
-            "frame": "message",
-            "turn_id": turn_id,
-            "message": {
-                "id": row_id,
+    message_row = await store.get_message(row_id)
+    if message_row is not None:
+        bus.publish(
+            session_id=request.match_info["session_id"],
+            turn_id=turn_id,
+            frame={
+                "frame": "message",
                 "turn_id": turn_id,
-                "session_id": request.match_info["session_id"],
-                "message_id": message_id,
-                "role": "user",
-                "subagent": None,
-                "origin": "human",
-                "content": [{"type": "text", "text": answer_text}],
-                "text": answer_text,
-                "synthetic_message_id": False,
-                "started_at": now,
-                "ended_at": now,
+                "message": message_to_api(message_row),
             },
-        },
-    )
+        )
     ctx.human_answer_recorded = True
     delivered = await turn_manager.deliver_human_answer(
         ctx, request_id=request_id, choice=choice, text=text, action=action, answers=answers
@@ -1136,6 +1148,10 @@ def register_routes(app: web.Application) -> None:
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
     )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/events", history.get_turn_events)
+    app.router.add_get(
+        "/api/sessions/{session_id}/turns/{turn_id}/chunks",
+        history.get_recent_message_chunks,
+    )
     app.router.add_get(
         "/api/sessions/{session_id}/turns/{turn_id}/snapshot", history.get_turn_snapshot
     )

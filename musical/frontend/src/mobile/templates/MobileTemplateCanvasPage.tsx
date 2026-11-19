@@ -169,7 +169,7 @@ export function MobileTemplateCanvasPage() {
           onClick={() => {
             const id = uniqueStepName(draft, "new_step");
             patchDraft({
-              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], routing: [], outputs: [], extra: {} }],
+              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} }],
             });
             setInspectorStepId(id);
           }}
@@ -283,6 +283,9 @@ export function MobileTemplateCanvasPage() {
                 server={server}
                 onOpenTemplate={(target) => { if (dirty) setOpenTarget(target); else navigate(`/m/settings/templates/${encodeURIComponent(target)}?server=${encodeURIComponent(server.id)}`); }}
                 metadata={(fixtureMetadata ?? metadataQuery.data ?? null) as MetadataEnvelope | null}
+                validationIssues={hasErrors
+                  ? (report?.issues ?? []).filter((issue) => issue.severity !== "warning" && issue.step_id === inspectorStep.id)
+                  : []}
                 onPatchStep={(patch) => {
                   patchDraft({
                     steps: draft.steps.map((s) => (s.id === inspectorStep.id ? patchStepDraft(s, patch) : s)),

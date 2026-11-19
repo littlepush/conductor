@@ -39,6 +39,8 @@ interface SessionHeaderProps {
   draftWorkdir?: string;
   /** 草稿态标题（设计稿："blank session · draft"） */
   draftTitle?: string;
+  viewMode?: "message" | "visual";
+  onViewModeChange?: (mode: "message" | "visual") => void;
 }
 
 /** 从路由取会话归属（与侧栏同一口径）。 */
@@ -110,7 +112,15 @@ export function turnStatusRender(entry: TurnTimeline | null, now: number, sessio
   }
 }
 
-export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "", draftTitle }: SessionHeaderProps) {
+export function SessionHeader({
+  server,
+  session,
+  draftTemplate,
+  draftWorkdir = "",
+  draftTitle,
+  viewMode = "message",
+  onViewModeChange,
+}: SessionHeaderProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const route = useRouteSession();
@@ -309,6 +319,26 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
       )}
 
       <div className={styles.right}>
+        {session && onViewModeChange ? (
+          <div className={styles.viewSwitch} aria-label="Console view">
+            <button
+              type="button"
+              className={viewMode === "message" ? styles.viewSwitchActive : ""}
+              aria-pressed={viewMode === "message"}
+              onClick={() => onViewModeChange("message")}
+            >
+              MESSAGE
+            </button>
+            <button
+              type="button"
+              className={viewMode === "visual" ? styles.viewSwitchActive : ""}
+              aria-pressed={viewMode === "visual"}
+              onClick={() => onViewModeChange("visual")}
+            >
+              VISUAL
+            </button>
+          </div>
+        ) : null}
         {!session ? (
           <span className={styles.statusText}>draft · not created</span>
         ) : (

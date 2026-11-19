@@ -8,6 +8,7 @@
 | --- | --- |
 | S1 打开会话弹窗 | 新建空白 / 打开历史 双页签 |
 | S2 任务执行台 | 主界面（S2.1 / S2.2 / S2.3 / S2.4 是 running / completed / failed / 空白 draft 四个状态变体，S2.5 – S2.8 是折叠、文件查看、终端面板状态） |
+| S2.11 Visual 执行视图 | 会话头的 MESSAGE / VISUAL 切换进入；普通状态共用输入区，人工等待时 OPEN MESSAGE 返回 Message 处理；当前版本只实现桌面布局 |
 | S3 设置中心 | 外观（= Appearance） |
 | S3.1 服务器管理 | |
 | S3.2 模板列表 | |
@@ -51,6 +52,30 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | template chip | 页面：S3.3 载入该模板 |
 | 右侧状态文 | 状态：session_id 短格式（前缀 + 8 位，如 `cs_01J9X4KM`）+ 在途 turn 实时状态（WAITING HUMAN / RUNNING 走时 / COMPLETED · 耗时 / FAILED）；不展示 turn_id（⋯ 菜单有 Copy session_id，URL hash 也带 session_id） |
 | ⋯ | 弹层：Rename / Copy session_id / Export Transcript（纯前端实现：由已加载消息本地生成 markdown，服务端没有这个接口）/ Delete |
+| MESSAGE / VISUAL | 状态：切换当前会话的呈现方式；保持当前 turn、草稿、附件和队列，不重启任务；Visual 内不提供会话切换，需要先返回 Message，再使用左侧栏切换会话，随后手动进入 Visual |
+
+## S2.11 Visual 执行视图
+
+当前版本只实现桌面交互。S2.11.2、S2.11.5、S2.11.6 的窄屏入口与抽屉已登记为后续参考，
+不属于本轮实现和验收范围。
+
+| 控件或对象 | 去向 · 结果 |
+| --- | --- |
+| provider 晶球 | 状态：显示真实 provider 与 job 状态；点击或键盘选择后设为当前对象，不直接打开 Message |
+| Message / Reasoning / Tool 晶球 | 状态：选中所属记录；详情动作打开该对象的事件、job、产生者、时间与正文 |
+| 稳定输出块 | 弹层：打开该 chunk 的事件与正文详情；关闭后焦点回到原输出块 |
+| Focus | 状态：把当前 provider 执行区域放到默认取景，保持左右信息区和底部输入区可见 |
+| Overview | 状态：显示当前 turn 的全部执行区域，不改变选择对象 |
+| Fit | 状态：按当前可见对象重新取景；不改变 Follow live 设置 |
+| Follow live | 状态：开启后跟随当前活动 provider；用户手动移动相机或定位历史对象后关闭 |
+| Messages 卡片 | 状态：选中对应记录；`Open` 打开完整正文，`Locate` 才移动相机到对应对象 |
+| User input | 弹层：打开当前 turn 已提交的原始输入、非文本块和附件；这是只读历史，不编辑新草稿 |
+| New messages | 状态：返回最新记录并恢复自动跟随；后补旧记录不增加未读数 |
+| Turn info 执行记录 | 状态：选中对应 provider job，并临时显示被历史规则隐藏的旧对象；详情仍使用现有执行记录入口 |
+| Composer SEND | 动作：使用当前会话草稿创建普通 turn；成功后的清理规则与 Message 相同 |
+| Composer STOP | 动作：停止当前 turn；只在执行中且普通草稿为空时占用发送按钮位置 |
+| Composer QUEUE | 动作：把当前草稿加入现有队列，不向正在运行的 job 追加内容 |
+| Open Message | 页面状态：人工等待时切回同一会话的 Message，并把焦点送到现有人工输入控件；Visual 不显示人工应答表单 |
 
 ## S2 消息区与右侧面板
 
@@ -131,8 +156,9 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | ← back | 页面：S3.2 模板列表 |
 | SAVE | 动作：POST /api/templates/save，正文、画布与改名在同一事务提交；若打开后的已保存内容发生变化，弹出 Template changed，Keep editing 保留当前编辑，Reload template 重新读取 |
 | + ADD STEP | 新增步骤后在 Type 选择类型，包括 Sub-template；END 为终点节点 |
-| 顶栏模板名 | 回到 Template level 面板，编辑 Entry、Inputs、Final reply、Limits 和 On abnormal exit |
+| 顶栏模板名 | 回到 Template level 面板，编辑 Entry、Final reply、Limits 和 On abnormal exit |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED 三个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
+| 步骤节点 · Additional inputs | agent、human、Sub-template 的 I/O 页签显示有序输入列表；Add input 把产物追加到末尾并聚焦 Prompt title。拖动或 Move up / Move down 调整 prompt 顺序，Remove 同时删除该项标题。标题预览显示 `# Additional Input: <title>`；空标题使用 artifact key 并显示缺省说明。保存错误定位到对应标题框。类型在 agent / human / Sub-template 间切换时保留顺序和标题；切到 For each / Loop detector 时清除两者 |
 | 步骤节点 · Follow-up prompts | human 步骤（有唯一 enum 输出条目时）在 Basic 页签逐项显示 value chip 与提示输入框；非空提示写入 `input_prompts[value]`，选中该值时同一等待切到对应提示的文本段。规格与定稿见 components.md 和 S3.3.12 |
 | 步骤节点 · Providers 候选（2026-11-14） | Basic 页签的候选区：旧单候选格式 = 四个平铺字段 + Add provider 按钮；列表写法 = 候选卡片（grip 拖拽调优先级 / 首行 default 标记 / 行删除 / 每行独立 Provider / Agent / Thought / Model，换 provider 清空该行其余三项）；画布节点执行者行显示第一家与候选总数 ×N。规格见 components.md「Providers 候选区」 |
 | 转移规则连线（画布） | 状态：点击选中 → 右栏切到 Transition 面板，显示该步骤的有序分支列表；每个分支框右上角菜单中的 Delete branch 只删除所在分支，面板底部没有删除按钮；拖线建规则后自动选中并弹面板（2026-11-09 Issue #95）；Delete 键删选中连线 = 删规则；拖动线段手柄时仅沿垂直方向移动，连接点固定在节点上，所需转折点自动增加或合并；拖动节点或连接点时实时显示最终路线；双击按当前连接点对恢复默认路线。该步骤的出边规则一览 = 画布上从该节点引出的连线（连线自带条件标签），不设清单页签（2026-11-10 Issue #110） |
@@ -227,7 +253,7 @@ Clicking a validation message or Locate selects the affected step and brings it 
 
 Settings → Templates → Add step → Type → Sub-template. Basic selects a saved template by name, with a search field and all pages of candidates. Edit template opens the referenced template. A modified draft offers Save and open, Discard and open, and Cancel; a failed save keeps the draft and displays the server message.
 
-Template level → Inputs declares names accepted by a template. In a sub-template step, I/O starts with Inputs, where the caller selects parent artifacts as shared child input data. The picker offers `Original requirement · Turn input` (`OriginalRequirement`) and shows `Select Original requirement to read the task's initial request.` A legacy template with a declared source using that key shows the declared source instead. Current turn input is not a picker value and reaches only the turn's starting execution. Input mapping follows it and maps declared names to a template input or parent artifact. A child with no declared names still shows Inputs. StepResponse consumption and custom outputs follow the mapping. Advanced contains Join, Mode and Format retries. Transition supports Always or Conditional using the parent step’s formatted outputs; internal child artifacts remain private. Missing references and unavailable requests keep the existing selections and mappings visible. Desktop and mobile use the same field order. Structured inputs errors locate I/O or Template level according to whether a step is identified.
+Template level does not offer a named inputs editor. Existing saved declarations remain available to legacy sub-template mappings. In a sub-template step, I/O starts with Additional inputs, where the caller selects parent artifacts as shared child materials, arranges their prompt order and edits each Prompt title. The editor offers `Original requirement · Turn input` (`OriginalRequirement`) and shows `Select Original requirement to read the task's initial request.` A legacy template with a declared source using that key shows the declared source instead. Current turn input is not a selectable value and reaches only the turn's starting execution. Legacy Input mapping follows Additional inputs when the referenced template has saved declarations. A child with no declared names still shows Additional inputs. StepResponse consumption and custom outputs follow the mapping. Advanced contains Join, Mode and Format retries. Transition supports Always or Conditional using the parent step’s formatted outputs; internal child artifacts remain private. Missing references and unavailable requests keep the existing selections, titles and mappings visible. Desktop and mobile use the same field order. Structured step input or title errors locate I/O.
 
 
 ### Transition history and sub-template outputs (Issue #249)

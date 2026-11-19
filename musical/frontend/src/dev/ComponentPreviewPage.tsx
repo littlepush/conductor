@@ -24,6 +24,7 @@ import { applyFixtureMode, useFixture } from "../lib/fixture";
 import { Composer } from "../features/console/Composer";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import type { ServerEntry } from "../lib/api/types";
+import { AdditionalInputItemSheet } from "./AdditionalInputsAnatomyPage";
 
 // #/_dev/component/<名>：组件预览路由（仅 DEV 构建注册）。
 // 每个组件按定稿尺寸挂在 [data-visual] 容器里，像素对比工程按容器截图
@@ -501,6 +502,12 @@ const COMPONENTS: Record<string, ComponentSpec> = {
     render: () => (
       <ListEditor values={["Value A", "Value B"]} onChange={() => undefined} />
     ),
+  },
+  "additional-input-item": {
+    width: 720,
+    height: 500,
+    background: "var(--bg-base)",
+    render: () => <AdditionalInputItemSheet />,
   },
   /* 排队条目行（C-Queue_Row 1400×56 → 700×28） */
   "queue-row": {

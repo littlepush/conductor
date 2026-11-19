@@ -189,7 +189,7 @@ baton 侧行为（§2.3）：
 | `event_id` | 标准 ULID（26 字符 Crockford Base32），进程内单调递增；**去重唯一依据** |
 | `ts` | ISO 8601 UTC，毫秒精度 |
 | `baton_instance` | 同 attach；重连复用；排障与归属用 |
-| `session_id` | chat session id（启动参数），恒有值；**无 turn_id** |
+| `session_id` | chat session id（启动参数），恒有值；事件不带 `turn_id` / `job_id`，server 根据已经绑定的执行连接补充这两个范围标识 |
 | `agent_session_id` | provider 侧 sessionId；exec 模式恒为空串 |
 | `subagent` | 可选；子 agent 标识（来源按通道：ACP 类从私有 `_meta` 翻译；zcode 从事件载荷的 `source="subagent"` / `agentId` 归并，见 §5.3 归属来源），缺省 null = 主 agent |
 | `cmd_id` | 事件由某命令引发时回填（命令级失败必填） |
@@ -339,6 +339,13 @@ input / output）。数据来源按 provider 真机实测接入（逐版本结�
 - 聚合在 server 端执行（正式路径，stream 模式）；聚合键 = `(session_id,
   message_id, subagent)`；同 message 内按 `block_index` 分组、同块 text 顺序
   追加；闭合判定：新 message_id / role 变化 / 显式 message_end / turn_finished。
+- `message_id` 不是跨执行的全局标识。一个 Baton 连接在 server 绑定到确定的
+  turn 与 job；server 持久化时以 `(turn_id, job_id, message_id, role, subagent)`
+  区分消息。消费方不得只凭 `message_id` 合并不同 job 的输出，也不得从时间或
+  provider 名称推测 job。
+- 完整 `message` 事件自带闭合语义。进程在 `turn_finished` 之前退出时，server
+  可以保存仍在缓冲区中的内容，但该记录没有闭合时间；消费方不得把静默当成
+  `message_end`。
 - `output_mode = "message"` 时 baton 侧按同一份规范合成完整 `message` 事件
   （含首 chunk 的 `synthetic_message_id`），不再上行 chunk——规范只有一份，
   实现位置可切换。

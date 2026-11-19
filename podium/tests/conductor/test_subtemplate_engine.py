@@ -304,6 +304,7 @@ async def test_call_extra_inputs_become_shared_child_materials(store) -> None:
                 "type": "sub_template",
                 "template_ref": "Develop",
                 "extra_inputs": ["find_problem.step_response"],
+                "extra_input_titles": {"find_problem.step_response": "Problem description"},
                 "template": {
                     "name": "Develop",
                     "entry": "write_code",
@@ -330,13 +331,119 @@ async def test_call_extra_inputs_become_shared_child_materials(store) -> None:
     call_job = next(job for job in jobs if job["step_id"] == "fix_code")
     combined_input = json.loads(call_job["prompt_json"])[0]["text"]
     assert combined_input == (
-        "# Input Data\n## find_problem.step_response\nThe defect is in the parser."
+        "# Additional Input: Problem description\nThe defect is in the parser."
     )
     for step_id in ("fix_code#1#write_code", "fix_code#1#review_code"):
         child_job = next(job for job in jobs if job["step_id"] == step_id)
         prompt = json.loads(child_job["prompt_json"])[0]["text"]
         assert combined_input in prompt
-        assert "## find_problem.step_response" in prompt
+        assert "# Additional Input: Problem description" in prompt
+    assert json.loads(call_job["inputs_json"]) == [
+        {
+            "name": "find_problem.step_response",
+            "display_name": "find_problem.step_response",
+            "kind": "extra",
+            "material_scope": "call",
+            "present": True,
+            "content": "The defect is in the parser.",
+            "prompt_title": "Problem description",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_call_reads_same_once_source_for_mapping_and_additional_input(
+    store, monkeypatch
+) -> None:
+    """One source can fill a child input and the saved call input with one consume-once read."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    previewed_names: list[str] = []
+    original_preview = artifacts_mod.preview_artifact_for_prompt
+
+    async def counted_preview(
+        store_arg: Store,
+        chain_turn_ids: list[str],
+        name: str,
+        *,
+        reader_activation_id: int | None,
+        live_activation_ids: set[int] | None = None,
+    ) -> Any:
+        previewed_names.append(name)
+        return await original_preview(
+            store_arg,
+            chain_turn_ids,
+            name,
+            reader_activation_id=reader_activation_id,
+            live_activation_ids=live_activation_ids,
+        )
+
+    monkeypatch.setattr(artifacts_mod, "preview_artifact_for_prompt", counted_preview)
+    template = {
+        "entry": "prepare",
+        "steps": {
+            "prepare": {
+                "provider": "fake",
+                "config": "Prepare the source",
+                "step_response": {"consume": "once"},
+                "routing": [{"when": True, "to": "work"}],
+            },
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "inputs": {"task": "prepare.step_response"},
+                "extra_inputs": ["prepare.step_response"],
+                "extra_input_titles": {"prepare.step_response": "Prepared source"},
+                "template": {
+                    "inputs": ["task"],
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write the result",
+                            "extra_inputs": ["task"],
+                        }
+                    },
+                },
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "prepare", (["Prepared content"], "completed"))
+    runner.script("step", "work#1#write", (["Done"], "completed"))
+
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    jobs = await store.list_jobs_by_turn(turn_id)
+    call_job = next(job for job in jobs if job["step_id"] == "work")
+    child_job = next(job for job in jobs if job["step_id"] == "work#1#write")
+    assert json.loads(call_job["inputs_json"]) == [
+        {
+            "name": "task",
+            "source": "prepare.step_response",
+            "kind": "mapped",
+            "present": True,
+            "content": "Prepared content",
+        },
+        {
+            "name": "prepare.step_response",
+            "display_name": "prepare.step_response",
+            "kind": "extra",
+            "material_scope": "call",
+            "present": True,
+            "content": "Prepared content",
+            "prompt_title": "Prepared source",
+        },
+    ]
+    call_input = json.loads(call_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: Prepared source\nPrepared content" in call_input
+    child_prompt = json.loads(child_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: task\nPrepared content" in child_prompt
+    mapped = await store.get_artifact(turn_id, "work#1#task")
+    assert mapped is not None and mapped["content"] == "Prepared content"
+    source = await store.get_artifact(turn_id, "prepare.step_response")
+    assert source is not None and source["consumed_cohort"] is not None
+    assert previewed_names.count("prepare.step_response") == 1
 
 
 @pytest.mark.asyncio
@@ -413,7 +520,7 @@ async def test_call_input_consumption_rolls_back_when_state_write_is_interrupted
     call_job = next(
         job for job in await store.list_jobs_by_turn(turn_id) if job["step_id"] == "work"
     )
-    assert "## seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: seed\nSaved once" in json.loads(call_job["prompt_json"])[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -587,6 +694,9 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     template = embedded_parent(on_abnormal_exit="resume")
     template["steps"]["each"]["routing"][0]["conversation"] = "new"
     template["steps"]["work"]["extra_inputs"] = ["plan.step_response"]
+    review_step = template["steps"]["work"]["template"]["steps"]["review"]
+    review_step["extra_inputs"] = ["task"]
+    review_step["extra_input_titles"] = {"task": "Review task"}
     await store.insert_session(session_id="cs_s", created_at=now_ts())
     turn1 = new_turn_id()
     # turn 1 carries the expanded snapshot the way the publisher writes it
@@ -617,6 +727,14 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     runner.script("step", "work#1#review", ([], "failed"))
     row1 = await run_engine(store, template, turn1, runner)
     assert row1["status"] == "failed"
+
+    old_saved_call_input = "develop the feature\n\n# Input Data\n## plan.step_response\nthe todos"
+    call_job = next(job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work")
+    await store._conn.execute(
+        "UPDATE jobs SET prompt_json = ? WHERE job_id = ?",
+        (json.dumps([{"type": "text", "text": old_saved_call_input}]), call_job["job_id"]),
+    )
+    await store._conn.commit()
 
     # A later history selection must not change the interrupted job's choice.
     await store._conn.execute(
@@ -680,7 +798,8 @@ async def test_interrupted_call_continues_from_the_broken_child_step(store) -> N
     resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
     assert "develop the feature" not in resumed_prompt
     assert "review the remaining changes" in resumed_prompt
-    assert "## plan.step_response\nthe todos" in resumed_prompt
+    assert "# Additional Input: plan\\.step\\_response\nthe todos" in resumed_prompt
+    assert '# Additional Input: Review task\n"one"' in resumed_prompt
     assert resumed_prompt.startswith("# Current Turn Input\nreview the remaining changes")
     assert "# Saved Call Input" not in resumed_prompt
     assert resumed_prompt.count("review the remaining changes") == 1
@@ -1207,8 +1326,8 @@ async def test_nested_calls_append_only_their_selected_inputs(store) -> None:
     assert prompt.count("develop the feature") == 1
     assert prompt.count("Prepared input") == 1
     assert prompt.count("Analysis input") == 1
-    assert "## prepare.step_response\nPrepared input" in prompt
-    assert "## analyze.step_response\nAnalysis input" in prompt
+    assert "# Additional Input: prepare\\.step\\_response\nPrepared input" in prompt
+    assert "# Additional Input: analyze\\.step\\_response\nAnalysis input" in prompt
 
 
 @pytest.mark.asyncio
@@ -1329,8 +1448,12 @@ async def test_nested_resume_restores_shared_materials_once(store) -> None:
     row2 = await store.get_turn(turn2)
     assert row2 is not None and row2["status"] == "completed", row2
     resumed_prompt = runner2.executions[0]["prompt"]
-    assert resumed_prompt.count("## prepare.step_response\nPrepared input") == 1
-    assert resumed_prompt.count("## analyze.step_response\nAnalysis input") == 1
+    assert (
+        resumed_prompt.count("# Additional Input: prepare\\.step\\_response\nPrepared input") == 1
+    )
+    assert (
+        resumed_prompt.count("# Additional Input: analyze\\.step\\_response\nAnalysis input") == 1
+    )
 
 
 @pytest.mark.asyncio

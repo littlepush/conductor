@@ -335,6 +335,7 @@ async def test_history_turn_snapshot(podium_config) -> None:
             {"request_id": "rq_1", "kind": "question", "title": "继续吗"},
             ts(2500),
             subagent="sub_a",
+            job_id=ctx.job_id,
         )
         await insert("ev_ck", "message_chunk", {"message_id": "m1", "role": "assistant"}, ts(2600))
         await insert("ev_fin", "turn_finished", {"stop_reason": "end_turn"}, ts(3000))
@@ -369,6 +370,7 @@ async def test_history_turn_snapshot(podium_config) -> None:
             assert hr["title"] == "继续吗"
             assert hr["ts"] == ts(2500)
             assert hr["subagent"] == "sub_a"
+            assert hr["job_id"] == ctx.job_id
 
             # 正文不进快照（messages 端点承载）：chunk 事件不出现
             assert all("message_id" not in item for item in snap["tool_calls"])

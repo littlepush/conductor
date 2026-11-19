@@ -23,6 +23,20 @@
   margin-top: 0;
 }
 
+.additionalInputsSection {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.sectionHelp {
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* 控件统一：宽填满、高 34px。Segmented 原生总高即 34（段 30 + 容器内边距
    2×2），Input / Select 的字段盒在这里对齐到同高。 */
 .box {

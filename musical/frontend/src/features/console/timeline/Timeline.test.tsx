@@ -250,7 +250,7 @@ function stubScrollGeometry(el: HTMLElement, geometry: ScrollGeometry): void {
   }
 }
 
-function renderTimeline(timeline: SessionTimeline) {
+function renderTimeline(timeline: SessionTimeline, waitingDetailsPending = false) {
   return render(
     <Timeline
       server={SERVER}
@@ -258,11 +258,19 @@ function renderTimeline(timeline: SessionTimeline) {
       timeline={timeline}
       draftKey="draft"
       visible
+      waitingDetailsPending={waitingDetailsPending}
       onQueueChanged={() => undefined}
       onError={() => undefined}
     />,
   );
 }
+
+it("renders a focusable wait target before job details arrive", () => {
+  const { container, getByText } = renderTimeline(makeTimeline([makeEntry(makeTurn())]), true);
+
+  expect(container.querySelector("[data-human-wait]")).toBeTruthy();
+  expect(getByText("WAITING FOR DETAILS")).toBeTruthy();
+});
 
 /** 挂载并桩好视口几何，返回可操作的几何对象与视口元素。
     视口用 overlay-scroll 全局类定位——timelineWrap（按钮的相对定位容器）

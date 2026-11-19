@@ -4,19 +4,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Timeline } from "../../features/console/timeline/Timeline";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
-import { getSession } from "../../lib/api/sessions";
+import { getSessionWithWaitObservation } from "../../features/console/timeline/waitOrdering";
 import { subscribeSession, kickChannel, resyncQueueForSession } from "../../lib/ws/client";
 import type { SessionChannel } from "../../lib/ws/client";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { patchSessionTitle } from "../../lib/sessionTitle";
-import { useServersHealth } from "../../features/settings/hooks";
-import { useTimelineStore } from "../../features/console/timeline/store";
+import { useServerStatus } from "../../features/settings/hooks";
+import { timelineNow, useTimelineStore } from "../../features/console/timeline/store";
+import { VisualMode } from "../../features/visual/VisualMode";
+import { useVisualInputState } from "../../features/visual/useVisualInputState";
+import { useVisualWaitJobRefresh } from "../../features/visual/useVisualWaitJobRefresh";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
 import { useTerminalSessionsStore } from "../../stores/terminalSessions";
+import { instanceUiKey, selectInstanceUi, useInstanceUiStore } from "../../stores/instanceUi";
 
 import { MobileComposer } from "./MobileComposer";
 import { MobileSessionHeader } from "./MobileSessionHeader";
@@ -64,16 +68,32 @@ export function MobileConsolePage() {
 }
 
 function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: string | null; locationKey: string }) {
+  const uiKey = instanceUiKey(server.id, sid);
+  const viewMode = useInstanceUiStore((state) => selectInstanceUi(state, uiKey).viewMode);
+  const saveInstanceUi = useInstanceUiStore((state) => state.save);
+  const setViewMode = (mode: "message" | "visual") => saveInstanceUi(uiKey, { viewMode: mode });
+  const openWaitingMessage = () => {
+    setViewMode("message");
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-human-wait]")?.focus();
+    });
+  };
+
+  useEffect(() => {
+    if (sid && new URLSearchParams(window.location.search).get("view") === "visual") {
+      saveInstanceUi(uiKey, { viewMode: "visual" });
+    }
+  }, [saveInstanceUi, sid, uiKey]);
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth([server], fixtureHealth);
-  const serverOnline = health[0]?.kind === "ok";
+  const serverStatus = useServerStatus([server], fixtureHealth)[0]?.kind ?? "online";
+  const serverOnline = serverStatus !== "offline";
 
   const queryClient = useQueryClient();
   const sessionQuery = useQuery({
     queryKey: queryKeys.session(server.id, sid ?? ""),
     enabled: serverOnline && sid !== null && fixtureHealth === null,
-    queryFn: () => getSession(server, sid as string),
+    queryFn: () => getSessionWithWaitObservation(server, sid as string),
     retry: 0,
   });
 
@@ -183,7 +203,19 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const terminalOpen = useTerminalSessionsStore((s) => s.open);
   const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
-  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const visualNow = useTimelineStore((s) => timelineNow(s));
+  const showTimeline = sid !== null && (
+    serverOnline
+    || fixtureTimeline !== null
+    || (viewMode === "visual" && timeline !== undefined)
+  );
+  const visualInput = useVisualInputState(timeline, session);
+  useVisualWaitJobRefresh(
+    server,
+    sid,
+    timeline,
+    session,
+  );
 
   return (
     <div className={styles.page}>
@@ -197,6 +229,8 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         onTurnFiles={() => setTurnFilesOpen(true)}
         onTerminal={() => setTerminalOpen(!terminalOpen)}
         terminalActive={terminalOpen}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
       />
       <SessionDrawer
         open={drawerOpen}
@@ -223,7 +257,26 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       />
       <MobileFileViewer />
       {terminalOpen ? <MobileTerminalDock /> : null}
-      {showTimeline ? (
+      {showTimeline && viewMode === "visual" ? (
+        <div className={styles.visualStage}>
+          <VisualMode
+            timeline={timeline}
+            now={visualNow}
+            onOpenMessage={openWaitingMessage}
+            server={server}
+            sessionId={sid as string}
+            instanceKey={uiKey}
+            enableHistoryLoad={fixtureTimeline === null}
+            connectionState={fixtureTimeline === null ? serverStatus : "online"}
+            waitingRequestCount={visualInput.waitingRequestCount}
+          />
+          {visualInput.composerVisible ? (
+            <div className={styles.visualComposer} data-visual-overlay>
+              <MobileComposer server={server} session={session} draftKey={draftKey} />
+            </div>
+          ) : null}
+        </div>
+      ) : showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>
           <div className={styles.contentCol}>
             {timelineError ? (
@@ -237,6 +290,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
               timeline={timeline ?? { turns: {}, order: [], queue: [] }}
               draftKey={draftKey}
               visible
+              waitingDetailsPending={visualInput.waitingDetailsPending}
               onQueueChanged={afterWrite}
               onError={setTimelineError}
             />
@@ -257,7 +311,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
           </div>
         </div>
       )}
-      <MobileComposer server={server} session={session} draftKey={draftKey} />
+      {(viewMode !== "visual" || !showTimeline) && !visualInput.waitingDetailsPending ? (
+        <MobileComposer server={server} session={session} draftKey={draftKey} />
+      ) : null}
     </div>
   );
 }

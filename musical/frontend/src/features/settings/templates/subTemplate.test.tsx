@@ -42,10 +42,10 @@ describe("sub-template editing", () => {
     expect(serializeTemplateDraft(draft)).toEqual(source);
     const patch = vi.fn();
     render(<StepInspector draft={draft} step={draft.steps[1]} templates={[child]} metadata={null} tab="io" onTabChange={vi.fn()} onPatchStep={patch} onRemoveStep={vi.fn()} />);
-    const inputs = screen.getByText("Inputs");
+    const inputs = screen.getByText("Additional inputs");
     const mapping = screen.getByText("Input mapping");
     expect(inputs.compareDocumentPosition(mapping) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("button", { name: /prepare\.step_response/ })).toBeTruthy();
+    expect(screen.getByText("prepare.step_response")).toBeTruthy();
   });
   it("removes incompatible source fields on explicit type changes", () => {
     const draft = parseTemplateBody({ name: "A", entry: "a", steps: { a: { provider: "p", config: "Do work", outputs: [{ name: "x", format: { type: "string" } }], workdir: "/work", extra_inputs: ["old"], timeout_seconds: 20 } } });

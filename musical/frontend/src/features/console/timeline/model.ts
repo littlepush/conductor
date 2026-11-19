@@ -24,6 +24,7 @@ import type {
   WaitingRequest,
 } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame, QueueFrame } from "../../../lib/ws/frames";
+import type { MessageChunkIdentity } from "../../../lib/api/turns";
 
 /** turn 终态判定（podium 状态机口径）：唯一实现在 lib/api/turns.ts，这里转发
     导出保持既有 import 路径不变（Composer / store 都从 model 取）。 */
@@ -49,6 +50,20 @@ export interface LiveMessage {
    * （message 帧到达）时 live 项连同本集合一起删除，内存有界。
    */
   appliedEventIds: Record<string, true>;
+}
+
+/** One retained output block used by the Visual mode animation and surface. */
+export interface VisualChunk {
+  eventId: string;
+  messageId: string;
+  jobId: string | null;
+  role: "assistant" | "reasoning";
+  subagent: string | null;
+  blockIndex: number | null;
+  text: string;
+  ts: string;
+  /** True only when the chunk arrived from the active connection, never from history replay. */
+  live?: boolean;
 }
 
 /**
@@ -84,6 +99,8 @@ export interface HumanRequestRecord {
   ts: string;
   /** 发起提问的子代理（null = 主 agent） */
   subagent: string | null;
+  /** Job that issued the request; null only for history from an older server. */
+  jobId: string | null;
   /** agent 自行结束该请求的时间（human_request_closed 事件登记；null = 未发生）。
    *  部分 agent 对提问有内置计时器（如旧版 zcode 300 秒自动作答并继续执行），
    *  此时的结局是「agent 已自行继续」而不是「已回答」——答案没有送达。 */
@@ -95,12 +112,24 @@ export interface TurnTimeline {
   turn: Turn;
   /** seq 升序（seq 为空时按 created_at 稳定排序） */
   jobs: Job[];
+  /** Latest live update order for each job. */
+  liveJobUpdateOrders?: Record<string, number>;
+  /** Latest live update order for a job that was or is waiting for a human. */
+  liveWaitJobUpdateOrder?: number;
+  /** Start order of the latest complete job snapshot request. */
+  jobSnapshotStartedOrder?: number;
   /** id 升序 */
   messages: MessageItem[];
   /** tool_call 事件累积的全量快照（首见顺序） */
   toolCalls: ToolCall[];
   /** message_chunk 累积的未闭合消息（键 = liveKey 三元组） */
   live: Record<string, LiveMessage>;
+  /** Retained message chunks in arrival order, capped for bounded rendering. */
+  visualChunks?: VisualChunk[];
+  /** Message identities that have received at least one real chunk, retained beyond the render cap. */
+  visualChunkHistory?: Record<string, true>;
+  /** Completed Visual records delivered by the active connection, keyed by record identifier. */
+  liveRecordIds?: Record<string, true>;
   /** human_request 事件的 request_id（横幅头部展示；declared 等待为 null） */
   humanRequestId: string | null;
   /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
@@ -113,6 +142,15 @@ export interface TurnTimeline {
   transitions: TransitionRecord[] | null;
   /** 折叠态（S2.5 折叠行；全部 turn 默认展开，仅用户点行头手动折叠） */
   collapsed: boolean;
+}
+
+export function visualChunkHistoryKey(
+  messageId: string,
+  role: "assistant" | "reasoning",
+  subagent: string | null,
+  jobId: string | null,
+): string {
+  return JSON.stringify([messageId, role, subagent, jobId]);
 }
 
 /** 最新非终态 turn（时间线底部横幅与主输入区接管共用的入口口径；终态清单
@@ -210,22 +248,121 @@ export function isJobTerminal(status: string): boolean {
  * 全部按「按键更新的状态」消费：turn 按 turn_id、job 按 job_id、
  * message 按消息 id、tool_call 按 tool_call_id upsert，乱序/重复安全。
  */
-export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionTimeline {
+export function applyFrame(
+  state: SessionTimeline,
+  frame: ClientFrame,
+  options: { live?: boolean; waitObservationOrder?: number } = {},
+): SessionTimeline {
+  let next: SessionTimeline;
   switch (frame.frame) {
     case "turn":
-      return upsertTurn(state, frame.turn);
+      next = upsertTurn(state, frame.turn);
+      break;
     case "job":
-      return upsertJob(state, frame.job);
+      next = upsertJob(state, frame.job, options.waitObservationOrder);
+      break;
     case "message":
-      return upsertMessage(state, frame.message);
+      next = upsertMessage(state, frame.message);
+      break;
     case "event":
-      return applyEvent(state, frame.event, frame.turn_id);
+      next = applyEvent(state, frame.event, frame.turn_id, frame.job_id, options.live === true);
+      break;
+    case "chunk_history":
+      next = applyChunkHistory(state, frame.turn_id, frame.identities);
+      break;
     case "queue":
-      return applyQueueFrame(state, frame);
+      next = applyQueueFrame(state, frame);
+      break;
     case "session_title":
       // 会话元数据帧：不进时间线（标题缓存的即时补丁在页面层做）
       return state;
   }
+  if (options.live !== true || next === state) {
+    return next;
+  }
+  return markLiveCompletedRecords(next, frame);
+}
+
+function addLiveRecordIds(
+  state: SessionTimeline,
+  turnId: string,
+  recordIds: string[],
+): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry || recordIds.length === 0) return state;
+  const liveRecordIds = { ...(entry.liveRecordIds ?? {}) };
+  let changed = false;
+  for (const recordId of recordIds) {
+    if (!liveRecordIds[recordId]) {
+      liveRecordIds[recordId] = true;
+      changed = true;
+    }
+  }
+  return changed
+    ? { ...state, turns: { ...state.turns, [turnId]: { ...entry, liveRecordIds } } }
+    : state;
+}
+
+function markLiveCompletedRecords(state: SessionTimeline, frame: ClientFrame): SessionTimeline {
+  if (frame.frame === "message") {
+    const recordIds = [`message-${frame.message.id}`];
+    if (frame.message.request_id) {
+      recordIds.push(`human-${frame.message.turn_id}-${frame.message.request_id}`);
+    }
+    return addLiveRecordIds(state, frame.message.turn_id, recordIds);
+  }
+  if (frame.frame === "event") {
+    const tool = toolCallFromEvent(frame.event);
+    if (tool && isToolTerminal(tool.status)) {
+      return addLiveRecordIds(state, frame.turn_id, [`tool-${tool.tool_call_id}`]);
+    }
+    if (frame.event.event === "human_request_closed") {
+      const requestId = frame.event.data?.request_id;
+      if (typeof requestId === "string" && requestId) {
+        return addLiveRecordIds(state, frame.turn_id, [`human-${frame.turn_id}-${requestId}`]);
+      }
+    }
+    return state;
+  }
+  if (frame.frame === "turn" && isTerminalStatus(frame.turn.status)) {
+    const entry = state.turns[frame.turn.turn_id];
+    if (!entry) return state;
+    return addLiveRecordIds(state, frame.turn.turn_id, [
+      ...(frame.turn.response ? [`final-${frame.turn.turn_id}`] : []),
+      ...entry.toolCalls
+        .filter((tool) => isToolTerminal(tool.status))
+        .map((tool) => `tool-${tool.tool_call_id}`),
+      ...entry.humanRequests.map((request) => `human-${frame.turn.turn_id}-${request.requestId}`),
+    ]);
+  }
+  return state;
+}
+
+function applyChunkHistory(
+  state: SessionTimeline,
+  turnId: string,
+  identities: MessageChunkIdentity[],
+): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry || identities.length === 0) return state;
+  const visualChunkHistory = { ...(entry.visualChunkHistory ?? {}) };
+  for (const identity of identities) {
+    visualChunkHistory[
+      visualChunkHistoryKey(
+        identity.message_id,
+        identity.role,
+        identity.subagent,
+        identity.job_id,
+      )
+    ] = true;
+    visualChunkHistory[
+      visualChunkHistoryKey(identity.message_id, identity.role, identity.subagent, null)
+    ] = true;
+  }
+  return {
+    ...state,
+    turns: { ...state.turns, [turnId]: { ...entry, visualChunkHistory } },
+  };
 }
 
 function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
@@ -249,6 +386,7 @@ function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
         messages: [],
         toolCalls: [],
         live: {},
+        visualChunks: [],
         humanRequestId: null,
         humanRequests: [],
         usage: [],
@@ -280,15 +418,38 @@ function upsertTurn(state: SessionTimeline, raw: Turn): SessionTimeline {
   return { ...state, turns, order };
 }
 
-function upsertJob(state: SessionTimeline, job: Job): SessionTimeline {
+function upsertJob(
+  state: SessionTimeline,
+  job: Job,
+  waitObservationOrder?: number,
+): SessionTimeline {
   const turnEntry = state.turns[job.turn_id];
   if (!turnEntry) {
     return state;
   }
   const index = turnEntry.jobs.findIndex((item) => item.job_id === job.job_id);
+  const previous = index >= 0 ? turnEntry.jobs[index] : null;
   const jobs = index >= 0 ? turnEntry.jobs.map((item) => (item.job_id === job.job_id ? job : item)) : [...turnEntry.jobs, job];
   jobs.sort(compareJobs);
-  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [job.turn_id]: { ...turnEntry, jobs } } }, job.turn_id);
+  const liveJobUpdateOrders = waitObservationOrder === undefined
+    ? turnEntry.liveJobUpdateOrders
+    : { ...turnEntry.liveJobUpdateOrders, [job.job_id]: waitObservationOrder };
+  const updatesWaitJob = previous?.status === "waiting_human" || job.status === "waiting_human";
+  const liveWaitJobUpdateOrder = updatesWaitJob && waitObservationOrder !== undefined
+    ? waitObservationOrder
+    : turnEntry.liveWaitJobUpdateOrder;
+  return syncTurnWaitMirror({
+    ...state,
+    turns: {
+      ...state.turns,
+      [job.turn_id]: {
+        ...turnEntry,
+        jobs,
+        liveJobUpdateOrders,
+        liveWaitJobUpdateOrder,
+      },
+    },
+  }, job.turn_id);
 }
 
 /** turn 级 wait_kind / waiting_request 是「当前等待 job」的镜像（服务端
@@ -351,6 +512,7 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     turn_id: (event.turn_id as string | null) ?? "",
     tool_call_id: toolCallId,
     session_id: event.session_id,
+    job_id: typeof data.job_id === "string" ? data.job_id : null,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
     title: (data.title as string | null) ?? null,
     name: typeof data.name === "string" ? data.name : null,
@@ -373,7 +535,10 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
 }
 
 /** 从 human_request 事件提取提问记录（WS 与 REST 重放共用）。 */
-export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | null {
+export function humanRequestFromEvent(
+  event: BatonEvent,
+  jobId: string | null = null,
+): HumanRequestRecord | null {
   if (event.event !== "human_request") {
     return null;
   }
@@ -390,13 +555,20 @@ export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | n
     options: Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === "string") : [],
     ts: event.ts,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
+    jobId,
     closedAt: null,
   };
 }
 
-function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
+function applyEvent(
+  state: SessionTimeline,
+  event: BatonEvent,
+  frameTurnId?: string,
+  frameJobId?: string | null,
+  liveArrival = false,
+): SessionTimeline {
   if (event.event === "message_chunk") {
-    return applyChunk(state, event, frameTurnId);
+    return applyChunk(state, event, frameTurnId, frameJobId, liveArrival);
   }
   if (event.event === "tool_call") {
     const snapshot = toolCallFromEvent(event);
@@ -406,10 +578,15 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     // 事件信封带 turn_id：优先按它精确归属（2026-11-03 用户反馈：此前忽略
     // turn_id、一律挂到"最新 turn"，事件重放时其他 turn 的工具调用会全部
     // 堆进最新 turn，用户输入被挤到一堆陌生工具调用后面）
-    return upsertToolCall(state, snapshot, frameTurnId, event.ts);
+    return upsertToolCall(
+      state,
+      { ...snapshot, job_id: frameJobId ?? snapshot.job_id ?? null },
+      frameTurnId,
+      event.ts,
+    );
   }
   if (event.event === "human_request") {
-    const record = humanRequestFromEvent(event);
+    const record = humanRequestFromEvent(event, frameJobId ?? null);
     if (!record) {
       return state;
     }
@@ -652,7 +829,13 @@ function upsertToolCall(
  * 实时流式时帧的 turn_id 就是正在跑的 turn，两种场景同一条规则。
  * 帧不带 turn_id（异常形态）才退回最新非终态 turn。
  */
-function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
+function applyChunk(
+  state: SessionTimeline,
+  event: BatonEvent,
+  frameTurnId?: string,
+  frameJobId?: string | null,
+  liveArrival = false,
+): SessionTimeline {
   const data = event.data ?? {};
   const messageId = data.message_id;
   if (typeof messageId !== "string" || !messageId) {
@@ -670,6 +853,27 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     return state;
   }
   const entry = state.turns[turnId];
+  const visualAlreadyApplied = (entry.visualChunks ?? []).some((item) => item.eventId === event.event_id);
+  const historyKey = visualChunkHistoryKey(messageId, role, subagent, frameJobId ?? null);
+  const genericHistoryKey = visualChunkHistoryKey(messageId, role, subagent, null);
+  const visualChunkHistory = visualAlreadyApplied
+    ? (entry.visualChunkHistory ?? {})
+    : {
+        ...(entry.visualChunkHistory ?? {}),
+        [historyKey]: true as const,
+        [genericHistoryKey]: true as const,
+      };
+  const visualChunk: VisualChunk = {
+    eventId: event.event_id,
+    messageId,
+    jobId: frameJobId ?? null,
+    role,
+    subagent,
+    blockIndex: typeof data.block_index === "number" ? data.block_index : null,
+    text,
+    ts: event.ts,
+    live: liveArrival,
+  };
   // 同三元组的闭合消息已在（补拉消息先到、chunk 重放后到的乱序形态）：
   // 已终态的 turn 不再建流式聚合——闭合与 live 互斥；进行中的 turn 保留
   // 「闭合后同 message_id 重新起流」的既有行为
@@ -677,7 +881,20 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     (item) => item.message_id === messageId && item.role === role && (item.subagent ?? null) === subagent,
   );
   if (closed && isTerminalStatus(entry.turn.status)) {
-    return state;
+    if (visualAlreadyApplied) {
+      return state;
+    }
+    return {
+      ...state,
+      turns: {
+        ...state.turns,
+        [turnId]: {
+          ...entry,
+          visualChunks: [...(entry.visualChunks ?? []), visualChunk].slice(-512),
+          visualChunkHistory,
+        },
+      },
+    };
   }
   const key = liveKey(messageId, role, subagent);
   const existing = entry.live[key];
@@ -696,9 +913,20 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
   } else {
     live = { messageId, role, subagent, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
   }
+  const visualChunks = visualAlreadyApplied
+    ? (entry.visualChunks ?? [])
+    : [...(entry.visualChunks ?? []), visualChunk].slice(-512);
   return {
     ...state,
-    turns: { ...state.turns, [turnId]: { ...entry, live: { ...entry.live, [key]: live } } },
+    turns: {
+      ...state.turns,
+      [turnId]: {
+        ...entry,
+        live: { ...entry.live, [key]: live },
+        visualChunks,
+        visualChunkHistory,
+      },
+    },
   };
 }
 
@@ -776,8 +1004,16 @@ function applyQueueFrame(state: SessionTimeline, frame: QueueFrame): SessionTime
  * job_id 对齐合并，存量 job 的 execution_revision 高于快照同名 job（WS 帧
  * 先把新记录送到了）时保留存量对象——摘要与记录读取不被旧快照回退；旧
  * 服务端不发 execution_revision（两侧 undefined）时维持整批替换。
+ * snapshotStartedOrder records when the request began, so a late older response
+ * cannot be treated as newer than a session wait that arrived after it started.
  */
-export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): SessionTimeline {
+export function setJobs(
+  state: SessionTimeline,
+  turnId: string,
+  jobs: Job[],
+  snapshotStartedOrder?: number,
+  options: { acceptWaitingSnapshot?: boolean } = {},
+): SessionTimeline {
   const entry = state.turns[turnId];
   if (!entry) {
     return state;
@@ -787,15 +1023,23 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
     if (!existing) {
       return incoming;
     }
+    const liveJobUpdateOrder = entry.liveJobUpdateOrders?.[incoming.job_id] ?? 0;
+    if (snapshotStartedOrder !== undefined && liveJobUpdateOrder > snapshotStartedOrder) {
+      return existing;
+    }
     const existingRevision = existing.execution_revision;
     const incomingRevision = incoming.execution_revision;
     if (existingRevision != null && incomingRevision != null && existingRevision > incomingRevision) {
       return existing;
     }
-    // 同版快照仍可能落后于 WS（状态变化不产生执行记录）：终态不被旧快照
-    // 改回非终态。保留整个 WS 侧对象——只回填 status 会把旧快照的
-    // duration_ms / error_message 等混进已完成的 job，形成混合对象
-    if (isJobTerminal(existing.status) && !isJobTerminal(incoming.status)) {
+    // Keep a terminal live job when an older snapshot reports a non-terminal
+    // state. A complete snapshot may restore waiting_human because it can be
+    // the first response that contains the current human request.
+    if (
+      isJobTerminal(existing.status)
+      && !isJobTerminal(incoming.status)
+      && !(options.acceptWaitingSnapshot && incoming.status === "waiting_human")
+    ) {
       return existing;
     }
     return incoming;
@@ -804,11 +1048,20 @@ export function setJobs(state: SessionTimeline, turnId: string, jobs: Job[]): Se
   const snapshotIds = new Set(merged.map((item) => item.job_id));
   const added = entry.jobs.filter((item) => !snapshotIds.has(item.job_id));
   const all = [...merged, ...added].sort(compareJobs);
+  const jobSnapshotStartedOrder = snapshotStartedOrder === undefined
+    ? entry.jobSnapshotStartedOrder
+    : Math.max(entry.jobSnapshotStartedOrder ?? 0, snapshotStartedOrder);
   // Recompute the turn-level wait mirror from the loaded jobs, same as the
   // live job-frame path (upsertJob): turn frames from the list endpoint
   // never carry waiting_request, so without this the mirror kept its raw
   // list value until some live job frame happened to arrive (Issue #233).
-  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [turnId]: { ...entry, jobs: all } } }, turnId);
+  return syncTurnWaitMirror({
+    ...state,
+    turns: {
+      ...state.turns,
+      [turnId]: { ...entry, jobs: all, jobSnapshotStartedOrder },
+    },
+  }, turnId);
 }
 
 /** 整批替换某 turn 的工具调用快照（历史拉取，含首见顺序）。 */
@@ -836,12 +1089,20 @@ export function setHumanRequests(state: SessionTimeline, turnId: string, records
 }
 
 /** 写入产物（终态后拉取）。 */
-export function setArtifacts(state: SessionTimeline, turnId: string, artifacts: Artifact[]): SessionTimeline {
+export function setArtifacts(
+  state: SessionTimeline,
+  turnId: string,
+  artifacts: Artifact[],
+  live = false,
+): SessionTimeline {
   const entry = state.turns[turnId];
   if (!entry) {
     return state;
   }
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, artifacts } } };
+  const next = { ...state, turns: { ...state.turns, [turnId]: { ...entry, artifacts } } };
+  return live
+    ? addLiveRecordIds(next, turnId, artifacts.map((artifact) => `artifact-${turnId}-${artifact.name}`))
+    : next;
 }
 
 /** 写入转移评估（step job 终态后拉取）。 */
@@ -1180,22 +1441,11 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
     events.push({ type: "tool_call", key: `t${tool.tool_call_id}`, sortTime: tool.started_at ?? "9999", subagent: tool.subagent, tool });
   }
 
-  // 代理提问的用户答案回显（Issue #120）：提交成功的应答由 podium 物化为
-  // origin=human 的用户消息（逐问拼装原文）。归属窗口 = 本条提问之后、同
-  // 一 turn 内下一条提问之前的 origin=human 消息；消息区域同步渲染同一批
-  // 消息（user_input 行），卡片内是就近回显。
-  const requestTimes = [...entry.humanRequests].map((request) => request.ts).sort();
+  // Agent-request answers carry request_id on new message rows. Old rows
+  // without it are shown only when the job has one request.
   const humanAnswers = (request: HumanRequestRecord): string[] => {
-    const upper = requestTimes.find((ts) => ts > request.ts) ?? "9999";
-    return entry.messages
-      .filter(
-        (message) =>
-          message.role === "user" &&
-          message.origin === "human" &&
-          message.started_at > request.ts &&
-          message.started_at < upper &&
-          (message.text ?? "").trim() !== "",
-      )
+    return humanResponseMessages(entry, request)
+      .filter((message) => (message.text ?? "").trim() !== "")
       .map((message) => message.text);
   };
   for (const request of entry.humanRequests) {
@@ -1303,36 +1553,38 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
   });
 }
 
-/** 提问之后时间线上是否还有任何活动（工具调用 / 消息 / 产物 / 后续提问）。
- *  有 = 提问已被应答、流程继续走了；没有 = 到 turn 结束都没人应答它。 */
-function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
-  const later = (t: string | null | undefined): boolean => typeof t === "string" && t > ts;
-  return (
-    entry.toolCalls.some((tool) => later(tool.started_at)) ||
-    entry.messages.some((message) => later(message.started_at)) ||
-    (entry.artifacts ?? []).some((artifact) => later(artifact.created_at)) ||
-    entry.humanRequests.some((request) => request.ts > ts)
+function humanResponseMessages(entry: TurnTimeline, record: HumanRequestRecord): MessageItem[] {
+  const candidates = entry.messages.filter((message) =>
+    ((message.role === "user" && message.origin === "human") ||
+      (message.role === "system" && message.origin === "auto_choose")) &&
+    (message.job_id ?? null) === record.jobId);
+  const exact = candidates
+    .filter((message) => message.request_id === record.requestId)
+    .sort((left, right) => left.started_at.localeCompare(right.started_at) || left.id - right.id);
+  if (exact.length > 0) return exact;
+
+  // Older message rows have no request_id. A time-based association is safe
+  // only when this job has one request; otherwise the response remains
+  // unassociated instead of being attached to the wrong request.
+  const requestIdsForJob = new Set(
+    entry.humanRequests
+      .filter((request) => request.jobId === record.jobId)
+      .map((request) => request.requestId),
   );
+  requestIdsForJob.add(record.requestId);
+  if (requestIdsForJob.size !== 1) return [];
+  return candidates
+    .filter((message) => message.request_id == null && message.started_at >= record.ts)
+    .sort((left, right) => left.started_at.localeCompare(right.started_at) || left.id - right.id);
 }
 
-/** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
- *  WAITING：turn 非终态、当前确有挂起的人工等待（waiting_request 是
- *  waiting_human 状态 job 的镜像，应答提交后随 job 帧清空），且该行就是
- *  挂起的这条请求——判据是等待镜像携带的 request_id 与该行编号一致
- *  （Issue #226；镜像缺 request_id 的旧服务端退回「最后一条提问事件」
- *  的旧判据）。旧判据只看 humanRequestId 的教训：它记录「最后一条提问
- *  事件」，事件到达后设置、之后不再清除，只看它的话已应答的提问在 turn
- *  继续运行期间会一直误显示等待应答（2026-11-05 用户反馈：应答后横幅
- *  正常消失、agent 已继续执行，提问记录行仍停在等待应答，要到 turn 结束
- *  才自行纠正），还会让一条已失效的旧提问顶掉 declared 等待的真实表单；
- *  重启恢复（error_code=server_restarted）的 turn 里没人能再应答挂起的
- *  提问，直接按「已取消」定性，不再悬成等待中（Issue #226）；
- *  终态 turn 先分清「到结束时仍无人应答」与「已应答」——前者才按 turn 结局
- *  定性（stop_reason = human_request → 已拒绝；其余终态含取消 → 已取消），
- *  后者一律已回答。判据是提问之后时间线上有没有活动：应答后流程必然继续
- *  （工具开跑 / 后续消息 / 下一个提问），没人应答则 turn 直接死在该提问上
- *  （2026-11-05 用户反馈：先点 allow、后按 STOP 取消整轮，较早的提问行被
- *  整 turn 的 cancelled 状态误判成已取消）。 */
+function humanResponseAt(entry: TurnTimeline, record: HumanRequestRecord): string | null {
+  return humanResponseMessages(entry, record)[0]?.started_at ?? null;
+}
+
+/** Resolve a request from its wait mirror and the human response for the same job.
+ * A response from another parallel job never changes this request. Terminal
+ * requests without a matching response use the turn result. */
 export type HumanRequestOutcome =
   | "waiting"
   | "terminated"
@@ -1349,12 +1601,9 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     return "closed";
   }
   if (!isTerminalStatus(entry.turn.status)) {
-    // 重启杀掉了等待中的 agent（error_code=server_restarted）：服务端恢复时
-    // 已清掉等待，挂起的 agent_question 按定义已死——没人能再应答它。按终态
-    // turn 同一判据定性：提问之后有活动 → 已应答；没有 → 已取消（Issue #226：
-    // 此前这种记录在页面状态里永远悬成「等待中」）。
+    // A restarted job can only count as answered when its own human response was stored.
     if (entry.turn.error_code === "server_restarted") {
-      return hasActivityAfterRequest(entry, record.ts) ? "answered" : "cancelled";
+      return humanResponseAt(entry, record) ? "answered" : "cancelled";
     }
     // 按请求编号绑定，而不是「最后一条提问事件」：等待挂起于这条记录，仅当
     // 当前等待镜像携带的就是它的 request_id（Issue #226——旧判据拿
@@ -1376,15 +1625,25 @@ export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRec
     if (pendingId !== null && pendingId === record.requestId) {
       return "waiting";
     }
-    return "answered";
+    return humanResponseAt(entry, record) ? "answered" : "waiting";
   }
-  if (!hasActivityAfterRequest(entry, record.ts)) {
+  if (!humanResponseAt(entry, record)) {
     if (entry.turn.stop_reason === "human_request") {
       return "terminated";
     }
     return "cancelled";
   }
   return "answered";
+}
+
+export function humanRequestResolvedAt(entry: TurnTimeline, record: HumanRequestRecord): string | null {
+  const outcome = humanRequestOutcome(entry, record);
+  if (outcome === "waiting") return null;
+  if (outcome === "closed") return record.closedAt;
+  if (outcome === "answered") {
+    return humanResponseAt(entry, record);
+  }
+  return entry.turn.finished_at ?? record.closedAt ?? record.ts;
 }
 
 /** FILES 行 #n 注记专用的 job 归属（时间窗内 / 开始前最近）：只服务右栏

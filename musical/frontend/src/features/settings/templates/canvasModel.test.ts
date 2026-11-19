@@ -23,7 +23,7 @@ import { END_NODE_ID, type BranchDraft, type StepDraft, type TemplateDraft } fro
 
 /** 最小草稿：a → b 两条步骤，a 的步骤规则表带一条规则（可选改目标）。 */
 function draftWith(branches: BranchDraft[], stepIds: string[] = ["a", "b"]): TemplateDraft {
-  const base: StepDraft = { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: branches, outputs: [], extra: {} };
+  const base: StepDraft = { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], extraInputTitles: {}, routing: branches, outputs: [], extra: {} };
   const second: StepDraft = { ...base, id: "b", routing: [] };
   const byId = new Map([
     ["a", base],

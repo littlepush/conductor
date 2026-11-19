@@ -15,6 +15,7 @@ function stepDraft(id: string): StepDraft {
     timeoutSeconds: null,
     config: "x",
     extraInputs: [],
+    extraInputTitles: {},
     routing: [],
     outputs: [
       { name: "v", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" },
@@ -35,6 +36,7 @@ function detectorDraft(id: string): StepDraft {
     detector: { watch: "review", limit: 3 },
     config: "",
     extraInputs: [],
+    extraInputTitles: {},
     routing: [],
     outputs: [],
     extra: {},

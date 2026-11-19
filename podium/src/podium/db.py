@@ -29,6 +29,8 @@ A v7 legacy database gets the tool_calls.subagent column added at startup
 (v7→v8, Issue #51: the owning subagent of a tool call snapshot): nullable,
 NULL on old rows (a tool call without a subagent attribution), a
 non-destructive migration.
+Schema v27 adds messages.request_id so a human answer can refer to the exact
+agent request it resolves. Existing messages keep NULL.
 
 This module only handles connecting, creating tables, and migrations; the
 business table reads and writes belong to the store repository layer (the
@@ -255,6 +257,8 @@ CREATE TABLE IF NOT EXISTS job_transitions (
     next_step_id TEXT,
     created_at   TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_job_transitions_turn_job
+ON job_transitions(turn_id, from_job_id);
 
 CREATE TABLE IF NOT EXISTS job_activations (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -360,7 +364,8 @@ CREATE TABLE IF NOT EXISTS messages (
     synthetic_message_id INTEGER NOT NULL DEFAULT 0,
     started_at           TEXT NOT NULL,
     ended_at             TEXT,
-    job_id               TEXT
+    job_id               TEXT,
+    request_id           TEXT
 );
 -- the unique index must include role: the protocol close judgment allows the legal flow of "role changing while message_id stays the same",
 -- strictly consistent with the aggregation key (session_id, message_id, subagent) + role.
@@ -1035,6 +1040,11 @@ class Database:
             #    needs an explicit idempotent ALTER here, and the version number
             #    is written back at the end of the function.
             await self._add_column_if_missing("jobs", "step_type", "TEXT")
+        if version is not None and version < 27:
+            # v26 -> v27: identify the agent request resolved by a human
+            # response message. Old messages remain NULL and are read with the
+            # conservative compatibility rule in the client.
+            await self._add_column_if_missing("messages", "request_id", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

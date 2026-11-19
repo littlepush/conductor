@@ -1,4 +1,3 @@
-import { ListEditor } from "./ListEditor";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
@@ -62,9 +61,6 @@ export function TemplateSettingsForm({ draft, onPatch }: TemplateSettingsFormPro
         />
       </Field>
 
-      <div className={styles.sectionTitle} data-section="inputs">Inputs</div>
-      <ListEditor values={draft.inputs ?? []} onChange={(inputs) => onPatch({ inputs })} placeholder="input name" ariaLabel="template inputs" />
-      {(draft.inputs ?? []).length === 0 && <div className="text-note">No inputs declared.</div>}
       <div className={styles.sectionTitle} data-section="final-response">Final reply · optional</div>
       <Field label="Source">
         <Segmented

@@ -642,6 +642,62 @@ def test_extra_inputs_existence_and_loopback_passes() -> None:
     validate_template(body_ok)
 
 
+def test_extra_input_titles_are_checked_at_template_write() -> None:
+    """Prompt titles must be single-line text and may only describe selected inputs."""
+    valid = make_body(
+        step_a={
+            "extra_inputs": ["a.step_response"],
+            "extra_input_titles": {"a.step_response": "Approved plan"},
+        }
+    )
+    validate_template(valid)
+    validate_template(make_body(step_a={"extra_inputs": ["a.step_response"]}))
+
+    for title in (
+        "",
+        "  ",
+        "two\nlines",
+        "two\u2028lines",
+        "tab\there",
+        "left\u202ato right",
+        "isolate\u2066text",
+    ):
+        body = make_body(
+            step_a={
+                "extra_inputs": ["a.step_response"],
+                "extra_input_titles": {"a.step_response": title},
+            }
+        )
+        with pytest.raises(TemplateInvalid) as exc_info:
+            validate_template(body)
+        assert "Prompt title must be a non-empty single line." in exc_info.value.errors
+        assert exc_info.value.issues[-1]["path"] == [
+            "steps",
+            "a",
+            "extra_input_titles",
+            "a.step_response",
+        ]
+
+    expect_invalid(
+        make_body(step_a={"extra_input_titles": []}),
+        "extra_input_titles must be an object",
+    )
+    expect_invalid(
+        make_body(step_a={"extra_input_titles": None}),
+        "extra_input_titles must be an object",
+    )
+    orphan = make_body(
+        step_a={
+            "extra_inputs": ["a.step_response"],
+            "extra_input_titles": {"other.step_response": "Other result"},
+        }
+    )
+    with pytest.raises(TemplateInvalid) as exc_info:
+        validate_template(orphan)
+    issue = next(issue for issue in exc_info.value.issues if "must be declared" in issue["message"])
+    assert issue["path"] == ["steps", "a", "extra_input_titles", "other.step_response"]
+
+
 def test_artifact_name_unique_and_update_mode() -> None:
     """Artifact keys are unique within a template; the update_mode value set."""
     body = make_body(
@@ -1552,6 +1608,7 @@ def test_migration_v3_origin_and_reference_rewrites() -> None:
                 "provider": "fake",
                 "config": "c",
                 "extra_inputs": ["reply", "a.response"],
+                "extra_input_titles": {"a.response": "Agent response"},
             },
         },
         "deliverables": ["reply"],
@@ -1563,6 +1620,7 @@ def test_migration_v3_origin_and_reference_rewrites() -> None:
     assert step_a["outputs"][0]["format"] == {"type": "string"}
     assert step_a["outputs"][0]["update_mode"] == "append"
     assert migrated["steps"]["b"]["extra_inputs"] == ["a.step_response", "a.step_response"]
+    assert migrated["steps"]["b"]["extra_input_titles"] == {"a.step_response": "Agent response"}
     assert migrated["final_response"] == {"artifact": "a.step_response"}
     assert "deliverables" not in migrated
     assert any("the origin entry 'reply' was removed" in note for note in notes)

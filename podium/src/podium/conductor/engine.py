@@ -74,6 +74,7 @@ from podium.conductor.renderer import (
     PromptAssemblyError,
     append_environment_hint,
     ensure_prompt_size,
+    render_additional_input,
     render_bridge_sections,
     render_continuation_note,
     render_formatter_prompt,
@@ -219,32 +220,45 @@ def blocks_to_user_text(blocks: list[dict]) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def append_sub_template_inputs(user_input: str, inputs: list[tuple[str, str]]) -> str:
-    """Append selected call inputs under their declared artifact keys."""
-    if not inputs:
-        return user_input
-    sections = [user_input]
-    sections.extend(f"## {key}\n{content}" for key, content in inputs)
-    return "\n\n".join(sections)
-
-
-def render_sub_template_inputs(inputs: list[tuple[str, str]]) -> str:
+def render_sub_template_inputs(inputs: list[tuple[str, str, str | None]]) -> str:
     """Render explicit call materials without treating them as turn input."""
-    return "# Input Data\n" + "\n\n".join(f"## {key}\n{content}" for key, content in inputs)
+    return "\n\n".join(
+        render_additional_input(name=name, content=content, prompt_title=prompt_title)
+        for name, content, prompt_title in inputs
+    )
 
 
-def merge_prompt_inputs(*groups: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def merge_prompt_inputs(
+    *groups: list[tuple[str, str, str | None]],
+) -> list[tuple[str, str, str | None]]:
     """Merge prompt inputs while keeping the built-in original requirement once."""
-    merged: list[tuple[str, str]] = []
+    merged: list[tuple[str, str, str | None]] = []
     original_requirement_seen = False
     for group in groups:
-        for key, content in group:
+        for key, content, prompt_title in group:
             if key == ORIGINAL_REQUIREMENT_ARTIFACT:
                 if original_requirement_seen:
                     continue
                 original_requirement_seen = True
-            merged.append((key, content))
+            merged.append((key, content, prompt_title))
     return merged
+
+
+def additional_input_title(step: dict, name: str) -> str | None:
+    """Return the configured prompt title for one additional input, if present."""
+    titles = step.get("extra_input_titles")
+    if not isinstance(titles, dict):
+        return None
+    title = titles.get(name)
+    return title if isinstance(title, str) else None
+
+
+def input_snapshot_entry(*, name: str, present: bool, prompt_title: str | None = None) -> dict:
+    """Build one stored input snapshot entry without changing the title text."""
+    entry: dict = {"name": name, "present": present}
+    if prompt_title is not None:
+        entry["prompt_title"] = prompt_title
+    return entry
 
 
 def call_input_for_turn(user_input: str, call: dict | None) -> str:
@@ -544,7 +558,7 @@ class Engine:
         call_histories = await self._store.sub_template_histories(session_id, chain[-1])
         sub_call_job_ids: dict[str, str] = {}
         saved_sub_call_inputs: dict[str, str] = {}
-        saved_sub_call_materials: dict[str, list[tuple[str, str]]] = {}
+        saved_sub_call_materials: dict[str, list[tuple[str, str, str | None]]] = {}
         saved_sub_call_materials_are_full: set[str] = set()
         for prior_turn_id in reversed(chain):
             for transition in await self._store.list_job_transitions_by_turn(prior_turn_id):
@@ -568,7 +582,13 @@ class Engine:
                 isinstance(row, dict) and row.get("material_scope") == "call" for row in input_rows
             ):
                 saved_sub_call_materials[namespace] = [
-                    (str(row.get("display_name") or row.get("name")), str(row["content"]))
+                    (
+                        str(row.get("display_name") or row.get("name")),
+                        str(row["content"]),
+                        row.get("prompt_title")
+                        if isinstance(row.get("prompt_title"), str)
+                        else None,
+                    )
                     for row in input_rows
                     if isinstance(row, dict)
                     and row.get("material_scope") == "call"
@@ -581,7 +601,13 @@ class Engine:
                 isinstance(row, dict) and row.get("kind") == "extra" for row in input_rows
             ):
                 saved_sub_call_materials[namespace] = [
-                    (str(row.get("display_name") or row.get("name")), str(row["content"]))
+                    (
+                        str(row.get("display_name") or row.get("name")),
+                        str(row["content"]),
+                        row.get("prompt_title")
+                        if isinstance(row.get("prompt_title"), str)
+                        else None,
+                    )
                     for row in input_rows
                     if isinstance(row, dict)
                     and row.get("kind") == "extra"
@@ -1125,6 +1151,7 @@ class Engine:
                     banner_inputs: list[tuple[str, str]] = []
                     human_inputs_snapshot: list[dict] = []
                     for key in step.get("extra_inputs") or []:
+                        prompt_title = additional_input_title(step, key)
                         content = await artifacts_mod.read_artifact_for_prompt(
                             self._store,
                             chain,
@@ -1132,7 +1159,13 @@ class Engine:
                             reader_activation_id=item["activation_id"],
                             live_activation_ids=live_activation_ids,
                         )
-                        human_inputs_snapshot.append({"name": key, "present": content is not None})
+                        human_inputs_snapshot.append(
+                            input_snapshot_entry(
+                                name=key,
+                                present=content is not None,
+                                prompt_title=prompt_title,
+                            )
+                        )
                         if content is not None:
                             banner_inputs.append((key, content))
                     # jobs.provider is always set (NOT NULL): a human step declares no provider,
@@ -1658,15 +1691,16 @@ class Engine:
                             )
                             if content is not None:
                                 input_values.append((input_name, content))
-                        selected_contents: list[tuple[str, str]] = []
+                        selected_contents: list[tuple[str, str, str | None]] = []
                         selected_material_rows: list[dict] = []
                         missing_selected_rows: list[dict] = []
                         original_requirement_seen = any(
                             name == ORIGINAL_REQUIREMENT_ARTIFACT
-                            for name, _content in owner_materials
+                            for name, _content, _title in owner_materials
                         )
                         for source_key in selected_inputs:
                             content = source_values[source_key]
+                            prompt_title = additional_input_title(step, source_key)
                             display_key = (
                                 source_key.removeprefix(f"{owner_call['namespace']}{SUB_NS_SEP}")
                                 if owner_call
@@ -1678,7 +1712,7 @@ class Engine:
                                     and original_requirement_seen
                                 ):
                                     continue
-                                selected_contents.append((display_key, content))
+                                selected_contents.append((display_key, content, prompt_title))
                                 selected_material_rows.append(
                                     {
                                         "name": source_key,
@@ -1687,6 +1721,11 @@ class Engine:
                                         "material_scope": "call",
                                         "present": True,
                                         "content": content,
+                                        **(
+                                            {"prompt_title": prompt_title}
+                                            if prompt_title is not None
+                                            else {}
+                                        ),
                                     }
                                 )
                                 if display_key == ORIGINAL_REQUIREMENT_ARTIFACT:
@@ -1699,9 +1738,14 @@ class Engine:
                                         "kind": "extra",
                                         "material_scope": "call",
                                         "present": False,
+                                        **(
+                                            {"prompt_title": prompt_title}
+                                            if prompt_title is not None
+                                            else {}
+                                        ),
                                     }
                                 )
-                        call_materials = [*owner_materials, *selected_contents]
+                        call_materials = merge_prompt_inputs(owner_materials, selected_contents)
                         inputs_snapshot.extend(missing_selected_rows)
                         inputs_snapshot.extend(
                             {
@@ -1711,8 +1755,13 @@ class Engine:
                                 "material_scope": "call",
                                 "present": True,
                                 "content": content,
+                                **(
+                                    {"prompt_title": prompt_title}
+                                    if prompt_title is not None
+                                    else {}
+                                ),
                             }
-                            for name, content in owner_materials
+                            for name, content, prompt_title in owner_materials
                         )
                         inputs_snapshot.extend(selected_material_rows)
                         call_text = (
@@ -1925,9 +1974,10 @@ class Engine:
                     # keys from the artifact table; a key without a value is omitted
                     # (the omit-if-missing rule — a first run / rework entry may
                     # legitimately have no fresh value for a key) ----
-                    extra: list[tuple[str, str]] = []
+                    extra: list[tuple[str, str, str | None]] = []
                     inputs_snapshot: list[dict] = []
                     for key in step.get("extra_inputs") or []:
+                        prompt_title = additional_input_title(step, key)
                         # Artifacts are read along the continuation chain: artifacts
                         # within a chain inherit across turns (an ordinary turn's
                         # chain is just itself, behavior unchanged). The prompt read
@@ -1947,9 +1997,15 @@ class Engine:
                                 reader_activation_id=item["activation_id"],
                                 live_activation_ids=live_activation_ids,
                             )
-                        inputs_snapshot.append({"name": key, "present": content is not None})
+                        inputs_snapshot.append(
+                            input_snapshot_entry(
+                                name=key,
+                                present=content is not None,
+                                prompt_title=prompt_title,
+                            )
+                        )
                         if content is not None:
-                            extra.append((key, content))
+                            extra.append((key, content, prompt_title))
                     owning_call = call_of_step.get(current_step)
                     call_materials = list((owning_call or {}).get("input_data") or [])
                     prompt_inputs = merge_prompt_inputs(call_materials, extra)
@@ -1957,7 +2013,8 @@ class Engine:
                     legacy_call_input = (owning_call or {}).get("legacy_user_input")
                     legacy_delivery = not startup_paths
                     selected_original_requirement = any(
-                        key == ORIGINAL_REQUIREMENT_ARTIFACT for key, _ in prompt_inputs
+                        key == ORIGINAL_REQUIREMENT_ARTIFACT
+                        for key, _content, _title in prompt_inputs
                     )
                     original_source_turn_id: str | None = None
                     original_blocks: list[dict] = []
@@ -2336,6 +2393,7 @@ class Engine:
                     branch_ctxs=branch_ctxs,
                     live_ctxs=live_ctxs,
                 )
+                await self._publish_job_frame(job_id)
                 result.setdefault("step", current_step)
                 result["wave"] = item["wave_seq"]
                 result["status"] = status
@@ -3991,7 +4049,8 @@ class Engine:
     async def _publish_job_frame(self, job_id: str) -> None:
         """The job frame (§8.4 C3): pushed as soon as it is created (pending); running / terminal states are pushed by JobRunner.
 
-        The frame carries the execution fields (summary and revision)."""
+        The frame carries the execution fields. The saved completed transition
+        determines whether the execution data is ready to read."""
         row = await self._store.get_job(job_id)
         if row is not None:
             view = await job_api_view(

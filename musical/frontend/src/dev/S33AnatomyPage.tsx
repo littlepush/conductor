@@ -9,7 +9,7 @@ import {
 } from "../features/settings/templates/StepInspector";
 import { ListEditor } from "../features/settings/templates/ListEditor";
 import { TemplateSettingsForm } from "../features/settings/templates/TemplateSettingsDrawer";
-import { parseTemplateBody, type TemplateDraft } from "../features/settings/templates/model";
+import { parseTemplateBody } from "../features/settings/templates/model";
 import { FIXTURE_CANVAS_METADATA, FIXTURE_DEV_PIPELINE_BODY } from "./fixtureTemplates";
 import { useFixture } from "../lib/fixture";
 import styles from "./S33Anatomy.module.css";
@@ -33,12 +33,6 @@ const HUMAN_TABS = [
   { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
 ];
-
-function useAnatomyDraft(stepId: string): { draft: TemplateDraft; step: TemplateDraft["steps"][number] } {
-  const draft = useMemo(() => parseTemplateBody(FIXTURE_DEV_PIPELINE_BODY), []);
-  const step = draft.steps.find((item) => item.id === stepId) ?? draft.steps[0];
-  return { draft, step };
-}
 
 // 多 provider 候选（providers 列表写法）的解剖 fixture：两家候选、首行带覆盖值，
 // 与 podium 写入校验的互斥口径一致（序列化只写 providers 不写四个单字段）。
@@ -83,7 +77,23 @@ function Column({ left, width, title, note, tabs, tab, children }: ColumnProps) 
 
 export function S331AnatomyPage() {
   useFixture();
-  const { draft, step } = useAnatomyDraft("clara_review");
+  const draft = useMemo(() => parseTemplateBody({
+    ...FIXTURE_DEV_PIPELINE_BODY,
+    steps: {
+      ...FIXTURE_DEV_PIPELINE_BODY.steps,
+      design: { provider: "opencode", config: "Prepare the design." },
+      each: { type: "for_each", items: "tasks" },
+      clara_review: {
+        ...FIXTURE_DEV_PIPELINE_BODY.steps.clara_review,
+        extra_inputs: ["design.step_response", "each.item"],
+        extra_input_titles: {
+          "design.step_response": "Approved implementation plan",
+          "each.item": "Current task",
+        },
+      },
+    },
+  }), []);
+  const step = draft.steps.find((item) => item.id === "clara_review") ?? draft.steps[0];
   const providersDraft = useMemo(() => parseTemplateBody(PROVIDERS_STEP_FIXTURE), []);
 
   return (
@@ -119,9 +129,16 @@ const HUMAN_STEP_FIXTURE = {
       type: "human",
       default_value: "通过",
       config: "请确认数据库类型：PostgreSQL 还是 MySQL？",
+      extra_inputs: ["design.step_response", "each.item"],
+      extra_input_titles: {
+        "design.step_response": "Approved implementation plan",
+        "each.item": "Current task",
+      },
       outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
       routing: [{ when: [{ output: "verdict", op: "match", value: "通过" }], to: "end" }],
     },
+    design: { provider: "opencode", config: "Prepare the design." },
+    each: { type: "for_each", items: "tasks" },
   },
 };
 

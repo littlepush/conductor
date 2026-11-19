@@ -2624,6 +2624,40 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def completed_job_ids_by_turn(self, turn_id: str) -> set[str]:
+        """Return job identifiers with a saved completed transition in one turn."""
+        async with self._conn.execute(
+            "SELECT from_job_id, detail_json FROM job_transitions WHERE turn_id = ?",
+            (turn_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        completed: set[str] = set()
+        for row in rows:
+            try:
+                detail = json.loads(row[1])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(detail, dict) and detail.get("job_status") == "completed":
+                completed.add(row[0])
+        return completed
+
+    async def has_completed_job_transition(self, turn_id: str, job_id: str) -> bool:
+        """Return whether a job has a saved completed transition evaluation."""
+        async with self._conn.execute(
+            "SELECT detail_json FROM job_transitions"
+            " WHERE turn_id = ? AND from_job_id = ? ORDER BY id DESC",
+            (turn_id, job_id),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        for row in rows:
+            try:
+                detail = json.loads(row[0])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(detail, dict) and detail.get("job_status") == "completed":
+                return True
+        return False
+
     async def list_job_transitions_page(
         self, turn_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
@@ -2990,6 +3024,47 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def list_recent_message_chunks(
+        self,
+        turn_id: str,
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Return the newest message chunks in ascending event order."""
+        sql = """
+            SELECT * FROM (
+                SELECT * FROM events
+                WHERE turn_id = ? AND event = 'message_chunk'
+                ORDER BY seq DESC
+                LIMIT ?
+            )
+            ORDER BY seq
+        """
+        async with self._conn.execute(sql, (turn_id, limit)) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def list_message_chunk_identities(self, turn_id: str) -> list[dict[str, Any]]:
+        """Return each message identity that has at least one stored chunk."""
+        sql = """
+            SELECT
+                MIN(seq) AS first_seq,
+                job_id,
+                json_extract(payload_json, '$.data.message_id') AS message_id,
+                json_extract(payload_json, '$.data.role') AS role,
+                json_extract(payload_json, '$.subagent') AS subagent
+            FROM events
+            WHERE turn_id = ?
+              AND event = 'message_chunk'
+              AND json_type(payload_json, '$.data.message_id') = 'text'
+              AND json_extract(payload_json, '$.data.role') IN ('assistant', 'reasoning')
+            GROUP BY job_id, message_id, role, subagent
+            ORDER BY first_seq
+        """
+        async with self._conn.execute(sql, (turn_id,)) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
     async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
         """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
 
@@ -3059,6 +3134,7 @@ class Store:
         synthetic: bool = False,
         ended_at: str | None = None,
         job_id: str | None = None,
+        request_id: str | None = None,
     ) -> int:
         """Insert a message row (user prompt: origin=podium; aggregation close: origin=agent).
 
@@ -3087,12 +3163,13 @@ class Store:
             started_at,
             ended_at,
             job_id,
+            request_id,
         )
         try:
             cursor = await self._conn.execute(
                 "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
-                " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id,"
+                " request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params,
             )
             await self._commit()
@@ -3112,11 +3189,13 @@ class Store:
             existing_text = row[2] or ""
             await self._conn.execute(
                 "UPDATE messages SET content_json = ?, content_text = ?,"
-                " ended_at = COALESCE(?, ended_at) WHERE id = ?",
+                " ended_at = COALESCE(?, ended_at), request_id = COALESCE(?, request_id)"
+                " WHERE id = ?",
                 (
                     json.dumps(existing_blocks + list(content_blocks), ensure_ascii=False),
                     existing_text + content_text,
                     ended_at,
+                    request_id,
                     int(row[0]),
                 ),
             )

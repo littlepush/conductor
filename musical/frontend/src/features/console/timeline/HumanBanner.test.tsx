@@ -107,6 +107,7 @@ const verdictRequest: WaitingRequest = {
 function renderBanner(
   request: WaitingRequest | null = questionRequest,
   waitKind: string | null = "agent_question",
+  detailsPending = false,
 ) {
   return render(
     <HumanBanner
@@ -117,6 +118,7 @@ function renderBanner(
       requestId="hr_1"
       waitKind={waitKind}
       stepLabel="review"
+      detailsPending={detailsPending}
       onSubmitted={() => undefined}
       onError={() => undefined}
     />,
@@ -126,6 +128,14 @@ function renderBanner(
 beforeEach(() => {
   submitHumanInput.mockClear();
   cancelTurn.mockClear();
+});
+
+it("shows a non-interactive wait target while request details load", () => {
+  renderBanner(null, null, true);
+
+  expect(screen.getByText("WAITING FOR DETAILS")).toBeTruthy();
+  expect(screen.getByText("The request details are still loading")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
 });
 
 describe("HumanBanner question 应答（选填补充说明）", () => {
@@ -462,13 +472,14 @@ describe("HumanBanner 两段式等待的第二段（Issue #219）", () => {
         description: "",
         options: [],
         phase: "input",
-        inputs: [{ name: "verdict", content: "驳回" }],
+        inputs: [{ name: "verdict", content: "驳回", prompt_title: "Review decision" }],
       },
       "declared",
     );
     expect(screen.getByText("wait_kind=declared · phase=input")).toBeTruthy();
     expect(screen.getByText("请补充驳回意见")).toBeTruthy();
-    expect(screen.getByText("verdict")).toBeTruthy();
+    expect(screen.getByText("Review decision")).toBeTruthy();
+    expect(screen.queryByText("verdict")).toBeNull();
     expect(screen.getByText("驳回")).toBeTruthy();
     // 只读信息条：提交入口在主输入区（本横幅无提交控件）
     expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();

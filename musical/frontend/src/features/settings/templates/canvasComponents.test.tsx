@@ -25,8 +25,8 @@ function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
     finalResponse: { kind: "last_step" },
     extra: {},
     steps: [
-      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: branches, outputs: [], extra: {} },
-      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], routing: [], outputs: [], extra: {} },
+      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], extraInputTitles: {}, routing: branches, outputs: [], extra: {} },
+      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} },
     ],
   };
 }
@@ -127,8 +127,8 @@ describe("buildCanvasEdges", () => {
   const draftBothDirections: TemplateDraft = {
     ...draftWithBranches([forward]),
     steps: [
-      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: [forward], outputs: [], extra: {} },
-      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], routing: [backward], outputs: [], extra: {} },
+      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], extraInputTitles: {}, routing: [forward], outputs: [], extra: {} },
+      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], extraInputTitles: {}, routing: [backward], outputs: [], extra: {} },
     ],
   };
   // 画布草稿：查表渲染的输入（位置 + 连线形态记录）
@@ -388,7 +388,7 @@ describe("buildCanvasNodes（Issue #130 终态盒宽 / Issue #127 连接点抓�
 // ---------- 多 provider 候选：节点执行者行（model.stepTargetLine） ----------
 
 describe("stepTargetLine（画布节点目标行，providers 候选）", () => {
-  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], routing: [], outputs: [], extra: {} };
+  const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} };
 
   it("列表写法显示第一家与候选总数；单候选列表与旧格式不加标记", () => {
     expect(

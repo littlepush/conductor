@@ -1017,9 +1017,9 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
     assert "# Current Turn Input\n新的答案" in prompt
-    assert "## a.step_response\nA 的输出" in prompt
+    assert "# Additional Input: a\\.step\\_response\nA 的输出" in prompt
     # The path after the disconnected step advances as usual (c reads b's built-in entry)
-    assert "## b.step_response\nB 的输出" in runner.prompts[1][1]
+    assert "# Additional Input: b\\.step\\_response\nB 的输出" in runner.prompts[1][1]
     # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
@@ -1051,8 +1051,8 @@ async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
         default_provider="fake",
         resume_plan=plan,
     )
-    assert "# Input Data" not in runner.prompts[0][1]
     assert "# Current Turn Input\n新的答案" in runner.prompts[0][1]
+    assert "# Additional Input:" not in runner.prompts[0][1]
 
 
 @pytest.mark.asyncio
@@ -1118,7 +1118,7 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         resume_plan=plan,
     )
     # The disconnected step receives the artifact value inherited from the chain
-    assert '## plan\n"A 的产出"' in runner.prompts[0][1]
+    assert '# Additional Input: plan\n"A 的产出"' in runner.prompts[0][1]
     # append accumulates consecutively on the chain (the new turn's artifact row = the
     # previous link's value + this run's formatter submit)
     row = await store.get_artifact("t2", "plan")
@@ -1221,8 +1221,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
 
 @pytest.mark.asyncio
 async def test_engine_resume_from_provider_step_starts_at_first_candidate(store) -> None:
-    """on_abnormal_exit=resume 的接续 turn 从断开步骤重跑时，候选从第一家重新开始：
-    新 turn 的尝试链不继承上一 turn 已试到第几家。"""
+    """A resumed provider step starts from its first candidate with the saved input title."""
     await make_session(store)
     template = make_template(
         steps={
@@ -1235,6 +1234,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["a.step_response"],
+                "extra_input_titles": {"a.step_response": "Resumed provider result"},
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
@@ -1245,7 +1245,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
         }
     )
     prev = await make_turn(store, "t1", template=template)
-    # 上一 turn：a 的两家候选都失败（尝试链完整记录）
+    # Both candidates failed in the previous turn.
     await add_job(store, "t1", step_id="a", seq=1, status="error")
     await add_job(store, "t1", step_id="a", seq=2, status="error")
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -1270,12 +1270,12 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert row is not None and row["status"] == "completed"
     jobs = await store.list_jobs_by_turn("t2")
     step_a_jobs = [job for job in jobs if job["step_id"] == "a"]
-    # 从第一候选重新开始：attempt_no=1、previous_job_id 为空、provider 是第一家
+    # The new turn starts a new attempt chain from the first candidate.
     assert len(step_a_jobs) == 1
     assert step_a_jobs[0]["provider"] == "kimi"
     assert step_a_jobs[0]["attempt_no"] == 1
     assert step_a_jobs[0]["previous_job_id"] is None
-    assert "## a.step_response\nA 由第一家完成" in runner.prompts[1][1]
+    assert "# Additional Input: Resumed provider result\nA 由第一家完成" in runner.prompts[1][1]
 
 
 @pytest.mark.asyncio

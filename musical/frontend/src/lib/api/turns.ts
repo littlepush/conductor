@@ -166,6 +166,26 @@ export function listEvents(
   );
 }
 
+export interface MessageChunkIdentity {
+  message_id: string;
+  role: "assistant" | "reasoning";
+  subagent: string | null;
+  job_id: string | null;
+}
+
+/** Return the newest real chunks and every message identity with stored chunk history. */
+export function listRecentMessageChunks(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  limit = 512,
+): Promise<{ items: StoredEvent[]; identities?: MessageChunkIdentity[] }> {
+  return get<{ items: StoredEvent[]; identities?: MessageChunkIdentity[] }>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/chunks?limit=${limit}`,
+  );
+}
+
 /** GET …/snapshot 的返回（终态 turn 的记录快照，结构化最终状态）。 */
 export interface TurnSnapshot {
   /** 每个工具调用一条最终快照（快照字段 + job_id / step_id / subagent 归属） */
@@ -185,7 +205,7 @@ export interface TurnSnapshot {
     cost: { amount: number; currency: string } | null;
   }>;
   /** 人工请求记录（+ ts / subagent） */
-  human_requests: Array<{ request_id: string; [key: string]: unknown }>;
+  human_requests: Array<{ request_id: string; job_id: string | null; [key: string]: unknown }>;
 }
 
 /** 工具调用最终快照的字段（与 tool_call 事件 payload.data 同构）。 */

@@ -17,6 +17,7 @@ function stepDraft(id: string, outputs: OutputEntry[] = []): StepDraft {
     timeoutSeconds: null,
     config: "x",
     extraInputs: [],
+    extraInputTitles: {},
     routing: [],
     outputs,
     extra: {},
@@ -182,7 +183,10 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     fireEvent.click(screen.getByRole("combobox"));
     expect(screen.getByRole("option", { name: /Original requirement/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("option", { name: /Original requirement/ }));
-    expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: ["OriginalRequirement"] });
+    expect(onPatchStep).toHaveBeenCalledWith({
+      extraInputs: ["OriginalRequirement"],
+      extraInputTitles: {},
+    });
     expect(screen.getByText(/startup input is delivered only to its starting execution/)).toBeTruthy();
   });
 
@@ -205,10 +209,8 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
       />,
     );
     fireEvent.click(screen.getByRole("combobox"));
-    expect(
-      screen.getByRole("option", { name: /OriginalRequirementfrom writer/ }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("option", { name: /Original requirementfrom Turn input/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Writer · OriginalRequirement/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Original requirement · Turn input/ })).toBeNull();
     expect(screen.queryByText(/read the task's initial request/)).toBeNull();
   });
 
@@ -258,6 +260,29 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
       format: { type: "enum", values: [] },
       updateMode: "overwrite",
     });
+  });
+
+  it("removes the prompt title when its additional input is removed", () => {
+    const onPatchStep = vi.fn();
+    const source = stepDraft("source", [
+      { name: "plan", format: { type: "string" }, updateMode: "overwrite" },
+    ]);
+    const reader = {
+      ...stepDraft("reader"),
+      extraInputs: ["plan"],
+      extraInputTitles: { plan: "Approved plan" },
+    };
+    render(
+      <IoTab
+        draft={draftWith([source, reader])}
+        step={reader}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove input plan" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ extraInputs: [], extraInputTitles: {} });
   });
 
   it("条目卡片不渲染 Via 字段（v4 已删除）", () => {

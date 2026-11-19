@@ -117,6 +117,32 @@ describe("PollChannel", () => {
     channel.close();
   });
 
+  it("running turn emits a new job frame when saved execution data becomes ready", async () => {
+    state.turns = [turn("tn_1", "running")];
+    state.turnTotal = 1;
+    state.jobs = [{
+      job_id: "jb_1",
+      turn_id: "tn_1",
+      session_id: "cs_x",
+      status: "completed",
+      execution_data_ready: false,
+    }];
+    const received: ClientFrame[] = [];
+    const channel = new PollChannel(SERVER, "cs_x", (frame) => received.push(frame), { intervalMs: 1000 });
+    channel.start();
+    await vi.advanceTimersByTimeAsync(0);
+    received.length = 0;
+
+    state.jobs = [{ ...state.jobs[0] as Record<string, unknown>, execution_data_ready: true }];
+    await vi.advanceTimersByTimeAsync(1000);
+
+    const readyJobs = received.filter(
+      (frame) => frame.frame === "job" && frame.job.execution_data_ready === true,
+    );
+    expect(readyJobs).toHaveLength(1);
+    channel.close();
+  });
+
   it("turn 状态变化发新 turn 帧；新消息按 id 去重", async () => {
     state.turns = [turn("tn_1", "running")];
     state.turnTotal = 1;

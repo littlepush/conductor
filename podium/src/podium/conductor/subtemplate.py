@@ -269,8 +269,24 @@ def _rewrite_step(step: dict, prefix: str, preserve_original_requirement: bool) 
     """
     step = clone_deep(step)
     if isinstance(step.get("extra_inputs"), list):
+        extra_inputs = step["extra_inputs"]
+        configured_titles = step.get("extra_input_titles")
+        rewritten_titles = (
+            {
+                _rewrite_artifact_key(key, prefix, preserve_original_requirement): value
+                for key, value in configured_titles.items()
+            }
+            if isinstance(configured_titles, dict)
+            else {}
+        )
+        for key in extra_inputs:
+            if isinstance(key, str) and key:
+                rewritten_titles.setdefault(
+                    _rewrite_artifact_key(key, prefix, preserve_original_requirement), key
+                )
+        step["extra_input_titles"] = rewritten_titles
         step["extra_inputs"] = _rewrite_key_list(
-            step["extra_inputs"], prefix, preserve_original_requirement
+            extra_inputs, prefix, preserve_original_requirement
         )
     if isinstance(step.get("items"), str) and step["items"]:
         step["items"] = _rewrite_artifact_key(step["items"], prefix, preserve_original_requirement)

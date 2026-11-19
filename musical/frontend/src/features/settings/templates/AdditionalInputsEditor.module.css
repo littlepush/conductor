@@ -1,0 +1,220 @@
+/*
+ * C / Additional Input Item defines a 320 x 150 reference item, 22px square
+ * header controls, and a 27px prompt title field. S3.3.13 defines a 32px
+ * Add input control.
+ */
+.editor {
+  --additional-input-control-size: 22px;
+  --additional-input-title-height: 27px;
+  --additional-input-add-height: 32px;
+
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.items {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.items:empty {
+  display: none;
+}
+
+.itemGroup {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.item {
+  display: flex;
+  min-width: 0;
+  min-height: 150px;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 0;
+  padding: var(--space-10) var(--space-10) 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.item.dragging {
+  border-color: var(--accent);
+  opacity: 0.6;
+}
+
+.itemHead {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.order {
+  display: inline-flex;
+  width: var(--additional-input-control-size);
+  height: var(--additional-input-control-size);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  background: var(--accent-soft);
+  border-radius: var(--radius-chip);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.grip {
+  display: inline-flex;
+  width: var(--additional-input-control-size);
+  height: var(--additional-input-control-size);
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.itemActions {
+  display: inline-flex;
+  align-items: center;
+  /* C / Additional Input Item uses 3px gaps between its header actions. */
+  gap: 3px;
+  margin-left: auto;
+}
+
+.itemActions > button {
+  width: var(--additional-input-control-size);
+  height: var(--additional-input-control-size);
+  box-sizing: border-box;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.sourceBlock,
+.titleField {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0;
+}
+
+.sourceBlock {
+  margin-top: var(--space-6);
+}
+
+.titleField {
+  margin-top: var(--space-10);
+}
+
+/* Font sizes follow the type scale in designs/web/design-tokens.md. */
+.label {
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  line-height: 11px;
+}
+
+.sourceName,
+.missingSource {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 13px;
+}
+
+.missingSource {
+  color: var(--err);
+}
+
+.sourceKey {
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 11px;
+}
+
+.titleInput {
+  width: 100%;
+  height: var(--additional-input-title-height);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 var(--space-xs);
+  border-color: var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 9.5px;
+}
+
+.preview {
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 10px;
+  margin-top: var(--space-6);
+  white-space: pre-wrap;
+}
+
+.fallback {
+  color: var(--warn);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+}
+
+.empty {
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 11px;
+}
+
+.addSelect {
+  width: 100%;
+}
+
+.addSelect > [role="combobox"] {
+  height: var(--additional-input-add-height);
+  box-sizing: border-box;
+  justify-content: center;
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.addSelectEmpty > [role="combobox"] {
+  background: var(--bg-inset);
+}
+
+.addSelect > [role="combobox"] > span {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--accent);
+}
+
+.addSelect > [role="combobox"] span {
+  color: var(--accent);
+}
+
+.addSelect > [role="combobox"] > svg:last-child {
+  display: none;
+}

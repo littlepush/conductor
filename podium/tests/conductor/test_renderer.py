@@ -16,6 +16,8 @@ from podium.conductor.renderer import (
     PromptAssemblyError,
     configure_prompt_byte_limit,
     describe_format_schema,
+    escape_additional_input_title,
+    render_additional_input,
     render_formatter_prompt,
     render_step_prompt,
 )
@@ -29,10 +31,11 @@ def test_full_three_sections_exact_layout() -> None:
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
-        extra_inputs=[("plan", "方案正文")],
+        extra_inputs=[("plan", "方案正文", "Approved plan")],
     )
     assert prompt == (
-        f"# Current Turn Input\n{USER_INPUT}\n\n# Input Data\n## plan\n方案正文\n\n# What You Are To Do\n{CONFIG}"
+        f"# Current Turn Input\n{USER_INPUT}\n\n# Additional Input: Approved plan\n方案正文"
+        f"\n\n# What You Are To Do\n{CONFIG}"
     )
 
 
@@ -40,10 +43,10 @@ def test_no_readable_inputs_omits_section() -> None:
     """Without readable inputs: the 输入信息 section is omitted entirely (no dangling heading)."""
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG)
     assert prompt == f"# Current Turn Input\n{USER_INPUT}\n\n# What You Are To Do\n{CONFIG}"
-    assert "# Input Data" not in prompt
+    assert "# Additional Input:" not in prompt
     # An explicit empty list is omitted as well
     prompt2 = render_step_prompt(user_input=USER_INPUT, config=CONFIG, extra_inputs=[])
-    assert "# Input Data" not in prompt2
+    assert "# Additional Input:" not in prompt2
 
 
 def test_extra_inputs_multiple_keys_in_declared_order() -> None:
@@ -52,11 +55,11 @@ def test_extra_inputs_multiple_keys_in_declared_order() -> None:
         user_input=USER_INPUT,
         config=CONFIG,
         extra_inputs=[
-            ("plan", "第一份方案\n多行内容\n END_OF_PLAN"),
-            ("report", "报告全文 A"),
+            ("plan", "第一份方案\n多行内容\n END_OF_PLAN", "Plan"),
+            ("report", "报告全文 A", "Report"),
         ],
     )
-    assert prompt.index("## plan") < prompt.index("## report")
+    assert prompt.index("# Additional Input: Plan") < prompt.index("# Additional Input: Report")
     assert "第一份方案\n多行内容\n END_OF_PLAN" in prompt
     assert "报告全文 A" in prompt
 
@@ -67,9 +70,39 @@ def test_input_value_verbatim() -> None:
     passes the given text through verbatim)."""
     final_message = "审查结论：需修改\n\nVERDICT: 需修改"
     prompt = render_step_prompt(
-        user_input=USER_INPUT, config=CONFIG, extra_inputs=[("review-opinion", final_message)]
+        user_input=USER_INPUT,
+        config=CONFIG,
+        extra_inputs=[("review-opinion", final_message, None)],
     )
     assert final_message in prompt
+
+
+def test_additional_input_uses_name_when_title_is_missing() -> None:
+    assert render_additional_input(name="plan.step_response", content="Body") == (
+        "# Additional Input: plan\\.step\\_response\nBody"
+    )
+
+
+def test_empty_additional_input_content_keeps_the_heading() -> None:
+    prompt = render_step_prompt(
+        user_input="Request",
+        config="Act",
+        extra_inputs=[("empty", "", "Empty input")],
+    )
+    assert prompt == (
+        "# Current Turn Input\nRequest\n\n# Additional Input: Empty input\n\n\n# What You Are To Do\nAct"
+    )
+
+
+def test_additional_input_title_escapes_each_ascii_punctuation_character_once() -> None:
+    punctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+    escaped = "".join(f"\\{character}" for character in punctuation)
+    assert escape_additional_input_title(punctuation) == escaped
+    assert escape_additional_input_title("  Plan 中文  ") == "  Plan 中文  "
+    assert (
+        render_additional_input(name="unused", content="Body", prompt_title="Plan [v2]")
+        == "# Additional Input: Plan \\[v2\\]\nBody"
+    )
 
 
 def test_oversize_prompt_names_offending_section() -> None:
@@ -86,8 +119,8 @@ def test_oversize_prompt_names_offending_section() -> None:
         render_step_prompt(user_input="x", config=big)
     assert "what you are to do" in exc_info.value.message
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_step_prompt(user_input="x", config="c", extra_inputs=[("plan", big)])
-    assert "input data" in exc_info.value.message
+        render_step_prompt(user_input="x", config="c", extra_inputs=[("plan", big, None)])
+    assert "additional input" in exc_info.value.message
     # A formatter prompt over the limit also locates the section (the raw content to format)
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_formatter_prompt(
@@ -100,9 +133,9 @@ def test_oversize_prompt_names_offending_section() -> None:
     # Each 400K-char section is itself over the limit: the message names every oversize section
     head = "字" * (400 * 1024)
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_step_prompt(user_input=head, config=head, extra_inputs=[("plan", head)])
+        render_step_prompt(user_input=head, config=head, extra_inputs=[("plan", head, None)])
     assert "total" in exc_info.value.message
-    assert "input data" in exc_info.value.message  # every oversize section is named
+    assert "additional input" in exc_info.value.message  # every oversize section is named
     # The exact boundary under the limit: within 1 MiB returns normally
     ok = render_step_prompt(user_input="字" * 1000, config="c")
     assert len(ok.encode("utf-8")) <= 1024 * 1024

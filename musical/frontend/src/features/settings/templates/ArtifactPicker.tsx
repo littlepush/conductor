@@ -22,37 +22,89 @@ export interface ArtifactPickerProps {
   onChange: (next: string[]) => void;
 }
 
-export function ArtifactPicker({ draft, excludeStepId, values, onChange }: ArtifactPickerProps) {
-  const others = draft.steps.filter((step) => step.id !== excludeStepId);
-  const originalRequirementIsDeclared =
+export interface ArtifactChoice {
+  key: string;
+  label: string;
+  sourceLabel: string;
+  hint?: string;
+}
+
+function readableSourceName(value: string): string {
+  const words = value.replaceAll(/[_-]+/g, " ");
+  return words === "" ? value : `${words[0].toUpperCase()}${words.slice(1)}`;
+}
+
+/** Whether a template already owns the reserved key as a legacy declaration. */
+export function hasDeclaredOriginalRequirement(draft: TemplateDraft): boolean {
+  return (
     (draft.inputs ?? []).includes(ORIGINAL_REQUIREMENT_ARTIFACT) ||
     draft.steps.some((step) =>
       step.outputs.some((entry) => entry.name === ORIGINAL_REQUIREMENT_ARTIFACT),
-    );
-  // key → 显示名：声明条目显示 key 本身，内置条目显示友好名（执行输出 / 提交文本）
-  const keyLabel = new Map<string, string>();
-  const declaredWriter = new Map<string, string>();
+    )
+  );
+}
+
+/** Build the artifact choices shared by prompt inputs and final response. */
+export function buildArtifactChoices(draft: TemplateDraft, excludeStepId: string): ArtifactChoice[] {
+  const others = draft.steps.filter((step) => step.id !== excludeStepId);
+  const choices = new Map<string, ArtifactChoice>();
   for (const step of others) {
     for (const entry of step.outputs) {
-      if (entry.name !== "") {
-        keyLabel.set(entry.name, entry.name);
-        declaredWriter.set(entry.name, step.id);
+      if (entry.name !== "" && !choices.has(entry.name)) {
+        choices.set(entry.name, {
+          key: entry.name,
+          label: entry.name,
+          sourceLabel: `${readableSourceName(step.id)} · ${readableSourceName(entry.name)}`,
+          hint: `from ${step.id}`,
+        });
       }
     }
   }
   for (const option of builtinArtifactOptions(others)) {
-    if (!keyLabel.has(option.key)) keyLabel.set(option.key, option.label);
+    if (!choices.has(option.key)) {
+      const step = others.find((item) => option.key.startsWith(`${item.id}.`));
+      const suffix = step ? option.key.slice(step.id.length + 1) : "";
+      const sourceLabel = step?.type === "for_each" && suffix === "item"
+        ? "Current iteration item"
+        : step?.type === "for_each" && suffix === "index"
+          ? "Current iteration index"
+          : step?.type === "for_each" && suffix === "total"
+            ? "Iteration total"
+            : step
+              ? `${readableSourceName(step.id)} · StepResponse`
+              : option.label;
+      choices.set(option.key, {
+        key: option.key,
+        label: option.label,
+        sourceLabel,
+      });
+    }
   }
   for (const name of draft.inputs ?? []) {
-    keyLabel.set(name, name);
-    declaredWriter.set(name, "Template input");
+    choices.set(name, {
+      key: name,
+      label: name,
+      sourceLabel: `Template input · ${name}`,
+      hint: "from Template input",
+    });
   }
-  if (!originalRequirementIsDeclared) {
-    keyLabel.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Original requirement");
-    declaredWriter.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Turn input");
+  if (!hasDeclaredOriginalRequirement(draft)) {
+    choices.set(ORIGINAL_REQUIREMENT_ARTIFACT, {
+      key: ORIGINAL_REQUIREMENT_ARTIFACT,
+      label: "Original requirement",
+      sourceLabel: "Original requirement · Turn input",
+      hint: "from Turn input",
+    });
   }
+  return [...choices.values()];
+}
+
+export function ArtifactPicker({ draft, excludeStepId, values, onChange }: ArtifactPickerProps) {
+  const choices = buildArtifactChoices(draft, excludeStepId);
+  const keyLabel = new Map(choices.map((choice) => [choice.key, choice.label]));
+  const originalRequirementIsDeclared = hasDeclaredOriginalRequirement(draft);
   const stale = values.filter((key) => !keyLabel.has(key));
-  const available = [...keyLabel.keys()].filter((key) => !values.includes(key));
+  const available = choices.filter((choice) => !values.includes(choice.key));
 
   return (
     <div className={styles.picker}>
@@ -78,10 +130,7 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
         <Select
           className={styles.addSelect}
           value={null}
-          options={available.map((key) => {
-            const writer = declaredWriter.get(key);
-            return { value: key, label: keyLabel.get(key) ?? key, ...(writer ? { hint: `from ${writer}` } : {}) };
-          })}
+          options={available.map((choice) => ({ value: choice.key, label: choice.label, hint: choice.hint }))}
           onChange={(key) => onChange([...values, key])}
           placeholder="add artifact…"
         />

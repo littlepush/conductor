@@ -326,6 +326,42 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 **图标核对留档（2026-10-28，U1）**：用 pencil 对 `conductor-web.pen` 做全文档 icon 节点统计，共 45 个去重图标名，与 `src/components/icons.tsx` 的 `ICON_NAMES` 逐一比对，**双向零差异**（核对方法：pencil `Get` 访问器收集 `type === "icon"` 节点的 `icon` 字段去重排序，与源文件中的 `ICON_NAMES` 常量集合比较）。后续设计稿新增图标时按同法核对。
 
+## S2.11 Visual 执行视图
+
+会话头提供 MESSAGE / VISUAL 切换，状态按会话实例保存在 `instanceUi`。Visual 直接读取 Message 使用的时间线 store，不建立第二套订阅。切换视图不会重启任务或重新创建时间线；草稿、附件、SEND / QUEUE / STOP 继续使用同一 Composer。等待人工输入时不显示 Composer，只显示请求数量与 Open Message；人工回答和会话切换仍在 Message 完成。
+
+地面、晶球与输出块使用透视相机；Messages、Turn info 和 Composer 固定在屏幕坐标中，不随相机移动。运行中的 provider job 在各自执行区域中央显示晶球，Message / Reasoning / Tool 是外围晶球。每个区域最多完整显示 8 个外围对象，超出的消息由 `More outputs` 晶球表示；从记录定位被隐藏的对象时，临时显示该对象和所属 provider。场景提供 Focus、Overview、Fit、Follow live 和键盘对象选择，详情弹窗限制键盘焦点并在关闭后恢复焦点。
+
+### Visual 对象身份
+
+| 对象 | 身份 | 使用规则 |
+| --- | --- | --- |
+| provider 执行 | `server_id + session_id + turn_id + job_id` | 每个 job 是一次实际执行；循环、候选切换和并行不会复用另一个 job 的对象。 |
+| 消息 | `turn_id + job_id + message_id + role + subagent` | `job_id = null` 只用于 turn 级记录或旧数据。相同 `message_id` 出现在不同 job 时仍是不同消息。 |
+| 输出块 | `event_id` | 一个保存的 `message_chunk` 对应一个逻辑块，并用消息身份确定发射者和目标；`block_index` 只表示消息内部位置，不作为全局身份。 |
+| 工具调用 | `turn_id + job_id + tool_call_id` | 同一调用的完整快照更新原对象，不重复增加完成记录。 |
+| 人工请求与回答 | `turn_id + job_id + request_id` | 同一 job 的多个请求分别处理。旧回答没有 `request_id` 时，仅在该 job 只有一个请求的情况下关联；否则保持未关联。 |
+| 产物 | `turn_id + name` | 新版本更新原产物记录，不按版本数量创建多个对象。 |
+| 最终回复 | `turn_id` | 每个 turn 最多一条；Messages 标题区保留固定入口，卡片移出可见区域后仍可打开。 |
+
+实时 event 帧和历史 event 条目都带 job 归属，聚合 message 返回 `job_id`。运行中的 turn 按 `seq` 读取全部事件页；终态与运行中的 turn 都通过 chunks 接口读取最新 512 个真实 `message_chunk`，同时读取不受该数量限制的全部消息身份。历史加载、断线恢复和迟到记录只恢复状态，不播放输出块或卡片移动动画。前端仅在已结束消息的身份不在 chunks 接口的 `identities` 中时显示 `Chunk history unavailable`；不按静默时间、512 个显示上限或聚合正文推测输出块。
+
+### 记录结束规则
+
+- 完整 `message` 事件自带结束事实。流式消息在身份变化、显式 `message_end` 或 `turn_finished` 时结束；进程退出时保存但没有结束事实的消息保持 `ended_at = null`。
+- Messages 仅为真实结束的消息、终态工具调用、已处理或已关闭的人工请求、产物和最终回复增加完成记录。等待中或运行中的对象继续在场景和执行列表显示，不提前创建完成记录。
+- 消息停止输出、界面静默或动画完成都不是结束条件。失败、取消、中断和 `Unresolved` 分别保留真实状态，不改成成功。
+- 重复事件按 `event_id` 忽略；同一消息身份再次结束时合并到原记录，并可用新的结束时间更新 `ended_at`。完成记录按当前 `ended_at` 排序，因此结束时间更新后位置可以变化。同一毫秒内首次到达的新完成记录仍按保存顺序计入未读数。
+
+### Turn info 用量与耗时
+
+- Turn info 只读取当前 `turn.usage`。简单 turn 使用 `turn_finished.usage`；编排 turn 使用 Podium 已汇总的 job usage，不在前端再次累加 `job.usage`。
+- token 总量只计算五个互不重叠的分类：`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`reasoning_output_tokens`。缺少分类表示未上报，不表示 0。只要至少一个分类已上报，合计就显示已知分类之和；分类不完整时在合计旁显示 `PARTIAL USAGE`，已知合计为 0 时显示 `0 · PARTIAL USAGE`。五类全部缺少时显示 `Not reported`。`used`、`size` 和 `cost` 不计入 token 总量。
+- 每个条形图以已上报分类之和为分母，缺失分类不按 0 参与计算。已上报合计为 0 时显示空条，不进行除法。界面不按正文长度、输出块数量或执行时间估算 token。
+- 耗时优先使用保存的 `duration_ms`；终态缺少该字段时使用 `finished_at - started_at`；运行中每秒按 `started_at` 更新。连接中断时停止增加显示值，恢复后根据保存状态重新计算。
+
+阅读位置、跟随状态、未读数、相机、Follow live、选中对象和当前查看的 turn 保存在当前标签页的 `sessionStorage`，关闭实例时删除对应状态。前端最多保留 512 个 Visual 块、同时绘制 96 个飞行块；轨迹按实际端点及 `h = 0.6R`、`g = 30R/s²` 计算。实现与桌面定稿图对应：`S2.11-visual-running.png`、`S2.11.1-visual-waiting.png`。
+
 ## 视觉对比
 
 像素级视觉对比是每里程碑的强制验证（方案 §4.7-4）。工程在 `frontend/visual/`，只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
@@ -347,6 +383,7 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **U7 偏差清单（已确认 2026-10-28，U7）**：S2.6 实测 3.694%（冻结偏差线 4.0%）、S2.7 4.074%（4.4%）、S2.8 3.939%（4.3%）。三目标为「抽屉/面板作为页面状态」的 fixture 态截图：剩余差异 = 页面区 CJK 字形度量噪声（S2 族已确认形态，S2.7 按图幅加权折算与实测吻合）+ 两项设计稿出入（目录树按 api.md §13.1 排序与设计稿行序差异；S2.8 页签设计稿双 "SOURCE" 笔误按 design-spec 实现 PREVIEW/SOURCE）。几何逐项按 PNG 像素扫描定标（树 220 / 代码行距 19 / 行号槽 52 / 终端面板 294 等，全部实测值见 `visual/calibration/u7/README.md` §二）；S2.6/S2.8 包围盒容差 8（基准图画板锚点左 8 / 上 7，同 U6 S2.2 先例，四边实测归因见 §四）。另：**终端面板高 294**——design-spec §二 写 280，S2.7 定稿图实测 294.5（顶部边框 1211 物理 px），按 PNG 像素扫描口径取 294，设计文档内部不一致在此留档；
 - **U8 组件定标（已确认 2026-10-28，U8）**：C-Step_Node 实测地板 11.967%（通过线 = 地板 + 1pp = 12.97%）、C-List_Editor 6.112%（7.11%）。证据见 `visual/calibration/u8/README.md`；上调须走新的偏差清单，不得直接改数值；
 - **U8 偏差清单（已确认 2026-10-28，U8，审阅通过）**：S3.2 实测 1.239%（冻结偏差线 1.5%）、S3.3 3.791%（4.0%，回边弧整改后复测，初测 3.744%）、S3.3.1 9.303%（9.6%）、S3.3.2 8.168%（8.5%）、S3.3.3 10.231%（10.5%）。S3.2 为行名字形度量噪声（S3.1 同版式族）；S3.3 为 15 条边标签 + 7 节点徽章的 9px mono 文字（S2 族同形态）；S3.3.1/2/3 为全矩阵文字密度最高的三张解剖规范图（字段标签 + 注记的 CJK/mono 混排，噪声同形态、文字量 2~2.5 倍）。几何全部按 PNG 像素扫描定标（S3.2 列网右缘与行高 40/行距 15；S3.3 画布底 = bg-inset、网格 88px、节点 190×78 border-strong、小地图块 = border-strong、回边顶部弧；S3.3.3 行高 24/行距 5 pitch 29），检查带逐值配对证据见 `visual/calibration/u8/README.md` §三；S3.3.1/2 底边容差 66/64、S3.3.3 底边容差 22（解剖图列内行距为设计工具逐行手调值，实现按统一表单密度排布的累计差，四边其余锚一致——设计决策已列入「设计债」U9 确认清单）；C-List_Editor 组件图与 S3.3.3 页图行高口径不一致（26/4 vs 24/5，设计稿两处导出不一致），实现走 `--le-*` 变量双口径，同 U6 C-Queue_Row 案；
+- **Issue #270 视觉核对（2026-11-19）**：S3.3.13 实测 3.144%（偏差线 3.45%），C-Additional_Input_Item 实测 3.414%（通过线 4.41%，余量 0.996 个百分点）。页面和组件均通过默认 2px 包围盒检查；页面不设置额外结构容差。空列表按钮使用 `bg-inset`，已有条目下方的按钮使用 `accent-soft`，两种填充色均与定稿图逐像素一致。条目、字段和按钮坐标与定稿图一致，剩余差异集中在文字栅格化和一像素控件边缘。叠层图、逐值坐标与复现命令见 `visual/calibration/issue270-extra-inputs/README.md`；
 - **U8 真机验证（2026-10-28，podium 0.1.0）**：模板与画布端到端 15/15——S3.2 列表 → NEW TEMPLATE 空白画布 → +ADD STEP 加 agent/human 两类节点 → 拖 handle 连转移线 → 模板设置抽屉命名 → SAVE 创建（POST）跳路由显示 · v1 → 列表出现（计数 2/16 · 1/64）→ 重开结构一致 → human 步骤 I/O 页签 marker only → ROUTES + ADD RULE → PUT 保存版本自增 · v2 → 构造环状态栏 ⚠ cycle detected → 加至 17 节点状态栏 ✗ step limit exceeded 且 SAVE 禁用 → 改名撞已存在模板名服务端 409 `template_exists` 在 SAVE FAILED 横幅呈现 → 🗑 行内确认删除后列表移除。证据（脚本 + 截图 + 结果）在 `$HOME/.agents/tmp/u8-e2e/`；整改项：回边改上缘 → 上缘 smoothstep 弧（原与正向边共线不可辨）、环/不可达 warning 排到 otherwise 之前；
 - **U7 真机验证（2026-10-28，podium + zcode）**：文件查看（语法高亮三皮肤 / md PREVIEW·SOURCE / DIFF 仅编辑类 tool_call 进入且内容正确 / 2 MiB 截断提示 / binary 不预览 / 根外置灰带提示）与终端面板（输入回显 / clear / 宽度变化 fit 生效 / exit 复位条 + 新会话重启 / 配色三皮肤联动 / >_ 开关 conductor.panels 服务器级跨刷新保持）20/20 通过；整改项：读文件类 tool_call 标题纳入抽屉入口（FILES 行仍只列改动文件）、zcode 的 title 仅工具名时链接回退相对路径、zcode edit diff 的 JSON 信封解析（`coerceDiffText`）、tool content 嵌套文本块递归提取（`extractChunkText`）。
 - **实施反馈留档（2026-10-28，U6 真机验证）**：declared 等待（模板 human 步骤）的 waiting_request 缺陷已移入「已知缺陷与反馈清单」专门小节（见下），本节不再重复；
@@ -515,14 +552,22 @@ current per-option prompt format.
 
 ### Template rename and validation errors (Issue #227)
 
-Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.
+Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs, the corresponding `extra_input_titles` keys, iterator items, and final response. Explicit output names, prompt titles, and instruction text remain unchanged. References survive saving and reopening.
 
 Validation errors mark the affected nodes and transitions in red, including selected nodes. Warnings use the warning color and do not mark nodes as invalid. The footer lists every error and warning; Next cycles through each list. Locate appears only when the API supplies a usable location. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
+
+### Ordered additional inputs (Issue #270)
+
+Agent, human, and sub-template steps use the same Additional inputs editor in I/O. Add input appends an artifact to the end and focuses its Prompt title field. Each row shows its sequence number, source label, complete artifact key, Prompt title, generated `# Additional Input: <title>` preview, drag handle, Move up, Move down, and Remove actions. Dragging or using the move buttons changes `extra_inputs` order; the title remains attached to its artifact. Removing a row also removes its title.
+
+An empty Prompt title does not write `extra_input_titles` for that artifact. The preview uses the artifact key and shows `Using artifact name. Add a descriptive title.` Saving and reopening, export and import, and an unchanged source round trip preserve order and titles. Switching among agent, human, and sub-template keeps both fields. Switching to for-each or loop-count detector clears both; switching back starts with an empty list. Server validation errors for a title keep the draft, open I/O, and display the server message on the matching title field.
+
+The exact prompt and validation rules are in [the template protocol](../podium/docs/templates.md#3-步骤提示词拼接固定格式作者只写任务指令与附加输入标题). Visual checks cover the agent, human, and sub-template boards, the empty state, fallback title, validation error, reordering, long content, and 390 px layout.
 
 
 ### Editing a sub-template call
 
-In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, use Inputs to select artifacts such as `find_problem.step_response`. `Original requirement` selects the task's initial request through the system key `OriginalRequirement`. A legacy template that already declares an output or template input with that name keeps the declared source and label instead of changing to the system input. Selected contents become shared child input data, so the called template does not need to declare or know parent step names. The current turn input is separate and reaches only the turn's starting execution. Input mapping remains available below Inputs when the called template declares named inputs such as `task`; bind those names to sources such as `each.item`. Configure Consume if the returned StepResponse should be consumed once, connect the step, and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
+In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, use Additional inputs to select artifacts such as `find_problem.step_response`, arrange them, and give each one a Prompt title. `Original requirement` selects the task's initial request through the system key `OriginalRequirement`. A legacy template that already declares an output or template input with that name keeps the declared source and label instead of changing to the system input. Selected contents become ordered shared child materials, so the called template does not need to declare or know parent step names. The current turn input is separate and reaches only the turn's starting execution. Input mapping remains available below Additional inputs when the called template declares named inputs such as `task`; bind those names to sources such as `each.item`. Configure Consume if the returned StepResponse should be consumed once, connect the step, and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
 
 Edit template opens the called template and asks how to handle a modified parent draft. Server rejection preserves the draft and its full error message, including parent compatibility errors. Template names and mappings remain visible when a reference disappears. No-input templates omit empty mappings when saved. Mobile supports the same Basic, I/O and Advanced controls and Template level input declarations.
 

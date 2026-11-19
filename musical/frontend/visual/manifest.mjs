@@ -700,7 +700,7 @@ export const TARGETS = [
     kind: "page",
     hash: "/_dev/page/s3-3-2",
     fixture: "s3-3-2",
-    viewport: { width: 1080, height: 483 },
+    viewport: { width: 1080, height: 760 },
     benchmark: "designs/web/screens/S3.3.2-step-inspector-human.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
@@ -731,6 +731,17 @@ export const TARGETS = [
     bboxTolerance: 31,
   },
   {
+    name: "S3.3.13",
+    kind: "page",
+    hash: "/_dev/page/additional-inputs",
+    viewport: { width: 1440, height: 900 },
+    benchmark: "designs/web/screens/S3.3.13-additional-inputs-editor.png",
+    budget: 0.01,
+    // Issue #270 calibration: 3.144% after matching the empty and populated
+    // Add input colors. The default 2px bounding-box check also passes.
+    deviation: 0.0345,
+  },
+  {
     name: "C-Step_Node",
     kind: "component",
     hash: "/_dev/component/step-node",
@@ -752,6 +763,15 @@ export const TARGETS = [
     // 页图侧走 S3.3.3 目标，同 U6 C-Queue_Row 案）。通过线 = 地板 + 1pp 余量。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     budget: 0.0711,
+  },
+  {
+    name: "C-Additional_Input_Item",
+    kind: "component",
+    hash: "/_dev/component/additional-input-item",
+    benchmark: "designs/web/components/C-Additional_Input_Item.png",
+    // Issue #270 component calibration: 3.414% with exact item and field
+    // bounds. The 4.41% limit stays within the allowed 1pp margin.
+    budget: 0.0441,
   },
   // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
   // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），
@@ -789,10 +809,10 @@ export const TARGETS = [
     bboxTolerance: 80,
   },
   { name: "S3.3.5", kind: "page", hash: "/_dev/page/sub-template", query: "tab=basic", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.5-sub-template-basic.png", budget: 0.01 },
-  { name: "S3.3.6", kind: "page", hash: "/_dev/page/sub-template", query: "tab=io", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.6-sub-template-io.png", budget: 0.01 },
+  { name: "S3.3.6", kind: "page", hash: "/_dev/page/sub-template", query: "tab=io", viewport: { width: 296, height: 890 }, benchmark: "designs/web/screens/S3.3.6-sub-template-io.png", budget: 0.01 },
   { name: "S3.3.7", kind: "page", hash: "/_dev/page/sub-template", query: "tab=advanced", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.7-sub-template-advanced.png", budget: 0.01 },
   { name: "S3.3.10", kind: "page", hash: "/_dev/page/sub-template", query: "tab=transition", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.10-transition-conversation.png", budget: 0.01 },
-  { name: "S3.3.8", kind: "page", hash: "/_dev/page/sub-template", query: "tab=template", viewport: { width: 296, height: 620 }, benchmark: "designs/web/screens/S3.3.8-sub-template-inputs.png", budget: 0.01 },
+  { name: "S3.3.8", kind: "page", hash: "/_dev/page/sub-template", query: "tab=template", viewport: { width: 296, height: 520 }, benchmark: "designs/web/screens/S3.3.8-sub-template-inputs.png", budget: 0.01 },
 ];
 
 // 自身基线回归（visual:self）：八套内置皮肤各自一张基线，存
