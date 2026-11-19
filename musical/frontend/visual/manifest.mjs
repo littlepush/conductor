@@ -731,6 +731,20 @@ export const TARGETS = [
     bboxTolerance: 31,
   },
   {
+    name: "S3.3.13",
+    kind: "page",
+    hash: "/_dev/page/additional-inputs",
+    viewport: { width: 1440, height: 900 },
+    benchmark: "designs/web/screens/S3.3.13-additional-inputs-editor.png",
+    budget: 0.01,
+    // Initial measurement for the Penpot anatomy board: 6.413%. The page uses
+    // the real editor controls for all required states; remaining differences
+    // are font antialiasing and control-edge rendering. Keep 0.6pp margin.
+    deviation: 0.07,
+    // The rendered controls stay within 17px of the board's lower ink bound.
+    bboxTolerance: 20,
+  },
+  {
     name: "C-Step_Node",
     kind: "component",
     hash: "/_dev/component/step-node",
@@ -752,6 +766,15 @@ export const TARGETS = [
     // 页图侧走 S3.3.3 目标，同 U6 C-Queue_Row 案）。通过线 = 地板 + 1pp 余量。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     budget: 0.0711,
+  },
+  {
+    name: "C-Additional_Input_Item",
+    kind: "component",
+    hash: "/_dev/component/additional-input-item",
+    benchmark: "designs/web/components/C-Additional_Input_Item.png",
+    // Initial component measurement: 6.654%. As with C-List_Editor, text and
+    // one-pixel borders dominate the small image, so keep about 1pp margin.
+    budget: 0.077,
   },
   // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
   // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），

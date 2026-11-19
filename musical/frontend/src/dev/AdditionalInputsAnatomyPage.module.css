@@ -1,0 +1,308 @@
+/* Positions and dimensions in this file come from the S3.3.13 and
+ * C / Additional Input Item Penpot boards exported at 1×. */
+.page,
+.componentSheet {
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+}
+
+.page {
+  width: 1440px;
+  height: 900px;
+  padding: 28px 40px;
+}
+
+.page h1,
+.componentSheet h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.promptFormat {
+  position: absolute;
+  top: 28px;
+  right: 40px;
+  display: flex;
+  width: 280px;
+  height: 42px;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--space-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-mono);
+}
+
+.promptFormat strong {
+  color: var(--accent);
+  font-size: 9px;
+}
+
+.promptFormat code {
+  color: var(--text-primary);
+  font-size: 10px;
+}
+
+.panel {
+  position: absolute;
+  top: 128px;
+  height: 732px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.desktopPanel {
+  left: 40px;
+  width: 380px;
+}
+
+.statesPanel {
+  left: 454px;
+  width: 526px;
+}
+
+.narrowPanel {
+  left: 1014px;
+  width: 386px;
+}
+
+.sectionHeading {
+  position: absolute;
+  top: -23px;
+  left: 0;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.panelHeader,
+.narrowHeader {
+  height: 46px;
+  box-sizing: border-box;
+  padding: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.narrowHeader {
+  font-family: var(--font-mono);
+  letter-spacing: 1px;
+}
+
+.narrowHeader span {
+  float: right;
+}
+
+.panelBody,
+.statesBody {
+  padding: 14px 17px;
+}
+
+.tabs {
+  display: grid;
+  height: 34px;
+  grid-template-columns: repeat(3, 1fr);
+  overflow: hidden;
+  box-sizing: border-box;
+  align-items: center;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  color: var(--text-dim);
+  font-size: 10px;
+  text-align: center;
+}
+
+.tabs strong {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.editorLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 18px 0 var(--space-md);
+  font-size: 11px;
+}
+
+.editorLabel span {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.mapping {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: 18px;
+  font-size: 11px;
+}
+
+.mapping span {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.mapping code {
+  height: 36px;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.note {
+  margin: 20px 0 0;
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.statesBody {
+  position: relative;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.stateBlock {
+  position: absolute;
+  right: 17px;
+  left: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  padding-bottom: var(--space-md);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+
+.stateBlock:nth-child(1) {
+  top: 17px;
+  height: 100px;
+}
+
+.stateBlock:nth-child(2) {
+  top: 117px;
+  height: 204px;
+}
+
+.stateBlock:nth-child(3) {
+  top: 321px;
+  height: 126px;
+}
+
+.stateBlock:nth-child(4) {
+  top: 447px;
+  height: 268px;
+  border-bottom: 0;
+}
+
+.emptyEditor > div {
+  gap: var(--space-md);
+}
+
+.stateEditor > div > div:last-child,
+.componentEditor > div > div:last-child {
+  display: none;
+}
+
+.errorEditor [role="group"] {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.errorEditor [role="group"] > :first-child,
+.errorEditor [role="group"] > :nth-child(2),
+.errorEditor [role="group"] > :last-child {
+  display: none;
+}
+
+.narrowContinuation {
+  height: 96px;
+  box-sizing: border-box;
+  margin-top: 46px;
+  padding-top: 16px;
+  background: var(--bg-inset);
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.componentSheet {
+  width: 720px;
+  height: 500px;
+  padding: 18px 24px;
+  border: 1px solid var(--border-strong);
+}
+
+.componentSheet h1 {
+  font-size: 20px;
+}
+
+.componentSheet > p {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.componentLabels {
+  position: absolute;
+  top: 78px;
+  left: 24px;
+  display: grid;
+  width: 672px;
+  grid-template-columns: repeat(2, 320px);
+  column-gap: 32px;
+  row-gap: 187px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.componentLabels strong:nth-child(3) {
+  color: var(--warn);
+}
+
+.componentLabels strong:nth-child(4) {
+  color: var(--err);
+}
+
+.componentEditor {
+  position: absolute;
+  top: 98px;
+  left: 24px;
+  width: 672px;
+}
+
+.componentEditor > div > div:first-child {
+  display: grid;
+  grid-template-columns: repeat(2, 320px);
+  column-gap: 32px;
+  row-gap: 49px;
+}

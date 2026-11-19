@@ -121,6 +121,13 @@ export const router = createHashRouter([
             return { Component: S333AnatomyPage };
           },
         },
+        {
+          path: "_dev/page/additional-inputs",
+          lazy: async () => {
+            const { AdditionalInputsAnatomyPage } = await import("./dev/AdditionalInputsAnatomyPage");
+            return { Component: AdditionalInputsAnatomyPage };
+          },
+        },
       ]
     : []),
 ]);

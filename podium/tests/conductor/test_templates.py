@@ -648,7 +648,15 @@ def test_extra_input_titles_are_checked_at_template_write() -> None:
     validate_template(valid)
     validate_template(make_body(step_a={"extra_inputs": ["a.step_response"]}))
 
-    for title in ("", "  ", "two\nlines", "two\u2028lines", "tab\there"):
+    for title in (
+        "",
+        "  ",
+        "two\nlines",
+        "two\u2028lines",
+        "tab\there",
+        "left\u202ato right",
+        "isolate\u2066text",
+    ):
         body = make_body(
             step_a={
                 "extra_inputs": ["a.step_response"],

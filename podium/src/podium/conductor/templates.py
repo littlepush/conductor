@@ -192,7 +192,8 @@ def _is_valid_prompt_title(value: Any) -> bool:
         isinstance(value, str)
         and value.strip() != ""
         and all(
-            character not in {"\u2028", "\u2029"} and unicodedata.category(character) != "Cc"
+            character not in {"\u2028", "\u2029"}
+            and unicodedata.category(character) not in {"Cc", "Cf"}
             for character in value
         )
     )
