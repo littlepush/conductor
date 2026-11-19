@@ -100,6 +100,27 @@ async def test_create_session_validation_400(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_session_removes_row_when_first_turn_publish_fails(
+    podium_config, monkeypatch
+) -> None:
+    """A first-turn failure must not leave a session without any turns."""
+
+    async def fail_publish(**_kwargs: object) -> None:
+        raise RuntimeError("test first-turn failure")
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        monkeypatch.setattr(pod.turn_manager, "publish_turn", fail_publish)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp,
+        ):
+            assert resp.status == 500
+        rows, total = await pod.store.list_sessions(50, 0)
+        assert rows == []
+        assert total == 0
+
+
+@pytest.mark.asyncio
 async def test_create_session_workdir_tilde_expanded(podium_config, tmp_path, monkeypatch) -> None:
     """workdir 支持 ~ 写法：入口处展开为绝对路径再校验和入库（Issue #37）。"""
     target = tmp_path / "real-workdir"

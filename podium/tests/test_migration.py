@@ -1102,17 +1102,17 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_v27_migration_adds_input_storage_and_preserves_artifacts(tmp_path: Path) -> None:
-    path = tmp_path / "v26.db"
+async def test_v28_migration_adds_input_storage_and_preserves_artifacts(tmp_path: Path) -> None:
+    path = tmp_path / "v27.db"
 
-    schema_v26 = _SCHEMA_SQL
+    schema_v27 = _SCHEMA_SQL
     schema_changes = (
         (
             """    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
-    -- schema v27: the exact source of this turn's startup input. NULL means
+    -- schema v28: the exact source of this turn's startup input. NULL means
     -- the row predates the source protocol.
     input_source      TEXT,
-    -- schema v27: the turn whose startup blocks are the task's unchanged
+    -- schema v28: the turn whose startup blocks are the task's unchanged
     -- original requirement. NULL on old and non-orchestration rows.
     original_requirement_turn_id TEXT
 """,
@@ -1126,13 +1126,13 @@ async def test_v27_migration_adds_input_storage_and_preserves_artifacts(tmp_path
         ),
         (
             """    consumed_at      TEXT,
-    -- schema v27: the turn that owns the source blocks of a built-in artifact.
+    -- schema v28: the turn that owns the source blocks of a built-in artifact.
     source_turn_id    TEXT,
 """,
             "    consumed_at      TEXT,\n",
         ),
         (
-            """-- schema v27: the paths selected when an orchestration turn starts. The
+            """-- schema v28: the paths selected when an orchestration turn starts. The
 -- receiving activation is written once after the first agent on that path is
 -- known; provider retries reuse the same activation.
 CREATE TABLE IF NOT EXISTS turn_startup_paths (
@@ -1152,31 +1152,34 @@ CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
         ),
         (
             """    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
-    -- schema v27: user / system for new rows; NULL on rows queued before v27.
+    -- schema v28: user / system for new rows; NULL on rows queued before v28.
     input_source    TEXT
 """,
             "    auto_choose_enabled INTEGER NOT NULL DEFAULT 0\n",
         ),
     )
     for current, previous in schema_changes:
-        assert schema_v26.count(current) == 1
-        schema_v26 = schema_v26.replace(current, previous, 1)
+        assert schema_v27.count(current) == 1
+        schema_v27 = schema_v27.replace(current, previous, 1)
 
     async with aiosqlite.connect(path) as conn:
-        await conn.executescript(schema_v26)
-        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '26')")
+        await conn.executescript(schema_v27)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '27')")
         await conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, content, created_at,"
             " version, consume) VALUES ('tn_old', 'cs_old', 'plan', 'jb_old', 'saved',"
             " 'now', 'version-old', 'always')"
         )
         await conn.commit()
+        assert "request_id" in await _columns(conn, "messages")
+        assert "input_source" not in await _columns(conn, "turns")
+        assert "original_requirement_turn_id" not in await _columns(conn, "turns")
 
     migrated = Database(path)
     await migrated.connect()
     try:
         await migrated.init_schema()
-        assert await read_schema_version(path) == SCHEMA_VERSION == 27
+        assert await read_schema_version(path) == SCHEMA_VERSION == 28
         assert {"input_source", "original_requirement_turn_id"} <= set(
             await _columns(migrated.connection, "turns")
         )
@@ -1198,6 +1201,45 @@ CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
                 )
             ).fetchall()
         }
+        store = Store(migrated.connection, migrated.txn_connection)
+        await store.insert_session(
+            session_id="cs_new",
+            default_workdir="/work",
+            created_at="now",
+        )
+        await store.insert_turn(
+            turn_id="tn_new",
+            session_id="cs_new",
+            provider="codex",
+            agent=None,
+            workdir="/work",
+            prompt_blocks=[{"type": "text", "text": "new task"}],
+            status="pending",
+            created_at="now",
+            mode="orchestrated",
+            original_requirement_turn_id="tn_new",
+            startup_paths=[["entry"]],
+        )
+        inserted_turn = await store.get_turn("tn_new")
+        assert inserted_turn is not None
+        assert inserted_turn["input_source"] == "user"
+        assert inserted_turn["original_requirement_turn_id"] == "tn_new"
+        async with migrated.connection.execute(
+            "SELECT job_id, source_turn_id FROM artifacts"
+            " WHERE turn_id = 'tn_new' AND name = 'OriginalRequirement'"
+        ) as cursor:
+            assert tuple(await cursor.fetchone()) == (None, "tn_new")
+        await store.insert_queued_task(
+            queue_id="qu_new",
+            session_id="cs_new",
+            workdir="/work",
+            prompt_blocks=[{"type": "text", "text": "queued task"}],
+            created_at="now",
+            input_source="system",
+        )
+        queued = await store.get_queued_task("qu_new")
+        assert queued is not None
+        assert queued["input_source"] == "system"
         await migrated.init_schema()
     finally:
         await migrated.close()

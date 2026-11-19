@@ -31,6 +31,8 @@ NULL on old rows (a tool call without a subagent attribution), a
 non-destructive migration.
 Schema v27 adds messages.request_id so a human answer can refer to the exact
 agent request it resolves. Existing messages keep NULL.
+Schema v28 stores turn input sources and startup paths, and permits the
+system-managed original requirement artifact to have no producing job.
 
 This module only handles connecting, creating tables, and migrations; the
 business table reads and writes belong to the store repository layer (the
@@ -50,7 +52,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -116,10 +118,10 @@ CREATE TABLE IF NOT EXISTS turns (
     -- schema v7: the resolved model of a single turn (NULL = unspecified; orchestration turns always NULL, Issue #21)
     model             TEXT,
     auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
-    -- schema v27: the exact source of this turn's startup input. NULL means
+    -- schema v28: the exact source of this turn's startup input. NULL means
     -- the row predates the source protocol.
     input_source      TEXT,
-    -- schema v27: the turn whose startup blocks are the task's unchanged
+    -- schema v28: the turn whose startup blocks are the task's unchanged
     -- original requirement. NULL on old and non-orchestration rows.
     original_requirement_turn_id TEXT
 );
@@ -242,7 +244,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     consume          TEXT NOT NULL DEFAULT 'always',
     consumed_cohort  TEXT,
     consumed_at      TEXT,
-    -- schema v27: the turn that owns the source blocks of a built-in artifact.
+    -- schema v28: the turn that owns the source blocks of a built-in artifact.
     source_turn_id    TEXT,
     UNIQUE (turn_id, name)
 );
@@ -276,7 +278,7 @@ CREATE TABLE IF NOT EXISTS job_activations (
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(turn_id, target_step_id);
 
--- schema v27: the paths selected when an orchestration turn starts. The
+-- schema v28: the paths selected when an orchestration turn starts. The
 -- receiving activation is written once after the first agent on that path is
 -- known; provider retries reuse the same activation.
 CREATE TABLE IF NOT EXISTS turn_startup_paths (
@@ -346,7 +348,7 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     -- schema v7: the resolved model (single tasks; NULL for orchestration tasks, Issue #21)
     model           TEXT,
     auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
-    -- schema v27: user / system for new rows; NULL on rows queued before v27.
+    -- schema v28: user / system for new rows; NULL on rows queued before v28.
     input_source    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
@@ -566,10 +568,10 @@ INSERT INTO templates_v17(name, body_json, created_at, updated_at)
 SELECT name, body_json, created_at, updated_at FROM templates
 """
 
-# v26 -> v27 rebuilds artifacts because the built-in OriginalRequirement row
+# v27 -> v28 rebuilds artifacts because the built-in OriginalRequirement row
 # has no producing job. SQLite cannot remove a NOT NULL constraint in place.
-_ARTIFACTS_V27_NEW_SQL = """
-CREATE TABLE artifacts_v27 (
+_ARTIFACTS_V28_NEW_SQL = """
+CREATE TABLE artifacts_v28 (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     turn_id          TEXT NOT NULL,
     session_id       TEXT NOT NULL,
@@ -589,8 +591,8 @@ CREATE TABLE artifacts_v27 (
 )
 """
 
-_ARTIFACTS_V27_COPY_SQL = """
-INSERT INTO artifacts_v27(
+_ARTIFACTS_V28_COPY_SQL = """
+INSERT INTO artifacts_v28(
     id, turn_id, session_id, name, job_id, formatted, format_json,
     update_mode, content, created_at, version, consume, consumed_cohort,
     consumed_at, source_turn_id
@@ -1006,7 +1008,7 @@ class Database:
             pass
         if version is not None and version < 26:
             await self._add_column_if_missing("template_write_operations", "result_json", "TEXT")
-        if version is not None and version < 27:
+        if version is not None and version < 28:
             await self._add_column_if_missing("turns", "input_source", "TEXT")
             await self._add_column_if_missing("turns", "original_requirement_turn_id", "TEXT")
             await self._add_column_if_missing("queued_tasks", "input_source", "TEXT")
@@ -1019,10 +1021,10 @@ class Database:
             if needs_artifact_rebuild:
                 await conn.execute("BEGIN IMMEDIATE")
                 try:
-                    await conn.execute(_ARTIFACTS_V27_NEW_SQL)
-                    await conn.execute(_ARTIFACTS_V27_COPY_SQL)
+                    await conn.execute(_ARTIFACTS_V28_NEW_SQL)
+                    await conn.execute(_ARTIFACTS_V28_COPY_SQL)
                     await conn.execute("DROP TABLE artifacts")
-                    await conn.execute("ALTER TABLE artifacts_v27 RENAME TO artifacts")
+                    await conn.execute("ALTER TABLE artifacts_v28 RENAME TO artifacts")
                     await conn.execute("COMMIT")
                 except BaseException:
                     await conn.execute("ROLLBACK")

@@ -27,6 +27,7 @@ from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
 from podium.conductor.subtemplate import TemplateRefMissing
 from podium.ids import new_session_id, now_ts
 from podium.llm_title import schedule_session_title
+from podium.store import Store
 from podium.turn_manager import InvalidPromptBlock, StagingFileMissing
 from podium.uploads import UploadNameConflict, UploadStore
 
@@ -51,6 +52,11 @@ async def create_session(request: web.Request) -> web.Response:
     if err is not None:
         return err
     blocks = params["blocks"]
+    template_row = None
+    if params["conductor_template"]:
+        template_row = await store.get_template(params["conductor_template"])
+        if template_row is None:
+            return not_found(f"template not found: {params['conductor_template']}")
     try:
         session_id = new_session_id()
         await store.insert_session(
@@ -61,30 +67,31 @@ async def create_session(request: web.Request) -> web.Response:
             default_model=params["model"],
             created_at=now_ts(),
         )
-        if params["conductor_template"]:
-            # Orchestration publish: the provider may be omitted (each agent step declares its
-            # own provider, enforced at write time; publishing does not validate templates, Issue #201)
-            template_row = await store.get_template(params["conductor_template"])
-            if template_row is None:
-                return not_found(f"template not found: {params['conductor_template']}")
-            ctx = await turn_manager.publish_orchestrated_turn(
-                session_id=session_id,
-                workdir=workdir,
-                prompt_blocks=blocks,
-                template_row=template_row,
-                default_provider=params["provider"],
-                auto_choose_enabled=params["auto_choose_enabled"],
-            )
-        else:
-            ctx = await turn_manager.publish_turn(
-                session_id=session_id,
-                provider=params["provider"],
-                workdir=workdir,
-                prompt_blocks=blocks,
-                agent=params["agent"],
-                thought_level=params["thought_level"],
-                model=params["model"],
-            )
+        try:
+            if params["conductor_template"]:
+                # Orchestration publish: the provider may be omitted (each agent step declares its
+                # own provider, enforced at write time; publishing does not validate templates, Issue #201)
+                ctx = await turn_manager.publish_orchestrated_turn(
+                    session_id=session_id,
+                    workdir=workdir,
+                    prompt_blocks=blocks,
+                    template_row=template_row,
+                    default_provider=params["provider"],
+                    auto_choose_enabled=params["auto_choose_enabled"],
+                )
+            else:
+                ctx = await turn_manager.publish_turn(
+                    session_id=session_id,
+                    provider=params["provider"],
+                    workdir=workdir,
+                    prompt_blocks=blocks,
+                    agent=params["agent"],
+                    thought_level=params["thought_level"],
+                    model=params["model"],
+                )
+        except BaseException:
+            await _remove_incomplete_session(store, session_id)
+            raise
     except (InvalidPromptBlock, StagingFileMissing) as exc:
         return bad_request(str(exc))
     except TemplateRefMissing as exc:
@@ -121,6 +128,14 @@ async def create_session(request: web.Request) -> web.Response:
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
     )
+
+
+async def _remove_incomplete_session(store: Store, session_id: str) -> None:
+    """Remove a just-created session when first-turn publication wrote no turn."""
+    try:
+        await store.delete_session_if_empty(session_id)
+    except Exception:
+        logger.exception("failed to remove incomplete session %s", session_id)
 
 
 async def list_sessions(request: web.Request) -> web.Response:

@@ -444,6 +444,22 @@ class Store:
         )
         await self._commit()
 
+    async def delete_session_if_empty(self, session_id: str) -> bool:
+        """Delete a session only when no turn has been written for it.
+
+        Session creation writes the session before publishing its required
+        first turn. If publication fails before the turn insert, this method
+        removes only that incomplete session. A session with any turn is
+        preserved so a later publication error cannot delete accepted work.
+        """
+        cursor = await self._conn.execute(
+            "DELETE FROM sessions WHERE session_id = ?"
+            " AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = ?)",
+            (session_id, session_id),
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
         """Take the session row by id (None when absent; for the detail endpoint and the default value fallback)."""
         async with self._conn.execute(
