@@ -278,19 +278,25 @@ async def test_agent_prompt_failure_releases_job_position(
 async def test_formatter_prompt_failure_releases_job_position(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A rejected formatter prompt keeps the preceding agent job as the latest job."""
+    """A full formatter prompt rejected after hint injection keeps the prior job latest."""
     positions: list[_JobPosition] = []
+    checked_prompts: list[str] = []
     original_reserve = _JobPosition.reserve
 
     def record_reservation(position: _JobPosition, step_id: str) -> Any:
         positions.append(position)
         return original_reserve(position, step_id)
 
-    def reject_formatter_prompt(**_kwargs: Any) -> str:
-        raise PromptAssemblyError("too large")
+    def reject_complete_formatter_prompt(prompt: str) -> None:
+        checked_prompts.append(prompt)
+        if "* Job number in this turn: 2" in prompt:
+            assert "* Previous job in this turn: a" in prompt
+            raise PromptAssemblyError("too large after environment hint")
 
     monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
-    monkeypatch.setattr("podium.conductor.engine.render_formatter_prompt", reject_formatter_prompt)
+    monkeypatch.setattr(
+        "podium.conductor.engine.ensure_prompt_size", reject_complete_formatter_prompt
+    )
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -317,6 +323,7 @@ async def test_formatter_prompt_failure_releases_job_position(
     assert positions[0] is positions[1]
     assert positions[1].seq == 1
     assert positions[1].step_id == "a"
+    assert len(checked_prompts) == 2
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [(job["seq"], job["kind"]) for job in jobs] == [(1, "step")]
 

@@ -3336,6 +3336,7 @@ class Engine:
                 job_number=reservation.seq,
                 previous_job_step_id=reservation.previous_step_id,
             )
+            ensure_prompt_size("".join(str(block.get("text", "")) for block in job_prompt_blocks))
             job_id = new_job_id()
             formatter_job_number = reservation.seq
             formatter_previous_job_step_id = reservation.previous_step_id
