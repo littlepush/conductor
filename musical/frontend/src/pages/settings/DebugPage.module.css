@@ -1,0 +1,213 @@
+/* S3.9 设置 - Debug（designs/web/screens/S3.9-settings-debug.png，
+   S3.9.1-debug-states.png）。版式两档：默认 = 整页（输入框固定宽 535，
+   SAVE / RESET 独占一行靠右）；.compact = S3.9.1 状态画板的窄面板
+   （按钮与输入同一行，间距取值按画板逐区扫描）。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.loadError {
+  margin-top: 16px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--err);
+}
+
+.section {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.sectionLabel {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+}
+
+.dirRow {
+  margin-top: 26px;
+  display: flex;
+  align-items: baseline;
+  max-width: 100%;
+}
+
+/* 行首缩进 14 + 列宽 162 对应定稿图标签列（值从内容左边距 +176 开始） */
+.dirLabel {
+  flex-shrink: 0;
+  padding-left: 14px;
+  width: 176px;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dirValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.fieldLabel {
+  margin-top: 20px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.inputRow {
+  margin-top: 4px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+/* 输入框固定宽 535 对应定稿图页版面；候选浮层绝对定位在输入下方，
+   宽度跟随输入（画板中浮层与输入同宽） */
+.fieldArea {
+  position: relative;
+  width: 535px;
+  max-width: 100%;
+  align-self: flex-start;
+}
+
+.actions {
+  margin-top: 12px;
+  display: flex;
+  gap: 16px;
+}
+
+.startupRow {
+  margin-top: 27px;
+}
+
+.note {
+  margin-top: 22px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+/* ---------- 目录候选浮层（S3.9.1 CANDIDATES 定稿：无组头无脚注，只有行；
+   在文档流里展开，把下方启动目录行往下推，不遮挡） ---------- */
+
+.completion {
+  margin-top: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.completionScroll {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+}
+
+.completionRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.completionRow.active {
+  background: var(--accent-soft);
+}
+
+.folderIcon {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.rowName {
+  flex-shrink: 0;
+  /* 定稿图目录名列宽（行内容左边距起 ~86px 后接完整路径列） */
+  width: 86px;
+  font-weight: 700;
+}
+
+.rowPath {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+/* ---------- compact：S3.9.1 状态画板的窄面板版式（间距按画板逐区扫描，
+   与整页版式不同：画板中段更疏、Directory→输入更紧） ---------- */
+
+.compact {
+  margin-top: 14px;
+}
+
+.compact .dirRow {
+  margin-top: 14px;
+}
+
+.compact .fieldLabel {
+  margin-top: 34px;
+}
+
+.compact .inputRow {
+  margin-top: 0;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.compact .fieldArea {
+  flex: 1;
+  width: auto;
+  align-self: auto;
+}
+
+.compact .actions {
+  margin-top: 0;
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+.compact .startupRow {
+  margin-top: 30px;
+}
+
+.compact .note {
+  margin-top: 18px;
+}

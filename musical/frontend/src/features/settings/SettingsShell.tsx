@@ -13,7 +13,8 @@ import styles from "./SettingsShell.module.css";
 
 // S3 设置中心外壳（designs/web/screens/S3-settings.png）：
 // 左导航常驻全系列（APPEARANCE / SERVERS / TEMPLATES / PROVIDERS / STORAGE /
-// STATISTICS / ABOUT，走查批 G13 每项配图标、G18 新增 STATISTICS 项），
+// STATISTICS / EXTENSIONS / DEBUG / ABOUT，走查批 G13 每项配图标、G18 新增
+// STATISTICS 项、work item #271 在 ABOUT 前新增 DEBUG 项），
 // 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。
 // 例外：S3.3 编排画布子路由全幅呈现（画布自带顶栏与 Inspector，见组件内注释）。
 
@@ -32,6 +33,7 @@ const NAV_ITEMS = [
   { key: "storage", label: "STORAGE", icon: "database" },
   { key: "statistics", label: "STATISTICS", icon: "chart-column" },
   { key: "extensions", label: "EXTENSIONS", icon: "blocks" },
+  { key: "debug", label: "DEBUG", icon: "terminal" },
   { key: "about", label: "ABOUT", icon: "info" },
 ] as const;
 

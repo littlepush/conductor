@@ -34,6 +34,8 @@ export const FIXTURE_NAMES = [
   "s3-3-1",
   "s3-3-2",
   "s3-3-3",
+  "s3-9",
+  "s3-9-1",
   "extensions",
   "m-home",
   "m-console",

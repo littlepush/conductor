@@ -47,6 +47,8 @@ export const queryKeys = {
   lastSelected: (serverId: string) => [serverId, "last-selected"] as const,
   /** 用量统计（S3.7；daily_days 参与键，7d/30d 切换即换缓存） */
   stats: (serverId: string, dailyDays: 7 | 30) => [serverId, "stats", dailyDays] as const,
+  /** webroot 设置（S3.9 Debug；GET / PUT /api/settings/webroot） */
+  webroot: (serverId: string) => [serverId, "settings", "webroot"] as const,
   /** 列目录（文件查看抽屉；path 参与键） */
   fsList: (serverId: string, sessionId: string, path: string) =>
     [serverId, "sessions", sessionId, "fs", path] as const,

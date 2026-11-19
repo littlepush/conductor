@@ -411,6 +411,14 @@ export interface HealthInfo {
   baton_version: string;
 }
 
+/** GET / PUT /api/settings/webroot 响应（api.md §12.5）：当前静态目录与启动目录。 */
+export interface WebrootSettings {
+  /** 当前提供静态文件的目录（进程内生效，重启后回到启动目录）。 */
+  path: string;
+  /** 启动目录：进程内不变，Reset 把它作为普通 path 再次提交。 */
+  startup_path: string;
+}
+
 /** provider 清单条目（api.md §6：轻量汇总，不触发采集）。 */
 export interface ProviderSummary {
   provider: string;

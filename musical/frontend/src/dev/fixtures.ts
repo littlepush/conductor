@@ -21,6 +21,7 @@ import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { useOpenedSessionsStore } from "../stores/openedSessions";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
 import type { ServersPageFixture } from "../pages/settings/ServersPage";
+import type { DebugFixture } from "../pages/settings/DebugPage";
 import {
   FIXTURE_CANVAS_METADATA,
   FIXTURE_DEMO_BODY,
@@ -1819,6 +1820,22 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   "s3-3-3": () => ({
     data: { health: FIXTURE_HEALTH_U4, anatomy: null },
     apply: seedServersU4,
+  }),
+  // ---------- S3.9 Debug（designs/web/screens/S3.9-settings-debug.png；work item #271） ----------
+  "s3-9": () => ({
+    data: {
+      health: FIXTURE_HEALTH,
+      webroot: {
+        path: "/Applications/Conductor.app/Contents/Resources/musical",
+        startup_path: "/Applications/Conductor.app/Contents/Resources/musical",
+      },
+    } satisfies DebugFixture,
+    apply: seedServers,
+  }),
+  // S3.9.1 四态解剖壳（#/_dev/page/s3-9）：面板数据静态写在组件里，
+  // fixture 只提供外壳顶栏数据并保证截图确定性
+  "s3-9-1": () => ({
+    data: { health: FIXTURE_HEALTH },
   }),
 };
 

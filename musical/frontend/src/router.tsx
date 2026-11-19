@@ -13,6 +13,7 @@ import { StoragePage } from "./pages/settings/StoragePage";
 import { StatisticsPage } from "./pages/settings/StatisticsPage";
 import { ExtensionsPage } from "./pages/settings/ExtensionsPage";
 import { AboutPage } from "./pages/settings/AboutPage";
+import { DebugPage } from "./pages/settings/DebugPage";
 
 // hash 路由表：界面内部全部用 #/ 路径（不会发给服务器，
 // 所以 podium 侧不需要任何单页应用路径回退）。
@@ -57,6 +58,8 @@ export const router = createHashRouter([
           // 走查批 G18：服务器侧统计自 STORAGE 拆出，独立 STATISTICS 页
           { path: "statistics", element: <StatisticsPage /> },
           { path: "extensions", element: <ExtensionsPage /> },
+          // S3.9：临时切换 Web UI 静态目录（work item #271；只在桌面设置里，移动端无入口）
+          { path: "debug", element: <DebugPage /> },
           { path: "about", element: <AboutPage /> },
         ],
       },
@@ -119,6 +122,13 @@ export const router = createHashRouter([
           lazy: async () => {
             const { S333AnatomyPage } = await import("./dev/S33AnatomyPage");
             return { Component: S333AnatomyPage };
+          },
+        },
+        {
+          path: "_dev/page/s3-9",
+          lazy: async () => {
+            const { S39AnatomyPage } = await import("./dev/S39AnatomyPage");
+            return { Component: S39AnatomyPage };
           },
         },
         {

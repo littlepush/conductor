@@ -1,0 +1,87 @@
+/* S3.9.1 四态解剖壳版式（#/_dev/page/s3-9）：2×2 面板网格，位置与间距
+   按定稿图 PNG 扫描（面板 680×400，页边距 28，列距 24，行距 44）。
+   面板底 = --bg-base + 1px --border-subtle 描边，圆角 6；
+   画板外框浅灰 #e8e9ea 为定稿图底色，实现取固定值复刻。 */
+
+.sheet {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: #e8e9ea;
+  padding: 28px;
+  display: grid;
+  grid-template-columns: 680px 680px;
+  grid-template-rows: 400px 400px;
+  column-gap: 24px;
+  row-gap: 44px;
+  overflow: hidden;
+}
+
+.panel {
+  position: relative;
+  box-sizing: border-box;
+  padding: 16px 20px 20px;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.panelHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.ok {
+  background: var(--accent);
+}
+
+.info {
+  background: var(--info);
+}
+
+.warn {
+  background: var(--warn);
+}
+
+.err {
+  background: var(--err);
+}
+
+.panelLabel {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+/* SAVED 态右下角的保存轻提示：样式与全局 toast（components/Toast）同一
+   规格——bg-elevated 底 + border-strong 描边 + 外投影 + ✓ accent + 12px 文字，
+   位置按定稿图取面板内右 20 / 下 16。 */
+.toast {
+  position: absolute;
+  right: 20px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.toastIcon {
+  color: var(--accent);
+}
