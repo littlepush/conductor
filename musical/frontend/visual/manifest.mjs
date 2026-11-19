@@ -737,10 +737,9 @@ export const TARGETS = [
     viewport: { width: 1440, height: 900 },
     benchmark: "designs/web/screens/S3.3.13-additional-inputs-editor.png",
     budget: 0.01,
-    // Issue #270 calibration: 4.314% after matching the board geometry with
-    // the default 2px bounding-box check. The archived diff contains only
-    // text rasterization and one-pixel control-edge differences.
-    deviation: 0.048,
+    // Issue #270 calibration: 3.144% after matching the empty and populated
+    // Add input colors. The default 2px bounding-box check also passes.
+    deviation: 0.0345,
   },
   {
     name: "C-Step_Node",
@@ -771,8 +770,8 @@ export const TARGETS = [
     hash: "/_dev/component/additional-input-item",
     benchmark: "designs/web/components/C-Additional_Input_Item.png",
     // Issue #270 component calibration: 3.414% with exact item and field
-    // bounds. The limit is the measured result plus the required 1pp margin.
-    budget: 0.0442,
+    // bounds. The 4.41% limit stays within the allowed 1pp margin.
+    budget: 0.0441,
   },
   // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
   // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），

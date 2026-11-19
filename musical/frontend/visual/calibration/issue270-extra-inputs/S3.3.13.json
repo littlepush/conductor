@@ -1,10 +1,10 @@
 {
   "benchmark": "designs/web/screens/S3.3.13-additional-inputs-editor.png",
-  "ratio": 0.04314,
-  "diffCount": 55910,
+  "ratio": 0.03144,
+  "diffCount": 40745,
   "budget": 0.01,
-  "deviation": 0.048,
+  "deviation": 0.0345,
   "structure": "pass",
   "threshold": 0.1,
-  "archivedAt": "2026-11-19T02:41:40.766Z"
+  "archivedAt": "2026-11-19T02:53:27.821Z"
 }

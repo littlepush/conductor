@@ -176,7 +176,9 @@ export function AdditionalInputsEditor({
         })}
       </div>
       <Select
-        className={styles.addSelect}
+        className={
+          values.length === 0 ? `${styles.addSelect} ${styles.addSelectEmpty}` : styles.addSelect
+        }
         value={null}
         options={available.map((choice) => ({
           value: choice.key,
