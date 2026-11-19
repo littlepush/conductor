@@ -53,7 +53,7 @@ import logging
 import os
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from podium.bus import Bus
@@ -137,6 +137,7 @@ class _JobPosition:
 
     seq: int = 0
     step_id: str | None = None
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
 
     @classmethod
     def from_jobs(cls, jobs: list[dict[str, Any]]) -> _JobPosition:
@@ -146,11 +147,36 @@ class _JobPosition:
             return cls()
         return cls(seq=int(latest["seq"]), step_id=str(latest["step_id"]))
 
-    def allocate(self, step_id: str) -> int:
-        """Record a newly allocated job and return its sequence number."""
-        self.seq += 1
-        self.step_id = step_id
-        return self.seq
+    def reserve(self, step_id: str) -> _JobReservation:
+        """Reserve the next sequence number until its database write finishes."""
+        return _JobReservation(position=self, step_id=step_id)
+
+
+@dataclass(slots=True)
+class _JobReservation:
+    """Update a job position only after the corresponding row is saved."""
+
+    position: _JobPosition
+    step_id: str
+    seq: int = field(init=False)
+
+    async def __aenter__(self) -> _JobReservation:
+        await self.position._lock.acquire()
+        self.seq = self.position.seq + 1
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: object | None,
+    ) -> None:
+        self.position._lock.release()
+
+    def commit(self) -> None:
+        """Record the reserved job after its row has been saved."""
+        self.position.seq = self.seq
+        self.position.step_id = self.step_id
 
 
 # The grace window after the formatter agent's final message for its POST submit to land
@@ -531,6 +557,31 @@ class Engine:
         )
 
     # ---- main loop ----
+
+    async def _insert_allocated_job(self, *, job_position: _JobPosition, **job: Any) -> int:
+        """Insert one job and update the turn position after the row is saved."""
+        step_id = str(job["step_id"])
+        async with job_position.reserve(step_id) as reservation:
+            await self._store.insert_job(seq=reservation.seq, **job)
+            reservation.commit()
+            return reservation.seq
+
+    async def _create_allocated_sub_template_call(
+        self,
+        *,
+        job_position: _JobPosition,
+        job: dict[str, Any],
+        **call: Any,
+    ) -> list[int] | None:
+        """Create a sub-template job and update its position only when committed."""
+        step_id = str(job["step_id"])
+        async with job_position.reserve(step_id) as reservation:
+            activation_ids = await self._store.create_sub_template_call(
+                job={**job, "seq": reservation.seq}, **call
+            )
+            if activation_ids is not None:
+                reservation.commit()
+            return activation_ids
 
     async def _run(
         self,
@@ -1120,16 +1171,15 @@ class Engine:
                         job_id = await self._locate_open_sub_job(chain, parent_step)
                     if job_id is None:
                         # Defensive: no open row exists; write a fresh completed row
-                        seq = job_position.allocate(parent_step)
                         job_id = new_job_id()
-                        await self._store.insert_job(
+                        await self._insert_allocated_job(
+                            job_position=job_position,
                             job_id=job_id,
                             turn_id=turn_id,
                             session_id=session_id,
                             kind="step",
                             step_id=parent_step,
                             iteration=iterations.get(parent_step, 1),
-                            seq=seq,
                             provider=SUB_TEMPLATE_TYPE,
                             agent=None,
                             workdir=workdir,
@@ -1162,7 +1212,6 @@ class Engine:
                 elif steps[current_step].get("type") == "human":
                     # ---- human step (§4.10): no spawn, waits for a human submit ----
                     step = steps[current_step]
-                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1210,14 +1259,14 @@ class Engine:
                         "options": list(waiting_payload.get("options") or []),
                         "inputs": list(waiting_payload.get("inputs") or []),
                     }
-                    await self._store.insert_job(
+                    await self._insert_allocated_job(
+                        job_position=job_position,
                         job_id=job_id,
                         turn_id=turn_id,
                         session_id=session_id,
                         kind="step",
                         step_id=current_step,
                         iteration=iterations[current_step],
-                        seq=seq,
                         provider=human_provider,
                         agent=None,
                         workdir=step.get("workdir") or workdir,
@@ -1462,15 +1511,14 @@ class Engine:
                         for output_entry in writer.get("outputs") or []
                         if output_entry.get("name") == step["items"]
                     )
-                    seq = job_position.allocate(current_step)
-                    await self._store.insert_job(
+                    await self._insert_allocated_job(
+                        job_position=job_position,
                         job_id=job_id,
                         turn_id=turn_id,
                         session_id=session_id,
                         kind="step",
                         step_id=current_step,
                         iteration=iterations[current_step],
-                        seq=seq,
                         provider=FOR_EACH_TYPE,
                         agent=None,
                         workdir=workdir,
@@ -1543,7 +1591,6 @@ class Engine:
                     # built-in boolean entry `loop`; routing follows the same
                     # table evaluation as any other step.
                     step = steps[current_step]
-                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     watch = str(step.get("watch"))
                     limit = int(step.get("limit", 1))
@@ -1554,14 +1601,14 @@ class Engine:
                     value = "true" if reached else "false"
                     job_id = new_job_id()
                     now = now_ts()
-                    await self._store.insert_job(
+                    await self._insert_allocated_job(
+                        job_position=job_position,
                         job_id=job_id,
                         turn_id=turn_id,
                         session_id=session_id,
                         kind="step",
                         step_id=current_step,
                         iteration=iterations[current_step],
-                        seq=seq,
                         provider=LOOP_COUNT_DETECTOR_TYPE,
                         agent=None,
                         workdir=workdir,
@@ -1685,7 +1732,6 @@ class Engine:
                     )
                     entry_target = str(rewritten["entry"])
                     next_activation_seq = activation_seq_box["value"] + 1
-                    seq: int | None = None
                     while True:
                         inputs_snapshot: list[dict] = []
                         input_values: list[tuple[str, str]] = []
@@ -1808,9 +1854,8 @@ class Engine:
                             )
                         call_prompt = [{"type": "text", "text": call_text}]
                         activation_created_at = now_ts()
-                        if seq is None:
-                            seq = job_position.allocate(current_step)
-                        activation_ids = await self._store.create_sub_template_call(
+                        activation_ids = await self._create_allocated_sub_template_call(
+                            job_position=job_position,
                             job={
                                 "job_id": job_id,
                                 "turn_id": turn_id,
@@ -1818,7 +1863,6 @@ class Engine:
                                 "kind": "step",
                                 "step_id": current_step,
                                 "iteration": iterations[current_step],
-                                "seq": seq,
                                 "provider": SUB_TEMPLATE_TYPE,
                                 "agent": None,
                                 "workdir": workdir,
@@ -2186,17 +2230,16 @@ class Engine:
                             )
 
                         # ---- job row and execution context (one row per attempt) ----
-                        seq = job_position.allocate(current_step)
                         job_id = new_job_id()
                         now = now_ts()
-                        await self._store.insert_job(
+                        await self._insert_allocated_job(
+                            job_position=job_position,
                             job_id=job_id,
                             turn_id=turn_id,
                             session_id=session_id,
                             kind="step",
                             step_id=current_step,
                             iteration=iterations[current_step],
-                            seq=seq,
                             provider=provider,
                             agent=agent_value,
                             workdir=step.get("workdir") or workdir,
@@ -3285,15 +3328,14 @@ class Engine:
             step_id=step_id,
         )
         job_id = new_job_id()
-        seq = job_position.allocate(step_id)
-        await self._store.insert_job(
+        await self._insert_allocated_job(
+            job_position=job_position,
             job_id=job_id,
             turn_id=turn_id,
             session_id=session_id,
             kind="formatter",
             step_id=step_id,
             iteration=iteration,
-            seq=seq,
             provider=provider,
             agent=agent,
             workdir=step.get("workdir") or workdir,

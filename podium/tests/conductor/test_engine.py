@@ -66,7 +66,8 @@ async def store(tmp_path):
 _MISSING = object()
 
 
-def test_job_position_tracks_allocations_and_restores_latest_job() -> None:
+@pytest.mark.asyncio
+async def test_job_position_tracks_allocations_and_restores_latest_job() -> None:
     """The next allocation follows the greatest saved sequence and records its step."""
     position = _JobPosition.from_jobs(
         [
@@ -78,7 +79,11 @@ def test_job_position_tracks_allocations_and_restores_latest_job() -> None:
 
     assert position.seq == 3
     assert position.step_id == "third"
-    assert position.allocate("fourth") == 4
+    async with position.reserve("fourth") as reservation:
+        assert reservation.seq == 4
+        assert position.seq == 3
+        reservation.commit()
+    assert position.seq == 4
     assert position.step_id == "fourth"
 
 
@@ -87,14 +92,14 @@ async def test_for_each_failure_does_not_allocate_job_position(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A missing list fails before the for-each job receives a sequence number."""
-    allocations: list[str] = []
-    original_allocate = _JobPosition.allocate
+    reservations: list[str] = []
+    original_reserve = _JobPosition.reserve
 
-    def record_allocation(position: _JobPosition, step_id: str) -> int:
-        allocations.append(step_id)
-        return original_allocate(position, step_id)
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        reservations.append(step_id)
+        return original_reserve(position, step_id)
 
-    monkeypatch.setattr(_JobPosition, "allocate", record_allocation)
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
@@ -119,7 +124,7 @@ async def test_for_each_failure_does_not_allocate_job_position(
 
     turn = await store.get_turn(turn_id)
     assert turn is not None and turn["error_code"] == "for_each_missing_list"
-    assert allocations == []
+    assert reservations == []
     assert await store.list_jobs_by_turn(turn_id) == []
 
 
@@ -128,17 +133,17 @@ async def test_sub_template_prompt_failure_does_not_allocate_job_position(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A rejected call prompt fails before the sub-template job receives a sequence number."""
-    allocations: list[str] = []
-    original_allocate = _JobPosition.allocate
+    reservations: list[str] = []
+    original_reserve = _JobPosition.reserve
 
-    def record_allocation(position: _JobPosition, step_id: str) -> int:
-        allocations.append(step_id)
-        return original_allocate(position, step_id)
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        reservations.append(step_id)
+        return original_reserve(position, step_id)
 
     def reject_prompt(_prompt: str) -> None:
         raise PromptAssemblyError("too large")
 
-    monkeypatch.setattr(_JobPosition, "allocate", record_allocation)
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
     monkeypatch.setattr("podium.conductor.engine.ensure_prompt_size", reject_prompt)
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
@@ -168,7 +173,66 @@ async def test_sub_template_prompt_failure_does_not_allocate_job_position(
 
     turn = await store.get_turn(turn_id)
     assert turn is not None and turn["error_code"] == "prompt_assembly_error"
-    assert allocations == []
+    assert reservations == []
+    assert await store.list_jobs_by_turn(turn_id) == []
+
+
+@pytest.mark.asyncio
+async def test_sub_template_retry_failure_releases_job_position(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed rebuild after a transaction retry leaves the prior job position unchanged."""
+    positions: list[_JobPosition] = []
+    original_reserve = _JobPosition.reserve
+    prompt_checks = 0
+
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        positions.append(position)
+        return original_reserve(position, step_id)
+
+    def reject_second_prompt(_prompt: str) -> None:
+        nonlocal prompt_checks
+        prompt_checks += 1
+        if prompt_checks == 2:
+            raise PromptAssemblyError("too large after retry")
+
+    async def request_retry(**_call: Any) -> list[int] | None:
+        return None
+
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
+    monkeypatch.setattr("podium.conductor.engine.ensure_prompt_size", reject_second_prompt)
+    monkeypatch.setattr(store, "create_sub_template_call", request_retry)
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template={
+            "name": "parent",
+            "entry": "work",
+            "steps": {
+                "work": {
+                    "type": "sub_template",
+                    "template_ref": "child",
+                    "template": {
+                        "name": "child",
+                        "entry": "write",
+                        "steps": {"write": {"provider": "fake", "config": "write"}},
+                    },
+                }
+            },
+        },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+
+    turn = await store.get_turn(turn_id)
+    assert turn is not None and turn["error_code"] == "prompt_assembly_error"
+    assert len(positions) == 1
+    assert positions[0].seq == 0
+    assert positions[0].step_id is None
     assert await store.list_jobs_by_turn(turn_id) == []
 
 
