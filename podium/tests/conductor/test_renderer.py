@@ -408,6 +408,14 @@ def test_environment_hint_omits_missing_job_position_line(
     }
     block = environment_hint_block(**ENV_KWARGS, **values)
     assert missing_line not in block["text"]
+    expected_lines = {
+        "turn_number": "* Turn number in this session: 3",
+        "job_number": "* Job number in this turn: 10",
+        "previous_job_step_id": "* Previous job in this turn: draft",
+    }
+    for name, line in expected_lines.items():
+        if values[name] not in (None, ""):
+            assert line in block["text"]
 
 
 def test_append_environment_hint_appends_last_without_mutation() -> None:

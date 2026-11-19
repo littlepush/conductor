@@ -186,11 +186,15 @@ async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) 
             pod, session_id, tmp_path, {"provider": "fake", "text": "纯文本输入"}
         )
         await wait_turn(pod.store, body["turn_id"])
-        assert read_prompt(prompt_dir, "main") == [
+        dispatched = read_prompt(prompt_dir, "main")
+        assert dispatched == [
             {"type": "text", "text": "纯文本输入"},
             async_work_rule_block(),
             env_hint(pod, session_id, body["turn_id"]),
         ]
+        jobs = await get_jobs(pod, session_id, body["turn_id"])
+        assert [(job["seq"], job["step_id"]) for job in jobs] == [(1, "_main")]
+        assert "* Previous job in this turn:" not in dispatched[-1]["text"]
 
 
 # ---- Simple turn (bridged) ----

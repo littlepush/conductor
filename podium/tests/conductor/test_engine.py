@@ -2191,9 +2191,9 @@ async def test_step_and_formatter_environment_hint(store) -> None:
                     {
                         "name": "v",
                         "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [{"when": "通过", "to": "b"}],
                     }
                 ],
+                "routing": [{"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"}],
             },
             "b": {"provider": "fake", "config": "做 B"},
         },
@@ -2229,7 +2229,13 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     assert "Current SessionId: cs_hint" in fmt_blocks[-1]["text"]
     assert jobs[1]["seq"] == 2
     assert "* Job number in this turn: 2" in fmt_blocks[-1]["text"]
-    assert "* Previous job in this turn: a" in fmt_blocks[-1]["text"]
+    assert jobs[0]["seq"] == jobs[1]["seq"] - 1
+    assert f"* Previous job in this turn: {jobs[0]['step_id']}" in fmt_blocks[-1]["text"]
+    # The next step uses the immediately preceding formatter row from the same turn.
+    next_step_blocks = json.loads(jobs[2]["prompt_json"])
+    assert jobs[1]["seq"] == jobs[2]["seq"] - 1
+    assert f"* Job number in this turn: {jobs[2]['seq']}" in next_step_blocks[-1]["text"]
+    assert f"* Previous job in this turn: {jobs[1]['step_id']}" in next_step_blocks[-1]["text"]
 
 
 @pytest.mark.asyncio
