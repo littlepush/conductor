@@ -53,6 +53,7 @@ import logging
 import os
 import secrets
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from podium.bus import Bus
@@ -128,6 +129,30 @@ SUBMIT_INVALID_HINT = (
 )
 # Non-terminal job states (waiting to run / running)
 JOB_NONTERMINAL = ("pending", "running")
+
+
+@dataclass(slots=True)
+class _JobPosition:
+    """Track the most recently allocated job in one turn."""
+
+    seq: int = 0
+    step_id: str | None = None
+
+    @classmethod
+    def from_jobs(cls, jobs: list[dict[str, Any]]) -> _JobPosition:
+        """Restore the position from the job with the greatest sequence number."""
+        latest = max(jobs, key=lambda job: int(job["seq"]), default=None)
+        if latest is None:
+            return cls()
+        return cls(seq=int(latest["seq"]), step_id=str(latest["step_id"]))
+
+    def allocate(self, step_id: str) -> int:
+        """Record a newly allocated job and return its sequence number."""
+        self.seq += 1
+        self.step_id = step_id
+        return self.seq
+
+
 # The grace window after the formatter agent's final message for its POST submit to land
 SUBMIT_GRACE_SECONDS = 10
 _DEFAULT_SUBMIT_GRACE = object()
@@ -752,7 +777,8 @@ class Engine:
             return None
 
         user_text = blocks_to_user_text(prompt_blocks)
-        seq_box = {"value": 0}
+        existing_jobs = await self._store.list_jobs_by_turn(turn_id)
+        job_position = _JobPosition.from_jobs(existing_jobs)
         iterations: dict[str, int] = {}
         # detector 的轮基准（Issue #158）：求值 = 本轮执行次数（累计数 − 轮基准）≥
         # limit；重置 = 把当前累计数写入基准。接续 turn 从 transition 审计行重建。
@@ -1094,7 +1120,7 @@ class Engine:
                         job_id = await self._locate_open_sub_job(chain, parent_step)
                     if job_id is None:
                         # Defensive: no open row exists; write a fresh completed row
-                        seq_box["value"] += 1
+                        seq = job_position.allocate(parent_step)
                         job_id = new_job_id()
                         await self._store.insert_job(
                             job_id=job_id,
@@ -1103,7 +1129,7 @@ class Engine:
                             kind="step",
                             step_id=parent_step,
                             iteration=iterations.get(parent_step, 1),
-                            seq=seq_box["value"],
+                            seq=seq,
                             provider=SUB_TEMPLATE_TYPE,
                             agent=None,
                             workdir=workdir,
@@ -1136,8 +1162,7 @@ class Engine:
                 elif steps[current_step].get("type") == "human":
                     # ---- human step (§4.10): no spawn, waits for a human submit ----
                     step = steps[current_step]
-                    seq_box["value"] += 1
-                    seq = seq_box["value"]
+                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1322,7 +1347,7 @@ class Engine:
 
                 elif steps[current_step].get("type") == FOR_EACH_TYPE:
                     step = steps[current_step]
-                    seq_box["value"] += 1
+                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1445,7 +1470,7 @@ class Engine:
                         kind="step",
                         step_id=current_step,
                         iteration=iterations[current_step],
-                        seq=seq_box["value"],
+                        seq=seq,
                         provider=FOR_EACH_TYPE,
                         agent=None,
                         workdir=workdir,
@@ -1518,8 +1543,7 @@ class Engine:
                     # built-in boolean entry `loop`; routing follows the same
                     # table evaluation as any other step.
                     step = steps[current_step]
-                    seq_box["value"] += 1
-                    seq = seq_box["value"]
+                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     watch = str(step.get("watch"))
                     limit = int(step.get("limit", 1))
@@ -1642,7 +1666,7 @@ class Engine:
                     history_scope = call_histories.get(namespace, f"{chain[-1]}:{namespace}")
                     for rewritten_step in rewritten["steps"].values():
                         rewritten_step["_history_scope"] = history_scope
-                    seq_box["value"] += 1
+                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1792,7 +1816,7 @@ class Engine:
                                 "kind": "step",
                                 "step_id": current_step,
                                 "iteration": iterations[current_step],
-                                "seq": seq_box["value"],
+                                "seq": seq,
                                 "provider": SUB_TEMPLATE_TYPE,
                                 "agent": None,
                                 "workdir": workdir,
@@ -2160,8 +2184,7 @@ class Engine:
                             )
 
                         # ---- job row and execution context (one row per attempt) ----
-                        seq_box["value"] += 1
-                        seq = seq_box["value"]
+                        seq = job_position.allocate(current_step)
                         job_id = new_job_id()
                         now = now_ts()
                         await self._store.insert_job(
@@ -2384,7 +2407,7 @@ class Engine:
                     wave_box=wave_box,
                     activation_seq_box=activation_seq_box,
                     ledger=ledger,
-                    seq_box=seq_box,
+                    job_position=job_position,
                     jobs=jobs,
                     live_activation_ids=live_activation_ids,
                     chain=chain,
@@ -2568,8 +2591,7 @@ class Engine:
                 # C5 recovery: continue from the submitted waiting_human job (transition evaluation onward, no replay)
                 resume_row = await self._store.get_job(resume_job_id)
                 start_steps = [resume_row["step_id"]]
-                jobs.extend(await self._store.list_jobs_by_turn(turn_id))
-                seq_box["value"] = max((j["seq"] for j in jobs), default=0)
+                jobs.extend(existing_jobs)
                 resume_job = resume_job_id
             if resume_plan is not None:
                 # Dimension-two continuation: start running from the broken step; the
@@ -3105,7 +3127,7 @@ class Engine:
         live_ctxs,
         response_text,
         iteration,
-        seq_box,
+        job_position: _JobPosition,
         jobs,
         conversation: str | None = None,
     ) -> tuple[str | None, str | None]:
@@ -3145,7 +3167,7 @@ class Engine:
             live_ctxs=live_ctxs,
             response_text=response_text,
             iteration=iteration,
-            seq_box=seq_box,
+            job_position=job_position,
             jobs=jobs,
             conversation=conversation,
         )
@@ -3200,7 +3222,7 @@ class Engine:
         live_ctxs,
         response_text,
         iteration,
-        seq_box,
+        job_position: _JobPosition,
         jobs,
         conversation: str | None = None,
     ) -> tuple[str | None, str | None]:
@@ -3261,7 +3283,7 @@ class Engine:
             step_id=step_id,
         )
         job_id = new_job_id()
-        seq_box["value"] += 1
+        seq = job_position.allocate(step_id)
         await self._store.insert_job(
             job_id=job_id,
             turn_id=turn_id,
@@ -3269,7 +3291,7 @@ class Engine:
             kind="formatter",
             step_id=step_id,
             iteration=iteration,
-            seq=seq_box["value"],
+            seq=seq,
             provider=provider,
             agent=agent,
             workdir=step.get("workdir") or workdir,
@@ -3394,7 +3416,7 @@ class Engine:
         wave_box,
         activation_seq_box,
         ledger,
-        seq_box,
+        job_position: _JobPosition,
         jobs,
         chain,
         orchestration,
@@ -3499,7 +3521,7 @@ class Engine:
                     live_ctxs=live_ctxs,
                     response_text=prev_output or "",
                     iteration=iteration,
-                    seq_box=seq_box,
+                    job_position=job_position,
                     jobs=jobs,
                     conversation=formatter_conversation,
                 )

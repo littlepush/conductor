@@ -27,7 +27,13 @@ import pytest_asyncio
 
 from podium.bus import Bus
 from podium.conductor.artifacts import write_artifact
-from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
+from podium.conductor.engine import (
+    SUBMIT_MISSING_HINT,
+    Engine,
+    OrchestrationHandle,
+    _JobPosition,
+    merge_usage,
+)
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.renderer import (
@@ -57,6 +63,22 @@ async def store(tmp_path):
 
 
 _MISSING = object()
+
+
+def test_job_position_tracks_allocations_and_restores_latest_job() -> None:
+    """The next allocation follows the greatest saved sequence and records its step."""
+    position = _JobPosition.from_jobs(
+        [
+            {"seq": 3, "step_id": "third"},
+            {"seq": 1, "step_id": "first"},
+            {"seq": 2, "step_id": "second"},
+        ]
+    )
+
+    assert position.seq == 3
+    assert position.step_id == "third"
+    assert position.allocate("fourth") == 4
+    assert position.step_id == "fourth"
 
 
 def auto_submit_value(prompt_text: str):
