@@ -365,25 +365,27 @@ def test_environment_hint_orchestration_renders_step_line() -> None:
     )
 
 
-def test_environment_hint_renders_available_job_position_lines() -> None:
-    """Each supplied execution position is rendered after the existing identity lines."""
+def test_environment_hint_renders_fixed_job_position_example() -> None:
+    """The third turn's tenth job identifies fix_problem as its preceding job."""
     block = environment_hint_block(
         **ENV_KWARGS,
-        step_id="review",
+        step_id="fix_problem#2#write_code",
         turn_number=3,
         job_number=10,
-        previous_job_step_id="draft",
+        previous_job_step_id="fix_problem",
     )
     text = block["text"]
     assert "* Turn number in this session: 3\n" in text
     assert "* Job number in this turn: 10\n" in text
-    assert "* Previous job in this turn: draft\n" in text
-    assert text.index("* Current step: review") < text.index("* Turn number in this session: 3")
+    assert "* Previous job in this turn: fix_problem\n" in text
+    assert text.index("* Current step: fix_problem#2#write_code") < text.index(
+        "* Turn number in this session: 3"
+    )
     assert text.index("* Turn number in this session: 3") < text.index(
         "* Job number in this turn: 10"
     )
     assert text.index("* Job number in this turn: 10") < text.index(
-        "* Previous job in this turn: draft"
+        "* Previous job in this turn: fix_problem"
     )
 
 
