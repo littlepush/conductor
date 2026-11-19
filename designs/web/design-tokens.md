@@ -6,9 +6,9 @@
 
 ## 一、颜色变量
 
-### 1. 随皮肤变化的变量（18 个）
+### 1. 随皮肤变化的变量（16 个）
 
-18 个变量在各皮肤下的用途固定，取值按皮肤分表：
+16 个变量在各皮肤下的用途固定，取值按皮肤分表：
 
 | 变量名 | 用途 |
 | --- | --- |
@@ -23,8 +23,6 @@
 | `text-dim` | 辅助文字、placeholder |
 | `accent` | 主强调、focus、主要操作按钮 |
 | `accent-soft` | 选中底色（页签、chip、行） |
-| `accent-disabled` | 提交中主按钮填充（S3.9.1 定稿色） |
-| `accent-disabled-text` | 提交中主按钮文字（S3.9.1 定稿色） |
 | `ok` | 在线、成功 |
 | `warn` | 警告、draft 标记、人工请求 |
 | `err` | 错误、失败、danger |
@@ -46,8 +44,6 @@
 | `text-dim` | `#54684F` |
 | `accent` | `#4AFF8A` |
 | `accent-soft` | `#16301F` |
-| `accent-disabled` | `#216337` |
-| `accent-disabled-text` | `#1B4C2B` |
 | `ok` | `#4AFF8A` |
 | `warn` | `#FFB84A` |
 | `err` | `#FF5F5F` |
@@ -69,8 +65,6 @@
 | `text-dim` | `#5D5D82` |
 | `accent` | `#5AE0FF` |
 | `accent-soft` | `#12303C` |
-| `accent-disabled` | `#275666` |
-| `accent-disabled-text` | `#1F404F` |
 | `ok` | `#5AFFC8` |
 | `warn` | `#FFB84A` |
 | `err` | `#FF6A8A` |
@@ -92,8 +86,6 @@
 | `text-dim` | `#9A9E8B` |
 | `accent` | `#0E7A3D` |
 | `accent-soft` | `#DDEEDD` |
-| `accent-disabled` | `#A2C7AD` |
-| `accent-disabled-text` | `#B9D2BE` |
 | `ok` | `#1D8A4C` |
 | `warn` | `#B06900` |
 | `err` | `#C23A3A` |
@@ -115,8 +107,6 @@
 | `text-dim` | `#75715E` |
 | `accent` | `#FFD866` |
 | `accent-soft` | `#383115` |
-| `accent-disabled` | `#6C5F33` |
-| `accent-disabled-text` | `#564C2C` |
 | `ok` | `#A6E22E` |
 | `warn` | `#FD971F` |
 | `err` | `#F92672` |
@@ -138,8 +128,6 @@
 | `text-dim` | `#6272A4` |
 | `accent` | `#BD93F9` |
 | `accent-soft` | `#302A4D` |
-| `accent-disabled` | `#52446F` |
-| `accent-disabled-text` | `#423859` |
 | `ok` | `#50FA7B` |
 | `warn` | `#FFB86C` |
 | `err` | `#FF5555` |
@@ -161,8 +149,6 @@
 | `text-dim` | `#6F7D94` |
 | `accent` | `#88C0D0` |
 | `accent-soft` | `#2C3E49` |
-| `accent-disabled` | `#485F6B` |
-| `accent-disabled-text` | `#3E505C` |
 | `ok` | `#A3BE8C` |
 | `warn` | `#EBCB8B` |
 | `err` | `#BF616A` |
@@ -184,8 +170,6 @@
 | `text-dim` | `#565F89` |
 | `accent` | `#7AA2F7` |
 | `accent-soft` | `#20304F` |
-| `accent-disabled` | `#384669` |
-| `accent-disabled-text` | `#2E3854` |
 | `ok` | `#9ECE6A` |
 | `warn` | `#E0AF68` |
 | `err` | `#F7768E` |
@@ -207,8 +191,6 @@
 | `text-dim` | `#5C6370` |
 | `accent` | `#61AFEF` |
 | `accent-soft` | `#26344A` |
-| `accent-disabled` | `#375570` |
-| `accent-disabled-text` | `#31485C` |
 | `ok` | `#98C379` |
 | `warn` | `#E5C07B` |
 | `err` | `#E06C75` |
@@ -217,9 +199,8 @@
 
 #### 自定义皮肤颜色键
 
-自定义皮肤（存 podium，api.md §4.8）复用上面原 16 个变量键（不含 `accent-disabled` / `accent-disabled-text`，键名一致、不得增删）；每个值为 `#` 开头的 6 位或 8 位十六进制颜色（8 位用于 `err-soft` 这类带透明度的值）。五套 2026-11-11 新增皮肤的配色取各家标志性底色、强调色与状态色的意象，按本项目 18 变量的结构与对比度要求重新定值，不逐字节照抄任何主题文件。自定义皮肤不存 `accent-disabled` / `accent-disabled-text`：这两个变量缺失时组件按 `--accent-soft` / `--text-dim` 回退渲染（S3.9 Debug 提交中按钮）。
+自定义皮肤（存 podium，api.md §4.8）复用上面这 16 个变量键，键名一致、不得增删；每个值为 `#` 开头的 6 位或 8 位十六进制颜色（8 位用于 `err-soft` 这类带透明度的值）。五套 2026-11-11 新增皮肤的配色取各家标志性底色、强调色与状态色的意象，按本项目 16 变量的结构与对比度要求重新定值，不逐字节照抄任何主题文件。
 
-随皮肤不变的基准 token（work item #271 新增）：`board-canvas` = `#E8E9EA`（像素对比画板的外框画布色，S3.9.1 导出图底色，见 visual/calibration/s39-debug/README.md）。
 
 ### 2. 不随皮肤变化的固定遮罩（2 个）
 
@@ -286,7 +267,6 @@
 | `radius-panel` | 4（按钮、面板） |
 | `radius-page` | 8（页面卡） |
 | `radius-chip` | 14（chip） |
-| `radius-board` | 6（S3.9.1 状态面板圆角） |
 | `radius-icon` | 边长的 22.5%（仅 favicon 这类静态图标按边长百分比取圆角，页面内控件不用） |
 
 控件规范里的圆角档位：

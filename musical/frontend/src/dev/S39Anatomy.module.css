@@ -1,10 +1,10 @@
 /* S3.9.1 four-state anatomy shell layout (/_dev/page/s3-9): a 2x2 panel
    grid. Panel bounds and gaps come from PNG scans of the board (680x400
    panels, 28px page padding, 24px column gap, 44px row gap). Panel fill is
-   --bg-base with a 1px --border-subtle border. The outer background is
-   --board-canvas, the registered color of the exported board frame, and
-   the panel corner uses the registered --radius-board (both scanned from
-   the S3.9.1 board; see design-tokens.md). */
+   --bg-base with a 1px --border-subtle border. The canvas background and
+   the panel corner are reproduction values of the exported benchmark and
+   arrive from the s3-9-1 fixture (see S39AnatomyPage); they are not design
+   tokens. */
 
 .sheet {
   width: 100%;
@@ -12,7 +12,6 @@
   box-sizing: border-box;
   /* 28px page margin from the board scan, no space token. */
   padding: 28px;
-  background: var(--board-canvas);
   display: grid;
   grid-template-columns: 680px 680px;
   grid-template-rows: 400px 400px;
@@ -27,7 +26,6 @@
   padding: var(--space-md) var(--space-20) var(--space-20);
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-board);
   overflow: hidden;
 }
 

@@ -18,7 +18,7 @@ import type { ServerEntry, WebrootSettings } from "../../lib/api/types";
 import { getWebroot, putWebroot } from "../../lib/api/webroot";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
-import { useServersStore } from "../../stores/servers";
+import { LOCAL_SERVER_ID, useServersStore } from "../../stores/servers";
 import styles from "./DebugPage.module.css";
 
 // S3.9 Settings - Debug (designs/web/screens/S3.9-settings-debug.png,
@@ -27,12 +27,13 @@ import styles from "./DebugPage.module.css";
 // (reusing the S1 completion matching and GET /api/fs; picking a candidate
 // only fills the input, it never saves and never touches recent workdirs),
 // SAVE / RESET buttons, and the read-only startup directory.
-// SAVE sends PUT /api/settings/webroot to the podium serving this page (the
-// server entry whose baseUrl matches the page origin, so stored auth headers
-// apply). On success the current directory updates and a toast asks for a
-// reload; on failure the input keeps its value and the API error shows.
-// RESET submits startup_path through the same PUT in one click. Both buttons
-// are disabled while a submit is running.
+// SAVE sends PUT /api/settings/webroot to the local server only — the
+// entry created for the podium serving this page — never to any other
+// server, and no request fires when that entry is missing (the page shows
+// a notice instead). On success the current directory updates and a toast
+// asks for a reload; on failure the input keeps its value and the API
+// error shows. Reset submits startup_path through the same PUT in one
+// click. Both buttons are disabled while a submit is running.
 
 /** Toast text after a successful save (S3.9.1 board). */
 export const WEBROOT_SAVED_TOAST = "Web root updated. Reload the page to use it.";
@@ -55,9 +56,6 @@ export function DebugPage() {
   return <DebugBody servers={servers} fixtureData={fixtureData} />;
 }
 
-/** Stable id for the synthesized entry used when no server entry matches. */
-const SERVING_FALLBACK_ID = "serving-origin";
-
 /** Whether baseUrl refers to the given origin, compared by URL semantics
  * (scheme and host case, default ports, and trailing slashes all
  * normalize). A baseUrl that does not parse never matches. */
@@ -70,25 +68,17 @@ function sameOrigin(baseUrl: string, origin: string): boolean {
 }
 
 /**
- * The podium serving this page: the server entry whose baseUrl is the
- * page origin. The entry may store a path (e.g. http://host/web); the API
- * still lives at the serving podium's root, so the returned entry keeps
- * the stored auth but rewrites baseUrl to the origin. When no entry
- * matches (e.g. the local entry was deleted while other entries remain),
- * requests still go to the serving origin per the design, with no auth
- * headers; a podium that requires auth then answers 401 and the page
- * shows the error.
+ * The local server entry of the podium serving this page. Debug only
+ * targets the local server: requests must not go to any other entry, and
+ * no synthetic entry is created when it is missing. The entry may store a
+ * path (e.g. http://host/web); the API still lives at the serving
+ * podium's root, so the returned entry keeps the stored auth but
+ * rewrites baseUrl to the origin.
  */
-function resolveServingServer(servers: ServerEntry[], origin: string): ServerEntry {
-  const entry = servers.find((server) => sameOrigin(server.baseUrl, origin));
-  if (entry) return { ...entry, baseUrl: origin };
-  return {
-    id: SERVING_FALLBACK_ID,
-    name: "SERVING",
-    baseUrl: origin,
-    auth: { type: "none" },
-    createdAt: new Date(0).toISOString(),
-  };
+function resolveLocalServer(servers: ServerEntry[], origin: string): ServerEntry | null {
+  const entry = servers.find((server) => server.id === LOCAL_SERVER_ID);
+  if (entry === undefined || !sameOrigin(entry.baseUrl, origin)) return null;
+  return { ...entry, baseUrl: origin };
 }
 
 export function DebugBody({
@@ -99,25 +89,29 @@ export function DebugBody({
   fixtureData: DebugFixture | null;
 }) {
   const queryClient = useQueryClient();
-  const servingServer = useMemo(
-    () => resolveServingServer(servers, window.location.origin),
+  const localServer = useMemo(
+    () => resolveLocalServer(servers, window.location.origin),
     [servers],
   );
 
   const fixtureWebroot = fixtureData?.webroot ?? null;
   const webrootQuery = useQuery({
-    queryKey: queryKeys.webroot(servingServer.id),
-    enabled: fixtureWebroot === null,
+    queryKey: queryKeys.webroot(localServer?.id ?? "none"),
+    enabled: localServer !== null && fixtureWebroot === null,
     retry: 0,
-    queryFn: () => getWebroot(servingServer),
+    queryFn: () => getWebroot(localServer as ServerEntry),
   });
 
   const current = fixtureWebroot ?? (webrootQuery.isSuccess ? webrootQuery.data : null);
   const loadError =
-    fixtureWebroot === null && webrootQuery.isError
-      ? webrootQuery.error instanceof Error
-        ? webrootQuery.error.message
-        : String(webrootQuery.error)
+    fixtureWebroot === null
+      ? localServer === null
+        ? "local server entry not found"
+        : webrootQuery.isError
+          ? webrootQuery.error instanceof Error
+            ? webrootQuery.error.message
+            : String(webrootQuery.error)
+          : null
       : null;
 
   const [input, setInput] = useState("");
@@ -141,11 +135,11 @@ export function DebugBody({
   const parentDir = parentDirectoryOf(input);
   const inputSegment = lastSegmentOf(input);
   const dirsQuery = useQuery({
-    queryKey: [servingServer.id, "server-fs-dirs", parentDir ?? ""],
-    enabled: fixtureWebroot === null && parentDir !== null,
+    queryKey: [localServer?.id ?? "none", "server-fs-dirs", parentDir ?? ""],
+    enabled: localServer !== null && fixtureWebroot === null && parentDir !== null,
     retry: 0,
     staleTime: 60_000,
-    queryFn: () => listServerDirectories(servingServer, parentDir as string),
+    queryFn: () => listServerDirectories(localServer as ServerEntry, parentDir as string),
   });
   const serverDirs = useMemo((): string[] | null => {
     if (fixtureWebroot !== null) return null;
@@ -157,9 +151,9 @@ export function DebugBody({
   }, [fixtureWebroot, dirsQuery.isSuccess, dirsQuery.data, inputSegment, parentDir]);
 
   const saveMutation = useMutation({
-    mutationFn: (path: string) => putWebroot(servingServer, path),
+    mutationFn: (path: string) => putWebroot(localServer as ServerEntry, path),
     onSuccess: (data) => {
-      queryClient.setQueryData(queryKeys.webroot(servingServer.id), data);
+      queryClient.setQueryData(queryKeys.webroot(localServer?.id ?? "none"), data);
       setSaveError(null);
       setInput(data.path);
       showToast(WEBROOT_SAVED_TOAST);
@@ -172,11 +166,11 @@ export function DebugBody({
   const busy = saveMutation.isPending;
 
   const save = () => {
-    if (busy) return;
+    if (localServer === null || busy) return;
     saveMutation.mutate(input.trim());
   };
   const reset = () => {
-    if (busy || current === null) return;
+    if (localServer === null || busy || current === null) return;
     saveMutation.mutate(current.startup_path);
   };
 

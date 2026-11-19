@@ -124,14 +124,16 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.9.1-debug-states.png",
     // Pass line: diff ratio <= 1% (plan §4.7-4).
     budget: 0.01,
-    // Deviation note (2026-11-20, work item #271): measured 3.276%,
+    // Deviation note (2026-11-20, work item #271): measured 3.366%,
     // frozen line 3.6% (measured + ~0.3pp margin). Confirmed sources:
     // SAVE FAILED error content is the real API error per design doc §3.4
     // (its style matches the board, only the text content differs); the
-    // rest is font-rendering noise spread uniformly across all text lines
-    // (grid analysis in the README). The submitting SAVE fill and the
-    // anatomy shell canvas/corner use the registered --accent-disabled /
-    // --board-canvas / --radius-board tokens, so they match the board.
+    // submitting SAVE fill uses the nearest registered tokens
+    // (--accent-soft / --text-dim) because the board-measured color is not
+    // a registered variable and implementation code may not add tokens or
+    // literal colors; the rest is font-rendering noise spread across the
+    // text lines. The anatomy canvas and panel corner arrive from the
+    // s3-9-1 fixture as benchmark data, not design tokens.
     // See visual/calibration/s39-debug/README.md.
     deviation: 0.036,
   },

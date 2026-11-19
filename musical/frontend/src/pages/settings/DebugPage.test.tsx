@@ -6,6 +6,7 @@ import { useToastStore } from "../../components/toastStore";
 import { ApiError } from "../../lib/api/request";
 import type { ServerEntry } from "../../lib/api/types";
 import { getWebroot, putWebroot } from "../../lib/api/webroot";
+import { LOCAL_SERVER_ID } from "../../stores/servers";
 import { WEBROOT_SAVED_TOAST, DebugBody, WebRootSection } from "./DebugPage";
 
 // The API modules are mocked: the request behavior under test is which
@@ -40,8 +41,8 @@ const baseProps = {
 
 const serving = { path: "/srv/musical/build-a", startup_path: "/srv/musical/startup" };
 
-function makeServer(baseUrl: string): ServerEntry {
-  return { id: "srv_local", name: "LOCAL", baseUrl, auth: { type: "none" }, createdAt: "2026-11-20T00:00:00Z" };
+function makeServer(baseUrl: string, id: string = LOCAL_SERVER_ID): ServerEntry {
+  return { id, name: "LOCAL", baseUrl, auth: { type: "none" }, createdAt: "2026-11-20T00:00:00Z" };
 }
 
 function renderBody(servers: ServerEntry[]) {
@@ -180,12 +181,18 @@ describe("DebugBody requests", () => {
     );
   });
 
-  it("falls back to the page origin when no server entry matches", async () => {
+  it("never requests when the local server entry is missing", async () => {
+    // Another same-origin entry must not be used: Debug targets the local
+    // server only.
+    renderBody([makeServer(window.location.origin, "srv_remote")]);
+    expect((await screen.findAllByText(/local server entry not found/)).length).toBeGreaterThan(0);
+    expect(getWebroot).not.toHaveBeenCalled();
+  });
+
+  it("never requests when the local entry points at another origin", async () => {
     renderBody([makeServer("http://elsewhere.example")]);
-    expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();
-    expect(getWebroot).toHaveBeenCalledWith(
-      expect.objectContaining({ baseUrl: window.location.origin, auth: { type: "none" } }),
-    );
+    expect((await screen.findAllByText(/local server entry not found/)).length).toBeGreaterThan(0);
+    expect(getWebroot).not.toHaveBeenCalled();
   });
 
   it("SAVE PUTs the trimmed input and applies the response", async () => {

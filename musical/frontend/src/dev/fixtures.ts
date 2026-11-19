@@ -1833,9 +1833,14 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     apply: seedServers,
   }),
   // S3.9.1 four-state anatomy shell (/_dev/page/s3-9): the panel data is
-  // static inside the component; the fixture only keeps screenshots stable.
+  // static inside the component; the fixture carries the board scan values
+  // (canvas color and panel corner of the exported benchmark) and keeps
+  // screenshots stable.
   "s3-9-1": () => ({
-    data: { health: FIXTURE_HEALTH },
+    data: {
+      health: FIXTURE_HEALTH,
+      board: { canvas: "#e8e9ea", panelRadius: 6 },
+    } satisfies import("../dev/S39AnatomyPage").S39BoardFixture,
   }),
 };
 

@@ -12,6 +12,9 @@ import { create } from "zustand";
 import type { AuthConfig, ServerEntry } from "../lib/api/types";
 import { loadActiveServerId, loadServers, saveActiveServerId, saveServers } from "../lib/storage/servers";
 
+/** The local server entry id (first registration and rebuild-on-empty use it). */
+export const LOCAL_SERVER_ID = "srv_local";
+
 /** 生成服务器条目 id：srv_ + 12 位十六进制。 */
 function newServerId(): string {
   const hex = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
@@ -21,7 +24,7 @@ function newServerId(): string {
 /** 同源 LOCAL 条目工厂（首次登记与删空重建共用）。 */
 export function makeLocalServer(origin: string): ServerEntry {
   return {
-    id: "srv_local",
+    id: LOCAL_SERVER_ID,
     name: "LOCAL",
     baseUrl: origin,
     auth: { type: "none" },

@@ -8,6 +8,11 @@ import styles from "./S39Anatomy.module.css";
 // CANDIDATES (directory candidate list) / SUBMITTING (both buttons
 // disabled) / SAVE FAILED (400 error, input kept). The panels reuse the
 // DebugPage WebRootSection in its compact layout with static data.
+//
+// The board reproduction values (canvas color, panel corner) travel with
+// the s3-9-1 fixture as test data: they describe the exported benchmark
+// image, not product UI, so they are not design tokens and stay out of
+// tokens.css / design-tokens.md.
 
 const NOOP = () => undefined;
 
@@ -24,13 +29,20 @@ const SAVE_FAILED_ERROR = "bad_request · path is not an existing directory: /tm
 
 type Tone = "ok" | "info" | "warn" | "err";
 
+/** s3-9-1 fixture shape: the shell health data plus the board scan values. */
+export interface S39BoardFixture {
+  health: Record<string, import("../features/settings/hooks").FixtureHealth>;
+  board: { canvas: string; panelRadius: number };
+}
+
 export function S39AnatomyPage() {
-  const fx = useFixture("s3-9-1");
+  const fx = useFixture<S39BoardFixture>("s3-9-1");
   if (fx.kind === "loading") return null;
+  const board = fx.kind === "on" ? fx.data.board : { canvas: "#e8e9ea", panelRadius: 6 };
 
   return (
-    <div className={styles.sheet}>
-      <Panel label="SAVED" tone="ok">
+    <div className={styles.sheet} style={{ background: board.canvas }}>
+      <Panel label="SAVED" tone="ok" panelRadius={board.panelRadius}>
         <WebRootSection
           compact
           currentDir="/srv/musical/build-b"
@@ -51,7 +63,7 @@ export function S39AnatomyPage() {
         </div>
       </Panel>
 
-      <Panel label="CANDIDATES" tone="info">
+      <Panel label="CANDIDATES" tone="info" panelRadius={board.panelRadius}>
         <WebRootSection
           compact
           currentDir={STARTUP}
@@ -68,7 +80,7 @@ export function S39AnatomyPage() {
         />
       </Panel>
 
-      <Panel label="SUBMITTING" tone="warn">
+      <Panel label="SUBMITTING" tone="warn" panelRadius={board.panelRadius}>
         <WebRootSection
           compact
           currentDir={STARTUP}
@@ -85,7 +97,7 @@ export function S39AnatomyPage() {
         />
       </Panel>
 
-      <Panel label="SAVE FAILED" tone="err">
+      <Panel label="SAVE FAILED" tone="err" panelRadius={board.panelRadius}>
         <WebRootSection
           compact
           currentDir={STARTUP}
@@ -105,9 +117,19 @@ export function S39AnatomyPage() {
   );
 }
 
-function Panel({ label, tone, children }: { label: string; tone: Tone; children: React.ReactNode }) {
+function Panel({
+  label,
+  tone,
+  panelRadius,
+  children,
+}: {
+  label: string;
+  tone: Tone;
+  panelRadius: number;
+  children: React.ReactNode;
+}) {
   return (
-    <section className={styles.panel}>
+    <section className={styles.panel} style={{ borderRadius: panelRadius }}>
       <header className={styles.panelHead}>
         <span className={`${styles.dot} ${styles[tone]}`} />
         <span className={styles.panelLabel}>{label}</span>
