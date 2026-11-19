@@ -1104,54 +1104,71 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_v27_migration_adds_input_storage_and_preserves_artifacts(tmp_path: Path) -> None:
     path = tmp_path / "v26.db"
-    current = Database(path)
-    await current.connect()
-    await current.init_schema()
-    await current.close()
+
+    schema_v26 = _SCHEMA_SQL
+    schema_changes = (
+        (
+            """    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
+    -- schema v27: the exact source of this turn's startup input. NULL means
+    -- the row predates the source protocol.
+    input_source      TEXT,
+    -- schema v27: the turn whose startup blocks are the task's unchanged
+    -- original requirement. NULL on old and non-orchestration rows.
+    original_requirement_turn_id TEXT
+""",
+            "    auto_choose_enabled INTEGER NOT NULL DEFAULT 0\n",
+        ),
+        (
+            """    -- A built-in turn artifact has no producing job.
+    job_id      TEXT,
+""",
+            "    job_id      TEXT NOT NULL,\n",
+        ),
+        (
+            """    consumed_at      TEXT,
+    -- schema v27: the turn that owns the source blocks of a built-in artifact.
+    source_turn_id    TEXT,
+""",
+            "    consumed_at      TEXT,\n",
+        ),
+        (
+            """-- schema v27: the paths selected when an orchestration turn starts. The
+-- receiving activation is written once after the first agent on that path is
+-- known; provider retries reuse the same activation.
+CREATE TABLE IF NOT EXISTS turn_startup_paths (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id             TEXT NOT NULL,
+    path_index          INTEGER NOT NULL,
+    path_json           TEXT NOT NULL,
+    input_activation_id INTEGER,
+    created_at          TEXT NOT NULL,
+    UNIQUE (turn_id, path_index)
+);
+CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
+    ON turn_startup_paths(turn_id, path_index);
+
+""",
+            "",
+        ),
+        (
+            """    auto_choose_enabled INTEGER NOT NULL DEFAULT 0,
+    -- schema v27: user / system for new rows; NULL on rows queued before v27.
+    input_source    TEXT
+""",
+            "    auto_choose_enabled INTEGER NOT NULL DEFAULT 0\n",
+        ),
+    )
+    for current, previous in schema_changes:
+        assert schema_v26.count(current) == 1
+        schema_v26 = schema_v26.replace(current, previous, 1)
 
     async with aiosqlite.connect(path) as conn:
+        await conn.executescript(schema_v26)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '26')")
         await conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, content, created_at,"
             " version, consume) VALUES ('tn_old', 'cs_old', 'plan', 'jb_old', 'saved',"
             " 'now', 'version-old', 'always')"
-        )
-        await conn.execute("ALTER TABLE turns DROP COLUMN input_source")
-        await conn.execute("ALTER TABLE turns DROP COLUMN original_requirement_turn_id")
-        await conn.execute("ALTER TABLE queued_tasks DROP COLUMN input_source")
-        await conn.executescript(
-            """
-            CREATE TABLE artifacts_v26 (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                turn_id TEXT NOT NULL,
-                session_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                job_id TEXT NOT NULL,
-                formatted INTEGER NOT NULL DEFAULT 0,
-                format_json TEXT,
-                update_mode TEXT NOT NULL DEFAULT 'overwrite',
-                content TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                version TEXT NOT NULL DEFAULT '',
-                consume TEXT NOT NULL DEFAULT 'always',
-                consumed_cohort TEXT,
-                consumed_at TEXT,
-                UNIQUE (turn_id, name)
-            );
-            INSERT INTO artifacts_v26(
-                id, turn_id, session_id, name, job_id, formatted, format_json,
-                update_mode, content, created_at, version, consume, consumed_cohort,
-                consumed_at
-            )
-            SELECT
-                id, turn_id, session_id, name, job_id, formatted, format_json,
-                update_mode, content, created_at, version, consume, consumed_cohort,
-                consumed_at
-            FROM artifacts;
-            DROP TABLE artifacts;
-            ALTER TABLE artifacts_v26 RENAME TO artifacts;
-            DROP TABLE turn_startup_paths;
-            UPDATE meta SET value = '26' WHERE key = 'schema_version';
-            """
         )
         await conn.commit()
 
