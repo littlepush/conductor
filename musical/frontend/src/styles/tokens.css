@@ -2,7 +2,7 @@
    颜色、字体、圆角、间距不允许凭感觉取新值。
    皮肤切换方式：给 <html> 加 data-skin="terminal|phantom|paper" 属性。 */
 
-/* ---------- 皮肤：随皮肤变化的 16 个颜色变量 ---------- */
+/* ---------- 皮肤：随皮肤变化的 18 个颜色变量 ---------- */
 
 /* 皮肤切换方式：给 <html> 加 data-skin="terminal|phantom|paper" 属性。
    每个皮肤的选择器同时挂 .skin-def[data-skin=...] 形式：S3 外观页的
@@ -224,7 +224,8 @@
   /* 6px corner of the S3.9.1 state board panels (pixel-comparison shell). */
   --radius-board: 6px;
 
-  /* 像素对比基准画板的外框画布色（S3.9.1 导出图底色，不随皮肤变） */
+  /* Canvas color of the exported pixel-comparison board frame (S3.9.1
+     export background; does not vary with the skin). */
   --board-canvas: #e8e9ea;
 
   /* 间距 */
