@@ -255,6 +255,25 @@ List Editor 的两列变体：行内左列键名（`text-primary`）、右列值
 
 MCP 列表行的 stdio / http 类型标识：`bg-elevated` 底、`border-subtle` 描边、r2、`text-secondary` 9.5px。同行的分发范围标签（SCOPE chips）复用既有 chip 形态：普通覆盖键 = `border-subtle` 描边 + `text-secondary` 字；`ALL · base`（有 base 值）= `accent-soft` 底 + `accent` 描边 + `accent` 字。
 
+## S3.9 Debug 页复用组件（work item #271）
+
+DEBUG 页（`#/settings/debug`，仅桌面）不新增组件，全部复用既有控件与形态；颜色、字号、
+圆角、间距均取自 design-tokens.md，没有新增值：
+
+- **目录输入与错误态**：共享 Input（default / filled / focus / error 四态同「输入框」规范；
+  错误 = `err` 描边 + 错误文案，内容为真实接口错误 `code · message`）；
+- **目录候选浮层**：S1 workdir 补全的同款行形态（folder 图标 + 目录名 + 全路径），展开推挤
+  下方内容、不做绝对覆盖；滚动走统一浮动拇指规范；点选只填输入框并收起（同 S1 点选口径）；
+- **SAVE / RESET**：公共 Button（primary / ghost 两变体），提交期间双双禁用（SUBMITTING 态
+  SAVE 填充 accent-soft）；
+- **成功轻提示**：全局 Toast（同复制成功的 `copied` 轻提示规格），文案
+  `Web root updated. Reload the page to use it.`；
+- **只读目录行**（Current / Startup directory）：字段标签 + mono 数据值，超长省略号截断、
+  悬停 title 显示全路径。
+
+四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）见 screens/S3.9.1-debug-states.png；
+偏差与实测留档 `musical/frontend/visual/calibration/s39-debug/README.md`。
+
 ## 终端面板组件（S2.7）
 
 ### C / Terminal 状态条 — 通栏 × 40

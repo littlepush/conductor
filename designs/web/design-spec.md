@@ -71,7 +71,7 @@ default（placeholder）/ filled / focus（光标）/ error（错误文案 + `er
 
 ### S3 页面骨架与标题行
 
-S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage / Statistics / Extensions / About）共用同一套页面骨架（2026-11-11 统一，GitLab Issue #124）：
+S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage / Statistics / Extensions / Debug / About）共用同一套页面骨架（2026-11-11 统一，GitLab Issue #124；DEBUG 为 work item #271 新增）：
 
 - **页面骨架**：内容区上内边距 22（左右 28）；第一行是页面标题行；标题行之下直接进入首块内容，中间不设副标题、机制说明、模块间导航提示等任何注释文字。
 - **页面标题行**：`[标题 + 计数]`（左）+ 弹性空隙 + `[页面主操作按钮]`（右，可无），单行水平排列，整行垂直居中，行高 28。
@@ -300,3 +300,25 @@ Turn info 的数字按以下规则计算：
 Tab 焦点限制在弹窗内，关闭后恢复触发控件焦点。减少动态效果开启时停止晶球、输出块和列表移动
 动画，滚动立即完成，但所有状态、对象标签和操作仍由文字与 DOM 结构提供。S2.11.4 是键盘焦点、
 暂停跟随、`New messages` 和减少动态效果的桌面定稿依据。
+
+## S3.9 Debug 页（work item #271）
+
+桌面 Settings 的 DEBUG 子页（路由 `#/settings/debug`，ABOUT 之前；移动端无入口）只有一个
+WEB ROOT 区块，沿用 S3 页面骨架（标题行之下直接进内容，无机制说明文字）与设置类表单规范。
+功能是进程运行期间临时切换 Web 界面静态目录，请求只发提供页面的本机 podium。
+
+- **结构自上而下**：标题行 `DEBUG` → WEB ROOT 区头 → Current directory 行（标签 + 只读目录值，
+  mono 数据值，超长省略号截断、悬停 title 全路径）→ Directory 字段行（标签 + 输入框，
+  错误时 err 描边 + 错误文案）→ 操作行右对齐（RESET ghost + SAVE primary）→ Startup directory
+  行（只读）→ 页面说明文 `Temporary setting. Restarting podium restores the startup directory.`
+  （body 11、`text-dim`、行高 1.5）。
+- **目录候选浮层**：复用 S1 workdir 补全形态——输入下方展开、下方内容随之下移（随内容流
+  展开，不是绝对定位浮层），每行 = folder 图标 + 目录名 + 全路径，无组头无页脚；行数多走统一
+  滚动规范。点选候选只填入输入框并收起浮层，不自动保存、不动最近工作目录。
+- **交互状态（S3.9.1 定稿图四态）**：SAVED（成功轻提示，等宽文字 + 对勾，同全局复制轻提示
+  规格）；CANDIDATES（候选浮层展开）；SUBMITTING（SAVE / RESET 禁用，SAVE 填充 accent-soft）；
+  SAVE FAILED（输入框 err 描边 + 接口错误原文 `code · message`，输入保留，Startup directory
+  行随错误文案下移）。
+- **取值与控件**：颜色、字号、圆角、间距全部取既有设计变量与既有组件（Input、Button、
+  Toast、目录补全），不新增设计变量；画板扫描值无对应 token 的按数值规则保留 px 并注明来源，
+  实测差异留档 `musical/frontend/visual/calibration/s39-debug/README.md`。

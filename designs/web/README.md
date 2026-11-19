@@ -67,6 +67,8 @@
 | `S3.7-settings-statistics.png` | 设置：统计页 7 天窗口、四个 provider、较大 token 数值的定稿图；占比图、五类 token 柱图与趋势图同屏展示，更多内容通过设置页统一滚动 |
 | `S3.8-settings-extensions.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
 | `S3.8.1-settings-mcp-editor.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
+| `S3.9-settings-debug.png` | 设置：Debug（work item #271）——Web 界面静态目录临时切换：当前目录、目录输入、SAVE / RESET、只读启动目录与临时设置说明文 |
+| `S3.9.1-debug-states.png` | 设置：Debug 页四种状态（SAVED 成功轻提示 / CANDIDATES 目录候选 / SUBMITTING 提交中 / SAVE FAILED 错误保留输入） |
 
 ## 组件定稿图清单（components/）
 
@@ -181,3 +183,17 @@ Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 | S3.3.12 Human prompts and save conflict | `f4e31fe5-b60b-8025-8008-f6456431a9b6` | [Prompts and conflict](screens/S3.3.12-human-follow-up-prompts.png) |
 
 Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.8 is 296 × 520 and the other inspector targets remain 296 × 620. S3.3.9 documents selected-input, missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.
+
+### Debug 页面（S3.9 / S3.9.1，work item #271）
+
+桌面 Settings 左侧导航在 ABOUT 前新增 DEBUG 项（terminal 图标，路由 `#/settings/debug`；
+移动端无入口）。画板在 Penpot conductor-web 文件的 S3 设置页：`S3.9 / Debug`（默认态）
+导出 [S3.9-settings-debug.png](screens/S3.9-settings-debug.png)，`S3.9.1 / Debug states`
+（四状态解剖）导出 [S3.9.1-debug-states.png](screens/S3.9.1-debug-states.png)。
+
+受导航变化影响的 Settings 画板已同步重绘 DEBUG 项并重新导出：S3、S3.1、S3.1.1、S3.1.2、
+S3.2、S3.4、S3.5、S3.6、S3.7、S3.8、S3.8.1 共 11 张；其中 S3.6 About 画板同时移除超出
+范围的 Web UI 目录表单、恢复原布局（版本信息 + 居中大 Logo）。页面规格见
+[navigation.md](navigation.md)「S3.9 Debug」、[design-spec.md](design-spec.md)「S3.9 Debug 页」与
+[components.md](components.md)「S3.9 Debug 页复用组件」；像素对比目标与偏差清单见
+`musical/frontend/visual/calibration/s39-debug/README.md`。

@@ -56,7 +56,8 @@ musical/
 │       │   │   ├── templates.ts  #   §11 模板 CRUD
 │       │   │   ├── fs.ts         #   §13 文件接口（只读：会话 workdir 会话级 + 根外文件所在目录 workdir 级，Issue #232）
 │       │   │   ├── stats.ts      #   §14 用量统计
-│       │   │   └── uploads.ts    #   §15 附件上传
+│       │   │   ├── uploads.ts    #   §15 附件上传
+│       │   │   └── webroot.ts    #   §12.5 运行期界面目录（Settings → Debug，work item #271）
 │       │   ├── ws/               # 实时数据通道
 │       │   │   ├── frames.ts     #   /ws/client 帧协议类型 + buildWsUrl（?token= 拼接）
 │       │   │   ├── events.ts     #   事件去重与补洞游标（event_id 去重，乱序 / 重复 / 缺口）
@@ -70,7 +71,7 @@ musical/
 │       ├── features/             # 页面域（U3 起：settings = S3 外壳与真实页面；U4 起：open-session = S1 弹窗、settings/servers = S3.1 表单抽屉与探测）
 │       │   ├── settings/         #   SettingsShell（左导航+顶栏面包屑）、ServerChips、OfflineNotice、数据钩子与映射、servers/（ServerFormDrawer + TEST CONNECTION 探测）
 │       │   └── open-session/     #   S1 打开会话弹窗（双页签、S1.2 补全浮层、BROWSE 降级、打开历史）
-│       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 定标静态壳、控制台句柄
+│       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 / S3.9.1 定标静态壳、控制台句柄
 │       ├── app/
 │       │   ├── AppShell.tsx      # S2 执行台外壳占位（U5 立骨架；U3 已移除 SkinSwitcher 占位）
 │       │   └── providers.tsx     # QueryClientProvider 装配
@@ -115,8 +116,20 @@ musical/
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
 | `#/settings/statistics` | 设置 - 统计（S3.7：7/30 天 token 总量、provider 占比与分类、每日趋势及 turn 结果） |
 | `#/settings/extensions` | 设置 - 扩展配置（S3.8：同步状态条 + AGENTS.md 编辑 + MCP 服务器（值页签组抽屉）+ Skills 四区，界面全英文；写成功自动触发同步，页面轮询 GET /api/sync） |
+| `#/settings/debug` | 设置 - Debug（S3.9：Web 界面静态目录临时切换——当前目录、目录输入与候选、SAVE / RESET、只读启动目录；work item #271，仅桌面、仅对本机 podium 生效，移动端无入口） |
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
-| `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
+| `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6`、`#/_dev/page/s3-9` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
+
+### Settings → Debug 页（S3.9，work item #271）
+
+桌面 Settings 左侧导航在 ABOUT 前新增 DEBUG（路由 `#/settings/debug`；移动端无入口）。页面只向本机 podium（提供页面的那台，即 `LOCAL` 服务器条目）发请求——本地条目缺失或来源对不上时显示错误行，不向其他服务器发请求、也不新建服务器条目。功能是进程运行期间临时切换 Web 界面静态目录（调试另一份构建产物；podium 侧见 [podium/docs/api.md §12.5](../podium/docs/api.md) 与 [podium/README.md](../podium/README.md)）：
+
+- 打开页面 GET /api/settings/webroot：显示 Current directory（当前目录）与 Startup directory（启动目录，只读），并把当前目录填入输入框；
+- Directory 输入框边输入边出目录候选浮层（复用 S1 的目录补全规则与 `GET /api/fs`，只列目录；点选候选只填入输入框，不自动保存、不动最近工作目录）；
+- SAVE = PUT `{path}`：成功用响应更新当前目录并出全局轻提示 `Web root updated. Reload the page to use it.`（切换后由调试者刷新页面取用新目录）；失败保留输入并显示接口错误（`code · message`）；提交期间 SAVE / RESET 均禁用，避免重复提交；
+- RESET = 把 startup_path 作为普通 path 一次 PUT（同 SAVE 的成功 / 失败 / 禁用规则）；重启 podium 后恢复启动目录；
+- 页面说明文 `Temporary setting. Restarting podium restores the startup directory.`；
+- 定稿图 S3.9 / S3.9.1（四状态：SAVED / CANDIDATES / SUBMITTING / SAVE FAILED），visual 目标与偏差清单见 `visual/calibration/s39-debug/README.md`。
 
 皮肤切换写浏览器本地存储（键 `conductor.skin`），值 = 八套内置皮肤名之一（`terminal` / `phantom` / `paper` / `ember` / `orchid` / `glacier` / `dusk` / `slate`，2026-11-11 从三套扩展，后五套参考 VSCode 生态经典配色，色表见 designs/web/design-tokens.md §一.1）或自定义皮肤 id（`skin_` 前缀）；通过 `<html data-skin="...">` 属性即时生效。自定义皮肤本体跟服务端走（api.md §4.8 `/api/custom-skins`，存每台 podium 的 `custom_skins` 表，任何浏览器连同一台服务器看到同一份皮肤库）：外观页「New custom skin」进编辑器（复制基板 + 16 色全量编辑，`/settings/appearance/custom/:skinId`），「Import skin file」支持 `.skin.json` 文件导入（导出在编辑器 footer，格式见方案 §4.5：`type: "conductor-skin"` + 16 键颜色）；选中的自定义皮肤被删或换服务器后自动回退 terminal（绝不出现半套配色）。密度设置已于 2026-11-11 整体移除（musical Issue #123：行高 / 控件内边距 / 正文字号为固定取值，历史遗留的 `conductor.density` 键不再读取）。
 
@@ -384,6 +397,7 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **U8 组件定标（已确认 2026-10-28，U8）**：C-Step_Node 实测地板 11.967%（通过线 = 地板 + 1pp = 12.97%）、C-List_Editor 6.112%（7.11%）。证据见 `visual/calibration/u8/README.md`；上调须走新的偏差清单，不得直接改数值；
 - **U8 偏差清单（已确认 2026-10-28，U8，审阅通过）**：S3.2 实测 1.239%（冻结偏差线 1.5%）、S3.3 3.791%（4.0%，回边弧整改后复测，初测 3.744%）、S3.3.1 9.303%（9.6%）、S3.3.2 8.168%（8.5%）、S3.3.3 10.231%（10.5%）。S3.2 为行名字形度量噪声（S3.1 同版式族）；S3.3 为 15 条边标签 + 7 节点徽章的 9px mono 文字（S2 族同形态）；S3.3.1/2/3 为全矩阵文字密度最高的三张解剖规范图（字段标签 + 注记的 CJK/mono 混排，噪声同形态、文字量 2~2.5 倍）。几何全部按 PNG 像素扫描定标（S3.2 列网右缘与行高 40/行距 15；S3.3 画布底 = bg-inset、网格 88px、节点 190×78 border-strong、小地图块 = border-strong、回边顶部弧；S3.3.3 行高 24/行距 5 pitch 29），检查带逐值配对证据见 `visual/calibration/u8/README.md` §三；S3.3.1/2 底边容差 66/64、S3.3.3 底边容差 22（解剖图列内行距为设计工具逐行手调值，实现按统一表单密度排布的累计差，四边其余锚一致——设计决策已列入「设计债」U9 确认清单）；C-List_Editor 组件图与 S3.3.3 页图行高口径不一致（26/4 vs 24/5，设计稿两处导出不一致），实现走 `--le-*` 变量双口径，同 U6 C-Queue_Row 案；
 - **Issue #270 视觉核对（2026-11-19）**：S3.3.13 实测 3.144%（偏差线 3.45%），C-Additional_Input_Item 实测 3.414%（通过线 4.41%，余量 0.996 个百分点）。页面和组件均通过默认 2px 包围盒检查；页面不设置额外结构容差。空列表按钮使用 `bg-inset`，已有条目下方的按钮使用 `accent-soft`，两种填充色均与定稿图逐像素一致。条目、字段和按钮坐标与定稿图一致，剩余差异集中在文字栅格化和一像素控件边缘。叠层图、逐值坐标与复现命令见 `visual/calibration/issue270-extra-inputs/README.md`；
+- **work item #271 视觉核对（2026-11-20）**：S3.9 实测 1.107%（偏差线 1.4%）、S3.9.1 实测 3.366%（偏差线 3.6%）。已确认差异：SAVE FAILED 的错误文案为真实接口错误（样式与画板对齐、内容不同不可消除）；SUBMITTING 的 SAVE 填充色取既有变量 `--accent-soft` / `--text-dim`（画板色不是已登记变量，实现不新增设计变量，待设计定夺）；面包屑图标沿用 SettingsShell 现有规则（server 图标，画板为 terminal 图标）；其余为字体渲染噪声。证据与复现命令见 `visual/calibration/s39-debug/README.md`；
 - **U8 真机验证（2026-10-28，podium 0.1.0）**：模板与画布端到端 15/15——S3.2 列表 → NEW TEMPLATE 空白画布 → +ADD STEP 加 agent/human 两类节点 → 拖 handle 连转移线 → 模板设置抽屉命名 → SAVE 创建（POST）跳路由显示 · v1 → 列表出现（计数 2/16 · 1/64）→ 重开结构一致 → human 步骤 I/O 页签 marker only → ROUTES + ADD RULE → PUT 保存版本自增 · v2 → 构造环状态栏 ⚠ cycle detected → 加至 17 节点状态栏 ✗ step limit exceeded 且 SAVE 禁用 → 改名撞已存在模板名服务端 409 `template_exists` 在 SAVE FAILED 横幅呈现 → 🗑 行内确认删除后列表移除。证据（脚本 + 截图 + 结果）在 `$HOME/.agents/tmp/u8-e2e/`；整改项：回边改上缘 → 上缘 smoothstep 弧（原与正向边共线不可辨）、环/不可达 warning 排到 otherwise 之前；
 - **U7 真机验证（2026-10-28，podium + zcode）**：文件查看（语法高亮三皮肤 / md PREVIEW·SOURCE / DIFF 仅编辑类 tool_call 进入且内容正确 / 2 MiB 截断提示 / binary 不预览 / 根外置灰带提示）与终端面板（输入回显 / clear / 宽度变化 fit 生效 / exit 复位条 + 新会话重启 / 配色三皮肤联动 / >_ 开关 conductor.panels 服务器级跨刷新保持）20/20 通过；整改项：读文件类 tool_call 标题纳入抽屉入口（FILES 行仍只列改动文件）、zcode 的 title 仅工具名时链接回退相对路径、zcode edit diff 的 JSON 信封解析（`coerceDiffText`）、tool content 嵌套文本块递归提取（`extractChunkText`）。
 - **实施反馈留档（2026-10-28，U6 真机验证）**：declared 等待（模板 human 步骤）的 waiting_request 缺陷已移入「已知缺陷与反馈清单」专门小节（见下），本节不再重复；

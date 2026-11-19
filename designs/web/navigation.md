@@ -17,6 +17,7 @@
 | S3.5 Storage | 存储 |
 | S3.6 About | 关于 |
 | S3.8 Extensions | 扩展配置：MCP / AGENTS.md / skills 统一管理 + 同步（S3.8.1 是抽屉态） |
+| S3.9 Debug | 调试：Web 界面静态目录临时切换（work item #271；仅桌面 Settings，移动端无入口） |
 
 S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Artifact Row、Queue Row、Human Banner。
 
@@ -124,7 +125,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| 左侧导航各项 | 页面：左侧导航常驻 S3 系列全部页面，点击切换右侧内容（active = accent，行为一致无箭头）。APPEARANCE = S3，SERVERS = S3.1，TEMPLATES = S3.2，PROVIDERS = S3.4，STORAGE = S3.5，STATISTICS = S3.7，EXTENSIONS = S3.8，ABOUT = S3.6 |
+| 左侧导航各项 | 页面：左侧导航常驻 S3 系列全部页面，点击切换右侧内容（active = accent，行为一致无箭头）。APPEARANCE = S3，SERVERS = S3.1，TEMPLATES = S3.2，PROVIDERS = S3.4，STORAGE = S3.5，STATISTICS = S3.7，EXTENSIONS = S3.8，DEBUG = S3.9（ABOUT 之前，terminal 图标），ABOUT = S3.6 |
 | 皮肤卡 | 动作：内置皮肤 ×3 + CUSTOM 虚线卡（规划中）；密度 STANDARD / COMPACT 数值就地标注；全部存浏览器本地；构成规范见 S0.4 |
 
 ## S3.1 服务器
@@ -196,6 +197,25 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | MCP 抽屉 · SAVE | 动作：POST / PATCH /api/mcp-servers；base 与 overrides 至少留一（全部删空保存按钮禁用并提示「暂停分发请用启用开关，彻底移除请删除条目」）；保存成功后自动触发同步 |
 | SKILLS · NEW SKILL / UPLOAD SKILL | 动作：NEW SKILL = 在线创建抽屉（name + SKILL.md 全文，POST /api/skills JSON 形态）；UPLOAD SKILL = 选择 / 拖拽 zip → 前端预校验（根级 SKILL.md）→ POST /api/skills（multipart）；列表行 = name + description + 文件数 + 更新时间；行点击开详情（文件清单 + SKILL.md 在线编辑 + 全量替换上传 + 删除） |
 
+## S3.9 Debug
+
+页面 = `#/settings/debug`（work item #271）：进程运行期间临时切换 Web 界面静态目录，
+调试另一份构建产物；请求始终发到提供页面的那台 podium，重启后恢复启动目录。仅桌面
+Settings 左侧导航有 DEBUG 入口（ABOUT 之前），移动端无入口；找不到本机服务器条目
+（或来源对不上）时页面显示错误行，不发请求。
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| Current directory | 状态：当前静态目录（GET /api/settings/webroot 的 `path`），只读 |
+| Directory 输入框 | 状态：目标目录输入；边输入边出目录候选浮层（复用 S1 的目录补全规则与 `GET /api/fs`，只列目录），点选候选只填入输入框——不自动保存、不动最近工作目录；保存失败时输入保留并显示接口错误 |
+| 目录候选行 | 动作：填入输入框并收起浮层（输入再变化才重新弹出，同 S1 补全口径） |
+| SAVE | 动作：PUT /api/settings/webroot `{path}`；成功用响应更新当前目录并出全局轻提示 `Web root updated. Reload the page to use it.`（切换后由调试者刷新页面）；失败保留输入并显示接口错误（`code · message`）；提交期间 SAVE / RESET 双双禁用 |
+| RESET | 动作：把 Startup directory（`startup_path`）作为普通 path 一次 PUT 提交（同 SAVE 的成功 / 失败 / 禁用规则） |
+| Startup directory | 状态：启动目录（`startup_path`），只读；重启 podium 后恢复它 |
+| 页面说明文 | 状态：`Temporary setting. Restarting podium restores the startup directory.` |
+
+四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）见 S3.9.1 定稿图。
+
 ## 其他
 
 | 位置 | 控件 | 去向 · 结果 |
@@ -209,6 +229,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-20 | 「S3.9 Debug」（work item #271）：Settings 左侧导航在 ABOUT 前新增 DEBUG（terminal 图标，路由 `#/settings/debug`），页面只含 WEB ROOT 一项——当前目录、目录输入（复用 S1 目录补全，点选候选只填不存）、SAVE / RESET（提交期间双双禁用）、只读启动目录与临时设置说明文；请求只发提供页面的本机 podium，移动端无入口。四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）定稿 S3.9.1。Penpot 新增 S3.9 / S3.9.1 画板并导出；受导航影响的 S3 系 11 张定稿图重绘 DEBUG 项后重导出（S3.6 同步移除超出范围的 Web UI 目录表单、恢复原布局） | work item #271 设计定稿 |
 | 2026-11-18 | 「模板逐选项提示与保存冲突」：human 步骤改为逐 enum 值编辑 `input_prompts`；SAVE 原子提交正文、画布和改名；已保存内容变化时显示 Template changed，并提供 Keep editing / Reload template。Penpot 画板 S3.3.12 已导出到 `screens/S3.3.12-human-follow-up-prompts.png` | 模板修复设计，GitLab Task #259 |
 | 2026-11-15 | 「S2 消息区文件路径链接放开根外 + 正文 markdown 文件链接」（GitLab Issue #232，musical + podium api.md §13.4/§13.6 文档口径）：① tool 行 / FILES 行的根外目标从置灰不可点改为可点——以文件所在目录为浏览根打开文件查看抽屉（取数走 api.md §13.6 workdir 级端点，chip 显示该目录，抽屉不能向上一级），行上显示绝对路径；`~` 写法目录部分原样传递、服务端展开。② agent 正文（think / message / 最终回复）里指向服务器文件的 markdown 链接（`/` 绝对、`~` 家目录、`file://` 本地写法）渲染为文件链接进同一抽屉（workdir 内 = 会话相对路径，判定统一走 makePathTarget）；URL / glob / shell 元字符路径按 isPlausibleFilePath 过滤不点；用户消息与抽屉内预览不链接。正文文件链接形态：正文链接同色（--info）+ 常显浅下划线（toolFileLink 口径）、hover 提亮下划线。**Penpot 画板（S2 系消息区根外行可点态 + 正文文件链接形态）待补画重导出**（本轮 MCP 未连接），此前以 components.md「C / ToolCall Row」2026-11-15 增补为准，登记见 musical/README 偏差表；既有 fixture 不含根外链接与正文文件链接，`npm run visual` 基线零漂移 | 用户 2026-11-15 需求（agent 临时产物都在 `$HOME/.agents/tmp/`，回复里的截图链接在 musical 打不开；GitLab Issue #232 设计定稿，范围 = 任意绝对路径） |
 | 2026-11-15 | 「human 步骤两段式补充输入」（GitLab Issue #219，podium + musical）：① **模板编辑器**——human 步骤（有 enum 输出条目时）Basic 页签 Default value 之后新增 Follow-up input 勾选区（enum 取值 chips，勾选值 = 选中后继续等补充文本的 `input_values`）+ Follow-up prompt 输入框（`input_config`，两段等待的横幅标题）；画布 human 节点执行者行对声明了 input_values 的步骤显示 `type: human · choice+input`（单段维持 `type: human`）；类型切换清掉这两个字段（序列化只对 human 写键，空勾选 / 空文案不写）。② **运行台**——两段式等待的第二段横幅复用 declared·input 只读形态（主输入区接管不变，形态判定仍只看 options 有无），头部 meta 行追加 `phase=input` 标记（单段等待无 phase 字段）；inputs 块尾部多一块所选值（name = enum 条目名）。③ podium 协议 / 接口：`input_values` / `input_config` 字段与提交分流见 templates.md §7.5、api.md §4.2d / §5（202 waiting_input）。**Penpot 的 S3.3.2 画板待加高补画 Follow-up input 区后重导出**（本轮 MCP 未连接，走查用户确认改板优先级后补），此前以 components.md「Follow-up input 区」规格为准，登记见 musical/README 偏差表 | 用户 2026-11-14 需求（FeatureDevelop 的「选择 → 条件转文本输入」两步组合每次都要编辑两个步骤，希望固化为一个内置步骤；GitLab Issue #219 设计定稿） |
