@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useToastStore } from "../../components/toastStore";
+import { listServerDirectories } from "../../lib/api/fs";
 import { ApiError } from "../../lib/api/request";
 import type { ServerEntry } from "../../lib/api/types";
 import { getWebroot, putWebroot } from "../../lib/api/webroot";
@@ -20,7 +21,7 @@ vi.mock("../../lib/api/fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api/fs")>();
   return {
     ...actual,
-    // The candidate listing never resolves to anything meaningful here.
+    // The candidate listing never resolves to anything meaningful by default.
     listServerDirectories: vi.fn().mockResolvedValue({ path: "", parent: null, entries: [], truncated: false }),
   };
 });
@@ -40,6 +41,11 @@ const baseProps = {
 };
 
 const serving = { path: "/srv/musical/build-a", startup_path: "/srv/musical/startup" };
+
+/** The default listing mock: no candidates (the directory input stays quiet). */
+function emptyListing() {
+  return { path: "", parent: null, entries: [], truncated: false };
+}
 
 function makeServer(baseUrl: string, id: string = LOCAL_SERVER_ID): ServerEntry {
   return { id, name: "LOCAL", baseUrl, auth: { type: "none" }, createdAt: "2026-11-20T00:00:00Z" };
@@ -134,6 +140,7 @@ describe("DebugBody requests", () => {
   beforeEach(() => {
     vi.mocked(getWebroot).mockReset().mockResolvedValue(serving);
     vi.mocked(putWebroot).mockReset();
+    vi.mocked(listServerDirectories).mockReset().mockResolvedValue(emptyListing());
     useToastStore.setState({ items: [] });
   });
 
@@ -249,5 +256,43 @@ describe("DebugBody requests", () => {
     expect((screen.getByLabelText("directory") as HTMLInputElement).value).toBe("/tmp/nope");
     // The current directory is unchanged.
     expect(screen.getByText("/srv/musical/build-a")).toBeTruthy();
+  });
+
+  it("loads directory candidates from the server and a pick only fills the input", async () => {
+    vi.mocked(listServerDirectories).mockResolvedValue({
+      path: "/srv/musical",
+      parent: "/srv",
+      entries: [
+        { name: "build-a", type: "dir", size: null, modified_at: "2026-11-20T00:00:00Z" },
+        { name: "build-b", type: "dir", size: null, modified_at: "2026-11-20T00:00:00Z" },
+        { name: "notes.txt", type: "file", size: 3, modified_at: "2026-11-20T00:00:00Z" },
+      ],
+      truncated: false,
+    });
+    renderBody([makeServer(window.location.origin)]);
+    const input = (await screen.findByLabelText("directory")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/srv/musical/b" } });
+
+    // The candidates come from GET /api/fs on the serving podium, dirs only.
+    await waitFor(() =>
+      expect(listServerDirectories).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: window.location.origin }),
+        "/srv/musical",
+      ),
+    );
+    const listbox = await screen.findByRole("listbox");
+    expect(listbox.textContent).toContain("build-a");
+    expect(listbox.textContent).toContain("build-b");
+    expect(listbox.textContent).not.toContain("notes.txt");
+
+    fireEvent.click(screen.getByRole("option", { name: /build-b/ }));
+    // Picking a candidate fills the input with the picked directory...
+    await waitFor(() =>
+      expect((screen.getByLabelText("directory") as HTMLInputElement).value).toBe(
+        "/srv/musical/build-b",
+      ),
+    );
+    // ...and never saves: PUT stays untouched.
+    expect(putWebroot).not.toHaveBeenCalled();
   });
 });
