@@ -130,15 +130,15 @@
   font-size: 12px;
 }
 
-/* Submitting SAVE: the S3.9.1 SUBMITTING board specifies a muted green
-   fill. The board-measured colors (#216337 fill, #1b4c2b text) are
-   reproduced with color-mix on the design variables so the values stay
-   themeable. Equal specificity with the shared .primary:disabled rule;
-   this module loads after Button.module.css, so it wins. */
+/* Submitting SAVE: the S3.9.1 SUBMITTING board draws a muted green fill.
+   Literal colors are not allowed (design token rules), and no registered
+   token equals the board-measured fill, so this uses the closest
+   registered pair: accent-soft fill with dim text. The small color
+   difference is recorded in the deviation note. */
 .saveBusy:disabled {
-  background: color-mix(in srgb, var(--accent) 35%, var(--bg-base));
+  background: var(--accent-soft);
   border-color: transparent;
-  color: color-mix(in srgb, var(--accent) 25%, var(--bg-base));
+  color: var(--text-dim);
 }
 
 /* ---------- Directory candidates (S3.9.1 CANDIDATES board: no header, no
@@ -237,8 +237,8 @@
 }
 
 .compact .startupRow {
-  /* 20px: input -> startup row gap scanned from the board. */
-  margin-top: 20px;
+  /* Input -> startup row gap scanned from the board. */
+  margin-top: var(--space-20);
 }
 
 .compact .startupAfterError {

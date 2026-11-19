@@ -150,6 +150,24 @@ describe("DebugBody requests", () => {
     expect(getWebroot).toHaveBeenCalledTimes(1);
   });
 
+  it("matches equivalent baseUrls by URL semantics (case, default port)", async () => {
+    const url = new URL(window.location.origin);
+    const variants = [
+      // Uppercase scheme/host plus a trailing slash.
+      `${url.protocol}//${url.hostname.toUpperCase()}${url.port ? `:${url.port}` : ""}/`,
+    ];
+    // An explicit default port normalizes away for http without a port.
+    if (url.protocol === "http:" && url.port === "") {
+      variants.push(`${url.protocol}//${url.hostname}:80/`);
+    }
+    for (const baseUrl of variants) {
+      vi.mocked(getWebroot).mockClear();
+      renderBody([makeServer(baseUrl)]);
+      expect((await screen.findAllByText("/srv/musical/build-a")).length).toBeGreaterThan(0);
+      expect(getWebroot).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("falls back to the page origin when no server entry matches", async () => {
     renderBody([makeServer("http://elsewhere.example")]);
     expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();

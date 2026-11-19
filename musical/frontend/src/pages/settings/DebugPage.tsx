@@ -58,16 +58,26 @@ export function DebugPage() {
 /** Stable id for the synthesized entry used when no server entry matches. */
 const SERVING_FALLBACK_ID = "serving-origin";
 
+/** Whether baseUrl refers to the given origin, compared by URL semantics
+ * (scheme and host case, default ports, and trailing slashes all
+ * normalize). A baseUrl that does not parse never matches. */
+function sameOrigin(baseUrl: string, origin: string): boolean {
+  try {
+    return new URL(baseUrl).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The podium serving this page: the server entry whose baseUrl matches the
- * page origin. Entries may store a trailing slash, so compare normalized.
- * When no entry matches (e.g. the local entry was deleted while other
- * entries remain), requests still go to the serving origin per the design,
- * with no auth headers; a podium that requires auth then answers 401 and
- * the page shows the error.
+ * The podium serving this page: the server entry whose baseUrl is the
+ * page origin. When no entry matches (e.g. the local entry was deleted
+ * while other entries remain), requests still go to the serving origin
+ * per the design, with no auth headers; a podium that requires auth then
+ * answers 401 and the page shows the error.
  */
 function resolveServingServer(servers: ServerEntry[], origin: string): ServerEntry {
-  const entry = servers.find((server) => server.baseUrl.replace(/\/+$/, "") === origin);
+  const entry = servers.find((server) => sameOrigin(server.baseUrl, origin));
   if (entry) return entry;
   return {
     id: SERVING_FALLBACK_ID,

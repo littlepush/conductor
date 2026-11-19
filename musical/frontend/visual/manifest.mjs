@@ -98,34 +98,41 @@ export const TARGETS = [
     deviation: 0.035,
     bboxTolerance: 190,
   },
-  // ---------- S3.9 Debug（work item #271：临时切换 Web UI 静态目录） ----------
+  // ---------- S3.9 Debug (work item #271: temporary Web UI static directory) ----------
   {
     name: "S3.9",
     kind: "page",
     hash: "/settings/debug",
     fixture: "s3-9",
     benchmark: "designs/web/screens/S3.9-settings-debug.png",
-    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    // Pass line: diff ratio <= 1% (plan §4.7-4).
     budget: 0.01,
-    // 偏差清单（2026-11-20，work item #271）：实测 1.107%，冻结偏差线 1.4%。
-    // 已确认偏差：画板 DEBUG 导航项画成未选中态（实现按统一规则高亮当前页）、
-    // 画板字形比 Chromium 渲染更细更小。依据见 visual/calibration/s39-debug/README.md。
+    // Deviation note (2026-11-20, work item #271): measured 1.107%,
+    // frozen line 1.4% (measured + ~0.3pp margin). Confirmed source: the
+    // board's glyphs render thinner and smaller than Chromium (the
+    // antialiasing noise floor, same shape as other frozen targets).
+    // See visual/calibration/s39-debug/README.md.
     deviation: 0.014,
   },
   {
-    // S3.9.1 四态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）走 DEV 解剖壳
+    // S3.9.1 four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED)
+    // render through the DEV anatomy shell.
     name: "S3.9.1",
     kind: "page",
     hash: "/_dev/page/s3-9",
     fixture: "s3-9-1",
     benchmark: "designs/web/screens/S3.9.1-debug-states.png",
-    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    // Pass line: diff ratio <= 1% (plan §4.7-4).
     budget: 0.01,
-    // 偏差清单（2026-11-20，work item #271）：实测 3.277%，冻结偏差线 3.6%。
-    // 已确认偏差：SAVE FAILED 错误文案用真实接口错误格式（code · message，共享
-    // Input 错误规格 8.5px）而画板为示意文案约 12px；SUBMITTING 的 SAVE 禁用态
-    // 用共享按钮禁用规格而画板为半透明 accent 底；SAVED 轻提示按全局 toast 规格
-    // （body 12px）而画板为等宽字体。依据见 visual/calibration/s39-debug/README.md。
+    // Deviation note (2026-11-20, work item #271): measured 3.366%,
+    // frozen line 3.6% (measured + ~0.3pp margin). Confirmed sources:
+    // SAVE FAILED error content is the real API error per design doc §3.4
+    // (its style now matches the board, only the text content differs);
+    // the submitting SAVE fill uses the registered --accent-soft token, a
+    // token-compliant approximation of the board-measured color; the rest
+    // is font-rendering noise spread uniformly across all text lines
+    // (grid analysis in the README).
+    // See visual/calibration/s39-debug/README.md.
     deviation: 0.036,
   },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------

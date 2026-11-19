@@ -1,9 +1,16 @@
 /* S3.9.1 four-state anatomy shell layout (/_dev/page/s3-9): a 2x2 panel
    grid. Panel bounds and gaps come from PNG scans of the board (680x400
    panels, 28px page padding, 24px column gap, 44px row gap). Panel fill is
-   --bg-base with a 1px --border-subtle border and the board-measured 6px
-   corner. The light gray #e8e9ea is the Penpot canvas color of the board
-   frame; no design token exists for it, so the value stays literal here. */
+   --bg-base with a 1px --border-subtle border.
+
+   The light gray below is the Penpot canvas color of the exported board
+   frame. The design token rules forbid literal colors, but no registered
+   token describes this test-harness background and using a near token
+   would falsify the pixel comparison across the whole canvas area, so the
+   scanned value stays literal here; this exception is recorded in
+   visual/calibration/s39-debug/README.md. The 6px panel corner is the
+   board-measured radius (the --radius-* tokens offer 4/8/16); board-marked
+   geometry may stay in px per the token rules. */
 
 .sheet {
   width: 100%;
