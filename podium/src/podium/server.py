@@ -72,6 +72,7 @@ from podium.api import sync as api_sync
 from podium.api import templates as api_templates
 from podium.api import turns as api_turns
 from podium.api import uploads as api_uploads
+from podium.api import webroot as api_webroot
 from podium.appkeys import (
     KEY_BATON_VERSION,
     KEY_BUS,
@@ -369,6 +370,7 @@ def create_app(
     api_sync.register_routes(app)
     api_templates.register_routes(app)
     api_stats.register_routes(app)
+    api_webroot.register_routes(app)
     ws_client.register_routes(app)
     terminal.register_routes(app)
     baton_ws.register_routes(app)

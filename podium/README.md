@@ -124,6 +124,20 @@ podium serve        # 缺省 $PODIUM_HOME/share/web → musical 探测，都不�
 podium serve --webroot /path/to/web-dist
 ```
 
+运行期间可临时切换界面目录（调试另一份构建产物），不重启即生效，重启后
+恢复启动配置（work item #271；详见 api.md §12.5）：
+
+```bash
+curl http://127.0.0.1:4099/api/settings/webroot                    # 当前目录与启动目录
+curl -X PUT -H 'Content-Type: application/json' \
+  -d '{"path": "/path/to/another-build"}' \
+  http://127.0.0.1:4099/api/settings/webroot                       # 切到另一份产物
+```
+
+`path` 必须是现存目录（`~` 可展开，相对路径按 podium 进程工作目录解释）；
+不满足返回 400 且当前值不变。桌面 Web UI 在 Settings → Debug 提供同样的
+查看、输入、保存与恢复操作。
+
 开发期前端用独立端口的服务器时，加 `--cors-origin http://localhost:5173` 允许
 浏览器跨域调用 `/api/*`（预检请求自动应答；WebSocket 不受同源策略限制，
 配合 `?token=` 即可）。详见 api.md §12。

@@ -1395,6 +1395,37 @@ Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
 
 生产部署应让界面与 API 同源，不需要本配置。
 
+### 12.5 运行期目录设置（settings/webroot，work item #271）
+
+桌面 Settings → Debug 页面在进程运行期间切换 Web 界面静态目录（调试另一份
+构建产物）。两个值只保存在进程内状态（§12.2 的 `WebrootState`），不写数据库
+与配置文件：重启后按启动配置重新推导，`startup_path` 随之恢复。多个更新请求
+按实际赋值顺序生效（后到者覆盖先到的）。
+
+```bash
+# 读取当前目录与启动目录
+curl --fail-with-body http://127.0.0.1:4099/api/settings/webroot
+# {"path": "/srv/musical/build-a", "startup_path": "/srv/musical/build-a"}
+
+# 切换到另一份构建产物
+curl --fail-with-body -X PUT \
+  -H 'Content-Type: application/json' \
+  --data '{"path": "/srv/musical/build-b"}' \
+  http://127.0.0.1:4099/api/settings/webroot
+# {"path": "/srv/musical/build-b", "startup_path": "/srv/musical/build-a"}
+```
+
+- `GET /api/settings/webroot` → `200 {"path": "...", "startup_path": "..."}`；
+- `PUT /api/settings/webroot`，请求体 `{"path": "..."}` → `200`，响应体同 GET。
+  校验只在写入入口做：`path` 必须是非空字符串；按 `~` 展开并解析为绝对
+  路径（相对路径按 podium 进程的工作目录解释）；目标必须是现存目录
+  （指向目录的符号链接计为目录）。任一不满足返回统一 400 `bad_request`，
+  当前值不变。不检查 `index.html` 与构建产物——现存目录即可设置；
+- 切回启动目录没有专门端点：把 `startup_path` 作为普通 `path` 再 PUT 一次
+  （Debug 页面的 Reset 按钮即此操作）；
+- 网络失败后可再 GET 查询实际生效值；
+- 鉴权同对外 API（§1.1，Basic / Token）；静态资源本身不做鉴权（见 §12.2）。
+
 ## 13. 文件接口（workdir 只读，W6）
 
 本章含两组只读文件接口：**会话级**（嵌套在会话下，§13.1–§13.4，根目录 =

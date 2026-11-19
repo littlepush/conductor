@@ -18,7 +18,13 @@ Coverage:
   exists, the unified 404 once it stops existing;
 - per-request reading: replacing `path` switches the served build for later
   requests without a restart (the settings API writes `path` directly after
-  validation, so the tests do the same).
+  validation, so the tests do the same);
+- the settings API: GET /api/settings/webroot returns the current and the
+  startup directory; PUT validates the new directory at the write entrance
+  (non-empty string, `~` expansion, absolute resolution against the process
+  working directory for relative paths, existing directory) and only then
+  replaces `path`; invalid input keeps the current value and answers the
+  uniform 400; switching back is a plain PUT of `startup_path`.
 
 Run: uv run pytest podium/tests/test_webroot.py
 """
@@ -158,3 +164,147 @@ async def test_static_serving_404_while_directory_missing(podium_config, tmp_pat
         async with session.get(f"{pod.base_url}/web/") as resp:
             assert resp.status == 200
             assert await resp.text() == WEB_INDEX
+
+
+# ---- The settings API (GET / PUT /api/settings/webroot) ----
+
+
+@pytest.mark.asyncio
+async def test_settings_api_get_returns_current_and_startup(podium_config, tmp_path) -> None:
+    """GET /api/settings/webroot returns both the current directory and the startup directory (equal at startup)."""
+    webroot = make_webroot(tmp_path)
+    config = replace(podium_config, webroot=webroot)
+    async with (
+        running_podium(config) as pod,
+        aiohttp.ClientSession() as session,
+        session.get(f"{pod.base_url}/api/settings/webroot") as resp,
+    ):
+        assert resp.status == 200
+        body = await resp.json()
+        assert body == {"path": str(webroot.resolve()), "startup_path": str(webroot.resolve())}
+
+
+@pytest.mark.asyncio
+async def test_settings_api_put_switches_directory(podium_config, tmp_path) -> None:
+    """PUT replaces `path` after validation and the new directory serves the next request; a PUT of `startup_path` switches back."""
+    webroot_a = make_webroot(tmp_path)
+    webroot_b = tmp_path / "build-b"
+    webroot_b.mkdir()
+    (webroot_b / "index.html").write_text("BUILD-B-INDEX", encoding="utf-8")
+    config = replace(podium_config, webroot=webroot_a)
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": str(webroot_b)}
+        ) as resp:
+            assert resp.status == 200
+            body = await resp.json()
+            assert body == {
+                "path": str(webroot_b.resolve()),
+                "startup_path": str(webroot_a.resolve()),
+            }
+
+        # The static handler follows the new directory from the next request on
+        async with session.get(f"{pod.base_url}/web/") as resp:
+            assert resp.status == 200
+            assert await resp.text() == "BUILD-B-INDEX"
+
+        # Switching back to the startup directory is a plain PUT of startup_path (the reset operation)
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": str(webroot_a.resolve())}
+        ) as resp:
+            assert resp.status == 200
+            body = await resp.json()
+            assert body == {
+                "path": str(webroot_a.resolve()),
+                "startup_path": str(webroot_a.resolve()),
+            }
+        async with session.get(f"{pod.base_url}/web/") as resp:
+            assert resp.status == 200
+            assert await resp.text() == WEB_INDEX
+
+
+@pytest.mark.asyncio
+async def test_settings_api_put_normalizes_tilde_and_relative_paths(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    """`~` expands against HOME; a relative path resolves against the process working directory."""
+    tilde_dir = tmp_path / "home" / "web-tilde"
+    tilde_dir.mkdir(parents=True)
+    rel_dir = tmp_path / "web-rel"
+    rel_dir.mkdir()
+    config = replace(podium_config, webroot=make_webroot(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": "~/web-tilde"}
+        ) as resp:
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["path"] == str(tilde_dir.resolve())
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": "web-rel"}
+        ) as resp:
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["path"] == str(rel_dir.resolve())
+
+
+@pytest.mark.asyncio
+async def test_settings_api_put_accepts_directory_without_index(podium_config, tmp_path) -> None:
+    """A directory without index.html is still a valid webroot: the write check only requires an existing directory."""
+    empty_dir = tmp_path / "empty-build"
+    empty_dir.mkdir()
+    config = replace(podium_config, webroot=make_webroot(tmp_path))
+    async with (
+        running_podium(config) as pod,
+        aiohttp.ClientSession() as session,
+        session.put(f"{pod.base_url}/api/settings/webroot", json={"path": str(empty_dir)}) as resp,
+    ):
+        assert resp.status == 200
+        body = await resp.json()
+        assert body["path"] == str(empty_dir.resolve())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"path": ""},
+        {"path": 42},
+        {"path": None},
+        {"path": ["not", "a", "string"]},
+    ],
+    ids=["missing-key", "empty-string", "number", "null", "array"],
+)
+async def test_settings_api_put_rejects_non_string_paths(podium_config, tmp_path, payload) -> None:
+    """A missing / empty / non-string `path` answers the uniform 400 and leaves the current value unchanged."""
+    webroot = make_webroot(tmp_path)
+    config = replace(podium_config, webroot=webroot)
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.put(f"{pod.base_url}/api/settings/webroot", json=payload) as resp:
+            assert resp.status == 400
+            body = await resp.json()
+            assert body["error"]["code"] == "bad_request"
+        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
+            assert (await resp.json())["path"] == str(webroot.resolve())
+
+
+@pytest.mark.asyncio
+async def test_settings_api_put_rejects_missing_directory_and_file(podium_config, tmp_path) -> None:
+    """A nonexistent path and a regular file both fail the existing-directory check; the current value stays unchanged."""
+    webroot = make_webroot(tmp_path)
+    a_file = tmp_path / "a-file"
+    a_file.write_text("not a directory", encoding="utf-8")
+    config = replace(podium_config, webroot=webroot)
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        for raw in (str(tmp_path / "no-such-dir"), str(a_file)):
+            async with session.put(
+                f"{pod.base_url}/api/settings/webroot", json={"path": raw}
+            ) as resp:
+                assert resp.status == 400
+                body = await resp.json()
+                assert body["error"]["code"] == "bad_request"
+                assert raw in body["error"]["message"]
+        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
+            assert (await resp.json())["path"] == str(webroot.resolve())
