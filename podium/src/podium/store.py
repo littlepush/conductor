@@ -238,6 +238,10 @@ def _validate_auto_reply_completed_payload(payload: dict[str, Any]) -> None:
             " (max_reply_count and auto_reply_content)"
         )
     entry = inputs[0]
+    if set(entry) != {"max_reply_count", "auto_reply_content"}:
+        raise ValueError(
+            "auto_reply inputs only allow the keys max_reply_count and auto_reply_content"
+        )
     max_reply_count = entry.get("max_reply_count")
     if (
         isinstance(max_reply_count, bool)
@@ -1735,16 +1739,11 @@ class Store:
             row = await cursor.fetchone()
         if row is None:
             return 0
-        try:
-            payload = json.loads(row[0])
-        except (TypeError, json.JSONDecodeError):
-            return 0
-        if not isinstance(payload, dict) or payload.get("step_type") != "auto_reply":
-            return 0
-        count = (payload.get("output") or {}).get("replied_count_after")
-        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
-            return 0
-        return count
+        # The write entry (_validate_execution_payload) guarantees the shape of
+        # every saved record, so this reader just consumes the value - no
+        # structural or type re-checks on the read path.
+        payload = json.loads(row[0])
+        return int(payload["output"]["replied_count_after"])
 
     async def insert_auto_reply_completion(
         self,

@@ -621,6 +621,7 @@ VALID_RECORD_PAYLOAD = {
         lambda p: p["inputs"][0].update(max_reply_count=True),
         lambda p: p["inputs"][0].update(max_reply_count=-1),
         lambda p: p["inputs"][0].update(auto_reply_content=12),
+        lambda p: p["inputs"][0].update(unexpected=True),
         lambda p: p.update(output=[]),
         lambda p: p["output"].update(step_response=None),
         lambda p: p["output"].update(auto_reply="true"),
