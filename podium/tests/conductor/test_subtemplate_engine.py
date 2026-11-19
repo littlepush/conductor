@@ -349,6 +349,67 @@ async def test_call_extra_inputs_become_the_child_user_input(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_call_reads_same_once_source_for_mapping_and_additional_input(store) -> None:
+    """One source can fill a child input and the saved call input with one consume-once read."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_s", turn_id)
+    template = {
+        "entry": "prepare",
+        "steps": {
+            "prepare": {
+                "provider": "fake",
+                "config": "Prepare the source",
+                "step_response": {"consume": "once"},
+                "routing": [{"when": True, "to": "work"}],
+            },
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "inputs": {"task": "prepare.step_response"},
+                "extra_inputs": ["prepare.step_response"],
+                "extra_input_titles": {"prepare.step_response": "Prepared source"},
+                "template": {
+                    "inputs": ["task"],
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write the result",
+                            "extra_inputs": ["task"],
+                        }
+                    },
+                },
+            },
+        },
+    }
+    runner = StepKeyedRunner(store)
+    runner.script("step", "prepare", (["Prepared content"], "completed"))
+    runner.script("step", "work#1#write", (["Done"], "completed"))
+
+    row = await run_engine(store, template, turn_id, runner)
+    assert row["status"] == "completed", row.get("error_message")
+    jobs = await store.list_jobs_by_turn(turn_id)
+    call_job = next(job for job in jobs if job["step_id"] == "work")
+    child_job = next(job for job in jobs if job["step_id"] == "work#1#write")
+    assert json.loads(call_job["inputs_json"]) == [
+        {"name": "task", "present": True},
+        {
+            "name": "prepare.step_response",
+            "present": True,
+            "prompt_title": "Prepared source",
+        },
+    ]
+    call_input = json.loads(call_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: Prepared source\nPrepared content" in call_input
+    child_prompt = json.loads(child_job["prompt_json"])[0]["text"]
+    assert "# Additional Input: task\nPrepared content" in child_prompt
+    mapped = await store.get_artifact(turn_id, "work#1#task")
+    assert mapped is not None and mapped["content"] == "Prepared content"
+    source = await store.get_artifact(turn_id, "prepare.step_response")
+    assert source is not None and source["consumed_cohort"] is not None
+
+
+@pytest.mark.asyncio
 async def test_call_input_consumption_rolls_back_when_state_write_is_interrupted(
     store, monkeypatch
 ) -> None:

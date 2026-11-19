@@ -271,7 +271,12 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     runner.gate("b")
     runner.gate("c")
     runner.release_when_started = {"b", "c"}
-    turn_id, row = await run_engine(store, dispatch_template(mode="parallel"), runner)
+    template = dispatch_template(mode="parallel")
+    template["steps"]["join"]["extra_input_titles"] = {
+        "b.step_response": "Branch B result",
+        "c.step_response": "Branch C result",
+    }
+    turn_id, row = await run_engine(store, template, runner)
     assert row["status"] == "completed"
     # Release one by one only after both branches have started — the concurrency overlap (task level)
     started_steps = {step for step, _ in runner.started}
@@ -285,8 +290,11 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]
-    assert "# Additional Input: b\\.step\\_response" in join_prompt
-    assert "# Additional Input: c\\.step\\_response" in join_prompt
+    branch_b = "# Additional Input: Branch B result\nb 输出"
+    branch_c = "# Additional Input: Branch C result\nc 输出"
+    assert branch_b in join_prompt
+    assert branch_c in join_prompt
+    assert join_prompt.index(branch_b) < join_prompt.index(branch_c)
 
 
 @pytest.mark.asyncio

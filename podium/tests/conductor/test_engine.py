@@ -310,6 +310,7 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
                 "provider": "fake",
                 "config": "处理当前项",
                 "extra_inputs": ["each.item"],
+                "extra_input_titles": {"each.item": "Current item"},
                 "conversation_scope": "item",
                 "routing": [{"when": True, "to": "review"}],
             },
@@ -354,8 +355,16 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
         if entry["kind"] == "step" and entry["step"].startswith("item_")
     ]
     assert len(prompts) == len(items)
-    assert all(json.dumps(value) in prompt for value, prompt in zip(items, prompts, strict=True))
+    assert all(
+        f"# Additional Input: Current item\n{json.dumps(value)}" in prompt
+        for value, prompt in zip(items, prompts, strict=True)
+    )
     code_jobs = [job for job in jobs if job["step_id"] == "code"]
+    assert all(
+        json.loads(job["inputs_json"])
+        == [{"name": "each.item", "present": True, "prompt_title": "Current item"}]
+        for job in code_jobs
+    )
     assert len({job["conversation"] for job in code_jobs}) == len(items)
     final_index = await store.get_artifact(turn_id, "each.index")
     assert json.loads(final_index["content"]) == len(items)
@@ -2411,6 +2420,10 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
                 "provider": "fake",
                 "config": "设计",
                 "extra_inputs": ["review-opinion", "human-verdict"],
+                "extra_input_titles": {
+                    "review-opinion": "Review notes",
+                    "human-verdict": "Human decision",
+                },
             },
             "review": {
                 "provider": "fake",
@@ -2500,6 +2513,12 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         await asyncio.sleep(0.01)
     else:
         raise AssertionError("the human job did not enter waiting_human")
+    for _ in range(200):
+        if engine.has_human_waiter(turn_id):
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("the engine did not register the human waiter")
     # 横幅输入快照：v2 在进入等待时被消费式读取（字符串条目的值以 JSON 文本落库）
     banner = json.loads(job["waiting_request_json"])
     expected_human_input = {
@@ -2557,15 +2576,15 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     # design(1)：输入段整体省略
     assert "# Additional Input:" not in prompts[0]
     # design(2)：仅 review-opinion v1（格式化条目值以 JSON 文本注入）
-    assert '# Additional Input: review\\-opinion\n"意见 v1：需修改"' in prompts[1]
-    assert "human-verdict" not in prompts[1]
+    assert '# Additional Input: Review notes\n"意见 v1：需修改"' in prompts[1]
+    assert "# Additional Input: Human decision" not in prompts[1]
     # design(3)：仅 human-verdict（v2 已被人工横幅消费）
-    assert '# Additional Input: human\\-verdict\n"打回"' in prompts[2]
-    assert "review-opinion" not in prompts[2]
+    assert '# Additional Input: Human decision\n"打回"' in prompts[2]
+    assert "# Additional Input: Review notes" not in prompts[2]
     # design(4)：仅 review-opinion v3（review(3) 重写后重新可用；human-verdict
     # 仍是已消费——人工只提交了一次，槽位未重写）
-    assert '# Additional Input: review\\-opinion\n"意见 v3：需修改"' in prompts[3]
-    assert "human-verdict" not in prompts[3]
+    assert '# Additional Input: Review notes\n"意见 v3：需修改"' in prompts[3]
+    assert "# Additional Input: Human decision" not in prompts[3]
     # 每次进入的输入快照记录（可观测性）
     design_jobs = [
         j
@@ -2574,12 +2593,28 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     ]
     assert len(design_jobs) == 4
     assert json.loads(design_jobs[0]["inputs_json"]) == [
-        {"name": "review-opinion", "present": False},
-        {"name": "human-verdict", "present": False},
+        {
+            "name": "review-opinion",
+            "present": False,
+            "prompt_title": "Review notes",
+        },
+        {
+            "name": "human-verdict",
+            "present": False,
+            "prompt_title": "Human decision",
+        },
     ]
     assert json.loads(design_jobs[2]["inputs_json"]) == [
-        {"name": "review-opinion", "present": False},
-        {"name": "human-verdict", "present": True},
+        {
+            "name": "review-opinion",
+            "present": False,
+            "prompt_title": "Review notes",
+        },
+        {
+            "name": "human-verdict",
+            "present": True,
+            "prompt_title": "Human decision",
+        },
     ]
     # 人工步骤的内置条目 = 提交全文
     human_auto = await store.get_artifact(turn_id, "human_confirm.step_response")
@@ -3012,6 +3047,7 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["a.step_response"],
+                "extra_input_titles": {"a.step_response": "Successful provider result"},
                 "routing": [{"when": True, "to": "end"}],
             },
         },
@@ -3020,7 +3056,7 @@ async def test_provider_switch_success_feeds_downstream_and_usage(store) -> None
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     b_prompt = runner.executions[-1]["prompt"]
-    assert "# Additional Input: a\\.step\\_response\nstep a done" in b_prompt
+    assert "# Additional Input: Successful provider result\nstep a done" in b_prompt
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["a", "a", "b"]
 

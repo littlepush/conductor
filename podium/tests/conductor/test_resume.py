@@ -1235,6 +1235,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["a.step_response"],
+                "extra_input_titles": {"a.step_response": "Resumed provider result"},
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
@@ -1275,7 +1276,7 @@ async def test_engine_resume_from_provider_step_starts_at_first_candidate(store)
     assert step_a_jobs[0]["provider"] == "kimi"
     assert step_a_jobs[0]["attempt_no"] == 1
     assert step_a_jobs[0]["previous_job_id"] is None
-    assert "# Additional Input: a\\.step\\_response\nA 由第一家完成" in runner.prompts[1][1]
+    assert "# Additional Input: Resumed provider result\nA 由第一家完成" in runner.prompts[1][1]
 
 
 @pytest.mark.asyncio
