@@ -24,7 +24,11 @@ Coverage:
   (non-empty string, `~` expansion, absolute resolution against the process
   working directory for relative paths, existing directory) and only then
   replaces `path`; invalid input keeps the current value and answers the
-  uniform 400; switching back is a plain PUT of `startup_path`.
+  uniform 400; switching back is a plain PUT of `startup_path`;
+- restart: a new process with the same startup configuration serves the
+  startup directory again (the state never leaves memory);
+- symlinks: a symlink pointing at a directory counts (the resolved target
+  is stored), a symlink pointing at a file fails the directory check.
 
 Run: uv run pytest podium/tests/test_webroot.py
 """
@@ -288,6 +292,61 @@ async def test_settings_api_put_rejects_non_string_paths(podium_config, tmp_path
             assert body["error"]["code"] == "bad_request"
         async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
             assert (await resp.json())["path"] == str(webroot.resolve())
+
+
+@pytest.mark.asyncio
+async def test_restart_restores_startup_directory(podium_config, tmp_path) -> None:
+    """The state lives only in memory: a new process started with the same configuration serves the startup directory again, no matter what the previous process switched to."""
+    webroot_a = make_webroot(tmp_path)
+    webroot_b = tmp_path / "build-b"
+    webroot_b.mkdir()
+    (webroot_b / "index.html").write_text("BUILD-B-INDEX", encoding="utf-8")
+    config = replace(podium_config, webroot=webroot_a)
+
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": str(webroot_b)}
+        ) as resp:
+            assert resp.status == 200
+        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
+            assert (await resp.json())["path"] == str(webroot_b.resolve())
+
+    # Restart with the same startup configuration: the in-memory switch is gone
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
+            body = await resp.json()
+            assert body == {
+                "path": str(webroot_a.resolve()),
+                "startup_path": str(webroot_a.resolve()),
+            }
+        async with session.get(f"{pod.base_url}/web/") as resp:
+            assert resp.status == 200
+            assert await resp.text() == WEB_INDEX
+
+
+@pytest.mark.asyncio
+async def test_settings_api_put_accepts_symlink_to_directory(podium_config, tmp_path) -> None:
+    """A symlink pointing at a directory counts: the PUT stores the resolved target, a symlink pointing at a file fails the directory check."""
+    real = tmp_path / "real-build"
+    real.mkdir()
+    dir_link = tmp_path / "dir-link"
+    dir_link.symlink_to(real, target_is_directory=True)
+    a_file = tmp_path / "a-file"
+    a_file.write_text("not a directory", encoding="utf-8")
+    file_link = tmp_path / "file-link"
+    file_link.symlink_to(a_file)
+    config = replace(podium_config, webroot=make_webroot(tmp_path))
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": str(dir_link)}
+        ) as resp:
+            assert resp.status == 200
+            assert (await resp.json())["path"] == str(real.resolve())
+        async with session.put(
+            f"{pod.base_url}/api/settings/webroot", json={"path": str(file_link)}
+        ) as resp:
+            assert resp.status == 400
+            assert (await resp.json())["error"]["code"] == "bad_request"
 
 
 @pytest.mark.asyncio
