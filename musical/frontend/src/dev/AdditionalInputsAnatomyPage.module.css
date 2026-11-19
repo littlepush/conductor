@@ -61,6 +61,7 @@
   top: 128px;
   height: 732px;
   box-sizing: border-box;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-panel);
 }
@@ -182,6 +183,10 @@
   font-size: 9px;
 }
 
+.desktopPanel .note {
+  transform: translateY(10px);
+}
+
 .statesBody {
   position: relative;
   height: 100%;
@@ -202,27 +207,35 @@
 
 .stateBlock:nth-child(1) {
   top: 17px;
-  height: 100px;
+  height: 99px;
 }
 
 .stateBlock:nth-child(2) {
-  top: 117px;
-  height: 204px;
+  top: 134px;
+  height: 186px;
 }
 
 .stateBlock:nth-child(3) {
-  top: 321px;
-  height: 126px;
+  top: 338px;
+  height: 106px;
 }
 
 .stateBlock:nth-child(4) {
-  top: 447px;
-  height: 268px;
+  top: 462px;
+  height: 253px;
   border-bottom: 0;
 }
 
 .emptyEditor > div {
-  gap: var(--space-md);
+  gap: var(--space-xs);
+}
+
+.emptyEditor > div > div:first-child {
+  line-height: 12px;
+}
+
+.emptyEditor > div > div:last-child > [role="combobox"] {
+  height: 34px;
 }
 
 .stateEditor > div > div:last-child,
@@ -230,7 +243,50 @@
   display: none;
 }
 
+.standardEditor {
+  --additional-input-add-height: 34px;
+
+  margin-top: -7px;
+}
+
+.standardEditor > div,
+.standardEditor > div > div:first-child {
+  gap: var(--space-10);
+}
+
+.standardEditor [role="group"] {
+  min-height: 154px;
+}
+
+.stateBlock:nth-child(2) .stateEditor,
+.stateBlock:nth-child(3) .stateEditor,
+.stateBlock:nth-child(4) .stateEditor {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.stateBlock:nth-child(2) .stateEditor {
+  top: 23px;
+}
+
+.stateBlock:nth-child(2) .stateEditor [role="group"] {
+  min-height: 140px;
+  border-color: var(--warn);
+}
+
+.stateBlock:nth-child(3) .stateEditor,
+.stateBlock:nth-child(4) .stateEditor {
+  top: 25px;
+}
+
+.stateBlock:nth-child(4) .stateEditor [role="group"] {
+  min-height: 178px;
+}
+
 .errorEditor [role="group"] {
+  --additional-input-title-height: 34px;
+
   min-height: 0;
   padding: 0;
   background: transparent;
@@ -240,6 +296,14 @@
 .errorEditor [role="group"] > :first-child,
 .errorEditor [role="group"] > :nth-child(2),
 .errorEditor [role="group"] > :last-child {
+  display: none;
+}
+
+.errorEditor [role="group"] > label {
+  margin-top: 0;
+}
+
+.errorEditor [role="group"] > label > span {
   display: none;
 }
 
@@ -274,12 +338,12 @@
 .componentLabels {
   position: absolute;
   top: 78px;
-  left: 24px;
+  left: 23px;
   display: grid;
   width: 672px;
   grid-template-columns: repeat(2, 320px);
   column-gap: 32px;
-  row-gap: 187px;
+  row-gap: 184px;
   color: var(--accent);
   font-family: var(--font-mono);
   font-size: 10px;
@@ -295,8 +359,8 @@
 
 .componentEditor {
   position: absolute;
-  top: 98px;
-  left: 24px;
+  top: 97px;
+  left: 23px;
   width: 672px;
 }
 
@@ -304,5 +368,39 @@
   display: grid;
   grid-template-columns: repeat(2, 320px);
   column-gap: 32px;
-  row-gap: 49px;
+  row-gap: 50px;
+}
+
+.componentEditor [role="group"] {
+  padding-right: 11px;
+  padding-left: 11px;
+  border-color: var(--border-strong);
+}
+
+.componentEditor [role="group"] > :first-child {
+  transform: translateY(-2px);
+}
+
+.componentEditor [role="group"] [class*="itemActions"] {
+  gap: 4px;
+  margin-right: 8px;
+}
+
+.componentEditor [role="group"] [class*="itemActions"] > button {
+  width: 24px;
+}
+
+.componentEditor > div > div:first-child > div:nth-child(4) {
+  position: relative;
+}
+
+.componentEditor > div > div:first-child > div:nth-child(4) [role="group"] {
+  height: 150px;
+  min-height: 150px;
+}
+
+.componentEditor > div > div:first-child > div:nth-child(4) [class*="errorText"] {
+  position: absolute;
+  top: 156px;
+  left: 0;
 }

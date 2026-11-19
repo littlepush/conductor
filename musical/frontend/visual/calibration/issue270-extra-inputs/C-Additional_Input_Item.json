@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Additional_Input_Item.png",
+  "ratio": 0.03414,
+  "diffCount": 12289,
+  "budget": 0.0442,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-19T02:41:40.767Z"
+}

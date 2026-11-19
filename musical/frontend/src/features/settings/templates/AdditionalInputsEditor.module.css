@@ -21,6 +21,10 @@
   gap: var(--space-xs);
 }
 
+.items:empty {
+  display: none;
+}
+
 .itemGroup {
   display: flex;
   min-width: 0;
@@ -116,7 +120,7 @@
 }
 
 .titleField {
-  margin-top: var(--space-6);
+  margin-top: var(--space-10);
 }
 
 /* Font sizes follow the type scale in designs/web/design-tokens.md. */

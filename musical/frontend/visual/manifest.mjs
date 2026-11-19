@@ -737,12 +737,10 @@ export const TARGETS = [
     viewport: { width: 1440, height: 900 },
     benchmark: "designs/web/screens/S3.3.13-additional-inputs-editor.png",
     budget: 0.01,
-    // Initial measurement for the Penpot anatomy board: 6.413%. The page uses
-    // the real editor controls for all required states; remaining differences
-    // are font antialiasing and control-edge rendering. Keep 0.6pp margin.
-    deviation: 0.07,
-    // The rendered controls stay within 17px of the board's lower ink bound.
-    bboxTolerance: 20,
+    // Issue #270 calibration: 4.314% after matching the board geometry with
+    // the default 2px bounding-box check. The archived diff contains only
+    // text rasterization and one-pixel control-edge differences.
+    deviation: 0.048,
   },
   {
     name: "C-Step_Node",
@@ -772,9 +770,9 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/additional-input-item",
     benchmark: "designs/web/components/C-Additional_Input_Item.png",
-    // Initial component measurement: 6.654%. As with C-List_Editor, text and
-    // one-pixel borders dominate the small image, so keep about 1pp margin.
-    budget: 0.077,
+    // Issue #270 component calibration: 3.414% with exact item and field
+    // bounds. The limit is the measured result plus the required 1pp margin.
+    budget: 0.0442,
   },
   // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
   // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），

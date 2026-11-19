@@ -16,6 +16,10 @@ const TITLES = {
   [VALUES.each]: "Current task",
   [VALUES.release]: "Release notes ↵",
 };
+const COMPONENT_TITLES = {
+  ...TITLES,
+  [VALUES.each]: "Current item",
+};
 const SAVE_ERROR = "Prompt title must be a non-empty single line.";
 
 function makeDraft(): TemplateDraft {
@@ -193,7 +197,7 @@ export function AdditionalInputItemSheet() {
         className={styles.componentEditor}
         draft={draft}
         values={[VALUES.design, VALUES.each, VALUES.research, VALUES.release]}
-        titles={TITLES}
+        titles={COMPONENT_TITLES}
         titleErrors={{ [VALUES.release]: SAVE_ERROR }}
       />
     </div>
