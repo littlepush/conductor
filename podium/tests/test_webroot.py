@@ -25,7 +25,7 @@ Coverage:
   working directory for relative paths, existing directory) and only then
   replaces `path`; invalid input keeps the current value and answers the
   uniform 400; switching back is a plain PUT of `startup_path`;
-- restart: a new process with the same startup configuration serves the
+- restart: a real CLI process restarted with the same arguments serves the
   startup directory again (the state never leaves memory);
 - symlinks: a symlink pointing at a directory counts (the resolved target
   is stored), a symlink pointing at a file fails the directory check.
@@ -35,6 +35,13 @@ Run: uv run pytest podium/tests/test_webroot.py
 
 from __future__ import annotations
 
+import json
+import os
+import signal
+import subprocess
+import sys
+import urllib.error
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 
@@ -42,11 +49,11 @@ import aiohttp
 import pytest
 from aiohttp import web
 
-from conftest import running_podium
+from conftest import TEST_SUBMIT_GRACE_SECONDS, podium_env_vars, running_podium
 from podium.appkeys import KEY_WEBROOT_STATE
 from podium.server import _register_static_routes
 from podium.webroot import WebrootState
-from test_web_static import WEB_INDEX, bare_server, make_webroot
+from test_web_static import WEB_INDEX, _free_port, _wait_url, bare_server, make_webroot
 
 
 def test_webroot_state_holds_resolved_startup_dir(tmp_path: Path) -> None:
@@ -294,34 +301,98 @@ async def test_settings_api_put_rejects_non_string_paths(podium_config, tmp_path
             assert (await resp.json())["path"] == str(webroot.resolve())
 
 
-@pytest.mark.asyncio
-async def test_restart_restores_startup_directory(podium_config, tmp_path) -> None:
-    """The state lives only in memory: a new process started with the same configuration serves the startup directory again, no matter what the previous process switched to."""
+def _cli_env(tmp_path: Path) -> dict[str, str]:
+    """Environment for a CLI subprocess test: no inherited PODIUM_* variables, an isolated HOME, and the shortened submit grace window."""
+    env = dict(os.environ)
+    for name in podium_env_vars():
+        env.pop(name, None)
+    env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
+    env["HOME"] = str(tmp_path / "home")
+    return env
+
+
+def _request_json(
+    port: int, method: str, path: str, payload: dict | None = None
+) -> tuple[int, dict]:
+    """One JSON request against a CLI subprocess; the unified 400 body comes back as JSON too."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
+
+
+def test_restart_restores_startup_directory(podium_config, tmp_path) -> None:
+    """The state lives only in memory: a real podium process restarted with the same arguments serves the startup directory again, no matter what the previous process switched to."""
     webroot_a = make_webroot(tmp_path)
     webroot_b = tmp_path / "build-b"
     webroot_b.mkdir()
     (webroot_b / "index.html").write_text("BUILD-B-INDEX", encoding="utf-8")
-    config = replace(podium_config, webroot=webroot_a)
+    home = tmp_path / "podium-home"
+    port = _free_port()
+    env = _cli_env(tmp_path)
+    args = [
+        sys.executable,
+        "-m",
+        "podium",
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--home",
+        str(home),
+        "--webroot",
+        str(webroot_a),
+    ]
 
-    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
-        async with session.put(
-            f"{pod.base_url}/api/settings/webroot", json={"path": str(webroot_b)}
-        ) as resp:
-            assert resp.status == 200
-        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
-            assert (await resp.json())["path"] == str(webroot_b.resolve())
+    def start() -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
+        )
 
-    # Restart with the same startup configuration: the in-memory switch is gone
-    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
-        async with session.get(f"{pod.base_url}/api/settings/webroot") as resp:
-            body = await resp.json()
-            assert body == {
-                "path": str(webroot_a.resolve()),
-                "startup_path": str(webroot_a.resolve()),
-            }
-        async with session.get(f"{pod.base_url}/web/") as resp:
-            assert resp.status == 200
-            assert await resp.text() == WEB_INDEX
+    proc = start()
+    try:
+        _wait_url(f"http://127.0.0.1:{port}/api/health")
+        status, body = _request_json(port, "PUT", "/api/settings/webroot", {"path": str(webroot_b)})
+        assert status == 200
+        assert body["path"] == str(webroot_b.resolve())
+        status, body = _request_json(port, "GET", "/api/settings/webroot")
+        assert status == 200
+        assert body["path"] == str(webroot_b.resolve())
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=15)
+        assert proc.returncode == 0
+    except BaseException:
+        proc.kill()
+        proc.communicate()
+        raise
+
+    # Restart with the same arguments: the in-memory switch is gone
+    proc = start()
+    try:
+        _wait_url(f"http://127.0.0.1:{port}/api/health")
+        status, body = _request_json(port, "GET", "/api/settings/webroot")
+        assert status == 200
+        assert body == {
+            "path": str(webroot_a.resolve()),
+            "startup_path": str(webroot_a.resolve()),
+        }
+        assert WEB_INDEX in _wait_url(f"http://127.0.0.1:{port}/web/")
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=15)
+        assert proc.returncode == 0
+    except BaseException:
+        proc.kill()
+        proc.communicate()
+        raise
 
 
 @pytest.mark.asyncio
