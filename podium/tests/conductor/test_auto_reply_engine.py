@@ -5,7 +5,9 @@ reset at the limit), max_reply_count = 0, two instances counting independently,
 a detour keeping the count, a fresh turn starting from zero, a continuation
 turn inheriting the count along the chain, only completed records restoring the
 count, both built-in artifact entries (including the empty step_response
-overwrite), the serialized read-compute-write of parallel entries, and the
+overwrite), the downstream reads of the reply text (default always on every
+re-entry, explicit once per written value, the empty limit value readable),
+the serialized read-compute-write of parallel entries, and the
 artifact size cap.
 """
 
@@ -448,6 +450,174 @@ async def test_auto_reply_step_response_consume_once_is_kept(store) -> None:
     await run(store, turn_id, "s_once", template)
     row = await store.get_artifact(turn_id, "gate.step_response")
     assert row["consume"] == "once"
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None:
+    """The default (always) consume lets every re-entry read the current reply text.
+
+    Flow per GitLab #276: review --rework--> gate --true--> review ... gate
+    --false--> confirm. The review step reads gate.step_response; each re-entry
+    sees the reply text, and after the limit entry the confirm step receives
+    the recorded empty string (present, but not the previous reply).
+    """
+    turn_id = new_turn_id()
+    await make_turn(store, "s_read", turn_id)
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": {
+                "provider": "fake",
+                "config": "review the work",
+                "extra_inputs": ["gate.step_response"],
+                "extra_input_titles": {"gate.step_response": "Auto reply"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["rework", "pass"]}}
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "rework"}],
+                        "to": "gate",
+                    },
+                    {"when": "otherwise", "to": "end"},
+                ],
+            },
+            "gate": auto_reply_step(2, "review", "confirm"),
+            "confirm": {
+                "provider": "fake",
+                "config": "confirm with a human",
+                "extra_inputs": ["gate.step_response"],
+                "extra_input_titles": {"gate.step_response": "Auto reply"},
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+    }
+    runner_holder: dict = {}
+
+    def setup(runner) -> None:
+        runner.script(
+            "step",
+            "review",
+            (["first round"], "completed"),
+            (["second round"], "completed"),
+            (["third round"], "completed"),
+        )
+        runner_holder["runner"] = runner
+
+    await run(store, turn_id, "s_read", template, setup=setup)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+
+    runner = runner_holder["runner"]
+    review_prompts = [
+        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "review"
+    ]
+    assert len(review_prompts) == 3
+    # The first entry has no gate output yet; both re-entries read the reply text
+    assert "# Additional Input: Auto reply" not in review_prompts[0]
+    for prompt in review_prompts[1:]:
+        assert f"# Additional Input: Auto reply\n{REPLY_TEXT}" in prompt
+
+    # The limit entry's empty string is the recorded result the human step receives:
+    # the input is present, and the previous reply text is gone.
+    confirm_prompt = next(
+        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "confirm"
+    )
+    assert "# Additional Input: Auto reply\n" in confirm_prompt
+    assert REPLY_TEXT not in confirm_prompt
+    confirm_job = next(
+        j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "confirm"
+    )
+    assert json.loads(confirm_job["inputs_json"]) == [
+        {"name": "gate.step_response", "present": True, "prompt_title": "Auto reply"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_step_response_consume_once_follows_the_read_rules(store) -> None:
+    """An explicit consume=once is read exactly once per written value.
+
+    gate declares step_response consume=once. reader_a reads the reply text and
+    consumes it: reader_b, running before the next gate completion, sees no
+    value. Each gate completion overwrites the entry and re-arms it, so
+    reader_a's next entry reads the new value once; after the limit entry the
+    recorded empty string is readable exactly once, too.
+    """
+    turn_id = new_turn_id()
+    await make_turn(store, "s_once_read", turn_id)
+    template = {
+        "name": "t",
+        "entry": "gate",
+        "steps": {
+            "gate": auto_reply_step(
+                2, "reader_a", "confirm", **{"step_response": {"consume": "once"}}
+            ),
+            "reader_a": {
+                "provider": "fake",
+                "config": "first reader",
+                "extra_inputs": ["gate.step_response"],
+                "extra_input_titles": {"gate.step_response": "Auto reply"},
+                "routing": [{"when": True, "to": "reader_b"}],
+            },
+            "reader_b": {
+                "provider": "fake",
+                "config": "second reader",
+                "extra_inputs": ["gate.step_response"],
+                "extra_input_titles": {"gate.step_response": "Auto reply"},
+                "routing": [{"when": True, "to": "gate"}],
+            },
+            "confirm": {
+                "provider": "fake",
+                "config": "confirm with a human",
+                "extra_inputs": ["gate.step_response"],
+                "extra_input_titles": {"gate.step_response": "Auto reply"},
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+    }
+    runner_holder: dict = {}
+
+    def setup(runner) -> None:
+        runner.script(
+            "step", "reader_a", (["reading a1"], "completed"), (["reading a2"], "completed")
+        )
+        runner.script(
+            "step", "reader_b", (["reading b1"], "completed"), (["reading b2"], "completed")
+        )
+        runner_holder["runner"] = runner
+
+    await run(store, turn_id, "s_once_read", template, setup=setup)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+
+    runner = runner_holder["runner"]
+    reader_a_prompts = [
+        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "reader_a"
+    ]
+    reader_b_prompts = [
+        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "reader_b"
+    ]
+    assert len(reader_a_prompts) == 2 and len(reader_b_prompts) == 2
+    # Each completed reply is readable exactly once: reader_a of the same round
+    # got the text, reader_b got nothing (the once mark is not reset by a read).
+    for prompt in reader_a_prompts:
+        assert f"# Additional Input: Auto reply\n{REPLY_TEXT}" in prompt
+    for prompt in reader_b_prompts:
+        assert "# Additional Input: Auto reply" not in prompt
+
+    jobs = await store.list_jobs_by_turn(turn_id)
+    reader_b_jobs = [j for j in jobs if j["step_id"] == "reader_b"]
+    assert [json.loads(j["inputs_json"]) for j in reader_b_jobs] == [
+        [{"name": "gate.step_response", "present": False, "prompt_title": "Auto reply"}]
+    ] * 2
+
+    # The limit entry's empty string re-armed the entry: the human step's single
+    # read is present (and carries no old reply text).
+    confirm_job = next(j for j in jobs if j["step_id"] == "confirm")
+    assert json.loads(confirm_job["inputs_json"]) == [
+        {"name": "gate.step_response", "present": True, "prompt_title": "Auto reply"}
+    ]
 
 
 @pytest.mark.asyncio
