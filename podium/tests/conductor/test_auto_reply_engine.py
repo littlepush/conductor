@@ -23,6 +23,7 @@ from test_engine import FakeRunner, make_turn
 from podium.bus import Bus
 from podium.conductor import artifacts as artifacts_mod
 from podium.conductor.engine import Engine
+from podium.conductor.jobs import ActiveTurn, JobOutcome
 from podium.db import Database
 from podium.ids import new_job_id, new_turn_id, now_ts
 from podium.store import Store
@@ -193,7 +194,7 @@ class PausingRunner(FakeRunner):
         self.pause_event = asyncio.Event()
         self._exec_count = 0
 
-    async def _execute_once(self, ctx, key):
+    async def _execute_once(self, ctx: ActiveTurn, key: tuple[str, str]) -> JobOutcome:
         if key[0] == "step" and key[1] == self.pause_step:
             index = self._exec_count
             self._exec_count += 1
