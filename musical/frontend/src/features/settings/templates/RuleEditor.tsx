@@ -311,13 +311,14 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
     });
   }
 
-  const isDetector = step?.type === "loop_count_detector" || step?.type === "for_each";
+  const isDetector = step?.type === "loop_count_detector" || step?.type === "for_each" || step?.type === "auto_reply";
 
   return (
     <div className={styles.editor} aria-label="edit branch table">
-      {/* detector 的 Mode 行整行隐藏（Issue #169，用户定稿：页面内容不加注释文字，
+      {/* detector / auto_reply 的 Mode 行整行隐藏（Issue #169，用户定稿：页面内容不加注释文字，
          也不做禁用 + 提示）：detector 恒为条件表（对内置布尔条目 loop 分支），
-         Always 语义不可能，二态切换本身无意义 */}
+         Always 语义不可能，二态切换本身无意义；auto_reply 的路由固定是
+         auto_reply 布尔两条条件规则，服务端拒收无条件规则（templates.md §4.4.4） */}
       {isDetector ? null : (
         <Field label="Mode">
           <Segmented

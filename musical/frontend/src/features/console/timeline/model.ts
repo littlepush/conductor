@@ -1191,6 +1191,8 @@ export interface SummaryLine {
  *    （Answered / Auto-answered / Waiting / Cancelled / Failed）；
  *  - loop_count_detector：`{count} / {limit} · reached|watching`；
  *  - for_each：`{index} / {total} · {source_name}`。
+ *  - auto_reply：`{replied_count_after} / {max_reply_count} · replied|limit reached`
+ *    （记录缺失：`Auto reply · no completed record` 占位行）。
  *  - unknown / 缺摘要：null（时间线不画摘要行，job 保持既有形态）。
  *  每个有摘要的类型都给打开详情抽屉的操作，文案随类型（prompt / 问答 /
  *  输入与结果），human 不误标 View prompt。 */
@@ -1278,6 +1280,24 @@ export function executionRow(job: Job): ExecutionRow | null {
       detailAction: "View inputs and result",
     };
   }
+  if (summary.type === "auto_reply") {
+    // 展示规则（api.md §4.2c-1）：事实字段只从 builtin_completed 记录取值，
+    // 记录缺失时 auto_reply 为 null（不画计数行，只给占位文字）；达到上限
+    // （auto_reply=false）同样是完整结果——计数已归零，行尾标 limit reached
+    if (summary.auto_reply === null) {
+      return {
+        lines: [{ text: "Auto reply · no completed record", tone: "dim" }],
+        detailAction: "View inputs and result",
+      };
+    }
+    const verdict = summary.auto_reply ? "replied" : "limit reached";
+    return {
+      lines: [
+        { text: `${summary.replied_count_after ?? "?"} / ${summary.max_reply_count ?? "?"} · ${verdict}`, tone: "primary" },
+      ],
+      detailAction: "View inputs and result",
+    };
+  }
   return null;
 }
 
@@ -1289,6 +1309,7 @@ export const STEP_TYPE_LABELS: Record<string, string> = {
   human: "Human",
   for_each: "For each",
   loop_count_detector: "Loop count detector",
+  auto_reply: "Auto reply",
 };
 
 export function drawerTitle(job: Job): string {

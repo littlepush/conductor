@@ -1206,3 +1206,124 @@ describe("step rename references", () => {
     expect(renameTemplateStep(draft, "each", "reader")).toBe(draft);
   });
 });
+
+// auto_reply（Issue #276，templates.md §4.4.4）：步骤只接受 type /
+// max_reply_count / auto_reply_content / step_response / routing 五个字段；
+// 路由固定引用内置布尔条目 auto_reply（裸名）。
+describe("auto_reply 步骤（Issue #276）", () => {
+  const REPLY_BODY = {
+    name: "auto-reply",
+    entry: "review",
+    steps: {
+      review: { provider: "fake", config: "Review the question", routing: [{ when: true, to: "gate" }] },
+      gate: {
+        type: "auto_reply",
+        max_reply_count: 2,
+        auto_reply_content: "Please review your question again.",
+        step_response: { consume: "once" },
+        routing: [
+          { when: [{ output: "auto_reply", op: "match", value: true }], to: "review" },
+          { when: [{ output: "auto_reply", op: "match", value: false }], to: "human_gate" },
+        ],
+      },
+      human_gate: { type: "human", config: "人工确认" },
+    },
+  };
+
+  it("解析：type / 两个参数 / consume / 两条路由进草稿", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const gate = draft.steps.find((step) => step.id === "gate")!;
+    expect(gate.type).toBe("auto_reply");
+    expect(gate.autoReply).toEqual({ maxReplyCount: 2, content: "Please review your question again." });
+    expect(gate.stepResponseConsume).toBe("once");
+    expect(gate.routing).toHaveLength(2);
+  });
+
+  it("序列化：只写允许的五个字段，路由值保持 JSON 布尔", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const steps = serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>;
+    expect(steps.gate).toEqual({
+      type: "auto_reply",
+      max_reply_count: 2,
+      auto_reply_content: "Please review your question again.",
+      step_response: { consume: "once" },
+      routing: [
+        { when: [{ output: "auto_reply", op: "match", value: true }], to: "review" },
+        { when: [{ output: "auto_reply", op: "match", value: false }], to: "human_gate" },
+      ],
+    });
+  });
+
+  it("新建骨架：max 缺省 1、内容空串；0 计数合法并写入", () => {
+    const step = newStepDraft("reply_1", "auto_reply", undefined);
+    expect(step.autoReply).toEqual({ maxReplyCount: 1, content: "" });
+    const draft = newTemplateDraft();
+    draft.name = "t";
+    draft.entry = "reply_1";
+    draft.steps.push({ ...step, autoReply: { maxReplyCount: 0, content: "x" } });
+    const steps = serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>;
+    expect(steps.reply_1).toEqual({ type: "auto_reply", max_reply_count: 0, auto_reply_content: "x" });
+  });
+
+  it("类型切换：agent 步骤切成 auto_reply 后序列化不带 provider / config / outputs", () => {
+    const draft = parseTemplateBody({
+      name: "sw",
+      entry: "a",
+      steps: { a: { provider: "fake", agent: "archer", config: "Do", outputs: [{ name: "plan", format: { type: "string" } }] } },
+    });
+    const switched = patchStepDraft(draft.steps[0], {
+      type: "auto_reply",
+      provider: undefined,
+      agent: null,
+      autoReply: { maxReplyCount: 2, content: "Again" },
+    });
+    const steps = serializeTemplateDraft({ ...draft, steps: [switched] }).steps as Record<string, Record<string, unknown>>;
+    expect(steps.a).toEqual({ type: "auto_reply", max_reply_count: 2, auto_reply_content: "Again" });
+  });
+
+  it("条件词汇表：只有内置布尔条目 auto_reply", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const gate = draft.steps.find((step) => step.id === "gate")!;
+    expect(signalEntries(gate)).toEqual([{ name: "auto_reply", kind: "boolean", enumValues: null }]);
+  });
+
+  it("产物池与显示名：含 <id>.auto_reply 与 <id>.step_response", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const options = builtinArtifactOptions(draft.steps);
+    expect(options).toContainEqual({ key: "gate.step_response", label: "gate · StepResponse" });
+    expect(options).toContainEqual({ key: "gate.auto_reply", label: "gate · auto_reply" });
+    expect(builtinLabelOf("gate.auto_reply", draft.steps)).toBe("gate · auto_reply");
+    expect(builtinLabelOf("gate.loop", draft.steps)).toBeNull();
+  });
+
+  it("画布目标行显示最大次数，命名前缀 reply_", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const gate = draft.steps.find((step) => step.id === "gate")!;
+    expect(stepTargetLine(gate)).toBe("Auto reply · max 2");
+    expect(nextStepName(draft, "auto_reply")).toBe("reply_1");
+  });
+
+  it("重命名步骤同步 auto_reply 内置产物键", () => {
+    const draft = parseTemplateBody({
+      name: "rn",
+      entry: "gate",
+      final_response: { artifact: "gate.auto_reply" },
+      steps: {
+        gate: { type: "auto_reply", max_reply_count: 1, auto_reply_content: "Again" },
+        reader: { provider: "fake", config: "Read", extra_inputs: ["gate.auto_reply", "gate.step_response"] },
+      },
+    });
+    const next = renameTemplateStep(draft, "gate", "auto_gate");
+    expect(next.finalResponse).toEqual({ kind: "artifact", key: "auto_gate.auto_reply" });
+    expect(next.steps[1].extraInputs).toEqual(["auto_gate.auto_reply", "auto_gate.step_response"]);
+  });
+
+  it("非法计数值按原文保留，交给服务端写入校验报错", () => {
+    const draft = parseTemplateBody({
+      name: "bad",
+      entry: "gate",
+      steps: { gate: { type: "auto_reply", max_reply_count: true, auto_reply_content: "x" } },
+    });
+    expect(draft.steps[0].autoReply?.maxReplyCount).toBe("true");
+  });
+});

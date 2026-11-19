@@ -22,7 +22,7 @@
 //   /api/templates/validate and displays its report. Cycles are normal workflow
 //   structures; authors declare iteration limits with detector steps.
 
-export type StepType = "agent" | "human" | "loop_count_detector" | "for_each" | "sub_template";
+export type StepType = "agent" | "human" | "loop_count_detector" | "for_each" | "sub_template" | "auto_reply";
 export type UpdateMode = "overwrite" | "append";
 export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
@@ -95,6 +95,14 @@ export interface LoopDetectorSpec {
   limit: number | string;
 }
 
+/** An auto reply step declares the reply limit and text; routing branches on the built-in boolean auto_reply. */
+export interface AutoReplySpec {
+  /** Maximum auto replies before the limit output; 0 sends the limit output on the first entry. */
+  maxReplyCount: NumericDraft;
+  /** Reply text sent while under the limit; stored verbatim. */
+  content: string;
+}
+
 /** One ordered provider candidate. provider is required; null/undefined overrides use provider defaults. The first candidate executes first. */
 export interface ProviderCandidate {
   source?: SourceState;
@@ -106,6 +114,9 @@ export interface ProviderCandidate {
 
 /** Built-in detector output name used by routing conditions (§4.4). */
 export const DETECTOR_LOOP_ENTRY = "loop";
+
+/** Built-in auto-reply output name used by routing conditions (templates.md §4.4.4). */
+export const AUTO_REPLY_ENTRY = "auto_reply";
 
 /** Suffix of the raw execution output written by the engine when a step completes. */
 export const BUILTIN_RESPONSE_KEY_SUFFIX = ".step_response";
@@ -134,15 +145,25 @@ export function builtinArtifactOptions(steps: StepDraft[]): { key: string; label
       { key: `${step.id}.index`, label: `${step.id} · index` },
       { key: `${step.id}.total`, label: `${step.id} · total` },
     ] : []),
+    ...(step.type === "auto_reply" ? [
+      { key: `${step.id}.${AUTO_REPLY_ENTRY}`, label: `${step.id} · ${AUTO_REPLY_ENTRY}` },
+    ] : []),
   ]);
 }
 
 /** Map a built-in key to its chip label; return null for other keys. */
 export function builtinLabelOf(key: string, steps: StepDraft[]): string | null {
-  if (!key.endsWith(BUILTIN_RESPONSE_KEY_SUFFIX)) return null;
-  const stepId = key.slice(0, -BUILTIN_RESPONSE_KEY_SUFFIX.length);
-  const step = steps.find((item) => item.id === stepId);
-  return step ? `${step.id} · ${builtinResponseLabel(step)}` : null;
+  if (key.endsWith(BUILTIN_RESPONSE_KEY_SUFFIX)) {
+    const stepId = key.slice(0, -BUILTIN_RESPONSE_KEY_SUFFIX.length);
+    const step = steps.find((item) => item.id === stepId);
+    return step ? `${step.id} · ${builtinResponseLabel(step)}` : null;
+  }
+  if (key.endsWith(`.${AUTO_REPLY_ENTRY}`)) {
+    const stepId = key.slice(0, -(AUTO_REPLY_ENTRY.length + 1));
+    const step = steps.find((item) => item.id === stepId && item.type === "auto_reply");
+    return step ? `${step.id} · ${AUTO_REPLY_ENTRY}` : null;
+  }
+  return null;
 }
 
 export interface StepDraft {
@@ -166,6 +187,8 @@ export interface StepDraft {
   inputPrompts?: Record<string, string>;
   /** Loop detector declaration: watch and limit. */
   detector?: LoopDetectorSpec;
+  /** Auto reply declaration: max reply count and reply text. */
+  autoReply?: AutoReplySpec;
   /** List artifact read by a for_each step. */
   items?: string;
   /** Reuse an agent conversation per step, or start one per list item. */
@@ -231,6 +254,9 @@ export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
   if (!step) return [];
   if (step.type === "loop_count_detector") {
     return [{ name: DETECTOR_LOOP_ENTRY, kind: "boolean", enumValues: null }];
+  }
+  if (step.type === "auto_reply") {
+    return [{ name: AUTO_REPLY_ENTRY, kind: "boolean", enumValues: null }];
   }
   if (step.type === "for_each") {
     return [{ name: "has_item", kind: "boolean", enumValues: null }];
@@ -411,7 +437,7 @@ const WIRE_FIELDS: Record<string, string[]> = {
   inputPrompts: ["input_prompts", "input_values", "input_config"],
   conversationScope: ["conversation_scope"], formatRetries: ["format_retries"],
   onHumanRequest: ["on_human_request"], stepResponseConsume: ["step_response"],
-  detector: ["watch", "limit"],
+  detector: ["watch", "limit"], autoReply: ["max_reply_count", "auto_reply_content"],
 };
 const PROVIDER_FIELDS = ["provider", "agent", "model", "thought_level", "providers"];
 
@@ -509,10 +535,10 @@ function parseProviderCandidate(raw: unknown): ProviderCandidate {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, extra_input_titles, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_prompts, input_values, input_config, step_response, ...rest } =
+  const { template_ref, inputs, type, provider, agent, thought_level, model, providers, config, extra_inputs, extra_input_titles, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, input_prompts, input_values, input_config, step_response, max_reply_count, auto_reply_content, ...rest } =
     record;
   const stepType: StepType =
-    type === "sub_template" ? "sub_template" : type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
+    type === "sub_template" ? "sub_template" : type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : type === "auto_reply" ? "auto_reply" : "agent";
   const responseConfig = asRecord(step_response);
   const responseConfigValid = step_response !== null && typeof step_response === "object" && !Array.isArray(step_response)
     && Object.keys(responseConfig).every((key) => key === "consume")
@@ -551,6 +577,14 @@ function parseStep(id: string, raw: unknown): StepDraft {
     detector:
       stepType === "loop_count_detector"
         ? parseDetector({ watch, limit })
+        : undefined,
+    autoReply:
+      stepType === "auto_reply"
+        ? {
+            // Keep non-numeric text so the server can report the exact write-time error.
+            maxReplyCount: max_reply_count !== undefined ? (asNumberOrNull(max_reply_count) ?? asText(max_reply_count)) : null,
+            content: asString(auto_reply_content),
+          }
         : undefined,
     items: typeof items === "string" ? items : undefined,
     conversationScope: conversation_scope === "item" ? "item" : "step",
@@ -712,6 +746,22 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
     if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
     return preserveSource(step.source, record) as Record<string, unknown>;
   }
+  // auto_reply accepts only type / max_reply_count / auto_reply_content /
+  // step_response / routing (templates.md §4.4.4): build the record from scratch
+  // so fields of a previous type cannot survive a type switch.
+  if (step.type === "auto_reply") {
+    record.type = "auto_reply";
+    const autoReply = step.autoReply;
+    if (autoReply && autoReply.maxReplyCount !== null && autoReply.maxReplyCount !== "") {
+      record.max_reply_count = autoReply.maxReplyCount;
+    }
+    if (autoReply && autoReply.content !== "") record.auto_reply_content = autoReply.content;
+    if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
+    if (step.routing.length) {
+      record.routing = step.routing.map((branch) => serializeBranch(branch, new Map(signalEntries(step).map((signal) => [signal.name, signal]))));
+    }
+    return preserveSource(step.source, record) as Record<string, unknown>;
+  }
   if (step.stepResponseConsume !== undefined) delete record.step_response;
   if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
   if (step.type !== "agent") record.type = step.type;
@@ -809,6 +859,7 @@ export function stepTargetLine(step: StepDraft): string {
   }
   if (step.type === "loop_count_detector") return `Loop detector · ${step.detector?.watch ?? "—"}`;
   if (step.type === "for_each") return `For each · ${step.items ?? "—"}`;
+  if (step.type === "auto_reply") return `Auto reply · max ${step.autoReply?.maxReplyCount ?? "—"}`;
   const first = step.providers?.[0];
   if (first) {
     const count = step.providers?.length ?? 0;
@@ -906,7 +957,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
 
 /** Return the first unused default step name: step_1, human_1, loop_1, etc. */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
-  const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : type === "for_each" ? "each_" : "step_";
+  const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : type === "for_each" ? "each_" : type === "auto_reply" ? "reply_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
   for (let index = 1; index < 1000; index += 1) {
     const candidate = `${prefix}${index}`;
@@ -925,6 +976,7 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     thoughtLevel: null,
     model: null,
     detector: type === "loop_count_detector" ? { watch: "", limit: 3 } : undefined,
+    autoReply: type === "auto_reply" ? { maxReplyCount: 1, content: "" } : undefined,
     items: type === "for_each" ? "" : undefined,
     conversationScope: "step",
     config: "",
@@ -957,6 +1009,7 @@ export function renameTemplateStep(draft: TemplateDraft, from: string, to: strin
   const owner = draft.steps.find((step) => step.id === from);
   if (!owner || from === to || draft.steps.some((step) => step.id === to)) return draft;
   const suffixes = ["step_response", ...(owner.type === "loop_count_detector" ? ["loop"] : []),
+    ...(owner.type === "auto_reply" ? [AUTO_REPLY_ENTRY] : []),
     ...(owner.type === "for_each" ? ["item", "index", "total", "has_item", "snapshot"] : [])];
   const keys = new Map(suffixes.map((suffix) => [`${from}.${suffix}`, `${to}.${suffix}`]));
   const renameKey = (key: string) => keys.get(key) ?? key;

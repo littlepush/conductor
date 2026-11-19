@@ -44,6 +44,9 @@ function executorText(job: Job): string {
   if (job.step_type === "loop_count_detector") {
     return STEP_TYPE_LABELS.loop_count_detector;
   }
+  if (job.step_type === "auto_reply") {
+    return STEP_TYPE_LABELS.auto_reply;
+  }
   return `${job.provider ?? ""}${job.agent ? ` · ${job.agent}` : ""}`;
 }
 
