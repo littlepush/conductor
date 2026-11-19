@@ -1159,6 +1159,223 @@ def test_detector_migration_from_early_v3_condition() -> None:
     # 幂等不再断言：当前实现对已是 v4 形态的 detector 条件表会按「无法识别」丢弃（见 src 缺陷报告）
 
 
+# ---- auto_reply steps (v4 §4.4.4; GitLab #276) ----
+
+
+def make_auto_reply_body(**overrides) -> dict:
+    """A valid auto-reply template: coding → reply_gate → code review on true / human on false."""
+    body: dict = {
+        "name": "auto-reply-demo",
+        "entry": "coding",
+        "steps": {
+            "coding": {
+                "provider": "fake",
+                "config": "c",
+                "routing": [{"when": True, "to": "reply_gate"}],
+            },
+            "reply_gate": {
+                "type": "auto_reply",
+                "max_reply_count": 2,
+                "auto_reply_content": "Please review your question again.",
+                "routing": [
+                    {
+                        "when": [{"output": "auto_reply", "op": "match", "value": True}],
+                        "to": "code_review",
+                    },
+                    {
+                        "when": [{"output": "auto_reply", "op": "match", "value": False}],
+                        "to": "human_confirm",
+                    },
+                ],
+            },
+            "code_review": {
+                "provider": "fake",
+                "config": "review the reply",
+                "extra_inputs": ["reply_gate.step_response"],
+                "routing": [{"when": True, "to": "reply_gate"}],
+            },
+            "human_confirm": {"type": "human", "config": "confirm"},
+        },
+    }
+    for key, value in overrides.items():
+        body[key] = value
+    return body
+
+
+def test_auto_reply_valid_shape_passes() -> None:
+    """The documented shape (two boolean rules, one per value) validates, and a valid
+    body produces no warnings at all (the new fields are known fields, not unknown ones)."""
+    body = make_auto_reply_body()
+    validate_template(body)
+    errors, warnings = validate_template_report(body)
+    assert errors == []
+    assert warnings == []
+
+
+def test_auto_reply_step_response_consume_config() -> None:
+    """The built-in step_response consume config applies to auto_reply like every step type."""
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["step_response"] = {"consume": "once"}
+    validate_template(body)
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["step_response"] = {"consume": "invalid"}
+    expect_invalid(body, "step_response.consume only allows always/once")
+
+
+def test_auto_reply_rules_any_order_and_end_target() -> None:
+    """The two rules may come in any order; a target may be \"end\" (the author's choice)."""
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["routing"] = [
+        {"when": [{"output": "auto_reply", "op": "match", "value": False}], "to": "end"},
+        {"when": [{"output": "auto_reply", "op": "match", "value": True}], "to": "code_review"},
+    ]
+    validate_template(body)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["config", "provider", "agent", "outputs", "extra_inputs", "watch", "limit", "replied_count"],
+)
+def test_auto_reply_rejects_unexpected_fields(field: str) -> None:
+    """Only the five documented fields are accepted; everything else (including the
+    runtime-state name replied_count) is rejected at the write entry."""
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"][field] = "x" if field != "outputs" else []
+    expect_invalid(body, "an auto_reply step only allows the keys")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [-1, True, False, 1.5, "2", 9007199254740992, None],
+)
+def test_auto_reply_max_reply_count_invalid(value: object) -> None:
+    """max_reply_count must be a real integer within the JavaScript safe integer range;
+    booleans, floats, strings, negatives and larger values are rejected."""
+    body = make_auto_reply_body()
+    if value is None:
+        del body["steps"]["reply_gate"]["max_reply_count"]
+    else:
+        body["steps"]["reply_gate"]["max_reply_count"] = value
+    expect_invalid(body, "max_reply_count must be an integer from 0 to 9007199254740991")
+
+
+@pytest.mark.parametrize("value", [0, 1, 9007199254740991])
+def test_auto_reply_max_reply_count_valid(value: int) -> None:
+    """0 means the first entry already routes false; the JavaScript safe integer ceiling is allowed."""
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["max_reply_count"] = value
+    validate_template(body)
+
+
+@pytest.mark.parametrize("value", ["", "   ", 3, None])
+def test_auto_reply_content_invalid(value: object) -> None:
+    """auto_reply_content must be a string with at least one non-whitespace character."""
+    body = make_auto_reply_body()
+    if value is None:
+        del body["steps"]["reply_gate"]["auto_reply_content"]
+    else:
+        body["steps"]["reply_gate"]["auto_reply_content"] = value
+    expect_invalid(body, "auto_reply_content must be a string with at least one non-whitespace")
+
+
+def test_auto_reply_content_saved_verbatim() -> None:
+    """Leading / trailing whitespace around real content is kept (not trimmed)."""
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["auto_reply_content"] = "  keep me  "
+    validate_template(body)
+
+
+def test_auto_reply_requires_routing() -> None:
+    body = make_auto_reply_body()
+    del body["steps"]["reply_gate"]["routing"]
+    expect_invalid(body, "auto_reply must declare routing")
+
+
+@pytest.mark.parametrize("rules_kind", ["one_rule", "three_rules", "both_true"])
+def test_auto_reply_routing_requires_exactly_two_boolean_rules(rules_kind: str) -> None:
+    """The table must hold one true rule and one false rule — nothing more, nothing less."""
+    body = make_auto_reply_body()
+    true_rule = {
+        "when": [{"output": "auto_reply", "op": "match", "value": True}],
+        "to": "code_review",
+    }
+    false_rule = {
+        "when": [{"output": "auto_reply", "op": "match", "value": False}],
+        "to": "human_confirm",
+    }
+    if rules_kind == "one_rule":
+        body["steps"]["reply_gate"]["routing"] = [true_rule]
+    elif rules_kind == "three_rules":
+        body["steps"]["reply_gate"]["routing"] = [true_rule, false_rule, dict(true_rule)]
+    else:
+        body["steps"]["reply_gate"]["routing"] = [true_rule, dict(true_rule)]
+    expect_invalid(body, "requires exactly two routing rules")
+
+
+@pytest.mark.parametrize("rules_kind", ["when_true", "otherwise", "condition_on_other_entry"])
+def test_auto_reply_routing_rejects_non_boolean_rule_forms(rules_kind: str) -> None:
+    """Unconditional rules, otherwise defaults and conditions on other entries are rejected."""
+    body = make_auto_reply_body()
+    if rules_kind == "when_true":
+        body["steps"]["reply_gate"]["routing"] = [
+            {"when": True, "to": "code_review"},
+            {
+                "when": [{"output": "auto_reply", "op": "match", "value": False}],
+                "to": "human_confirm",
+            },
+        ]
+        expect_invalid(body, "an auto_reply rule only allows the single condition")
+    elif rules_kind == "otherwise":
+        body["steps"]["reply_gate"]["routing"] = [
+            {"when": [{"output": "auto_reply", "op": "match", "value": True}], "to": "code_review"},
+            {"when": "otherwise", "to": "human_confirm"},
+        ]
+        expect_invalid(body, "an auto_reply rule only allows the single condition")
+    else:
+        body["steps"]["reply_gate"]["routing"] = [
+            {"when": [{"output": "verdict", "op": "match", "value": "ok"}], "to": "code_review"},
+            {
+                "when": [{"output": "auto_reply", "op": "match", "value": False}],
+                "to": "human_confirm",
+            },
+        ]
+        expect_invalid(body, "cannot be a condition")
+
+
+@pytest.mark.parametrize("rules_kind", ["continue", "target_list"])
+def test_auto_reply_routing_rejects_continue_and_fanout(rules_kind: str) -> None:
+    """continue and fan-out target lists are not accepted on an auto_reply rule."""
+    body = make_auto_reply_body()
+    if rules_kind == "continue":
+        body["steps"]["reply_gate"]["routing"][0]["continue"] = True
+        expect_invalid(body, "an auto_reply rule must not declare continue")
+    else:
+        body["steps"]["reply_gate"]["routing"][0]["to"] = ["code_review", "human_confirm"]
+        expect_invalid(body, "only allows a single target")
+
+
+def test_auto_reply_builtin_artifact_name_conflict() -> None:
+    """A declared output entry colliding with an actual auto_reply step's built-in
+    <step_id>.auto_reply is rejected (instance-scoped: the bare name auto_reply on
+    another step stays legal)."""
+    body = make_auto_reply_body()
+    body["steps"]["code_review"]["outputs"] = [
+        {"name": "reply_gate.auto_reply", "format": {"type": "boolean"}}
+    ]
+    expect_invalid(body, "the built-in artifact 'reply_gate.auto_reply' collides")
+    body = make_auto_reply_body()
+    body["steps"]["code_review"]["outputs"] = [{"name": "auto_reply", "format": {"type": "string"}}]
+    validate_template(body)
+
+
+def test_auto_reply_builtin_artifact_is_readable() -> None:
+    """Other steps may read <auto_reply step>.auto_reply via extra_inputs (the built-in
+    entry registers its writer like every built-in entry)."""
+    body = make_auto_reply_body()
+    body["steps"]["code_review"]["extra_inputs"] = ["reply_gate.auto_reply"]
+    validate_template(body)
+
+
 def test_config_blank_rejected() -> None:
     expect_invalid(make_body(step_a={"config": "   "}), "config")
     expect_invalid(make_body(step_a={"config": None}), "config")

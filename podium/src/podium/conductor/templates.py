@@ -4,9 +4,10 @@ The v4 model is step-owned routing with self-describing conditions:
 
 - Step = action + post process. The action binds an executor (baton agent
   task / human_executor waiting for the user's submit / the in-memory
-  expression executor behind loop_count_detector); every executor writes its
-  execution output as the built-in artifact `<step_id>.step_response` (a
-  plain string entry, engine-inserted, undeletable).
+  expression executor behind loop_count_detector / the engine-side auto-reply
+  evaluator behind auto_reply); every executor writes its execution output as
+  the built-in artifact `<step_id>.step_response` (a plain string entry,
+  engine-inserted, undeletable).
 - post process = the formatter rules over step_response: declared entries
   (`outputs`) are typed extractions (enum / list / number / boolean / string /
   object). The formatter kinds are an engine concern (semantic via the
@@ -81,7 +82,7 @@ FORMATTER_SLOT_SUFFIX = "__formatter"
 
 # ---- value domains ----
 
-STEP_TYPES = ("agent", "human", "loop_count_detector", "for_each", "sub_template")
+STEP_TYPES = ("agent", "human", "loop_count_detector", "for_each", "sub_template", "auto_reply")
 UPDATE_MODES = ("overwrite", "append")
 # The two consume behaviors of an output entry (declared by the writer): always = readable
 # long-term (default); once = consumed by one scheduling wave (the prompt read marks it)
@@ -107,6 +108,22 @@ DEFAULT_BRANCH_WHEN = "otherwise"
 LOOP_COUNT_DETECTOR_TYPE = "loop_count_detector"
 FOR_EACH_TYPE = "for_each"
 FOR_EACH_ENTRIES = ("item", "index", "total", "has_item")
+# The built-in auto-reply step type (GitLab #276): an engine-side synchronous
+# step — no agent / human / formatter call. The author declares the maximum
+# reply count and the reply text; the engine keeps the internal replied_count
+# runtime state and writes the built-in boolean entry `auto_reply` that routing
+# conditions reference by the bare name "auto_reply".
+AUTO_REPLY_TYPE = "auto_reply"
+AUTO_REPLY_ENTRY = "auto_reply"
+AUTO_REPLY_KEY = f".{AUTO_REPLY_ENTRY}"
+# JavaScript's Number.MAX_SAFE_INTEGER (2**53 - 1): max_reply_count must stay
+# within it so a saved template round-trips through the web UI without loss.
+MAX_SAFE_INTEGER = 9007199254740991
+# The only fields an auto_reply step accepts (everything else is rejected at
+# the write entry; replied_count is runtime state and never a template field)
+AUTO_REPLY_STEP_FIELDS = frozenset(
+    {"type", "max_reply_count", "auto_reply_content", "step_response", "routing"}
+)
 # The condition operators: match is the equality spelling, in / contains_any take value lists
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
 # The atom keys of a routingCondition (a single value op or a value-list op)
@@ -241,10 +258,11 @@ def _entry_signal(entry: dict[str, Any]) -> dict[str, Any] | None:
 def step_signal_map(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """The routing-condition vocabulary of one step: bare name → signal descriptor.
 
-    = the step's declared non-object entries, plus the detector's built-in
-    boolean entry `loop` (a detector declares no outputs of its own). The
-    built-in step_response is deliberately absent — the raw layer is data,
-    never a routing signal (protocol v4).
+    = the step's declared non-object entries, plus the built-in boolean
+    entries of the engine-evaluated step types (the detector's `loop`,
+    for_each's `has_item`, auto_reply's `auto_reply`; those declare no
+    outputs of their own). The built-in step_response is deliberately
+    absent — the raw layer is data, never a routing signal (protocol v4).
     """
     signals: dict[str, dict[str, Any]] = {}
     if step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
@@ -256,6 +274,11 @@ def step_signal_map(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return signals
     if step.get("type") == FOR_EACH_TYPE:
         return {"has_item": {"domain": "scalar", "scalar_type": "boolean", "enum_values": None}}
+    if step.get("type") == AUTO_REPLY_TYPE:
+        # the built-in boolean the engine writes on every auto_reply completion
+        return {
+            AUTO_REPLY_ENTRY: {"domain": "scalar", "scalar_type": "boolean", "enum_values": None}
+        }
     for entry in step.get("outputs") or []:
         if not isinstance(entry, dict):
             continue
@@ -723,6 +746,108 @@ def _validate_loop_count_detector(
         errors.append(
             f"{where}: the nested condition declaration is removed; the fields are flattened"
             " into watch / limit (Issue #137)"
+        )
+
+
+def _validate_auto_reply(
+    step: dict[str, Any],
+    *,
+    step_id: str,
+    errors: list[str],
+    where: str,
+) -> None:
+    """The built-in auto-reply step validation (GitLab #276, templates.md §4.4.4).
+
+    The step is engine-evaluated: the author declares only the maximum reply
+    count and the reply text; the engine keeps the internal replied_count
+    runtime state (never a template field), so every field outside the five
+    accepted ones is rejected at the write entry. max_reply_count stays within
+    the JavaScript safe integer so a saved template survives a web UI round
+    trip; auto_reply_content must contain at least one non-whitespace
+    character and is saved verbatim.
+    """
+    unexpected = sorted(set(step) - AUTO_REPLY_STEP_FIELDS)
+    if unexpected:
+        if isinstance(errors, ValidationMessages):
+            errors.set_location(path=["steps", step_id], step_id=step_id)
+        errors.append(
+            f"{where}: an auto_reply step only allows the keys type / max_reply_count /"
+            f" auto_reply_content / step_response / routing; unexpected keys: {unexpected}"
+        )
+    if isinstance(errors, ValidationMessages):
+        errors.set_location(
+            path=["steps", step_id, "max_reply_count"], step_id=step_id, field="max_reply_count"
+        )
+    max_reply_count = step.get("max_reply_count")
+    if (
+        not isinstance(max_reply_count, int)
+        or isinstance(max_reply_count, bool)
+        or not 0 <= max_reply_count <= MAX_SAFE_INTEGER
+    ):
+        errors.append(
+            f"{where}: max_reply_count must be an integer from 0 to {MAX_SAFE_INTEGER}"
+            " (a boolean is not an integer)"
+        )
+    if isinstance(errors, ValidationMessages):
+        errors.set_location(
+            path=["steps", step_id, "auto_reply_content"],
+            step_id=step_id,
+            field="auto_reply_content",
+        )
+    if _is_blank(step.get("auto_reply_content")):
+        errors.append(
+            f"{where}: auto_reply_content must be a string with at least one non-whitespace"
+            " character (saved verbatim, not trimmed)"
+        )
+
+
+def _validate_auto_reply_routing(
+    rules: list[Any],
+    *,
+    errors: list[str],
+    where: str,
+) -> None:
+    """The auto_reply routing table (templates.md §4.4.4): exactly two rules.
+
+    The step exists to branch on its built-in boolean entry, so the table must
+    be two single-condition rules — one {"output": "auto_reply", "op": "match",
+    "value": true} and one with value false — each routing to a declared step
+    or "end" (the author's choice, in any order). Unconditional rules,
+    otherwise, continue and fan-out target lists are rejected (an unconditional
+    table would auto reply without ever looking at the result).
+    """
+    seen: dict[bool, int] = {}
+    for index, rule in enumerate(rules):
+        rule_where = f"{where}[{index}]"
+        if not isinstance(rule, dict):
+            continue  # the shape error is already reported by the general table check
+        if rule.get("continue") is not None:
+            errors.append(f"{rule_where}: an auto_reply rule must not declare continue")
+        if not isinstance(rule.get("to"), str):
+            errors.append(
+                f"{rule_where}: an auto_reply rule only allows a single target (a declared step"
+                f' id or "end")'
+            )
+        when = rule.get("when")
+        atom = when[0] if isinstance(when, list) and len(when) == 1 else None
+        if (
+            isinstance(atom, dict)
+            and atom.get("output") == AUTO_REPLY_ENTRY
+            and atom.get("op") == "match"
+            and type(atom.get("value")) is bool
+        ):
+            seen[atom["value"]] = index
+            continue
+        errors.append(
+            f"{rule_where}: an auto_reply rule only allows the single condition"
+            f' {{"output": "auto_reply", "op": "match", "value": true/false}}'
+            " (unconditional rules and otherwise are not accepted)"
+        )
+    if len(rules) != 2 or set(seen) != {True, False}:
+        errors.append(
+            f"{where}: an auto_reply step requires exactly two routing rules, one with the"
+            ' condition {"output": "auto_reply", "op": "match", "value": true} and one with'
+            ' {"output": "auto_reply", "op": "match", "value": false}'
         )
 
 
@@ -1892,6 +2017,8 @@ def validate_template(
             # A sub-template step has no prompt of its own; its shape is owned
             # by the dedicated branch in the kind chain below
             pass
+        elif step_type == AUTO_REPLY_TYPE:
+            _validate_auto_reply(step, step_id=step_id, errors=errors, where=where)
         else:
             # config is required and non-blank
             if _is_blank(step.get("config")):
@@ -2238,6 +2365,16 @@ def validate_template(
         artifact_writers.setdefault(f"{step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}", []).append(step_id)
         if isinstance(step, dict) and step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
             artifact_writers.setdefault(f"{step_id}{DETECTOR_LOOP_KEY}", []).append(step_id)
+        if isinstance(step, dict) and step.get("type") == AUTO_REPLY_TYPE:
+            # the engine-written boolean the step routes on; reserved per
+            # instance — only this exact <step_id>.auto_reply key conflicts
+            artifact_key = f"{step_id}{AUTO_REPLY_KEY}"
+            if artifact_key in artifact_owner:
+                errors.append(
+                    f"step {step_id}: the built-in artifact {artifact_key!r} collides with a"
+                    " declared outputs name"
+                )
+            artifact_writers.setdefault(artifact_key, []).append(step_id)
         if isinstance(step, dict) and step.get("type") == FOR_EACH_TYPE:
             snapshot_key = f"{step_id}.snapshot"
             if snapshot_key in artifact_owner:
@@ -2343,6 +2480,8 @@ def validate_template(
                     f"step {step_id}: with items, route to the processing step; without items,"
                     ' route to "end" or a later step'
                 )
+        if step.get("type") == AUTO_REPLY_TYPE:
+            _validate_auto_reply_routing(table["rules"], errors=errors, where=table["where"])
         if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
             fanout_steps.append(step_id)
         tables_by_step[step_id] = [table]
@@ -2353,6 +2492,12 @@ def validate_template(
             and not tables_by_step.get(step_id)
         ):
             errors.append(f"step {step_id}: for_each must declare routing")
+        if (
+            isinstance(step, dict)
+            and step.get("type") == AUTO_REPLY_TYPE
+            and not tables_by_step.get(step_id)
+        ):
+            errors.append(f"step {step_id}: auto_reply must declare routing")
 
     if fanout_steps and body.get("final_response") is None:
         errors.append(
@@ -2673,6 +2818,8 @@ def template_unknown_field_warnings(body: dict[str, Any]) -> list[str]:
         "items",
         "watch",
         "limit",
+        "max_reply_count",
+        "auto_reply_content",
     }
     output_fields = {"name", "format", "update_mode", "consume", "via", "routing"}
     format_fields = {
