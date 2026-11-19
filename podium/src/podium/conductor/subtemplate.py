@@ -203,20 +203,32 @@ def declared_input_names(body: dict) -> set[str]:
 # ---- runtime rewriting (one call) ----
 
 
-def _rewrite_key_list(keys: Any, prefix: str) -> Any:
+def _rewrite_artifact_key(key: Any, prefix: str, preserve_original_requirement: bool) -> Any:
+    if not isinstance(key, str):
+        return key
+    if preserve_original_requirement and key == ORIGINAL_REQUIREMENT_ARTIFACT:
+        return key
+    return prefix + key
+
+
+def _preserves_original_requirement(body: dict) -> bool:
+    local_artifact_names = declared_input_names(body)
+    for step in (body.get("steps") or {}).values():
+        if not isinstance(step, dict):
+            continue
+        for output in step.get("outputs") or []:
+            if isinstance(output, dict) and isinstance(output.get("name"), str):
+                local_artifact_names.add(output["name"])
+    return ORIGINAL_REQUIREMENT_ARTIFACT not in local_artifact_names
+
+
+def _rewrite_key_list(keys: Any, prefix: str, preserve_original_requirement: bool) -> Any:
     if not isinstance(keys, list):
         return keys
-    return [
-        key
-        if key == ORIGINAL_REQUIREMENT_ARTIFACT
-        else prefix + key
-        if isinstance(key, str)
-        else key
-        for key in keys
-    ]
+    return [_rewrite_artifact_key(key, prefix, preserve_original_requirement) for key in keys]
 
 
-def _rewrite_when(when: Any, prefix: str) -> Any:
+def _rewrite_when(when: Any, prefix: str, preserve_original_requirement: bool) -> Any:
     if not isinstance(when, list):
         return when
     rewritten = []
@@ -226,7 +238,12 @@ def _rewrite_when(when: Any, prefix: str) -> Any:
             and isinstance(atom.get("output"), str)
             and atom["output"] not in BARE_SIGNALS
         ):
-            atom = {**atom, "output": prefix + atom["output"]}
+            atom = {
+                **atom,
+                "output": _rewrite_artifact_key(
+                    atom["output"], prefix, preserve_original_requirement
+                ),
+            }
         rewritten.append(atom)
     return rewritten
 
@@ -244,7 +261,7 @@ def _rewrite_to(to: Any, prefix: str, return_id: str) -> Any:
     return to
 
 
-def _rewrite_step(step: dict, prefix: str) -> dict:
+def _rewrite_step(step: dict, prefix: str, preserve_original_requirement: bool) -> dict:
     """Rewrite one child step: its artifact keys and step references get the prefix.
 
     The embedded ``template`` object of a nested sub-template step stays
@@ -252,11 +269,13 @@ def _rewrite_step(step: dict, prefix: str) -> dict:
     """
     step = clone_deep(step)
     if isinstance(step.get("extra_inputs"), list):
-        step["extra_inputs"] = _rewrite_key_list(step["extra_inputs"], prefix)
+        step["extra_inputs"] = _rewrite_key_list(
+            step["extra_inputs"], prefix, preserve_original_requirement
+        )
     if isinstance(step.get("items"), str) and step["items"]:
-        step["items"] = prefix + step["items"]
+        step["items"] = _rewrite_artifact_key(step["items"], prefix, preserve_original_requirement)
     if isinstance(step.get("watch"), str) and step["watch"]:
-        step["watch"] = prefix + step["watch"]
+        step["watch"] = _rewrite_artifact_key(step["watch"], prefix, preserve_original_requirement)
     outputs = step.get("outputs")
     if isinstance(outputs, list):
         for entry in outputs:
@@ -264,7 +283,9 @@ def _rewrite_step(step: dict, prefix: str) -> dict:
                 entry["name"] = prefix + entry["name"]
     if step.get("type") == SUB_TEMPLATE_TYPE and isinstance(step.get("inputs"), dict):
         step["inputs"] = {
-            key: prefix + value if isinstance(value, str) and value else value
+            key: _rewrite_artifact_key(value, prefix, preserve_original_requirement)
+            if isinstance(value, str) and value
+            else value
             for key, value in step["inputs"].items()
         }
     routing = step.get("routing")
@@ -273,7 +294,7 @@ def _rewrite_step(step: dict, prefix: str) -> dict:
             if not isinstance(rule, dict):
                 continue
             if "when" in rule:
-                rule["when"] = _rewrite_when(rule["when"], prefix)
+                rule["when"] = _rewrite_when(rule["when"], prefix, preserve_original_requirement)
     return step
 
 
@@ -290,6 +311,7 @@ def rewrite_sub_template(child: dict, namespace: str) -> tuple[dict, str]:
     prefix = namespaced(namespace, "")
     child = clone_deep(child)
     raw_steps = child.get("steps") or {}
+    preserve_original_requirement = _preserves_original_requirement(child)
     base = SUB_RETURN_BASE
     while base in raw_steps:
         base = f"{base}_x"
@@ -297,7 +319,9 @@ def rewrite_sub_template(child: dict, namespace: str) -> tuple[dict, str]:
     steps: dict[str, Any] = {}
     for step_id, step in raw_steps.items():
         if isinstance(step, dict):
-            steps[prefix + str(step_id)] = _rewrite_step(step, prefix)
+            steps[prefix + str(step_id)] = _rewrite_step(
+                step, prefix, preserve_original_requirement
+            )
         else:
             steps[prefix + str(step_id)] = step
     # The successful endings of the call: to:"end" rules route to the return
@@ -326,7 +350,11 @@ def rewrite_sub_template(child: dict, namespace: str) -> tuple[dict, str]:
         and isinstance(final_response.get("artifact"), str)
         and final_response["artifact"]
     ):
-        rewritten["final_response"] = {"artifact": prefix + final_response["artifact"]}
+        rewritten["final_response"] = {
+            "artifact": _rewrite_artifact_key(
+                final_response["artifact"], prefix, preserve_original_requirement
+            )
+        }
     return rewritten, return_id
 
 
@@ -378,7 +406,11 @@ def resolve_runtime_step(template: dict, step_id: str) -> tuple[dict | None, dic
     if step is None or SUB_NS_SEP not in step_id:
         return owner, step
     namespace = step_id.rsplit(SUB_NS_SEP, 1)[0]
-    return owner, _rewrite_step(step, namespaced(namespace, ""))
+    return owner, _rewrite_step(
+        step,
+        namespaced(namespace, ""),
+        _preserves_original_requirement(owner or {}),
+    )
 
 
 def parse_step_path(step_id: str) -> list[str] | None:

@@ -212,6 +212,28 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(screen.queryByText(/read the task's initial request/)).toBeNull();
   });
 
+  it("does not show the system input while editing its legacy writer", () => {
+    const onPatchStep = vi.fn();
+    const writer = stepDraft("writer", [
+      {
+        name: "OriginalRequirement",
+        format: { type: "string" },
+        updateMode: "overwrite",
+      },
+    ]);
+    render(
+      <IoTab
+        draft={draftWith([writer, stepDraft("reader")])}
+        step={writer}
+        isHuman={false}
+        onPatchStep={onPatchStep}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("combobox")[0]);
+    expect(screen.queryByRole("option", { name: /Original requirement/ })).toBeNull();
+    expect(screen.queryByText(/read the task's initial request/)).toBeNull();
+  });
+
   it("agent 步骤：Outputs 首行渲染 StepResponse 只读行，无编辑 / 删除入口", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
     expect(screen.getByText("StepResponse")).toBeTruthy();

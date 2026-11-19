@@ -225,7 +225,7 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         assert dispatched[2] == async_work_rule_block()
         assert dispatched[3] == env_hint(pod, session_id, turn_id, provider="fake2")
         bridge_text = dispatched[0]["text"]
-        assert bridge_text.startswith("# Current Turn Input\n读取附件并复述第一行")
+        assert bridge_text.startswith("# User Input\n读取附件并复述第一行")
         assert "# Result Of The Previous Turn\nA 的工作结果" in bridge_text
         # The appended section is not merged into the bridged text
         assert ATTACHMENT_HINT_HEADER not in bridge_text

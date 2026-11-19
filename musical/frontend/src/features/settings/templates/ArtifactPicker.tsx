@@ -24,6 +24,11 @@ export interface ArtifactPickerProps {
 
 export function ArtifactPicker({ draft, excludeStepId, values, onChange }: ArtifactPickerProps) {
   const others = draft.steps.filter((step) => step.id !== excludeStepId);
+  const originalRequirementIsDeclared =
+    (draft.inputs ?? []).includes(ORIGINAL_REQUIREMENT_ARTIFACT) ||
+    draft.steps.some((step) =>
+      step.outputs.some((entry) => entry.name === ORIGINAL_REQUIREMENT_ARTIFACT),
+    );
   // key → 显示名：声明条目显示 key 本身，内置条目显示友好名（执行输出 / 提交文本）
   const keyLabel = new Map<string, string>();
   const declaredWriter = new Map<string, string>();
@@ -42,7 +47,6 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
     keyLabel.set(name, name);
     declaredWriter.set(name, "Template input");
   }
-  const originalRequirementIsDeclared = keyLabel.has(ORIGINAL_REQUIREMENT_ARTIFACT);
   if (!originalRequirementIsDeclared) {
     keyLabel.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Original requirement");
     declaredWriter.set(ORIGINAL_REQUIREMENT_ARTIFACT, "Turn input");

@@ -205,7 +205,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         text = prompt[0]["text"]
         # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
-            "# Current Turn Input\n换人后的输入\n"
+            "# User Input\n换人后的输入\n"
             "\n# Result Of The Previous Turn\nA 的工作结果\n"
             "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
             f"To see the full conversation history before this turn, call GET {pod.base_url}"
@@ -298,7 +298,7 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
             {
                 "type": "text",
                 "text": (
-                    "# Current Turn Input\n切回对话\n"
+                    "# User Input\n切回对话\n"
                     "\n# Result Of The Previous Turn\n编排的最终交付\n"
                     "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
                     f"To see the full conversation history before this turn, call GET {pod.base_url}"

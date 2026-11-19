@@ -53,6 +53,7 @@ PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
 # The fixed section headings (§4.1 authoritative format; the original text is kept in templates.md)
 HEADING_CURRENT_TURN_INPUT = "# Current Turn Input"
+HEADING_USER_INPUT = "# User Input"
 HEADING_INPUTS = "# Input Data"
 HEADING_TASK = "# What You Are To Do"
 
@@ -204,7 +205,7 @@ def render_sugared_single_prompt(
     *, user_input: str, prev_response: str | None, history_url: str
 ) -> str:
     """The bridge prompt of a sugared single (§4.11.3: user input + the previous task result + background note; a sugared single has no config section). Over 1 MiB raises PromptAssemblyError."""
-    sections = [f"{HEADING_CURRENT_TURN_INPUT}\n{user_input}"]
+    sections = [f"{HEADING_USER_INPUT}\n{user_input}"]
     if prev_response:
         sections.append(f"{HEADING_PREV_TURN_RESULT}\n{prev_response}")
     note = "\n".join(line.replace("{history_url}", history_url) for line in BRIDGE_NOTE_LINES)

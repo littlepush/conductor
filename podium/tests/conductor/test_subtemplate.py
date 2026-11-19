@@ -132,6 +132,28 @@ def test_rewrite_preserves_original_requirement_reference() -> None:
     ]
 
 
+@pytest.mark.parametrize("declaration", ["input", "output"])
+def test_rewrite_namespaces_legacy_original_requirement_declarations(
+    declaration: str,
+) -> None:
+    body = child_body()
+    body["steps"]["coding"]["extra_inputs"] = [ORIGINAL_REQUIREMENT_ARTIFACT]
+    if declaration == "input":
+        body["inputs"] = [ORIGINAL_REQUIREMENT_ARTIFACT]
+    else:
+        body["steps"]["review"]["outputs"].append(
+            {"name": ORIGINAL_REQUIREMENT_ARTIFACT, "format": {"type": "string"}}
+        )
+
+    rewritten, _ = rewrite_sub_template(body, "work#1")
+
+    assert rewritten["steps"]["work#1#coding"]["extra_inputs"] == ["work#1#OriginalRequirement"]
+    if declaration == "output":
+        assert rewritten["steps"]["work#1#review"]["outputs"][-1]["name"] == (
+            "work#1#OriginalRequirement"
+        )
+
+
 def test_rewrite_gives_terminal_steps_a_return_rule() -> None:
     body = {
         "name": "solo",

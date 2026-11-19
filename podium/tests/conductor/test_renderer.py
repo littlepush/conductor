@@ -252,7 +252,7 @@ def test_sugared_single_prompt_layout() -> None:
         prev_response="A 的工作结果",
         history_url="http://h/api/sessions/cs_x/messages",
     ) == (
-        "# Current Turn Input\n换人后的输入\n"
+        "# User Input\n换人后的输入\n"
         "\n# Result Of The Previous Turn\nA 的工作结果\n"
         "\n# Background Note\nThe conversation before this turn ran under a different workflow; this turn follows the new arrangement.\n"
         "To see the full conversation history before this turn, call GET http://h/api/sessions/cs_x/messages"

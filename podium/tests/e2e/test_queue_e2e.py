@@ -123,7 +123,7 @@ async def test_enqueue_then_auto_dequeue_with_bridge(podium_config, tmp_path) ->
         # The bridged-format details (the full shape of the four-section headings and the assembly order) are
         # governed by the C6 cases (e2e/test_c6_bridge.py); here only the content sourcing is verified
         assert (
-            "# Current Turn Input" in text
+            "# User Input" in text
             and "# Result Of The Previous Turn" in text
             and "# Background Note" in text
         )

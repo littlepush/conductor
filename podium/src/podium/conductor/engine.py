@@ -1697,6 +1697,7 @@ class Engine:
                                         "name": source_key,
                                         "display_name": display_key,
                                         "kind": "extra",
+                                        "material_scope": "call",
                                         "present": False,
                                     }
                                 )

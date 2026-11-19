@@ -474,6 +474,114 @@ async def test_missing_embedded_snapshot_fails_the_step(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_resume_with_only_missing_call_materials_keeps_turn_input_at_start(store) -> None:
+    template = {
+        "name": "MissingCallMaterial",
+        "entry": "work",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template_ref": "Child",
+                "extra_inputs": ["missing"],
+                "template": {
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write",
+                            "routing": [{"when": True, "to": "review"}],
+                        },
+                        "review": {"provider": "fake", "config": "Review"},
+                    },
+                },
+            }
+        },
+    }
+    await store.insert_session(session_id="cs_s", created_at=now_ts())
+    turn1 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="MissingCallMaterial",
+        template_json=json.dumps(template, ensure_ascii=False),
+        startup_paths=[["work"]],
+    )
+    runner = StepKeyedRunner(store)
+    runner.script("step", "work#0#write", ([], "failed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn1,
+        session_id="cs_s",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+    row1 = await store.get_turn(turn1)
+    assert row1 is not None and row1["status"] == "failed"
+    call_job = next(job for job in await store.list_jobs_by_turn(turn1) if job["step_id"] == "work")
+    assert json.loads(call_job["inputs_json"]) == [
+        {
+            "name": "missing",
+            "display_name": "missing",
+            "kind": "extra",
+            "material_scope": "call",
+            "present": False,
+        }
+    ]
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=row1, new_turn_id="next")
+    assert plan is not None, reason
+    assert plan.start_step == "work#0#write"
+    turn2 = new_turn_id()
+    await store.insert_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="MissingCallMaterial",
+        template_json=json.dumps(plan.template, ensure_ascii=False),
+        resumed_from=turn1,
+        startup_paths=[[plan.start_step]],
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.script("step", "work#0#write", (["Written"], "completed"))
+    runner2.script("step", "work#0#review", (["Reviewed"], "completed"))
+    engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None)
+    await engine2.run_turn(
+        turn_id=turn2,
+        session_id="cs_s",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+
+    row2 = await store.get_turn(turn2)
+    assert row2 is not None and row2["status"] == "completed"
+    prompts = {item["step"]: item["prompt"] for item in runner2.executions}
+    assert "# Current Turn Input\ncontinue" in prompts["work#0#write"]
+    assert "# Current Turn Input" not in prompts["work#0#review"]
+    assert "continue" not in prompts["work#0#review"]
+    assert "# Saved Call Input" not in prompts["work#0#write"]
+    assert "# Saved Call Input" not in prompts["work#0#review"]
+
+
+@pytest.mark.asyncio
 async def test_interrupted_call_continues_from_the_broken_child_step(store) -> None:
     """A failed review inside call 1 continues from that child step, keeps the call identity, and the next item is a fresh call."""
     template = embedded_parent(on_abnormal_exit="resume")
