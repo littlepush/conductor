@@ -39,6 +39,7 @@ from podium.conductor.jobs import JobOutcome
 from podium.conductor.renderer import (
     ASYNC_WORK_RULE,
     ENV_HINT_HEADER,
+    PromptAssemblyError,
     environment_hint_block,
     escape_additional_input_title,
 )
@@ -79,6 +80,96 @@ def test_job_position_tracks_allocations_and_restores_latest_job() -> None:
     assert position.step_id == "third"
     assert position.allocate("fourth") == 4
     assert position.step_id == "fourth"
+
+
+@pytest.mark.asyncio
+async def test_for_each_failure_does_not_allocate_job_position(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing list fails before the for-each job receives a sequence number."""
+    allocations: list[str] = []
+    original_allocate = _JobPosition.allocate
+
+    def record_allocation(position: _JobPosition, step_id: str) -> int:
+        allocations.append(step_id)
+        return original_allocate(position, step_id)
+
+    monkeypatch.setattr(_JobPosition, "allocate", record_allocation)
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template={
+            "name": "items",
+            "entry": "each",
+            "steps": {
+                "each": {
+                    "type": "for_each",
+                    "items": "missing",
+                    "routing": [{"when": True, "to": "end"}],
+                }
+            },
+        },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+
+    turn = await store.get_turn(turn_id)
+    assert turn is not None and turn["error_code"] == "for_each_missing_list"
+    assert allocations == []
+    assert await store.list_jobs_by_turn(turn_id) == []
+
+
+@pytest.mark.asyncio
+async def test_sub_template_prompt_failure_does_not_allocate_job_position(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected call prompt fails before the sub-template job receives a sequence number."""
+    allocations: list[str] = []
+    original_allocate = _JobPosition.allocate
+
+    def record_allocation(position: _JobPosition, step_id: str) -> int:
+        allocations.append(step_id)
+        return original_allocate(position, step_id)
+
+    def reject_prompt(_prompt: str) -> None:
+        raise PromptAssemblyError("too large")
+
+    monkeypatch.setattr(_JobPosition, "allocate", record_allocation)
+    monkeypatch.setattr("podium.conductor.engine.ensure_prompt_size", reject_prompt)
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template={
+            "name": "parent",
+            "entry": "work",
+            "steps": {
+                "work": {
+                    "type": "sub_template",
+                    "template_ref": "child",
+                    "template": {
+                        "name": "child",
+                        "entry": "write",
+                        "steps": {"write": {"provider": "fake", "config": "write"}},
+                    },
+                }
+            },
+        },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+
+    turn = await store.get_turn(turn_id)
+    assert turn is not None and turn["error_code"] == "prompt_assembly_error"
+    assert allocations == []
+    assert await store.list_jobs_by_turn(turn_id) == []
 
 
 def auto_submit_value(prompt_text: str):

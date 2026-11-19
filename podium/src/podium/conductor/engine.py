@@ -1347,7 +1347,6 @@ class Engine:
 
                 elif steps[current_step].get("type") == FOR_EACH_TYPE:
                     step = steps[current_step]
-                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1463,6 +1462,7 @@ class Engine:
                         for output_entry in writer.get("outputs") or []
                         if output_entry.get("name") == step["items"]
                     )
+                    seq = job_position.allocate(current_step)
                     await self._store.insert_job(
                         job_id=job_id,
                         turn_id=turn_id,
@@ -1666,7 +1666,6 @@ class Engine:
                     history_scope = call_histories.get(namespace, f"{chain[-1]}:{namespace}")
                     for rewritten_step in rewritten["steps"].values():
                         rewritten_step["_history_scope"] = history_scope
-                    seq = job_position.allocate(current_step)
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
@@ -1686,6 +1685,7 @@ class Engine:
                     )
                     entry_target = str(rewritten["entry"])
                     next_activation_seq = activation_seq_box["value"] + 1
+                    seq: int | None = None
                     while True:
                         inputs_snapshot: list[dict] = []
                         input_values: list[tuple[str, str]] = []
@@ -1808,6 +1808,8 @@ class Engine:
                             )
                         call_prompt = [{"type": "text", "text": call_text}]
                         activation_created_at = now_ts()
+                        if seq is None:
+                            seq = job_position.allocate(current_step)
                         activation_ids = await self._store.create_sub_template_call(
                             job={
                                 "job_id": job_id,
