@@ -595,16 +595,18 @@ export function IoTab({ draft, step, isHuman, validationIssues = [], onPatchStep
 
   return (
     <div className={styles.tabBody}>
-      <div className={styles.sectionTitle}>Additional inputs</div>
-      <div className={styles.sectionHelp}>Inputs appear in the prompt from top to bottom.</div>
-      <AdditionalInputsEditor
-        draft={draft}
-        excludeStepId={step.id}
-        values={step.extraInputs}
-        titles={step.extraInputTitles}
-        titleErrors={titleErrors}
-        onChange={(extraInputs, extraInputTitles) => onPatchStep({ extraInputs, extraInputTitles })}
-      />
+      <div className={styles.additionalInputsSection}>
+        <div className={styles.sectionTitle}>Additional inputs</div>
+        <div className={styles.sectionHelp}>Inputs appear in the prompt from top to bottom.</div>
+        <AdditionalInputsEditor
+          draft={draft}
+          excludeStepId={step.id}
+          values={step.extraInputs}
+          titles={step.extraInputTitles}
+          titleErrors={titleErrors}
+          onChange={(extraInputs, extraInputTitles) => onPatchStep({ extraInputs, extraInputTitles })}
+        />
+      </div>
       {step.type === "sub_template" && <SubTemplateFields {...context} mapping draft={draft} step={step} onPatchStep={onPatchStep} />}
 
       <div className={styles.sectionTitle}>{step.type === "sub_template" ? "Outputs" : isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
