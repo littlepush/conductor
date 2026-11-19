@@ -39,6 +39,7 @@ from podium.conductor.resume import ResumePlan
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
 from podium.ids import new_job_id, new_turn_id, now_ts
+from podium.serializers import job_api_view
 from podium.store import Store
 from podium.textutil import attachment_hint_blocks
 
@@ -1883,6 +1884,10 @@ async def test_artifact_overflow(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
     assert row["error_code"] == "artifact_overflow"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    step_job = next(job for job in jobs if job["step_id"] == "a")
+    view = await job_api_view(store, step_job)
+    assert view["execution_data_ready"] is False
 
 
 @pytest.mark.asyncio

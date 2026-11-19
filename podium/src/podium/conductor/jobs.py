@@ -156,10 +156,6 @@ class ActiveTurn:
     # position). Only covers frames baton sent; podium's own events are not included; stored in memory,
     # lost on restart — and on restart baton has already exited via parent process death detection, and the turn is reconciled and re-dispatched, so no correctness issue.
     last_persisted_event_id: str | None = None
-    # 已闭合消息的 chunk event_id 待删队列（internal/ingest.py 闭合分组时入队；
-    # ack 实际下发成功后排空删除——ack 闸门保证 baton 不会补发这些行）。挂在这个
-    # turn 上下文而非连接上，重连换 ingestor 后残留队列由新连接的 ack 排空
-    pending_chunk_deletes: list[str] = field(default_factory=list, repr=False)
     # Set once this execution's session_started event has been ingested
     # (baton_ws._apply_event). The startup guard of _run_and_reconcile waits on
     # it; cleared at each execution so a same-job format-repair rerun is guarded

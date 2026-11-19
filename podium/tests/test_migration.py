@@ -573,6 +573,11 @@ async def test_fresh_db_is_latest(tmp_path: Path) -> None:
     names = await _table_names(db.connection)
     assert (set(OLD_TABLES) - {"tool_calls"}) | set(NEW_TABLES) <= names
     assert "tool_calls" not in names
+    async with db.connection.execute(
+        "SELECT name FROM sqlite_master"
+        " WHERE type = 'index' AND name = 'idx_job_transitions_turn_job'"
+    ) as cursor:
+        assert await cursor.fetchone() is not None
     assert await read_schema_version(path) == SCHEMA_VERSION
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
@@ -1090,7 +1095,7 @@ async def test_v24_migration_preserves_existing_activations(tmp_path: Path) -> N
         ) as cursor:
             row = await cursor.fetchone()
             assert tuple(row) == ("work", None)
-            assert await read_schema_version(path) == SCHEMA_VERSION
+        assert await read_schema_version(path) == SCHEMA_VERSION
         await db.init_schema()
     finally:
         await db.close()

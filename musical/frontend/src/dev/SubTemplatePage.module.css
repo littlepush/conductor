@@ -1,4 +1,5 @@
-/* S3.3.5–S3.3.10 use the manifest viewport height for each panel export. */
+/* S3.3.5–S3.3.10 use each manifest target's viewport height. S3.3.5–S3.3.7
+   use 296 × 620, while S3.3.8 uses 296 × 520 after removing named inputs. */
 .page {
   display: flex;
   width: 296px;

@@ -142,6 +142,62 @@ describe("subscribeSession 通道选择", () => {
 });
 
 describe("WS 连接行为", () => {
+  it("loads every event page for a long running turn", async () => {
+    const eventCursors: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/events")) {
+          const after = Number(new URL(url).searchParams.get("after_seq") ?? 0);
+          eventCursors.push(after);
+          const items = after >= 21_000
+            ? []
+            : Array.from({ length: 1000 }, (_, index) => {
+                const seq = after + index + 1;
+                return {
+                  seq,
+                  event_id: `ev_${seq}`,
+                  turn_id: "tn_long",
+                  session_id: "cs_x",
+                  event: "notice",
+                  ts: "2026-11-18T10:00:00Z",
+                  job_id: null,
+                  step_id: null,
+                  payload: {
+                    frame: "event",
+                    protocol: 1,
+                    event: "notice",
+                    event_id: `ev_${seq}`,
+                    ts: "2026-11-18T10:00:00Z",
+                    session_id: "cs_x",
+                    data: {},
+                  },
+                };
+              });
+          return Promise.resolve(new Response(JSON.stringify({ items }), { status: 200 }));
+        }
+        if (url.includes("/turns") && !url.includes("/messages") && !url.includes("/chunks")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              turn_id: "tn_long",
+              session_id: "cs_x",
+              status: "running",
+              created_at: "2026-11-18T10:00:00Z",
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const channel = subscribeSession(makeServer({ type: "none" }), "cs_x", () => {}, {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    await vi.waitFor(() => expect(eventCursors).toContain(21_000), { timeout: 5000 });
+    expect(eventCursors.length).toBeGreaterThan(20);
+    channel.close();
+  });
+
   it("连接打开后重新订阅全部会话（onopen 补发 subscribe）", () => {
     const server = makeServer({ type: "none" });
     const channel = subscribeSession(server, "cs_x", () => {}, { WebSocketImpl: FakeWebSocket as never });
@@ -235,6 +291,74 @@ describe("WS 连接行为", () => {
     const second = FakeWebSocket.instances[1];
     second.doOpen();
     expect(second.sent.some((data) => data.includes('"subscribe"'))).toBe(true);
+    channel.close();
+  });
+
+  it("reconnect reloads active jobs so missed execution data is delivered", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/jobs")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              job_id: "jb_ready",
+              turn_id: "tn_live",
+              session_id: "cs_x",
+              status: "completed",
+              execution_data_ready: true,
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        if (url.includes("/turns") && !url.includes("/messages")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              turn_id: "tn_live",
+              session_id: "cs_x",
+              status: "running",
+              created_at: "2026-11-18T10:00:00Z",
+            }],
+            total: 1,
+          }), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const received: ClientFrame[] = [];
+    const server = makeServer({ type: "none" });
+    const channel = subscribeSession(
+      server,
+      "cs_x",
+      (frame) => received.push(frame),
+      {
+        WebSocketImpl: FakeWebSocket as never,
+        backoffBaseMs: 100,
+        backoffMaxMs: 1000,
+      },
+      (frames) => received.push(...frames),
+    );
+    const first = FakeWebSocket.instances[0];
+    first.doOpen();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(received.some((frame) => frame.frame === "job")).toBe(false);
+
+    first.doClose();
+    await vi.advanceTimersByTimeAsync(150);
+    const second = FakeWebSocket.instances[1];
+    second.doOpen();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.waitFor(() => {
+      expect(received).toContainEqual({
+        frame: "job",
+        turn_id: "tn_live",
+        job: expect.objectContaining({
+          job_id: "jb_ready",
+          execution_data_ready: true,
+        }),
+      });
+    });
     channel.close();
   });
 });
@@ -465,6 +589,29 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
             ),
           );
         }
+        if (url.includes("tn_done") && url.includes("/chunks")) {
+          return Promise.resolve(new Response(JSON.stringify({
+            items: [{
+              seq: 1,
+              event_id: "ev_done_chunk",
+              turn_id: "tn_done",
+              session_id: "cs_x",
+              event: "message_chunk",
+              ts: "2026-11-04T09:00:08Z",
+              job_id: "jb_1",
+              payload: {
+                event: "message_chunk",
+                event_id: "ev_done_chunk",
+                ts: "2026-11-04T09:00:08Z",
+                data: { message_id: "m_done", role: "assistant", content: { type: "text", text: "done" } },
+              },
+            }],
+            identities: [
+              { message_id: "m_older", role: "assistant", subagent: null, job_id: "jb_1" },
+              { message_id: "m_done", role: "assistant", subagent: null, job_id: "jb_1" },
+            ],
+          }), { status: 200 }));
+        }
         if (url.includes("/events")) {
           return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
         }
@@ -491,11 +638,13 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     );
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 终态 turn：snapshot 一次拿结构化最终状态，不再逐补丁重放（不请求 events）
+    // A terminal turn loads structured state from the snapshot and recent real chunks from the chunks endpoint.
     await vi.waitFor(() => {
       expect(urls.some((url) => url.includes("tn_done") && url.includes("/snapshot"))).toBe(true);
     });
-    expect(urls.some((url) => url.includes("tn_done") && url.includes("/events"))).toBe(false);
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("tn_done") && url.includes("/chunks"))).toBe(true);
+    });
     // 快照折成事件帧：tool_call / usage 各一条（tool_call 事件 data 带合成时间）
     await vi.waitFor(() => {
       const toolFrames = received.filter(
@@ -516,11 +665,30 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
           (frame as unknown as { event: { event?: string } }).event.event === "usage",
       ),
     ).toBe(true);
+    expect(received).toContainEqual({
+      frame: "chunk_history",
+      session_id: "cs_x",
+      turn_id: "tn_done",
+      identities: [
+        { message_id: "m_older", role: "assistant", subagent: null, job_id: "jb_1" },
+        { message_id: "m_done", role: "assistant", subagent: null, job_id: "jb_1" },
+      ],
+    });
+    expect(
+      received.some(
+        (frame) =>
+          frame.frame === "event" &&
+          (frame as unknown as { event: { event?: string } }).event.event === "message_chunk",
+      ),
+    ).toBe(true);
     // 进行中的 turn（视口懒加载入口）：断线期间的流式文本只在 chunk 事件里，
     // 走 events 全量重放，不走 snapshot
     ensureTurnHistoryFor(server.id, "cs_x", runningTurn as never);
     await vi.waitFor(() => {
       expect(urls.some((url) => url.includes("tn_live") && url.includes("/events"))).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("tn_live") && url.includes("/chunks"))).toBe(true);
     });
     expect(urls.some((url) => url.includes("tn_live") && url.includes("/snapshot"))).toBe(false);
     channel.close();

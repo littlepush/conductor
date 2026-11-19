@@ -446,6 +446,7 @@ async def job_api_view(
     *,
     include_prompt_history: bool = False,
     redaction_secrets: list[tuple[str, str]] | None = None,
+    execution_data_ready: bool | None = None,
 ) -> dict[str, Any]:
     """The job API view with the execution fields (api §4.2): jobs list, job detail and the WS job frame share this shape.
 
@@ -457,8 +458,10 @@ async def job_api_view(
     provider); when even the snapshot cannot say, step_type stays null and
     the summary type is unknown. `redaction_secrets` (the known injected
     values, e.g. the server address) apply to the summary's preview texts.
-    `store` needs execution_summary_inputs and get_turn only (duck-typed, so
-    the api and the internal layers share one implementation).
+    `store` needs execution_summary_inputs, has_completed_job_transition and
+    get_turn (duck-typed, so the api and the internal layers share one
+    implementation). A caller serializing every job in a turn can pass the
+    preloaded execution_data_ready value to avoid one transition query per job.
     """
     effective = dict(row)
     if (
@@ -491,6 +494,11 @@ async def job_api_view(
         legacy_hint_count=_legacy_hint_count(row) if availability == "legacy" else 0,
         redaction_secrets=redaction_secrets,
     )
+    if execution_data_ready is None:
+        execution_data_ready = await store.has_completed_job_transition(
+            effective["turn_id"], effective["job_id"]
+        )
+    api["execution_data_ready"] = execution_data_ready
     return api
 
 
@@ -567,6 +575,8 @@ def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "synthetic_message_id": bool(row["synthetic_message_id"]),
         "started_at": row["started_at"],
         "ended_at": row["ended_at"],
+        "job_id": row["job_id"],
+        "request_id": row["request_id"],
     }
 
 

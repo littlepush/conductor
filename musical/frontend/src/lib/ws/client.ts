@@ -11,6 +11,8 @@ import {
   getTurnSnapshot,
   isTerminalTurnStatus,
   listEvents,
+  listJobs,
+  listRecentMessageChunks,
   listTurnMessages,
   listTurns,
   type TurnSnapshot,
@@ -275,7 +277,7 @@ class ServerWsConnection {
       // 重连成功：重新订阅全部会话，然后逐会话补洞 + 队列快照重建
       for (const sessionId of this.sessions.keys()) {
         this.sendSubscribe(sessionId);
-        void this.syncSession(sessionId);
+        void this.syncSession(sessionId, isReconnect);
       }
       // 断线恢复（首连不触发）：断线期间的服务器作用域帧不补发，接线层在
       // 这里重拉列表与清单补齐遗漏（api.md §7）
@@ -418,6 +420,9 @@ class ServerWsConnection {
         }
         return;
       }
+      case "chunk_history":
+        subscription.emit(frame);
+        return;
       case "message": {
         let known = subscription.messageIds.get(frame.turn_id);
         if (!known) {
@@ -451,6 +456,8 @@ class ServerWsConnection {
         return frame.turn.session_id ?? null;
       case "event":
         return frame.event.session_id ?? null;
+      case "chunk_history":
+        return frame.session_id;
       case "message":
         return frame.message.session_id ?? null;
       case "job":
@@ -485,7 +492,7 @@ class ServerWsConnection {
    * 按「滚到谁装谁」驱动（ensureTurnHistory），不再打开会话就全量拉二十
    * 几个 turn 的事件和消息。
    */
-  private async syncSession(sessionId: string): Promise<void> {
+  private async syncSession(sessionId: string, recoverJobs = false): Promise<void> {
     const subscription = this.sessions.get(sessionId);
     if (!subscription) {
       return;
@@ -500,6 +507,9 @@ class ServerWsConnection {
       latestTurnId = turns[0]?.turn_id ?? null;
       if (latestTurnId !== null) {
         const latest = turns[0];
+        if (recoverJobs && !isTerminalTurnStatus(latest.status)) {
+          await this.syncTurnJobs(subscription, sessionId, latest, subscription.emitBatch);
+        }
         await this.syncTurn(subscription, sessionId, latest, subscription.emitBatch);
       }
     } catch (error) {
@@ -509,6 +519,32 @@ class ServerWsConnection {
     try {
       const queue = await getQueue(this.server, sessionId);
       subscription.queueSync.resetSnapshot(queue.items, (frame) => subscription.emit(frame));
+    } catch (error) {
+      this.options.onError?.(error);
+    }
+  }
+
+  /** Reload active jobs after reconnect so saved completion facts missed while offline are delivered. */
+  private async syncTurnJobs(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<void> {
+    if (!this.sessions.has(sessionId)) {
+      return;
+    }
+    try {
+      const jobs = await listJobs(this.server, sessionId, turn.turn_id);
+      if (jobs.items.length > 0 && this.sessions.get(sessionId) === subscription) {
+        batch(
+          jobs.items.map((job) => ({
+            frame: "job",
+            turn_id: turn.turn_id,
+            job,
+          }) as ClientFrame),
+        );
+      }
     } catch (error) {
       this.options.onError?.(error);
     }
@@ -549,10 +585,9 @@ class ServerWsConnection {
    * 终态 / 进行中分道（2026-11-04 用户反馈：终态 turn 不需要逐补丁重放，
    * 终态记录应是独立接口而不是在 events 上叠过滤参数）：
    * - 终态 turn：GET …/snapshot 一次拿结构化最终状态（tool_calls 每调用一条
-   *   最终快照、usage 采样、human_requests），折成事件帧走同一条入库通道——
-   *   tool_call / usage / human_request 的入库都是按键 upsert，快照重复触发
-   *   幂等。旧版 podium 没有这个端点（404）→ 回退 events 全量重放（同页面的
-   *   旧版也不认识过滤参数，行为一致）。
+   *   最终快照、usage 采样、human_requests），再从 recent chunks 端点补回最新
+   *   512 个 message_chunk。快照不含原始输出块，而 Visual 必须按真实事件恢复块，
+   *   不得按正文长度生成。旧版 podium 没有相关端点（404）时回退 events 全量重放。
    * - 进行中的 turn：events 全量重放——断线期间的流式文本只在 chunk 事件里，
    *   状态补丁的时序合成也依赖逐补丁到达。
    */
@@ -563,16 +598,19 @@ class ServerWsConnection {
     batch: (frames: ClientFrame[]) => void,
   ): Promise<void> {
     const deduper = this.deduperFor(subscription, turn.turn_id);
+    let snapshotLoaded = false;
     if (isTerminalTurnStatus(turn.status)) {
-      const loaded = await this.syncTurnSnapshot(sessionId, turn, batch);
-      if (loaded) {
-        await this.syncTurnMessages(subscription, sessionId, turn, batch);
-        return;
-      }
+      snapshotLoaded = await this.syncTurnSnapshot(sessionId, turn, batch);
       // snapshot 不可用（旧版 podium 404 等）：回退原始事件全量重放
     }
 
-    for (let page = 0; page < MAX_PAGES; page += 1) {
+    if (snapshotLoaded && await this.syncRecentChunks(subscription, sessionId, turn, batch)) {
+      await this.syncTurnMessages(subscription, sessionId, turn, batch);
+      return;
+    }
+
+    while (true) {
+      const previousSeq = deduper.afterSeq;
       const events = await listEvents(
         this.server,
         sessionId,
@@ -581,11 +619,15 @@ class ServerWsConnection {
         1000,
       );
       const fresh = deduper.mergeBackfill(events.items);
-      if (fresh.length > 0) {
+      const relevant = snapshotLoaded
+        ? fresh.filter((stored) => stored.event === "message_chunk")
+        : fresh;
+      if (relevant.length > 0) {
         batch(
-          fresh.map((stored) => ({
+          relevant.map((stored) => ({
             frame: "event",
             turn_id: turn.turn_id,
+            job_id: stored.job_id,
             event: stored.payload as BatonEvent,
           }) as ClientFrame),
         );
@@ -593,9 +635,56 @@ class ServerWsConnection {
       if (events.items.length < 1000) {
         break;
       }
+      if (deduper.afterSeq <= previousSeq) {
+        break;
+      }
+    }
+
+    if (!snapshotLoaded) {
+      await this.syncRecentChunks(subscription, sessionId, turn, batch);
     }
 
     await this.syncTurnMessages(subscription, sessionId, turn, batch);
+  }
+
+  private async syncRecentChunks(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<boolean> {
+    try {
+      const chunks = await listRecentMessageChunks(this.server, sessionId, turn.turn_id, 512);
+      const deduper = this.deduperFor(subscription, turn.turn_id);
+      // This endpoint returns a sparse tail, not a contiguous event page. Register
+      // identifiers without advancing the events cursor past unseen records.
+      const fresh = chunks.items
+        .filter((stored) => deduper.noteLive(stored.event_id))
+        .sort((left, right) => left.seq - right.seq);
+      const frames: ClientFrame[] = [];
+      if (Array.isArray(chunks.identities)) {
+        frames.push({
+          frame: "chunk_history",
+          session_id: sessionId,
+          turn_id: turn.turn_id,
+          identities: chunks.identities,
+        });
+      }
+      frames.push(
+        ...fresh.map((stored) => ({
+            frame: "event",
+            turn_id: turn.turn_id,
+            job_id: stored.job_id,
+            event: stored.payload as BatonEvent,
+          }) as ClientFrame),
+      );
+      if (frames.length > 0) {
+        batch(frames);
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -652,10 +741,12 @@ class ServerWsConnection {
       ts: string,
       subagent: string | null,
       data: Record<string, unknown>,
+      jobId: string | null = null,
     ): ClientFrame =>
       ({
         frame: "event",
         turn_id: turn.turn_id,
+        job_id: jobId,
         event: {
           frame: "event",
           protocol: 1,
@@ -692,6 +783,7 @@ class ServerWsConnection {
           typeof request.ts === "string" ? request.ts : "",
           (request.subagent as string | null) ?? null,
           request as Record<string, unknown>,
+          request.job_id,
         ),
       );
     }

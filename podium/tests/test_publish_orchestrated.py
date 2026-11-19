@@ -359,6 +359,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
         )
         assert status == 200 and jobs["total"] == 2
+        assert all(item["execution_data_ready"] is True for item in jobs["items"])
         job_id = jobs["items"][0]["job_id"]
         status, job = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
@@ -627,6 +628,10 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
         assert ("a", "running") in statuses
         assert ("a", "completed") in statuses
         assert ("b", "completed") in statuses
+        ready_steps = {
+            frame["step_id"] for frame in job_frames if frame.get("execution_data_ready") is True
+        }
+        assert ready_steps == {"a", "b"}
         # The terminal turn frame carries the response
         assert turn_terminal is not None and turn_terminal["response"] == "B 输出"
         await ws.close()

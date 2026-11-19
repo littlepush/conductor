@@ -3,6 +3,7 @@
 // 列表通知帧走 ServerListFrame（app/serverEventSync.ts 接线）。
 
 import type { Job, MessageItem, QueueItem, Turn } from "../api/types";
+import type { MessageChunkIdentity } from "../api/turns";
 
 /** baton 事件信封原样（baton/docs/report-protocol-v1.md §5.1；event_id 是去重唯一依据）。 */
 export interface BatonEvent {
@@ -45,7 +46,17 @@ export interface TurnFrame {
 export interface EventFrame {
   frame: "event";
   turn_id: string;
+  /** Owning job supplied by podium; null for turn-level events. */
+  job_id?: string | null;
   event: BatonEvent;
+}
+
+/** Client-only history metadata returned with the recent chunk list. */
+export interface ChunkHistoryFrame {
+  frame: "chunk_history";
+  session_id: string;
+  turn_id: string;
+  identities: MessageChunkIdentity[];
 }
 
 /** S→C message 帧：聚合闭合即推（同历史接口条目）。 */
@@ -181,6 +192,7 @@ export type ServerFrame =
 export type ClientFrame =
   | TurnFrame
   | EventFrame
+  | ChunkHistoryFrame
   | MessageFrame
   | JobFrame
   | QueueFrame

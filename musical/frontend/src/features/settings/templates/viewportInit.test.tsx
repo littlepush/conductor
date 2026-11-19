@@ -310,6 +310,21 @@ describe("validation issue navigation", () => {
     expect(screen.getByTitle("Second warning").textContent).toContain("2 / 2");
   });
 
+  it("does not offer Locate for template inputs errors", async () => {
+    const message = "inputs must be a list of unique non-empty strings";
+    apiMocks.validateTemplateBody.mockResolvedValue({
+      errors: [message],
+      warnings: [],
+      issues: [{ severity: "error", message, field: "inputs", path: ["inputs"] }],
+    });
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <TemplateEditor server={server} routeName={template.name} source={{ kind: "template", template, canvas: null }} metadata={null} fixture={null} />
+    </MemoryRouter></QueryClientProvider>);
+
+    expect((await screen.findByTitle(message)).textContent).toContain("1 / 1");
+    expect(screen.queryByRole("button", { name: "Locate" })).toBeNull();
+  });
+
   it("focuses the same template field after each Locate click", async () => {
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
       configurable: true,

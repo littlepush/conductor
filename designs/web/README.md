@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 36 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 52 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
 | `components/` | 21 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -44,6 +44,13 @@
 | `S2.7-console-terminal.png` | 任务执行台：底部终端面板（高 280） |
 | `S2.8-console-markdown-preview.png` | 任务执行台：文件查看抽屉（Markdown 预览） |
 | `S2.9-console-sidebar-empty.png` | 任务执行台：侧栏没有已打开会话时的空状态 |
+| `S2.11-visual-running.png` | 任务执行台 Visual 模式：执行中、输出块轨迹、独立消息卡片、固定结果入口与完整 Turn info 执行列表 |
+| `S2.11.1-visual-waiting.png` | 任务执行台 Visual 模式：等待人工输入与 Open Message 入口 |
+| `S2.11.2-visual-narrow.png` | 任务执行台 Visual 模式：390 × 844 窄屏参考稿（不属于当前桌面版本的实现和验收范围） |
+| `S2.11.3-visual-composer-states.png` | Visual 输入区：空闲空草稿、空闲有草稿、执行中空草稿、执行中有草稿四种状态 |
+| `S2.11.4-visual-accessibility.png` | Visual 键盘焦点、暂停跟随、新消息入口及减少动态效果说明 |
+| `S2.11.5-visual-narrow-messages.png` | Visual 390 × 844 窄屏 Messages 抽屉参考稿（后续版本使用） |
+| `S2.11.6-visual-narrow-turn-info.png` | Visual 390 × 844 窄屏 Turn info 抽屉与执行列表参考稿（后续版本使用） |
 | `S3-settings.png` | 设置中心：外观（皮肤卡、密度） |
 | `S3.1-settings-servers.png` | 设置：服务器管理列表 |
 | `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |
@@ -96,6 +103,27 @@
 3. 控件的默认态和交互状态必须遵守 `design-spec.md` 里的控件规范。
 4. 新增或改动页面、控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。滚动区域必须按 `design-spec.md` 的统一组件实现。
 
+### S2.11 Visual 画板
+
+下表登记 S2.11 的全部 Penpot 定稿画板。当前 Visual 版本只实现和验收桌面画板：
+`S2.11`、`S2.11.1`、`S2.11.3`、`S2.11.4`。三张 390 × 844 画板保留为后续窄屏
+实现参考，本轮不得因这些画板扩大开发和验收范围。
+
+| 画板 | Penpot ID | 导出图 | 当前范围 |
+| --- | --- | --- | --- |
+| Running and queue | `5692d1be-897c-80fe-8008-f5d2b60579b5` | `screens/S2.11-visual-running.png` | 桌面基准 |
+| Waiting and Open Message | `5692d1be-897c-80fe-8008-f5d2b7c9306a` | `screens/S2.11.1-visual-waiting.png` | 桌面基准 |
+| Narrow screen | `5692d1be-897c-80fe-8008-f5d2b97543b2` | `screens/S2.11.2-visual-narrow.png` | 后续参考 |
+| Composer states | `e0a5f27e-c432-8029-8008-f6b693539bad` | `screens/S2.11.3-visual-composer-states.png` | 桌面状态 |
+| Keyboard and reading | `e0a5f27e-c432-8029-8008-f6b6a3233dc3` | `screens/S2.11.4-visual-accessibility.png` | 桌面状态 |
+| Narrow messages | `e0a5f27e-c432-8029-8008-f6b6dfe9548b` | `screens/S2.11.5-visual-narrow-messages.png` | 后续参考 |
+| Narrow turn info | `e0a5f27e-c432-8029-8008-f6b6e18bf67c` | `screens/S2.11.6-visual-narrow-turn-info.png` | 后续参考 |
+
+实现 S2.11 时必须同时读取五份设计文档：本文件负责画板登记；`design-tokens.md` 负责变量；
+`design-spec.md` 负责对象、数据和交互规则；`navigation.md` 负责控件去向；`components.md`
+负责场景对象与覆盖信息区的组成。画板中的示例文字和数字只用于排版，实际界面必须读取真实会话、
+任务、消息、输出块和用量数据。
+
 
 ## Providers 候选区补充（多 provider 顺序切换，2026-11-14）
 
@@ -130,10 +158,10 @@ The saved-template call controls are specified by these editable Penpot boards o
 | S3.3.5 Basic | `2b66c613-add9-80a6-8008-f5123e79852a` | [Basic](screens/S3.3.5-sub-template-basic.png) |
 | S3.3.6 I/O | `2b66c613-add9-80a6-8008-f512608b667d` | [I/O](screens/S3.3.6-sub-template-io.png) |
 | S3.3.7 Advanced | `2b66c613-add9-80a6-8008-f51261206b62` | [Advanced](screens/S3.3.7-sub-template-advanced.png) |
-| S3.3.8 Template inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Inputs](screens/S3.3.8-sub-template-inputs.png) |
+| S3.3.8 Template level without named inputs | `2b66c613-add9-80a6-8008-f512618cea1a` | [Template level](screens/S3.3.8-sub-template-inputs.png) |
 | S3.3.9 States and mobile | `05b9aaf9-3994-8062-8008-f51b220d63c6` | [States](screens/S3.3.9-sub-template-states.png) |
 
-S3.3.6 places the ordered Additional inputs list before declared-name Input mapping. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
+S3.3.6 places the ordered Additional inputs list before the legacy declared-name Input mapping. S3.3.8 shows Template level without a named inputs editor. S3.3.9 specifies a selected artifact for a called template with no declared inputs and the matching mobile form. The called template remains independent of parent step names.
 
 ### Additional inputs editor (Issue #270)
 
@@ -151,4 +179,4 @@ Issue #249 adds formatted outputs and Format retries to S3.3.6 / S3.3.7, plus:
 | S3.3.11 Mobile transition | `fb34fdd6-5951-8011-8008-f534c01b54d4` | [Mobile interaction](screens/S3.3.11-mobile-transition.png) |
 | S3.3.12 Human prompts and save conflict | `f4e31fe5-b60b-8025-8008-f6456431a9b6` | [Prompts and conflict](screens/S3.3.12-human-follow-up-prompts.png) |
 
-Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.9 documents selected-input, missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.
+Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Inter and JetBrains Mono fonts, because the export service falls back to a serif font. The SVG geometry and text remain unchanged. S3.3.5–8 are pixel-comparison targets at the existing 1% threshold; S3.3.8 is 296 × 520 and the other inspector targets remain 296 × 620. S3.3.9 documents selected-input, missing, empty, confirmation, node and shared mobile states. These boards supplement the existing S3.3 canvas rather than changing its routing layout.

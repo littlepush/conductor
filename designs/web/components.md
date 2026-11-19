@@ -281,9 +281,69 @@ S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error bo
 
 Sub-template uses the shared Step node, workflow icon and full target tooltip. Its Basic panel contains Name, Type, Find template, Template and Edit template. I/O begins with Additional inputs and the shared AdditionalInputsEditor, then shows Field + Select rows for declared input mappings, the built-in StepResponse with Consume, and custom outputs in the ordinary format editor. Additional inputs remains available when the selected template declares no names. Advanced contains Join, Mode and Format retries. Selected inputs, their order and Prompt titles survive reference changes and explicit changes between agent, human and sub-template types; switching to for-each or loop-count detector clears the input list and title map. Existing unsupported source fields survive an unchanged round trip.
 
-Template inputs use ListEditor. Empty declarations display `No inputs declared.`; a selected template without inputs displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
+Template level does not render a ListEditor for named inputs or the `No inputs declared.` empty state. Existing saved declarations remain readable for legacy sub-template mappings. A selected template without saved declarations displays `No input mapping required.`. Missing references display `Template not found.` without removing saved values. Changed references retain same-name mappings and confirm removal of filled mappings. Template-input artifact choices are labelled by origin.
 
 
 ### Transition history and sub-template outputs (Issue #249)
 
 The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.
+## C / Visual Execution Arena
+
+S2.11 的桌面场景占满任务执行台可用区域。左右信息区和底部输入区覆盖在场景上方，不把三维画布
+切成三列，也不随相机移动。当前版本只实现桌面组件；三张窄屏定稿图保留为后续参考。
+
+### Provider crystal 与执行标记
+
+- 每个实际 provider job 的执行区域中央放一个 provider 晶球；球下方必须显示真实 provider、步骤名
+  和状态。晶球支持指针与键盘选择。
+- Message、Reasoning、Tool 使用半尺寸外围晶球，标签显示对象类型；对象身份和输出块归属必须读取
+  `job_id`、subagent、`message_id` 或 `tool_call_id`，不能按显示顺序建立关系。
+- human 使用等待标记；for_each 与 loop detector 使用包含真实索引、总量、计数或结果的数据标记；
+  子模板父任务使用调用标记。上述控制任务不使用 provider 晶球。
+- 一个输出 chunk 对应一个立方体。飞行块与到达后的球面块是同一对象；详情入口必须能读到事件、
+  job、产生者、时间和正文。装饰块不进入输出数量。
+
+### Visual Messages
+
+桌面左上固定高度区域，最多占可用高度的 40%。每条记录是一张独立卡片，使用自己的底色和细
+边线，卡片之间透明，不增加连续底板。新记录放在顶部，旧卡片向下移动并在底部逐渐淡出。用户
+滚动查看历史时暂停移动和自动跟随，新记录只增加 `New messages`；回到最新记录后恢复跟随。
+指针进入列表、键盘焦点进入、触屏轻点卡片或手动滚动时，卡片停止位移，当前可见卡片恢复正常
+文字对比度并保留阅读位置。离开指针悬停不自动恢复；只有 `Following latest` 或 `New messages`
+恢复列表跟随。列表跟随与相机 Follow live 是两个独立状态。
+
+标题区固定提供 `User input`，查看已提交原文、非文本块和附件。卡片提供 `Open` 和 `Locate`：
+`Open` 只打开正文，`Locate` 才移动相机。记录区统一使用 `ScrollViewport`。
+
+标题区同时固定提供 `Final response`，即使结果卡片已经移出可见区域也能打开完整结果或定位原
+卡片。结果未产生时显示 `Pending`；turn 已结束但结果仍在读取时显示 `Loading final response`
+和重试操作；读取失败显示错误和重试操作。结果关联已有消息时只更新原卡片的类型或标记，不新增
+卡片或记录数；独立结果只创建一条稳定记录。
+
+### Visual Turn info
+
+桌面右上信息板使用右下偏移底层表达厚度，正面保持文字易读。顶部显示 turn 标识、模板和状态；
+正文显示真实 elapsed、job 状态计数、provider 执行记录入口、token 合计与分类条形图。没有上报的
+分类显示 `Not reported`；部分上报时 `PARTIAL USAGE` 放在已上报合计旁。执行列表列出全部
+provider 执行记录，不能按 job 总数补写不存在的 provider 行。
+
+Elapsed、token 合计和条形图只使用 `design-spec.md` 规定的 turn 计算规则；组件不得自行叠加
+job 用量、重复快照或并行 job 耗时。连接断开时停止耗时刷新，并显示连接状态和数据更新时间。
+
+### Visual Composer 与人工等待
+
+底部输入区复用现有 Composer、当前会话草稿、附件和队列，最大宽度 800。空闲空草稿为禁用
+SEND，空闲有草稿为 SEND，执行中空草稿为 STOP，执行中有草稿为 QUEUE。输入、选择附件和
+操作队列不会移动场景相机，也不会创建晶球或输出块。
+
+人工等待时用固定等待条替换普通输入操作，显示请求数量和 `OPEN MESSAGE`。Visual 不复制人工
+选项、SUBMIT 或应答表单；现有草稿保持不变，用户回到同一会话的 Message 完成操作。
+
+### 定稿图
+
+- 桌面基准：[Running](screens/S2.11-visual-running.png)、[Waiting](screens/S2.11.1-visual-waiting.png)、
+  [Composer states](screens/S2.11.3-visual-composer-states.png)、
+  [Keyboard and reading](screens/S2.11.4-visual-accessibility.png)。
+- 后续窄屏参考：[Narrow](screens/S2.11.2-visual-narrow.png)、
+  [Messages drawer](screens/S2.11.5-visual-narrow-messages.png)、
+  [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png)。

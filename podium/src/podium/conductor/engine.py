@@ -2150,6 +2150,7 @@ class Engine:
                     branch_ctxs=branch_ctxs,
                     live_ctxs=live_ctxs,
                 )
+                await self._publish_job_frame(job_id)
                 result.setdefault("step", current_step)
                 result["wave"] = item["wave_seq"]
                 result["status"] = status
@@ -3753,7 +3754,8 @@ class Engine:
     async def _publish_job_frame(self, job_id: str) -> None:
         """The job frame (§8.4 C3): pushed as soon as it is created (pending); running / terminal states are pushed by JobRunner.
 
-        The frame carries the execution fields (summary and revision)."""
+        The frame carries the execution fields. The saved completed transition
+        determines whether the execution data is ready to read."""
         row = await self._store.get_job(job_id)
         if row is not None:
             view = await job_api_view(

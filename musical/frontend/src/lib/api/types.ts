@@ -61,6 +61,10 @@ export interface MessageItem {
   synthetic_message_id: boolean;
   started_at: string;
   ended_at: string | null;
+  /** Job that produced the message; null for turn-level and legacy rows. */
+  job_id?: string | null;
+  /** Agent request resolved by this human response; null for other messages and older rows. */
+  request_id?: string | null;
 }
 
 /** turn 用量汇总（api.md §4.2b：键集合随 provider 而定，agent 未上报时整体为 null）。 */
@@ -192,6 +196,8 @@ export interface Job {
   input_availability?: string;
   /** 各类型的执行摘要（旧服务端不发；字段契约见 podium api.md §4.2）。 */
   execution_summary?: ExecutionSummary | null;
+  /** True when a saved completed transition proves the step data is ready to read. */
+  execution_data_ready?: boolean;
 }
 
 /** 执行摘要（api.md §4.2）：按 summary.type 分形的只读事实，不含输入全文。
@@ -303,6 +309,8 @@ export interface ToolCall {
   turn_id: string;
   tool_call_id: string;
   session_id: string;
+  /** Job that emitted the tool snapshot; null for legacy events. */
+  job_id?: string | null;
   /** 归属子代理名（null = 主 agent，api.md §5 / Issue #51 阶段 B） */
   subagent: string | null;
   /** 标题 / 名称 / 类型：baton 未上报时可为 null（podium 原样透传） */
@@ -328,6 +336,8 @@ export interface StoredEvent {
   session_id: string;
   event: string;
   ts: string;
+  job_id?: string | null;
+  step_id?: string | null;
   payload: unknown;
 }
 

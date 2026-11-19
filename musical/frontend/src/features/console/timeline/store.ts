@@ -12,7 +12,7 @@
 import { create } from "zustand";
 
 import { listJobs, listArtifacts, listTransitions } from "../../../lib/api/turns";
-import type { QueueItem, ServerEntry } from "../../../lib/api/types";
+import type { Job, QueueItem, ServerEntry } from "../../../lib/api/types";
 import type { ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
@@ -29,6 +29,7 @@ import {
   type SessionTimeline,
   type TurnTimeline,
 } from "./model";
+import { nextWaitObservationOrder } from "./waitOrdering";
 
 /** 右栏点击发出的一次性定位请求内容（turn 组 / job 分段头两种目标）。 */
 export interface LocateRequest {
@@ -39,9 +40,20 @@ export interface LocateRequest {
   at: number;
 }
 
+interface EnrichOptions {
+  force: boolean;
+  live: boolean;
+  markEnriched: boolean;
+  retryCount?: number;
+}
+
+const ENRICH_RETRY_DELAYS_MS = [100, 500, 1_500];
+
 interface TimelineStoreState {
   /** key = `${serverId}/${sessionId}` */
   sessions: Record<string, SessionTimeline>;
+  /** Incremented when a session is cleared so older requests cannot update a reopened session. */
+  sessionVersions: Record<string, number>;
   /** 已补齐 REST 详情的 turn（`${serverId}/${sessionId}/${turnId}`，jobs/tool_calls） */
   hydrated: Record<string, true>;
   /** 已拉产物/转移的 turn */
@@ -54,6 +66,8 @@ interface TimelineStoreState {
    * 共用一个标记会把后触发的挡掉（#107）。
    */
   enrichInflight: Record<string, boolean>;
+  /** The latest request received while an artifact and transition request is running. */
+  enrichQueued: Record<string, EnrichOptions>;
   /** fixture 冻结时钟（毫秒时间戳）；null = 真实时钟（用 clock 字段） */
   nowOverride: number | null;
   /** 真实时钟的当前值：running / waiting 的 elapsed 每秒跳动由它驱动 */
@@ -93,7 +107,14 @@ interface TimelineStoreState {
    * turn 的详情由视口懒加载驱动，见 client.ensureTurnHistory）。
    */
   ingestFrames: (server: ServerEntry, sessionId: string, frames: ClientFrame[]) => void;
-  hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
+  hydrateTurn: (
+    server: ServerEntry,
+    sessionId: string,
+    turnId: string,
+    options?: { acceptWaitingSnapshot?: boolean },
+  ) => void;
+  /** Reload one turn's complete job list even when it was already hydrated. */
+  refreshTurnJobs: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 展开指定 turn（幂等，不反转折叠态）：右栏点击定位前确保目标内容可见 */
   expandTurn: (serverId: string, sessionId: string, turnId: string) => void;
@@ -195,7 +216,12 @@ function ingestFramesInternal(
         reachedTerminal.push(frame.turn.turn_id);
       }
     }
-    next = applyFrame(next, frame);
+    next = applyFrame(next, frame, {
+      live,
+      waitObservationOrder: live && frame.frame === "job"
+        ? nextWaitObservationOrder()
+        : undefined,
+    });
   }
   if (next === current) {
     return;
@@ -227,11 +253,15 @@ function ingestFramesInternal(
   }
   for (const frame of frames) {
     if (frame.frame === "job") {
-      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job);
+      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job, live);
     }
   }
   for (const turnId of reachedTerminal) {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: true,
+    });
   }
 }
 
@@ -245,10 +275,12 @@ const FOLLOW_REQUEST_TTL_MS = 10_000;
 
 export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   sessions: {},
+  sessionVersions: {},
   hydrated: {},
   enriched: {},
   inflight: {},
   enrichInflight: {},
+  enrichQueued: {},
   nowOverride: null,
   clock: Date.now(),
   uiHints: EMPTY_HINTS,
@@ -264,20 +296,34 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     ingestFramesInternal(get, set, server, sessionId, frames, { live: false });
   },
 
-  hydrateTurn: (server, sessionId, turnId) => {
+  hydrateTurn: (server, sessionId, turnId, options = {}) => {
     const key = turnKey(server.id, sessionId, turnId);
+    const sessionKeyFull = sessionKey(server.id, sessionId);
+    const sessionVersion = get().sessionVersions[sessionKeyFull] ?? 0;
     if (get().hydrated[key] || get().inflight[key]) {
       return;
     }
     set({ inflight: { ...get().inflight, [key]: true } });
+    const snapshotStartedOrder = nextWaitObservationOrder();
     void (async () => {
       try {
         // 只拉 jobs：tool_calls 与 human_request 已由事件帧重放交付
         // （client.syncTurn 逐页交付同样的 baton 事件），2026-11-03 去除重复拉取
         const jobs = await listJobs(server, sessionId, turnId);
-        const sessionKeyFull = sessionKey(server.id, sessionId);
-        const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-        const next = setJobs(current, turnId, jobs.items);
+        const current = get().sessions[sessionKeyFull];
+        if (
+          (get().sessionVersions[sessionKeyFull] ?? 0) !== sessionVersion
+          || !current?.turns[turnId]
+        ) {
+          return;
+        }
+        const next = setJobs(
+          current,
+          turnId,
+          jobs.items,
+          snapshotStartedOrder,
+          options,
+        );
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
           hydrated: { ...get().hydrated, [key]: true },
@@ -286,12 +332,25 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
         // 整个 turn 仍在运行或等待时，已完成步骤也可能保存了产物。
         // 历史加载不会重放 job 帧，因此这里与实时步骤完成共用加载逻辑。
         for (const job of next.turns[turnId].jobs) {
-          maybeEnrich(set, get, server, sessionId, turnId, job);
+          maybeEnrich(set, get, server, sessionId, turnId, job, false);
         }
       } catch {
-        set({ inflight: { ...get().inflight, [key]: false } });
+        if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+          set({ inflight: { ...get().inflight, [key]: false } });
+        }
       }
     })();
+  },
+
+  refreshTurnJobs: (server, sessionId, turnId) => {
+    const key = turnKey(server.id, sessionId, turnId);
+    if (get().inflight[key]) {
+      return;
+    }
+    const hydrated = { ...get().hydrated };
+    delete hydrated[key];
+    set({ hydrated });
+    get().hydrateTurn(server, sessionId, turnId, { acceptWaitingSnapshot: true });
   },
 
   toggleTurn: (serverId, sessionId, turnId) => {
@@ -381,7 +440,26 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, flag] of Object.entries(get().enrichInflight)) {
       if (!cacheKey.startsWith(prefix)) enrichInflight[cacheKey] = flag;
     }
-    set({ sessions, selection, followRequests, locateRequests, hydrated, enriched, inflight, enrichInflight });
+    const enrichQueued: Record<string, EnrichOptions> = {};
+    for (const [cacheKey, request] of Object.entries(get().enrichQueued)) {
+      if (!cacheKey.startsWith(prefix)) enrichQueued[cacheKey] = request;
+    }
+    const sessionVersions = {
+      ...get().sessionVersions,
+      [key]: (get().sessionVersions[key] ?? 0) + 1,
+    };
+    set({
+      sessions,
+      sessionVersions,
+      selection,
+      followRequests,
+      locateRequests,
+      hydrated,
+      enriched,
+      inflight,
+      enrichInflight,
+      enrichQueued,
+    });
   },
 
   setNowOverride: (ts) => {
@@ -402,6 +480,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       hydrated: {},
       enriched: {},
       enrichInflight: {},
+      enrichQueued: {},
       uiHints: hints ? { ...EMPTY_HINTS, ...hints } : EMPTY_HINTS,
       // 选中回退最新 turn：显式置最新，避免同 key 旧选中残留（fixture 确定性）
       selection: { ...get().selection, [seedKey]: timeline.order[timeline.order.length - 1] ?? "" },
@@ -412,58 +491,187 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 type Set = (partial: Partial<TimelineStoreState>) => void;
 type Get = () => TimelineStoreState;
 
-/** 拉取该 turn 的产物与转移评估并写入时间线。幂等：enriched 一次性缓存
- *  （step 终态触发的常规拉取），enrichInflight 挡并发（同步批内多次触发共享
- *  同一次拉取）。force = 跳过 enriched 缓存强制重拉（formatter 终态 / turn
- *  终态：这些时刻之后才写入的产物，常规拉取的快照里没有，#107）。 */
+async function listAllTransitions(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): ReturnType<typeof listTransitions> {
+  const first = await listTransitions(server, sessionId, turnId);
+  const items = [...first.items];
+  let total = typeof first.total === "number" ? first.total : items.length;
+  while (items.length < total) {
+    const page = await listTransitions(server, sessionId, turnId, {
+      limit: 1_000,
+      offset: items.length,
+    });
+    if (page.items.length === 0) {
+      break;
+    }
+    items.push(...page.items);
+    total = Math.max(total, page.total);
+  }
+  return { items, total };
+}
+
+/**
+ * Fetch artifacts and transitions for a turn. Live jobs request a refresh only
+ * after the server reports that both lists contain the completed step data.
+ * Requests received during an active read are combined into one later read.
+ */
 function enrichTurn(
   set: Set,
   get: Get,
   server: ServerEntry,
   sessionId: string,
   turnId: string,
-  { force }: { force: boolean },
+  options: EnrichOptions,
 ): void {
+  const { force, live, markEnriched } = options;
   const key = turnKey(server.id, sessionId, turnId);
-  if (get().enrichInflight[key] || (!force && get().enriched[key])) {
+  const sessionKeyFull = sessionKey(server.id, sessionId);
+  const sessionVersion = get().sessionVersions[sessionKeyFull] ?? 0;
+  if (!get().sessions[sessionKeyFull]?.turns[turnId]) {
+    return;
+  }
+  if (!force && get().enriched[key]) {
+    return;
+  }
+  if (get().enrichInflight[key]) {
+    const current = get().enrichQueued[key];
+    const queued = current
+      ? {
+          force: current.force || force,
+          live: current.live || live,
+          markEnriched: current.markEnriched || markEnriched,
+        }
+      : options;
+    set({ enrichQueued: { ...get().enrichQueued, [key]: queued } });
     return;
   }
   set({ enrichInflight: { ...get().enrichInflight, [key]: true } });
   void (async () => {
+    let retryAfterFailure: EnrichOptions | null = null;
     try {
       const [artifacts, transitions] = await Promise.all([
         listArtifacts(server, sessionId, turnId),
-        listTransitions(server, sessionId, turnId),
+        listAllTransitions(server, sessionId, turnId),
       ]);
-      const sessionKeyFull = sessionKey(server.id, sessionId);
-      const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-      let next = setArtifacts(current, turnId, artifacts.items);
+      const current = get().sessions[sessionKeyFull];
+      if (
+        (get().sessionVersions[sessionKeyFull] ?? 0) !== sessionVersion
+        || !current?.turns[turnId]
+      ) {
+        return;
+      }
+      let next = setArtifacts(current, turnId, artifacts.items, live);
       next = setTransitions(next, turnId, transitions.items);
       set({
         sessions: { ...get().sessions, [sessionKeyFull]: next },
-        enriched: { ...get().enriched, [key]: true },
-        enrichInflight: { ...get().enrichInflight, [key]: false },
+        ...(markEnriched
+          ? { enriched: { ...get().enriched, [key]: true as const } }
+          : {}),
       });
     } catch {
-      set({ enrichInflight: { ...get().enrichInflight, [key]: false } });
+      const retryCount = options.retryCount ?? 0;
+      if (
+        retryCount < ENRICH_RETRY_DELAYS_MS.length
+        && (get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion
+        && get().sessions[sessionKeyFull]?.turns[turnId]
+      ) {
+        retryAfterFailure = { ...options, retryCount: retryCount + 1 };
+      }
+    } finally {
+      if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+        const queued = get().enrichQueued[key];
+        const enrichQueued = { ...get().enrichQueued };
+        const enrichInflight = { ...get().enrichInflight };
+        delete enrichQueued[key];
+        delete enrichInflight[key];
+        set({
+          enrichInflight,
+          enrichQueued,
+        });
+        if (queued) {
+          enrichTurn(set, get, server, sessionId, turnId, queued);
+        } else if (retryAfterFailure) {
+          const retryOptions = retryAfterFailure;
+          const retryCount = retryOptions.retryCount ?? 1;
+          const delay = ENRICH_RETRY_DELAYS_MS[retryCount - 1];
+          setTimeout(() => {
+            if ((get().sessionVersions[sessionKeyFull] ?? 0) === sessionVersion) {
+              enrichTurn(set, get, server, sessionId, turnId, retryOptions);
+            }
+          }, delay);
+        }
+      }
     }
   })();
 }
 
-/** job 到终态 → 拉该 turn 的产物与转移评估。step 走常规幂等拉取；formatter
- *  的产物在自身终态后才写入，强制重拉一次。 */
-function maybeEnrich(set: Set, get: Get, server: ServerEntry, sessionId: string, turnId: string, job: {
-  kind: string;
-  status: string;
-}): void {
+/**
+ * Read sub-template identity when an internal job starts. Live results use the
+ * server's data-ready frame; historical terminal jobs are already persisted.
+ */
+function maybeEnrich(
+  set: Set,
+  get: Get,
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  job: Job,
+  live: boolean,
+): void {
+  const entry = get().sessions[sessionKey(server.id, sessionId)]?.turns[turnId];
+  const isSubTemplateParent = job.step_type === "sub_template"
+    || job.kind === "sub_template"
+    || job.provider === "sub_template";
+  const unresolvedRunningCall = entry?.jobs.some((candidate) => {
+    const candidateIsParent = candidate.step_type === "sub_template"
+      || candidate.kind === "sub_template"
+      || candidate.provider === "sub_template";
+    if (!candidateIsParent || candidate.status !== "running") return false;
+    return !(entry.transitions ?? []).some((record) => {
+      if (record.from_job_id !== candidate.job_id) return false;
+      const detail = record.detail && typeof record.detail === "object"
+        ? record.detail as Record<string, unknown>
+        : null;
+      return typeof detail?.sub_call === "string";
+    });
+  }) ?? false;
+  if (job.execution_data_ready) {
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: true,
+    });
+    return;
+  }
+  if (!isSubTemplateParent && unresolvedRunningCall) {
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: false,
+    });
+  }
   if (!isJobTerminal(job.status)) {
     return;
   }
-  if (job.kind === "step") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: false });
+  if (live) {
     return;
   }
-  if (job.kind === "formatter") {
-    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+  if (job.kind === "formatter" || isSubTemplateParent) {
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: true,
+      live,
+      markEnriched: true,
+    });
+    return;
+  }
+  if (job.kind === "step") {
+    enrichTurn(set, get, server, sessionId, turnId, {
+      force: false,
+      live,
+      markEnriched: true,
+    });
   }
 }

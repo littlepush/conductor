@@ -189,7 +189,7 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present, prompt_title?}]`；配置了附加输入标题时保存 `prompt_title` 原文，旧记录和未配置标题的条目没有该字段；无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。**执行可见性四字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present, prompt_title?}]`；配置了附加输入标题时保存 `prompt_title` 原文，旧记录和未配置标题的条目没有该字段；无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。**执行可见性字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）、`execution_data_ready`（布尔值；该 job 已有 `job_status="completed"` 的转移记录时为 true，此记录在该步骤的产物写入后保存）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`version` 每次写入都更新；`consumed_at` 只在 once 值已被消费时携带）；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
@@ -689,10 +689,11 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
 | `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ **model**（解析后的模型，单一 turn；编排 turn 恒 NULL——模型选择由各步骤的 `model` 配置承载，步骤级取值见 jobs 的 `model`，Issue #21 / #79）/ created_at / started_at / finished_at / duration_ms（终态必有值：正常收尾取 baton 自报；进程被杀上报不到时由服务端按 started_at→finished_at 补算，Issue #136）/ usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止。取消后带升级阶梯：只要回合还有存活的 baton 进程，先给 1 秒窗口等终态，未到则补发 SIGTERM 再等 1 秒，仍未收尾就 SIGKILL（进程被强杀后退出对账落 incomplete 终态）——取消命令与 SIGTERM 都可能被 agent 无声忽略（如 zcode 长回合对 session/stop 不生效），阶梯保证回合一定收尾；`cancel_via` 仍按最初手段上报，升级记录在服务端日志 |
 | `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，提交体**二选一**（2026-11-14 修订，Issue #204，对齐底层协议——原「text 恒必填 + 契约步骤 verdict 必填」的双必填是实现偏离）：声明 enum 输出条目的步骤只交 `{"verdict": "<选项>"}`，未声明的步骤只交 `{"text": "<意见全文>"}`，两者不并存；两段式 human 步骤（Issue #219，`waiting_request.phase` 区分，DSL 见 templates.md §7.5）：选择段按 enum 规则收 `{verdict}`，所选值 ∈ `input_values` 时不完成而是切换等待（202 `{"job_id","status":"waiting_input"}`，job 保持 `waiting_human`），补充文本段只收 `{text}`（交 verdict → 400）；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": [{"choice": "<该问选项>", "text": "<该问自由输入或补充>"}, …]}`（2026-11-05 增补；2026-11-10 修订为逐问对象，Issue #102：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问 `choice` 属于该问自己的选项（multiSelect 问题给数组）且与 `text` 至少给一项，旧纯字符串形态按只选一项归一；单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；语义为「用户拒绝做选择，请用推荐答案继续」——2026-11-10 修订，Issue #102：决定以 action=decline 透传，baton 合成固定文本应答（协议 §7.1.3），choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径二选一（Issue #204）：声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400）、带非空 `text` 拒收（400，两者不并存），未声明契约时 `text` 必填非空（400）、不允许 verdict（400）；`agent_question` 路径选项应答要求 `choice` 非空且属于该请求的选项（400）；自由文本应答（`choice` 空、`text` 非空）仅 kind=question 放行、原样下发 baton 分流送达（2026-11-08 增补，Issue #69；多问题请求与授权类仍 400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：提交内容物化为归因于 human job 的消息（role=user / origin=human；enum 步骤物化所交 verdict 值，无 enum 步骤物化 text 全文——step_response 内置条目与时间线回显统一取物化消息），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running；答案全文同时物化为归因于该 job 的消息（role=user / origin=human，2026-11-11 修订，Issue #120——此前不物化，消息区域看不到用户交了什么；baton 的 §7.1.7 接续原文 chunk 在本标记下不再重复落库） |
-| `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
+| `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页；每条消息包含 `job_id`，turn 级与旧数据为 null；人工回答消息用 `request_id` 指明它处理的 agent 请求，其他消息与旧数据为 null） |
+| `GET /api/sessions/{sid}/turns/{tid}/chunks?limit=` | 最近的 `message_chunk` 历史，`limit` 最大 512；数据库按事件倒序取尾部后按事件顺序返回，供 Visual 为终态和运行中的长时间输出恢复最新真实块。`items` 条目字段与 events 接口一致；`identities` 返回曾经保存过 chunk 的全部消息身份 `{message_id, role, subagent, job_id}`，不受 512 个显示上限影响。 |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
-| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |
-| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **终态 turn 的记录快照**（结构化最终状态，一次返回；2026-11-04 用户反馈：终态不需要逐补丁重放，也不该在 events 翻页上叠过滤参数）。返回 `{tool_calls, usage, human_requests}`：`tool_calls` = 每个工具调用一条最终快照（快照为全量替换语义，取最后一个补丁的完整数据，含 raw / content；首末补丁 ts 合成进 `started_at` / `ended_at`，真实上报缺这两项；带 `job_id` / `step_id` / `subagent` 归属）；`usage` = 上下文 token 采样 `{ts, used, size, cost}`（used 相同的连续双发已合并，保留每段末条）；`human_requests` = 人工请求记录 + `ts` / `subagent`。正文在 messages 端点（聚合落库）、STEP 头在 jobs 端点——两者本就是聚合接口，快照不重复携带；`message_chunk` 不参与快照。进行中的 turn 也能取（返回当前累积状态），但 S2 客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧 |
+| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。闭合消息的 `message_chunk` 继续保留，用于断线恢复与 Visual 输出块重建。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |
+| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **终态 turn 的记录快照**（结构化最终状态，一次返回；2026-11-04 用户反馈：终态不需要逐补丁重放，也不该在 events 翻页上叠过滤参数）。返回 `{tool_calls, usage, human_requests}`：`tool_calls` = 每个工具调用一条最终快照（快照为全量替换语义，取最后一个补丁的完整数据，含 raw / content；首末补丁 ts 合成进 `started_at` / `ended_at`，真实上报缺这两项；带 `job_id` / `step_id` / `subagent` 归属）；`usage` = 上下文 token 采样 `{ts, used, size, cost}`（used 相同的连续双发已合并，保留每段末条）；`human_requests` = 人工请求记录 + `ts` / `subagent` / `job_id`，其中旧记录的 `job_id` 可以为 null。正文在 messages 端点（聚合保存）、STEP 头在 jobs 端点——两者本就是聚合接口，快照不重复携带；`message_chunk` 不参与快照。进行中的 turn 也能取（返回当前累积状态），但 S2 客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧 |
 | `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |
 | `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
 
@@ -706,14 +707,34 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
   "text": "现在时间是2026-10-16",
   "synthetic_message_id": true,
   "started_at": "2026-10-16T08:30:12.345Z",
-  "ended_at": "2026-10-16T08:30:14.000Z"
+  "ended_at": "2026-10-16T08:30:14.000Z",
+  "job_id": "jb_x",
+  "request_id": null
 }
 ```
 
 - `role` 三值：user / assistant / reasoning；`subagent` 保留子代理归属；
 - `origin=podium`：发布时记录的 user prompt；`origin=human`：人工写的字——declared 路径物化的人工输入，以及事件流里带 `human_input` 标记的 user 消息（自由文本应答的接续原文，baton 协议 §7.1.7；2026-11-08 增补，Issue #69）；`origin=agent`：事件流聚合（个别 agent 会以 user 回显 prompt，baton 为它合成新 message_id——**两条并存、服务端不删除去重**，回显不带 `human_input`，消费方按 origin 区分）；
+- agent 主动发起的人工请求获得回答时，对应的 `origin=human` 或 `origin=auto_choose` 消息带请求的 `request_id`；多个请求可以按 `job_id + request_id` 分别确定回答；
 - `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
 - `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
+
+消息身份与结束规则：
+
+- 持久消息身份为 `(turn_id, job_id, message_id, role, subagent)`；数据库字段 `id`
+  是该行的查询标识。`message_id` 只在产生它的执行范围内使用，不得跨 job 单独
+  判断同一消息；turn 级记录和字段加入前的旧记录允许 `job_id = null`；
+- Baton 事件不含 `turn_id` / `job_id`。Podium 根据已绑定的执行连接写入这两个
+  字段，并在客户端 event 帧外层携带 `job_id`；不得从到达时间、provider 名称或
+  `subagent` 推测 job；
+- 完整 `message` 事件自带结束事实。流式聚合在消息身份变化、显式 `message_end`
+  或 `turn_finished` 时写入 `ended_at`；进程退出时的最后保存没有结束事实，保持
+  `ended_at = null`。消费方不得按静默时间判断消息已经结束；
+- 闭合消息的 `message_chunk` 事件继续保存在 events 表。`GET .../chunks` 的
+  `identities` 用于区分“该消息曾保存 chunk”和“最近 512 个返回项没有包含该
+  消息”；两者都不能用聚合正文替代原始 chunk；
+- 相同身份的重复结束写入合并到原消息行，保留原 `id`；迟到内容更新原记录，不
+  产生第二个逻辑消息。
 
 **服务关停**：关停窗口内的人工接续提交（human-input）返回 503
 `server_shutting_down`（§1.2）；declared 路径的提交落库（job 完成 + 消息
@@ -749,9 +770,9 @@ base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取�
 | S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认；服务器作用域的 scope 形态为 `{"server": true}` |
 | C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
 | S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
-| S→C | `event` | `turn_id`, `event`（baton envelope 原样；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
+| S→C | `event` | `turn_id`, `job_id`, `event`（baton envelope 原样；`job_id` 为 null 表示 turn 级事件；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
-| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 帧均推；快照含 §4.2c-1 的执行可见性四字段（`step_type` / `execution_revision` / `input_availability` / `execution_summary`），记录写入推帧即修订号变大——客户端以此作为增量拉取 execution-records 的信号 |
+| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 帧均推；快照含 §4.2c-1 的执行可见性字段。`execution_data_ready` 与 jobs REST 同源：该 job 已有完成转移记录时为 true；步骤完成处理返回后会追加一帧，因此客户端可在产物与转移记录均已保存后读取。记录写入推帧即修订号变大，客户端以此作为增量拉取 execution-records 的信号。 |
 | S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
 | S→C | `session_title` | `session_id`, `title`, `source`（generated / custom / llm / user） | 会话标题被更新且**实际落库**后才发（**会话作用域**）。`generated` / `custom` 来源是 baton 的 `session_title` 事件（zcode 后端生成的语义化标题：turn 内推送 + resume 兜底补报）；`llm` 来源是 podium 自建 LLM 端点在创建会话时后台生成的标题（2026-11-06，§4.1）；`user` 来源是手动改名（2026-11-08，§4.3，服务器作用域帧、只送达 server 订阅连接）；`first_input` / `default` 来源与服务端自己的截断派生重复，忽略不发；手动改过名的会话（schema v12 `title_source='user'`）不被 agent 侧标题覆盖；标题未变幂等不发。前端把该帧作为标题实时更新的唯一通知源（通用 `event` 帧虽也透传 baton 事件，但前段来源过滤只在服务端做一次） |
 | S→C | `sessions_changed` | `action`（created / deleted）, `session_id` | 会话出现 / 消失的列表变更通知（**服务器作用域**，2026-11-08：只送达持有 `scope:"server"` 订阅的连接）。会话行插入成功后发 created（§4.1）；级联删除生效后发 deleted（§4.4）。**通知帧不携带条目快照**——客户端以重新拉取 `GET /api/sessions` 为准（重拉幂等，乱序安全） |
@@ -772,7 +793,7 @@ C: POST /api/sessions …（HTTP）
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"pending"}}
 S: {"frame":"message","turn_id":"tn_x","message":{… 用户输入，origin=podium …}}
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"running"}}
-S: {"frame":"event","turn_id":"tn_x","event":{… baton envelope 原样 …}}
+S: {"frame":"event","turn_id":"tn_x","job_id":"jb_x","event":{… baton envelope 原样 …}}
 S: {"frame":"message","turn_id":"tn_x","message":{… 同历史条目 …}}
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"completed"}}
 C: POST /api/sessions/cs_x/turns …（HTTP，会话忙 → 入队）

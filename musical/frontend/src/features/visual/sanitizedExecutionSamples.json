@@ -1,0 +1,721 @@
+{
+  "capturedAt": "2026-11-18",
+  "sanitization": "Identifiers, provider names, paths, prompts, responses, tool content, and human request text were replaced. Timestamps were shifted while preserving ordering and overlap.",
+  "samples": {
+    "singleStep": {
+      "provenance": {
+        "sourceKind": "Podium turn detail, messages, and event history",
+        "sourceDigest": "0566e7e815c63599d94ee2c1667934531f7d205bf4bd8ed8c108a7efc871da77"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-single",
+          "session_id": "session-single",
+          "status": "completed",
+          "started_at": "2026-02-01T10:00:00.000Z",
+          "finished_at": "2026-02-01T10:05:43.450Z",
+          "duration_ms": 343450,
+          "response": "Sanitized response",
+          "wait_kind": null,
+          "waiting_request": null,
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-single",
+            "turn_id": "turn-single",
+            "session_id": "session-single",
+            "kind": "step",
+            "step_id": "analyze",
+            "iteration": 1,
+            "seq": 1,
+            "provider": "provider-alpha",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 343450,
+            "started_at": "2026-02-01T10:00:00.000Z",
+            "finished_at": "2026-02-01T10:05:43.450Z",
+            "created_at": "2026-02-01T09:59:59.000Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent",
+            "execution_revision": 1,
+            "input_availability": "recorded",
+            "execution_summary": {
+              "type": "agent",
+              "availability": "recorded",
+              "latest_prompt_record_index": 1,
+              "prompt_state": "dispatch_attempted",
+              "repair_count": 0,
+              "input_count": 0
+            }
+          }
+        ],
+        "messages": [
+          {
+            "id": 1,
+            "turn_id": "turn-single",
+            "session_id": "session-single",
+            "message_id": "message-single",
+            "role": "assistant",
+            "subagent": null,
+            "origin": "agent",
+            "content": [{ "type": "text", "text": "Sanitized response" }],
+            "text": "Sanitized response",
+            "synthetic_message_id": false,
+            "started_at": "2026-02-01T10:05:38.000Z",
+            "ended_at": "2026-02-01T10:05:43.000Z",
+            "job_id": null,
+            "request_id": null
+          }
+        ],
+        "visualChunks": [
+          {
+            "eventId": "event-single",
+            "messageId": "message-single",
+            "jobId": "job-single",
+            "role": "assistant",
+            "subagent": null,
+            "blockIndex": 0,
+            "text": "Sanitized response",
+            "ts": "2026-02-01T10:05:38.000Z"
+          }
+        ]
+      }
+    },
+    "parallel": {
+      "provenance": {
+        "sourceKind": "Podium end-to-end parallel execution database",
+        "sourceDigest": "dc72340e156672fed7839f0392f94607b4a4b32cb3bf57f63e812bc8168ed157"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-parallel",
+          "session_id": "session-parallel",
+          "status": "completed",
+          "started_at": "2026-02-02T10:00:00.000Z",
+          "finished_at": "2026-02-02T10:00:01.000Z",
+          "duration_ms": 1000,
+          "response": "Sanitized combined response",
+          "wait_kind": null,
+          "waiting_request": null,
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-parallel-a",
+            "turn_id": "turn-parallel",
+            "session_id": "session-parallel",
+            "kind": "step",
+            "step_id": "branch-a",
+            "iteration": 1,
+            "seq": 2,
+            "provider": "provider-alpha",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 723,
+            "started_at": "2026-02-02T10:00:00.100Z",
+            "finished_at": "2026-02-02T10:00:00.823Z",
+            "created_at": "2026-02-02T10:00:00.095Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent"
+          },
+          {
+            "job_id": "job-parallel-b",
+            "turn_id": "turn-parallel",
+            "session_id": "session-parallel",
+            "kind": "step",
+            "step_id": "branch-b",
+            "iteration": 1,
+            "seq": 3,
+            "provider": "provider-beta",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 722,
+            "started_at": "2026-02-02T10:00:00.100Z",
+            "finished_at": "2026-02-02T10:00:00.822Z",
+            "created_at": "2026-02-02T10:00:00.095Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent"
+          }
+        ],
+        "messages": [
+          {
+            "id": 2,
+            "turn_id": "turn-parallel",
+            "session_id": "session-parallel",
+            "message_id": "message-parallel-a",
+            "role": "assistant",
+            "subagent": null,
+            "origin": "agent",
+            "content": [{ "type": "text", "text": "Sanitized branch A output" }],
+            "text": "Sanitized branch A output",
+            "synthetic_message_id": false,
+            "started_at": "2026-02-02T10:00:00.300Z",
+            "ended_at": "2026-02-02T10:00:00.800Z",
+            "job_id": "job-parallel-a",
+            "request_id": null
+          },
+          {
+            "id": 3,
+            "turn_id": "turn-parallel",
+            "session_id": "session-parallel",
+            "message_id": "message-parallel-b",
+            "role": "assistant",
+            "subagent": null,
+            "origin": "agent",
+            "content": [{ "type": "text", "text": "Sanitized branch B output" }],
+            "text": "Sanitized branch B output",
+            "synthetic_message_id": false,
+            "started_at": "2026-02-02T10:00:00.301Z",
+            "ended_at": "2026-02-02T10:00:00.801Z",
+            "job_id": "job-parallel-b",
+            "request_id": null
+          }
+        ],
+        "visualChunks": [
+          {
+            "eventId": "event-parallel-a",
+            "messageId": "message-parallel-a",
+            "jobId": "job-parallel-a",
+            "role": "assistant",
+            "subagent": null,
+            "blockIndex": 0,
+            "text": "Sanitized branch A output",
+            "ts": "2026-02-02T10:00:00.300Z"
+          },
+          {
+            "eventId": "event-parallel-b",
+            "messageId": "message-parallel-b",
+            "jobId": "job-parallel-b",
+            "role": "assistant",
+            "subagent": null,
+            "blockIndex": 0,
+            "text": "Sanitized branch B output",
+            "ts": "2026-02-02T10:00:00.301Z"
+          }
+        ]
+      }
+    },
+    "tool": {
+      "provenance": {
+        "sourceKind": "Podium turn snapshot",
+        "sourceDigest": "fc9fa720c18c618e2ff6cb76481f2fe63454ae13436cb9087d4004dbabe32f97"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-tool",
+          "session_id": "session-tool",
+          "status": "completed",
+          "started_at": "2026-02-03T10:00:00.000Z",
+          "finished_at": "2026-02-03T10:00:04.000Z",
+          "duration_ms": 4000,
+          "response": "Sanitized response",
+          "wait_kind": null,
+          "waiting_request": null,
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-tool",
+            "turn_id": "turn-tool",
+            "session_id": "session-tool",
+            "kind": "step",
+            "step_id": "inspect",
+            "iteration": 1,
+            "seq": 1,
+            "provider": "provider-alpha",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 4000,
+            "started_at": "2026-02-03T10:00:00.000Z",
+            "finished_at": "2026-02-03T10:00:04.000Z",
+            "created_at": "2026-02-03T09:59:59.000Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent"
+          }
+        ],
+        "toolCalls": [
+          {
+            "turn_id": "turn-tool",
+            "tool_call_id": "tool-inspect",
+            "session_id": "session-tool",
+            "job_id": "job-tool",
+            "subagent": null,
+            "title": "Inspect sanitized file",
+            "name": null,
+            "kind": "execute",
+            "action": "execute",
+            "targets": [],
+            "status": "completed",
+            "background": false,
+            "content": { "text": "Sanitized tool result" },
+            "locations": [],
+            "started_at": "2026-02-03T10:00:01.000Z",
+            "ended_at": "2026-02-03T10:00:01.100Z"
+          }
+        ]
+      }
+    },
+    "loop": {
+      "provenance": {
+        "sourceKind": "Podium turn detail and artifacts",
+        "sourceDigest": "29320667c809c919d6515b7c65b795e77089a4cb2633d2190d4d2cbee9646ff0"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-loop",
+          "session_id": "session-loop",
+          "status": "completed",
+          "started_at": "2026-02-04T10:00:00.000Z",
+          "finished_at": "2026-02-04T10:00:10.000Z",
+          "duration_ms": 10000,
+          "response": "Sanitized loop response",
+          "wait_kind": null,
+          "waiting_request": null,
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-loop-control",
+            "turn_id": "turn-loop",
+            "session_id": "session-loop",
+            "kind": "step",
+            "step_id": "count",
+            "iteration": 1,
+            "seq": 3,
+            "provider": "loop_count_detector",
+            "agent": null,
+            "status": "completed",
+            "exit_code": null,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": null,
+            "started_at": null,
+            "finished_at": null,
+            "created_at": "2026-02-04T10:00:05.000Z",
+            "wait_kind": null,
+            "attempt_no": null,
+            "previous_job_id": null,
+            "step_type": "loop_count_detector",
+            "execution_summary": {
+              "type": "loop_count_detector",
+              "availability": "recorded",
+              "watch": "work",
+              "limit": 3,
+              "count": 1,
+              "reached": false
+            }
+          },
+          {
+            "job_id": "job-loop-work",
+            "turn_id": "turn-loop",
+            "session_id": "session-loop",
+            "kind": "step",
+            "step_id": "work",
+            "iteration": 2,
+            "seq": 4,
+            "provider": "provider-alpha",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 2000,
+            "started_at": "2026-02-04T10:00:06.000Z",
+            "finished_at": "2026-02-04T10:00:08.000Z",
+            "created_at": "2026-02-04T10:00:05.500Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent"
+          }
+        ],
+        "artifacts": [
+          {
+            "turn_id": "turn-loop",
+            "session_id": "session-loop",
+            "name": "count.loop",
+            "job_id": "job-loop-control",
+            "formatted": true,
+            "format": { "type": "boolean" },
+            "update_mode": "overwrite",
+            "consume": "always",
+            "content": "false",
+            "created_at": "2026-02-04T10:00:05.100Z"
+          },
+          {
+            "turn_id": "turn-loop",
+            "session_id": "session-loop",
+            "name": "count.step_response",
+            "job_id": "job-loop-control",
+            "formatted": false,
+            "format": null,
+            "update_mode": "overwrite",
+            "consume": "once",
+            "content": "false",
+            "created_at": "2026-02-04T10:00:05.100Z"
+          }
+        ]
+      }
+    },
+    "subTemplate": {
+      "provenance": {
+        "sourceKind": "Podium turn detail, messages, artifacts, and snapshot",
+        "sourceDigest": "f02fc2eeef84325412402cca2e07a403f929fa21af7b64dcdcd3dd4707eb8a4b"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-sub-template",
+          "session_id": "session-sub-template",
+          "status": "running",
+          "started_at": "2026-02-05T10:00:00.000Z",
+          "finished_at": null,
+          "duration_ms": null,
+          "response": null,
+          "wait_kind": "declared",
+          "waiting_request": {
+            "kind": "question",
+            "title": "Sanitized confirmation",
+            "description": "Confirm the result.",
+            "options": ["Approve", "Revise"],
+            "request_id": "request-sub-template"
+          },
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-sub-template-call",
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "kind": "step",
+            "step_id": "call-template",
+            "iteration": 1,
+            "seq": 1,
+            "provider": "sub_template",
+            "agent": null,
+            "status": "completed",
+            "exit_code": null,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": null,
+            "started_at": null,
+            "finished_at": "2026-02-05T10:10:48.000Z",
+            "created_at": "2026-02-05T10:00:00.000Z",
+            "wait_kind": null,
+            "attempt_no": null,
+            "previous_job_id": null,
+            "step_type": "sub_template",
+            "execution_summary": { "type": "unknown", "availability": "legacy" }
+          },
+          {
+            "job_id": "job-sub-template-agent",
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "kind": "step",
+            "step_id": "call-template#1#analyze",
+            "iteration": 1,
+            "seq": 2,
+            "provider": "provider-alpha",
+            "agent": null,
+            "status": "completed",
+            "exit_code": 0,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": 648231,
+            "started_at": "2026-02-05T10:00:00.000Z",
+            "finished_at": "2026-02-05T10:10:48.000Z",
+            "created_at": "2026-02-05T09:59:59.000Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent"
+          },
+          {
+            "job_id": "job-sub-template-waiting",
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "kind": "step",
+            "step_id": "human-confirm",
+            "iteration": 1,
+            "seq": 3,
+            "provider": "",
+            "agent": null,
+            "status": "waiting_human",
+            "exit_code": null,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": null,
+            "started_at": null,
+            "finished_at": null,
+            "created_at": "2026-02-05T10:10:48.100Z",
+            "wait_kind": "declared",
+            "attempt_no": null,
+            "previous_job_id": null,
+            "step_type": "human",
+            "execution_summary": {
+              "type": "human",
+              "availability": "recorded",
+              "request_record_index": 1,
+              "phase": "choice",
+              "request_preview": "Sanitized confirmation",
+              "request_preview_truncated": false,
+              "answer_source": null,
+              "answer_preview": null,
+              "answer_preview_truncated": false,
+              "outcome": "waiting_choice"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "id": 2,
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "message_id": "message-sub-template",
+            "role": "assistant",
+            "subagent": null,
+            "origin": "agent",
+            "content": [{ "type": "text", "text": "Sanitized nested output" }],
+            "text": "Sanitized nested output",
+            "synthetic_message_id": false,
+            "started_at": "2026-02-05T10:10:40.000Z",
+            "ended_at": "2026-02-05T10:10:48.000Z",
+            "job_id": null,
+            "request_id": null
+          }
+        ],
+        "visualChunks": [
+          {
+            "eventId": "event-sub-template",
+            "messageId": "message-sub-template",
+            "jobId": "job-sub-template-agent",
+            "role": "assistant",
+            "subagent": null,
+            "blockIndex": 0,
+            "text": "Sanitized nested output",
+            "ts": "2026-02-05T10:10:40.000Z"
+          }
+        ],
+        "artifacts": [
+          {
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "name": "call-template#1#analyze.step_response",
+            "job_id": "job-sub-template-agent",
+            "formatted": false,
+            "format": null,
+            "update_mode": "overwrite",
+            "consume": "always",
+            "content": "Sanitized nested result",
+            "created_at": "2026-02-05T10:10:48.000Z"
+          },
+          {
+            "turn_id": "turn-sub-template",
+            "session_id": "session-sub-template",
+            "name": "call-template.step_response",
+            "job_id": "job-sub-template-call",
+            "formatted": false,
+            "format": null,
+            "update_mode": "overwrite",
+            "consume": "always",
+            "content": "Sanitized nested result",
+            "created_at": "2026-02-05T10:10:48.010Z"
+          }
+        ],
+        "transitions": [
+          {
+            "id": 1,
+            "turn_id": "turn-sub-template",
+            "from_job_id": "job-sub-template-call",
+            "step_id": "call-template",
+            "matched": 0,
+            "detail": {
+              "job_status": "running",
+              "sub_call": "call-template#1"
+            },
+            "next_step_id": "call-template#1#analyze",
+            "created_at": "2026-02-05T10:00:00.010Z"
+          }
+        ],
+        "humanRequestId": "request-sub-template",
+        "humanRequests": [
+          {
+            "requestId": "request-sub-template",
+            "kind": "question",
+            "title": "Sanitized confirmation",
+            "description": "Confirm the result.",
+            "options": ["Approve", "Revise"],
+            "ts": "2026-02-05T10:10:48.100Z",
+            "subagent": null,
+            "jobId": "job-sub-template-waiting",
+            "closedAt": null
+          }
+        ]
+      }
+    },
+    "waiting": {
+      "provenance": {
+        "sourceKind": "Podium turn detail and snapshot",
+        "sourceDigest": "89f8e501fb6543225a1e6201526a19cb4e4ba24e1ac5e135c3528f1e495ed20c"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-waiting",
+          "session_id": "session-waiting",
+          "status": "running",
+          "started_at": "2026-02-06T10:00:00.000Z",
+          "finished_at": null,
+          "duration_ms": null,
+          "response": null,
+          "wait_kind": "declared",
+          "waiting_request": {
+            "kind": "question",
+            "title": "Sanitized question",
+            "description": "Choose one response.",
+            "options": ["Continue", "Stop"],
+            "request_id": "request-waiting"
+          },
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-waiting",
+            "turn_id": "turn-waiting",
+            "session_id": "session-waiting",
+            "kind": "step",
+            "step_id": "human-confirm",
+            "iteration": 1,
+            "seq": 3,
+            "provider": "",
+            "agent": null,
+            "status": "waiting_human",
+            "exit_code": null,
+            "error_code": null,
+            "error_message": null,
+            "format_retry_count": 0,
+            "duration_ms": null,
+            "started_at": null,
+            "finished_at": null,
+            "created_at": "2026-02-06T10:10:48.000Z",
+            "wait_kind": "declared",
+            "attempt_no": null,
+            "previous_job_id": null,
+            "step_type": "human",
+            "execution_summary": {
+              "type": "human",
+              "availability": "recorded",
+              "request_record_index": 1,
+              "phase": "choice",
+              "request_preview": "Sanitized question",
+              "request_preview_truncated": false,
+              "answer_source": null,
+              "answer_preview": null,
+              "answer_preview_truncated": false,
+              "outcome": "waiting_choice"
+            }
+          }
+        ],
+        "humanRequestId": "request-waiting",
+        "humanRequests": [
+          {
+            "requestId": "request-waiting",
+            "kind": "question",
+            "title": "Sanitized question",
+            "description": "Choose one response.",
+            "options": ["Continue", "Stop"],
+            "ts": "2026-02-06T10:10:48.000Z",
+            "subagent": null,
+            "jobId": "job-waiting",
+            "closedAt": null
+          }
+        ]
+      }
+    },
+    "error": {
+      "provenance": {
+        "sourceKind": "Podium turn detail",
+        "sourceDigest": "f72d493b87e9a64f2827c0c44d7d2904780e0a8a6e649084d6e181f72521c38c"
+      },
+      "entry": {
+        "turn": {
+          "turn_id": "turn-error",
+          "session_id": "session-error",
+          "status": "failed",
+          "started_at": null,
+          "finished_at": "2026-02-07T10:02:00.000Z",
+          "duration_ms": null,
+          "response": null,
+          "stop_reason": "error",
+          "error_code": "sample_error",
+          "error_message": "The sanitized run failed.",
+          "wait_kind": null,
+          "waiting_request": null,
+          "usage": null
+        },
+        "jobs": [
+          {
+            "job_id": "job-error",
+            "turn_id": "turn-error",
+            "session_id": "session-error",
+            "kind": "step",
+            "step_id": "execute",
+            "iteration": 7,
+            "seq": 1,
+            "provider": "provider-beta",
+            "agent": null,
+            "status": "error",
+            "exit_code": null,
+            "error_code": "sample_error",
+            "error_message": "The sanitized job failed.",
+            "format_retry_count": 0,
+            "duration_ms": null,
+            "started_at": "2026-02-07T10:00:00.000Z",
+            "finished_at": "2026-02-07T10:02:00.000Z",
+            "created_at": "2026-02-07T09:59:59.000Z",
+            "wait_kind": null,
+            "attempt_no": 1,
+            "previous_job_id": null,
+            "step_type": "agent",
+            "execution_summary": {
+              "type": "agent",
+              "availability": "legacy",
+              "latest_prompt_record_index": null,
+              "prompt_state": "legacy",
+              "repair_count": 0,
+              "input_count": 4
+            }
+          }
+        ]
+      }
+    }
+  }
+}
