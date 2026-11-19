@@ -2086,18 +2086,39 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_format_retry_rerun_then_pass(store) -> None:
+async def test_format_retry_rerun_then_pass(store, monkeypatch: pytest.MonkeyPatch) -> None:
     """A missing submit -> the formatter job reruns (the correction prompt delivered incrementally + prompt_history) -> the second round submits and passes."""
+    positions: list[_JobPosition] = []
+    original_reserve = _JobPosition.reserve
+
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        positions.append(position)
+        return original_reserve(position, step_id)
+
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "a", (["原始回复"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     runner.on_submit = engine.resolve_output_submit
+
     # The first formatter round misses the submit; the rerun (whose prompt is the correction hint) submits the value
-    runner.submit_value = lambda step_id, prompt: (
-        None if "[Existing Task Output]" in prompt else "通过"
-    )
+    def submit_after_missing_first_round(_step_id: str, prompt: str) -> str | None:
+        position = positions[-1]
+        if "[Existing Task Output]" in prompt:
+            assert position.seq == 2
+            assert position.step_id == "a"
+            position.seq = 8
+            position.step_id = "later"
+            return None
+        assert position.seq == 8
+        assert position.step_id == "later"
+        position.seq = 2
+        position.step_id = "a"
+        return "通过"
+
+    runner.submit_value = submit_after_missing_first_round
     template = make_template(
         steps={
             "a": {
@@ -2139,6 +2160,8 @@ async def test_format_retry_rerun_then_pass(store) -> None:
     retry_hint = fmt_executions[1]["prompt_blocks"][-1]["text"]
     assert "* Job number in this turn: 2" in retry_hint
     assert "* Previous job in this turn: a" in retry_hint
+    assert "* Job number in this turn: 8" not in retry_hint
+    assert "* Previous job in this turn: later" not in retry_hint
     # prompt_history_json of the formatter job records the correction prompt
     history = json.loads(jobs[1]["prompt_history_json"])
     assert history == [SUBMIT_MISSING_HINT]
