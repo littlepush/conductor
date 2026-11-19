@@ -160,8 +160,9 @@ class Config:
         """The static asset directory actually used: explicit config > $home/share/web (if it exists) > musical probe.
 
         Returns $home/share/web (the default path) when none of the three
-        sources exists; the mount point then checks is_dir(), skips mounting,
-        and logs a note.
+        sources exists; the static routes are always registered and the Web
+        UI entry points then answer 404 until a valid directory is created
+        or set at runtime (see server._register_static_routes).
         """
         if self.webroot is not None:
             return self.webroot
