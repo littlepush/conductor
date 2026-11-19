@@ -1702,82 +1702,72 @@ class Engine:
                     now = now_ts()
                     max_reply_count = int(step["max_reply_count"])
                     auto_reply_content = str(step["auto_reply_content"])
-                    # The built-in step_response entry is written inside the
-                    # completion transaction, so the same size cap as
-                    # write_artifact is enforced up front (an overflow fails
-                    # the branch exactly like the shared completion path).
-                    content_bytes = len(auto_reply_content.encode("utf-8"))
-                    if (
-                        artifacts_mod.MAX_ARTIFACT_BYTES is not None
-                        and content_bytes > artifacts_mod.MAX_ARTIFACT_BYTES
-                    ):
-                        return _branch_result(
-                            item,
-                            current_step,
-                            "failed",
-                            None,
-                            None,
-                            finish=(
-                                "failed",
-                                "artifact_overflow",
-                                f"artifact {current_step}.step_response content is too large:"
-                                f" {content_bytes} bytes, the configured artifact limit is"
-                                f" {artifacts_mod.MAX_ARTIFACT_BYTES} bytes",
-                            ),
-                        )
                     async with job_position.reserve(current_step) as reservation:
-                        outcome = await self._store.insert_auto_reply_completion(
-                            job={
-                                "job_id": job_id,
-                                "turn_id": turn_id,
-                                "session_id": session_id,
-                                "kind": "step",
-                                "step_id": current_step,
-                                "iteration": iterations[current_step],
-                                "seq": reservation.seq,
-                                "provider": AUTO_REPLY_TYPE,
-                                "agent": None,
-                                "workdir": workdir,
-                                "conversation": current_step,
-                                "thought_level": None,
-                                "model": None,
-                                "prompt_json": json.dumps(
-                                    [
-                                        {
-                                            "type": "text",
-                                            "text": f"auto_reply: max {max_reply_count}"
-                                            " replies allowed",
-                                        }
-                                    ],
-                                    ensure_ascii=False,
+                        try:
+                            outcome = await self._store.insert_auto_reply_completion(
+                                job={
+                                    "job_id": job_id,
+                                    "turn_id": turn_id,
+                                    "session_id": session_id,
+                                    "kind": "step",
+                                    "step_id": current_step,
+                                    "iteration": iterations[current_step],
+                                    "seq": reservation.seq,
+                                    "provider": AUTO_REPLY_TYPE,
+                                    "agent": None,
+                                    "workdir": workdir,
+                                    "conversation": current_step,
+                                    "thought_level": None,
+                                    "model": None,
+                                    "prompt_json": json.dumps(
+                                        [
+                                            {
+                                                "type": "text",
+                                                "text": f"auto_reply: max {max_reply_count}"
+                                                " replies allowed",
+                                            }
+                                        ],
+                                        ensure_ascii=False,
+                                    ),
+                                    "status": "completed",
+                                    "created_at": now,
+                                    "wait_kind": None,
+                                    "waiting_request_json": None,
+                                    "attempt_no": None,
+                                    "previous_job_id": None,
+                                    "inputs_json": json.dumps(
+                                        [
+                                            {
+                                                "max_reply_count": max_reply_count,
+                                                "auto_reply_content": auto_reply_content,
+                                            }
+                                        ],
+                                        ensure_ascii=False,
+                                    ),
+                                    "step_type": AUTO_REPLY_TYPE,
+                                },
+                                chain_turn_ids=chain,
+                                step_id=current_step,
+                                response_name=f"{current_step}{BUILTIN_RESPONSE_KEY_SUFFIX}",
+                                boolean_name=f"{current_step}{AUTO_REPLY_KEY}",
+                                step_response_consume=(step.get("step_response") or {}).get(
+                                    "consume", "always"
                                 ),
-                                "status": "completed",
-                                "created_at": now,
-                                "wait_kind": None,
-                                "waiting_request_json": None,
-                                "attempt_no": None,
-                                "previous_job_id": None,
-                                "inputs_json": json.dumps(
-                                    [
-                                        {
-                                            "max_reply_count": max_reply_count,
-                                            "auto_reply_content": auto_reply_content,
-                                        }
-                                    ],
-                                    ensure_ascii=False,
-                                ),
-                                "step_type": AUTO_REPLY_TYPE,
-                            },
-                            chain_turn_ids=chain,
-                            step_id=current_step,
-                            response_name=f"{current_step}{BUILTIN_RESPONSE_KEY_SUFFIX}",
-                            boolean_name=f"{current_step}{AUTO_REPLY_KEY}",
-                            step_response_consume=(step.get("step_response") or {}).get(
-                                "consume", "always"
-                            ),
-                            max_reply_count=max_reply_count,
-                            auto_reply_content=auto_reply_content,
-                        )
+                                max_reply_count=max_reply_count,
+                                auto_reply_content=auto_reply_content,
+                            )
+                        except artifacts_mod.ArtifactOverflow as exc:
+                            # The size cap is enforced on the actual output at
+                            # the write entry; an oversized reply fails the
+                            # branch exactly like the shared completion path.
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=("failed", "artifact_overflow", str(exc)),
+                            )
                         reservation.commit()
                     await self._publish_job_frame(job_id)
                     # Entry backfill mark (same as the other step kinds: the job row exists)

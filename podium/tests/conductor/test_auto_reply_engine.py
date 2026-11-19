@@ -366,8 +366,13 @@ async def test_auto_reply_only_completed_records_restore_the_count(store) -> Non
         record_type="builtin_completed",
         payload={
             "step_type": "auto_reply",
-            "inputs": [],
-            "output": {"replied_count_after": 5},
+            "inputs": [{"max_reply_count": 10, "auto_reply_content": REPLY_TEXT}],
+            "output": {
+                "step_response": REPLY_TEXT,
+                "auto_reply": True,
+                "replied_count_before": 4,
+                "replied_count_after": 5,
+            },
         },
         created_at=now_ts(),
     )
@@ -393,8 +398,13 @@ async def test_auto_reply_only_completed_records_restore_the_count(store) -> Non
         record_type="builtin_completed",
         payload={
             "step_type": "auto_reply",
-            "inputs": [],
-            "output": {"replied_count_after": 5},
+            "inputs": [{"max_reply_count": 10, "auto_reply_content": REPLY_TEXT}],
+            "output": {
+                "step_response": REPLY_TEXT,
+                "auto_reply": True,
+                "replied_count_before": 4,
+                "replied_count_after": 5,
+            },
         },
         created_at=now_ts(),
     )
@@ -512,3 +522,229 @@ async def test_auto_reply_oversized_content_fails_the_turn(store) -> None:
         assert payloads == []
     finally:
         artifacts_mod.configure_artifact_byte_limit(limit)
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_limit_entry_ignores_the_oversized_configured_text(store) -> None:
+    """The cap applies to the actual output: at the limit the text is "" and always fits,
+    so even an oversized configured content still completes (max_reply_count = 0)."""
+    limit = artifacts_mod.MAX_ARTIFACT_BYTES
+    artifacts_mod.configure_artifact_byte_limit(16)
+    try:
+        turn_id = new_turn_id()
+        await make_turn(store, "s_big0", turn_id)
+        template = {
+            "name": "t",
+            "entry": "gate",
+            "steps": {"gate": auto_reply_step(0, "end", "end")},
+        }
+        await run(store, turn_id, "s_big0", template)
+        row = await store.get_turn(turn_id)
+        assert row["status"] == "completed"
+        (payload,) = await gate_records(store, turn_id)
+        assert payload["output"]["step_response"] == ""
+        assert payload["output"]["auto_reply"] is False
+    finally:
+        artifacts_mod.configure_artifact_byte_limit(limit)
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_write_entry_rejects_an_oversized_output(store) -> None:
+    """The store write entry enforces the same cap: an oversized actual output
+    raises ArtifactOverflow and leaves no job, record or artifact behind."""
+    from podium.conductor.artifacts import ArtifactOverflow
+
+    limit = artifacts_mod.MAX_ARTIFACT_BYTES
+    artifacts_mod.configure_artifact_byte_limit(16)
+    try:
+        turn_id = new_turn_id()
+        await make_turn(store, "s_bigstore", turn_id)
+        job_id = new_job_id()
+        with pytest.raises(ArtifactOverflow):
+            await store.insert_auto_reply_completion(
+                job={
+                    "job_id": job_id,
+                    "turn_id": turn_id,
+                    "session_id": "s_bigstore",
+                    "kind": "step",
+                    "step_id": "gate",
+                    "iteration": 1,
+                    "seq": 1,
+                    "provider": "auto_reply",
+                    "agent": None,
+                    "workdir": "/tmp/x",
+                    "conversation": "gate",
+                    "thought_level": None,
+                    "model": None,
+                    "prompt_json": "[]",
+                    "status": "completed",
+                    "created_at": now_ts(),
+                    "wait_kind": None,
+                    "waiting_request_json": None,
+                    "inputs_json": None,
+                    "attempt_no": None,
+                    "previous_job_id": None,
+                    "step_type": "auto_reply",
+                },
+                chain_turn_ids=[turn_id],
+                step_id="gate",
+                response_name="gate.step_response",
+                boolean_name="gate.auto_reply",
+                step_response_consume="always",
+                max_reply_count=5,
+                auto_reply_content=REPLY_TEXT,
+            )
+        assert await store.get_job(job_id) is None
+        assert await store.get_artifact(turn_id, "gate.step_response") is None
+        assert await store.get_artifact(turn_id, "gate.auto_reply") is None
+    finally:
+        artifacts_mod.configure_artifact_byte_limit(limit)
+
+
+VALID_RECORD_PAYLOAD = {
+    "step_type": "auto_reply",
+    "inputs": [{"max_reply_count": 2, "auto_reply_content": REPLY_TEXT}],
+    "output": {
+        "step_response": REPLY_TEXT,
+        "auto_reply": True,
+        "replied_count_before": 0,
+        "replied_count_after": 1,
+    },
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda p: p.update(inputs=[]),
+        lambda p: p["inputs"][0].update(max_reply_count=True),
+        lambda p: p["inputs"][0].update(max_reply_count=-1),
+        lambda p: p["inputs"][0].update(auto_reply_content=12),
+        lambda p: p.update(output=[]),
+        lambda p: p["output"].update(step_response=None),
+        lambda p: p["output"].update(auto_reply="true"),
+        lambda p: p["output"].update(replied_count_before=-1),
+        lambda p: p["output"].update(replied_count_after=True),
+        lambda p: p["output"].pop("replied_count_after"),
+    ],
+)
+async def test_auto_reply_record_shape_is_validated_at_the_write_entry(store, mutate) -> None:
+    """The generic record write entry rejects any auto_reply record that does not
+    carry exactly one input object and the four typed output fields."""
+    turn_id = new_turn_id()
+    await make_turn(store, "s_shape", turn_id)
+    await store.insert_job(
+        job_id="jb_shape",
+        turn_id=turn_id,
+        session_id="s_shape",
+        kind="step",
+        step_id="gate",
+        iteration=1,
+        seq=1,
+        provider="auto_reply",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="[]",
+        status="completed",
+        created_at=now_ts(),
+        step_type="auto_reply",
+    )
+    payload = json.loads(json.dumps(VALID_RECORD_PAYLOAD))
+    mutate(payload)
+    with pytest.raises(ValueError):
+        await store.insert_execution_record(
+            job_id="jb_shape",
+            record_index=1,
+            record_type="builtin_completed",
+            payload=payload,
+            created_at=now_ts(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_count_follows_the_commit_order_not_the_timestamp(store) -> None:
+    """A record committed earlier never wins over a later completion, even with a
+    later created_at and a bigger turn-local seq (created_at is taken before the
+    commit and seq is only ordered inside one turn)."""
+    template = {
+        "name": "t",
+        "entry": "gate",
+        "steps": {"gate": auto_reply_step(10, "end", "end")},
+    }
+    first_id = new_turn_id()
+    await make_turn(store, "s_order", first_id)
+    await run(store, first_id, "s_order", template)
+    (first,) = await gate_records(store, first_id)
+    assert first["output"]["replied_count_after"] == 1
+
+    # Fabricate an ancestor-turn record stamped with a far-future created_at
+    # and a huge turn-local seq. It is committed BEFORE the second turn's run,
+    # so it genuinely is the latest record at that moment: the second turn
+    # reads 7. The old (created_at, seq) ordering would keep preferring it in
+    # later turns even after newer completions commit.
+    await store.insert_job(
+        job_id="jb_stale",
+        turn_id=first_id,
+        session_id="s_order",
+        kind="step",
+        step_id="gate",
+        iteration=2,
+        seq=99,
+        provider="auto_reply",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json="[]",
+        status="completed",
+        created_at="2999-01-01T00:00:00.000Z",
+        step_type="auto_reply",
+    )
+    payload = json.loads(json.dumps(VALID_RECORD_PAYLOAD))
+    payload["output"]["replied_count_before"] = 6
+    payload["output"]["replied_count_after"] = 7
+    await store.insert_execution_record(
+        job_id="jb_stale",
+        record_index=1,
+        record_type="builtin_completed",
+        payload=payload,
+        created_at="2999-01-01T00:00:00.000Z",
+    )
+
+    second_id = new_turn_id()
+    await store.insert_turn(
+        turn_id=second_id,
+        session_id="s_order",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        resumed_from=first_id,
+    )
+    await run(store, second_id, "s_order", template)
+    (second,) = await gate_records(store, second_id)
+    # At that moment the fabricated record was the latest committed one
+    assert second["output"]["replied_count_before"] == 7
+    assert second["output"]["replied_count_after"] == 8
+
+    third_id = new_turn_id()
+    await store.insert_turn(
+        turn_id=third_id,
+        session_id="s_order",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        resumed_from=second_id,
+    )
+    await run(store, third_id, "s_order", template)
+    (third,) = await gate_records(store, third_id)
+    # The genuinely latest completion (second turn, count 8) wins - not the
+    # stale record with its future timestamp and bigger turn-local seq
+    assert third["output"]["replied_count_before"] == 8
+    assert third["output"]["replied_count_after"] == 9
