@@ -58,7 +58,7 @@ export const router = createHashRouter([
           // 走查批 G18：服务器侧统计自 STORAGE 拆出，独立 STATISTICS 页
           { path: "statistics", element: <StatisticsPage /> },
           { path: "extensions", element: <ExtensionsPage /> },
-          // S3.9：临时切换 Web UI 静态目录（work item #271；只在桌面设置里，移动端无入口）
+          // S3.9: temporarily switch the Web UI static directory (work item #271; desktop settings only, no mobile entry)
           { path: "debug", element: <DebugPage /> },
           { path: "about", element: <AboutPage /> },
         ],

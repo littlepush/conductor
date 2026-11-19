@@ -3,11 +3,11 @@ import { useFixture } from "../lib/fixture";
 import { WEBROOT_SAVED_TOAST, WebRootSection } from "../pages/settings/DebugPage";
 import styles from "./S39Anatomy.module.css";
 
-// S3.9.1 四态解剖壳（仅 DEV 构建，#/_dev/page/s3-9；基准图
-// designs/web/screens/S3.9.1-debug-states.png）：SAVED（✓ 轻提示）/
-// CANDIDATES（目录候选浮层）/ SUBMITTING（提交中两个按钮禁用）/
-// SAVE FAILED（400 错误保留输入）。四个面板复用 DebugPage 的
-// WebRootSection（compact 窄面板版式），数据静态。
+// S3.9.1 four-state anatomy shell (DEV only, /_dev/page/s3-9; benchmark
+// designs/web/screens/S3.9.1-debug-states.png): SAVED (success toast) /
+// CANDIDATES (directory candidate list) / SUBMITTING (both buttons
+// disabled) / SAVE FAILED (400 error, input kept). The panels reuse the
+// DebugPage WebRootSection in its compact layout with static data.
 
 const NOOP = () => undefined;
 
@@ -19,6 +19,7 @@ const CANDIDATE_DIRS = [
   "/srv/musical/build-beta",
 ];
 
+// The real API error format (code · message) for a nonexistent directory.
 const SAVE_FAILED_ERROR = "bad_request · path is not an existing directory: /tmp/nope";
 
 type Tone = "ok" | "info" | "warn" | "err";
@@ -38,7 +39,6 @@ export function S39AnatomyPage() {
           onInputChange={NOOP}
           saveError={null}
           submitting={false}
-          actionsDisabled={false}
           completionDirs={null}
           completionDismissed
           onPickDir={NOOP}
@@ -60,7 +60,6 @@ export function S39AnatomyPage() {
           onInputChange={NOOP}
           saveError={null}
           submitting={false}
-          actionsDisabled={false}
           completionDirs={CANDIDATE_DIRS}
           completionDismissed={false}
           onPickDir={NOOP}
@@ -78,7 +77,6 @@ export function S39AnatomyPage() {
           onInputChange={NOOP}
           saveError={null}
           submitting
-          actionsDisabled={false}
           completionDirs={null}
           completionDismissed
           onPickDir={NOOP}
@@ -96,7 +94,6 @@ export function S39AnatomyPage() {
           onInputChange={NOOP}
           saveError={SAVE_FAILED_ERROR}
           submitting={false}
-          actionsDisabled={false}
           completionDirs={null}
           completionDismissed
           onPickDir={NOOP}

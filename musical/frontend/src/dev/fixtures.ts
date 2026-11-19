@@ -1821,7 +1821,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     data: { health: FIXTURE_HEALTH_U4, anatomy: null },
     apply: seedServersU4,
   }),
-  // ---------- S3.9 Debug（designs/web/screens/S3.9-settings-debug.png；work item #271） ----------
+  // ---------- S3.9 Debug (designs/web/screens/S3.9-settings-debug.png; work item #271) ----------
   "s3-9": () => ({
     data: {
       health: FIXTURE_HEALTH,
@@ -1832,8 +1832,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     } satisfies DebugFixture,
     apply: seedServers,
   }),
-  // S3.9.1 四态解剖壳（#/_dev/page/s3-9）：面板数据静态写在组件里，
-  // fixture 只提供外壳顶栏数据并保证截图确定性
+  // S3.9.1 four-state anatomy shell (/_dev/page/s3-9): the panel data is
+  // static inside the component; the fixture only keeps screenshots stable.
   "s3-9-1": () => ({
     data: { health: FIXTURE_HEALTH },
   }),

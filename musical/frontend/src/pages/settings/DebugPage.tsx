@@ -21,21 +21,25 @@ import { queryKeys } from "../../lib/query";
 import { useServersStore } from "../../stores/servers";
 import styles from "./DebugPage.module.css";
 
-// S3.9 设置 - Debug（designs/web/screens/S3.9-settings-debug.png、
-// S3.9.1-debug-states.png；work item #271）：只有 WEB ROOT 一项——当前目录、
-// 目录输入（复用 S1 的目录补全：GET /api/fs 只列目录，点选候选只填输入框，
-// 不自动保存、也不改最近工作目录）、SAVE / RESET 与只读启动目录。
-// SAVE = PUT /api/settings/webroot（服务端在写入处检查目录，400 时当前值不变；
-// 成功后弹轻提示，失败后保留输入并展示接口错误）；RESET = 一次点击把
-// startup_path 作为普通 path 提交同一个 PUT。请求始终发给提供页面的
-// podium（baseUrl 与页面 origin 相同的服务器条目）。
+// S3.9 Settings - Debug (designs/web/screens/S3.9-settings-debug.png,
+// S3.9.1-debug-states.png; work item #271). A single WEB ROOT section: the
+// current directory, a directory input with server directory candidates
+// (reusing the S1 completion matching and GET /api/fs; picking a candidate
+// only fills the input, it never saves and never touches recent workdirs),
+// SAVE / RESET buttons, and the read-only startup directory.
+// SAVE sends PUT /api/settings/webroot to the podium serving this page (the
+// server entry whose baseUrl matches the page origin, so stored auth headers
+// apply). On success the current directory updates and a toast asks for a
+// reload; on failure the input keeps its value and the API error shows.
+// RESET submits startup_path through the same PUT in one click. Both buttons
+// are disabled while a submit is running.
 
-/** 保存成功的轻提示文案（S3.9.1 定稿，真实页与状态画板共用）。 */
+/** Toast text after a successful save (S3.9.1 board). */
 export const WEBROOT_SAVED_TOAST = "Web root updated. Reload the page to use it.";
-/** 页面底部说明文字（S3.9 定稿）。 */
+/** Note under the section (S3.9 board). */
 const PAGE_NOTE = "Temporary setting. Restarting podium restores the startup directory.";
 
-/** s3-9 测试数据注入的页面数据。 */
+/** Fixture data for the s3-9 visual target. */
 export interface DebugFixture {
   health: Record<string, FixtureHealth>;
   webroot: WebrootSettings;
@@ -44,14 +48,37 @@ export interface DebugFixture {
 export function DebugPage() {
   const servers = useServersStore((s) => s.servers);
   const fx = useFixture<DebugFixture>("s3-9");
-  // 测试数据加载期间不渲染：种子没进 store 前顶栏版本号会闪
+  // Do not render while the fixture loads: the shell version would flash.
   if (fx.kind === "loading") return null;
   const fixtureData = fx.kind === "on" ? fx.data : null;
 
   return <DebugBody servers={servers} fixtureData={fixtureData} />;
 }
 
-function DebugBody({
+/** Stable id for the synthesized entry used when no server entry matches. */
+const SERVING_FALLBACK_ID = "serving-origin";
+
+/**
+ * The podium serving this page: the server entry whose baseUrl matches the
+ * page origin. Entries may store a trailing slash, so compare normalized.
+ * When no entry matches (e.g. the local entry was deleted while other
+ * entries remain), requests still go to the serving origin per the design,
+ * with no auth headers; a podium that requires auth then answers 401 and
+ * the page shows the error.
+ */
+function resolveServingServer(servers: ServerEntry[], origin: string): ServerEntry {
+  const entry = servers.find((server) => server.baseUrl.replace(/\/+$/, "") === origin);
+  if (entry) return entry;
+  return {
+    id: SERVING_FALLBACK_ID,
+    name: "SERVING",
+    baseUrl: origin,
+    auth: { type: "none" },
+    createdAt: new Date(0).toISOString(),
+  };
+}
+
+export function DebugBody({
   servers,
   fixtureData,
 }: {
@@ -59,19 +86,17 @@ function DebugBody({
   fixtureData: DebugFixture | null;
 }) {
   const queryClient = useQueryClient();
-  // 提供页面的 podium = baseUrl 与页面 origin 相同的条目（token 引导后该
-  // 条目自带鉴权头）。找不到（清单被改乱）时不发请求，SAVE / RESET 禁用。
   const servingServer = useMemo(
-    () => servers.find((server) => server.baseUrl === window.location.origin) ?? null,
+    () => resolveServingServer(servers, window.location.origin),
     [servers],
   );
 
   const fixtureWebroot = fixtureData?.webroot ?? null;
   const webrootQuery = useQuery({
-    queryKey: queryKeys.webroot(servingServer?.id ?? ""),
-    enabled: servingServer !== null && fixtureWebroot === null,
+    queryKey: queryKeys.webroot(servingServer.id),
+    enabled: fixtureWebroot === null,
     retry: 0,
-    queryFn: () => getWebroot(servingServer as ServerEntry),
+    queryFn: () => getWebroot(servingServer),
   });
 
   const current = fixtureWebroot ?? (webrootQuery.isSuccess ? webrootQuery.data : null);
@@ -85,27 +110,29 @@ function DebugBody({
   const [input, setInput] = useState("");
   const [seeded, setSeeded] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // 点选候选后收起的标记：新输入会让候选重算而复弹，没有这个标记浮层关不掉
-  //（同 S1 的 completionDismissed 口径）。
+  // Candidates recompute on every input change; without this dismissal flag
+  // a picked candidate would immediately reopen the list (same pattern as
+  // the S1 completionDismissed).
   const [completionDismissed, setCompletionDismissed] = useState(false);
 
-  // 首次拿到当前值时把输入框填为当前目录（渲染期派生调整，React 官方模式）；
-  // 之后只跟随用户输入，查询刷新不再覆盖。
+  // Fill the input with the current directory on first load (the React-
+  // sanctioned adjust-state-during-render pattern). User edits win after.
   if (current !== null && !seeded) {
     setSeeded(true);
     setInput(current.path);
   }
 
-  // ---- 目录候选（复用 S1 匹配口径：按输入前缀的父目录查 GET /api/fs，
-  //      只列目录；接口失败时该组整体隐藏） ----
+  // ---- Directory candidates: the S1 matching rules against GET /api/fs
+  //      (parent directory of the input prefix, dirs only). When the listing
+  //      fails the group hides entirely. ----
   const parentDir = parentDirectoryOf(input);
   const inputSegment = lastSegmentOf(input);
   const dirsQuery = useQuery({
-    queryKey: [servingServer?.id ?? "", "server-fs-dirs", parentDir ?? ""],
-    enabled: servingServer !== null && fixtureWebroot === null && parentDir !== null,
+    queryKey: [servingServer.id, "server-fs-dirs", parentDir ?? ""],
+    enabled: fixtureWebroot === null && parentDir !== null,
     retry: 0,
     staleTime: 60_000,
-    queryFn: () => listServerDirectories(servingServer as ServerEntry, parentDir as string),
+    queryFn: () => listServerDirectories(servingServer, parentDir as string),
   });
   const serverDirs = useMemo((): string[] | null => {
     if (fixtureWebroot !== null) return null;
@@ -117,26 +144,26 @@ function DebugBody({
   }, [fixtureWebroot, dirsQuery.isSuccess, dirsQuery.data, inputSegment, parentDir]);
 
   const saveMutation = useMutation({
-    mutationFn: (path: string) => putWebroot(servingServer as ServerEntry, path),
+    mutationFn: (path: string) => putWebroot(servingServer, path),
     onSuccess: (data) => {
-      queryClient.setQueryData(queryKeys.webroot(servingServer?.id ?? ""), data);
+      queryClient.setQueryData(queryKeys.webroot(servingServer.id), data);
       setSaveError(null);
       setInput(data.path);
       showToast(WEBROOT_SAVED_TOAST);
     },
     onError: (error) => {
-      // 失败保留输入；错误按现有接口错误格式展示（code · message）
+      // Keep the input; show the API error in the app's error format.
       setSaveError(error instanceof ApiError ? `${error.code} · ${error.message}` : String(error));
     },
   });
   const busy = saveMutation.isPending;
 
   const save = () => {
-    if (servingServer === null || busy) return;
+    if (busy) return;
     saveMutation.mutate(input.trim());
   };
   const reset = () => {
-    if (servingServer === null || busy || current === null) return;
+    if (busy || current === null) return;
     saveMutation.mutate(current.startup_path);
   };
 
@@ -158,7 +185,6 @@ function DebugBody({
           }}
           saveError={saveError}
           submitting={busy}
-          actionsDisabled={servingServer === null}
           completionDirs={serverDirs}
           completionDismissed={completionDismissed}
           onPickDir={(dir) => {
@@ -180,19 +206,18 @@ export interface WebRootSectionProps {
   onInputChange: (value: string) => void;
   saveError: string | null;
   submitting: boolean;
-  /** 没有可提供页面的服务器时禁用 SAVE / RESET。 */
-  actionsDisabled: boolean;
-  /** null = 目录列举不可用（候选组整体隐藏）。 */
+  /** null = the directory listing is unavailable (the group hides). */
   completionDirs: string[] | null;
   completionDismissed: boolean;
   onPickDir: (dir: string) => void;
   onSave: () => void;
   onReset: () => void;
-  /** 窄面板版式（S3.9.1 状态画板用）：SAVE / RESET 与输入同一行。 */
+  /** Narrow panel layout for the S3.9.1 state board: actions share the input row. */
   compact?: boolean;
 }
 
-/** WEB ROOT 区段：当前目录、目录输入（带候选浮层）、SAVE / RESET、启动目录。 */
+/** The WEB ROOT section: current directory, directory input with candidates,
+ * SAVE / RESET, and the startup directory. */
 export function WebRootSection({
   currentDir,
   startupDir,
@@ -200,7 +225,6 @@ export function WebRootSection({
   onInputChange,
   saveError,
   submitting,
-  actionsDisabled,
   completionDirs,
   completionDismissed,
   onPickDir,
@@ -226,21 +250,27 @@ export function WebRootSection({
             value={input}
             onChange={onInputChange}
             error={saveError}
+            errorClassName={saveError ? styles.saveErrorText : undefined}
+            errorPrefix=""
             ariaLabel="directory"
-            disabled={submitting}
           />
           {completionVisible && <DirCompletion dirs={completionDirs} onPick={onPickDir} />}
         </div>
         <div className={styles.actions}>
-          <Button variant="ghost" disabled={submitting || actionsDisabled} onClick={onReset}>
+          <Button variant="ghost" disabled={submitting} onClick={onReset}>
             RESET
           </Button>
-          <Button variant="primary" disabled={submitting || actionsDisabled} onClick={onSave}>
+          <Button
+            variant="primary"
+            className={submitting ? styles.saveBusy : undefined}
+            disabled={submitting}
+            onClick={onSave}
+          >
             SAVE
           </Button>
         </div>
       </div>
-      <div className={`${styles.dirRow} ${styles.startupRow}`}>
+      <div className={`${styles.dirRow} ${styles.startupRow} ${saveError ? styles.startupAfterError : ""}`}>
         <span className={styles.dirLabel}>Startup directory</span>
         <span className={styles.dirValue} title={startupDir}>
           {startupDir}
@@ -251,13 +281,16 @@ export function WebRootSection({
   );
 }
 
-/** 候选路径的最后一段（目录名）；根目录没有名字，返回原样。 */
+/** Last path segment of a candidate (its directory name); the root has no
+ * name and is returned as is. */
 function dirName(dir: string): string {
   const trimmed = dir.replace(/\/+$/, "");
   return trimmed === "" ? dir : (trimmed.split("/").pop() as string);
 }
 
-/** 目录候选浮层（S3.9.1 定稿）：只有 SERVER DIRS 一组，行内 = 目录名 + 完整路径。 */
+/** Directory candidate list (S3.9.1 CANDIDATES board): no group header, no
+ * footer, one row per directory = name + full path. Expands in flow and
+ * pushes the content below it down. */
 function DirCompletion({ dirs, onPick }: { dirs: string[]; onPick: (dir: string) => void }) {
   return (
     <div className={styles.completion} role="listbox">

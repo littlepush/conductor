@@ -12,6 +12,10 @@ interface InputProps {
   placeholder?: string;
   disabled?: boolean;
   error?: string | null;
+  /** Extra class for the error text line (a page overriding the shared error style). */
+  errorClassName?: string;
+  /** Prefix rendered before the error text; defaults to "✕". Pass "" for no prefix. */
+  errorPrefix?: string;
   /** 输入类型（缺省 text；S3.1 凭证框用 password 掩码）。 */
   type?: string;
   className?: string;
@@ -23,7 +27,7 @@ interface InputProps {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { value, onChange, placeholder, disabled = false, error = null, type = "text", className, style, ariaLabel, onKeyDown, onBlur },
+  { value, onChange, placeholder, disabled = false, error = null, errorClassName, errorPrefix, type = "text", className, style, ariaLabel, onKeyDown, onBlur },
   ref,
 ) {
   const fieldClasses = [
@@ -54,8 +58,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
         />
       </div>
       {error && (
-        <div className={styles.errorText} role="alert">
-          ✕ {error}
+        <div className={`${styles.errorText} ${errorClassName ?? ""}`} role="alert">
+          {errorPrefix === undefined ? `✕ ${error}` : errorPrefix ? `${errorPrefix} ${error}` : error}
         </div>
       )}
     </div>

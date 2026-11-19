@@ -411,11 +411,11 @@ export interface HealthInfo {
   baton_version: string;
 }
 
-/** GET / PUT /api/settings/webroot 响应（api.md §12.5）：当前静态目录与启动目录。 */
+/** GET / PUT /api/settings/webroot response (api.md §12.5): the current static directory and the startup directory. */
 export interface WebrootSettings {
-  /** 当前提供静态文件的目录（进程内生效，重启后回到启动目录）。 */
+  /** The directory static requests currently read (in-process; a restart restores the startup directory). */
   path: string;
-  /** 启动目录：进程内不变，Reset 把它作为普通 path 再次提交。 */
+  /** The startup directory: never changes in this process; Reset submits it as a plain path. */
   startup_path: string;
 }
 

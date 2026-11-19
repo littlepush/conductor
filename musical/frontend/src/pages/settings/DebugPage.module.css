@@ -1,7 +1,9 @@
-/* S3.9 设置 - Debug（designs/web/screens/S3.9-settings-debug.png，
-   S3.9.1-debug-states.png）。版式两档：默认 = 整页（输入框固定宽 535，
-   SAVE / RESET 独占一行靠右）；.compact = S3.9.1 状态画板的窄面板
-   （按钮与输入同一行，间距取值按画板逐区扫描）。 */
+/* S3.9 Settings - Debug (designs/web/screens/S3.9-settings-debug.png,
+   S3.9.1-debug-states.png). Two layouts: the default full page (input fixed
+   at 535px, SAVE / RESET on their own right-aligned row) and the .compact
+   narrow panel for the S3.9.1 state board (actions share the input row).
+   Spacing comes from the --space-* tokens; board-scanned values without a
+   token keep a px value with the source noted next to them. */
 
 .page {
   padding: 22px 28px;
@@ -20,14 +22,14 @@
 }
 
 .loadError {
-  margin-top: 16px;
+  margin-top: var(--space-md);
   font-family: var(--font-mono);
   font-size: 9px;
   color: var(--err);
 }
 
 .section {
-  margin-top: 24px;
+  margin-top: var(--space-lg);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -42,16 +44,18 @@
 }
 
 .dirRow {
+  /* 26px: WEB ROOT -> row gap scanned from the S3.9 board; no space token. */
   margin-top: 26px;
   display: flex;
   align-items: baseline;
   max-width: 100%;
 }
 
-/* 行首缩进 14 + 列宽 162 对应定稿图标签列（值从内容左边距 +176 开始） */
+/* Indent 14 + column 176: the label column from the board scans, values
+   start 176px from the content edge. */
 .dirLabel {
   flex-shrink: 0;
-  padding-left: 14px;
+  padding-left: var(--space-14);
   width: 176px;
   box-sizing: border-box;
   font-family: var(--font-mono);
@@ -71,7 +75,7 @@
 }
 
 .fieldLabel {
-  margin-top: 20px;
+  margin-top: var(--space-20);
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 1px;
@@ -79,6 +83,7 @@
 }
 
 .inputRow {
+  /* 4px: board-scanned gap, no space token (scale starts at 6). */
   margin-top: 4px;
   width: 100%;
   display: flex;
@@ -86,40 +91,64 @@
   align-items: flex-end;
 }
 
-/* 输入框固定宽 535 对应定稿图页版面；候选浮层绝对定位在输入下方，
-   宽度跟随输入（画板中浮层与输入同宽） */
+/* 535px: input width from the S3.9 board scan. The candidate list renders
+   in flow inside this wrapper and pushes the content below it down. */
 .fieldArea {
-  position: relative;
   width: 535px;
   max-width: 100%;
   align-self: flex-start;
 }
 
 .actions {
-  margin-top: 12px;
+  margin-top: var(--space-sm);
   display: flex;
-  gap: 16px;
+  gap: var(--space-md);
 }
 
 .startupRow {
+  /* 27px: buttons -> startup row gap scanned from the S3.9 board. */
   margin-top: 27px;
 }
 
+/* With a save error the error text takes the gap: the startup row follows
+   it tightly, per the S3.9.1 SAVE FAILED board scan (error -> startup). */
+.startupAfterError {
+  margin-top: 13px;
+}
+
 .note {
+  /* 22px: startup row -> note gap scanned from the S3.9 board. */
   margin-top: 22px;
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--text-dim);
 }
 
-/* ---------- 目录候选浮层（S3.9.1 CANDIDATES 定稿：无组头无脚注，只有行；
-   在文档流里展开，把下方启动目录行往下推，不遮挡） ---------- */
+/* Save error text: the S3.9.1 SAVE FAILED board specifies mono 12px err
+   without the "✕" prefix, overriding the shared 8.5px S0.3 error style. */
+.saveErrorText {
+  font-size: 12px;
+}
+
+/* Submitting SAVE: the S3.9.1 SUBMITTING board specifies a muted green
+   fill. The board-measured colors (#216337 fill, #1b4c2b text) are
+   reproduced with color-mix on the design variables so the values stay
+   themeable. Equal specificity with the shared .primary:disabled rule;
+   this module loads after Button.module.css, so it wins. */
+.saveBusy:disabled {
+  background: color-mix(in srgb, var(--accent) 35%, var(--bg-base));
+  border-color: transparent;
+  color: color-mix(in srgb, var(--accent) 25%, var(--bg-base));
+}
+
+/* ---------- Directory candidates (S3.9.1 CANDIDATES board: no header, no
+   footer, one row per directory; expands in flow) ---------- */
 
 .completion {
   margin-top: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-panel);
   overflow: hidden;
 }
 
@@ -132,9 +161,9 @@
 .completionRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   width: 100%;
-  padding: 8px 12px;
+  padding: var(--space-xs) var(--space-sm);
   box-sizing: border-box;
   border: none;
   background: transparent;
@@ -154,9 +183,10 @@
   color: var(--text-dim);
 }
 
+/* 86px: name column width from the S3.9.1 board scan, the full path starts
+   right after it. */
 .rowName {
   flex-shrink: 0;
-  /* 定稿图目录名列宽（行内容左边距起 ~86px 后接完整路径列） */
   width: 86px;
   font-weight: 700;
 }
@@ -170,18 +200,20 @@
   color: var(--text-dim);
 }
 
-/* ---------- compact：S3.9.1 状态画板的窄面板版式（间距按画板逐区扫描，
-   与整页版式不同：画板中段更疏、Directory→输入更紧） ---------- */
+/* ---------- compact: the S3.9.1 state board panel layout. The board uses
+   looser mid-section rhythm and a tighter Directory -> input gap than the
+   full page; values scanned per section from the board. ---------- */
 
 .compact {
-  margin-top: 14px;
+  margin-top: var(--space-14);
 }
 
 .compact .dirRow {
-  margin-top: 14px;
+  margin-top: var(--space-14);
 }
 
 .compact .fieldLabel {
+  /* 34px: row -> Directory gap scanned from the board, no space token. */
   margin-top: 34px;
 }
 
@@ -189,7 +221,7 @@
   margin-top: 0;
   flex-direction: row;
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-sm);
 }
 
 .compact .fieldArea {
@@ -201,13 +233,20 @@
 .compact .actions {
   margin-top: 0;
   flex-shrink: 0;
-  gap: 12px;
+  gap: var(--space-sm);
 }
 
 .compact .startupRow {
-  margin-top: 30px;
+  /* 20px: input -> startup row gap scanned from the board. */
+  margin-top: 20px;
+}
+
+.compact .startupAfterError {
+  /* Same tight follow after the error text as the full-page layout. */
+  margin-top: 13px;
 }
 
 .compact .note {
+  /* 18px: startup row -> note gap scanned from the board, no space token. */
   margin-top: 18px;
 }

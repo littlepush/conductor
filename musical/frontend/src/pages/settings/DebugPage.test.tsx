@@ -1,7 +1,28 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { WEBROOT_SAVED_TOAST, WebRootSection } from "./DebugPage";
+import { useToastStore } from "../../components/toastStore";
+import { ApiError } from "../../lib/api/request";
+import type { ServerEntry } from "../../lib/api/types";
+import { getWebroot, putWebroot } from "../../lib/api/webroot";
+import { WEBROOT_SAVED_TOAST, DebugBody, WebRootSection } from "./DebugPage";
+
+// The API modules are mocked: the request behavior under test is which
+// server entry receives the calls and with which payload.
+vi.mock("../../lib/api/webroot", () => ({
+  getWebroot: vi.fn(),
+  putWebroot: vi.fn(),
+}));
+
+vi.mock("../../lib/api/fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/api/fs")>();
+  return {
+    ...actual,
+    // The candidate listing never resolves to anything meaningful here.
+    listServerDirectories: vi.fn().mockResolvedValue({ path: "", parent: null, entries: [], truncated: false }),
+  };
+});
 
 const baseProps = {
   currentDir: "/srv/musical/build-a",
@@ -10,13 +31,27 @@ const baseProps = {
   onInputChange: () => undefined,
   saveError: null,
   submitting: false,
-  actionsDisabled: false,
   completionDirs: null,
   completionDismissed: false,
   onPickDir: () => undefined,
   onSave: () => undefined,
   onReset: () => undefined,
 };
+
+const serving = { path: "/srv/musical/build-a", startup_path: "/srv/musical/startup" };
+
+function makeServer(baseUrl: string): ServerEntry {
+  return { id: "srv_local", name: "LOCAL", baseUrl, auth: { type: "none" }, createdAt: "2026-11-20T00:00:00Z" };
+}
+
+function renderBody(servers: ServerEntry[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <DebugBody servers={servers} fixtureData={null} />
+    </QueryClientProvider>,
+  );
+}
 
 describe("WebRootSection", () => {
   it("shows the current directory, startup directory and the note", () => {
@@ -48,7 +83,12 @@ describe("WebRootSection", () => {
   });
 
   it("keeps the input and shows the API error after a failed save", () => {
-    render(<WebRootSection {...baseProps} saveError="bad_request · path is not an existing directory: /tmp/nope" />);
+    render(
+      <WebRootSection
+        {...baseProps}
+        saveError="bad_request · path is not an existing directory: /tmp/nope"
+      />,
+    );
     expect(screen.getByRole("alert").textContent).toContain("path is not an existing directory");
   });
 
@@ -69,7 +109,7 @@ describe("WebRootSection", () => {
     expect(screen.getByText("/srv/musical/build-b")).toBeTruthy();
     fireEvent.click(screen.getByRole("option", { name: /build-b/ }));
     expect(onPickDir).toHaveBeenCalledWith("/srv/musical/build-b");
-    // 点选候选只填输入框：不触发保存
+    // Picking a candidate only fills the input: it never saves.
     expect(onInputChange).not.toHaveBeenCalled();
   });
 
@@ -86,5 +126,91 @@ describe("WebRootSection", () => {
 
   it("exposes the saved toast text for the S3.9.1 anatomy page", () => {
     expect(WEBROOT_SAVED_TOAST).toBe("Web root updated. Reload the page to use it.");
+  });
+});
+
+describe("DebugBody requests", () => {
+  beforeEach(() => {
+    vi.mocked(getWebroot).mockReset().mockResolvedValue(serving);
+    vi.mocked(putWebroot).mockReset();
+    useToastStore.setState({ items: [] });
+  });
+
+  it("GETs the webroot from the serving podium on open", async () => {
+    renderBody([makeServer(window.location.origin)]);
+    expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();
+    expect(getWebroot).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: window.location.origin }),
+    );
+  });
+
+  it("matches a server entry whose baseUrl has a trailing slash", async () => {
+    renderBody([makeServer(`${window.location.origin}/`)]);
+    expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();
+    expect(getWebroot).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the page origin when no server entry matches", async () => {
+    renderBody([makeServer("http://elsewhere.example")]);
+    expect(await screen.findByText("/srv/musical/build-a")).toBeTruthy();
+    expect(getWebroot).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: window.location.origin, auth: { type: "none" } }),
+    );
+  });
+
+  it("SAVE PUTs the trimmed input and applies the response", async () => {
+    vi.mocked(putWebroot).mockResolvedValue({
+      path: "/srv/musical/build-b",
+      startup_path: serving.startup_path,
+    });
+    renderBody([makeServer(window.location.origin)]);
+    const input = (await screen.findByLabelText("directory")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "  /srv/musical/build-b  " } });
+    fireEvent.click(screen.getByRole("button", { name: "SAVE" }));
+
+    await waitFor(() =>
+      expect(putWebroot).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: window.location.origin }),
+        "/srv/musical/build-b",
+      ),
+    );
+    // The response path becomes both the current directory and the input.
+    await waitFor(() => {
+      expect((screen.getByLabelText("directory") as HTMLInputElement).value).toBe(
+        "/srv/musical/build-b",
+      );
+    });
+    expect(screen.getAllByText("/srv/musical/build-b").length).toBeGreaterThan(0);
+    expect(
+      useToastStore.getState().items.some((item) => item.text === WEBROOT_SAVED_TOAST),
+    ).toBe(true);
+  });
+
+  it("RESET PUTs the startup path through the same endpoint", async () => {
+    vi.mocked(putWebroot).mockResolvedValue(serving);
+    renderBody([makeServer(window.location.origin)]);
+    fireEvent.click(await screen.findByRole("button", { name: "RESET" }));
+    await waitFor(() =>
+      expect(putWebroot).toHaveBeenCalledWith(
+        expect.objectContaining({ baseUrl: window.location.origin }),
+        "/srv/musical/startup",
+      ),
+    );
+  });
+
+  it("keeps the input and shows the API error when the PUT fails", async () => {
+    vi.mocked(putWebroot).mockRejectedValue(
+      new ApiError(400, "bad_request", "path is not an existing directory: /tmp/nope"),
+    );
+    renderBody([makeServer(window.location.origin)]);
+    const input = (await screen.findByLabelText("directory")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "/tmp/nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "SAVE" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("bad_request · path is not an existing directory: /tmp/nope");
+    expect((screen.getByLabelText("directory") as HTMLInputElement).value).toBe("/tmp/nope");
+    // The current directory is unchanged.
+    expect(screen.getByText("/srv/musical/build-a")).toBeTruthy();
   });
 });
