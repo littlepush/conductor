@@ -53,7 +53,14 @@ EXPECTED_HINT_BLOCK = {
 
 
 def env_hint(
-    pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None
+    pod,
+    session_id: str,
+    turn_id: str,
+    *,
+    provider: str = "fake",
+    step_id: str | None = None,
+    job_number: int | None = None,
+    previous_job_step_id: str | None = None,
 ) -> dict:
     """The expected environment hint block for this pod instance (verbatim-assertion helper)."""
     return environment_hint_block(
@@ -62,6 +69,8 @@ def env_hint(
         provider=provider,
         server_base_url=pod.base_url,
         step_id=step_id,
+        job_number=job_number,
+        previous_job_step_id=previous_job_step_id,
     )
 
 
@@ -273,7 +282,7 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         assert dispatched[2] == async_work_rule_block()
-        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a")
+        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a", job_number=1)
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
@@ -347,7 +356,14 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         assert last_prompt == [
             {"type": "text", "text": SUBMIT_MISSING_HINT},
             async_work_rule_block(),
-            env_hint(pod, session_id, turn_id, step_id="a"),
+            env_hint(
+                pod,
+                session_id,
+                turn_id,
+                step_id="a",
+                job_number=2,
+                previous_job_step_id="a",
+            ),
         ]
         assert ATTACHMENT_HINT_HEADER not in SUBMIT_MISSING_HINT
         # The step job's prompt_json is still the initial full delivered text (the appended section is delivered only with

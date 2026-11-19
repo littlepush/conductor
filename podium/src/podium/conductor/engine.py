@@ -159,10 +159,12 @@ class _JobReservation:
     position: _JobPosition
     step_id: str
     seq: int = field(init=False)
+    previous_step_id: str | None = field(init=False)
 
     async def __aenter__(self) -> _JobReservation:
         await self.position._lock.acquire()
         self.seq = self.position.seq + 1
+        self.previous_step_id = self.position.step_id
         return self
 
     async def __aexit__(
@@ -562,9 +564,13 @@ class Engine:
         """Insert one job and update the turn position after the row is saved."""
         step_id = str(job["step_id"])
         async with job_position.reserve(step_id) as reservation:
-            await self._store.insert_job(seq=reservation.seq, **job)
-            reservation.commit()
-            return reservation.seq
+            return await self._insert_reserved_job(reservation=reservation, **job)
+
+    async def _insert_reserved_job(self, *, reservation: _JobReservation, **job: Any) -> int:
+        """Insert a job with an existing reservation and commit its turn position."""
+        await self._store.insert_job(seq=reservation.seq, **job)
+        reservation.commit()
+        return reservation.seq
 
     async def _create_allocated_sub_template_call(
         self,
@@ -2195,69 +2201,69 @@ class Engine:
                                     server_base_url=getattr(self._runner, "server_base_url", ""),
                                 ),
                             ]
-                        # Execution environment hint (implicit injection): appended to
-                        # the end (after the attachment section), carrying the step line
-                        # so the agent can locate its own job; injected before the length
-                        # check so the cap covers the full delivered content (the
-                        # continuation note included), and before the job row insert so
-                        # prompt_json keeps the "job row = delivered full text" reading.
-                        # The provider here is this attempt's candidate (an orchestration
-                        # step may differ from the turn-level provider).
-                        job_prompt_blocks = append_environment_hint(
-                            attempt_blocks,
-                            session_id=session_id,
-                            turn_id=turn_id,
-                            provider=provider,
-                            server_base_url=getattr(self._runner, "server_base_url", ""),
-                            step_id=current_step,
-                        )
-                        # The length protection covers the full delivered content (§4.1):
-                        # prompt text + attachment sections over 1 MiB fail with
-                        # prompt_assembly_error, never truncated. A prompt assembly error
-                        # is not a provider failure: no switch, the entry closes failed.
-                        try:
-                            ensure_prompt_size(
-                                "".join(str(b.get("text", "")) for b in job_prompt_blocks)
+                        async with job_position.reserve(current_step) as reservation:
+                            # Execution environment hint (implicit injection): appended to
+                            # the end (after the attachment section), carrying this job's
+                            # reserved sequence and the preceding job's step. The length
+                            # check and database write run under the same reservation, so a
+                            # rejected prompt does not advance the turn position.
+                            job_prompt_blocks = append_environment_hint(
+                                attempt_blocks,
+                                session_id=session_id,
+                                turn_id=turn_id,
+                                provider=provider,
+                                server_base_url=getattr(self._runner, "server_base_url", ""),
+                                step_id=current_step,
+                                job_number=reservation.seq,
+                                previous_job_step_id=reservation.previous_step_id,
                             )
-                        except PromptAssemblyError as exc:
-                            return _branch_result(
-                                item,
-                                current_step,
-                                "failed",
-                                None,
-                                None,
-                                finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
-                            )
+                            # The length protection covers the full delivered content (§4.1):
+                            # prompt text + attachment sections over 1 MiB fail with
+                            # prompt_assembly_error, never truncated. A prompt assembly error
+                            # is not a provider failure: no switch, the entry closes failed.
+                            try:
+                                ensure_prompt_size(
+                                    "".join(str(b.get("text", "")) for b in job_prompt_blocks)
+                                )
+                            except PromptAssemblyError as exc:
+                                return _branch_result(
+                                    item,
+                                    current_step,
+                                    "failed",
+                                    None,
+                                    None,
+                                    finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                                )
 
-                        # ---- job row and execution context (one row per attempt) ----
-                        job_id = new_job_id()
-                        now = now_ts()
-                        await self._insert_allocated_job(
-                            job_position=job_position,
-                            job_id=job_id,
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            kind="step",
-                            step_id=current_step,
-                            iteration=iterations[current_step],
-                            provider=provider,
-                            agent=agent_value,
-                            workdir=step.get("workdir") or workdir,
-                            conversation=conversation,
-                            thought_level=thought_value,
-                            model=model_value,
-                            prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
-                            status="pending",
-                            created_at=now,
-                            inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
-                            attempt_no=attempt_no,
-                            previous_job_id=previous_job_id,
-                            # The engine's fall-through branch is the agent step
-                            # (every non-human / for_each / detector step spawns);
-                            # provider-switch attempts belong to the same step, so
-                            # every attempt row carries the same step_type
-                            step_type="agent",
-                        )
+                            # ---- job row and execution context (one row per attempt) ----
+                            job_id = new_job_id()
+                            now = now_ts()
+                            await self._insert_reserved_job(
+                                reservation=reservation,
+                                job_id=job_id,
+                                turn_id=turn_id,
+                                session_id=session_id,
+                                kind="step",
+                                step_id=current_step,
+                                iteration=iterations[current_step],
+                                provider=provider,
+                                agent=agent_value,
+                                workdir=step.get("workdir") or workdir,
+                                conversation=conversation,
+                                thought_level=thought_value,
+                                model=model_value,
+                                prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
+                                status="pending",
+                                created_at=now,
+                                inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
+                                attempt_no=attempt_no,
+                                previous_job_id=previous_job_id,
+                                # The engine's fall-through branch is the agent step
+                                # (every non-human / for_each / detector step spawns);
+                                # provider-switch attempts belong to the same step, so
+                                # every attempt row carries the same step_type
+                                step_type="agent",
+                            )
                         if attempt_no == 1:
                             await _claim_startup_input(item, current_step)
                         jctx = ActiveTurn(
@@ -3309,42 +3315,47 @@ class Engine:
             "error": None,
         }
         self._submit_waiters[submit_token] = waiter
-        prompt = render_formatter_prompt(
-            response_text=response_text,
-            format_spec=format_spec,
-            submit_url=submit_url,
-            submit_token=submit_token,
-        )
-        # Execution environment hint (implicit injection): the formatter's delivered
-        # blocks are the formatter text + the hint block (with the owning step's
-        # step_id); prompt_json switches from plain text to the block-list JSON,
-        # aligned with the step jobs' "job row = delivered full text" reading
-        job_prompt_blocks = append_environment_hint(
-            [{"type": "text", "text": prompt}],
-            session_id=session_id,
-            turn_id=turn_id,
-            provider=provider,
-            server_base_url=getattr(self._runner, "server_base_url", ""),
-            step_id=step_id,
-        )
-        job_id = new_job_id()
-        await self._insert_allocated_job(
-            job_position=job_position,
-            job_id=job_id,
-            turn_id=turn_id,
-            session_id=session_id,
-            kind="formatter",
-            step_id=step_id,
-            iteration=iteration,
-            provider=provider,
-            agent=agent,
-            workdir=step.get("workdir") or workdir,
-            conversation=conversation,
-            thought_level=None,
-            prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
-            status="pending",
-            created_at=now_ts(),
-        )
+        async with job_position.reserve(step_id) as reservation:
+            prompt = render_formatter_prompt(
+                response_text=response_text,
+                format_spec=format_spec,
+                submit_url=submit_url,
+                submit_token=submit_token,
+            )
+            # Execution environment hint (implicit injection): the formatter's
+            # delivered blocks use the same reserved sequence that is written to
+            # the job row. A formatter prompt rejected during assembly leaves the
+            # turn position unchanged.
+            job_prompt_blocks = append_environment_hint(
+                [{"type": "text", "text": prompt}],
+                session_id=session_id,
+                turn_id=turn_id,
+                provider=provider,
+                server_base_url=getattr(self._runner, "server_base_url", ""),
+                step_id=step_id,
+                job_number=reservation.seq,
+                previous_job_step_id=reservation.previous_step_id,
+            )
+            job_id = new_job_id()
+            formatter_job_number = reservation.seq
+            formatter_previous_job_step_id = reservation.previous_step_id
+            await self._insert_reserved_job(
+                reservation=reservation,
+                job_id=job_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                kind="formatter",
+                step_id=step_id,
+                iteration=iteration,
+                provider=provider,
+                agent=agent,
+                workdir=step.get("workdir") or workdir,
+                conversation=conversation,
+                thought_level=None,
+                prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
+                status="pending",
+                created_at=now_ts(),
+            )
         jctx = ActiveTurn(
             turn_id=turn_id,
             session_id=session_id,
@@ -3414,6 +3425,8 @@ class Engine:
                 provider=provider,
                 server_base_url=getattr(self._runner, "server_base_url", ""),
                 step_id=step_id,
+                job_number=formatter_job_number,
+                previous_job_step_id=formatter_previous_job_step_id,
             )
             await self._append_prompt_history(job_id, hint)
             return True

@@ -81,6 +81,7 @@ async def test_job_position_tracks_allocations_and_restores_latest_job() -> None
     assert position.step_id == "third"
     async with position.reserve("fourth") as reservation:
         assert reservation.seq == 4
+        assert reservation.previous_step_id == "third"
         assert position.seq == 3
         reservation.commit()
     assert position.seq == 4
@@ -236,6 +237,90 @@ async def test_sub_template_retry_failure_releases_job_position(
     assert await store.list_jobs_by_turn(turn_id) == []
 
 
+@pytest.mark.asyncio
+async def test_agent_prompt_failure_releases_job_position(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected agent prompt leaves the reserved sequence available."""
+    positions: list[_JobPosition] = []
+    original_reserve = _JobPosition.reserve
+
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        positions.append(position)
+        return original_reserve(position, step_id)
+
+    def reject_prompt(_prompt: str) -> None:
+        raise PromptAssemblyError("too large")
+
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
+    monkeypatch.setattr("podium.conductor.engine.ensure_prompt_size", reject_prompt)
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(steps={"a": {"provider": "fake", "config": "write"}}),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+
+    turn = await store.get_turn(turn_id)
+    assert turn is not None and turn["error_code"] == "prompt_assembly_error"
+    assert len(positions) == 1
+    assert positions[0].seq == 0
+    assert positions[0].step_id is None
+    assert await store.list_jobs_by_turn(turn_id) == []
+
+
+@pytest.mark.asyncio
+async def test_formatter_prompt_failure_releases_job_position(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected formatter prompt keeps the preceding agent job as the latest job."""
+    positions: list[_JobPosition] = []
+    original_reserve = _JobPosition.reserve
+
+    def record_reservation(position: _JobPosition, step_id: str) -> Any:
+        positions.append(position)
+        return original_reserve(position, step_id)
+
+    def reject_formatter_prompt(**_kwargs: Any) -> str:
+        raise PromptAssemblyError("too large")
+
+    monkeypatch.setattr(_JobPosition, "reserve", record_reservation)
+    monkeypatch.setattr("podium.conductor.engine.render_formatter_prompt", reject_formatter_prompt)
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["source response"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "write",
+                    "outputs": [{"name": "value", "format": {"type": "string"}}],
+                }
+            }
+        ),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "start"}],
+        default_provider="fake",
+    )
+
+    assert len(positions) == 2
+    assert positions[0] is positions[1]
+    assert positions[1].seq == 1
+    assert positions[1].step_id == "a"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [(job["seq"], job["kind"]) for job in jobs] == [(1, "step")]
+
+
 def auto_submit_value(prompt_text: str):
     """从 formatter 提示词的格式描述猜一个合法提交值（enum 取首值，string/number/boolean/list 给类型占位）。"""
     enum_match = re.search(r"one of the following enum values: (.+)", prompt_text)
@@ -327,6 +412,7 @@ class FakeRunner:
                 "kind": key[0],
                 "step": key[1],
                 "prompt": prompt_text,
+                "prompt_blocks": [dict(block) for block in ctx.prompt_blocks],
                 "retry": ctx.format_retry_count,
             }
         )
@@ -2043,6 +2129,9 @@ async def test_format_retry_rerun_then_pass(store) -> None:
     # The correction prompt is delivered incrementally: the formatter's second-round prompt = the correction prompt
     fmt_executions = [e for e in runner.executions if e["kind"] == "formatter"]
     assert fmt_executions[1]["prompt"].startswith("You have not submitted the formatted result")
+    retry_hint = fmt_executions[1]["prompt_blocks"][-1]["text"]
+    assert "* Job number in this turn: 2" in retry_hint
+    assert "* Previous job in this turn: a" in retry_hint
     # prompt_history_json of the formatter job records the correction prompt
     history = json.loads(jobs[1]["prompt_history_json"])
     assert history == [SUBMIT_MISSING_HINT]
@@ -2099,12 +2188,18 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     assert "managed by Conductor" in hint["text"] and "fake2" in hint["text"]
     assert "* Current step: a" in hint["text"]
     assert f"TurnId for this turn: {turn_id}" in hint["text"]
+    assert jobs[0]["seq"] == 1
+    assert "* Job number in this turn: 1" in hint["text"]
+    assert "* Previous job in this turn:" not in hint["text"]
     # Formatter job: prompt_json is the block list = the formatter text block + the hint (step line = the owning step)
     fmt_blocks = json.loads(jobs[1]["prompt_json"])
     assert fmt_blocks[0]["type"] == "text" and "[Existing Task Output]" in fmt_blocks[0]["text"]
     assert fmt_blocks[-2]["text"] == f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"
     assert "* Current step: a" in fmt_blocks[-1]["text"]
     assert "Current SessionId: cs_hint" in fmt_blocks[-1]["text"]
+    assert jobs[1]["seq"] == 2
+    assert "* Job number in this turn: 2" in fmt_blocks[-1]["text"]
+    assert "* Previous job in this turn: a" in fmt_blocks[-1]["text"]
 
 
 @pytest.mark.asyncio

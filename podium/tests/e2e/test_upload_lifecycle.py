@@ -206,7 +206,7 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
         }
         assert dispatched[2] == async_work_rule_block()
-        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a")
+        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a", job_number=1)
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
