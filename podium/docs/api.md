@@ -990,24 +990,38 @@ output-submit 修复重跑）末尾统一追加一个执行环境信息块（独
 编排之下、知道自己所属的 session / turn /（编排 job）步骤，并能通过本地只读
 HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告协议零改动。
 
-权威形态（占位符为实参展开后的值；编排 job 含「当前步骤」行，简单 turn 整行省略）：
+位置字段不区分模板步骤、简单 turn、provider 尝试或 formatter。每个字段单独按值
+决定是否添加；取不到值时整行省略，不输出 `None`、`Unknown` 或占位文本：
+
+- `Turn number in this session`：当前 turn 在同一 session 中按写入顺序的位置，从
+  1 开始。恢复执行仍取该 turn 原来的位置。
+- `Job number in this turn`：当前 job 的 `jobs.seq`，从 1 开始。
+- `Previous job in this turn`：同一 turn 中 `seq` 等于当前 job 的 `seq - 1` 的 job
+  所记录的完整 `step_id`。不按模板关系、kind、provider、状态或完成时间筛选；没有
+  该 job 时整行省略。因此每个 turn 的第一个 job 不显示此行。同一 job 的修复重跑
+  沿用原 job 的序号及其首次下发时的前一 job 信息。
+
+权威形态（占位符为实参展开后的值；每个可选字段无值时整行省略）：
 
 ```
-（系统附加说明，不改变你的任何指令）
-## 额外执行环境信息
-* 当前正在使用 Conductor - {conductor_version} 管理的 {provider} 进行任务执行。
-* 当前的 SessionId 为：{session_id}
-* 本轮 TurnId 为：{turn_id}
-* 当前步骤：{step_id}
-* 如需了解本次任务的完整上下文，可以查询 Conductor 的本地 HTTP 接口。
+(System note; it does not change any of your instructions)
+## Extra Execution Environment Info
+* You are currently running as the {provider} agent managed by Conductor - {conductor_version}.
+* Current SessionId: {session_id}
+* TurnId for this turn: {turn_id}
+* Current step: {step_id}
+* Turn number in this session: {turn_number}
+* Job number in this turn: {job_number}
+* Previous job in this turn: {previous_job_step_id}
+* To get the full context of this task, query Conductor's local HTTP API.
 
-## Conductor 信息查询接口说明
-* Server URL：{server_base_url}
-* 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）：GET {server_base_url}/api/sessions/{session_id}/messages
-* 查询本会话所有 Turn 的基础信息（分页返回）：GET {server_base_url}/api/sessions/{session_id}/turns
-* 查询当前 Turn 的详情（含编排步骤与执行记录）：GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}
-* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，无固定单页上限）与 ?offset=N 逐页翻取
-* 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试
+## Conductor Info Query API
+* Server URL: {server_base_url}
+* Full conversation history of this session (messages across all turns, paginated): GET {server_base_url}/api/sessions/{session_id}/messages
+* Basic info of all turns in this session (paginated): GET {server_base_url}/api/sessions/{session_id}/turns
+* Details of the current turn (orchestration steps and execution records included): GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}
+* Pagination convention for list endpoints: append ?limit=N (default 50, max 1000) and ?offset=N to page through results
+* If a query returns 401, this deployment has access credentials configured and this query channel is unavailable; do not retry
 ```
 
 实现口径（`podium.conductor.renderer.environment_hint_block` / `append_environment_hint`）：
@@ -1019,7 +1033,8 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 - **字段口径**：`{provider}` 取**当前 job 实际执行的 provider**（编排步骤可与
   turn 级不同）；「本轮 TurnId」措辞避免续接会话历史里多段并存时的歧义；
   `{conductor_version}` 即 podium 包版本（四包统一版本）；`{server_base_url}`
-  为实际绑定端口的回环地址。
+  为实际绑定端口的回环地址。`{turn_number}`、`{job_number}` 与
+  `{previous_job_step_id}` 按上文规则取值，彼此独立决定是否添加对应行。
 - **长度保护**：编排路径的环境块计入 1 MiB 预算（注入在长度检查之前）。
 - **存储口径**：turn 行 `prompt_json` 与 messages 表 user 消息仍为用户原始输入
   （不含环境块）；job 行 `prompt_json` 为下发全文（含环境块）；修复重跑的
