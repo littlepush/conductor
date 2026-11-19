@@ -766,13 +766,12 @@ def _validate_auto_reply(
     trip; auto_reply_content must contain at least one non-whitespace
     character and is saved verbatim.
     """
-    unexpected = sorted(set(step) - AUTO_REPLY_STEP_FIELDS)
-    if unexpected:
+    for field in sorted(set(step) - AUTO_REPLY_STEP_FIELDS):
         if isinstance(errors, ValidationMessages):
-            errors.set_location(path=["steps", step_id], step_id=step_id)
+            errors.set_location(path=["steps", step_id, field], step_id=step_id, field=field)
         errors.append(
-            f"{where}: an auto_reply step only allows the keys type / max_reply_count /"
-            f" auto_reply_content / step_response / routing; unexpected keys: {unexpected}"
+            f"{where}: an auto_reply step must not declare {field!r} (only the keys type /"
+            " max_reply_count / auto_reply_content / step_response / routing are allowed)"
         )
     if isinstance(errors, ValidationMessages):
         errors.set_location(
@@ -804,6 +803,7 @@ def _validate_auto_reply(
 def _validate_auto_reply_routing(
     rules: list[Any],
     *,
+    step_id: str,
     errors: list[str],
     where: str,
 ) -> None:
@@ -814,11 +814,19 @@ def _validate_auto_reply_routing(
     "value": true} and one with value false — each routing to a declared step
     or "end" (the author's choice, in any order). Unconditional rules,
     otherwise, continue and fan-out target lists are rejected (an unconditional
-    table would auto reply without ever looking at the result).
+    table would auto reply without ever looking at the result). Every message
+    is located at its routing rule so the UI can mark the offending control.
     """
     seen: dict[bool, int] = {}
     for index, rule in enumerate(rules):
         rule_where = f"{where}[{index}]"
+        if isinstance(errors, ValidationMessages):
+            errors.set_location(
+                path=["steps", step_id, "routing", index],
+                step_id=step_id,
+                field="routing",
+                rule_index=index,
+            )
         if not isinstance(rule, dict):
             continue  # the shape error is already reported by the general table check
         if rule.get("continue") is not None:
@@ -844,6 +852,10 @@ def _validate_auto_reply_routing(
             " (unconditional rules and otherwise are not accepted)"
         )
     if len(rules) != 2 or set(seen) != {True, False}:
+        if isinstance(errors, ValidationMessages):
+            errors.set_location(
+                path=["steps", step_id, "routing"], step_id=step_id, field="routing"
+            )
         errors.append(
             f"{where}: an auto_reply step requires exactly two routing rules, one with the"
             ' condition {"output": "auto_reply", "op": "match", "value": true} and one with'
@@ -2367,9 +2379,14 @@ def validate_template(
             artifact_writers.setdefault(f"{step_id}{DETECTOR_LOOP_KEY}", []).append(step_id)
         if isinstance(step, dict) and step.get("type") == AUTO_REPLY_TYPE:
             # the engine-written boolean the step routes on; reserved per
-            # instance — only this exact <step_id>.auto_reply key conflicts
+            # instance — only this exact <step_id>.auto_reply key conflicts;
+            # the error marks the outputs field that declared the colliding name
             artifact_key = f"{step_id}{AUTO_REPLY_KEY}"
-            if artifact_key in artifact_owner:
+            owner = artifact_owner.get(artifact_key)
+            if owner is not None:
+                errors.set_location(
+                    path=["steps", owner, "outputs"], step_id=owner, field="outputs"
+                )
                 errors.append(
                     f"step {step_id}: the built-in artifact {artifact_key!r} collides with a"
                     " declared outputs name"
@@ -2481,7 +2498,9 @@ def validate_template(
                     ' route to "end" or a later step'
                 )
         if step.get("type") == AUTO_REPLY_TYPE:
-            _validate_auto_reply_routing(table["rules"], errors=errors, where=table["where"])
+            _validate_auto_reply_routing(
+                table["rules"], step_id=step_id, errors=errors, where=table["where"]
+            )
         if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
             fanout_steps.append(step_id)
         tables_by_step[step_id] = [table]
@@ -2497,6 +2516,9 @@ def validate_template(
             and step.get("type") == AUTO_REPLY_TYPE
             and not tables_by_step.get(step_id)
         ):
+            errors.set_location(
+                path=["steps", step_id, "routing"], step_id=step_id, field="routing"
+            )
             errors.append(f"step {step_id}: auto_reply must declare routing")
 
     if fanout_steps and body.get("final_response") is None:

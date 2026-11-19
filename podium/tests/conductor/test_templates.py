@@ -1241,7 +1241,7 @@ def test_auto_reply_rejects_unexpected_fields(field: str) -> None:
     runtime-state name replied_count) is rejected at the write entry."""
     body = make_auto_reply_body()
     body["steps"]["reply_gate"][field] = "x" if field != "outputs" else []
-    expect_invalid(body, "an auto_reply step only allows the keys")
+    expect_invalid(body, "an auto_reply step must not declare")
 
 
 @pytest.mark.parametrize(
