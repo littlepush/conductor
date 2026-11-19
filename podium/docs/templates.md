@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v2 / v3 迁移口径见 §4.6）；2026-11-18 更新：human 步骤使用逐选项 `input_prompts`，移除固定数值上限，写入校验返回带位置的结构化问题，模板正文与画布通过原始内容比较原子保存；子模板引用、格式化与人工输入的完整规则见对应章节 |
+| 日期 | 2026-11-12 协议 v4（v2 / v3 迁移口径见 §4.6）；2026-11-18 更新：human 步骤使用逐选项 `input_prompts`，移除固定数值上限，写入校验返回带位置的结构化问题，模板正文与画布通过原始内容比较原子保存；子模板引用、格式化与人工输入的完整规则见对应章节；2026-11-20 更新（GitLab #276）：新增内置 auto_reply 步骤——字段、两条必需路由、按执行实例与接续链隔离的计数、执行记录字段见 §4.4.4，执行摘要见 api.md §4.2c-1 |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -54,9 +54,9 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `type` | 字符串 | 否 | `agent`（缺省，action 绑定 baton 执行体）/ `human`（human_executor：无限等待用户提交，§7）/ `loop_count_detector`（表达式执行体的封装实例，§4.4——引擎同步求值，内置布尔条目 `loop` 参与路由）/ `for_each`（按列表逐项处理，§4.4.1）/ `sub_template`（调用一个已保存模板作为步骤，§4.4.2） |
-| `provider` | 字符串 | agent 步骤必填（与 `providers` 二选一） | agent 后端（human / loop_count_detector / for_each 步骤不得声明）。保存时硬校验：缺失或空字符串拒绝写入（Issue #201，校验只在写入时做）；发布与运行期不回退会话缺省值。声明了 `providers` 列表的步骤不得再声明本字段与 `agent` / `thought_level` / `model`（§2.3，两种写法互斥） |
-| `providers` | 候选对象列表 | 否（与 `provider` 二选一） | agent 步骤的**多 provider 候选列表**（多 provider 顺序切换，§2.3）：按数组顺序声明多个候选，运行期第一家失败按序切下一家。每项为对象：`provider` 必填非空字符串；`agent` / `model` / `thought_level` 可选覆盖（缺省用该 provider 自身的默认行为）。human / loop_count_detector / for_each 步骤不得声明 |
+| `type` | 字符串 | 否 | `agent`（缺省，action 绑定 baton 执行体）/ `human`（human_executor：无限等待用户提交，§7）/ `loop_count_detector`（表达式执行体的封装实例，§4.4——引擎同步求值，内置布尔条目 `loop` 参与路由）/ `for_each`（按列表逐项处理，§4.4.1）/ `sub_template`（调用一个已保存模板作为步骤，§4.4.2）/ `auto_reply`（内置自动回复步骤，§4.4.4——引擎同步求值，内置布尔条目 `auto_reply` 参与路由） |
+| `provider` | 字符串 | agent 步骤必填（与 `providers` 二选一） | agent 后端（human / loop_count_detector / for_each / auto_reply 步骤不得声明）。保存时硬校验：缺失或空字符串拒绝写入（Issue #201，校验只在写入时做）；发布与运行期不回退会话缺省值。声明了 `providers` 列表的步骤不得再声明本字段与 `agent` / `thought_level` / `model`（§2.3，两种写法互斥） |
+| `providers` | 候选对象列表 | 否（与 `provider` 二选一） | agent 步骤的**多 provider 候选列表**（多 provider 顺序切换，§2.3）：按数组顺序声明多个候选，运行期第一家失败按序切下一家。每项为对象：`provider` 必填非空字符串；`agent` / `model` / `thought_level` 可选覆盖（缺省用该 provider 自身的默认行为）。human / loop_count_detector / for_each / auto_reply 步骤不得声明 |
 | `agent` | 字符串 / null | 否（列表写法下不得声明） | 目标主 agent id；缺省用 provider 默认 agent。应使用 provider metadata agents 清单中的 id（区分大小写，显示名不等于 id）；保存和 validate 接口在快照可得时对未知 id 返回 warning，实际可用性由执行结果确定 |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
@@ -64,6 +64,8 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持；到点终止进程。human 步骤不能设置此字段，等待时间没有上限 |
 | `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
 | `input_prompts` | 字符串映射 | 否 | 仅 human 步骤支持：enum 值到补充文本提示的映射。人工选中映射中的值时，同一 job 切换到对应提示的补充文本段（§7.5）。不声明 = 单段模式 |
+| `max_reply_count` | 整数 | auto_reply 步骤必填 | 最大自动回复次数：取值 0 至 9007199254740991（JavaScript 安全整数上限）；布尔值不算整数。0 表示第一次进入就走 `false`（§4.4.4） |
+| `auto_reply_content` | 字符串 | auto_reply 步骤必填 | 自动回复文本：至少包含一个非空白字符；保存原文，不裁剪首尾空白（§4.4.4） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 附加输入声明：读取哪些 artifact key；数组顺序就是 prompt 中的顺序。取不到值的 key 整项省略，其他项的相对顺序不变（见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入 |
 | `extra_input_titles` | 字符串映射 | 否 | 附加输入标题：key 必须同时出现在本步骤的 `extra_inputs` 中，value 是写入 `# Additional Input: <title>` 的单行标题。未配置的 key 使用 artifact key 作为兼容标题；仅 agent、human 与 sub_template 步骤可声明（§3） |
@@ -464,13 +466,71 @@ When a later turn resumes a saved call, the resumed starting execution receives 
 ```
 
 - `conversation` 只允许 `new` / `reuse`，适用于规则 `to` 中的每个步骤目标；`to: "end"` 不允许声明它。
-- `new` 为目标 agent 创建新历史，或为目标 sub-template 创建一组新的内部步骤历史。`reuse` 沿用目标位置最近选定的历史；没有历史时首次创建。human、for_each 和 loop_count_detector 没有 agent 历史，不执行历史切换。
+- `new` 为目标 agent 创建新历史，或为目标 sub-template 创建一组新的内部步骤历史。`reuse` 沿用目标位置最近选定的历史；没有历史时首次创建。human、for_each、loop_count_detector 和 auto_reply 没有 agent 历史，不执行历史切换。
 - 未声明时默认 Reuse。旧 agent 步骤的 `conversation_scope: "item"` 在没有显式 transition 设置时继续按原规则运行；显式 `new` / `reuse` 优先于该旧字段。新模板应使用 transition 设置。
 - 同一次规则评估中，多个命中规则指向同一目标时仍只产生一次激活；任一命中规则选择 New，则该次激活选择 New。数组目标中的每个 agent / sub-template 独立选择自己的历史。多个来源在 join 合并成一次进入时，使用这些激活记录中最后保存的历史选择，保留其中的 New 效果。
 - 历史选择与 transition 的激活记录在一个事务中保存。异常接续读取已经保存的选择，不再次执行 New。新的模板配置不会改变已保存的执行快照。
 - 数据库 v24 为激活记录增加 `conversation`，另存目标位置最近的历史及每次子模板调用的历史。升级前尚未完成的子模板调用继续使用原来的历史标识；升级后的新调用按本节规则选择历史。
 
-### 4.5 业务失败与失败处理的写法（v3）
+### 4.4.4 auto_reply 步骤（内置自动回复，引擎同步求值）
+
+`type: "auto_reply"` 的步骤是引擎同步求值的内置步骤：不调用 agent、human
+或 formatter，不派进程，也不产生外部回复请求。模板作者声明最大回复次数
+`max_reply_count` 与回复文本 `auto_reply_content`；步骤内部维护计数
+`replied_count`——进入时若计数小于最大值，输出回复原文并把计数加一；否则
+输出空文本并把计数归零。
+
+```json
+"auto_reply_gate": {
+  "type": "auto_reply",
+  "max_reply_count": 2,
+  "auto_reply_content": "Please review your question again. Ask for human input only if the available code and context cannot answer it.",
+  "routing": [
+    {"when": [{"output": "auto_reply", "op": "match", "value": true}], "to": "code_review"},
+    {"when": [{"output": "auto_reply", "op": "match", "value": false}], "to": "human_confirm"}
+  ]
+}
+```
+
+- **字段**：本步骤只接受 `type` / `max_reply_count` / `auto_reply_content` /
+  `step_response` / `routing` 五个字段，其余字段写入时一律拒收。`replied_count`
+  是运行状态，模板作者不能声明，也不属于模板读取结果。`step_response`
+  （consume 配置）沿用 §6.7 的现有规则，缺省 always；
+- **两个内置产物**：每次完成都覆盖 `<step_id>.step_response`（string）与
+  `<step_id>.auto_reply`（boolean、overwrite、always，模板中不得声明或
+  修改）。即使输出为空字符串，也必须写入空的 `step_response`，不能留下
+  上一轮的回复。路由条件通过裸名 `auto_reply` 引用该布尔值；
+
+| 进入前 `replied_count` | 条件 | `step_response` | `<step_id>.auto_reply` | 完成后 `replied_count` |
+| --- | --- | --- | --- | --- |
+| 小于 `max_reply_count` | 可自动回复 | `auto_reply_content` 原文 | `true` | 进入前值加 1 |
+| 大于等于 `max_reply_count` | 达到上限 | 空字符串 `""` | `false` | 0 |
+
+- **路由**：路由表恰好两条规则，条件分别是 `auto_reply` 的 `true` 与
+  `false`，各指向一个已声明步骤或 `end`（两个目标由模板作者选择，顺序不限）；
+  不接受无条件规则、`otherwise` 与 `continue`；
+- **计数的隔离与接续**：计数按执行实例的步骤 id + 同一 turn 的接续链隔离；
+  子模板中的步骤使用展开后的实例 id。全新 turn 从 0 开始；同一 turn 或接续
+  turn 再次进入同一实例时沿用计数；不同实例互不影响。第一次或第二次 `true`
+  后转去别的步骤再回来，仍沿用此前计数；只在输出 `false` 时归零。当
+  `max_reply_count = 2` 时，同一步骤连续三次进入的结果依次为 `true` / 文本 /
+  计数 1、`true` / 文本 / 计数 2、`false` / 空文本 / 计数 0，此后再次进入从
+  第一种结果重新开始；
+- **完成的顺序与事务**：同一实例的多次进入依次完成「读计数、计算、保存 job
+  与执行记录、写两个产物、评估路由」——并行分支也遵守该顺序，不能同时读取
+  同一个旧值。job 完成状态、执行记录与两个产物在同一数据库事务中提交，提交
+  后才评估路由；任一写入失败则整体不提交，恢复执行只读取已完整提交的结果；
+- **执行记录**：每次完成写一条现有 job，`provider` 与 `step_type` 为
+  `auto_reply`，`status` 为 `completed`。计数只以成功完成的记录为准，失败或
+  取消的进入不增加次数；下次进入前的计数从该实例在接续链上最近一次成功完成
+  的 job 的 `builtin_completed.payload.output.replied_count_after` 读取（按
+  job 的实际完成顺序取最新值），没有记录时为 0。记录字段见
+  [api.md §4.2c-1](api.md#42c-1-执行摘要与执行记录模板执行可见性2026-11-15schema-v23)；
+- **人工请求边界**：本步骤自身不产生人工请求。上游步骤若在执行中发出人工
+  请求并暂停，它尚未完成，因此不会进入本步骤；本步骤不改变 §8 的人工请求
+  处理方式。
+
+## 4.5 业务失败与失败处理的写法（v3）
 
 业务上「做不下去」是判断条目的一个取值，用规则表达去留：
 
@@ -1147,13 +1207,14 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 命名 | 步骤名以小写字母开头，后续只含小写字母、数字或下划线，不设固定长度上限；不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
 | 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列最后、不得声明 `continue`；条件引用本步骤声明的非 object 条目，操作符与值类型必须匹配；列表操作数非空且不重复，不设固定数量上限；规则级 `reset` 的约束见 §4.4 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
-| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`），系统输入 `OriginalRequirement` 例外；key 不得重复，数组顺序是 prompt 顺序。`extra_input_titles` 必须是对象，只能引用同一步骤 `extra_inputs` 中的 key；标题必须是非空单行字符串，不能包含控制字符或 Unicode 行分隔符。条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
+| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop` / auto_reply 步骤的 `<step_id>.auto_reply`），系统输入 `OriginalRequirement` 例外；key 不得重复，数组顺序是 prompt 顺序。`extra_input_titles` 必须是对象，只能引用同一步骤 `extra_inputs` 中的 key；标题必须是非空单行字符串，不能包含控制字符或 Unicode 行分隔符。条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |
 | outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾；format 必须是合法结构声明对象；条目级 `via` / `routing` 与字符串 `origin` 拒收 |
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` 为正整数；list `items` 必填且元素类型只允许四种标量，条件值按其元素类型检查 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
 | human | 不得声明 provider / providers / agent / thought_level / model；最多一个 enum 输出条目；`input_prompts` 是 enum 值到非空提示的非空映射，`default_value` 不能是映射键，且该字段不得出现在其他步骤类型上 |
-| providers | agent 步骤专属（human / loop_count_detector / for_each 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
+| auto_reply | 只接受 `type` / `max_reply_count` / `auto_reply_content` / `step_response` / `routing` 五个字段，其余拒收（§4.4.4）；`max_reply_count` 是 0 至 9007199254740991 的整数，布尔值不算整数；`auto_reply_content` 至少含一个非空白字符、保存原文；路由恰好两条规则，条件分别为 `auto_reply` 的 `true` 与 `false`、目标为已声明步骤或 `end`，不接受无条件规则、`otherwise` 与 `continue`；条目名不得为 `auto_reply` 且不得以 `.auto_reply` 结尾（保留给内置布尔条目，规则同 `step_response`） |
+| providers | agent 步骤专属（human / loop_count_detector / for_each / auto_reply 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是正整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
