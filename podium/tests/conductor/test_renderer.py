@@ -365,6 +365,51 @@ def test_environment_hint_orchestration_renders_step_line() -> None:
     )
 
 
+def test_environment_hint_renders_available_job_position_lines() -> None:
+    """Each supplied execution position is rendered after the existing identity lines."""
+    block = environment_hint_block(
+        **ENV_KWARGS,
+        step_id="review",
+        turn_number=3,
+        job_number=10,
+        previous_job_step_id="draft",
+    )
+    text = block["text"]
+    assert "* Turn number in this session: 3\n" in text
+    assert "* Job number in this turn: 10\n" in text
+    assert "* Previous job in this turn: draft\n" in text
+    assert text.index("* Current step: review") < text.index("* Turn number in this session: 3")
+    assert text.index("* Turn number in this session: 3") < text.index(
+        "* Job number in this turn: 10"
+    )
+    assert text.index("* Job number in this turn: 10") < text.index(
+        "* Previous job in this turn: draft"
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "missing_line"),
+    [
+        ({"turn_number": None}, "* Turn number in this session:"),
+        ({"job_number": None}, "* Job number in this turn:"),
+        ({"previous_job_step_id": None}, "* Previous job in this turn:"),
+        ({"previous_job_step_id": ""}, "* Previous job in this turn:"),
+    ],
+)
+def test_environment_hint_omits_missing_job_position_line(
+    kwargs: dict[str, int | str | None], missing_line: str
+) -> None:
+    """A missing execution-position value omits only its own line."""
+    values: dict[str, int | str | None] = {
+        "turn_number": 3,
+        "job_number": 10,
+        "previous_job_step_id": "draft",
+        **kwargs,
+    }
+    block = environment_hint_block(**ENV_KWARGS, **values)
+    assert missing_line not in block["text"]
+
+
 def test_append_environment_hint_appends_last_without_mutation() -> None:
     """The hint is appended as the last block in a new list; the input list is not modified."""
     original = [{"type": "text", "text": "用户输入"}]
@@ -376,3 +421,20 @@ def test_append_environment_hint_appends_last_without_mutation() -> None:
     assert result[-2]["text"] == f"{ENV_HINT_HEADER}\n{ASYNC_WORK_RULE}"
     assert result[-2]["text"].isascii()
     assert result[-1] == environment_hint_block(**ENV_KWARGS, step_id="draft")
+
+
+def test_append_environment_hint_forwards_job_position_values() -> None:
+    """The append helper forwards all execution-position values to the hint renderer."""
+    result = append_environment_hint(
+        [],
+        **ENV_KWARGS,
+        turn_number=3,
+        job_number=10,
+        previous_job_step_id="draft",
+    )
+    assert result[-1] == environment_hint_block(
+        **ENV_KWARGS,
+        turn_number=3,
+        job_number=10,
+        previous_job_step_id="draft",
+    )

@@ -35,6 +35,9 @@ Usage examples:
         provider="opencode",
         server_base_url="http://127.0.0.1:4099",
         step_id="review",
+        turn_number=3,
+        job_number=10,
+        previous_job_step_id="draft",
     )
 """
 
@@ -372,6 +375,9 @@ def environment_hint_block(
     provider: str,
     server_base_url: str,
     step_id: str | None = None,
+    turn_number: int | None = None,
+    job_number: int | None = None,
+    previous_job_step_id: str | None = None,
 ) -> dict:
     """The execution environment hint block appended to every delivered prompt.
 
@@ -385,6 +391,9 @@ def environment_hint_block(
       renders the「当前步骤」line, letting the agent locate its own job in the
       turn detail and filter its own events by the step_id attribution; None
       (a simple turn) omits the whole line;
+    - turn_number / job_number / previous_job_step_id: each non-empty value
+      renders its execution-position line. The caller supplies these values;
+      the renderer does not derive them;
     - the wording is 「本轮 TurnId」 instead of「当前 Turn」: a resumed agent
       session accumulates one hint per turn in its history, and "this turn"
       stays unambiguous among them;
@@ -400,6 +409,12 @@ def environment_hint_block(
     ]
     if step_id:
         env_lines.append(f"* Current step: {step_id}")
+    if turn_number is not None:
+        env_lines.append(f"* Turn number in this session: {turn_number}")
+    if job_number is not None:
+        env_lines.append(f"* Job number in this turn: {job_number}")
+    if previous_job_step_id:
+        env_lines.append(f"* Previous job in this turn: {previous_job_step_id}")
     env_lines.append("* To get the full context of this task, query Conductor's local HTTP API.")
     api_lines = [
         "## Conductor Info Query API",
@@ -424,6 +439,9 @@ def append_environment_hint(
     provider: str,
     server_base_url: str,
     step_id: str | None = None,
+    turn_number: int | None = None,
+    job_number: int | None = None,
+    previous_job_step_id: str | None = None,
 ) -> list[dict]:
     """Append the execution environment hint as the last block of the block list.
 
@@ -442,6 +460,9 @@ def append_environment_hint(
             provider=provider,
             server_base_url=server_base_url,
             step_id=step_id,
+            turn_number=turn_number,
+            job_number=job_number,
+            previous_job_step_id=previous_job_step_id,
         ),
     ]
 
