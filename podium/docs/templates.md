@@ -66,11 +66,11 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `input_prompts` | 字符串映射 | 否 | 仅 human 步骤支持：enum 值到补充文本提示的映射。人工选中映射中的值时，同一 job 切换到对应提示的补充文本段（§7.5）。不声明 = 单段模式 |
 | `max_reply_count` | 整数 | auto_reply 步骤必填 | 最大自动回复次数：取值 0 至 9007199254740991（JavaScript 安全整数上限）；布尔值不算整数。0 表示第一次进入就走 `false`（§4.4.4） |
 | `auto_reply_content` | 字符串 | auto_reply 步骤必填 | 自动回复文本：至少包含一个非空白字符；保存原文，不裁剪首尾空白（§4.4.4） |
-| `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
+| `config` | 字符串 | agent / human 步骤必填 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3）；for_each / loop_count_detector / sub_template / auto_reply 步骤不得声明 |
 | `extra_inputs` | 字符串列表 | 否 | 附加输入声明：读取哪些 artifact key；数组顺序就是 prompt 中的顺序。取不到值的 key 整项省略，其他项的相对顺序不变（见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入 |
 | `extra_input_titles` | 字符串映射 | 否 | 附加输入标题：key 必须同时出现在本步骤的 `extra_inputs` 中，value 是写入 `# Additional Input: <title>` 的单行标题。未配置的 key 使用 artifact key 作为兼容标题；仅 agent、human 与 sub_template 步骤可声明（§3） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
-| `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。三种步骤通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
+| `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。各步骤类型通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
 | `template_ref` | 字符串 | sub_template 步骤必填 | 引用的已保存模板名（§4.4.2）。保存时校验该模板存在；被引用模板不能删除，删除接口返回引用位置 |
 | `inputs`（步骤级） | 对象 | 否 | 仅 `sub_template` 步骤：从被引用模板声明的输入名（模板级 `inputs`）到本模板 artifact key 的映射，如 `{"task": "each.item"}`。键集合必须与被引用模板声明的输入名完全一致；映射值必须是本模板产物池中存在写入方的 key（§9）。每次调用在进入时按 consume 规则读取并固定快照 |
 | `format_retries` | 非负整数 | 否 | 条目加工失败后的修复重试次数，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
@@ -1213,7 +1213,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` 为正整数；list `items` 必填且元素类型只允许四种标量，条件值按其元素类型检查 |
 | 执行体 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键（语义格式化退化路径的执行体，§6.3） |
 | human | 不得声明 provider / providers / agent / thought_level / model；最多一个 enum 输出条目；`input_prompts` 是 enum 值到非空提示的非空映射，`default_value` 不能是映射键，且该字段不得出现在其他步骤类型上 |
-| auto_reply | 只接受 `type` / `max_reply_count` / `auto_reply_content` / `step_response` / `routing` 五个字段，其余拒收（§4.4.4）；`max_reply_count` 是 0 至 9007199254740991 的整数，布尔值不算整数；`auto_reply_content` 至少含一个非空白字符、保存原文；路由恰好两条规则，条件分别为 `auto_reply` 的 `true` 与 `false`、目标为已声明步骤或 `end`，不接受无条件规则、`otherwise` 与 `continue`；条目名不得为 `auto_reply` 且不得以 `.auto_reply` 结尾（保留给内置布尔条目，规则同 `step_response`） |
+| auto_reply | 只接受 `type` / `max_reply_count` / `auto_reply_content` / `step_response` / `routing` 五个字段，其余拒收（§4.4.4）；`max_reply_count` 是 0 至 9007199254740991 的整数，布尔值不算整数；`auto_reply_content` 至少含一个非空白字符、保存原文；路由恰好两条规则，条件分别为 `auto_reply` 的 `true` 与 `false`、目标为已声明步骤或 `end`，不接受无条件规则、`otherwise` 与 `continue`；其他步骤的条目名不得等于本模板中任一 auto_reply 步骤的内置产物名 `<step_id>.auto_reply`（与内置布尔产物冲突即拒收，随实例 id 检查，不设全局保留字） |
 | providers | agent 步骤专属（human / loop_count_detector / for_each / auto_reply 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是正整数 |
