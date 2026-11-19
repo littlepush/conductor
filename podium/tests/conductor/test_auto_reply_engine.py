@@ -123,7 +123,13 @@ async def gate_records(store: Store, turn_id: str, step_id: str = "gate") -> lis
 
 async def wait_gate_artifact_pair(store: Store, turn_id: str, completion: int) -> tuple[dict, dict]:
     """Poll until the gate step's `completion`-th job committed both built-in
-    artifact entries, then return (step_response row, auto_reply row)."""
+    artifact entries, then return (step_response row, auto_reply row).
+
+    The entries are overwrite rows: use this together with PausingRunner (the
+    next completion must not be able to commit before this observation), or a
+    fast enough run can overwrite the rows of completion N before they are
+    observed and the wait times out.
+    """
     for _ in range(500):
         jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "gate"]
         if len(jobs) >= completion:
@@ -167,6 +173,36 @@ async def resolve_waiting_human(
     )
     assert engine.resolve_human_input(turn_id, {"text": text})
     return job
+
+
+class PausingRunner(FakeRunner):
+    """FakeRunner that blocks before each execution of one step (from the
+    n-th on) until the test sets `pause_event`.
+
+    The engine-side auto_reply completions overwrite the two built-in artifact
+    rows, so an observation of completion N must happen before completion N+1
+    commits or the row points at the later job forever. Pausing the scripted
+    step that leads back into the gate makes the observation deterministic:
+    the test waits for the N-th pair, asserts it, then releases the runner.
+    """
+
+    def __init__(self, store: Store, pause_step: str, pause_from: int) -> None:
+        super().__init__(store)
+        self.pause_step = pause_step
+        self.pause_from = pause_from
+        self.pause_event = asyncio.Event()
+        self._exec_count = 0
+
+    async def _execute_once(self, ctx, key):
+        if key[0] == "step" and key[1] == self.pause_step:
+            index = self._exec_count
+            self._exec_count += 1
+            if index >= self.pause_from:
+                await self.pause_event.wait()
+                # Only one execution reaches this step at a time (the engine runs
+                # the branch serially), so clearing here is race-free.
+                self.pause_event.clear()
+        return await super()._execute_once(ctx, key)
 
 
 @pytest.mark.asyncio
@@ -543,7 +579,7 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
             },
         },
     }
-    runner = FakeRunner(store)
+    runner = PausingRunner(store, pause_step="review", pause_from=1)
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.bind(engine)
     runner.script(
@@ -564,11 +600,14 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
         )
     )
     try:
-        # Both successful completions write the reply text and the boolean true
+        # Both successful completions write the reply text and the boolean true.
+        # The runner waits before the next review, so each pair is observed
+        # before the following completion can overwrite the rows.
         for completion in (1, 2):
             response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, completion)
             assert response_row["content"] == REPLY_TEXT
             assert json.loads(boolean_row["content"]) is True
+            runner.pause_event.set()
         # The limit completion overwrites both entries with the empty text / false
         response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, 3)
         assert response_row["content"] == ""
@@ -645,7 +684,7 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
             },
         },
     }
-    runner = FakeRunner(store)
+    runner = PausingRunner(store, pause_step="reader_b", pause_from=0)
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.bind(engine)
     runner.script("step", "reader_a", (["reading a1"], "completed"), (["reading a2"], "completed"))
@@ -662,12 +701,15 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
     )
     try:
         # Every completion commits both built-in entries: reply text + boolean
-        # true twice, then the empty text + false of the limit entry.
+        # true twice, then the empty text + false of the limit entry. The runner
+        # waits before the second reader of each round, so each pair is observed
+        # before the following completion can overwrite the rows.
         expected = [(REPLY_TEXT, True), (REPLY_TEXT, True), ("", False)]
         for completion, (text, boolean) in enumerate(expected, start=1):
             response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, completion)
             assert response_row["content"] == text
             assert json.loads(boolean_row["content"]) is boolean
+            runner.pause_event.set()
 
         confirm_job = await resolve_waiting_human(store, engine, turn_id, "s_once_read", "ack")
         await asyncio.wait_for(task, 10)
