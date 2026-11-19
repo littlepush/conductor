@@ -173,6 +173,17 @@ def test_auto_reply_error_locations() -> None:
         for item in issues
     )
 
+    # a table whose rule count or boolean values are wrong locates the routing table
+    body = make_auto_reply_body()
+    body["steps"]["reply_gate"]["routing"] = body["steps"]["reply_gate"]["routing"][:1]
+    _, _, issues = validate_template_issue_report(body)
+    assert any(
+        item["path"] == ["steps", "reply_gate", "routing"]
+        and item.get("field") == "routing"
+        and "requires exactly two routing rules" in item["message"]
+        for item in issues
+    )
+
     body = make_auto_reply_body()
     body["steps"]["code_review"]["outputs"] = [
         {"name": "reply_gate.auto_reply", "format": {"type": "boolean"}}
