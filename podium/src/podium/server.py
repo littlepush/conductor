@@ -32,6 +32,12 @@ api.md §16). On by default, no terminal-specific security restriction
 terminal-specific risk notice is logged in addition to the existing
 "auth disabled" warning (duty of disclosure, full wording in api.md §16).
 
+Work item #271: the served directory lives in an in-process WebrootState
+(current `path` plus the fixed `startup_path`); the static routes are always
+registered and each request reads the current `path`, so the settings API
+can switch the directory without a restart and a restart restores the
+startup directory.
+
 Startup order (§6.7): create directories -> logging -> app startup hook
 (open database and create tables -> assemble store/bus/turn_manager ->
 **startup recovery**) -> probe baton (failure only logs a warning, never
@@ -47,7 +53,6 @@ import contextlib
 import logging
 import os
 import sys
-from pathlib import Path
 
 from aiohttp import web
 
@@ -82,7 +87,7 @@ from podium.appkeys import (
     KEY_TERMINAL,
     KEY_TITLE_TASKS,
     KEY_TURN_MANAGER,
-    KEY_WEBROOT,
+    KEY_WEBROOT_STATE,
     KEY_WS_BATON_CONNS,
     KEY_WS_CLIENTS,
 )
@@ -110,6 +115,7 @@ from podium.provisioning import ProvisioningService
 from podium.store import Store
 from podium.turn_manager import TurnManager
 from podium.uploads import CLEANUP_INTERVAL_SECONDS, UploadStore
+from podium.webroot import WebrootState
 
 PROTOCOL_VERSION = 1
 BATON_PROBE_TIMEOUT_SECONDS = 5.0
@@ -507,32 +513,34 @@ def _register_static_routes(app: web.Application, config: Config) -> None:
       a 404 instead of serving API paths as static files.
 
     Mounting registers three routes: GET / and GET /web answer a 302
-    redirect to /web/ (the aiohttp wildcard pattern requires a literal
-    slash, so /web without a trailing slash misses the wildcard route and
-    needs an explicit registration), and GET /web/{tail:.*} serves static
-    files (an empty tail for /web/ serves the directory index.html).
+    redirect to /web/ when the current webroot directory exists (the
+    unified 404 otherwise), and GET /web/{tail:.*} serves static files (an
+    empty tail for /web/ serves the directory index.html).
 
-    When the webroot directory does not exist, nothing is mounted and a log
-    line says so (zero impact on existing deployments without a webroot or
-    the musical build).
+    The routes are always registered, even when the startup webroot
+    directory does not exist: the Web UI entry points then answer 404 until
+    a valid directory is set at runtime, and the running process can serve
+    the Web UI without a restart.
     """
     webroot = config.effective_webroot
     if not webroot.is_dir():
         _logger.info(
-            "webroot directory does not exist (%s); Web static assets are not mounted. "
-            "Create the directory or point --webroot at it and restart to serve the Web UI",
+            "webroot directory does not exist (%s); /web/ answers 404 until a valid directory is created or set at runtime",
             webroot,
         )
-        return
-    _logger.info("Web static assets mounted: %s", webroot)
-    app[KEY_WEBROOT] = webroot.resolve()
+    else:
+        _logger.info("Web static assets mounted: %s", webroot)
+    app[KEY_WEBROOT_STATE] = WebrootState(webroot)
     app.router.add_get("/", _redirect_to_web)
     app.router.add_get("/web", _redirect_to_web)
     app.router.add_get("/web/{tail:.*}", _static_file)
 
 
 async def _redirect_to_web(request: web.Request) -> web.Response:
-    """GET / and GET /web (no trailing slash) answer a canonical redirect: 302 Found, Location: /web/."""
+    """GET / and GET /web (no trailing slash): 302 Found, Location: /web/ when the current webroot directory exists; the unified 404 otherwise."""
+    state: WebrootState = request.app[KEY_WEBROOT_STATE]
+    if not state.path.is_dir():
+        return _not_found("path not found")
     raise web.HTTPFound("/web/")
 
 
@@ -544,10 +552,15 @@ async def _static_file(request: web.Request) -> web.StreamResponse:
     outside the webroot) return the uniform 404 error shape, with no
     single-page-application fallback (the frontend uses hash routing, so the
     server needs no fallback).
+
+    The current directory is read once at request start: a directory switch
+    takes effect from the next request on, an in-flight request keeps the
+    directory it started with.
     """
     if is_api_or_ws_path(request.path):
         return _not_found("path not found")
-    webroot: Path = request.app[KEY_WEBROOT]
+    state: WebrootState = request.app[KEY_WEBROOT_STATE]
+    webroot = state.path
     rel = request.match_info.get("tail", "")
     target = (webroot / rel).resolve()
     if not target.is_relative_to(webroot):

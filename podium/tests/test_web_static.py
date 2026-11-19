@@ -16,8 +16,9 @@ Coverage:
 - webroot present: GET / and /web 302 -> /web/, /web/ returns index.html,
   subpath files, directory index.html, 404 on miss, symlink escaping the
   webroot 404;
-- webroot missing: not mounted (a note lands in the log), GET / 404, the API
-  keeps working;
+- webroot missing: the routes are still registered (a note lands in the
+  log), GET / and /web and /web/ answer the unified 404, the API keeps
+  working;
 - Order constraint: the static wildcard route is registered after all API / WS
   routes (registry assertion); the unified 404 fallback wildcard is the last
   resource in the route table;
@@ -66,10 +67,11 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from conftest import TEST_SUBMIT_GRACE_SECONDS, podium_env_vars, running_podium
-from podium.appkeys import KEY_CONFIG, KEY_WEBROOT
+from podium.appkeys import KEY_CONFIG, KEY_WEBROOT_STATE
 from podium.config import load_config, musical_webroot
 from podium.logging_setup import configure_logging
 from podium.server import _register_static_routes, _static_file, create_app
+from podium.webroot import WebrootState
 
 WEB_INDEX = "<!doctype html><title>conductor</title><body>W4-INDEX-MARKER</body>"
 
@@ -256,12 +258,12 @@ async def test_static_symlink_escape_rejected(podium_config, tmp_path) -> None:
         assert resp.status == 404
 
 
-# ---- webroot missing: not mounted ----
+# ---- webroot missing: routes registered, entry points 404 ----
 
 
 @pytest.mark.asyncio
-async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
-    """Default $home/share/web missing and no probe hit: static assets not mounted (a note in the log), the API unaffected."""
+async def test_webroot_missing_entry_points_answer_404(podium_config, monkeypatch) -> None:
+    """Default $home/share/web missing and no probe hit: the static routes are still registered but the Web UI entry points answer the unified 404; the API unaffected."""
     # This repo installs musical in editable mode; turn the probe off to cover the
     # "no probe hit" branch
     monkeypatch.setattr("podium.config.musical_webroot", lambda: None)
@@ -272,7 +274,8 @@ async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
         aiohttp.ClientSession() as session,
         session.get(f"{pod.base_url}/") as resp,
     ):
-        # The fallback wildcard also returns the unified 404 error shape (unmounted form)
+        # GET / goes through the redirect route; with the webroot missing it
+        # answers the unified 404 error shape instead of the 302
         assert resp.status == 404
         body = await resp.json()
         assert body["error"]["code"] == "not_found"
@@ -285,12 +288,18 @@ async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
     async with (
         running_podium(podium_config) as pod,
         aiohttp.ClientSession() as session,
+        session.get(f"{pod.base_url}/web/") as resp,
+    ):
+        assert resp.status == 404
+    async with (
+        running_podium(podium_config) as pod,
+        aiohttp.ClientSession() as session,
         session.get(f"{pod.base_url}/api/health") as resp,
     ):
         assert resp.status == 200
     _flush_log_handlers()
     content = podium_config.log_file.read_text(encoding="utf-8")
-    assert "not mounted" in content
+    assert "answers 404 until a valid directory" in content
 
 
 # ---- Order constraints and double protection ----
@@ -366,7 +375,7 @@ async def test_static_handler_excludes_api_ws_prefix(podium_config, tmp_path) ->
     config = replace(podium_config, webroot=webroot)
     app = web.Application()
     app[KEY_CONFIG] = config
-    app[KEY_WEBROOT] = webroot.resolve()
+    app[KEY_WEBROOT_STATE] = WebrootState(webroot)
     for path in ("/api/health", "/ws/client"):
         resp = await _static_file(_BareRequest(path, app))
         assert resp.status == 404
@@ -609,14 +618,13 @@ def test_cli_serve_with_webroot(podium_config, tmp_path) -> None:
     assert "/web/" in output
 
 
-def test_cli_serve_with_missing_webroot_not_mounted(podium_config, tmp_path) -> None:
-    """Subprocess shape: with --webroot pointing at a missing directory nothing is mounted (no Web UI line) and the API works.
+def test_cli_serve_with_missing_webroot_entry_points_404(podium_config, tmp_path) -> None:
+    """Subprocess shape: with --webroot pointing at a missing directory the Web UI entry points answer 404 (no Web UI line) and the API works.
 
     An explicit missing directory is given for determinism: this repo installs
     musical in editable mode, so starting without --webroot would legitimately
-    mount the Web UI via the probe (the new designed behavior; the "not
-    mounted" branch of the default derivation chain is covered by in-process
-    cases).
+    serve the Web UI via the probe (the missing-directory branch of the
+    default derivation chain is covered by in-process cases).
     """
     home = tmp_path / "podium-home"
     missing = tmp_path / "no-such-webroot"

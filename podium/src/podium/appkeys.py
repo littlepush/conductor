@@ -13,6 +13,7 @@ from aiohttp import web
 
 from podium.config import Config
 from podium.db import Database
+from podium.webroot import WebrootState
 
 KEY_CONFIG: web.AppKey[Config] = web.AppKey("podium.config", Config)
 KEY_BATON_VERSION: web.AppKey[str | None] = web.AppKey("podium.baton_version", str | None)
@@ -29,7 +30,7 @@ KEY_METADATA_REFRESHER: web.AppKey = web.AppKey("podium.metadata_refresher", obj
 # 创建会话时 LLM 标题生成的后台任务集合（只为了持有引用、防止任务跑到一半被回收；
 # 每个任务完成时自行把自己移除，见 llm_title.schedule_session_title）
 KEY_TITLE_TASKS: web.AppKey = web.AppKey("podium.title_tasks", set)
-KEY_WEBROOT: web.AppKey[Path] = web.AppKey("podium.webroot", Path)
+KEY_WEBROOT_STATE: web.AppKey[WebrootState] = web.AppKey("podium.webroot_state", WebrootState)
 KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 # 扩展配置统一管理（api.md §17–§21）：技能包 / staging 目录管理 + 同步编排
 KEY_EXTENSIONS: web.AppKey = web.AppKey("podium.extensions", object)

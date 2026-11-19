@@ -1331,16 +1331,22 @@ webroot 推导顺序：
 3. 否则扫描 `sys.path` 探测已安装的 musical：返回第一个含 `index.html`
    的 `<入口>/conductor/musical` 目录——可编辑安装命中 `musical/src`，
    wheel 安装命中 `site-packages`，两种运行形态同一条查找逻辑；
-4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
-   （对未配置 webroot 的既有部署零影响）。
+4. 都不存在时静态路由照常注册，但页面入口返回统一 404：启动日志打一条
+   说明，其余功能不受影响；运行期把目录切到有效路径后同一进程即可提供
+   界面（对未配置 webroot 的既有部署零影响）。
 
 安装状态由安装脚本生成的服务配置显式传 `--webroot` 指向
 `$PODIUM_HOME/share/web`（见 installer/README.md）。
 
 ### 12.2 路由行为
 
-- `GET /` → `302 Found`，`Location: /web/`（仅当 webroot 挂载时注册；
-  未挂载维持 404）；
+服务目录保存在进程内状态（`WebrootState`）：`path` 是当前服务目录，
+`startup_path` 是启动目录（进程内不变，重启后按启动配置重新推导）。静态
+请求在请求开始时读取当前 `path`：切换目录从下一个请求起生效，进行中的
+请求继续使用开始时的目录。
+
+- `GET /` → 当前 webroot 目录存在时 `302 Found`，`Location: /web/`；
+  目录不存在时返回统一 404；
 - `GET /web`（无尾斜杠）→ `302 Found`，`Location: /web/`——aiohttp 的
   通配路由模式要求路径里的字面斜杠，无尾斜杠的 `/web` 不会命中
   `/web/{tail:.*}` 通配路由，必须显式注册归一跳转；

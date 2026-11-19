@@ -65,7 +65,7 @@ podium v0.1.0 started
 | `--auth-user` / `--auth-password` | `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD` | 无 | Basic 鉴权账号密码 |
 | `--api-token` | `PODIUM_API_TOKEN` | 无 | API Token（Bearer 鉴权） |
 | `--baton-exec` | `PODIUM_BATON_EXEC` | 先找 podium 同目录的 `baton`，再 PATH 查找 | baton 可执行文件路径（显式参数 > 环境变量 > 同目录 > PATH） |
-| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
+| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在时页面入口返回 404，静态路由照常注册、运行期可切换到有效目录） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 | —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续：启动恢复后对每个被重启中断的会话自动发布一条 `continue` 输入；`0` / `false` / `no` / `off` 关闭 |
 | —（仅环境变量） | `PODIUM_MAX_PROMPT_BYTES` | `1048576` | 编排提示词的 UTF-8 字节限制；正整数生效，`0` 关闭此限制 |
@@ -82,7 +82,7 @@ podium v0.1.0 started
 > 二进制不内嵌 musical（`podium.spec` 无内嵌逻辑）。裸二进制直接
 > `podium serve` 时，Web 界面来自 `$PODIUM_HOME/share/web`（发布包安装
 > 由安装脚本把包内 `musical/` 复制到这里）或 musical 的 wheel / 开发
-> 工作区安装；两者都没有时服务照常运行，只是不挂载界面。
+> 工作区安装；两者都没有时服务照常运行，只是页面入口返回 404。
 
 终端通道（`/ws/terminal`）没有专属开关，默认开启——鉴权跟随上表凭证
 配置，未配置凭证时详见下方「鉴权」一节的显著警告。
@@ -120,7 +120,7 @@ Web 界面由 workspace 成员 musical 提供（React + Vite 构建，产物安�
 `http://<host>:<port>/` 会自动跳转到 `/web/` 进入界面：
 
 ```bash
-podium serve        # 缺省 $PODIUM_HOME/share/web → musical 探测，都不存在则不挂载，不影响其他功能
+podium serve        # 缺省 $PODIUM_HOME/share/web → musical 探测，都不存在时页面入口返回 404，不影响其他功能
 podium serve --webroot /path/to/web-dist
 ```
 

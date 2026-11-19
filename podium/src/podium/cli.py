@@ -67,7 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument(
         "--webroot",
         help="Directory of the Web UI static assets (default: derive $PODIUM_HOME/share/web, "
-        "then scan sys.path for an installed musical package; not mounted when neither exists; "
+        "then scan sys.path for an installed musical package; the Web UI stays unavailable "
+        "until a valid directory is created or set at runtime; "
         "environment variable PODIUM_WEBROOT)",
     )
     serve_parser.add_argument(
