@@ -1290,6 +1290,19 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def get_turn_number(self, session_id: str, turn_id: str) -> int | None:
+        """Return the turn's 1-based insertion position within its session."""
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM turns"
+            " WHERE session_id = ? AND rowid <= ("
+            "   SELECT rowid FROM turns WHERE session_id = ? AND turn_id = ?"
+            " )",
+            (session_id, session_id, turn_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        number = int(row[0]) if row is not None else 0
+        return number or None
+
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         """The session's in-flight turn (pending/running, taking the latest one; None when absent)."""
         async with self._conn.execute(

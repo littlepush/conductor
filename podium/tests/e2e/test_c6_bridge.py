@@ -88,6 +88,7 @@ def env_hint(
     *,
     provider: str = "fake",
     step_id: str | None = None,
+    turn_number: int | None = None,
     job_number: int | None = None,
     previous_job_step_id: str | None = None,
 ) -> dict:
@@ -102,6 +103,7 @@ def env_hint(
         provider=provider,
         server_base_url=pod.base_url,
         step_id=step_id,
+        turn_number=turn_number,
         job_number=job_number,
         previous_job_step_id=previous_job_step_id,
     )
@@ -272,7 +274,7 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
                 ),
             },
             async_work_rule_block(),
-            env_hint(pod, session_id, turn_id, step_id="a", job_number=1),
+            env_hint(pod, session_id, turn_id, step_id="a", turn_number=2, job_number=1),
         ]
 
 
@@ -351,7 +353,7 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
                 "text": "# Current Turn Input\n编排输入\n\n# What You Are To Do\n做 A",
             },
             async_work_rule_block(),
-            env_hint(pod, session_id, turn_id, step_id="a", job_number=1),
+            env_hint(pod, session_id, turn_id, step_id="a", turn_number=2, job_number=1),
         ]
 
 
@@ -453,7 +455,7 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
                 ),
             },
             async_work_rule_block(),
-            env_hint(pod, session_id, turn_id_u, step_id="b", job_number=1),
+            env_hint(pod, session_id, turn_id_u, step_id="b", turn_number=2, job_number=1),
         ]
 
 

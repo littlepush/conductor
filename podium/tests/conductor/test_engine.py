@@ -2239,6 +2239,72 @@ async def test_step_and_formatter_environment_hint(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_fixed_tenth_job_uses_ninth_job_step_id(store: Store) -> None:
+    """The tenth job of the third turn reads fix_problem from the ninth saved job."""
+    session_id = "cs_fixed_job_position"
+    turn_ids = [new_turn_id() for _ in range(3)]
+    await store.insert_session(session_id=session_id, created_at=now_ts())
+    for index, turn_id in enumerate(turn_ids):
+        await store.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": f"turn {index + 1}"}],
+            status="pending" if index == 2 else "completed",
+            created_at=now_ts(),
+            mode="orchestrated",
+        )
+
+    current_turn_id = turn_ids[2]
+    for seq in range(1, 10):
+        await store.insert_job(
+            job_id=new_job_id(),
+            turn_id=current_turn_id,
+            session_id=session_id,
+            kind="step",
+            step_id="fix_problem" if seq == 9 else f"saved_step_{seq}",
+            iteration=1,
+            seq=seq,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_json="[]",
+            status="completed",
+            created_at=now_ts(),
+        )
+
+    current_step = "fix_problem#2#write_code"
+    runner = FakeRunner(store)
+    runner.script("step", current_step, (["done"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=current_turn_id,
+        session_id=session_id,
+        template={
+            "name": "fixed-position",
+            "version": 1,
+            "entry": current_step,
+            "steps": {current_step: {"provider": "fake", "config": "continue"}},
+        },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "continue"}],
+        default_provider="fake",
+    )
+
+    jobs = await store.list_jobs_by_turn(current_turn_id)
+    assert [(job["seq"], job["step_id"]) for job in jobs[-2:]] == [
+        (9, "fix_problem"),
+        (10, current_step),
+    ]
+    hint = json.loads(jobs[-1]["prompt_json"])[-1]["text"]
+    assert "* Turn number in this session: 3\n" in hint
+    assert "* Job number in this turn: 10\n" in hint
+    assert "* Previous job in this turn: fix_problem\n" in hint
+
+
+@pytest.mark.asyncio
 async def test_format_retry_exhausted_output_format_error(store) -> None:
     """Budget exhausted (format_retries=0) -> job failed(output_format_error); no rule -> turn failed."""
     turn_id = new_turn_id()

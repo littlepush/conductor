@@ -609,6 +609,7 @@ class Engine:
         # namespaced ids, so the engine below never distinguishes them)
         steps: dict = dict(template.get("steps") or {})
         turn_row = await self._store.get_turn(turn_id)
+        turn_number = await self._store.get_turn_number(session_id, turn_id)
         auto_choose_enabled = bool(turn_row and turn_row.get("auto_choose_enabled"))
         # The v4 routing tables (protocol of Issue #151): one ordered rule
         # table per step (step.routing; conditions self-describe their signal
@@ -2214,6 +2215,7 @@ class Engine:
                                 provider=provider,
                                 server_base_url=getattr(self._runner, "server_base_url", ""),
                                 step_id=current_step,
+                                turn_number=turn_number,
                                 job_number=reservation.seq,
                                 previous_job_step_id=reservation.previous_step_id,
                             )
@@ -2436,6 +2438,7 @@ class Engine:
                 result = await self._run_completed_path(
                     turn_id=turn_id,
                     session_id=session_id,
+                    turn_number=turn_number,
                     # A child step of a sub-template call completes against its
                     # own rewritten body (the formatter fallback and the
                     # detector reset lookups stay scoped to the child)
@@ -3165,6 +3168,7 @@ class Engine:
         *,
         turn_id,
         session_id,
+        turn_number,
         step_id,
         step,
         step_provider: str | None = None,
@@ -3205,6 +3209,7 @@ class Engine:
         return await self._extract_via_formatter_job(
             turn_id=turn_id,
             session_id=session_id,
+            turn_number=turn_number,
             step_id=step_id,
             step=step,
             step_provider=step_provider,
@@ -3260,6 +3265,7 @@ class Engine:
         *,
         turn_id,
         session_id,
+        turn_number,
         step_id,
         step,
         step_provider: str | None = None,
@@ -3333,6 +3339,7 @@ class Engine:
                 provider=provider,
                 server_base_url=getattr(self._runner, "server_base_url", ""),
                 step_id=step_id,
+                turn_number=turn_number,
                 job_number=reservation.seq,
                 previous_job_step_id=reservation.previous_step_id,
             )
@@ -3426,6 +3433,7 @@ class Engine:
                 provider=provider,
                 server_base_url=getattr(self._runner, "server_base_url", ""),
                 step_id=step_id,
+                turn_number=turn_number,
                 job_number=formatter_job_number,
                 previous_job_step_id=formatter_previous_job_step_id,
             )
@@ -3455,6 +3463,7 @@ class Engine:
         *,
         turn_id,
         session_id,
+        turn_number,
         template,
         workdir,
         default_provider,
@@ -3566,6 +3575,7 @@ class Engine:
                 value_text, error = await self._process_output_entry(
                     turn_id=turn_id,
                     session_id=session_id,
+                    turn_number=turn_number,
                     step_id=current_step,
                     step=step,
                     step_provider=step_provider,

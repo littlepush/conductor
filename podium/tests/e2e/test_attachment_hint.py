@@ -59,6 +59,7 @@ def env_hint(
     *,
     provider: str = "fake",
     step_id: str | None = None,
+    turn_number: int | None = None,
     job_number: int | None = None,
     previous_job_step_id: str | None = None,
 ) -> dict:
@@ -69,6 +70,7 @@ def env_hint(
         provider=provider,
         server_base_url=pod.base_url,
         step_id=step_id,
+        turn_number=turn_number,
         job_number=job_number,
         previous_job_step_id=previous_job_step_id,
     )
@@ -286,7 +288,9 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         assert len(dispatched) == 4
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         assert dispatched[2] == async_work_rule_block()
-        assert dispatched[3] == env_hint(pod, session_id, turn_id, step_id="a", job_number=1)
+        assert dispatched[3] == env_hint(
+            pod, session_id, turn_id, step_id="a", turn_number=1, job_number=1
+        )
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
@@ -365,6 +369,7 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
                 session_id,
                 turn_id,
                 step_id="a",
+                turn_number=1,
                 job_number=2,
                 previous_job_step_id="a",
             ),
