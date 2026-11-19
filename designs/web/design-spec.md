@@ -98,6 +98,26 @@ S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage /
 - 列表类内容（文本域、列表编辑器、规则行、chip 多选）不受字段行约束，通栏放置。
 - 危险操作（删除步骤）固定在面板底部 footer：通栏 danger 按钮，上方加分隔线；删除规则的 danger 按钮在转移规则面板内右对齐，上方加分隔线。
 
+### Additional inputs 有序列表
+
+agent、human 与 Sub-template 的 I/O 页签使用同一个 Additional inputs 列表。数组顺序
+就是 prompt 顺序；每个条目把序号、来源与 Prompt title 作为一个整体移动。桌面端
+支持拖动排序，并提供 Move up / Move down 图标按钮作为键盘可操作的同等入口；首项
+禁用 Move up，末项禁用 Move down。Add input 把新来源追加到末尾，并把焦点移到该项
+的 Prompt title。Remove 删除该项及其标题。
+
+Prompt title 使用单行输入框，下面始终显示最终标题预览
+`# Additional Input: <title>`。空输入框显示 `Add a descriptive title` placeholder；
+预览改用 artifact key，并显示 `Using artifact name. Add a descriptive title.`。标题
+含 ASCII 标点时，预览显示实际传给 agent 的反斜杠转义文本。服务端返回标题错误时，
+对应输入框使用 error 状态并在下方显示完整错误；错误 footer 的 Locate 打开 I/O 并
+定位步骤，标题框保留用户输入。
+
+列表为空时显示 `No additional inputs selected.`，Add input 仍在空态下可用。窄屏沿用
+相同字段顺序，操作按钮保持可点，来源、预览与错误文字允许换行，条目高度随内容增加。
+右侧检查面板和移动端 sheet 继续使用各自现有的 `ScrollViewport`，列表不增加内层滚动
+容器。颜色、字体、圆角和间距全部复用现有设计变量。
+
 ### 文字
 
 | 用途 | 样式 |

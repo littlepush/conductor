@@ -515,14 +515,22 @@ current per-option prompt format.
 
 ### Template rename and validation errors (Issue #227)
 
-Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs and iterator items, and final response. Explicit output names and prompt text remain unchanged. References survive saving and reopening.
+Renaming a step updates entry, transition targets, detector watch, built-in artifact references in Inputs, the corresponding `extra_input_titles` keys, iterator items, and final response. Explicit output names, prompt titles, and instruction text remain unchanged. References survive saving and reopening.
 
 Validation errors mark the affected nodes and transitions in red, including selected nodes. Warnings use the warning color and do not mark nodes as invalid. The footer lists every error and warning; Next cycles through each list. Locate appears only when the API supplies a usable location. Input/output errors open the I/O tab. The editor consumes location information from the validation API; it does not implement validation rules.
+
+### Ordered additional inputs (Issue #270)
+
+Agent, human, and sub-template steps use the same Additional inputs editor in I/O. Add input appends an artifact to the end and focuses its Prompt title field. Each row shows its sequence number, source label, complete artifact key, Prompt title, generated `# Additional Input: <title>` preview, drag handle, Move up, Move down, and Remove actions. Dragging or using the move buttons changes `extra_inputs` order; the title remains attached to its artifact. Removing a row also removes its title.
+
+An empty Prompt title does not write `extra_input_titles` for that artifact. The preview uses the artifact key and shows `Using artifact name. Add a descriptive title.` Saving and reopening, export and import, and an unchanged source round trip preserve order and titles. Switching among agent, human, and sub-template keeps both fields. Switching to for-each or loop-count detector clears both; switching back starts with an empty list. Server validation errors for a title keep the draft, open I/O, and display the server message on the matching title field.
+
+The exact prompt and validation rules are in [the template protocol](../podium/docs/templates.md#3-步骤提示词拼接固定格式作者只写任务指令与附加输入标题). Visual checks cover the agent, human, and sub-template boards, the empty state, fallback title, validation error, reordering, long content, and 390 px layout.
 
 
 ### Editing a sub-template call
 
-In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, use Inputs to select artifacts such as `find_problem.step_response`. The call appends their contents to the current user input, so the called template does not need to declare or know the parent names. Input mapping remains available below Inputs when the called template declares named inputs such as `task`; bind those names to sources such as `each.item`. Configure Consume if the returned StepResponse should be consumed once, connect the step, and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
+In the parent template, add a step and choose Type → Sub-template. Select the saved template in Basic. In I/O, use Additional inputs to select artifacts such as `find_problem.step_response`, arrange them, and give each one a Prompt title. The call appends their contents to the current user input in that order, so the called template does not need to declare or know the parent names. Input mapping remains available below Additional inputs when the called template declares named inputs such as `task`; bind those names to sources such as `each.item`. Configure Consume if the returned StepResponse should be consumed once, connect the step, and save. The call exposes its StepResponse to other parent steps and Final reply. See [the template protocol](../podium/docs/templates.md) for reference and input rules.
 
 Edit template opens the called template and asks how to handle a modified parent draft. Server rejection preserves the draft and its full error message, including parent compatibility errors. Template names and mappings remain visible when a reference disappears. No-input templates omit empty mappings when saved. Mobile supports the same Basic, I/O and Advanced controls and Template level input declarations.
 

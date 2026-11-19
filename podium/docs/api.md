@@ -189,7 +189,7 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。**执行可见性四字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present, prompt_title?}]`；配置了附加输入标题时保存 `prompt_title` 原文，旧记录和未配置标题的条目没有该字段；无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。**执行可见性四字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`version` 每次写入都更新；`consumed_at` 只在 once 值已被消费时携带）；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
@@ -300,7 +300,8 @@ completeness: "hint_only", redactions}…]}`，纠正提示不完整（`complete
   摘要，`options` = marker 输出契约的枚举值（pattern 按 `|` 拆分），此时
   `kind = "verdict"`；未声明契约的步骤 `options` 为空、`kind = "input"`
   （纯自由文本提交）。步骤声明了 `extra_inputs` 时另带 `inputs`（进入等待时
-  各 key 的值快照 `[{name, content}]`——如待确认的审查意见，人工不翻消息流
+  各 key 的值快照 `[{name, content, prompt_title?}]`；配置了
+  `extra_input_titles[name]` 时带标题原文——如待确认的审查意见，人工不翻消息流
   即可看到；该读取是消费式的，once 值给人工看过即视为已投递）。客户端据此
   渲染完整横幅（标题 + 输入快照块 + 结论选项 + 意见输入），marker 枚举不再
   需要前端从别处推导；
@@ -1046,10 +1047,30 @@ Content-Type: application/json
   "request_id": "client-generated-id",
   "original_name": "demo",
   "original": {"body": {…}, "canvas": {…}},
-  "body": {"name": "demo", "entry": "a", "steps": {…}},
+  "body": {
+    "name": "demo",
+    "entry": "prepare",
+    "steps": {
+      "prepare": {
+        "provider": "codex",
+        "config": "Prepare the implementation plan.",
+        "routing": [{"when": true, "to": "review"}]
+      },
+      "review": {
+        "provider": "codex",
+        "config": "Review the supplied plan.",
+        "extra_inputs": ["prepare.step_response"],
+        "extra_input_titles": {"prepare.step_response": "Implementation plan"}
+      }
+    }
+  },
   "canvas": {…}
 }
 ```
+
+`extra_inputs` 的数组顺序就是 prompt 顺序；`extra_input_titles` 的 key 必须出现在
+同一步骤的数组中。缺少标题时使用 artifact key。存在值的每项生成
+`# Additional Input: <title>`，缺失 artifact 整项省略且不改变其他项的相对顺序。
 
 新建时 `original_name` 与 `original` 都为 null；更新和改名时必须发送编辑器打开时
 取得的完整正文与画布。服务端在一个事务中比较原始内容、校验新正文、保存正文
@@ -1137,9 +1158,10 @@ POST /api/templates/delete
 [templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
 `template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
 到本模板的 artifact key。步骤级 `extra_inputs` 另外选择调用方可见的 artifacts，
-不要求被引用模板声明输入名。调用进入时，当前调用持有的用户输入与存在的所选
-内容按声明顺序组装；每段使用配置中的 artifact key 作为标题，例如
-`## find_problem.step_response`，不添加运行时命名空间。调用内所有 agent
+不要求被引用模板声明输入名；可选的 `extra_input_titles` 为每个所选 key 设置标题。
+调用进入时，当前调用持有的用户输入与存在的所选内容按数组顺序组装；每段使用
+`# Additional Input: <title>`，未配置标题时使用声明中的 artifact key，不添加运行时
+命名空间。调用内所有 agent
 步骤读取同一份组装文本；嵌套调用继承后仅追加自己的选择。校验接口检查
 引用存在、映射键一致、引用链无循环与
 映射来源；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
@@ -1149,9 +1171,10 @@ POST /api/templates/delete
 命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
 `provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
 `final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
-配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本；接续缺少
-该状态时返回 `sub_template_input_missing`，不会读取父模板当前产物。未配置时直接
-继承当前调用的用户输入，旧模板行为不变。
+配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本，并在
+`inputs` 快照中保存可选的 `prompt_title`；接续使用保存文本，不会读取父模板当前
+产物。接续缺少该状态时返回 `sub_template_input_missing`。未配置时直接继承当前
+调用的用户输入。历史 `prompt_json` 和已保存调用文本保持原文，不按新标题格式改写。
 规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
 默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
 例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见
@@ -1177,6 +1200,10 @@ Content-Type: application/json
   JSON `path`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0
   开始的 `rule_index`。未知字段是 warning 且原值保留；明确禁止的字段、封闭
   对象中的多余字段以及非法值是 error。旧客户端仍可使用 `errors` / `warnings`。
+  `extra_input_titles` 的标题错误定位到
+  `["steps", "<step_id>", "extra_input_titles", "<artifact_key>"]`，`field` 为
+  `extra_input_titles`；标题必须是非空单行字符串，映射 key 必须同时出现在该步骤的
+  `extra_inputs` 中。
 - 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
 
 边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，

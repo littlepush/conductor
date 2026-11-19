@@ -65,7 +65,8 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
 | `input_prompts` | 字符串映射 | 否 | 仅 human 步骤支持：enum 值到补充文本提示的映射。人工选中映射中的值时，同一 job 切换到对应提示的补充文本段（§7.5）。不声明 = 单段模式 |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
-| `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入，不生成子模板本地的「输入信息」段 |
+| `extra_inputs` | 字符串列表 | 否 | 附加输入声明：读取哪些 artifact key；数组顺序就是 prompt 中的顺序。取不到值的 key 整项省略，其他项的相对顺序不变（见 §3 / §9）。`sub_template` 调用按 §4.4.2 将所选内容追加到子模板的用户输入 |
+| `extra_input_titles` | 字符串映射 | 否 | 附加输入标题：key 必须同时出现在本步骤的 `extra_inputs` 中，value 是写入 `# Additional Input: <title>` 的单行标题。未配置的 key 使用 artifact key 作为兼容标题；仅 agent、human 与 sub_template 步骤可声明（§3） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
 | `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。三种步骤通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
 | `template_ref` | 字符串 | sub_template 步骤必填 | 引用的已保存模板名（§4.4.2）。保存时校验该模板存在；被引用模板不能删除，删除接口返回引用位置 |
@@ -113,26 +114,45 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
 - **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
-## 3. 三段式提示词拼接（固定格式，作者只写第三段）
+## 3. 步骤提示词拼接（固定格式，作者只写任务指令与附加输入标题）
 
-每个步骤执行时，podium 把发给 agent 的完整 prompt 按固定格式拼接。模板作者
-只编写步骤指令 `config` 与「读写哪些 key」的声明，不编写、也无法引用任何
-运行时数据的内容：
+每个 agent 步骤执行时，podium 把完整 prompt 按固定格式拼接。模板作者编写步骤
+指令 `config`、`extra_inputs` 与可选的 `extra_input_titles`，不能在 `config` 中
+引用运行时变量：
 
 ```
-# 用户输入
-{本次 turn 的用户输入全量，每个步骤恒定携带}
+# User Input
+{the full user input for this turn}
 
-# 输入信息
-## <key1>
-{key1 的产物当前值全文}
+# Additional Input: Approved implementation plan
+{the current value of key1}
 
-## <key2>
-{key2 的产物当前值全文}
+# Additional Input: Current task
+{the current value of key2}
 
-# 你要做的事情
-{config 原文}
+# What You Are To Do
+{the config text}
 ```
+
+`extra_inputs defines prompt order. extra_input_titles defines the heading for each selected artifact. Missing artifacts are omitted without changing the order of the remaining inputs.`
+
+每个存在值的附加输入独立生成一个一级标题，不再生成公共 `# Input Data`，也不再
+使用 `## <key>`。标题的固定前缀是 `# Additional Input: `，冒号后有一个 ASCII
+空格，下一行原样写入 artifact 内容。相邻段之间使用一个空行分隔。
+
+`extra_input_titles` 未包含某个 key 时，使用该 key 作为标题。生成 Markdown 时，
+标题中的每个 ASCII 标点都在前面增加一个反斜杠；标题原文和 artifact 内容不改写。
+例如配置标题 `Plan [v2]` 时，实际标题是
+`# Additional Input: Plan \[v2\]`。显式标题必须是非空、非纯空白的单行字符串，
+不能包含控制字符或 Unicode 行分隔符。映射不能包含 `extra_inputs` 之外的 key。
+这些规则只在模板创建、更新、导入或 validate 时检查；读取和执行已保存模板时不
+重复检查。
+
+步骤改名时，编辑器把已识别的内置 artifact 引用和对应的标题映射 key 一起改名，
+标题 value 保持原文；显式 outputs 名称不因步骤改名而变化。子模板展开命名空间时，
+输入数组和标题映射 key 使用同一套引用改写。未配置标题的子模板输入仍显示声明时的
+本地 key，不使用运行时命名空间。历史 job prompt、输入快照和已经保存的子模板调用
+文本保持原文，不按当前模板重新生成。
 
 **没有隐式的「上一步骤输出」段**（数据流升级，2026-11-09；v4 更名）：步骤
 间数据全部走命名产物。要拿上一个步骤的完整回复，读它的**内置条目**
@@ -141,15 +161,13 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 无需在 outputs 里声明；前端展示为 StepResponse）；要拿结构化 / 摘取值，读步骤声明的 outputs
 条目名。
 
-省略规则：
+顺序与省略规则：
 
-- **取不到值的 key 省略小节**（缺失合法）：首跑没有上游产物、回流路径未刷新
-  该 key、consume=once 的值已被更早一批读取方消费——这些场景下该 key 整个小节
-  不出现（不留空标题），步骤按 config 里的自然语言条件区分场景（例如「若输入
-  信息含审查意见，请按意见修订方案」）；
-- 本步骤没有 `extra_inputs` 声明、或所有 key 都取不到值 → 「输入信息」**整段
-  省略**；有值的 key 按 `extra_inputs` 声明顺序排列，每个 key 一个 `## <key>`
-  子标题，渲染产物值全文；
+- **取不到值的 key 整项省略**（缺失合法）：首跑没有上游产物、回流路径未刷新
+  该 key、consume=once 的值已被更早一批读取方消费——这些场景下标题和正文都
+  不出现，剩余项仍按 `extra_inputs` 中的相对顺序排列；
+- 空字符串是存在的值，保留标题和空正文；本步骤没有 `extra_inputs`，或所有 key
+  都取不到值时，不生成任何 `# Additional Input:` 段；
 - 拼接结果超过 `PODIUM_MAX_PROMPT_BYTES` → turn 终态失败（`prompt_assembly_error`），不做截断。默认值为 1 MiB，部署时可以调整，设为 `0` 可关闭该限制。
   大内容应在 config 中要求步骤写磁盘、response 只留路径与总结。
 
@@ -401,13 +419,16 @@ agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原
   "template_ref": "CodeReview",
   "inputs": {"task": "each.item"},
   "extra_inputs": ["find_problem.step_response"],
+  "extra_input_titles": {
+    "find_problem.step_response": "Problem description"
+  },
   "routing": [{"when": true, "to": "each"}]
 }
 ```
 
 被引用的 `CodeReview` 用模板级 `inputs: ["task"]` 声明输入，内部步骤在 `extra_inputs` 中按名读取；它自己的 `final_response` 规则选出唯一回复。父步骤的写法约束：不得声明 config / provider / providers / agent / thought_level / model / workdir / timeout_seconds / on_human_request / conversation_scope / items / watch / limit / default_value / input_values / input_config / input_prompts；允许声明 `extra_inputs`、`step_response`（consume 配置）、`outputs`、`format_retries`、`join`、`mode` 与 `routing`。
 
-`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in declaration order. Each section uses its declared artifact key as the heading, such as `## find_problem.step_response`, so the agent can identify the source. It does not add a runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted.
+`extra_inputs` independently selects artifacts visible to the calling template. It does not require the called template to declare an input name. At call entry, the engine reads the union of `inputs` mapping sources and `extra_inputs` sources once, following their existing consume rules. It appends present selected contents to the owning user input in array order. Each selected value uses the same `# Additional Input: <title>` format as an ordinary agent step. `extra_input_titles` supplies the title; a missing title uses the declared artifact key without a runtime namespace. A source used by both fields is read once and applied to both purposes. Missing values are omitted without changing the relative order of the remaining values.
 
 Every agent step in that call receives the same assembled user input. A nested call inherits that text and appends only its own selected contents. The root turn input and sibling calls remain unchanged. The call job saves the assembled text as a standard text block before the child entry becomes active, and continuation follows the saved transition link and job id to restore the exact call. If a configured call has already entered its child flow but the saved text is missing, execution fails with `sub_template_input_missing`; it never reads current parent artifacts again. Calls without `extra_inputs` inherit the owning template's user input and keep the existing storage form.
 
@@ -706,7 +727,8 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   `<step_id>.step_response`——下游读该保留名、条目值、final_response 统一
   从这些记录取值；
 - **等待横幅的输入快照**：声明了 `extra_inputs` 的 human 步骤，进入等待时把
-  各 key 的当前值快照写进横幅数据（客户端在标题下逐 key 渲染，人工不翻
+  各 key 的当前值快照写进横幅数据；配置了标题时，每项同时保存可选的
+  `prompt_title`（客户端显示标题和来源 key，人工不翻
   消息流即可看到待确认内容）；该读取是消费式的（once 值给人工看过即视为
   已投递），快照后重渲染不重读产物；
 - **超时与取消**：human 步骤没有超时限制；所有正在执行的分支都在等待
@@ -1038,8 +1060,8 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
   - 断开步骤的 job **重跑**（它上一次没达成目标，重跑是接续的语义要求）；
   - 三段拼接：「用户输入」= 本次新输入（通常含人工答案）；若恢复到旧子模板调用，
     后接 `# Saved Call Input` 和该调用保存的原任务及选入内容。本 turn 后续进入的
-    agent 步骤也携带本次输入，已在本 turn 新建的调用不重复拼接。「输入信息」=
-    按断开步骤自身 `extra_inputs` 声明**非消费地**读接续链上的继承值（断开
+    agent 步骤也携带本次输入，已在本 turn 新建的调用不重复拼接。附加输入按
+    断开步骤自身 `extra_inputs` 声明**非消费地**读接续链上的继承值（断开
     步骤拿回的正是它上一环看到的东西，含它当时已消费过的 once 值；没有隐式的
     来源 job 输出段，需要上游全文就读 `<step_id>.step_response`）；
   - terminate 场景下提问步骤自己的输出（问题原文）不进入重跑拼接——provider
@@ -1112,7 +1134,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 命名 | 步骤名以小写字母开头，后续只含小写字母、数字或下划线，不设固定长度上限；不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
 | 路由 | `when` 三形态：`true` **只能独占一张表**；`"otherwise"` 每步骤至多一条、必须位列最后、不得声明 `continue`；条件引用本步骤声明的非 object 条目，操作符与值类型必须匹配；列表操作数非空且不重复，不设固定数量上限；规则级 `reset` 的约束见 §4.4 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
-| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
+| 读写 | `extra_inputs` 的每个 key 必须存在写入方（outputs 条目名，或某已声明步骤的内置条目 `<step_id>.step_response` / detector 的 `<step_id>.loop`），不得重复；数组顺序是 prompt 顺序。`extra_input_titles` 必须是对象，只能引用同一步骤 `extra_inputs` 中的 key；标题必须是非空单行字符串，不能包含控制字符或 Unicode 行分隔符。条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append`；`consume` 只允许 `always` / `once`。**没有路径必经要求**（缺失合法、循环回流合法，读取时取不到值即省略） |
 | final_response | 只允许 `{"artifact": key}`；key 必须在 artifacts 池内（含内置条目）；删除写入步骤后 entry 不可达成功类终态路径 |
 | outputs | 条目名非空唯一、不得为 `step_response` 且不得以 `.step_response` 结尾；format 必须是合法结构声明对象；条目级 `via` / `routing` 与字符串 `origin` 拒收 |
 | format | `type` 六种；enum 值非空不重复；number `min ≤ max`；string `max_length` 为正整数；list `items` 必填且元素类型只允许四种标量，条件值按其元素类型检查 |
@@ -1123,7 +1145,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是正整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
 | 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板必须显式声明 `final_response`；loop_count_detector 的 `limit` 与模板级 `max_parallel` 必须是正整数；其余约束见 §4.4 |
-| 子模板 | `sub_template` 步骤的引用、输入映射与引用链在写入时检查；`extra_inputs` 可选择调用方可见的产物，不要求被引用模板声明同名输入；展开后的步骤和规则没有固定数量上限；更新被引用模板会复检父模板，删除被引用模板会返回引用位置并拒绝删除 |
+| 子模板 | `sub_template` 步骤的引用、输入映射与引用链在写入时检查；`extra_inputs` 可选择调用方可见的产物，不要求被引用模板声明同名输入，`extra_input_titles` 使用同一组 key；展开后的步骤和规则没有固定数量上限；更新被引用模板会复检父模板，删除被引用模板会返回引用位置并拒绝删除 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
 | 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
@@ -1146,6 +1168,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
       "provider": "opencode", "agent": "clara",
       "config": "请审查方案，给出结论。",
       "extra_inputs": ["plan"],
+      "extra_input_titles": {"plan": "Implementation plan"},
       "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}],
       "routing": [
         {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": "archer"},
@@ -1156,7 +1179,11 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     "cody": {
       "provider": "opencode", "agent": "cody",
       "extra_inputs": ["plan", "clara_code_review.step_response"],
-      "config": "「输入信息」给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若含代码审查意见，请按意见修改代码。",
+      "extra_input_titles": {
+        "plan": "Implementation plan",
+        "clara_code_review.step_response": "Code review"
+      },
+      "config": "Read the implementation plan and complete the requested work. Apply the code review if it is present.",
       "routing": [{"when": true, "to": "clara_code_review"}]
     },
     "clara_code_review": {
@@ -1187,6 +1214,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     "manual_review": {
       "provider": "opencode", "agent": "saber",
       "extra_inputs": ["plan"],
+      "extra_input_titles": {"plan": "Implementation plan"},
       "config": "本次工作流已停止自动推进，进入人工确认环节。请汇总当前各步骤进展、已有方案与需人工确认的事项，输出情况说明。",
       "routing": [{"when": true, "to": "end"}]
     }
@@ -1223,14 +1251,15 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   "steps": {
     "brief": {"provider": "…", "agent": "archer", "config": "请把用户诉求整理成候选方案任务书。",
               "routing": [{"when": true, "to": ["plan_a", "plan_b"]}]},
-    "plan_a": {"provider": "…", "agent": "cody", "extra_inputs": ["brief.step_response"], "config": "请依据「输入信息」中 brief 执行输出的任务书，从稳妥实现的角度产出候选方案。",
+    "plan_a": {"provider": "…", "agent": "cody", "extra_inputs": ["brief.step_response"], "extra_input_titles": {"brief.step_response": "Planning brief"}, "config": "Use the planning brief to prepare a conservative proposal.",
                "outputs": [{"name": "proposal_a", "format": {"type": "string"}}],
                "routing": [{"when": true, "to": "judge"}]},
-    "plan_b": {"provider": "…", "agent": "faker", "extra_inputs": ["brief.step_response"], "config": "请依据「输入信息」中 brief 执行输出的任务书，从大胆构想的角度产出候选方案。",
+    "plan_b": {"provider": "…", "agent": "faker", "extra_inputs": ["brief.step_response"], "extra_input_titles": {"brief.step_response": "Planning brief"}, "config": "Use the planning brief to prepare an alternative proposal.",
                "outputs": [{"name": "proposal_b", "format": {"type": "string"}}],
                "routing": [{"when": true, "to": "judge"}]},
     "judge": {"provider": "…", "agent": "clara", "extra_inputs": ["proposal_a", "proposal_b"],
-              "config": "「输入信息」是两个候选方案，请评估并选出最优方案。",
+              "extra_input_titles": {"proposal_a": "Proposal A", "proposal_b": "Proposal B"},
+              "config": "Compare the two proposals and select the better one.",
               "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}},
                           {"name": "chosen", "format": {"type": "string"}}],
               "routing": [
@@ -1267,7 +1296,7 @@ manual_review）。业务收尾 manual_review 完成即成功收尾。
                    "routing": [{"when": true, "to": "summarize"}]},
     "compliance_review": {"provider": "…", "agent": "clara", "config": "请做合规审查。",
                           "routing": [{"when": true, "to": "summarize"}]},
-    "summarize": {"provider": "…", "agent": "hoster", "config": "「输入信息」是各专项检查结果，请汇总。",
+    "summarize": {"provider": "…", "agent": "hoster", "config": "Summarize the available review results.",
                   "outputs": [{"name": "final", "format": {"type": "string"}}]}
   }
 }
