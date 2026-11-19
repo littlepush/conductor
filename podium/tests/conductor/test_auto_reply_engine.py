@@ -4,11 +4,11 @@ Coverage: the reply budget cycle (text + count + 1 while below max, empty text +
 reset at the limit), max_reply_count = 0, two instances counting independently,
 a detour keeping the count, a fresh turn starting from zero, a continuation
 turn inheriting the count along the chain, only completed records restoring the
-count, both built-in artifact entries (including the empty step_response
-overwrite), the downstream reads of the reply text (default always on every
-re-entry, explicit once per written value, the empty limit value readable),
-the serialized read-compute-write of parallel entries, and the
-artifact size cap.
+count, both built-in artifact entries after every completion (the reply text
+and the boolean true / empty overwrite and false), the downstream reads of the
+reply text (default always on every re-entry, explicit once per written value,
+the empty limit value readable by a human step), the serialized
+read-compute-write of parallel entries, and the artifact size cap.
 """
 
 from __future__ import annotations
@@ -119,6 +119,54 @@ async def gate_records(store: Store, turn_id: str, step_id: str = "gate") -> lis
         assert [r["record_type"] for r in records] == ["builtin_completed"]
         payloads.append(records[0]["payload"])
     return payloads
+
+
+async def wait_gate_artifact_pair(store: Store, turn_id: str, completion: int) -> tuple[dict, dict]:
+    """Poll until the gate step's `completion`-th job committed both built-in
+    artifact entries, then return (step_response row, auto_reply row)."""
+    for _ in range(500):
+        jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "gate"]
+        if len(jobs) >= completion:
+            job = jobs[completion - 1]
+            response_row = await store.get_artifact(turn_id, "gate.step_response")
+            boolean_row = await store.get_artifact(turn_id, "gate.auto_reply")
+            if (
+                response_row is not None
+                and boolean_row is not None
+                and response_row["job_id"] == job["job_id"]
+                and boolean_row["job_id"] == job["job_id"]
+            ):
+                return response_row, boolean_row
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"gate completion {completion} did not commit both built-in entries")
+
+
+async def resolve_waiting_human(
+    store: Store, engine: Engine, turn_id: str, session_id: str, text: str
+) -> dict:
+    """Wait for the template-declared human step's wait, then answer it with one text."""
+    for _ in range(500):
+        job = await store.get_waiting_human_job(turn_id)
+        if job is not None and engine.has_human_waiter(turn_id):
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("the human step did not enter waiting state")
+    assert await store.complete_human_job(job["job_id"], finished_at=now_ts())
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id=session_id,
+        message_id=f"human_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": text}],
+        content_text=text,
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id=job["job_id"],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": text})
+    return job
 
 
 @pytest.mark.asyncio
@@ -457,9 +505,11 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
     """The default (always) consume lets every re-entry read the current reply text.
 
     Flow per GitLab #276: review --rework--> gate --true--> review ... gate
-    --false--> confirm. The review step reads gate.step_response; each re-entry
-    sees the reply text, and after the limit entry the confirm step receives
-    the recorded empty string (present, but not the previous reply).
+    --false--> confirm (a human step). The review step reads gate.step_response;
+    each re-entry sees the reply text, every completion writes both built-in
+    entries (the boolean true included), and after the limit entry the human
+    step receives the recorded empty string (present, but not the previous
+    reply).
     """
     turn_id = new_turn_id()
     await make_turn(store, "s_read", turn_id)
@@ -485,7 +535,7 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
             },
             "gate": auto_reply_step(2, "review", "confirm"),
             "confirm": {
-                "provider": "fake",
+                "type": "human",
                 "config": "confirm with a human",
                 "extra_inputs": ["gate.step_response"],
                 "extra_input_titles": {"gate.step_response": "Auto reply"},
@@ -493,23 +543,48 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
             },
         },
     }
-    runner_holder: dict = {}
-
-    def setup(runner) -> None:
-        runner.script(
-            "step",
-            "review",
-            (["first round"], "completed"),
-            (["second round"], "completed"),
-            (["third round"], "completed"),
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
+    runner.script(
+        "step",
+        "review",
+        (["first round"], "completed"),
+        (["second round"], "completed"),
+        (["third round"], "completed"),
+    )
+    task = asyncio.create_task(
+        engine.run_turn(
+            turn_id=turn_id,
+            session_id="s_read",
+            template=template,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "x"}],
+            default_provider="fake",
         )
-        runner_holder["runner"] = runner
+    )
+    try:
+        # Both successful completions write the reply text and the boolean true
+        for completion in (1, 2):
+            response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, completion)
+            assert response_row["content"] == REPLY_TEXT
+            assert json.loads(boolean_row["content"]) is True
+        # The limit completion overwrites both entries with the empty text / false
+        response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, 3)
+        assert response_row["content"] == ""
+        assert json.loads(boolean_row["content"]) is False
 
-    await run(store, turn_id, "s_read", template, setup=setup)
+        # The false branch reached the human step; its banner snapshot carries
+        # the recorded empty string (the input is present, the old text is not).
+        confirm_job = await resolve_waiting_human(store, engine, turn_id, "s_read", "ack")
+        await asyncio.wait_for(task, 10)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
 
-    runner = runner_holder["runner"]
     review_prompts = [
         e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "review"
     ]
@@ -519,16 +594,10 @@ async def test_auto_reply_reply_text_is_read_back_on_each_reentry(store) -> None
     for prompt in review_prompts[1:]:
         assert f"# Additional Input: Auto reply\n{REPLY_TEXT}" in prompt
 
-    # The limit entry's empty string is the recorded result the human step receives:
-    # the input is present, and the previous reply text is gone.
-    confirm_prompt = next(
-        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "confirm"
-    )
-    assert "# Additional Input: Auto reply\n" in confirm_prompt
-    assert REPLY_TEXT not in confirm_prompt
-    confirm_job = next(
-        j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "confirm"
-    )
+    banner = json.loads(confirm_job["waiting_request_json"])
+    assert banner["inputs"] == [
+        {"name": "gate.step_response", "content": "", "prompt_title": "Auto reply"}
+    ]
     assert json.loads(confirm_job["inputs_json"]) == [
         {"name": "gate.step_response", "present": True, "prompt_title": "Auto reply"}
     ]
@@ -542,7 +611,7 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
     consumes it: reader_b, running before the next gate completion, sees no
     value. Each gate completion overwrites the entry and re-arms it, so
     reader_a's next entry reads the new value once; after the limit entry the
-    recorded empty string is readable exactly once, too.
+    recorded empty string is readable exactly once by the human step, too.
     """
     turn_id = new_turn_id()
     await make_turn(store, "s_once_read", turn_id)
@@ -568,7 +637,7 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
                 "routing": [{"when": True, "to": "gate"}],
             },
             "confirm": {
-                "provider": "fake",
+                "type": "human",
                 "config": "confirm with a human",
                 "extra_inputs": ["gate.step_response"],
                 "extra_input_titles": {"gate.step_response": "Auto reply"},
@@ -576,22 +645,39 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
             },
         },
     }
-    runner_holder: dict = {}
-
-    def setup(runner) -> None:
-        runner.script(
-            "step", "reader_a", (["reading a1"], "completed"), (["reading a2"], "completed")
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
+    runner.script("step", "reader_a", (["reading a1"], "completed"), (["reading a2"], "completed"))
+    runner.script("step", "reader_b", (["reading b1"], "completed"), (["reading b2"], "completed"))
+    task = asyncio.create_task(
+        engine.run_turn(
+            turn_id=turn_id,
+            session_id="s_once_read",
+            template=template,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "x"}],
+            default_provider="fake",
         )
-        runner.script(
-            "step", "reader_b", (["reading b1"], "completed"), (["reading b2"], "completed")
-        )
-        runner_holder["runner"] = runner
+    )
+    try:
+        # Every completion commits both built-in entries: reply text + boolean
+        # true twice, then the empty text + false of the limit entry.
+        expected = [(REPLY_TEXT, True), (REPLY_TEXT, True), ("", False)]
+        for completion, (text, boolean) in enumerate(expected, start=1):
+            response_row, boolean_row = await wait_gate_artifact_pair(store, turn_id, completion)
+            assert response_row["content"] == text
+            assert json.loads(boolean_row["content"]) is boolean
 
-    await run(store, turn_id, "s_once_read", template, setup=setup)
+        confirm_job = await resolve_waiting_human(store, engine, turn_id, "s_once_read", "ack")
+        await asyncio.wait_for(task, 10)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
 
-    runner = runner_holder["runner"]
     reader_a_prompts = [
         e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "reader_a"
     ]
@@ -613,10 +699,10 @@ async def test_auto_reply_step_response_consume_once_follows_the_read_rules(stor
     ] * 2
 
     # The limit entry's empty string re-armed the entry: the human step's single
-    # read is present (and carries no old reply text).
-    confirm_job = next(j for j in jobs if j["step_id"] == "confirm")
-    assert json.loads(confirm_job["inputs_json"]) == [
-        {"name": "gate.step_response", "present": True, "prompt_title": "Auto reply"}
+    # read is present with the empty content (and no old reply text).
+    banner = json.loads(confirm_job["waiting_request_json"])
+    assert banner["inputs"] == [
+        {"name": "gate.step_response", "content": "", "prompt_title": "Auto reply"}
     ]
 
 
