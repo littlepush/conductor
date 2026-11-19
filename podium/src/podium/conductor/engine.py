@@ -94,6 +94,9 @@ from podium.conductor.subtemplate import (
     rewrite_sub_template,
 )
 from podium.conductor.templates import (
+    AUTO_REPLY_ENTRY,
+    AUTO_REPLY_KEY,
+    AUTO_REPLY_TYPE,
     BUILTIN_RESPONSE_KEY_SUFFIX,
     DEFAULT_MAX_PARALLEL,
     DETECTOR_LOOP_ENTRY,
@@ -1682,6 +1685,111 @@ class Engine:
                         chain_turn_ids=chain,
                     )
                     extracted_output = {DETECTOR_LOOP_ENTRY: reached}
+                elif steps[current_step].get("type") == AUTO_REPLY_TYPE:
+                    # ---- auto-reply (GitLab #276, templates.md §4.4.4):
+                    # synchronous engine-side evaluation, no provider / agent /
+                    # formatter resource. The reply count is read back from the
+                    # newest completed record of this step instance on the
+                    # continuation chain; the job row, its builtin_completed
+                    # record and the two built-in entries (<step>.step_response
+                    # + the boolean <step>.auto_reply) commit in ONE
+                    # transaction, so parallel entries of the same instance are
+                    # serialized and none of them computes from a stale count.
+                    # Routing follows the same table evaluation as any step ----
+                    step = steps[current_step]
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
+                    job_id = new_job_id()
+                    now = now_ts()
+                    max_reply_count = int(step["max_reply_count"])
+                    auto_reply_content = str(step["auto_reply_content"])
+                    # The built-in step_response entry is written inside the
+                    # completion transaction, so the same size cap as
+                    # write_artifact is enforced up front (an overflow fails
+                    # the branch exactly like the shared completion path).
+                    content_bytes = len(auto_reply_content.encode("utf-8"))
+                    if (
+                        artifacts_mod.MAX_ARTIFACT_BYTES is not None
+                        and content_bytes > artifacts_mod.MAX_ARTIFACT_BYTES
+                    ):
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=(
+                                "failed",
+                                "artifact_overflow",
+                                f"artifact {current_step}.step_response content is too large:"
+                                f" {content_bytes} bytes, the configured artifact limit is"
+                                f" {artifacts_mod.MAX_ARTIFACT_BYTES} bytes",
+                            ),
+                        )
+                    async with job_position.reserve(current_step) as reservation:
+                        outcome = await self._store.insert_auto_reply_completion(
+                            job={
+                                "job_id": job_id,
+                                "turn_id": turn_id,
+                                "session_id": session_id,
+                                "kind": "step",
+                                "step_id": current_step,
+                                "iteration": iterations[current_step],
+                                "seq": reservation.seq,
+                                "provider": AUTO_REPLY_TYPE,
+                                "agent": None,
+                                "workdir": workdir,
+                                "conversation": current_step,
+                                "thought_level": None,
+                                "model": None,
+                                "prompt_json": json.dumps(
+                                    [
+                                        {
+                                            "type": "text",
+                                            "text": f"auto_reply: max {max_reply_count}"
+                                            " replies allowed",
+                                        }
+                                    ],
+                                    ensure_ascii=False,
+                                ),
+                                "status": "completed",
+                                "created_at": now,
+                                "wait_kind": None,
+                                "waiting_request_json": None,
+                                "attempt_no": None,
+                                "previous_job_id": None,
+                                "inputs_json": json.dumps(
+                                    [
+                                        {
+                                            "max_reply_count": max_reply_count,
+                                            "auto_reply_content": auto_reply_content,
+                                        }
+                                    ],
+                                    ensure_ascii=False,
+                                ),
+                                "step_type": AUTO_REPLY_TYPE,
+                            },
+                            chain_turn_ids=chain,
+                            step_id=current_step,
+                            response_name=f"{current_step}{BUILTIN_RESPONSE_KEY_SUFFIX}",
+                            boolean_name=f"{current_step}{AUTO_REPLY_KEY}",
+                            step_response_consume=(step.get("step_response") or {}).get(
+                                "consume", "always"
+                            ),
+                            max_reply_count=max_reply_count,
+                            auto_reply_content=auto_reply_content,
+                        )
+                        reservation.commit()
+                    await self._publish_job_frame(job_id)
+                    # Entry backfill mark (same as the other step kinds: the job row exists)
+                    await _mark_entered(item, merged_ids)
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    status = "completed"
+                    prev_output = outcome["step_response"]
+                    # The routing boolean for the table evaluation (the same
+                    # extracted-value shape the detector uses for `loop`)
+                    extracted_output = {AUTO_REPLY_ENTRY: outcome["auto_reply"]}
                 elif steps[current_step].get("type") == SUB_TEMPLATE_TYPE:
                     # ---- sub-template call entry (the parent step starts one
                     # call of the referenced template): resolve the call
@@ -3537,7 +3645,11 @@ class Engine:
         # submitted text) is written as the reserved <step_id>.step_response
         # string artifact — its consume setting defaults to always. Any step is referenceable
         # downstream without declaring an output entry.
-        if prev_output:
+        # An auto_reply step is the exception: its step_response (possibly the
+        # empty string, which must still overwrite the previous reply) was
+        # committed with the job record in one transaction, so the shared write
+        # must not repeat it.
+        if prev_output and step.get("type") != AUTO_REPLY_TYPE:
             try:
                 await artifacts_mod.write_artifact(
                     self._store,

@@ -134,14 +134,14 @@ EXECUTION_RECORD_TYPES = frozenset(
 
 # The template step kinds (the jobs.step_type domain written at job creation).
 TEMPLATE_STEP_TYPES = frozenset(
-    {"agent", "human", "for_each", "loop_count_detector", "sub_template"}
+    {"agent", "human", "for_each", "loop_count_detector", "sub_template", "auto_reply"}
 )
 
 # The built-in step kinds: the engine evaluates them without a provider. A
 # builtin_completed record is the computation result of one of these, so its
-# step_type field accepts only these two (an agent or human step has no
+# step_type field accepts only these three (an agent or human step has no
 # engine-side computation to record).
-BUILTIN_STEP_TYPES = frozenset({"for_each", "loop_count_detector"})
+BUILTIN_STEP_TYPES = frozenset({"for_each", "loop_count_detector", "auto_reply"})
 
 
 def _validate_execution_payload(record_type: str, payload: Any) -> None:
@@ -1653,6 +1653,142 @@ class Store:
                 json.dumps(payload, ensure_ascii=False),
             ),
         )
+
+    async def _latest_auto_reply_count(
+        self, conn: aiosqlite.Connection, chain_turn_ids: list[str], step_id: str
+    ) -> int:
+        """The newest completed auto_reply count of one step instance on a continuation chain.
+
+        GitLab #276 (templates.md §4.4.4): the value is the replied_count_after
+        of the instance's most recently completed job's builtin_completed
+        record, ordered by the job's actual completion order (created_at, the
+        turn's job sequence as the same-moment tiebreaker); 0 when the instance
+        has no completed record on the chain. Call only inside a transaction
+        that serializes against other writes of the same instance.
+        """
+        if not chain_turn_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in chain_turn_ids)
+        async with conn.execute(
+            "SELECT r.payload_json FROM job_execution_records r"
+            " JOIN jobs j ON j.job_id = r.job_id"
+            f" WHERE j.turn_id IN ({placeholders}) AND j.step_id = ?"
+            " AND j.status = 'completed' AND r.record_type = 'builtin_completed'"
+            " ORDER BY j.created_at DESC, j.seq DESC LIMIT 1",
+            (*chain_turn_ids, step_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return 0
+        try:
+            payload = json.loads(row[0])
+        except (TypeError, json.JSONDecodeError):
+            return 0
+        if not isinstance(payload, dict) or payload.get("step_type") != "auto_reply":
+            return 0
+        count = (payload.get("output") or {}).get("replied_count_after")
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            return 0
+        return count
+
+    async def insert_auto_reply_completion(
+        self,
+        *,
+        job: dict[str, Any],
+        chain_turn_ids: list[str],
+        step_id: str,
+        response_name: str,
+        boolean_name: str,
+        step_response_consume: str,
+        max_reply_count: int,
+        auto_reply_content: str,
+    ) -> dict[str, Any]:
+        """Save one auto_reply step completion as a single serialized transaction.
+
+        GitLab #276 (templates.md §4.4.4): the count is read back from the
+        newest completed record of the same step instance on the continuation
+        chain inside the same transaction that writes the job row, its
+        builtin_completed record and the two built-in artifact entries
+        (<step_id>.step_response and the boolean <step_id>.auto_reply).
+        Entries of the same instance are serialized by this transaction, so no
+        two of them can compute from the same old count, and a failed write
+        leaves nothing behind; routing is evaluated only after the commit.
+
+        job carries the insert_job row fields except record_type /
+        record_payload (the record is composed here). Returns the computed
+        output values (step_response, auto_reply, replied_count_before,
+        replied_count_after).
+        """
+        async with self._atomic_write() as txn:
+            replied_before = await self._latest_auto_reply_count(txn, chain_turn_ids, step_id)
+            if replied_before < max_reply_count:
+                response_text = auto_reply_content
+                auto_reply = True
+                replied_after = replied_before + 1
+            else:
+                # The limit is reached: reply with an empty text and reset the
+                # count, so the next entry starts the budget over.
+                response_text = ""
+                auto_reply = False
+                replied_after = 0
+            record_payload = {
+                "step_type": "auto_reply",
+                "inputs": [
+                    {
+                        "max_reply_count": max_reply_count,
+                        "auto_reply_content": auto_reply_content,
+                    }
+                ],
+                "output": {
+                    "step_response": response_text,
+                    "auto_reply": auto_reply,
+                    "replied_count_before": replied_before,
+                    "replied_count_after": replied_after,
+                },
+            }
+            _validate_execution_payload("builtin_completed", record_payload)
+            await self._insert_job_row(conn=txn, **job)
+            await self._insert_execution_record_row(
+                conn=txn,
+                job_id=job["job_id"],
+                record_index=1,
+                record_type="builtin_completed",
+                payload=record_payload,
+                created_at=job["created_at"],
+            )
+            for artifact in (
+                {
+                    "turn_id": job["turn_id"],
+                    "session_id": job["session_id"],
+                    "name": response_name,
+                    "job_id": job["job_id"],
+                    "formatted": False,
+                    "format_json": None,
+                    "update_mode": "overwrite",
+                    "content": response_text,
+                    "created_at": job["created_at"],
+                    "consume": step_response_consume,
+                },
+                {
+                    "turn_id": job["turn_id"],
+                    "session_id": job["session_id"],
+                    "name": boolean_name,
+                    "job_id": job["job_id"],
+                    "formatted": True,
+                    "format_json": json.dumps({"type": "boolean"}),
+                    "update_mode": "overwrite",
+                    "content": json.dumps(auto_reply),
+                    "created_at": job["created_at"],
+                    "consume": "always",
+                },
+            ):
+                await self._upsert_artifact_row(conn=txn, **artifact)
+        return {
+            "step_response": response_text,
+            "auto_reply": auto_reply,
+            "replied_count_before": replied_before,
+            "replied_count_after": replied_after,
+        }
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         """Take the job row by id (None when absent)."""
