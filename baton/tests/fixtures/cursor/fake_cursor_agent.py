@@ -13,6 +13,7 @@
     error     result 的 error subtype 收尾
     crash     非零退出且无 result 事件（stdout 提前 EOF）
     hang      输出完中间事件后挂死（超时路径用；收到 SIGTERM 默认被杀）
+    silent    一个事件都不发直接挂死（首 token 无响应路径用，Issue #278）
 - --resume / --mode / --model 及其余 argv 原样写入 FAKE_ARGV_FILE 指定的
   文件（一行 JSON 数组），供测试断言 spawn 参数。
 """
@@ -53,6 +54,13 @@ def main() -> None:
 
     # 对齐真实 CLI：等 stdin 输入完成（prompt 经 stdin 下发）
     sys.stdin.read()
+
+    if scenario == "silent":
+        # 一个事件都不发、挂死直到被杀（首 token 无响应路径用，Issue #278）
+        import time
+
+        while True:
+            time.sleep(0.2)
 
     emit(
         {

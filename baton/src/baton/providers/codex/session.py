@@ -86,6 +86,11 @@ from baton.providers.human_request import (
     translate_codex_permission_answer,
     translate_codex_user_input_answer,
 )
+from baton.providers.no_response import (
+    NoResponsePolicy,
+    NoResponseTimeout,
+    NoResponseWatch,
+)
 
 logger = logging.getLogger("baton.codex.session")
 
@@ -141,10 +146,17 @@ class CodexAgentInfo:
 class CodexProvider:
     """codex 模式 provider：每 turn 一个 app-server 子进程（决策 6）。"""
 
-    def __init__(self, entry: ProviderEntry) -> None:
+    def __init__(
+        self,
+        entry: ProviderEntry,
+        *,
+        no_response: NoResponsePolicy | None = None,
+    ) -> None:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
+        # 无响应双计时（Issue #278）：server spawn 时下发，未传 = 关闭
+        self._no_response = no_response
 
     async def start(self) -> None:
         """启动自检：三层解析可执行文件。不 spawn 进程。
@@ -207,6 +219,7 @@ class CodexProvider:
             thought_level=thought_level,
             model=model,
             human_request_wait=human_request_wait,
+            no_response=self._no_response,
         )
         try:
             await session._establish(binding)  # noqa: SLF001 - 同模块内构建
@@ -252,6 +265,7 @@ class CodexSession:
         model: str | None = None,
         *,
         human_request_wait: bool = True,
+        no_response: NoResponsePolicy | None = None,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
@@ -264,6 +278,10 @@ class CodexSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # 无响应双计时（Issue #278）：spawn 未传时为 None = 关闭，行为不变。
+        # 当前轮的 watch 挂在 _no_response_watch 上，人工请求决定送达时据此续表
+        self._no_response = no_response
+        self._no_response_watch: NoResponseWatch | None = None
         # thread/start 应答里的会话初始 model / 档位（能力摘要与排障用）
         self._thread_info: dict = {}
         # 本 turn 的 codex turn id（turn/start 应答产生；取消时 turn/interrupt 用）
@@ -339,7 +357,11 @@ class CodexSession:
         返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
         幂等回绝）。
         """
-        return self._human_gate.resolve(request_id, action, choice, text, answers)
+        resolved = self._human_gate.resolve(request_id, action, choice, text, answers)
+        if resolved and self._no_response_watch is not None:
+            # 决定送达即恢复计时（挂起期间 watch 已暂停，这里把决定当活动续表）
+            self._no_response_watch.note_activity()
+        return resolved
 
     # ---- 会话建立 ----
 
@@ -576,9 +598,17 @@ class CodexSession:
 
         if failure is not None:
             recoverable = isinstance(failure, ConnectionError)
+            # 无响应超时是独立错误码（Issue #278）：诊断时能与普通 agent 错误
+            # 区分开（message 写明是首 token 还是事件间隔超时）
+            if isinstance(failure, NoResponseTimeout):
+                code = "agent_no_response"
+            elif recoverable:
+                code = "agent_connection_lost"
+            else:
+                code = "agent_error"
             yield self._error_event(
                 turn,
-                code="agent_connection_lost" if recoverable else "agent_error",
+                code=code,
                 message=str(failure),
                 recoverable=recoverable,
             )
@@ -627,6 +657,12 @@ class CodexSession:
         async_items: list[dict] = []
         interrupt_sent = False
         self._codex_turn_id = None
+        # 无响应双计时（Issue #278）：每个 codex 轮一个 watch（异步提问的接续
+        # 轮各拿各的首 token 窗口）；挂到 self 上，人工请求决定送达时据此续表。
+        # turn/start 往返本身是快应答（生成事件走通知流），计时窗口覆盖其后的
+        # 帧流；start 等待期间不计时（与旧行为一致）
+        watch = NoResponseWatch(self._no_response)
+        self._no_response_watch = watch
         # turn/start 带降级梯子（原样 → 去 effort → 去 model）：被拒时
         # 逐层去掉重试；全部候选被拒或连接丢失走 send 被拒的既有路径
         # （error + 合成 turn_finished），不向调用方传播异常
@@ -650,9 +686,18 @@ class CodexSession:
         self._codex_turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
 
         while failure is None:
-            # 人工请求通知优先（挂起中的 agent 在等这个决定）
+            # 无响应计时到点：按 error 收尾（上层 podium 走既有 error 判定切换
+            # 下一个 provider 候选）
+            expired = watch.expired()
+            if expired is not None:
+                failure = NoResponseTimeout(expired)
+                break
+            # 人工请求通知优先（挂起中的 agent 在等这个决定）；通知本身是活动，
+            # 之后 agent 挂起等人工 → 暂停计时
             notice = self._human_gate.take_notice()
             if notice is not None:
+                watch.note_activity()
+                watch.suspend()
                 yield self._human_request_event(notice, turn)
                 continue
             # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
@@ -673,6 +718,7 @@ class CodexSession:
                     continue
             else:
                 frame = self._queue.get_nowait()
+            watch.note_activity()
             method, frame_params = frame
             translated = translator.handle(method, frame_params)
             for update in translated.updates:

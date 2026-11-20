@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from baton.catalog import BinaryResolution, ProviderEntry, resolve_provider_binary
 from baton.providers.base import Provider
+from baton.providers.no_response import NoResponsePolicy
 
 
 @dataclass(frozen=True)
@@ -81,18 +82,27 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
     return InstallProbe(ok=True, detail=resolution.path, binary=resolution)
 
 
-def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) -> Provider:
+def build_provider(
+    entry: ProviderEntry,
+    *,
+    decline_mode_switch: bool = True,
+    no_response: NoResponsePolicy | None = None,
+) -> Provider:
     """按 catalog 条目构建 Provider 实例。
 
     decline_mode_switch（--decline-mode-switch，默认开启）只有 zcode 与 acp
     的实现引用：自动拒绝 ExitPlanMode 的模式切换审批反向请求；其余 provider
     传了也没有效果（静默忽略——cursor 无人工请求能力，codex / exec 未实测到
     该请求）。
+
+    no_response（Issue #278 无响应双计时，server spawn 时下发）只被 acp /
+    zcode / codex / cursor 四个流式适配器消费；exec 是一次性命令，总时长
+    已有条目级 timeout_seconds 上限，不叠加。
     """
     if entry.mode == "acp":
         from baton.providers.acp.session import AcpProvider
 
-        return AcpProvider(entry, decline_mode_switch=decline_mode_switch)
+        return AcpProvider(entry, decline_mode_switch=decline_mode_switch, no_response=no_response)
     if entry.mode == "exec":
         from baton.providers.exec_mode.runner import ExecProvider
 
@@ -100,15 +110,17 @@ def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) ->
     if entry.mode == "zcode":
         from baton.providers.zcode.session import ZcodeProvider
 
-        return ZcodeProvider(entry, decline_mode_switch=decline_mode_switch)
+        return ZcodeProvider(
+            entry, decline_mode_switch=decline_mode_switch, no_response=no_response
+        )
     if entry.mode == "cursor":
         from baton.providers.cursor.session import CursorProvider
 
-        return CursorProvider(entry)
+        return CursorProvider(entry, no_response=no_response)
     if entry.mode == "codex":
         from baton.providers.codex.session import CodexProvider
 
-        return CodexProvider(entry)
+        return CodexProvider(entry, no_response=no_response)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"mode={entry.mode} for provider {entry.name} is not supported")

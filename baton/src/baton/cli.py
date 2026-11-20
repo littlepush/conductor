@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import re
 
 from baton import __version__
@@ -44,6 +45,19 @@ def _conversation_value(value: str) -> str:
             f"{CONVERSATION_PATTERN.pattern}, main means the main slot)"
         )
     return value
+
+
+def _timeout_seconds_value(value: str) -> float:
+    """--first-token-timeout / --event-gap-timeout 取值校验（正的秒数）。"""
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = -1.0
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError(
+            f"invalid timeout value: {value!r} (must be a positive number of seconds)"
+        )
+    return seconds
 
 
 def _bool_value(value: str) -> bool:
@@ -172,6 +186,24 @@ def build_parser() -> argparse.ArgumentParser:
                 "--decline-mode-switch=false to restore manual approval; "
                 "affects zcode and acp providers such as kimi, other "
                 "providers ignore it)",
+            )
+            sub.add_argument(
+                "--first-token-timeout",
+                type=_timeout_seconds_value,
+                default=None,
+                action=NoRepeatAction,
+                help="abort the turn when no provider activity arrives within "
+                "this many seconds of dispatch (first token timeout; Issue #278; "
+                "optional; omitted = no limit)",
+            )
+            sub.add_argument(
+                "--event-gap-timeout",
+                type=_timeout_seconds_value,
+                default=None,
+                action=NoRepeatAction,
+                help="abort the turn when no provider activity arrives for this "
+                "many seconds after the first event (event gap timeout; Issue "
+                "#278; optional; omitted = no limit)",
             )
             sub.set_defaults(func=run_entry)
         elif name == "probe":

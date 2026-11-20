@@ -57,6 +57,7 @@ from baton.providers.cursor.events import (
     CursorEventTranslator,
     TurnOutcome,
 )
+from baton.providers.no_response import NoResponsePolicy, NoResponseWatch
 from baton.providers.process_io import drain_stderr_lines
 from baton.turn import _preexec_set_pdeathsig
 
@@ -89,10 +90,17 @@ class CursorAgentInfo:
 class CursorProvider:
     """cursor 模式 provider：每 turn 一个 print 进程（spawn 在 prompt 内）。"""
 
-    def __init__(self, entry: ProviderEntry) -> None:
+    def __init__(
+        self,
+        entry: ProviderEntry,
+        *,
+        no_response: NoResponsePolicy | None = None,
+    ) -> None:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
+        # 无响应双计时（Issue #278）：server spawn 时下发，未传 = 关闭
+        self._no_response = no_response
 
     async def start(self) -> None:
         """启动自检：三层解析可执行文件。不 spawn 进程。
@@ -137,6 +145,7 @@ class CursorProvider:
             resume_session_id=binding.agent_session_id if binding is not None else None,
             mode=agent,
             model=model,
+            no_response=self._no_response,
         )
         if thought_level:
             session.thought_level_apply_error = (
@@ -166,6 +175,7 @@ class CursorSession:
         resume_session_id: str | None = None,
         mode: str | None = None,
         model: str | None = None,
+        no_response: NoResponsePolicy | None = None,
     ) -> None:
         self._entry = entry
         self._workdir = workdir
@@ -183,6 +193,8 @@ class CursorSession:
         self.thought_level_apply_error: str | None = None
         # model 无运行时校验通道（print 模式不回显生效结果），不预置降级
         self.model_apply_error: str | None = None
+        # 无响应双计时（Issue #278）：spawn 未传时为 None = 关闭，行为不变
+        self._no_response = no_response
         self._agent_info = CursorAgentInfo()
 
     # ---- 属性 ----
@@ -260,12 +272,29 @@ class CursorSession:
         terminal: TurnOutcome | None = None
         failure: str | None = None
         timed_out = False
+        # 无响应双计时（Issue #278）：print 通道一 turn 一进程，一个 watch 覆盖
+        # 整轮；到点走整轮超时同一条杀进程收尾路径
+        watch = NoResponseWatch(self._no_response)
+        no_response_reason: str | None = None
         try:
             while True:
+                expired = watch.expired()
+                if expired is not None:
+                    timed_out = True
+                    no_response_reason = expired
+                    self._kill()
+                    break
                 get_task = asyncio.create_task(queue.get())
+                # 等待时长被整轮截止与无响应计时中较早的一个限制：本循环
+                # 不做短轮询（acp / zcode / codex 是 0.05 秒轮询，天然反复
+                # 检查计时），不限的话静默进程要等到整轮 3600 秒上限才醒
+                wait_timeout = max(0.05, deadline - time.monotonic())
+                until_expiry = watch.seconds_until_expiry()
+                if until_expiry is not None:
+                    wait_timeout = max(0.05, min(wait_timeout, until_expiry))
                 done, _ = await asyncio.wait(
                     {get_task, pending_wait},
-                    timeout=max(0.05, deadline - time.monotonic()),
+                    timeout=wait_timeout,
                     return_when=asyncio.FIRST_COMPLETED,
                 )
                 if get_task not in done:
@@ -283,6 +312,14 @@ class CursorSession:
                         if terminal is None and translator.last_outcome is not None:
                             terminal = translator.last_outcome
                         break
+                    # 等待到点：先看是不是无响应计时（等待时长被它限制过），
+                    # 是则按无响应收尾；否则才是整轮 3600 秒上限
+                    expired = watch.expired()
+                    if expired is not None:
+                        timed_out = True
+                        no_response_reason = expired
+                        self._kill()
+                        break
                     # 超时：杀进程，收循环随 EOF 收尾
                     timed_out = True
                     self._kill()
@@ -291,6 +328,7 @@ class CursorSession:
                 if item is None:
                     # stdout EOF（result 已处理则正常路径退出）
                     break
+                watch.note_activity()
                 for event in self._feed(translator, normalizer, item, turn):
                     yield event
                 if terminal is None and translator.last_outcome is not None:
@@ -322,7 +360,16 @@ class CursorSession:
                     code="agent_turn_failed",
                     message=terminal.error_message or "cursor turn failed",
                 )
-        if timed_out:
+        if no_response_reason is not None:
+            # 无响应超时是独立错误码（Issue #278）：message 写明是首 token 还是
+            # 事件间隔超时，与整轮 3600 秒上限的 agent_timeout 区分开
+            stop_reason = "error"
+            yield self._error_event(
+                turn,
+                code="agent_no_response",
+                message=no_response_reason,
+            )
+        elif timed_out:
             stop_reason = "error"
             yield self._error_event(
                 turn,

@@ -57,6 +57,11 @@ from baton.providers.human_request import (
     translate_zcode_permission_answer,
     translate_zcode_user_input_answer,
 )
+from baton.providers.no_response import (
+    NoResponsePolicy,
+    NoResponseTimeout,
+    NoResponseWatch,
+)
 from baton.providers.zcode.account import coding_plan_request_auth
 from baton.providers.zcode.disk_models import _default_home
 from baton.providers.zcode.events import TurnOutcome, ZcodeEventTranslator
@@ -148,13 +153,21 @@ class ZcodeAgentInfo:
 class ZcodeProvider:
     """zcode 模式 provider：每 turn 一个 app-server 子进程（决策 6）。"""
 
-    def __init__(self, entry: ProviderEntry, *, decline_mode_switch: bool = True) -> None:
+    def __init__(
+        self,
+        entry: ProviderEntry,
+        *,
+        decline_mode_switch: bool = True,
+        no_response: NoResponsePolicy | None = None,
+    ) -> None:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
         # 模式切换审批自动拒绝（--decline-mode-switch，默认开启）：ExitPlanMode
         # 的反向请求在挂起前被直接拒绝，不上报人工请求
         self._decline_mode_switch = decline_mode_switch
+        # 无响应双计时（Issue #278）：server spawn 时下发，未传 = 关闭
+        self._no_response = no_response
         # 启动链路解析器（实例属性：测试注入假后端时替换，生产用模块实现）
         self._resolve = resolve_launch
 
@@ -210,6 +223,7 @@ class ZcodeProvider:
             human_request_wait=human_request_wait,
             cli_version=launch.cli_version,
             decline_mode_switch=self._decline_mode_switch,
+            no_response=self._no_response,
         )
         try:
             await session._establish(launch, binding)  # noqa: SLF001 - 同模块内构建
@@ -325,6 +339,7 @@ class ZcodeSession:
         human_request_wait: bool = True,
         cli_version: str | None = None,
         decline_mode_switch: bool = True,
+        no_response: NoResponsePolicy | None = None,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
@@ -338,6 +353,10 @@ class ZcodeSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # 无响应双计时（Issue #278）：spawn 未传时为 None = 关闭，行为不变。
+        # 当前轮的 watch 挂在 _no_response_watch 上，人工请求决定送达时据此续表
+        self._no_response = no_response
+        self._no_response_watch: NoResponseWatch | None = None
         self._create_result: dict = {}
         # resume 时从 session/read 读到的初始标题（None = 无可上报）
         self._initial_title: dict | None = None
@@ -454,7 +473,11 @@ class ZcodeSession:
         answers 是多问题请求的逐问答案（{choice, text} 对象数组）。返回 True
         表示找到了对应的挂起请求；False 表示找不到（迟到的决定，幂等回绝）。
         """
-        return self._human_gate.resolve(request_id, action, choice, text, answers)
+        resolved = self._human_gate.resolve(request_id, action, choice, text, answers)
+        if resolved and self._no_response_watch is not None:
+            # 决定送达即恢复计时（挂起期间 watch 已暂停，这里把决定当活动续表）
+            self._no_response_watch.note_activity()
+        return resolved
 
     # ---- 会话建立 ----
 
@@ -842,6 +865,10 @@ class ZcodeSession:
         turn_usage: dict | None = None
         terminal: TurnOutcome | None = None
         self._turn_active = True
+        # 无响应双计时（Issue #278）：一个 turn 一个 watch；挂到 self 上，
+        # 人工请求决定送达时据此续表
+        watch = NoResponseWatch(self._no_response)
+        self._no_response_watch = watch
         send_task = asyncio.create_task(
             self._rpc.request(
                 "session/send", {"sessionId": self.agent_session_id, "content": content}
@@ -849,15 +876,25 @@ class ZcodeSession:
         )
         try:
             while True:
+                # 无响应计时到点：按 error 收尾（上层 podium 走既有 error 判定
+                # 切换下一个 provider 候选）；在途请求由 finally 取消
+                expired = watch.expired()
+                if expired is not None:
+                    failure = NoResponseTimeout(expired)
+                    break
                 # 自动拒绝的 notice 优先上行（拦截点在反向请求回调里，经这条
                 # 中转进入事件流；逐条取，一次循环一条）
                 pending = self._take_pending_notice()
                 if pending is not None:
+                    watch.note_activity()
                     yield self._notice_event(pending, turn)
                     continue
-                # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
+                # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）；
+                # 通知本身是活动，之后 agent 挂起等人工 → 暂停计时
                 notice = self._human_gate.take_notice()
                 if notice is not None:
+                    watch.note_activity()
+                    watch.suspend()
                     yield self._human_request_event(notice, turn)
                     continue
                 # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
@@ -885,6 +922,7 @@ class ZcodeSession:
                         continue
                 else:
                     frame = self._queue.get_nowait()
+                watch.note_activity()
                 method, params = frame
                 if method != "session/event":
                     continue
@@ -933,9 +971,17 @@ class ZcodeSession:
                 )
         if failure is not None:
             recoverable = isinstance(failure, ConnectionError)
+            # 无响应超时是独立错误码（Issue #278）：诊断时能与普通 agent 错误
+            # 区分开（message 写明是首 token 还是事件间隔超时）
+            if isinstance(failure, NoResponseTimeout):
+                code = "agent_no_response"
+            elif recoverable:
+                code = "agent_connection_lost"
+            else:
+                code = "agent_error"
             yield self._error_event(
                 turn,
-                code="agent_connection_lost" if recoverable else "agent_error",
+                code=code,
                 message=str(failure),
                 recoverable=recoverable,
             )

@@ -77,6 +77,7 @@ from baton.protocol.prompt import validate_prompt_blocks
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
+from baton.providers.no_response import NoResponsePolicy
 from baton.providers.registry import build_provider, probe_install
 from baton.provision import config_layout_json
 from baton.skill_token import translate_prompt_blocks
@@ -507,6 +508,8 @@ async def run_main(
     model_cli: str | None = None,
     conversation_cli: str | None = None,
     decline_mode_switch: bool = True,
+    first_token_timeout_cli: float | None = None,
+    event_gap_timeout_cli: float | None = None,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -545,7 +548,14 @@ async def run_main(
     # 传输层鉴权（协议 v1「传输层鉴权」节）：spawn 注入的 turn 级令牌，WS 与 binding 共用
     auth_token = config_auth_token()
 
-    provider = build_provider(entry, decline_mode_switch=decline_mode_switch)
+    # 无响应双计时（Issue #278）：两个值都未传 = 关闭，行为与旧版一致
+    no_response = NoResponsePolicy(
+        first_token_seconds=first_token_timeout_cli,
+        event_gap_seconds=event_gap_timeout_cli,
+    )
+    provider = build_provider(
+        entry, decline_mode_switch=decline_mode_switch, no_response=no_response
+    )
     try:
         await provider.start()
     except StartupCheckError as exc:
@@ -939,6 +949,8 @@ def run_entry(args: argparse.Namespace) -> int:
             model_cli=getattr(args, "model", None),
             conversation_cli=getattr(args, "conversation", None),
             decline_mode_switch=getattr(args, "decline_mode_switch", True),
+            first_token_timeout_cli=getattr(args, "first_token_timeout", None),
+            event_gap_timeout_cli=getattr(args, "event_gap_timeout", None),
         )
     )
 

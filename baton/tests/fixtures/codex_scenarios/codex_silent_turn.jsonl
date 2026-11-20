@@ -1,0 +1,2 @@
+{"op": "thread", "id": "thread_fake_1"}
+{"op": "turn_script", "turns": [{"events": [], "wait_interrupt": true, "interrupt_events": []}]}
