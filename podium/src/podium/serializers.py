@@ -112,7 +112,7 @@ HUMAN_STEP_PROMPT_PLACEHOLDER = (
 
 # The fixed step kinds of the execution summary (the jobs.step_type domain plus
 # the formatter, which kind identifies with priority over step_type)
-_SUMMARY_STEP_TYPES = ("agent", "human", "for_each", "loop_count_detector")
+_SUMMARY_STEP_TYPES = ("agent", "human", "for_each", "loop_count_detector", "auto_reply")
 
 # The preview cap of the execution summary's text fields (160 Unicode code points)
 PREVIEW_MAX_CODEPOINTS = 160
@@ -156,9 +156,9 @@ def legacy_prompt_available(row: dict[str, Any]) -> bool:
         return False
     if row.get("step_id") == "_main":
         return False
-    if row.get("step_type") in ("human", "for_each", "loop_count_detector"):
+    if row.get("step_type") in ("human", "for_each", "loop_count_detector", "auto_reply"):
         return False
-    if row.get("provider") in ("for_each", "loop_count_detector"):
+    if row.get("provider") in ("for_each", "loop_count_detector", "auto_reply"):
         return False
     return prompt_json != HUMAN_STEP_PROMPT_PLACEHOLDER
 
@@ -395,7 +395,7 @@ def build_execution_summary(
             summary["answer_preview"] = None
             summary["answer_preview_truncated"] = False
         summary["outcome"] = _human_outcome(row, facts, waiting_payload)
-    elif summary["type"] in ("for_each", "loop_count_detector"):
+    elif summary["type"] in ("for_each", "loop_count_detector", "auto_reply"):
         builtin = facts["latest_builtin"]
         payload = builtin["payload"] if builtin is not None else {}
         inputs = payload.get("inputs")
@@ -408,11 +408,20 @@ def build_execution_summary(
             summary["index"] = output.get("index")
             summary["total"] = output.get("total")
             summary["has_item"] = output.get("has_item")
-        else:
+        elif summary["type"] == "loop_count_detector":
             summary["watch"] = source.get("watch")
             summary["limit"] = source.get("limit")
             summary["count"] = output.get("count")
             summary["reached"] = output.get("reached")
+        else:
+            # auto_reply (api §4.2c-1): the fact fields come only from the saved
+            # builtin_completed record; a missing record leaves them null, while
+            # an empty step_response is a recorded result and stays ""
+            summary["max_reply_count"] = source.get("max_reply_count")
+            summary["replied_count_before"] = output.get("replied_count_before")
+            summary["replied_count_after"] = output.get("replied_count_after")
+            summary["auto_reply"] = output.get("auto_reply")
+            summary["step_response"] = output.get("step_response")
     return summary
 
 

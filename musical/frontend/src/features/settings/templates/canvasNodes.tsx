@@ -25,7 +25,7 @@ import {
 import { collapsedSegmentIndices, nearestSegment, prepareSegmentDrag, segmentsOf, visiblePoints, type SegmentDrag } from "./pointRoute";
 
 import type { BranchDraft, StepDraft, TemplateDraft } from "./model";
-import { branchEdgeLabel, DETECTOR_LOOP_ENTRY, END_NODE_ID, stepTargetLine } from "./model";
+import { branchEdgeLabel, AUTO_REPLY_ENTRY, DETECTOR_LOOP_ENTRY, END_NODE_ID, stepTargetLine } from "./model";
 import { StepNode } from "./StepNode";
 import styles from "./canvasNodes.module.css";
 
@@ -102,15 +102,18 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   const { step, entry } = data;
   const isDetector = step.type === "loop_count_detector";
   const isForEach = step.type === "for_each";
+  const isAutoReply = step.type === "auto_reply";
   // 目标行（C/Step Node 定稿：provider · agent；providers 列表显示第一家与
   // 候选总数 ×N，见 model.stepTargetLine）
   const target = stepTargetLine(step);
-  // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章。
-  // detector（v4 #151）：判断输出是机制内置的布尔条目 loop，徽章固定渲染 loop
-  const enumEntry = isDetector || isForEach ? undefined : step.outputs.find((entry) => entry.format.type === "enum");
-  const contract = isDetector ? DETECTOR_LOOP_ENTRY : isForEach ? "has_item" : enumEntry ? enumEntry.name : null;
+  // Badge row (S3.3 final-art convention): first enum entry (routing signal) + remaining
+  // outputs; when neither exists, fall back to the in: input badge.
+  // detector (v4 #151): the verdict output is the built-in boolean entry loop, badge fixed to loop;
+  // auto_reply (Issue #276): badge fixed to the built-in boolean entry auto_reply
+  const enumEntry = isDetector || isForEach || isAutoReply ? undefined : step.outputs.find((entry) => entry.format.type === "enum");
+  const contract = isDetector ? DETECTOR_LOOP_ENTRY : isForEach ? "has_item" : isAutoReply ? AUTO_REPLY_ENTRY : enumEntry ? enumEntry.name : null;
   const artifact =
-    !isDetector && !isForEach && step.outputs.length > 0
+    !isDetector && !isForEach && !isAutoReply && step.outputs.length > 0
       ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}`
       : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];

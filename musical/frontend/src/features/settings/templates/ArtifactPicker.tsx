@@ -70,9 +70,11 @@ export function buildArtifactChoices(draft: TemplateDraft, excludeStepId: string
           ? "Current iteration index"
           : step?.type === "for_each" && suffix === "total"
             ? "Iteration total"
-            : step
-              ? `${readableSourceName(step.id)} · StepResponse`
-              : option.label;
+            : step?.type === "auto_reply" && suffix === "auto_reply"
+              ? `${readableSourceName(step.id)} · auto_reply`
+              : step
+                ? `${readableSourceName(step.id)} · StepResponse`
+                : option.label;
       choices.set(option.key, {
         key: option.key,
         label: option.label,

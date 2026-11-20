@@ -182,8 +182,8 @@ export interface Job {
   attempt_no: number | null;
   previous_job_id: string | null;
   /**
-   * 模板步骤类型（agent / human / for_each / loop_count_detector）。旧数据
-   * 该列为 null；formatter job 的 kind 即类型（恒 null）。旧服务端不发该字段
+   * 模板步骤类型（agent / human / for_each / loop_count_detector / auto_reply）。
+   * 旧数据该列为 null；formatter job 的 kind 即类型（恒 null）。旧服务端不发该字段
    * （undefined）。
    */
   step_type?: string | null;
@@ -244,11 +244,19 @@ export type ExecutionSummary =
       count: number | null;
       reached: boolean | null;
     })
+  | (ExecutionSummaryBase & {
+      type: "auto_reply";
+      max_reply_count: number | null;
+      replied_count_before: number | null;
+      replied_count_after: number | null;
+      auto_reply: boolean | null;
+      step_response: string | null;
+    })
   | (ExecutionSummaryBase & { type: "unknown" });
 
 /** 执行摘要公共字段。 */
 export interface ExecutionSummaryBase {
-  /** agent / formatter / human / for_each / loop_count_detector / unknown */
+  /** agent / formatter / human / for_each / loop_count_detector / auto_reply / unknown */
   type: string;
   /** recorded / legacy / unavailable */
   availability: string;

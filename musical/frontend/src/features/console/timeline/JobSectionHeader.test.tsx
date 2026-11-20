@@ -95,5 +95,9 @@ describe("JobSectionHeader 执行者展示（模板执行可见性）", () => {
     render(
       <JobSection header={headerNode(makeJob({ step_type: "loop_count_detector", provider: "loop_count_detector" }))} nodes={[]} renderNode={() => null} />);
     expect(screen.getByText("Loop count detector")).toBeTruthy();
+    unmount();
+    render(
+      <JobSection header={headerNode(makeJob({ step_type: "auto_reply", provider: "auto_reply" }))} nodes={[]} renderNode={() => null} />);
+    expect(screen.getByText("Auto reply")).toBeTruthy();
   });
 });

@@ -56,6 +56,7 @@ import {
   type NodeAlignmentGuides,
 } from "./canvasModel";
 import {
+  acceptsOutgoingRule,
   END_NODE_ID,
   newStepDraft,
   nextStepName,
@@ -1042,7 +1043,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (!connection.source || !connection.target || connection.source === connection.target) return;
     if (isTerminalNodeId(connection.source)) return;
     const sourceStep = draftRef.current.steps.find((step) => step.id === connection.source);
-    if (!sourceStep) return;
+    // The canvas drag-out entry must enforce the same shape as the rule panel:
+    // an auto_reply table holds exactly two rules, so further drag-outs are dropped.
+    if (!sourceStep || !acceptsOutgoingRule(sourceStep)) return;
     const signals = signalEntries(sourceStep);
     const uniqueEnum = signals.length === 1 && signals[0].kind === "enum" && (signals[0].enumValues?.length ?? 0) > 0
       ? signals[0]
@@ -1060,6 +1063,18 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       // 草稿 value 用字符串 "true"（RoutingAtom.value 是 string）；序列化时
       // typedOperand 按条目类型（boolean）转回 JSON 布尔
       when = { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] };
+    } else if (sourceStep.type === "auto_reply") {
+      // auto_reply drag-out default atom (Issue #276): the server accepts only
+      // the two single-condition auto_reply rules, so a dragged route defaults
+      // to the value not yet used — two drags produce the required
+      // auto_reply=true / auto_reply=false pair; the draft value is the string
+      // "true"/"false" (RoutingAtom.value is a string) and serialization
+      // converts it back to a JSON boolean via the signal type
+      const hasTrueBranch = sourceStep.routing.some(
+        (branch) => branch.when.kind === "conditions"
+          && branch.when.atoms.some((atom) => atom.output === "auto_reply" && atom.value === "true"),
+      );
+      when = { kind: "conditions", atoms: [{ output: "auto_reply", op: "match", value: hasTrueBranch ? "false" : "true", values: [] }] };
     } else if (uniqueEnum) {
       when = { kind: "conditions", atoms: [{ output: uniqueEnum.name, op: "match", value: uniqueEnum.enumValues![0], values: [] }] };
     } else if (sourceStep.routing.length === 0) {

@@ -504,6 +504,100 @@ describe("StepResponse consume control", () => {
   });
 });
 
+// auto_reply（Issue #276）：Basic 页签只有 Max reply count / Auto reply content /
+// StepResponse consume 三个控件（没有 I/O / Advanced 页签，没有 Instruction）。
+describe("auto reply 步骤（Issue #276）", () => {
+  /** 渲染步骤的 Basic 页签，点击 Type 下拉里 label 对应的选项。 */
+  function pickTypeOption(step: StepDraft, optionLabel: string, onPatchStep: (patch: Partial<StepDraft>) => void) {
+    render(
+      <StepInspector
+        draft={draftWith([step])}
+        step={step}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+    const typeTrigger = screen.getAllByRole("combobox")[0];
+    fireEvent.click(typeTrigger);
+    fireEvent.click(screen.getByRole("option", { name: optionLabel }));
+  }
+
+  function autoReplyStep(): StepDraft {
+    return {
+      ...stepDraft("reply_1"),
+      type: "auto_reply",
+      provider: undefined,
+      autoReply: { maxReplyCount: 2, content: "Ask again" },
+    };
+  }
+
+  it("只有 Basic 页签，渲染两个参数控件与 Consume 控件", () => {
+    const step = autoReplyStep();
+    render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
+      metadata={null} onPatchStep={() => undefined} onRemoveStep={() => undefined} />);
+    expect(screen.getByText("Basic")).toBeTruthy();
+    expect(screen.queryByText("I/O")).toBeNull();
+    expect(screen.queryByText("Advanced")).toBeNull();
+    expect(screen.getByText("Max reply count")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "max reply count" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "auto reply content" })).toBeTruthy();
+    const group = screen.getByRole("radiogroup", { name: "StepResponse consume mode" });
+    expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe("always");
+  });
+
+  it("Max reply count 接受 0，非法文本原样提交给服务端校验", () => {
+    const onPatchStep = vi.fn();
+    const step = autoReplyStep();
+    render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
+      metadata={null} onPatchStep={onPatchStep} onRemoveStep={() => undefined} />);
+    const input = screen.getByRole("textbox", { name: "max reply count" });
+    fireEvent.change(input, { target: { value: "0" } });
+    expect(onPatchStep).toHaveBeenLastCalledWith({ autoReply: { maxReplyCount: 0, content: "Ask again" } });
+    fireEvent.change(input, { target: { value: "many" } });
+    expect(onPatchStep).toHaveBeenLastCalledWith({ autoReply: { maxReplyCount: "many", content: "Ask again" } });
+  });
+
+  it("agent 步骤切成 auto reply：清理 agent 字段并初始化两个参数", () => {
+    const onPatchStep = vi.fn();
+    pickTypeOption(stepDraft("a"), "auto reply", onPatchStep);
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "auto_reply",
+      provider: undefined,
+      agent: null,
+      thoughtLevel: null,
+      model: null,
+      defaultValue: null,
+      detector: undefined,
+      autoReply: { maxReplyCount: 1, content: "" },
+    });
+  });
+
+  it("sub_template 切成 auto reply：确认弹窗提交同一套参数初始化", () => {
+    const onPatchStep = vi.fn();
+    const step: StepDraft = { ...stepDraft("a"), type: "sub_template", provider: undefined, templateRef: "Child" };
+    pickTypeOption(step, "auto reply", onPatchStep);
+    fireEvent.click(screen.getByRole("button", { name: "Change type" }));
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "auto_reply",
+      autoReply: { maxReplyCount: 1, content: "" },
+    });
+  });
+
+  it("auto reply 步骤的 consume 控件在 Basic 页签可编辑", () => {
+    const patch = vi.fn();
+    const step = { ...autoReplyStep(), stepResponseConsume: "once" as const };
+    render(<StepInspector draft={draftWith([step])} step={step} tab="basic" onTabChange={() => undefined}
+      metadata={null} onPatchStep={patch} onRemoveStep={() => undefined} />);
+    const group = screen.getByRole("radiogroup", { name: "StepResponse consume mode" });
+    expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe("once");
+    fireEvent.click(group.querySelectorAll("button")[0]);
+    expect(patch).toHaveBeenCalledWith({ stepResponseConsume: "always" });
+  });
+});
+
 describe("For each and item conversations", () => {
   it("shows the list selector and only the Basic tab for For each", () => {
     const plan = stepDraft("plan", [{ name: "todos", format: { type: "list", items: { type: "string" } }, updateMode: "overwrite" }]);

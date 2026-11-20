@@ -276,6 +276,80 @@ def test_builtin_summaries_carry_the_computation() -> None:
     assert set(unknown) == {"type", "availability"}
 
 
+def test_auto_reply_summary_reads_the_builtin_record() -> None:
+    """auto_reply exposes the recorded values: max count from the inputs entry,
+    the two counts / the boolean / the text from the output; a missing record
+    leaves every fact field null, and an empty step_response stays "" (a
+    recorded result, not unknown)."""
+    recorded = build_execution_summary(
+        agent_row(step_type="auto_reply", provider="auto_reply"),
+        recorded_facts(
+            revision=1,
+            latest_builtin={
+                "index": 1,
+                "payload": {
+                    "step_type": "auto_reply",
+                    "inputs": [{"max_reply_count": 2, "auto_reply_content": "ask again"}],
+                    "output": {
+                        "step_response": "ask again",
+                        "auto_reply": True,
+                        "replied_count_before": 1,
+                        "replied_count_after": 2,
+                    },
+                },
+            },
+        ),
+        availability="recorded",
+        legacy_hint_count=0,
+    )
+    assert recorded["type"] == "auto_reply"
+    assert recorded["availability"] == "recorded"
+    assert recorded["max_reply_count"] == 2
+    assert recorded["replied_count_before"] == 1
+    assert recorded["replied_count_after"] == 2
+    assert recorded["auto_reply"] is True
+    assert recorded["step_response"] == "ask again"
+    # The budget run out: the recorded empty text is served as "", never null
+    exhausted = build_execution_summary(
+        agent_row(step_type="auto_reply", provider="auto_reply"),
+        recorded_facts(
+            revision=1,
+            latest_builtin={
+                "index": 1,
+                "payload": {
+                    "step_type": "auto_reply",
+                    "inputs": [{"max_reply_count": 2, "auto_reply_content": "ask again"}],
+                    "output": {
+                        "step_response": "",
+                        "auto_reply": False,
+                        "replied_count_before": 2,
+                        "replied_count_after": 0,
+                    },
+                },
+            },
+        ),
+        availability="recorded",
+        legacy_hint_count=0,
+    )
+    assert exhausted["step_response"] == ""
+    assert exhausted["auto_reply"] is False
+    assert exhausted["replied_count_after"] == 0
+    # No record: the fact fields stay null (never 0 / false / "" for unknown)
+    missing = build_execution_summary(
+        agent_row(step_type="auto_reply", provider="auto_reply", status="failed"),
+        recorded_facts(revision=0, latest_builtin=None),
+        availability="unavailable",
+        legacy_hint_count=0,
+    )
+    assert missing["type"] == "auto_reply"
+    assert missing["availability"] == "unavailable"
+    assert missing["max_reply_count"] is None
+    assert missing["replied_count_before"] is None
+    assert missing["replied_count_after"] is None
+    assert missing["auto_reply"] is None
+    assert missing["step_response"] is None
+
+
 def test_formatter_summary_is_identified_by_kind() -> None:
     """The formatter is typed by its kind with priority over the step type."""
     row = agent_row(kind="formatter", step_type=None)

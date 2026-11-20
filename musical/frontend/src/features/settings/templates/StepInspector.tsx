@@ -67,6 +67,13 @@ function parseOptionalInt(text: string): number | string | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : text;
 }
 
+/** Max reply count parser: 0 is valid (the limit output is sent on the first entry). */
+function parseReplyCount(text: string): number | string | null {
+  if (text.trim() === "") return null;
+  const value = parseLosslessNumber(text);
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : text;
+}
+
 function parseOptionalPositiveNumber(text: string): number | string | null {
   if (text.trim() === "") return null;
   const value = parseLosslessNumber(text);
@@ -77,10 +84,11 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
   const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
+  const isAutoReply = step.type === "auto_reply";
 
   // 页签集按 type 显式分派（#138：detector 的 I/O 页签可见但空白就是这个借用式
   // 写法的疏漏——只吞内容没藏页签）；不可用页签回退 Basic
-  const tabs = isDetector ? DETECTOR_TABS : isHuman ? HUMAN_TABS : AGENT_TABS;
+  const tabs = isDetector || isAutoReply ? DETECTOR_TABS : isHuman ? HUMAN_TABS : AGENT_TABS;
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
 
   return (
@@ -97,7 +105,7 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
         {activeTab === "basic" && (
           <BasicTab {...context} draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
-        {activeTab === "io" && !isDetector && (
+        {activeTab === "io" && !isDetector && !isAutoReply && (
           <IoTab
             {...context}
             draft={draft}
@@ -107,7 +115,7 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, validat
             onPatchStep={onPatchStep}
           />
         )}
-        {activeTab === "advanced" && !isHuman && !isDetector && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
+        {activeTab === "advanced" && !isHuman && !isDetector && !isAutoReply && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
       {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只改本地草稿，SAVE 才落服务端 */}
@@ -158,6 +166,39 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
           onChange={(text) => onPatchStep({ detector: { ...detector, limit: parseOptionalInt(text) ?? "" } })}
           placeholder="3"
           ariaLabel="loop limit"
+        />
+      </Field>
+      <StepResponseConsume step={step} onPatchStep={onPatchStep} label="StepResponse consume" />
+    </>
+  );
+}
+
+/** Field group for the auto_reply step (templates.md §4.4.4; Issue #276):
+ * only the two author fields max_reply_count / auto_reply_content — routing
+ * always branches on the built-in boolean entry auto_reply (one target per
+ * rule). The reply text is a multi-line input reusing the Instruction
+ * PromptInput carrier with the "/" skill menu disabled (an auto_reply step
+ * binds no provider, so there are no skill candidates). */
+function AutoReplyFields({ step, onPatchStep }: { step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
+  const autoReply = step.autoReply ?? { maxReplyCount: 1, content: "" };
+  return (
+    <>
+      <Field label="Max reply count">
+        <Input
+          className={styles.box}
+          value={autoReply.maxReplyCount?.toString() ?? ""}
+          onChange={(text) => onPatchStep({ autoReply: { ...autoReply, maxReplyCount: parseReplyCount(text) } })}
+          placeholder="1"
+          ariaLabel="max reply count"
+        />
+      </Field>
+      <Field label="Auto reply content">
+        <PromptInput
+          value={autoReply.content}
+          onChange={(content) => onPatchStep({ autoReply: { ...autoReply, content } })}
+          ariaLabel="auto reply content"
+          providers={[]}
+          slashEnabled={false}
         />
       </Field>
       <StepResponseConsume step={step} onPatchStep={onPatchStep} label="StepResponse consume" />
@@ -226,6 +267,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
             { value: "human", label: "human" },
             { value: "loop_count_detector", label: "loop detector" },
             { value: "for_each", label: "for each" },
+            { value: "auto_reply", label: "auto reply" },
             { value: "sub_template", label: "Sub-template" },
           ]}
           onChange={(key) => {
@@ -254,14 +296,37 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
+              // auto_reply defaults (aligned with newStepDraft); values are kept
+              // when switching away — serialization writes these two keys only
+              // for the auto_reply type
+              autoReply: nextType === "auto_reply" ? (step.autoReply ?? { maxReplyCount: 1, content: "" }) : step.autoReply,
             });
           }}
         />
       </Field>
-      <ConfirmModal open={pendingType !== null} title="Change step type" confirmLabel="Change type" onClose={() => setPendingType(null)} onConfirm={() => pendingType && onPatchStep({ type: pendingType })}>
+      <ConfirmModal
+        open={pendingType !== null}
+        title="Change step type"
+        confirmLabel="Change type"
+        onClose={() => setPendingType(null)}
+        onConfirm={() => {
+          if (!pendingType) return;
+          // Same field initialization as the direct switch path above: the
+          // confirmed patch only carries {type}, so an auto_reply target
+          // would otherwise serialize without its two required parameters.
+          onPatchStep({
+            type: pendingType,
+            ...(pendingType === "auto_reply"
+              ? { autoReply: step.autoReply ?? { maxReplyCount: 1, content: "" } }
+              : {}),
+          });
+        }}
+      >
         Changing the step type will remove settings that the new type does not support.
       </ConfirmModal>
-      {step.type === "sub_template" ? <SubTemplateFields {...context} draft={draft} step={step} onPatchStep={onPatchStep} /> : step.type === "loop_count_detector" ? (
+      {step.type === "auto_reply" ? (
+        <AutoReplyFields step={step} onPatchStep={onPatchStep} />
+      ) : step.type === "sub_template" ? <SubTemplateFields {...context} draft={draft} step={step} onPatchStep={onPatchStep} /> : step.type === "loop_count_detector" ? (
         <LoopCheckFields draft={draft} step={step} onPatchStep={onPatchStep} />
       ) : isForEach ? (
         <ForEachFields draft={draft} step={step} onPatchStep={onPatchStep} />

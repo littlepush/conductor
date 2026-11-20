@@ -2103,6 +2103,58 @@ describe("executionRow 各类型执行摘要行", () => {
     expect(executionRow(job)?.lines[0].text).toBe("List exhausted · 3 items");
   });
 
+  it("auto_reply 未达上限：计数 / 上限 · replied", () => {
+    const job = makeJob({
+      step_type: "auto_reply",
+      execution_summary: {
+        type: "auto_reply",
+        availability: "recorded",
+        max_reply_count: 2,
+        replied_count_before: 0,
+        replied_count_after: 1,
+        auto_reply: true,
+        step_response: "Please review your question again.",
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("1 / 2 · replied");
+    expect(row?.detailAction).toBe("View inputs and result");
+  });
+
+  it("auto_reply 达到上限：计数归零 · limit reached", () => {
+    const job = makeJob({
+      step_type: "auto_reply",
+      execution_summary: {
+        type: "auto_reply",
+        availability: "recorded",
+        max_reply_count: 2,
+        replied_count_before: 2,
+        replied_count_after: 0,
+        auto_reply: false,
+        step_response: "",
+      },
+    });
+    expect(executionRow(job)?.lines[0].text).toBe("0 / 2 · limit reached");
+  });
+
+  it("auto_reply 缺记录：占位行，不画计数", () => {
+    const job = makeJob({
+      step_type: "auto_reply",
+      execution_summary: {
+        type: "auto_reply",
+        availability: "unavailable",
+        max_reply_count: null,
+        replied_count_before: null,
+        replied_count_after: null,
+        auto_reply: null,
+        step_response: null,
+      },
+    });
+    const row = executionRow(job);
+    expect(row?.lines[0].text).toBe("Auto reply · no completed record");
+    expect(row?.detailAction).toBe("View inputs and result");
+  });
+
   it("unknown / 缺摘要：不画摘要行", () => {
     expect(executionRow(makeJob({ execution_summary: { type: "unknown", availability: "unavailable" } }))).toBeNull();
     expect(executionRow(makeJob({ execution_summary: undefined }))).toBeNull();
@@ -2118,6 +2170,11 @@ describe("drawerTitle 抽屉标题", () => {
   it("普通步骤标识 = a{尝试序号}（单次尝试也标 a1）", () => {
     const job = makeJob({ kind: "step", step_id: "gate", step_type: "human", attempt_no: null });
     expect(drawerTitle(job)).toBe("Human · gate · a1");
+  });
+
+  it("auto_reply 步骤标识 = Auto reply", () => {
+    const job = makeJob({ kind: "step", step_id: "gate", step_type: "auto_reply", attempt_no: null });
+    expect(drawerTitle(job)).toBe("Auto reply · gate · a1");
   });
 });
 

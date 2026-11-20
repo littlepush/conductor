@@ -111,7 +111,7 @@ musical/
 | `#/settings/appearance` | 设置中心 - 外观（S3：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
 | `#/settings/servers` | 设置 - 服务器管理（S3.1：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
 | `#/settings/templates` | 设置 - 模板列表（S3.2：字段 + NEW TEMPLATE + ✎ / 🗑 行内确认） |
-| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验 / POST `/api/templates/save` 原子保存正文与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话 |
+| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验 / POST `/api/templates/save` 原子保存正文与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话；Auto reply（Issue #276）在 Basic 填 Max reply count 与回复文本，转移固定为 `auto_reply = true / false` 两条单条件规则（协议见 [templates.md §4.4.4](../podium/docs/templates.md)） |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头；Issue #184 起全量接口为 podium 缓存拼装——REFRESH 异步强刷（立即返回旧值、按钮进入 COLLECTING… 状态、`metadata_updated` 帧驱动逐 provider 更新、collecting 名单清空后恢复），查询键与 Composer 同用 metadata 键随帧自动重拉） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
 | `#/settings/statistics` | 设置 - 统计（S3.7：7/30 天 token 总量、provider 占比与分类、每日趋势及 turn 结果） |
@@ -317,6 +317,9 @@ S2 时间线的渲染模型是**按时间排序的事件实例列表**（代码�
 - loop_count_detector：显示 `count / limit` 与 reached/watching 状态，动作
   `View inputs and result`；for_each：显示 `index+1 / total` 与清单来源
   （耗尽显示 `List exhausted · N items`），动作同上；
+- auto_reply（Issue #276）：显示 `replied_count_after / max_reply_count` 与
+  replied / limit reached 状态（缺记录显示 `Auto reply · no completed record`
+  占位行、不画计数），动作 `View inputs and result`；
 - 摘要行动作打开**输入详情抽屉**（`InputDetailDrawer.tsx`）：只读，分 OVERVIEW
   （job 概要）与 INPUT（执行记录）两页签；INPUT 按 execution-records 端点分页
   加载（50/页，`has_more` 续拉），各记录按 `record_type` 呈现（装配 prompt
@@ -517,8 +520,10 @@ npm run visual:self
 ## StepResponse Consume（Issue #183）
 
 模板编辑器 agent / human 的 I/O → Outputs → StepResponse 下可设置 Consume；
-detector 在 Basic → Limit 后设置 StepResponse consume。always 为默认，once
-复用产物的按批消费规则。保存重开保留选择，桌面和移动端共享控件。
+detector 在 Basic → Limit 后设置 StepResponse consume。Issue #183 的这三类步骤
+桌面和移动端共享控件；auto_reply（Issue #276）只在桌面模板编辑器的
+Basic → Auto reply content 后设置同一 Consume 控件，移动端不含本步骤。
+always 为默认，once 复用产物的按批消费规则。保存重开保留选择。
 
 一次性的人工补充意见适合 once；需依次供人工确认和后续 agent 读取的审查原文
 应使用 always。此设置不删除历史消息，也不清除 agent 已有上下文。
