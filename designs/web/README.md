@@ -196,5 +196,5 @@ S3.2、S3.4、S3.5、S3.6、S3.7、S3.8、S3.8.1 共 11 张；其中 S3.6 About 
 范围的 Web UI 目录表单、恢复原布局（版本信息 + 居中大 Logo）。页面规格见
 [navigation.md](navigation.md)「S3.9 Debug」、[design-spec.md](design-spec.md)「S3.9 Debug 页」与
 [components.md](components.md)「S3.9 Debug 页复用组件」；像素对比已入矩阵（页面图 1% 通过线，
-画板改稿重导出前按实测量失败、为显式关卡），消除差异与复测定线流程见
+画板改稿重导出前按实测量失败），消除差异与复测定线流程见
 `musical/frontend/visual/calibration/s39-debug/README.md`。

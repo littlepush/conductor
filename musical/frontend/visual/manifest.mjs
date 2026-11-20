@@ -105,13 +105,13 @@ export const TARGETS = [
   // not registered variables; SAVE FAILED placeholder text vs the real API
   // error the design doc mandates; breadcrumb icon pending a human
   // decision), and deviation lists may only contain confirmed
-  // font-rendering noise. These two targets therefore FAIL visual
-  // comparison until the Penpot boards are redrawn and re-exported — a
-  // deliberate, documented gate. Do not remove them to make the suite pass
-  // (third code review, 2026-11-20); do not freeze non-font differences
-  // into deviation lines (first code review).
-  // Measured reference values (1.107% / 3.366%) and the full unblock
-  // sequence: visual/calibration/s39-debug/README.md.
+  // font-rendering noise. These two targets therefore fail visual
+  // comparison until the Penpot boards are redrawn and re-exported — the
+  // check runs and the failure is recorded. The targets must not be
+  // removed to make the suite pass (new pages are always checked), and
+  // non-font differences must not be frozen into deviation lines.
+  // Measured reference values (1.107% / 3.366%) and the unblock sequence:
+  // visual/calibration/s39-debug/README.md.
   {
     name: "S3.9",
     kind: "page",
