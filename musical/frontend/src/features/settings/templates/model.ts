@@ -848,6 +848,13 @@ export function stepTargets(step: StepDraft | undefined): string[] {
   return targets;
 }
 
+/** Dragging a route out of a step is rejected only for auto_reply tables that
+ * already hold the two required rules (templates.md §4.4.4); every other step
+ * type keeps the existing drag-out behavior. */
+export function acceptsOutgoingRule(step: StepDraft): boolean {
+  return step.type !== "auto_reply" || step.routing.length < 2;
+}
+
 /** Canvas/mobile executor label: first provider plus candidate count when multiple candidates exist. Human steps display type: human. */
 export function stepTargetLine(step: StepDraft): string {
   if (step.type === "sub_template") return `Sub-template · ${step.templateRef || "Select a template"}`;

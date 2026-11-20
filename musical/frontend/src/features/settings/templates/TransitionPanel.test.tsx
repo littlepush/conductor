@@ -241,8 +241,9 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(screen.queryByRole("option", { name: "tags" })).toBeNull();
   });
 
-  // auto_reply（Issue #276，templates.md §4.4.4）：规则表固定为恰好两条
-  // auto_reply = true/false 单条件规则——界面不再提供生成其他形状的操作。
+  // auto_reply (Issue #276, templates.md §4.4.4): the table is fixed to exactly
+  // two auto_reply = true/false single-condition rules — the UI no longer
+  // offers operations that would create any other shape.
   describe("auto_reply 规则表（协议固定两条单条件规则）", () => {
     function autoReplyStep(): StepDraft {
       return {
@@ -268,9 +269,9 @@ describe("TransitionPanel（步骤规则表面板）", () => {
       expect(screen.queryByText("Add condition (AND)")).toBeNull();
       expect(screen.queryByText("On Match Action")).toBeNull();
       expect(screen.queryByText("Add else")).toBeNull();
-      // 单规则时仍可加第二条规则
+      // A second rule can still be added while only one exists.
       expect(screen.getByText("Add branch")).toBeTruthy();
-      // 固定条件行：无删除按钮，操作符只有 match（=）
+      // The condition row is fixed: no removal button, operator pinned to match (=).
       expect(screen.queryByRole("button", { name: "remove condition 1" })).toBeNull();
       fireEvent.click(screen.getByText("="));
       expect(screen.getAllByRole("option", { name: "=" }).length).toBeGreaterThan(0);

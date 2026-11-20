@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  acceptsOutgoingRule,
   autoLayout,
   branchEdgeLabel,
   builtinArtifactOptions,
@@ -1316,6 +1317,18 @@ describe("auto_reply 步骤（Issue #276）", () => {
     const next = renameTemplateStep(draft, "gate", "auto_gate");
     expect(next.finalResponse).toEqual({ kind: "artifact", key: "auto_gate.auto_reply" });
     expect(next.steps[1].extraInputs).toEqual(["auto_gate.auto_reply", "auto_gate.step_response"]);
+  });
+
+  it("画布拖线入口在两条规则后拒绝第三条规则", () => {
+    const draft = parseTemplateBody(REPLY_BODY);
+    const gate = draft.steps.find((step) => step.id === "gate")!;
+    // gate already holds the required true/false pair — a third drag-out is dropped
+    expect(acceptsOutgoingRule(gate)).toBe(false);
+    expect(acceptsOutgoingRule({ ...gate, routing: gate.routing.slice(0, 1) })).toBe(true);
+    expect(acceptsOutgoingRule({ ...gate, routing: [] })).toBe(true);
+    // Other step types keep the existing drag-out behavior.
+    const review = draft.steps.find((step) => step.id === "review")!;
+    expect(acceptsOutgoingRule(review)).toBe(true);
   });
 
   it("非法计数值按原文保留，交给服务端写入校验报错", () => {

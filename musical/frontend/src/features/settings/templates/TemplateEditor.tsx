@@ -56,6 +56,7 @@ import {
   type NodeAlignmentGuides,
 } from "./canvasModel";
 import {
+  acceptsOutgoingRule,
   END_NODE_ID,
   newStepDraft,
   nextStepName,
@@ -1042,7 +1043,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (!connection.source || !connection.target || connection.source === connection.target) return;
     if (isTerminalNodeId(connection.source)) return;
     const sourceStep = draftRef.current.steps.find((step) => step.id === connection.source);
-    if (!sourceStep) return;
+    // The canvas drag-out entry must enforce the same shape as the rule panel:
+    // an auto_reply table holds exactly two rules, so further drag-outs are dropped.
+    if (!sourceStep || !acceptsOutgoingRule(sourceStep)) return;
     const signals = signalEntries(sourceStep);
     const uniqueEnum = signals.length === 1 && signals[0].kind === "enum" && (signals[0].enumValues?.length ?? 0) > 0
       ? signals[0]
