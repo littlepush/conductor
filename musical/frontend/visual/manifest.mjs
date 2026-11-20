@@ -99,17 +99,41 @@ export const TARGETS = [
     bboxTolerance: 190,
   },
   // ---------- S3.9 Debug (work item #271: temporary Web UI static directory) ----------
-  // S3.9 / S3.9.1 are deliberately NOT comparison targets for now
-  // (2026-11-20, second code review): the exported boards still differ
-  // from the implementation in three non-font ways (SUBMITTING SAVE fill
-  // uses board colors that are not registered variables; SAVE FAILED shows
-  // placeholder text while the design doc mandates the real API error;
-  // breadcrumb icon undecided), and the deviation-list rule only allows
-  // confirmed font-rendering noise. Re-enter the matrix after the Penpot
-  // boards are redrawn and re-exported: then measure the noise floor and
-  // freeze pass line = floor + <=1pp margin per the calibration
-  // discipline. Measured reference values (1.107% / 3.366%) and evidence:
-  // visual/calibration/s39-debug/README.md.
+  // S3.9 / S3.9.1 stay in the matrix at the standard 1% page budget with
+  // no deviation lines: the boards still differ from the implementation in
+  // three non-font ways (SUBMITTING SAVE fill uses board colors that are
+  // not registered variables; SAVE FAILED placeholder text vs the real API
+  // error the design doc mandates; breadcrumb icon pending a human
+  // decision), and deviation lists may only contain confirmed
+  // font-rendering noise. These two targets therefore FAIL visual
+  // comparison until the Penpot boards are redrawn and re-exported — a
+  // deliberate, documented gate. Do not remove them to make the suite pass
+  // (third code review, 2026-11-20); do not freeze non-font differences
+  // into deviation lines (first code review).
+  // Measured reference values (1.107% / 3.366%) and the full unblock
+  // sequence: visual/calibration/s39-debug/README.md.
+  {
+    name: "S3.9",
+    kind: "page",
+    hash: "/settings/debug",
+    fixture: "s3-9",
+    benchmark: "designs/web/screens/S3.9-settings-debug.png",
+    // Pass line: diff ratio <= 1% (page rule). Known to exceed it until the
+    // board is redrawn — see the section comment above.
+    budget: 0.01,
+  },
+  {
+    // S3.9.1 four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED)
+    // render through the DEV anatomy shell.
+    name: "S3.9.1",
+    kind: "page",
+    hash: "/_dev/page/s3-9",
+    fixture: "s3-9-1",
+    benchmark: "designs/web/screens/S3.9.1-debug-states.png",
+    // Pass line: diff ratio <= 1% (page rule). Known to exceed it until the
+    // board is redrawn — see the section comment above.
+    budget: 0.01,
+  },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
   {
     name: "S1",
