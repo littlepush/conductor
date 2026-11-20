@@ -28,6 +28,7 @@ import type { SessionTimeline, TurnTimeline } from "./model";
 import type { UiHints } from "./store";
 import { useTimelineStore } from "./store";
 import { Timeline } from "./Timeline";
+import { useInstanceUiStore } from "../../../stores/instanceUi";
 
 const SERVER: ServerEntry = {
   id: "srv_local",
@@ -304,6 +305,9 @@ beforeEach(() => {
     locateRequests: {},
     uiHints: EMPTY_HINTS,
   });
+  // Timeline 现在跨挂载读写 instanceUi 的 timelineScroll（卸载保存 + 重挂恢复，
+  // Issue #277 第 5 项），用例之间必须清零，避免上一个用例的位置污染下一个
+  useInstanceUiStore.setState({ byKey: {} });
 });
 
 afterEach(() => {
@@ -340,6 +344,34 @@ it("视口懒加载：turn 组进入视口才装载详情（事件 / jobs），�
     // Timeline 挂载消费后清掉（一次性信号）
     renderTimeline(useTimelineStore.getState().sessions[key]);
     expect(useTimelineStore.getState().followRequests[key]).toBeUndefined();
+  });
+
+  it("卸载重挂恢复阅读位置：有保存位置时不跳底部，内容就位后落点且不再跟随", () => {
+    // Issue #277 第 5 项：mobile 单实例切换会话卸载重挂，切回时历史重新装载
+    // （0→N 填充）曾把保存的阅读位置覆盖成底部
+    const key = `${SERVER.id}/cs_1`;
+    useInstanceUiStore.getState().save(key, { timelineScroll: 180 });
+    try {
+      // store 侧：切回会话重新装载 → 贴底请求置位
+      useTimelineStore.getState().ingestFrames(SERVER, "cs_1", [
+        { frame: "turn", turn_id: "tn_a", turn: makeTurn({ turn_id: "tn_a" }) },
+      ]);
+      // 重挂瞬间视口还是空的（历史尚未读回，scrollHeight == clientHeight）
+      const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 400, clientHeight: 400 };
+      mountWithGeometry(useTimelineStore.getState().sessions[key], geometry);
+      // 贴底请求被消费，但不跳底部（保存了阅读位置的会话不按首次打开处理）
+      expect(useTimelineStore.getState().followRequests[key]).toBeUndefined();
+      // 历史读回：内容长高后落点到保存的位置（不是底部 600）
+      geometry.scrollHeight = 1000;
+      fireResize();
+      expect(geometry.scrollTop).toBe(180);
+      // 落点后不贴底：内容继续增长不把阅读位置拉到底部
+      geometry.scrollHeight = 1400;
+      fireResize();
+      expect(geometry.scrollTop).toBe(180);
+    } finally {
+      useInstanceUiStore.getState().clear(key);
+    }
   });
 
   it("打开会话从顶部开始：首帧填充不跳，未贴底时高度增长不跟随", () => {

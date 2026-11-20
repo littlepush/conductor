@@ -6,6 +6,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 横向策略明确为裁切：消息条目各自处理超宽内容（代码块 / 表格走局部横向
+     滚动，长标识符断行），主视口绝不接收横向滚动——否则一条宽内容会把整列
+     消息一起拖动（2026-11-20 Issue #277 第 8 项实测） */
+  overflow-x: hidden;
   background: var(--bg-base);
 }
 

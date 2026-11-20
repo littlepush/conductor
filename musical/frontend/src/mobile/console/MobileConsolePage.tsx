@@ -35,10 +35,16 @@ import styles from "./MobileConsolePage.module.css";
 //   不做多实例常驻保活（用户决策：store 分平台各挂各的）；
 // - 数据通道同源：同一 timeline store、同一 WS 订阅、同一查询缓存，
 //   只是订阅生命周期跟本组件；
+// - 时间线缓存保留：卸载不清当前会话的时间线与历史装载缓存（切回秒开、
+//   阅读位置可恢复，Issue #277 第 5 项——短暂断网切回不再空白）；仅在缓存
+//   会话数超过上限时淘汰最旧的其它会话，删除会话时主动清对应缓存；
 // - 布局：MobileSessionHeader（顶栏+chips）→ 消息流（Timeline 组件整体复用）
 //   → MobileComposer（chips 横滚输入区）。
 
 const INVALIDATE_THROTTLE_MS = 2_000;
+/** 移动端保留时间线缓存的会话数上限（含当前会话）：切回最近几个会话秒开，
+ *  超出后淘汰最旧，避免无限增长。 */
+const TIMELINE_CACHE_LIMIT = 5;
 
 export function MobileConsolePage() {
   const { sid: sidParam } = useParams();
@@ -164,12 +170,24 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
     };
   }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, ingestFrames, queryClient]);
 
-  // 卸载清理（mobile 单实例：卸载即整组清掉）
+  // 卸载清理（mobile 单实例：卸载 ≠ 关闭会话，只是切走）。
+  // 保留本会话时间线缓存：切回时立即有内容（历史装载失败也不空白），阅读
+  // 位置由 instanceUi + Timeline 恢复。仅在缓存会话数超过上限时按插入序淘汰
+  // 最旧的其它会话；明确删除会话时由 SessionMenu 主动清对应缓存。
   const resetSession = useTimelineStore((s) => s.resetSession);
   useEffect(() => {
     return () => {
-      if (sid) {
-        resetSession(server.id, sid);
+      const state = useTimelineStore.getState();
+      const keys = Object.keys(state.sessions);
+      if (keys.length > TIMELINE_CACHE_LIMIT) {
+        const current = `${server.id}/${sid ?? ""}`;
+        const victim = keys.find((key) => key !== current);
+        if (victim) {
+          const slash = victim.indexOf("/");
+          if (slash > 0) {
+            resetSession(victim.slice(0, slash), victim.slice(slash + 1));
+          }
+        }
       }
       if (throttleRef.current !== null) {
         window.clearTimeout(throttleRef.current);

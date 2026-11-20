@@ -49,6 +49,16 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-secondary);
+  /* chip 自身限宽，超长文件名由内部省略号截断（不撑宽消息视口） */
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.attachChipName {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 图片附件缩略图行（2026-11-04 用户反馈：图片附件可点开预览）：

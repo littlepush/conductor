@@ -317,6 +317,12 @@ function TimelineInner({
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(false);
+  // 待恢复的阅读位置（mobile 单实例卸载重挂场景）：重挂时消息还没重新加载，
+  // 首帧把 scrollTop 写进空视口是无效的；这里记下目标位置，等内容列高度够到
+  // 它（ResizeObserver 通知）再落点，避免「返回会话被当作首次打开强制滚到底部」
+  // （Issue #277 第 5 项：阅读位置 180 被覆盖成底部）。桌面常驻实例内容仍在
+  // DOM，显式恢复即刻生效，不会走到这条路径。
+  const pendingRestoreRef = useRef<number | null>(null);
   // 落底宽限期：贴底落点后 1.5s 内内容仍在增长（最新 turn 的详情分页到达、
   // 历史 turn 详情按视口补齐），滚动事件算出的瞬时距离会把 stickToBottom
   // 误判为 false，随后增长就不再跟随（刷新后落不住底的缺陷根因）。宽限期内
@@ -416,7 +422,11 @@ function TimelineInner({
       return;
     }
     const restore = () => {
-      el.scrollTop = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+      const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+      el.scrollTop = saved;
+      // 内容尚未重新加载（视口高度撑不到目标位置）→ 挂起，等高度就位再恢复
+      pendingRestoreRef.current =
+        saved > 0 && el.scrollHeight - el.clientHeight < saved ? saved : null;
       // 位置恢复后同步刷新按钮显隐：切回实例时滚动位置可能已离开底部
       updateAwayFromBottom();
     };
@@ -424,6 +434,18 @@ function TimelineInner({
     const raf = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(raf);
   }, [visible, instanceKey, updateAwayFromBottom]);
+
+  // 卸载瞬间把当前滚动位置直接写回 instanceUi：滚动保存有 200ms 节流，卸载
+  // 后 trailing 写入可能尚未发生，而 mobile 单实例切换会话会马上重挂并读取
+  // 该位置——读旧值会把阅读位置回退到节流前的位置（Issue #277 第 5 项）
+  useEffect(() => {
+    const el = viewportRef.current;
+    return () => {
+      if (el) {
+        useInstanceUiStore.getState().save(instanceKey, { timelineScroll: el.scrollTop });
+      }
+    };
+  }, [instanceKey]);
 
   const mountedRef = useRef(false);
   const prevTurnCount = useRef(0);
@@ -436,11 +458,18 @@ function TimelineInner({
       mountedRef.current = true;
       prevTurnCount.current = order.length;
       // 发送方一次性信号（空白草稿首发跳转到新建会话页，10 秒内有效）：
-      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随
+      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随。
+      // 有已保存的阅读位置（mobile 卸载重挂的会话）→ 消费信号但恢复位置，
+      // 不按首次打开跳底部（Issue #277 第 5 项）
       if (useTimelineStore.getState().consumeFollowRequest(server.id, sessionId)) {
-        stickToBottom.current = true;
-        followGraceUntilRef.current = Date.now() + 1500;
-        el.scrollTop = el.scrollHeight;
+        const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+        if (saved > 0) {
+          pendingRestoreRef.current = saved;
+        } else {
+          stickToBottom.current = true;
+          followGraceUntilRef.current = Date.now() + 1500;
+          el.scrollTop = el.scrollHeight;
+        }
       }
       return;
     }
@@ -454,7 +483,7 @@ function TimelineInner({
       el.scrollTop = el.scrollHeight;
     }
     prevTurnCount.current = order.length;
-  }, [order.length, server.id, sessionId]);
+  }, [order.length, server.id, sessionId, instanceKey]);
 
   // 贴底跟随请求（store 驱动）：历史会话首次装载时 turn 列表整批到达（0→N
   // 填充）会发请求——直接落在最新 turn，历史详情随后按滚动逐步补齐
@@ -468,11 +497,18 @@ function TimelineInner({
     if (!el) {
       return;
     }
+    // 有已保存的阅读位置（卸载重挂的会话）→ 恢复位置，不按首次打开跳底部
+    const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+    if (saved > 0) {
+      pendingRestoreRef.current = saved;
+      useTimelineStore.getState().consumeFollowRequest(server.id, sessionId);
+      return;
+    }
     stickToBottom.current = true;
     followGraceUntilRef.current = Date.now() + 1500;
     el.scrollTop = el.scrollHeight;
     useTimelineStore.getState().consumeFollowRequest(server.id, sessionId);
-  }, [followRequestAt, server.id, sessionId]);
+  }, [followRequestAt, server.id, sessionId, instanceKey]);
 
   // 右栏点击定位请求（store 驱动的一次性通道）：只消费自己实例键的请求，
   // 在自己的滚动视口内查询目标元素——document.querySelector 全局查询在多
@@ -574,6 +610,18 @@ function TimelineInner({
       if (!el || !visibleRef.current) {
         return;
       }
+      // 挂起的阅读位置恢复优先于贴底跟随：内容高度够到目标位置即落点，
+      // 落点后不贴底（用户上翻阅读的位置不是底部，Issue #277 第 5 项）
+      if (pendingRestoreRef.current !== null && el.scrollHeight > el.clientHeight) {
+        const maxScroll = el.scrollHeight - el.clientHeight;
+        el.scrollTop = Math.min(pendingRestoreRef.current, maxScroll);
+        pendingRestoreRef.current = null;
+        stickToBottom.current = false;
+        // 落底宽限期一并作废：恢复阅读位置后内容增长不再把位置拉到底部
+        followGraceUntilRef.current = 0;
+        updateAwayFromBottom();
+        return;
+      }
       const inGrace = Date.now() < followGraceUntilRef.current;
       if (!stickToBottom.current && !inGrace) {
         return;
@@ -582,7 +630,7 @@ function TimelineInner({
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [updateAwayFromBottom]);
 
   // 固定条（bottomDock）显隐：排队区有内容、或存在等待人工的横幅时渲染；
   // 顺序 = S2 定稿图序（QUEUED 在上、横幅在下）。

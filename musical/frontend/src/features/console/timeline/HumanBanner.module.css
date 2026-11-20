@@ -158,12 +158,17 @@
 
 .textRow {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
 
 .textInput {
-  flex: 1;
+  /* flex:1 的子元素缺 min-width:0 时不会收缩，窄屏把整行推出横幅（Issue #277
+     第 4 项：390px 视口 INTERRUPT 超出横幅约 23px）；允许收缩 + 整行可换行后，
+    输入框与操作按钮都留在横幅内 */
+  flex: 1 1 140px;
+  min-width: 0;
   height: 27px;
   padding: 0 10px;
   background: var(--bg-inset);

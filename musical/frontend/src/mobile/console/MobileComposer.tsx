@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon } from "../../components/icons";
 import { appendTurn, createSession } from "../../lib/api/sessions";
-import { cancelTurn } from "../../lib/api/turns";
+import { cancelTurn, submitHumanInput } from "../../lib/api/turns";
 import { fetchMetadata } from "../../lib/api/providers";
 import { getLastSelected } from "../../lib/api/lastSelected";
 import { listTemplates } from "../../lib/api/templates";
@@ -23,13 +23,16 @@ import {
   lastSelectedFromDraft,
   sanitizeLastSelected,
   SELECT_NONE_OPTION,
+  sendButtonState,
   shouldBackfillLastSelected,
   shouldClearDraftEntirely,
+  takeoverButtonState,
   uploadLimitMessage,
 } from "../../features/console/sendLogic";
-import { isTerminalStatus } from "../../features/console/timeline/model";
+import { declaredWaitView, isTerminalStatus } from "../../features/console/timeline/model";
 import { useTimelineStore } from "../../features/console/timeline/store";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
+import { showToast } from "../../components/toastStore";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 
 import styles from "./MobileConsolePage.module.css";
@@ -37,10 +40,17 @@ import styles from "./MobileConsolePage.module.css";
 // mobile 输入区（mobile 方案 M2，定稿图 M2 / M2.5）。
 // - 五选择器 chips 横滚（TEMPLATE 第一 + 总开关门控，web 2026-11-04 定稿）：
 //   TEMPLATE = 具体模板（编排态）时其余四框 disabled（值 dim 保留不清空）；
-//   点击 chip → 下方浮层选项；
+//   点击 chip → 上方浮层选项（M2.5 定稿形态；浮层挂在不滚动的外层，不被
+//   chipRow 滚动容器裁切）；
 // - 选项口径与 web Composer 完全同源：同一 metadata / templates 查询缓存、
 //   buildAgentOptions / buildModelOptions 分组、SELECT_NONE_OPTION、G6 回填规则、
 //   在途判定走 timeline store（isTerminalStatus）；
+// - 发送按钮与 web 同一套 sendButtonState 五态推导（SEND / STOP / QUEUE /
+//   禁用 + 人工接管 SUBMIT），运行中有文字时 QUEUE 入队、空文本 STOP；
+//   ⏎ 提交、⇧⏎ 换行（2026-11-20 Issue #277：此前运行中固定 STOP、
+//   Enter 只换行，普通消息与人工应答都没有提交入口）；
+// - declared 人工文本等待接管（同 web Composer Issue #204 口径）：应答文本是
+//   独立本地状态（草稿冻结），按钮槽变 INTERRUPT + SUBMIT，提交走 human-input；
 // - 附件：📎 选择 / 粘贴共用上传链路（50 MiB 前置拦截 → POST /api/uploads）；
 // - 语音 🎙 占位（M7 接入 web 同款录音转写）；SEND / QUEUE / STOP 定宽 88×29。
 
@@ -67,6 +77,7 @@ export function MobileComposer({
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [openChip, setOpenChip] = useState<ChipKey | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const metadataQuery = useQuery({
     queryKey: queryKeys.metadata(server.id, undefined),
@@ -100,6 +111,44 @@ export function MobileComposer({
   );
   const turnActive = latestTurn !== null && !isTerminalStatus(latestTurn.status);
   const hasRunningTurn = timelineLoaded ? turnActive : session?.active_turn != null;
+
+  // ---------- declared 人工文本等待接管（与 web Composer 同一口径，Issue #204） ----------
+  // 判定与 Timeline 横幅共用同一纯函数（declaredWaitView）；选择器返回字符串
+  // 键（turnId\0jobId），避免每次快照新建对象导致的多余重渲染
+  const takeoverKey = useTimelineStore((s) => {
+    if (!session) {
+      return null;
+    }
+    const view = declaredWaitView(s.sessions[`${server.id}/${session.session_id}`]);
+    return view !== null && view.form === "input"
+      ? `${view.turnId}\u0000${view.jobId}`
+      : null;
+  });
+  const takeoverTurnId = takeoverKey !== null ? takeoverKey.split("\u0000")[0] : null;
+  const takeoverJobId = takeoverKey !== null ? takeoverKey.split("\u0000")[1] : null;
+  // 接管期间的应答文本：不进 draft store（draft.text 是排队消息草稿的事实
+  // 来源，接管退出后草稿原样恢复）；按等待 job 键控——job 变化（提交成功 /
+  // 新等待顶掉 / 等待被外部解除）整体重置，不与新一轮错位
+  const [humanState, setHumanState] = useState<{ key: string; text: string }>({
+    key: "",
+    text: "",
+  });
+  const humanText =
+    takeoverJobId !== null && humanState.key === takeoverJobId ? humanState.text : "";
+  const [takeoverSubmitting, setTakeoverSubmitting] = useState(false);
+  const [takeoverCancelling, setTakeoverCancelling] = useState(false);
+  // 接管激活时把焦点送进输入框（用户在等的就是输入）
+  const engagedJobRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (takeoverJobId !== null) {
+      if (engagedJobRef.current !== takeoverJobId) {
+        engagedJobRef.current = takeoverJobId;
+        textareaRef.current?.focus();
+      }
+    } else {
+      engagedJobRef.current = null;
+    }
+  }, [takeoverJobId]);
 
   // G6 回填：打开已有会话且五选择框全空 → 按最近一条 turn 参数回填
   const draftSelectsEmpty = isDraftSelectsEmpty(draft);
@@ -167,6 +216,50 @@ export function MobileComposer({
 
   const invalidateSessions = () => {
     void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
+  };
+
+  // 接管提交（declared input 形态）：{text} 走 human-input；成功 toast + 失效
+  // 会话查询，横幅与接管随 job 帧广播一并撤除（与 web Composer 同一链路）
+  const submitTakeover = () => {
+    const trimmed = humanText.trim();
+    if (takeoverTurnId === null || !session || takeoverSubmitting || !trimmed) {
+      return;
+    }
+    setTakeoverSubmitting(true);
+    submitHumanInput(server, session.session_id, takeoverTurnId, { text: trimmed })
+      .then(() => {
+        showToast("answer sent");
+        invalidateSessions();
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.session(server.id, session.session_id),
+        });
+      })
+      .catch((error: unknown) => {
+        setInlineError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setTakeoverSubmitting(false);
+      });
+  };
+
+  // 接管打断：取消整轮（与 STOP 同一 cancel 端点）——SUBMIT 占掉按钮槽后，
+  // 这是等待期间唯一的取消通路
+  const cancelTakeover = () => {
+    if (takeoverTurnId === null || !session || takeoverCancelling) {
+      return;
+    }
+    setTakeoverCancelling(true);
+    cancelTurn(server, session.session_id, takeoverTurnId)
+      .then(() => {
+        showToast("turn cancelled");
+        invalidateSessions();
+      })
+      .catch((error: unknown) => {
+        setInlineError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setTakeoverCancelling(false);
+      });
   };
 
   const sendMutation = useMutation({
@@ -249,58 +342,88 @@ export function MobileComposer({
   };
 
   const hasText = draft.text.trim() !== "";
-  const canSend = hasRunningTurn ? hasText : hasText || draft.attachments.length > 0;
+  // 发送按钮五态与 web Composer 同一推导（design-spec §二）：运行中有文字
+  // QUEUE（入队），无文字 STOP；空闲有文字 SEND，无文字禁用
+  const buttonState = sendButtonState(
+    hasRunningTurn,
+    hasRunningTurn ? hasText : hasText || draft.attachments.length > 0,
+  );
+  // 接管按钮态：文本非空 → SUBMIT，空文本禁用（与 web 同一 takeoverButtonState）
+  const takeoverButton =
+    takeoverJobId !== null ? takeoverButtonState(humanText.trim() !== "") : null;
 
   const chipDefs: { key: ChipKey; label: string; value: string; disabled: boolean }[] = [
-    { key: "template", label: "TEMPLATE", value: draft.template ?? "none", disabled: false },
-    { key: "provider", label: "PROVIDER", value: draft.provider ?? "—", disabled: orchestration },
-    { key: "agent", label: "AGENT", value: draft.agent ?? "auto", disabled: orchestration },
-    { key: "thought", label: "THOUGHT", value: draft.thoughtLevel ?? "—", disabled: orchestration },
-    { key: "model", label: "MODEL", value: draft.model ?? "—", disabled: orchestration },
+    { key: "template", label: "TEMPLATE", value: draft.template ?? "none", disabled: takeoverJobId !== null },
+    { key: "provider", label: "PROVIDER", value: draft.provider ?? "—", disabled: orchestration || takeoverJobId !== null },
+    { key: "agent", label: "AGENT", value: draft.agent ?? "auto", disabled: orchestration || takeoverJobId !== null },
+    { key: "thought", label: "THOUGHT", value: draft.thoughtLevel ?? "—", disabled: orchestration || takeoverJobId !== null },
+    { key: "model", label: "MODEL", value: draft.model ?? "—", disabled: orchestration || takeoverJobId !== null },
   ];
+
+  const handleEnter = () => {
+    if (takeoverJobId !== null) {
+      submitTakeover();
+      return;
+    }
+    if (buttonState === "disabled" || buttonState === "stop") {
+      return;
+    }
+    sendMutation.mutate();
+  };
 
   return (
     <div className={styles.composer}>
-      <div className={`${styles.chipRow} overlay-scroll`}>
-        {chipDefs.map((chip) => (
-          <button
-            key={chip.key}
-            type="button"
-            className={`${styles.chip} ${chip.key === "template" && orchestration ? styles.chipActive : ""}`}
-            disabled={chip.disabled}
-            onClick={() => setOpenChip(openChip === chip.key ? null : chip.key)}
-          >
-            <span className={styles.chipLabel}>{chip.label}</span>
-            <span className={chip.disabled ? styles.chipValueDim : styles.chipValue}>{chip.value}</span>
-            <span className={styles.chipCaret}>▾</span>
-          </button>
-        ))}
+      <div className={styles.chipArea}>
+        <div className={`${styles.chipRow} overlay-scroll`}>
+          {chipDefs.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className={`${styles.chip} ${chip.key === "template" && orchestration ? styles.chipActive : ""}`}
+              disabled={chip.disabled}
+              onClick={() => setOpenChip(openChip === chip.key ? null : chip.key)}
+            >
+              <span className={styles.chipLabel}>{chip.label}</span>
+              <span className={chip.disabled ? styles.chipValueDim : styles.chipValue}>{chip.value}</span>
+              <span className={styles.chipCaret}>▾</span>
+            </button>
+          ))}
+        </div>
         {openChip ? (
-          <ChipOptionsFlyout
-            chipKey={openChip}
-            draft={draft}
-            currentProvider={currentProvider}
-            templateList={templateList.map((t) => t.name)}
-            providers={providers.map((p) => ({ id: p.provider, ok: p.ok }))}
-            onPick={(value) => {
-              if (openChip === "template") {
-                patchDraft({ template: value === SELECT_NONE_OPTION ? null : value });
-              } else if (openChip === "provider") {
-                patchDraft({ provider: value === SELECT_NONE_OPTION ? null : value, agent: null, thoughtLevel: null, model: null });
-              } else if (openChip === "agent") {
-                patchDraft({ agent: value === "" ? null : value });
-              } else if (openChip === "thought") {
-                patchDraft({ thoughtLevel: value === SELECT_NONE_OPTION ? null : value });
-              } else {
-                patchDraft({ model: value === SELECT_NONE_OPTION ? null : value });
-              }
-              setOpenChip(null);
-            }}
-          />
+          <>
+            {/* 点按浮层以外任意处关闭 */}
+            <button
+              type="button"
+              className={styles.chipFlyoutScrim}
+              aria-label="close options"
+              onClick={() => setOpenChip(null)}
+            />
+            <ChipOptionsFlyout
+              chipKey={openChip}
+              draft={draft}
+              currentProvider={currentProvider}
+              templateList={templateList.map((t) => t.name)}
+              providers={providers.map((p) => ({ id: p.provider, ok: p.ok }))}
+              onPick={(value) => {
+                if (openChip === "template") {
+                  patchDraft({ template: value === SELECT_NONE_OPTION ? null : value });
+                } else if (openChip === "provider") {
+                  patchDraft({ provider: value === SELECT_NONE_OPTION ? null : value, agent: null, thoughtLevel: null, model: null });
+                } else if (openChip === "agent") {
+                  patchDraft({ agent: value === "" ? null : value });
+                } else if (openChip === "thought") {
+                  patchDraft({ thoughtLevel: value === SELECT_NONE_OPTION ? null : value });
+                } else {
+                  patchDraft({ model: value === SELECT_NONE_OPTION ? null : value });
+                }
+                setOpenChip(null);
+              }}
+            />
+          </>
         ) : null}
       </div>
 
-      {draft.attachments.length > 0 ? (
+      {takeoverJobId === null && draft.attachments.length > 0 ? (
         <div className={`${styles.attachRow} overlay-scroll`}>
           {draft.attachments.map((att) => (
             <span key={att.uri} className={styles.attachChip}>
@@ -321,45 +444,92 @@ export function MobileComposer({
       {inlineError ? <div className={styles.composerError}>✕ {inlineError}</div> : null}
 
       <div className={styles.inputRow}>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            handlePickFiles(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        <button type="button" className={styles.iconBtn} aria-label="attachment" onClick={() => fileInputRef.current?.click()}>
-          <Icon name="paperclip" size={14} />
-        </button>
+        {takeoverJobId === null ? (
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              handlePickFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+        ) : null}
+        {takeoverJobId === null ? (
+          <button type="button" className={styles.iconBtn} aria-label="attachment" onClick={() => fileInputRef.current?.click()}>
+            <Icon name="paperclip" size={14} />
+          </button>
+        ) : null}
         <button type="button" className={styles.iconBtn} aria-label="voice (coming in M7)" disabled title="coming in M7">
           <Icon name="mic" size={14} />
         </button>
         <textarea
+          ref={textareaRef}
           className={styles.textarea}
-          value={draft.text}
+          value={takeoverJobId !== null ? humanText : draft.text}
           rows={2}
-          placeholder="Type a message…"
-          onChange={(event) => patchDraft({ text: event.target.value })}
+          placeholder={
+            takeoverJobId !== null
+              ? "Type your input… ⏎ submit · ⇧⏎ newline"
+              : "Type a message…"
+          }
+          onChange={(event) => {
+            // 接管期间写本地应答状态，不碰草稿（草稿冻结，等待结束后原样恢复）
+            if (takeoverJobId !== null) {
+              setHumanState({ key: takeoverJobId, text: event.target.value });
+              return;
+            }
+            patchDraft({ text: event.target.value });
+          }}
+          onKeyDown={(event) => {
+            // ⏎ 提交、⇧⏎ 换行（与 web 输入区同一口径）
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              handleEnter();
+            }
+          }}
         />
-        {hasRunningTurn ? (
-          <button type="button" className={styles.stopBtn} onClick={() => stopMutation.mutate()}>
+        {takeoverJobId !== null ? (
+          <>
+            <button
+              type="button"
+              className={styles.interruptBtn}
+              disabled={takeoverCancelling}
+              onClick={cancelTakeover}
+            >
+              INTERRUPT
+            </button>
+            <button
+              type="button"
+              className={styles.sendBtn}
+              disabled={takeoverButton !== "submit" || takeoverSubmitting}
+              onClick={submitTakeover}
+            >
+              SUBMIT
+            </button>
+          </>
+        ) : buttonState === "stop" ? (
+          <button
+            type="button"
+            className={styles.stopBtn}
+            disabled={stopMutation.isPending}
+            onClick={() => stopMutation.mutate()}
+          >
             ■ STOP
           </button>
         ) : (
           <button
             type="button"
             className={styles.sendBtn}
-            disabled={!canSend && !hasRunningTurn}
+            disabled={buttonState === "disabled" || sendMutation.isPending}
             onClick={() => sendMutation.mutate()}
           >
-            SEND
+            {buttonState === "queue" ? "QUEUE" : "SEND"}
           </button>
         )}
       </div>
-      {hasRunningTurn ? (
+      {hasRunningTurn && takeoverJobId === null ? (
         <div className={styles.queueHint}>turn running · send queues it</div>
       ) : null}
     </div>

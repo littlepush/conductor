@@ -126,9 +126,13 @@
 }
 
 .body table {
-  margin: 2px 0 0;
   border-collapse: collapse;
   font-size: 12px;
+}
+
+/* 表格横向滚动容器（宽表格不撑宽消息正文，滚动条规格同代码块） */
+.tableScroll {
+  margin: 2px 0 0;
 }
 
 .body th,

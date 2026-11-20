@@ -16,6 +16,7 @@
 .head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 7px;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -42,6 +43,10 @@
 
 .requestId {
   flex: none;
+  min-width: 0;
+  max-width: 100%;
+  /* 长请求编号在窄屏断行（80 字符编号曾把整列消息推出视口，Issue #277 第 8 项） */
+  overflow-wrap: anywhere;
   color: var(--text-dim);
 }
 
@@ -71,12 +76,15 @@
   font-size: 13px;
   font-weight: 700;
   line-height: 1.6;
+  /* 连续长文本（无空格长回复 / 长标识符）在可用宽度内断行，不撑宽祖先 */
+  overflow-wrap: anywhere;
 }
 
 .description {
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .options {
@@ -85,6 +93,7 @@
   font-size: 9px;
   letter-spacing: 1px;
   color: var(--text-dim);
+  overflow-wrap: anywhere;
 }
 
 .hint {
@@ -114,4 +123,7 @@
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
+  /* pre-wrap 保留逐问换行，同时允许无空格长回复在边界内断行（Issue #277 第 8 项：
+     512 字符无空格回复曾把主消息视口撑出 4340px 横向滚动范围） */
+  overflow-wrap: anywhere;
 }

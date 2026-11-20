@@ -112,6 +112,16 @@ export const Markdown = memo(function Markdown({ text, trailingCursor = false, o
           pre({ children }) {
             return <HorizontalScroll className={styles.codeBlock}>{children}</HorizontalScroll>;
           },
+          // 宽表格与代码块同规格：局部横向滚动（覆盖式滚动条），不撑宽消息正文
+          // （20 列表格曾把主消息视口撑出横向滚动、整列消息一起移动，
+          // 2026-11-20 Issue #277 第 8 项）
+          table({ children }) {
+            return (
+              <HorizontalScroll className={styles.tableScroll}>
+                <table>{children}</table>
+              </HorizontalScroll>
+            );
+          },
           code({ className, children }) {
             return renderCodeElement(className, children, styles.inlineCode);
           },

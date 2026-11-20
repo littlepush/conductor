@@ -45,6 +45,16 @@ describe("Markdown 消息渲染", () => {
     expect(container.querySelectorAll("table th, table td")).toHaveLength(4);
   });
 
+  it("GFM 表格套进横向滚动容器，宽表格不撑宽消息正文（Issue #277 第 8 项）", () => {
+    const text = "| 列A | 列B |\n| --- | --- |\n| 1 | 2 |";
+    const { container } = render(<Markdown text={text} />);
+    const table = container.querySelector("table");
+    expect(table).not.toBeNull();
+    // 表格的父级是 HorizontalScroll 滚动容器（带 tableScroll 外观类），
+    // 与代码块同一规格：横向溢出留在容器内部，不撑宽主消息视口
+    expect(table?.parentElement?.className ?? "").toContain("tableScroll");
+  });
+
   it("围栏代码块走 highlight.js（token 类），行内代码带样式类", () => {
     const text = "看 `width` 变量：\n\n```python\nx = 1\n```";
     const { container } = render(<Markdown text={text} />);

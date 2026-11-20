@@ -120,7 +120,11 @@ function MsgUserInner({ message, serverId, sessionId }: MsgUserProps) {
           {fileAttachments.map((uri) => (
             <span key={uri} className={styles.attachChip}>
               <Icon name="paperclip" size={11} />
-              {attachmentName(uri)}
+              {/* 长文件名截断省略（160 字符连续文件名曾撑出 796px 横向滚动，
+                  Issue #277 第 8 项）；完整名经 title 悬停可见 */}
+              <span className={styles.attachChipName} title={attachmentName(uri)}>
+                {attachmentName(uri)}
+              </span>
             </span>
           ))}
         </div>

@@ -154,6 +154,9 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* 横向策略明确为裁切：超宽内容由各消息条目自行处理（表格 / 代码块局部
+     滚动、长标识符断行），滚动视口绝不横向滚动（Issue #277 第 8 项） */
+  overflow-x: hidden;
 }
 
 .contentCol {
@@ -219,11 +222,28 @@
   flex: none;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-panel);
-  padding-bottom: env(safe-area-inset-bottom);
+  /* 底部安全区内边距统一由 MobileShell 提供（viewport-fit=cover 后 env() 生效，
+     这里再留一份会叠加出双倍空白，Issue #277 第 6 项） */
+}
+
+/* 选择行 + 选项浮层的定位上下文：自身不滚动，浮层才不会被滚动容器裁切
+   （浮层原来放在 chipRow 里，被 overflow-x 容器裁得只剩一条，Issue #277 第 3 项） */
+.chipArea {
+  position: relative;
+}
+
+/* 浮层外的透明遮罩：点按浮层以外任意处关闭（fixed 全屏，垫在浮层下面） */
+.chipFlyoutScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: default;
 }
 
 .chipRow {
-  position: relative;
   display: flex;
   gap: 8px;
   padding: 8px 16px 4px;
@@ -274,13 +294,16 @@
   color: var(--text-dim);
 }
 
+/* 选项浮层：向上展开、盖住消息区（M2.5 定稿图形态）。定位挂在外层 chipArea
+   （不滚动），不再受 chipRow 横向滚动容器裁切；最大高度限到可见视口比例，
+   内部自行滚动。 */
 .chipFlyout {
   position: absolute;
   left: 16px;
   right: 16px;
-  top: 40px;
+  bottom: calc(100% + 2px);
   z-index: 40;
-  max-height: 260px;
+  max-height: min(260px, 45vh);
   overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--border-strong);
@@ -424,6 +447,23 @@
   color: var(--err);
   font-family: var(--font-display);
   font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+/* 人工等待接管（declared input 形态）下的 INTERRUPT：与 STOP 同端点取消整轮，
+   窄于主按钮槽，与 SUBMIT 并排留在输入行内 */
+.interruptBtn {
+  flex: none;
+  height: 29px;
+  padding: 0 10px;
+  border: 1px solid var(--err);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--err);
+  font-family: var(--font-display);
+  font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.5px;
   cursor: pointer;
