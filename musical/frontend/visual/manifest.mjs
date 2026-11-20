@@ -99,44 +99,17 @@ export const TARGETS = [
     bboxTolerance: 190,
   },
   // ---------- S3.9 Debug (work item #271: temporary Web UI static directory) ----------
-  {
-    name: "S3.9",
-    kind: "page",
-    hash: "/settings/debug",
-    fixture: "s3-9",
-    benchmark: "designs/web/screens/S3.9-settings-debug.png",
-    // Pass line: diff ratio <= 1% (plan §4.7-4).
-    budget: 0.01,
-    // Deviation note (2026-11-20, work item #271): measured 1.107%,
-    // frozen line 1.4% (measured + ~0.3pp margin). Confirmed source: the
-    // board's glyphs render thinner and smaller than Chromium (the
-    // antialiasing noise floor, same shape as other frozen targets).
-    // See visual/calibration/s39-debug/README.md.
-    deviation: 0.014,
-  },
-  {
-    // S3.9.1 four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED)
-    // render through the DEV anatomy shell.
-    name: "S3.9.1",
-    kind: "page",
-    hash: "/_dev/page/s3-9",
-    fixture: "s3-9-1",
-    benchmark: "designs/web/screens/S3.9.1-debug-states.png",
-    // Pass line: diff ratio <= 1% (plan §4.7-4).
-    budget: 0.01,
-    // Deviation note (2026-11-20, work item #271): measured 3.366%,
-    // frozen line 3.6% (measured + ~0.3pp margin). Confirmed sources:
-    // SAVE FAILED error content is the real API error per design doc §3.4
-    // (its style matches the board, only the text content differs); the
-    // submitting SAVE fill uses the nearest registered tokens
-    // (--accent-soft / --text-dim) because the board-measured color is not
-    // a registered variable and implementation code may not add tokens or
-    // literal colors; the rest is font-rendering noise spread across the
-    // text lines. The anatomy canvas and panel corner arrive from the
-    // s3-9-1 fixture as benchmark data, not design tokens.
-    // See visual/calibration/s39-debug/README.md.
-    deviation: 0.036,
-  },
+  // S3.9 / S3.9.1 are deliberately NOT comparison targets for now
+  // (2026-11-20, second code review): the exported boards still differ
+  // from the implementation in three non-font ways (SUBMITTING SAVE fill
+  // uses board colors that are not registered variables; SAVE FAILED shows
+  // placeholder text while the design doc mandates the real API error;
+  // breadcrumb icon undecided), and the deviation-list rule only allows
+  // confirmed font-rendering noise. Re-enter the matrix after the Penpot
+  // boards are redrawn and re-exported: then measure the noise floor and
+  // freeze pass line = floor + <=1pp margin per the calibration
+  // discipline. Measured reference values (1.107% / 3.366%) and evidence:
+  // visual/calibration/s39-debug/README.md.
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
   {
     name: "S1",

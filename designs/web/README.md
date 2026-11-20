@@ -195,5 +195,6 @@ Exports use Penpot-generated SVG rasterized at 1× in Chromium with embedded Int
 S3.2、S3.4、S3.5、S3.6、S3.7、S3.8、S3.8.1 共 11 张；其中 S3.6 About 画板同时移除超出
 范围的 Web UI 目录表单、恢复原布局（版本信息 + 居中大 Logo）。页面规格见
 [navigation.md](navigation.md)「S3.9 Debug」、[design-spec.md](design-spec.md)「S3.9 Debug 页」与
-[components.md](components.md)「S3.9 Debug 页复用组件」；像素对比目标与偏差清单见
-`musical/frontend/visual/calibration/s39-debug/README.md`。
+[components.md](components.md)「S3.9 Debug 页复用组件」；像素对比暂未入矩阵（画板与实现有
+三处非字体差异待改稿，重新入矩阵的定线流程见
+`musical/frontend/visual/calibration/s39-debug/README.md`）。
