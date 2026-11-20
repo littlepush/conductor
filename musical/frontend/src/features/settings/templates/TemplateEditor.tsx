@@ -1061,10 +1061,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       // typedOperand 按条目类型（boolean）转回 JSON 布尔
       when = { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] };
     } else if (sourceStep.type === "auto_reply") {
-      // auto_reply 拖线默认条件原子（Issue #276）：服务端只接受对内置布尔条目
-      // auto_reply 的两条单条件规则，无条件规则会被拒收；默认 auto_reply=true
-      // （回复分支先连，用户可在面板改成 false 配上限分支）
-      when = { kind: "conditions", atoms: [{ output: "auto_reply", op: "match", value: "true", values: [] }] };
+      // auto_reply drag-out default atom (Issue #276): the server accepts only
+      // the two single-condition auto_reply rules, so a dragged route defaults
+      // to the value not yet used — two drags produce the required
+      // auto_reply=true / auto_reply=false pair; the draft value is the string
+      // "true"/"false" (RoutingAtom.value is a string) and serialization
+      // converts it back to a JSON boolean via the signal type
+      const hasTrueBranch = sourceStep.routing.some(
+        (branch) => branch.when.kind === "conditions"
+          && branch.when.atoms.some((atom) => atom.output === "auto_reply" && atom.value === "true"),
+      );
+      when = { kind: "conditions", atoms: [{ output: "auto_reply", op: "match", value: hasTrueBranch ? "false" : "true", values: [] }] };
     } else if (uniqueEnum) {
       when = { kind: "conditions", atoms: [{ output: uniqueEnum.name, op: "match", value: uniqueEnum.enumValues![0], values: [] }] };
     } else if (sourceStep.routing.length === 0) {

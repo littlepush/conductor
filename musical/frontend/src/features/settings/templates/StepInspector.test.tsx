@@ -575,6 +575,17 @@ describe("auto reply 步骤（Issue #276）", () => {
     });
   });
 
+  it("sub_template 切成 auto reply：确认弹窗提交同一套参数初始化", () => {
+    const onPatchStep = vi.fn();
+    const step: StepDraft = { ...stepDraft("a"), type: "sub_template", provider: undefined, templateRef: "Child" };
+    pickTypeOption(step, "auto reply", onPatchStep);
+    fireEvent.click(screen.getByRole("button", { name: "Change type" }));
+    expect(onPatchStep).toHaveBeenCalledWith({
+      type: "auto_reply",
+      autoReply: { maxReplyCount: 1, content: "" },
+    });
+  });
+
   it("auto reply 步骤的 consume 控件在 Basic 页签可编辑", () => {
     const patch = vi.fn();
     const step = { ...autoReplyStep(), stepResponseConsume: "once" as const };

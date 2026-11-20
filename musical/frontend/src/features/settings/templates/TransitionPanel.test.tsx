@@ -241,6 +241,49 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(screen.queryByRole("option", { name: "tags" })).toBeNull();
   });
 
+  // auto_reply（Issue #276，templates.md §4.4.4）：规则表固定为恰好两条
+  // auto_reply = true/false 单条件规则——界面不再提供生成其他形状的操作。
+  describe("auto_reply 规则表（协议固定两条单条件规则）", () => {
+    function autoReplyStep(): StepDraft {
+      return {
+        ...detectorDraft("gate"),
+        type: "auto_reply",
+        detector: undefined,
+        autoReply: { maxReplyCount: 2, content: "Again" },
+      };
+    }
+
+    function autoReplyBranch(id: string, value: "true" | "false"): BranchDraft {
+      return {
+        id,
+        when: { kind: "conditions", atoms: [{ output: "auto_reply", op: "match", value, values: [] }] },
+        to: { kind: "steps", ids: ["b"] },
+      };
+    }
+
+    it("隐藏 Mode 行 / Add condition / On Match Action / Add else；单条件行不可删除、操作符只有 =", () => {
+      renderPanel([autoReplyBranch("t1", "true")], { step: autoReplyStep() });
+      expect(screen.queryByText("Conditional")).toBeNull();
+      expect(screen.queryByText("Always")).toBeNull();
+      expect(screen.queryByText("Add condition (AND)")).toBeNull();
+      expect(screen.queryByText("On Match Action")).toBeNull();
+      expect(screen.queryByText("Add else")).toBeNull();
+      // 单规则时仍可加第二条规则
+      expect(screen.getByText("Add branch")).toBeTruthy();
+      // 固定条件行：无删除按钮，操作符只有 match（=）
+      expect(screen.queryByRole("button", { name: "remove condition 1" })).toBeNull();
+      fireEvent.click(screen.getByText("="));
+      expect(screen.getAllByRole("option", { name: "=" }).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("option", { name: "∈" })).toBeNull();
+    });
+
+    it("两条规则后隐藏 Add branch（不允许第三条规则）", () => {
+      renderPanel([autoReplyBranch("t1", "true"), autoReplyBranch("t2", "false")], { step: autoReplyStep() });
+      expect(screen.queryByText("Add branch")).toBeNull();
+      expect(screen.queryByText("Add else")).toBeNull();
+    });
+  });
+
   it("Add branch 插在 else 之前；Add else 只在无默认规则时出现", () => {
     const { onAddBranch, onAddElse } = renderPanel([branchDraft("t1")]);
     fireEvent.click(screen.getByText("Add branch"));

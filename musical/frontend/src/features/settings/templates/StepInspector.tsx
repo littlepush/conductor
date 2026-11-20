@@ -173,10 +173,12 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
   );
 }
 
-/** auto_reply 的字段组（templates.md §4.4.4；Issue #276）：只有 max_reply_count /
- *  auto_reply_content 两个作者字段——路由固定引用内置布尔条目 auto_reply（两条
- *  规则各配一个目标）；回复文本是多行文本，复用 Instruction 的 PromptInput
- *  载体并关掉 "/" 技能弹层（auto_reply 步骤不绑定 provider，没有技能候选）。 */
+/** Field group for the auto_reply step (templates.md §4.4.4; Issue #276):
+ * only the two author fields max_reply_count / auto_reply_content — routing
+ * always branches on the built-in boolean entry auto_reply (one target per
+ * rule). The reply text is a multi-line input reusing the Instruction
+ * PromptInput carrier with the "/" skill menu disabled (an auto_reply step
+ * binds no provider, so there are no skill candidates). */
 function AutoReplyFields({ step, onPatchStep }: { step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
   const autoReply = step.autoReply ?? { maxReplyCount: 1, content: "" };
   return (
@@ -294,14 +296,32 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep, ...conte
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
-              // auto_reply 缺省初始化（对齐 newStepDraft）；切走时保留填写值，
-              // 序列化只对 auto_reply 类型写这两个键
+              // auto_reply defaults (aligned with newStepDraft); values are kept
+              // when switching away — serialization writes these two keys only
+              // for the auto_reply type
               autoReply: nextType === "auto_reply" ? (step.autoReply ?? { maxReplyCount: 1, content: "" }) : step.autoReply,
             });
           }}
         />
       </Field>
-      <ConfirmModal open={pendingType !== null} title="Change step type" confirmLabel="Change type" onClose={() => setPendingType(null)} onConfirm={() => pendingType && onPatchStep({ type: pendingType })}>
+      <ConfirmModal
+        open={pendingType !== null}
+        title="Change step type"
+        confirmLabel="Change type"
+        onClose={() => setPendingType(null)}
+        onConfirm={() => {
+          if (!pendingType) return;
+          // Same field initialization as the direct switch path above: the
+          // confirmed patch only carries {type}, so an auto_reply target
+          // would otherwise serialize without its two required parameters.
+          onPatchStep({
+            type: pendingType,
+            ...(pendingType === "auto_reply"
+              ? { autoReply: step.autoReply ?? { maxReplyCount: 1, content: "" } }
+              : {}),
+          });
+        }}
+      >
         Changing the step type will remove settings that the new type does not support.
       </ConfirmModal>
       {step.type === "auto_reply" ? (

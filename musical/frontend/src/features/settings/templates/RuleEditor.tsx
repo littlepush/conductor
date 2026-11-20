@@ -136,24 +136,27 @@ function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string
   );
 }
 
-/** 一颗条件原子的行编辑器：条目选择 + 操作符 + 值编辑 + 行删除。 */
+/** One condition atom row: entry select + operator + value editor + row removal. */
 function AtomRow({
   atom,
   index,
   signals,
+  fixed,
   onPatch,
   onRemove,
 }: {
   atom: RoutingAtom;
   index: number;
   signals: SignalEntry[];
+  /** Protocol-fixed shape (auto_reply): pin the operator to match and hide the row removal. */
+  fixed?: boolean;
   onPatch: (atom: RoutingAtom) => void;
   onRemove: () => void;
 }) {
   const signal = signals.find((item) => item.name === atom.output);
   const signalKind = signal?.kind;
   const operandKind = signalKind === "list" ? signal?.itemKind : signalKind;
-  const operators = signalKind !== undefined ? operatorsForSignal(signalKind) : ["match", "in"];
+  const operators = fixed ? (["match"] as ConditionOperator[]) : signalKind !== undefined ? operatorsForSignal(signalKind) : ["match", "in"];
   const multiValue = atom.op === "in" || atom.op === "contains_any";
 
   const setOutput = (output: string) => {
@@ -277,7 +280,7 @@ function AtomRow({
         onChange={(op) => setOperator(op as ConditionOperator)}
       />
       <div className={styles.conditionField}>{valueEditor}</div>
-      <IconButton icon="x" size={11} label={`${REMOVE_ROW_LABEL} ${index + 1}`} onClick={onRemove} />
+      {!fixed && <IconButton icon="x" size={11} label={`${REMOVE_ROW_LABEL} ${index + 1}`} onClick={onRemove} />}
     </div>
   );
 }
@@ -312,13 +315,21 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
   }
 
   const isDetector = step?.type === "loop_count_detector" || step?.type === "for_each" || step?.type === "auto_reply";
+  // auto_reply routing is fixed by the protocol (templates.md §4.4.4): exactly
+  // two rules, each a single {"output": "auto_reply", "op": "match", "value":
+  // true/false} condition with one target — no AND, no continue, no else, no
+  // third rule. The controls that would create any other shape are hidden.
+  const isAutoReply = step?.type === "auto_reply";
 
   return (
     <div className={styles.editor} aria-label="edit branch table">
-      {/* detector / auto_reply 的 Mode 行整行隐藏（Issue #169，用户定稿：页面内容不加注释文字，
-         也不做禁用 + 提示）：detector 恒为条件表（对内置布尔条目 loop 分支），
-         Always 语义不可能，二态切换本身无意义；auto_reply 的路由固定是
-         auto_reply 布尔两条条件规则，服务端拒收无条件规则（templates.md §4.4.4） */}
+      {/* The Mode row is hidden for detector / auto_reply (Issue #169, user
+         decision: no note text on pages, no disabled-state hints either): a
+         detector is always a conditional table (branching on the built-in
+         boolean loop), so Always mode is impossible and the toggle is
+         meaningless; an auto_reply table is fixed to the two auto_reply
+         condition rules and the server rejects unconditional rules
+         (templates.md §4.4.4) */}
       {isDetector ? null : (
         <Field label="Mode">
           <Segmented
@@ -403,32 +414,38 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
                     atom={atom}
                     index={atomIndex}
                     signals={signals}
+                    fixed={isAutoReply && conditions.atoms.length === 1}
                     onPatch={(next) => patchAtoms(conditions.atoms.map((item, i) => (i === atomIndex ? next : item)))}
                     onRemove={() => patchAtoms(conditions.atoms.filter((_, i) => i !== atomIndex))}
                   />
                 ))}
-                <button
-                  type="button"
-                  className={`${styles.addBranch} ${styles.addCondition}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    // 追加一颗空原子：默认取首个可作条件的条目（enum 取首枚举值）
-                    const first = signals[0];
-                    patchAtoms([
-                      ...conditions.atoms,
-                      {
-                        output: first?.name ?? "",
-                        op: first ? operatorsForSignal(first.kind)[0] : "match",
-                        value: (first?.kind === "enum" || first?.itemKind === "enum") && first.enumValues && first.enumValues.length > 0
-                          ? first.enumValues[0]
-                          : (first?.kind === "boolean" || first?.itemKind === "boolean") ? "false" : "",
-                        values: [],
-                      },
-                    ]);
-                  }}
-                >
-                  <Icon name="plus" size={11} /> Add condition (AND)
-                </button>
+                {/* auto_reply allows exactly one condition per rule; the AND
+                    entry would create a shape the server rejects */}
+                {!isAutoReply && (
+                  <button
+                    type="button"
+                    className={`${styles.addBranch} ${styles.addCondition}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      // Append an empty atom defaulting to the first condition-eligible
+                      // entry (enum takes its first value)
+                      const first = signals[0];
+                      patchAtoms([
+                        ...conditions.atoms,
+                        {
+                          output: first?.name ?? "",
+                          op: first ? operatorsForSignal(first.kind)[0] : "match",
+                          value: (first?.kind === "enum" || first?.itemKind === "enum") && first.enumValues && first.enumValues.length > 0
+                            ? first.enumValues[0]
+                            : (first?.kind === "boolean" || first?.itemKind === "boolean") ? "false" : "",
+                          values: [],
+                        },
+                      ]);
+                    }}
+                  >
+                    <Icon name="plus" size={11} /> Add condition (AND)
+                  </button>
+                )}
               </div>
             ) : null}
 
@@ -482,7 +499,9 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
                 onChange={(key) => onPatchBranch(branch.id, { conversation: key as "new" | "reuse" })} />
             </Field>}
 
-            {!isDefault && (
+            {/* On Match Action: continue is not offered for auto_reply rules
+                (the server rejects it; templates.md §4.4.4) */}
+            {!isDefault && !isAutoReply && (
               <Field label="On Match Action">
                 <Segmented
                   className={styles.seg}
@@ -529,14 +548,16 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
         );
       })}
 
-      {mode === "conditional" && (
+      {mode === "conditional" && (!isAutoReply || branches.length < 2) && (
         <div className={styles.addRow}>
           {/* 插在默认规则（else）之前；无 else 时追加为末段 */}
           <ButtonGhostAdd
             label="Add branch"
             onClick={() => onAddBranch(hasElse ? branches.length - 1 : branches.length)}
           />
-          {!hasElse && (
+          {/* auto_reply has no otherwise rule: the table is exactly the two
+              auto_reply condition rules */}
+          {!hasElse && !isAutoReply && (
             <ButtonGhostAdd
               label="Add else"
               onClick={() => onAddElse()}

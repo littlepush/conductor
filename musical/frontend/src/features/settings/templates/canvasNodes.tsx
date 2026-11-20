@@ -106,9 +106,10 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   // 目标行（C/Step Node 定稿：provider · agent；providers 列表显示第一家与
   // 候选总数 ×N，见 model.stepTargetLine）
   const target = stepTargetLine(step);
-  // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章。
-  // detector（v4 #151）：判断输出是机制内置的布尔条目 loop，徽章固定渲染 loop；
-  // auto_reply（Issue #276）：徽章固定渲染内置布尔条目 auto_reply
+  // Badge row (S3.3 final-art convention): first enum entry (routing signal) + remaining
+  // outputs; when neither exists, fall back to the in: input badge.
+  // detector (v4 #151): the verdict output is the built-in boolean entry loop, badge fixed to loop;
+  // auto_reply (Issue #276): badge fixed to the built-in boolean entry auto_reply
   const enumEntry = isDetector || isForEach || isAutoReply ? undefined : step.outputs.find((entry) => entry.format.type === "enum");
   const contract = isDetector ? DETECTOR_LOOP_ENTRY : isForEach ? "has_item" : isAutoReply ? AUTO_REPLY_ENTRY : enumEntry ? enumEntry.name : null;
   const artifact =
