@@ -888,6 +888,39 @@ def step_provider_candidates(step: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
+# 无响应双计时默认值（Issue #278）。首 token 超时按剩余候选区分：还有后续
+# 候选时用短值——超时即切换（用户等待时长优先，代价只是放弃一次没有产出的
+# 请求）；最后一个候选用长值——没有可切换的目标，多等优于早失败。事件间隔
+# 超时统一长值：健康步骤内部实测最长事件间隔 373 秒（codex thought_level=
+# high 的最后一段长输出），短于此值会误杀正常步骤。
+FIRST_TOKEN_TIMEOUT_WITH_CANDIDATES = 180.0
+FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE = 600.0
+EVENT_GAP_TIMEOUT_SECONDS = 600.0
+
+
+def resolve_first_token_timeout_seconds(
+    step: dict[str, Any], candidates: list[dict[str, Any]], attempt_no: int
+) -> float:
+    """The first-token timeout of one attempt (a pure reader of saved templates).
+
+    Override order: the step's own ``first_token_timeout_seconds`` declaration
+    (write-time validated: positive finite number or null) wins; otherwise the
+    candidate-aware default — the short value while another candidate remains
+    after this attempt, the long value for the last one.
+    """
+    declared = step.get("first_token_timeout_seconds")
+    if (
+        isinstance(declared, (int, float))
+        and not isinstance(declared, bool)
+        and math.isfinite(declared)
+        and declared > 0
+    ):
+        return float(declared)
+    if attempt_no < len(candidates):
+        return FIRST_TOKEN_TIMEOUT_WITH_CANDIDATES
+    return FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE
+
+
 def _validate_provider_candidates(
     step: dict[str, Any],
     *,
@@ -2000,6 +2033,7 @@ def validate_template(
                 "model",
                 "workdir",
                 "timeout_seconds",
+                "first_token_timeout_seconds",
                 "format_retries",
                 "on_human_request",
                 "join",
@@ -2036,7 +2070,14 @@ def validate_template(
             if _is_blank(step.get("config")):
                 errors.append(f"{where}: config is required and must not be blank")
         if step_type == "human":
-            for field in ("provider", "providers", "agent", "thought_level", "model"):
+            for field in (
+                "provider",
+                "providers",
+                "agent",
+                "thought_level",
+                "model",
+                "first_token_timeout_seconds",
+            ):
                 if field in step:
                     errors.set_location(
                         path=["steps", step_id, field], step_id=step_id, field=field
@@ -2168,6 +2209,7 @@ def validate_template(
                 "model",
                 "workdir",
                 "timeout_seconds",
+                "first_token_timeout_seconds",
                 "on_human_request",
                 "conversation_scope",
                 "items",
@@ -2300,6 +2342,21 @@ def validate_template(
                 or timeout <= 0
             ):
                 errors.append(f"{where}: timeout_seconds must be a positive finite number or null")
+            # 首 token 超时覆盖（Issue #278）：只属于 agent 步骤（human 步骤
+            # 无 provider，detector / for_each / sub_template 同理，在各自分支
+            # 禁止）；缺省值由运行时按剩余候选取 180 / 600 秒
+            if step_type == "agent":
+                first_token = step.get("first_token_timeout_seconds")
+                if first_token is not None and (
+                    not isinstance(first_token, (int, float))
+                    or isinstance(first_token, bool)
+                    or not math.isfinite(first_token)
+                    or first_token <= 0
+                ):
+                    errors.append(
+                        f"{where}: first_token_timeout_seconds must be a positive"
+                        " finite number or null"
+                    )
         if step_type in ("agent", "human", "sub_template"):
             retries = step.get("format_retries")
             if retries is not None and (

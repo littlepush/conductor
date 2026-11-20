@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
+| 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；human 步骤的两段式补充输入见 §7.5；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9；2026-11-20 更新：agent 步骤新增 `first_token_timeout_seconds`（首 token 超时的步骤级覆盖，Issue #278 无响应双计时；缺省按候选情况取 180 / 600 秒，另有统一 600 秒的事件间隔超时，两者到点都按 error 收尾并走既有切换判定） |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
 | 日期 | 2026-11-12 协议 v4（v2 / v3 迁移口径见 §4.6）；2026-11-18 更新：human 步骤使用逐选项 `input_prompts`，移除固定数值上限，写入校验返回带位置的结构化问题，模板正文与画布通过原始内容比较原子保存；子模板引用、格式化与人工输入的完整规则见对应章节；2026-11-20 更新（GitLab #276）：新增内置 auto_reply 步骤——字段、两条必需路由、按执行实例与接续链隔离的计数、执行记录字段见 §4.4.4，执行摘要见 api.md §4.2c-1 |
 
@@ -62,6 +62,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
 | `timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持；到点终止进程。human 步骤不能设置此字段，等待时间没有上限 |
+| `first_token_timeout_seconds` | 正数 / null | 否 | 仅 agent 步骤支持（Issue #278）：首 token 超时的步骤级覆盖——下发提示词后这么多秒内没有任何 provider 活动就以 `agent_no_response` 错误收尾（job 状态 error，按既有规则切换下一个候选）。缺省（null / 缺键）按候选情况取默认：本步骤还有后续候选 = 180 秒，本 provider 是最后一个候选 = 600 秒。另有事件间隔超时（首个活动后 600 秒无后续活动，同样按 error 收尾），全局统一值，暂无步骤级覆盖。两个计时都在 baton 执行，人工请求挂起期间暂停；与 `timeout_seconds`（整步骤总时长上限，超时取消不切换）互相独立 |
 | `default_value` | 字符串 | 否 | 仅 human 步骤支持，必须是已声明 enum 输出的一个值；本字段不启用自动选择 |
 | `input_prompts` | 字符串映射 | 否 | 仅 human 步骤支持：enum 值到补充文本提示的映射。人工选中映射中的值时，同一 job 切换到对应提示的补充文本段（§7.5）。不声明 = 单段模式 |
 | `max_reply_count` | 整数 | auto_reply 步骤必填 | 最大自动回复次数：取值 0 至 9007199254740991（JavaScript 安全整数上限）；布尔值不算整数。0 表示第一次进入就走 `false`（§4.4.4） |
@@ -106,7 +107,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - 一次步骤进入按声明顺序**每项至多尝试一次**；第一家默认执行，其 job 结束后按「先看执行原因、再看 job 状态」决定是否切换：
   - **不切换**：用户取消、turn 总超时、并行分支被取消（join=any / fail-fast）、human-request terminate；步骤级超时（job 记为 cancelled 且无上述标记）也不切换——`timeout_seconds` 是整个进入的截止时间，切换不重置。
   - 启动前剩余时间 ≤0 时不启动进程；启动期间到期时保留停止请求，进程登记后立即终止。已运行进程先收到终止信号，5 秒未退出则强制终止，并等待进程回收及终态写入。
-  - **切换**：job 状态 `failed`（启动失败等）/ `error`（agent 运行错误，额度不足归此类）/ `incomplete`（进程意外退出；服务重启产生的 incomplete 在启动对账时统一处理，接续 turn 从断开步骤重新进入、按 §2.3 的重入规则从第一家开始，不经此路径）。
+  - **切换**：job 状态 `failed`（启动失败等）/ `error`（agent 运行错误，额度不足归此类；无响应双计时到点也归此类——baton 以 `agent_no_response` 错误收尾、退出码 4，Issue #278）/`incomplete`（进程意外退出；服务重启产生的 incomplete 在启动对账时统一处理，接续 turn 从断开步骤重新进入、按 §2.3 的重入规则从第一家开始，不经此路径）。
   - 正常完成（含 `stop_reason=max_tokens` 记 completed 的口径）不切换；提示词组装错误（`prompt_assembly_error`）不切换，直接按步骤失败处理。
 - 每次尝试写独立 job 行（同一 `step_id` / `iteration` / 激活记录），jobs 表新增 `attempt_no`（本次进入内 1 起计）与 `previous_job_id`（本次尝试所接替的失败 job）两列；时间线上每次尝试是独立分段，provider 显示该次尝试的实际执行者。
 - **只有成功 job 的正文**写入 `<step_id>.step_response`、自定义产物与路由；失败尝试的正文不进产物。
@@ -1221,7 +1222,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板必须显式声明 `final_response`；loop_count_detector 的 `limit` 与模板级 `max_parallel` 必须是正整数；其余约束见 §4.4 |
 | 子模板 | `sub_template` 步骤的引用、输入映射与引用链在写入时检查；`extra_inputs` 可选择调用方可见的产物，不要求被引用模板声明同名输入，`extra_input_titles` 使用同一组 key；展开后的步骤和规则没有固定数量上限；更新被引用模板会复检父模板，删除被引用模板会返回引用位置并拒绝删除 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的路由规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
-| 其他 | `timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
+| 其他 | `timeout_seconds` / `first_token_timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
 ## 10. 完整示例（dev-pipeline，对应用户真实场景）
 

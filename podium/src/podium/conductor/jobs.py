@@ -113,6 +113,12 @@ class ActiveTurn:
     # baton settles the provider default. Orchestration step jobs keep it None (the step-level model
     # field is a later template-DSL extension).
     model: str | None = None
+    # 无响应双计时（Issue #278）：非 None 时 spawn argv 带
+    # --first-token-timeout=<v> / --event-gap-timeout=<v>（baton 侧执行）；
+    # None = 不传，baton 两个计时都关闭（旧行为）。编排步骤由引擎按候选
+    # 数算值；简单 turn / 格式化执行取单 provider 长值
+    first_token_timeout_seconds: float | None = None
+    event_gap_timeout_seconds: float | None = None
     job_id: str | None = None
     job_provider: str | None = None
     # Conversation slot (design §4.7, C2): None = the main slot main (a simple turn, no argument passed on spawn,
@@ -295,6 +301,12 @@ class JobRunner:
             argv.append(f"--thought-level={ctx.thought_level}")
         if getattr(ctx, "model", None):
             argv.append(f"--model={ctx.model}")
+        # 无响应双计时（Issue #278）：与 --model 同一的等号写法（数值无注入
+        # 风险，风格保持一致）；%g 输出 180 / 600 / 1.5 这类紧凑形式
+        if getattr(ctx, "first_token_timeout_seconds", None):
+            argv.append(f"--first-token-timeout={ctx.first_token_timeout_seconds:g}")
+        if getattr(ctx, "event_gap_timeout_seconds", None):
+            argv.append(f"--event-gap-timeout={ctx.event_gap_timeout_seconds:g}")
         # Conversation slot (design §4.7): only an explicit slot is passed (omitting it = the main slot main,
         # byte-identical to the old baton / the old argv)
         if getattr(ctx, "conversation", None):

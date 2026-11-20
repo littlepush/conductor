@@ -654,6 +654,10 @@ def main() -> int:
     parser.add_argument("--agent", default=None)
     parser.add_argument("--thought-level", default=None)
     parser.add_argument("--conversation", default=None)
+    # 无响应双计时（Issue #278）：podium 对每次 spawn 都下发这两个参数；本替身
+    # 收到即忽略（它总是立即应答，计时不触发；真实 baton 才执行）
+    parser.add_argument("--first-token-timeout", default=None)
+    parser.add_argument("--event-gap-timeout", default=None)
     args = parser.parse_args()
     args.server_url = args.server_url or os.environ.get("BATON_SERVER_URL", "")
     if not args.server_url:
