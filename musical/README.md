@@ -504,9 +504,10 @@ npm run visual:self
 ## StepResponse Consume（Issue #183）
 
 模板编辑器 agent / human 的 I/O → Outputs → StepResponse 下可设置 Consume；
-detector 在 Basic → Limit 后设置 StepResponse consume；auto_reply（Issue #276）
-在 Basic → Auto reply content 后设置同一 Consume 控件。always 为默认，once
-复用产物的按批消费规则。保存重开保留选择，桌面和移动端共享控件。
+detector 在 Basic → Limit 后设置 StepResponse consume。Issue #183 的这三类步骤
+桌面和移动端共享控件；auto_reply（Issue #276）只在桌面模板编辑器的
+Basic → Auto reply content 后设置同一 Consume 控件，移动端不含本步骤。
+always 为默认，once 复用产物的按批消费规则。保存重开保留选择。
 
 一次性的人工补充意见适合 once；需依次供人工确认和后续 agent 读取的审查原文
 应使用 always。此设置不删除历史消息，也不清除 agent 已有上下文。
