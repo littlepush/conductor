@@ -130,7 +130,8 @@
   font-size: 12px;
 }
 
-/* 表格横向滚动容器（宽表格不撑宽消息正文，滚动条规格同代码块） */
+/* Table horizontal scroll container (wide tables no longer widen the
+   message body; same scrollbar spec as code blocks) */
 .tableScroll {
   margin: 2px 0 0;
 }

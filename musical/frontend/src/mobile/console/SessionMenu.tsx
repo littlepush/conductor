@@ -50,7 +50,8 @@ export function SessionMenu({
   const deleteMutation = useMutation({
     mutationFn: () => deleteSession(server, session?.session_id ?? ""),
     onSuccess: () => {
-      // 明确删除：时间线缓存随会话一并清（普通切换不清，Issue #277 第 5 项）
+      // Explicit delete: the timeline cache is cleared with the session
+      // (a normal switch away keeps it, Issue #277 item 5)
       const deletedId = session?.session_id;
       if (deletedId) {
         useTimelineStore.getState().resetSession(server.id, deletedId);

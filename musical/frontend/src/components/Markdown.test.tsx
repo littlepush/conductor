@@ -45,13 +45,15 @@ describe("Markdown 消息渲染", () => {
     expect(container.querySelectorAll("table th, table td")).toHaveLength(4);
   });
 
-  it("GFM 表格套进横向滚动容器，宽表格不撑宽消息正文（Issue #277 第 8 项）", () => {
-    const text = "| 列A | 列B |\n| --- | --- |\n| 1 | 2 |";
+  it("wraps GFM tables in the horizontal scroller so wide tables do not widen the message body (Issue #277 item 8)", () => {
+    const text = "| col A | col B |\n| --- | --- |\n| 1 | 2 |";
     const { container } = render(<Markdown text={text} />);
     const table = container.querySelector("table");
     expect(table).not.toBeNull();
-    // 表格的父级是 HorizontalScroll 滚动容器（带 tableScroll 外观类），
-    // 与代码块同一规格：横向溢出留在容器内部，不撑宽主消息视口
+    // the table's parent is the HorizontalScroll scroller (carrying the
+    // tableScroll appearance class) — same spec as code blocks: horizontal
+    // overflow stays inside the container and does not widen the main
+    // message viewport
     expect(table?.parentElement?.className ?? "").toContain("tableScroll");
   });
 

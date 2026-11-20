@@ -26,7 +26,8 @@
 .chip {
   flex: none;
   max-width: 100%;
-  /* 长步骤编号（120 字符曾撑出 755px 横向滚动，Issue #277 第 8 项）在边界内断行 */
+  /* long step ids wrap at the edge (a 120-char id once widened the scroll
+     range by 755px, Issue #277 item 8) */
   overflow-wrap: anywhere;
   padding: 1px 6px;
   border-radius: 3px;

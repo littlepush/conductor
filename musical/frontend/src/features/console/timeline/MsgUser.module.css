@@ -49,7 +49,8 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-secondary);
-  /* chip 自身限宽，超长文件名由内部省略号截断（不撑宽消息视口） */
+  /* the chip caps its own width; over-long file names are cut off with an
+     ellipsis inside it (no widening of the message viewport) */
   max-width: 100%;
   overflow: hidden;
 }

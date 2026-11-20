@@ -164,9 +164,11 @@
 }
 
 .textInput {
-  /* flex:1 的子元素缺 min-width:0 时不会收缩，窄屏把整行推出横幅（Issue #277
-     第 4 项：390px 视口 INTERRUPT 超出横幅约 23px）；允许收缩 + 整行可换行后，
-    输入框与操作按钮都留在横幅内 */
+  /* A flex:1 child without min-width:0 refuses to shrink, so on narrow
+     screens the whole row was pushed past the banner (Issue #277 item 4:
+     at 390px the INTERRUPT button stuck out ~23px past the banner). With
+     shrink allowed plus a wrapping row, the input and the action buttons
+     all stay inside the banner. */
   flex: 1 1 140px;
   min-width: 0;
   height: 27px;

@@ -154,8 +154,9 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  /* 横向策略明确为裁切：超宽内容由各消息条目自行处理（表格 / 代码块局部
-     滚动、长标识符断行），滚动视口绝不横向滚动（Issue #277 第 8 项） */
+  /* Horizontal policy is clip: each message entry handles its own wide
+     content (tables / code blocks scroll locally, long identifiers wrap), so
+     the scroll viewport never scrolls horizontally (Issue #277 item 8) */
   overflow-x: hidden;
 }
 
@@ -216,23 +217,27 @@
   color: var(--text-secondary);
 }
 
-/* ---------- 输入区 ---------- */
+/* ---------- composer ---------- */
 
+/* The bottom safe-area inset is provided by MobileShell only (env() only
+   takes effect once index.html declares viewport-fit=cover; keeping a second
+   copy here would stack into a double blank area, Issue #277 item 6). */
 .composer {
   flex: none;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-panel);
-  /* 底部安全区内边距统一由 MobileShell 提供（viewport-fit=cover 后 env() 生效，
-     这里再留一份会叠加出双倍空白，Issue #277 第 6 项） */
 }
 
-/* 选择行 + 选项浮层的定位上下文：自身不滚动，浮层才不会被滚动容器裁切
-   （浮层原来放在 chipRow 里，被 overflow-x 容器裁得只剩一条，Issue #277 第 3 项） */
+/* Positioning context for the chip row plus its option flyout: this wrapper
+   does not scroll, so the flyout is no longer clipped by a scroll container
+   (it used to live inside chipRow and was cut down to a thin strip,
+   Issue #277 item 3) */
 .chipArea {
   position: relative;
 }
 
-/* 浮层外的透明遮罩：点按浮层以外任意处关闭（fixed 全屏，垫在浮层下面） */
+/* Transparent scrim behind the flyout: tapping anywhere outside closes it
+   (fixed full-screen layer, stacked below the flyout) */
 .chipFlyoutScrim {
   position: fixed;
   inset: 0;
@@ -294,9 +299,10 @@
   color: var(--text-dim);
 }
 
-/* 选项浮层：向上展开、盖住消息区（M2.5 定稿图形态）。定位挂在外层 chipArea
-   （不滚动），不再受 chipRow 横向滚动容器裁切；最大高度限到可见视口比例，
-   内部自行滚动。 */
+/* Option flyout: opens upward over the message area (M2.5 design form).
+   Positioned against the outer chipArea (non-scrolling), so chipRow's
+   horizontal scroll container no longer clips it; the height is capped to a
+   fraction of the visible viewport and the list scrolls internally. */
 .chipFlyout {
   position: absolute;
   left: 16px;
@@ -452,8 +458,9 @@
   cursor: pointer;
 }
 
-/* 人工等待接管（declared input 形态）下的 INTERRUPT：与 STOP 同端点取消整轮，
-   窄于主按钮槽，与 SUBMIT 并排留在输入行内 */
+/* INTERRUPT during a declared human-input takeover: cancels the whole turn
+   through the same endpoint as STOP; narrower than the main button slot so it
+   stays on the input row next to SUBMIT */
 .interruptBtn {
   flex: none;
   height: 29px;

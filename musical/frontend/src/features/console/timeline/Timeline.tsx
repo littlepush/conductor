@@ -317,11 +317,15 @@ function TimelineInner({
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(false);
-  // 待恢复的阅读位置（mobile 单实例卸载重挂场景）：重挂时消息还没重新加载，
-  // 首帧把 scrollTop 写进空视口是无效的；这里记下目标位置，等内容列高度够到
-  // 它（ResizeObserver 通知）再落点，避免「返回会话被当作首次打开强制滚到底部」
-  // （Issue #277 第 5 项：阅读位置 180 被覆盖成底部）。桌面常驻实例内容仍在
-  // DOM，显式恢复即刻生效，不会走到这条路径。
+  // Reading position to restore (mobile single-instance remount): messages
+  // have not been reloaded yet when the timeline remounts, so writing
+  // scrollTop into the empty viewport on the first frame does nothing. The
+  // target is kept here and applied once the content column is tall enough
+  // (ResizeObserver), so returning to a session is no longer treated as a
+  // first open that is forced to the bottom (Issue #277 item 5: position
+  // 180 was overwritten by the bottom). Desktop keep-mounted instances still
+  // have their content in the DOM, so the explicit restore applies
+  // immediately and this path is never taken.
   const pendingRestoreRef = useRef<number | null>(null);
   // 落底宽限期：贴底落点后 1.5s 内内容仍在增长（最新 turn 的详情分页到达、
   // 历史 turn 详情按视口补齐），滚动事件算出的瞬时距离会把 stickToBottom
@@ -424,7 +428,8 @@ function TimelineInner({
     const restore = () => {
       const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
       el.scrollTop = saved;
-      // 内容尚未重新加载（视口高度撑不到目标位置）→ 挂起，等高度就位再恢复
+      // content not reloaded yet (viewport not tall enough for the target)
+      // -> keep it pending and restore once the height is in place
       pendingRestoreRef.current =
         saved > 0 && el.scrollHeight - el.clientHeight < saved ? saved : null;
       // 位置恢复后同步刷新按钮显隐：切回实例时滚动位置可能已离开底部
@@ -435,9 +440,11 @@ function TimelineInner({
     return () => cancelAnimationFrame(raf);
   }, [visible, instanceKey, updateAwayFromBottom]);
 
-  // 卸载瞬间把当前滚动位置直接写回 instanceUi：滚动保存有 200ms 节流，卸载
-  // 后 trailing 写入可能尚未发生，而 mobile 单实例切换会话会马上重挂并读取
-  // 该位置——读旧值会把阅读位置回退到节流前的位置（Issue #277 第 5 项）
+  // Write the current scroll position back to instanceUi at unmount: scroll
+  // saving is throttled by 200ms and the trailing write may not have run when
+  // the component unmounts, while the mobile single instance remounts right
+  // away and reads this value — reading the stale value would roll the
+  // reading position back to before the last scrolls (Issue #277 item 5)
   useEffect(() => {
     const el = viewportRef.current;
     return () => {
@@ -457,10 +464,12 @@ function TimelineInner({
     if (!mountedRef.current) {
       mountedRef.current = true;
       prevTurnCount.current = order.length;
-      // 发送方一次性信号（空白草稿首发跳转到新建会话页，10 秒内有效）：
-      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随。
-      // 有已保存的阅读位置（mobile 卸载重挂的会话）→ 消费信号但恢复位置，
-      // 不按首次打开跳底部（Issue #277 第 5 项）
+      // Sender one-shot signal (blank-draft first send navigating to the new
+      // session page, valid for 10s): the user just sent and wants to see the
+      // new turn, so the first fill (0->1) also sticks to the bottom.
+      // With a saved reading position (mobile remount after switching away)
+      // the signal is consumed but the position is restored instead of
+      // jumping to the bottom (Issue #277 item 5)
       if (useTimelineStore.getState().consumeFollowRequest(server.id, sessionId)) {
         const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
         if (saved > 0) {
@@ -497,7 +506,8 @@ function TimelineInner({
     if (!el) {
       return;
     }
-    // 有已保存的阅读位置（卸载重挂的会话）→ 恢复位置，不按首次打开跳底部
+    // With a saved reading position (session remounted after switching away)
+    // the position is restored instead of jumping to the bottom on first open
     const saved = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
     if (saved > 0) {
       pendingRestoreRef.current = saved;
@@ -610,14 +620,17 @@ function TimelineInner({
       if (!el || !visibleRef.current) {
         return;
       }
-      // 挂起的阅读位置恢复优先于贴底跟随：内容高度够到目标位置即落点，
-      // 落点后不贴底（用户上翻阅读的位置不是底部，Issue #277 第 5 项）
+      // A pending reading-position restore takes priority over bottom
+      // following: apply it as soon as the content is tall enough, and do not
+      // stick to the bottom afterwards (the user's reading position is not
+      // the bottom, Issue #277 item 5)
       if (pendingRestoreRef.current !== null && el.scrollHeight > el.clientHeight) {
         const maxScroll = el.scrollHeight - el.clientHeight;
         el.scrollTop = Math.min(pendingRestoreRef.current, maxScroll);
         pendingRestoreRef.current = null;
         stickToBottom.current = false;
-        // 落底宽限期一并作废：恢复阅读位置后内容增长不再把位置拉到底部
+        // cancel the bottom grace too: content growth must not pull the
+        // restored position back to the bottom afterwards
         followGraceUntilRef.current = 0;
         updateAwayFromBottom();
         return;

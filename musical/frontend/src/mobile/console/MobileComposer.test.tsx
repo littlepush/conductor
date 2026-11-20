@@ -1,9 +1,11 @@
-// MobileComposer 发送按钮与人工接管测试（2026-11-20 Issue #277）：
-// - 运行中：空文本 STOP，有文本 QUEUE（与 web sendButtonState 同一口径），
-//   清空回到 STOP；
-// - ⏎ 提交（追加 turn / 入队），⇧⏎ 只换行不提交；
-// - declared 人工文本等待接管：按钮槽变 INTERRUPT + SUBMIT，SUBMIT 空文本
-//   禁用、有文本启用，提交走 human-input 端点，普通消息草稿冻结不被覆盖。
+// MobileComposer send-button and human-takeover tests (2026-11-20 Issue #277):
+// - running turn: empty text -> STOP, text -> QUEUE (same shared sendButtonState
+//   as the web Composer), clearing the text returns to STOP;
+// - Enter submits (append turn / queue), Shift+Enter only inserts a newline;
+// - declared human text wait takeover: the button slot becomes INTERRUPT +
+//   SUBMIT, SUBMIT is disabled with empty text and enabled with text, the
+//   submit goes to the human-input endpoint, and the normal message draft
+//   stays frozen and untouched.
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -64,16 +66,23 @@ const SERVER: ServerEntry = {
 
 const SESSION = {
   session_id: "cs_1",
-  title: "会话",
+  title: "test session",
   active_turn: { turn_id: "tn_1" },
 } as unknown as SessionDetail;
 
-/** 种一条在途 turn 的时间线（在途判定走 timeline store，与生产同口径）。 */
+/** Seed a timeline with a running turn (in-flight detection reads the timeline
+ *  store, same as production). All turn parameter fields are explicit null so
+ *  the G6 draft backfill writes nulls, exactly like a real turn payload. */
 function seedRunningTimeline(jobs: Job[] = []): void {
   const turn = {
     turn_id: "tn_1",
     session_id: "cs_1",
     status: "running",
+    provider: "opencode",
+    agent: null,
+    thought_level: null,
+    template_name: null,
+    model: null,
   } as unknown as Turn;
   const timeline: SessionTimeline = {
     turns: {
@@ -97,7 +106,7 @@ function seedRunningTimeline(jobs: Job[] = []): void {
   useTimelineStore.setState({ sessions: { "srv_local/cs_1": timeline } });
 }
 
-/** declared 人工文本等待的 waiting job（form = input：options 为空）。 */
+/** A waiting job for a declared human text wait (form = input: empty options). */
 function makeWaitingJob(): Job {
   return {
     job_id: "jb_1",
@@ -128,15 +137,15 @@ beforeEach(() => {
   useDraftStore.getState().updateDraft("cs_1", { text: "", attachments: [] });
 });
 
-describe("MobileComposer 发送按钮（Issue #277 第 1 项）", () => {
-  it("运行中空文本显示 STOP、无 QUEUE", () => {
+describe("MobileComposer send button (Issue #277 item 1)", () => {
+  it("shows STOP with no QUEUE for empty text while running", () => {
     seedRunningTimeline();
     renderComposer();
     expect(screen.getByText("■ STOP")).toBeTruthy();
     expect(screen.queryByText("QUEUE")).toBeNull();
   });
 
-  it("运行中输入文字切换为 QUEUE，清空回到 STOP", () => {
+  it("switches to QUEUE with text while running and back to STOP when cleared", () => {
     seedRunningTimeline();
     renderComposer();
     const textarea = screen.getByPlaceholderText("Type a message…");
@@ -147,7 +156,7 @@ describe("MobileComposer 发送按钮（Issue #277 第 1 项）", () => {
     expect(screen.getByText("■ STOP")).toBeTruthy();
   });
 
-  it("⏎ 提交追加 turn，⇧⏎ 只换行不提交", async () => {
+  it("Enter submits an appended turn, Shift+Enter only newline", async () => {
     seedRunningTimeline();
     renderComposer();
     const textarea = screen.getByPlaceholderText("Type a message…");
@@ -156,32 +165,67 @@ describe("MobileComposer 发送按钮（Issue #277 第 1 项）", () => {
     expect(appendTurn).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => expect(appendTurn).toHaveBeenCalledTimes(1));
-    // 提交后草稿清空，按钮回到 STOP
+    // after the submit the draft is cleared and the button returns to STOP
     expect(useDraftStore.getState().drafts["cs_1"]?.text).toBe("");
   });
 });
 
-describe("MobileComposer declared 人工文本接管（Issue #277 第 2 项）", () => {
-  it("等待期间按钮槽变 INTERRUPT + SUBMIT，SUBMIT 随文本启停", () => {
+describe("MobileComposer chip option flyout (Issue #277 item 3)", () => {
+  it("opens above the chip row in a non-scrolling layer and closes on outside tap", () => {
+    seedRunningTimeline();
+    renderComposer();
+    // closed at first: no scrim and no "none" option button (the TEMPLATE
+    // chip itself still displays the value "none")
+    expect(screen.queryByLabelText("close options")).toBeNull();
+    expect(screen.queryByRole("button", { name: "none" })).toBeNull();
+    // open the TEMPLATE flyout
+    fireEvent.click(screen.getByText("TEMPLATE"));
+    // the flyout renders its option list (the mocked template list is empty,
+    // so only the "none" entry) — the option is a button named exactly "none",
+    // while the chip itself reads "TEMPLATE none"
+    expect(screen.getByRole("button", { name: "none" })).toBeTruthy();
+    // ... together with the outside-tap scrim
+    const scrim = screen.getByLabelText("close options");
+    expect(scrim).toBeTruthy();
+    // tapping the scrim closes the flyout (the chip value "none" stays)
+    fireEvent.click(scrim);
+    expect(screen.queryByLabelText("close options")).toBeNull();
+    expect(screen.queryByRole("button", { name: "none" })).toBeNull();
+  });
+
+  it("switching chips replaces the open flyout", () => {
+    seedRunningTimeline();
+    renderComposer();
+    fireEvent.click(screen.getByText("TEMPLATE"));
+    expect(screen.getByText("GET /API/TEMPLATES")).toBeTruthy();
+    fireEvent.click(screen.getByText("MODEL"));
+    // the model flyout has no source footer, the template one is gone
+    expect(screen.queryByText("GET /API/TEMPLATES")).toBeNull();
+    expect(screen.getByLabelText("close options")).toBeTruthy();
+  });
+});
+
+describe("MobileComposer declared human text takeover (Issue #277 item 2)", () => {
+  it("shows INTERRUPT + SUBMIT while waiting, SUBMIT toggles with text", () => {
     seedRunningTimeline([makeWaitingJob()]);
-    useDraftStore.getState().updateDraft("cs_1", { text: "普通草稿" });
+    useDraftStore.getState().updateDraft("cs_1", { text: "normal draft" });
     renderComposer();
     expect(screen.getByText("INTERRUPT")).toBeTruthy();
     const submit = screen.getByText("SUBMIT") as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.change(screen.getByPlaceholderText(/Type your input/), {
-      target: { value: "人工应答" },
+      target: { value: "human answer" },
     });
     expect((screen.getByText("SUBMIT") as HTMLButtonElement).disabled).toBe(false);
-    // 接管输入不污染普通消息草稿
-    expect(useDraftStore.getState().drafts["cs_1"]?.text).toBe("普通草稿");
+    // the takeover input does not touch the normal message draft
+    expect(useDraftStore.getState().drafts["cs_1"]?.text).toBe("normal draft");
   });
 
-  it("SUBMIT 提交走 human-input 端点", async () => {
+  it("SUBMIT posts to the human-input endpoint", async () => {
     seedRunningTimeline([makeWaitingJob()]);
     renderComposer();
     fireEvent.change(screen.getByPlaceholderText(/Type your input/), {
-      target: { value: "  人工应答  " },
+      target: { value: "  human answer  " },
     });
     fireEvent.click(screen.getByText("SUBMIT"));
     await waitFor(() => expect(submitHumanInput).toHaveBeenCalledTimes(1));
@@ -189,9 +233,9 @@ describe("MobileComposer declared 人工文本接管（Issue #277 第 2 项）",
       SERVER,
       "cs_1",
       "tn_1",
-      { text: "人工应答" },
+      { text: "human answer" },
     );
-    // 人工应答不进普通消息通道
+    // the human answer does not go through the normal message channel
     expect(appendTurn).not.toHaveBeenCalled();
   });
 });

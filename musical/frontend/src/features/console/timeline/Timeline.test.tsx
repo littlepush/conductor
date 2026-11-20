@@ -305,8 +305,9 @@ beforeEach(() => {
     locateRequests: {},
     uiHints: EMPTY_HINTS,
   });
-  // Timeline 现在跨挂载读写 instanceUi 的 timelineScroll（卸载保存 + 重挂恢复，
-  // Issue #277 第 5 项），用例之间必须清零，避免上一个用例的位置污染下一个
+  // Timeline now reads and writes instanceUi timelineScroll across mounts
+  // (save on unmount + restore on remount, Issue #277 item 5); reset it
+  // between tests so one test's position cannot pollute the next
   useInstanceUiStore.setState({ byKey: {} });
 });
 
@@ -346,26 +347,31 @@ it("视口懒加载：turn 组进入视口才装载详情（事件 / jobs），�
     expect(useTimelineStore.getState().followRequests[key]).toBeUndefined();
   });
 
-  it("卸载重挂恢复阅读位置：有保存位置时不跳底部，内容就位后落点且不再跟随", () => {
-    // Issue #277 第 5 项：mobile 单实例切换会话卸载重挂，切回时历史重新装载
-    // （0→N 填充）曾把保存的阅读位置覆盖成底部
+  it("remount restores the reading position: no bottom jump, restore once content is tall enough, no follow after", () => {
+    // Issue #277 item 5: the mobile single instance unmounts on session
+    // switch and remounts on return; the history reload (0->N fill) used
+    // to overwrite the saved reading position with the bottom
     const key = `${SERVER.id}/cs_1`;
     useInstanceUiStore.getState().save(key, { timelineScroll: 180 });
     try {
-      // store 侧：切回会话重新装载 → 贴底请求置位
+      // store side: returning to the session reloads it -> follow request set
       useTimelineStore.getState().ingestFrames(SERVER, "cs_1", [
         { frame: "turn", turn_id: "tn_a", turn: makeTurn({ turn_id: "tn_a" }) },
       ]);
-      // 重挂瞬间视口还是空的（历史尚未读回，scrollHeight == clientHeight）
+      // at remount the viewport is still empty (history not read back yet,
+      // scrollHeight == clientHeight)
       const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 400, clientHeight: 400 };
       mountWithGeometry(useTimelineStore.getState().sessions[key], geometry);
-      // 贴底请求被消费，但不跳底部（保存了阅读位置的会话不按首次打开处理）
+      // the follow request is consumed without jumping to the bottom (a
+      // session with a saved reading position is not treated as a first open)
       expect(useTimelineStore.getState().followRequests[key]).toBeUndefined();
-      // 历史读回：内容长高后落点到保存的位置（不是底部 600）
+      // history read back: once the content grows the position lands on the
+      // saved value (not the bottom 600)
       geometry.scrollHeight = 1000;
       fireResize();
       expect(geometry.scrollTop).toBe(180);
-      // 落点后不贴底：内容继续增长不把阅读位置拉到底部
+      // no bottom-sticking after the restore: further content growth must
+      // not pull the reading position back to the bottom
       geometry.scrollHeight = 1400;
       fireResize();
       expect(geometry.scrollTop).toBe(180);

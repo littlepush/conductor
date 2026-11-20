@@ -37,22 +37,32 @@ import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft"
 
 import styles from "./MobileConsolePage.module.css";
 
-// mobile 输入区（mobile 方案 M2，定稿图 M2 / M2.5）。
-// - 五选择器 chips 横滚（TEMPLATE 第一 + 总开关门控，web 2026-11-04 定稿）：
-//   TEMPLATE = 具体模板（编排态）时其余四框 disabled（值 dim 保留不清空）；
-//   点击 chip → 上方浮层选项（M2.5 定稿形态；浮层挂在不滚动的外层，不被
-//   chipRow 滚动容器裁切）；
-// - 选项口径与 web Composer 完全同源：同一 metadata / templates 查询缓存、
-//   buildAgentOptions / buildModelOptions 分组、SELECT_NONE_OPTION、G6 回填规则、
-//   在途判定走 timeline store（isTerminalStatus）；
-// - 发送按钮与 web 同一套 sendButtonState 五态推导（SEND / STOP / QUEUE /
-//   禁用 + 人工接管 SUBMIT），运行中有文字时 QUEUE 入队、空文本 STOP；
-//   ⏎ 提交、⇧⏎ 换行（2026-11-20 Issue #277：此前运行中固定 STOP、
-//   Enter 只换行，普通消息与人工应答都没有提交入口）；
-// - declared 人工文本等待接管（同 web Composer Issue #204 口径）：应答文本是
-//   独立本地状态（草稿冻结），按钮槽变 INTERRUPT + SUBMIT，提交走 human-input；
-// - 附件：📎 选择 / 粘贴共用上传链路（50 MiB 前置拦截 → POST /api/uploads）；
-// - 语音 🎙 占位（M7 接入 web 同款录音转写）；SEND / QUEUE / STOP 定宽 88×29。
+// Mobile input area (mobile design M2, final art M2 / M2.5).
+// - Five selector chips in a horizontal scroller (TEMPLATE first + master
+//   switch gating, web 2026-11-04 final): TEMPLATE = a concrete template
+//   (orchestration mode) disables the other four (values stay, dimmed);
+//   tapping a chip opens the flyout above the row (M2.5 final form; the
+//   flyout lives in a non-scrolling wrapper so the chipRow scroll container
+//   cannot clip it);
+// - Options come from the exact same sources as the web Composer: the same
+//   metadata / templates query cache, buildAgentOptions / buildModelOptions
+//   grouping, SELECT_NONE_OPTION, G6 backfill rule, and in-flight detection
+//   through the timeline store (isTerminalStatus);
+// - Send button uses the same shared sendButtonState five-state derivation
+//   as the web Composer (SEND / STOP / QUEUE / disabled + takeover SUBMIT):
+//   text while a turn is running queues it, empty text stops, idle SEND /
+//   disabled; Enter submits, Shift+Enter inserts a newline (2026-11-20
+//   Issue #277: the button used to stay on STOP while running and Enter
+//   only inserted a newline, so neither normal messages nor human answers
+//   had any submit path);
+// - Declared human text wait takeover (same protocol as the web Composer,
+//   Issue #204): the answer text is isolated local state (the normal draft
+//   stays frozen), the button slot becomes INTERRUPT + SUBMIT, and the
+//   submit goes to human-input;
+// - Attachments: the paperclip picker and paste share one upload path
+//   (50 MiB pre-check -> POST /api/uploads);
+// - Voice input is a placeholder (M7 will bring the web recording
+//   transcription); SEND / QUEUE / STOP keep the fixed 88x29 size.
 
 type ChipKey = "template" | "provider" | "agent" | "thought" | "model";
 
@@ -92,15 +102,17 @@ export function MobileComposer({
     queryFn: () => listTemplates(server),
   });
   const metadata = fixtureMetadata ?? metadataQuery.data ?? null;
-  // useMemo 保持引用稳定：providers 是下方 useEffect（G6 回填 / 上次选择回填）
-  // 的依赖，每次渲染重建数组会让这两个效果反复重跑
+  // useMemo keeps the reference stable: providers is a dependency of the
+  // backfill effects below (G6 / last-selected); rebuilding the array on
+  // every render would rerun both effects repeatedly
   const providers: MetadataProviderEntry[] = useMemo(() => metadata?.providers ?? [], [metadata]);
   const currentProvider = providers.find((p) => p.provider === draft.provider) ?? null;
   const templateList = fixtureTemplates ?? templatesQuery.data?.items ?? [];
 
   const orchestration = draft.template !== null;
 
-  // 在途判定：timeline store 最新 turn（同 web，isTerminalStatus 口径）
+  // In-flight detection: the latest turn from the timeline store (same as
+  // the web Composer, isTerminalStatus semantics)
   const latestTurn = useTimelineStore((s) => {
     const timeline = s.sessions[`${server.id}/${session?.session_id ?? ""}`];
     const lastId = timeline?.order[timeline.order.length - 1] ?? null;
@@ -112,9 +124,11 @@ export function MobileComposer({
   const turnActive = latestTurn !== null && !isTerminalStatus(latestTurn.status);
   const hasRunningTurn = timelineLoaded ? turnActive : session?.active_turn != null;
 
-  // ---------- declared 人工文本等待接管（与 web Composer 同一口径，Issue #204） ----------
-  // 判定与 Timeline 横幅共用同一纯函数（declaredWaitView）；选择器返回字符串
-  // 键（turnId\0jobId），避免每次快照新建对象导致的多余重渲染
+  // ---------- Declared human text wait takeover (same protocol as the
+  // web Composer, Issue #204) ----------
+  // Detection shares the same pure function as the Timeline banner
+  // (declaredWaitView); the selector returns a string key (turnId\u0000jobId)
+  // to avoid extra re-renders from a fresh object in each snapshot
   const takeoverKey = useTimelineStore((s) => {
     if (!session) {
       return null;
@@ -126,9 +140,12 @@ export function MobileComposer({
   });
   const takeoverTurnId = takeoverKey !== null ? takeoverKey.split("\u0000")[0] : null;
   const takeoverJobId = takeoverKey !== null ? takeoverKey.split("\u0000")[1] : null;
-  // 接管期间的应答文本：不进 draft store（draft.text 是排队消息草稿的事实
-  // 来源，接管退出后草稿原样恢复）；按等待 job 键控——job 变化（提交成功 /
-  // 新等待顶掉 / 等待被外部解除）整体重置，不与新一轮错位
+  // Answer text during the takeover: it never enters the draft store
+  // (draft.text is the source of truth for queued messages; the draft
+  // comes back untouched when the takeover ends); it is keyed by the
+  // waiting job — a job change (submit succeeded / a new wait replaced
+  // it / the wait was released externally) resets it wholesale so it
+  // never mixes into a different wait
   const [humanState, setHumanState] = useState<{ key: string; text: string }>({
     key: "",
     text: "",
@@ -137,7 +154,7 @@ export function MobileComposer({
     takeoverJobId !== null && humanState.key === takeoverJobId ? humanState.text : "";
   const [takeoverSubmitting, setTakeoverSubmitting] = useState(false);
   const [takeoverCancelling, setTakeoverCancelling] = useState(false);
-  // 接管激活时把焦点送进输入框（用户在等的就是输入）
+  // Focus the input when the takeover engages (the user is waiting to type)
   const engagedJobRef = useRef<string | null>(null);
   useEffect(() => {
     if (takeoverJobId !== null) {
@@ -150,7 +167,8 @@ export function MobileComposer({
     }
   }, [takeoverJobId]);
 
-  // G6 回填：打开已有会话且五选择框全空 → 按最近一条 turn 参数回填
+  // G6 backfill: opening an existing session with all five selectors
+  // empty backfills them from the latest turn's parameters
   const draftSelectsEmpty = isDraftSelectsEmpty(draft);
   useEffect(() => {
     if (!session || !latestTurn || !draftSelectsEmpty) {
@@ -165,15 +183,22 @@ export function MobileComposer({
     });
   }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
 
-  // 空白草稿页的「上次选择」回填（api.md §4.7，与 web Composer 同一规则）：
-  // 作用域限定真正的空白草稿页签（Issue #72 根因 A：已存在会话页在加载窗口期
-  // session 也是 null，但 draftKey 是该 sid，不能在那时被全局记忆污染）；
-  // 五框全空才回填、不覆盖手选；fixture 注入态不触发；失效值由
-  // sanitizeLastSelected 对照当前服务商 / 模板清单清成 null。
-  // 回填一次性开关（Issue #114，与 web Composer 同批）：同一挂载期内每个
-  // server/draftKey 只回填一次——否则记忆只剩 template 非空时，用户把 template
-  // 选回 none 会让草稿回到五框全空、门槛重新满足、记忆被写回，none 永远选不上。
-  // 会话创建成功后草稿清空并跳转，下次进空白页是新的挂载，开关复位。
+  // Blank-draft "last selected" backfill (api.md section 4.7, same rule
+  // as the web Composer): scoped to the real blank-draft tab only (Issue
+  // #72 root cause A: on an existing session page the session detail query
+  // has not returned yet so session is null during the loading window, but
+  // draftKey is that sid and must not be polluted by the global memory);
+  // backfills only when all five selectors are empty and never overwrites a
+  // manual choice; never fires under injected test data; stale values are
+  // cleared to null by sanitizeLastSelected against the current provider /
+  // template lists. The backfill-once switch (Issue #114, same batch as the
+  // web Composer): each server/draftKey backfills at most once per mount —
+  // otherwise, when the memory only has a non-null template, the user
+  // setting template back to none returns the draft to all-empty, the gate
+  // reopens, the effect reruns and writes the memory back, so none can
+  // never be selected. A successful first send clears the draft and
+  // navigates away; entering the blank page again is a fresh mount and the
+  // switch resets.
   const blankBackfill = shouldBackfillLastSelected(draftKey, draft);
   const backfilledOnceRef = useRef<Set<string>>(new Set());
   const backfillGate = `${server.id}/${draftKey}`;
@@ -192,13 +217,16 @@ export function MobileComposer({
       return;
     }
     const memory = lastSelectedQuery.data;
-    // 等 metadata 与模板清单都就位再校验回填：缺一侧会把另一侧的合法值
-    // 误判成失效，回填一半后门槛关闭、剩下的值再也补不回来
+    // Validate and backfill only once both the metadata and the template
+    // list are in place: missing one side would misjudge the other side's
+    // valid values as stale, close the gate halfway, and the rest could
+    // never be backfilled again
     if (!memory || !metadata || templatesQuery.data === undefined) {
       return;
     }
     const sanitized = sanitizeLastSelected(memory, providers, templatesQuery.data.items);
-    // 记忆读完即置位（含全空记忆）：本挂载期内不再自动回填
+    // Mark as read (including an all-empty memory): no more automatic
+    // backfills within this mount
     backfilledOnceRef.current.add(backfillGate);
     if (Object.values(sanitized).some((value) => value !== null)) {
       updateDraft(draftKey, sanitized);
@@ -218,8 +246,10 @@ export function MobileComposer({
     void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
   };
 
-  // 接管提交（declared input 形态）：{text} 走 human-input；成功 toast + 失效
-  // 会话查询，横幅与接管随 job 帧广播一并撤除（与 web Composer 同一链路）
+  // Takeover submit (declared input form): {text} goes to human-input;
+  // on success show a toast and invalidate the session query — the banner
+  // and the takeover are removed with the job frame broadcast (same path
+  // as the web Composer)
   const submitTakeover = () => {
     const trimmed = humanText.trim();
     if (takeoverTurnId === null || !session || takeoverSubmitting || !trimmed) {
@@ -242,8 +272,9 @@ export function MobileComposer({
       });
   };
 
-  // 接管打断：取消整轮（与 STOP 同一 cancel 端点）——SUBMIT 占掉按钮槽后，
-  // 这是等待期间唯一的取消通路
+  // Takeover interrupt: cancels the whole turn (same cancel endpoint as
+  // STOP) — with SUBMIT taking over the button slot this is the only way
+  // to cancel while waiting
   const cancelTakeover = () => {
     if (takeoverTurnId === null || !session || takeoverCancelling) {
       return;
@@ -285,8 +316,11 @@ export function MobileComposer({
       if (!session) {
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/m/console/${encodeURIComponent(result.session_id)}?server=${server.id}`);
-        // 记忆刚被本次创建刷新：直接用本次创建参数写缓存（Issue #72 根因 B——
-        // 仅失效会让回到空白页时先读到创建前的旧值，回填门槛一关就停在旧值上）
+        // The memory was just refreshed by this creation: write the cache
+        // directly from the creation parameters (Issue #72 root cause B —
+        // invalidating alone makes the blank page read the pre-creation
+        // stale value first, and with the backfill gate closed it stays on
+        // the old value)
         queryClient.setQueryData(queryKeys.lastSelected(server.id), lastSelectedFromDraft(draft));
       }
     },
@@ -342,13 +376,15 @@ export function MobileComposer({
   };
 
   const hasText = draft.text.trim() !== "";
-  // 发送按钮五态与 web Composer 同一推导（design-spec §二）：运行中有文字
-  // QUEUE（入队），无文字 STOP；空闲有文字 SEND，无文字禁用
+  // Send button states derived by the same shared logic as the web
+  // Composer (design-spec section 2): text while running -> QUEUE,
+  // no text -> STOP; idle with text -> SEND, without text -> disabled
   const buttonState = sendButtonState(
     hasRunningTurn,
     hasRunningTurn ? hasText : hasText || draft.attachments.length > 0,
   );
-  // 接管按钮态：文本非空 → SUBMIT，空文本禁用（与 web 同一 takeoverButtonState）
+  // Takeover button state: non-empty text -> SUBMIT, empty -> disabled
+  // (same shared takeoverButtonState as the web Composer)
   const takeoverButton =
     takeoverJobId !== null ? takeoverButtonState(humanText.trim() !== "") : null;
 
@@ -391,7 +427,7 @@ export function MobileComposer({
         </div>
         {openChip ? (
           <>
-            {/* 点按浮层以外任意处关闭 */}
+            {/* Tapping anywhere outside the flyout closes it */}
             <button
               type="button"
               className={styles.chipFlyoutScrim}
@@ -475,7 +511,8 @@ export function MobileComposer({
               : "Type a message…"
           }
           onChange={(event) => {
-            // 接管期间写本地应答状态，不碰草稿（草稿冻结，等待结束后原样恢复）
+            // During the takeover write the local answer state only —
+            // the draft stays frozen and comes back untouched afterwards
             if (takeoverJobId !== null) {
               setHumanState({ key: takeoverJobId, text: event.target.value });
               return;
@@ -483,7 +520,8 @@ export function MobileComposer({
             patchDraft({ text: event.target.value });
           }}
           onKeyDown={(event) => {
-            // ⏎ 提交、⇧⏎ 换行（与 web 输入区同一口径）
+            // Enter submits, Shift+Enter inserts a newline (same as the
+            // web input area)
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               handleEnter();
@@ -536,7 +574,8 @@ export function MobileComposer({
   );
 }
 
-/** chip 选项浮层：按 chip 类型给选项列表，选中回调交回父组件（同一条 patch 路径） */
+/** Chip option flyout: builds the option list for the chip type and hands
+ *  the picked value back to the parent (same single patch path) */
 function ChipOptionsFlyout({
   chipKey,
   draft,
@@ -567,7 +606,8 @@ function ChipOptionsFlyout({
       }));
     }
     if (chipKey === "thought") {
-      // 候选与显示口径走共享装配（lib/providerOptions.ts，Issue #207）
+      // Candidates and labels come from the shared assembler
+      // (lib/providerOptions.ts, Issue #207)
       return buildThoughtOptions(currentProvider?.thought_levels ?? []);
     }
     return buildModelOptions(currentProvider?.models ?? []).map((o) => ({
