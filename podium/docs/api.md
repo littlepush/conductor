@@ -1347,7 +1347,8 @@ webroot 推导顺序：
 
 - `GET /` → 当前 webroot 目录存在时 `302 Found`，`Location: /web/`；
   目录不存在时返回统一 404；
-- `GET /web`（无尾斜杠）→ `302 Found`，`Location: /web/`——aiohttp 的
+- `GET /web`（无尾斜杠）→ 目录存在时 `302 Found`，`Location: /web/`；
+  目录不存在时返回统一 404（与 `GET /` 同一判定）——aiohttp 的
   通配路由模式要求路径里的字面斜杠，无尾斜杠的 `/web` 不会命中
   `/web/{tail:.*}` 通配路由，必须显式注册归一跳转；
 - `GET /web/{tail}` 提供静态文件：`/web/`（tail 为空）返回 webroot 的
@@ -1378,7 +1379,7 @@ Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
 `$PODIUM_HOME/share/web`）。推导顺序第 3 步的 sys.path 探测只覆盖
 开发工作区（`musical/src`）与 wheel 安装（`site-packages`）两种形态；
 直接运行裸 podium 二进制且未安装 musical 时按第 2 / 4 步处理（命中
-`share/web` 或不挂载）。
+`share/web`，或第 4 步静态路由照常注册、页面入口返回统一 404）。
 
 ### 12.4 开发跨域（cors_origin）
 
