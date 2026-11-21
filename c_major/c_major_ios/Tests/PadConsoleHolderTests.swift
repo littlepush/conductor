@@ -11,21 +11,21 @@ final class PadConsoleHolderTests: XCTestCase {
         XCTAssertNil(holder.readingPosition(for: "cs_1"))
 
         holder.storeReadingPosition(
-            TimelineReadingPosition(anchorTurnID: "tn_1", atBottom: false),
+            TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: false),
             for: "cs_1"
         )
         holder.storeReadingPosition(
-            TimelineReadingPosition(anchorTurnID: "tn_9", atBottom: true),
+            TimelineReadingPosition(anchorRowID: "tn_9/m9", atBottom: true),
             for: "cs_2"
         )
 
         XCTAssertEqual(
             holder.readingPosition(for: "cs_1"),
-            TimelineReadingPosition(anchorTurnID: "tn_1", atBottom: false)
+            TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: false)
         )
         XCTAssertEqual(
             holder.readingPosition(for: "cs_2"),
-            TimelineReadingPosition(anchorTurnID: "tn_9", atBottom: true)
+            TimelineReadingPosition(anchorRowID: "tn_9/m9", atBottom: true)
         )
         XCTAssertNil(holder.readingPosition(for: "cs_3"), "unvisited sessions have no position")
         XCTAssertNil(holder.readingPosition(for: nil), "no session means nothing to restore")
@@ -34,16 +34,16 @@ final class PadConsoleHolderTests: XCTestCase {
     func testOverwriteKeepsTheLatestPosition() {
         let holder = PadConsoleHolder()
         holder.storeReadingPosition(
-            TimelineReadingPosition(anchorTurnID: "tn_1", atBottom: false),
+            TimelineReadingPosition(anchorRowID: "tn_1/m1", atBottom: false),
             for: "cs_1"
         )
         holder.storeReadingPosition(
-            TimelineReadingPosition(anchorTurnID: "tn_2", atBottom: false),
+            TimelineReadingPosition(anchorRowID: "tn_2/m2", atBottom: false),
             for: "cs_1"
         )
         XCTAssertEqual(
             holder.readingPosition(for: "cs_1"),
-            TimelineReadingPosition(anchorTurnID: "tn_2", atBottom: false)
+            TimelineReadingPosition(anchorRowID: "tn_2/m2", atBottom: false)
         )
     }
 
@@ -52,14 +52,14 @@ final class PadConsoleHolderTests: XCTestCase {
         // console but the reader must land back on the same content.
         let holder = PadConsoleHolder()
         holder.storeReadingPosition(
-            TimelineReadingPosition(anchorTurnID: "tn_5", atBottom: false),
+            TimelineReadingPosition(anchorRowID: "tn_5/m5", atBottom: false),
             for: "cs_1"
         )
         holder.bind(server: nil, sessionID: nil, services: Self.makeServices())
         XCTAssertNil(holder.model)
         XCTAssertEqual(
             holder.readingPosition(for: "cs_1"),
-            TimelineReadingPosition(anchorTurnID: "tn_5", atBottom: false)
+            TimelineReadingPosition(anchorRowID: "tn_5/m5", atBottom: false)
         )
     }
 

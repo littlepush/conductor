@@ -2,11 +2,13 @@ import SwiftUI
 
 /// One saved reading position (design §3.6: scroll positions stay per
 /// session; §3.3: the width switch returns to the same session and detail).
-/// The anchor is the turn sitting at the viewport's top edge — restoring
-/// scrolls that turn back to the top, which lands the reader on the same
-/// content even though the pixel offset cannot be replayed directly.
+/// The anchor is the content row (turn header, message, tool call, human
+/// request or final response) sitting nearest above the viewport's top —
+/// row granularity, so the position mid-way through a long turn comes
+/// back to the same row even though a pixel offset cannot be replayed.
 struct TimelineReadingPosition: Equatable, Sendable {
-    let anchorTurnID: String?
+    /// The composite row id (`<turnID>/<rowID>`) the reader is on.
+    let anchorRowID: String?
     /// True when the reader sat on the tail; restoring then just follows
     /// the bottom like a fresh open would.
     let atBottom: Bool
@@ -27,9 +29,11 @@ struct TimelineReadingPosition: Equatable, Sendable {
 /// content signature.
 ///
 /// The container can save and restore the reading position (`iPad` window
-/// switches rebuild this view): every turn reports its frame, the position
-/// is the last turn whose top edge is at or above the viewport's top, and
-/// restoring scrolls that turn back under the top edge.
+/// switches rebuild this view): every row (turn header, message, tool,
+/// request, final response) reports its frame, the position is the row
+/// whose top edge sits nearest above the viewport's top, and restoring
+/// scrolls that row back under the top edge — message granularity, so a
+/// position mid-way through a long turn comes back to the same row.
 struct MessageTimelineView: View {
     let state: TimelineState
     let collapsedGroups: Set<String>
@@ -51,7 +55,7 @@ struct MessageTimelineView: View {
 
     @State private var contentBottomY: CGFloat = 0
     @State private var viewportFrame: CGRect = .zero
-    @State private var turnFrames: [String: CGRect] = [:]
+    @State private var rowFrames: [String: CGRect] = [:]
     @State private var isNearBottom = true
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
@@ -131,8 +135,8 @@ struct MessageTimelineView: View {
                 viewportFrame = value
                 recomputeFollow(proxy: proxy)
             }
-            .onPreferenceChange(TimelineTurnFrameKey.self) { value in
-                turnFrames = value
+            .onPreferenceChange(TimelineRowFrameKey.self) { value in
+                rowFrames = value
                 recomputeFollow(proxy: proxy)
             }
             .onChange(of: contentSignature) { signature in
@@ -185,7 +189,7 @@ struct MessageTimelineView: View {
         guard !state.order.isEmpty, viewportFrame != .zero else { return false }
         firstFillSettled = true
         if let saved = savedReadingPosition, !saved.atBottom,
-           let anchor = saved.anchorTurnID, state.turns[anchor] != nil {
+           let anchor = saved.anchorRowID {
             proxy.scrollTo(anchor, anchor: .top)
         } else {
             proxy.scrollTo("timeline-bottom", anchor: .bottom)
@@ -193,22 +197,24 @@ struct MessageTimelineView: View {
         return true
     }
 
-    /// Reports the current position to the container: the last turn in
-    /// order whose top edge sits at or above the viewport's top (within the
-    /// tolerance) — the turn the reader is looking at.
+    /// Reports the current position to the container: the measured row
+    /// whose top edge sits nearest above (or within the tolerance of) the
+    /// viewport's top — the row the reader is looking at. The selection is
+    /// order-independent, so it works however the frames happened to
+    /// materialize in the lazy stack.
     private func reportReadingPosition() {
         guard let onReadingPositionChanged else { return }
         var candidate: String?
-        for turnID in state.order {
-            guard let frame = turnFrames[turnID] else { continue }
-            if frame.minY <= viewportFrame.minY + Self.anchorTolerance {
-                candidate = turnID
-            } else {
-                break
+        var candidateMinY = CGFloat.infinity
+        for (anchor, frame) in rowFrames
+        where frame.minY <= viewportFrame.minY + Self.anchorTolerance {
+            if candidate == nil || frame.minY > candidateMinY {
+                candidate = anchor
+                candidateMinY = frame.minY
             }
         }
         onReadingPositionChanged(TimelineReadingPosition(
-            anchorTurnID: candidate,
+            anchorRowID: candidate,
             atBottom: isNearBottom
         ))
     }
@@ -234,40 +240,74 @@ struct MessageTimelineView: View {
 
     // MARK: - Turn section
 
+    /// The composite scroll-anchor id of one row: turn-scoped so ids from
+    /// different turns can never collide in the reader's namespace.
+    private func anchorID(turnID: String, rowID: String) -> String {
+        "\(turnID)/\(rowID)"
+    }
+
+    /// One anchor element: tagged for `scrollTo` and measuring its own
+    /// frame inside the scroll space (the reading-position row — design
+    /// §3.6: per-session positions at row granularity, so a position
+    /// mid-way through a long turn comes back to the same row).
+    private func measuredRow<Content: View>(
+        _ anchor: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .id(anchor)
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(
+                        key: TimelineRowFrameKey.self,
+                        value: [anchor: geometry.frame(in: .named("timeline"))]
+                    )
+                }
+            )
+    }
+
     @ViewBuilder
     private func turnSection(_ entry: TurnEntry) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            TurnHeaderView(entry: entry)
+            measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "header")) {
+                TurnHeaderView(entry: entry)
+            }
             let groups = ConsoleRowBuilder.groups(for: entry)
             ForEach(groups) { group in
                 if group.isMain {
                     ForEach(group.rows) { row in
-                        rowView(row, workdir: entry.turn.workdir)
+                        measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
+                            rowView(row, workdir: entry.turn.workdir)
+                        }
                     }
                 } else {
                     let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
                     VStack(alignment: .leading, spacing: 8) {
-                        Button {
-                            onToggleGroup(key)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: collapsedGroups.contains(key) ? "chevron.right" : "chevron.down")
-                                    .font(.caption.weight(.semibold))
-                                Text(group.displayName)
-                                    .font(.subheadline.weight(.semibold))
-                                Text("\(group.rows.count) items")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
+                        measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "group-\(group.id)")) {
+                            Button {
+                                onToggleGroup(key)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: collapsedGroups.contains(key) ? "chevron.right" : "chevron.down")
+                                        .font(.caption.weight(.semibold))
+                                    Text(group.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text("\(group.rows.count) items")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.primary)
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.primary)
                         if !collapsedGroups.contains(key) {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(group.rows) { row in
-                                    rowView(row, workdir: entry.turn.workdir)
+                                    measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
+                                        rowView(row, workdir: entry.turn.workdir)
+                                    }
                                 }
                             }
                             .padding(.leading, 14)
@@ -279,17 +319,6 @@ struct MessageTimelineView: View {
             }
         }
         .padding(.vertical, 4)
-        // The turn's frame inside the scroll space — the reading-position
-        // anchor is the last turn whose top edge is at or above the
-        // viewport's top edge (design §3.6: per-session scroll positions).
-        .background(
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: TimelineTurnFrameKey.self,
-                    value: [entry.turn.turnID: geometry.frame(in: .named("timeline"))]
-                )
-            }
-        )
     }
 
     // MARK: - Rows
@@ -329,9 +358,10 @@ private struct TimelineViewportFrameKey: PreferenceKey {
     }
 }
 
-/// Collects each materialized turn's frame inside the scroll coordinate
-/// space (the reading-position anchor reads it).
-private struct TimelineTurnFrameKey: PreferenceKey {
+/// Collects each materialized anchor row's frame inside the scroll
+/// coordinate space (the reading-position anchor reads it). Keys are the
+/// composite `<turnID>/<rowID>` anchors.
+private struct TimelineRowFrameKey: PreferenceKey {
     static var defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
         value.merge(nextValue()) { current, _ in current }
