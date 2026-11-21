@@ -89,6 +89,14 @@ struct PadHistoryListView: View {
     /// result, so a late failure or response from an older search, a
     /// refresh or a post-delete reload never overwrites current content.
     @State private var loadGeneration = 0
+    /// The query the displayed rows belong to. During the debounce wait
+    /// after a keystroke the rows still belong to the previous query —
+    /// OPEN SELECTED must not act on them.
+    @State private var loadedQuery = ""
+    /// Loads that have not finished yet. The loading flag clears only when
+    /// the last one leaves: a stale load exiting early must not mark a
+    /// still-running newer load as done.
+    @State private var inFlightLoads = 0
     /// The explicitly picked row; OPEN SELECTED falls back to the first.
     @State private var selectedID: String?
     @State private var pendingDelete: SessionItem?
@@ -165,7 +173,7 @@ struct PadHistoryListView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(rows.isEmpty)
+                .disabled(rows.isEmpty || loadedQuery != query.trimmingCharacters(in: .whitespaces))
                 .keyboardShortcut(.return)
                 .accessibilityLabel("Open selected session")
             }
@@ -214,6 +222,14 @@ struct PadHistoryListView: View {
     }
 
     private func openSelected() {
+        // The displayed rows must belong to the current query: during the
+        // debounce wait they still belong to the previous one, and opening
+        // from them would ignore what was just typed. Refresh immediately
+        // instead; the next press opens from the fresh rows.
+        guard loadedQuery == query.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            Task { await load() }
+            return
+        }
         // The picked row must still be in the current results: a stale id
         // (search changed, row deleted) falls back to the first row, like
         // the web's no-explicit-selection rule.
@@ -228,8 +244,14 @@ struct PadHistoryListView: View {
         loadGeneration += 1
         let generation = loadGeneration
         let requestQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        inFlightLoads += 1
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            inFlightLoads -= 1
+            if inFlightLoads == 0 {
+                isLoading = false
+            }
+        }
         do {
             // The opened list is fetched first so the sessions request can
             // ask for enough rows that five reopenable ones survive the
@@ -245,6 +267,7 @@ struct PadHistoryListView: View {
             guard generation == loadGeneration else { return }
             rows = historyRows(from: page.items, openedIDs: openedSessionIDs)
             total = page.total
+            loadedQuery = requestQuery
             error = nil
             // A selection that fell out of the current results (search
             // changed, row deleted) no longer drives OPEN SELECTED.
