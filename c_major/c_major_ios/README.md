@@ -5,7 +5,31 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 `$HOME/.agents/plans/conductor-native-ios-design.md`（GitLab work item 279），
 设计调整只改该文件与对应 Issue，不另建设计文档。
 
-本目录当前处于实施前的文档阶段：先有本说明，工程代码按阶段逐步提交。
+## 当前进度
+
+- **阶段 0（文档演进）已完成**：本文件、根 README、项目 AGENTS.md、mobile /
+  web README 的对应表，以及 `podium/docs/api.md` §15.1 的附件读取端点说明。
+- **阶段 1（连接与认证）已完成**：`c_major_ios.xcodeproj` Universal 工程
+  （一个应用 target，同时支持 iPhone 与 iPad）、连接表单、连接管理（增、改、
+  删、选当前服务器）、本机连接记录存储、iOS 钥匙串凭证存储、统一请求模块
+  （REST 与 WebSocket 使用同一个认证头）。单元测试在 `Tests/`，共 62 项，
+  覆盖地址规范化、连接记录、钥匙串、认证头、REST 错误映射、WS 帧解析与
+  三步测试流程（含用本地 RFC 6455 测试服务器做的真实握手验证，凭证走
+  请求头而不是 URL 参数）。在 iOS 模拟器上验证了 iPhone 与 iPad 首次
+  启动显示的连接表单。
+- **待办**：设计文档阶段 1 要求的真机验收（尤其 Basic 认证的 WebSocket
+  订阅）留待有真机环境时执行；阶段 2（消息流与输入）尚未开始。
+
+### 构建与测试
+
+```bash
+cd c_major/c_major_ios
+xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+```
+
+测试 target 托管在应用进程内运行（钥匙串测试依赖宿主应用）。`DEVELOPMENT_TEAM`
+留空；真机安装时在 Xcode 里选择自己的开发团队。
 
 ## 工程形态
 
@@ -18,16 +42,17 @@ target 内，**没有独立库**（暂无 `c_major_ios_lib`；未来出现其他
 工程：协议、任务状态、数据模型和发布动作完全相同，拆开只会重复实现并增加
 差异。
 
-目标目录结构：
+目录结构（阶段 1 已实现，后续阶段在此基础上扩展）：
 
 ```text
 c_major/c_major_ios/
 ├── c_major_ios.xcodeproj
+├── Support/                  # Info.plist（NSAllowsLocalNetworking 允许用户填写的局域网 http 地址）
 ├── Sources/
-│   ├── Shared/               # 网络、数据、输入状态：两端共用
-│   ├── Phone/                # iPhone 页面容器与页面
-│   └── Pad/                  # iPad 页面容器与页面
-├── Tests/                    # 单元测试（独立 test target，不形成第二个应用或库）
+│   ├── Shared/               # 两端共用：AppEntry、连接模型与地址规范化、存储（记录 + 钥匙串）、请求模块、三步测试流程、连接页面
+│   ├── Phone/                # iPhone 页面容器（阶段 1 承载连接页；会话与消息页后续阶段加入）
+│   └── Pad/                  # iPad 页面容器（阶段 4 换成 Web 三栏布局）
+├── Tests/                    # 单元测试（独立 test target，托管在应用进程内，不形成第二个应用或库）
 └── README.md                 # 本文件
 ```
 
@@ -35,20 +60,24 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 
 ## 模块边界
 
-共用业务模块放在 `Sources/Shared/`，两端不各自实现业务规则；下表的两个页面
-容器 `PhoneNavigation` 与 `PadNavigation` 分别放在 `Sources/Phone/` 和
-`Sources/Pad/`（同一应用 target 内）：
+共用业务模块放在 `Sources/Shared/`，两端不各自实现业务规则；页面容器分别放在
+`Sources/Phone/` 和 `Sources/Pad/`（同一应用 target 内）。阶段 1 已实现的模块
+加粗，其余按设计预留、后续阶段实现：
 
 | 模块 | 职责 |
 | --- | --- |
-| `ConnectionStore` | 管理本机连接资料与当前服务器；只在新增 / 编辑入口检查地址和认证字段 |
-| `CredentialStore` | 钥匙串读写；不参与展示和导出 |
-| `PodiumClient` | 统一 REST、WebSocket 请求、认证头与错误解释；所有页面共用 |
-| `SessionRepository` | 会话、消息、事件、队列与断线补读；服务端数据只在这里组装 |
-| `DraftStore` | 每个会话的草稿与附件本地引用；发送成功才清理 |
-| `PhoneNavigation` | iPhone 页面容器：`UINavigationController` 逐页推入 |
-| `PadNavigation` | iPad 页面容器：保持 Web 三栏与设置布局 |
-| `SettingsRepository` | iPad 设置读写；模板保存调用服务端已有校验接口 |
+| **`ConnectionStore`** | 本机连接记录与当前服务器选择的唯一写入口；保存时统一做地址规范化、显示名回退和用户名字段清理 |
+| **`CredentialStore`** | 钥匙串读写（`AfterFirstUnlockThisDeviceOnly`）；不参与展示和导出 |
+| **`ConnectionManager`** | 编排记录与凭证的写入顺序：先凭证后记录、失败回滚，删除先删凭证；保证不留半成品连接 |
+| **`PodiumClient`** | 统一 REST 请求、认证头与错误解释；所有页面共用 |
+| **`PodiumWebSocket`** | WebSocket 帧（hello / sub_ack / pong / error）、服务器范围订阅与超时；传输层可替换 |
+| **`ConnectionTester`** | 「测试并保存」三步流程：health → opened-sessions（带认证）→ `WS /ws/client` 订阅确认，每步 5 秒 |
+| **`ConnectionFormViewModel`** | 连接表单流程：输入检查、逐步测试、编辑时空白凭证表示保留已存凭证 |
+| `SessionRepository` | 会话、消息、事件、队列与断线补读；服务端数据只在这里组装（阶段 2） |
+| `DraftStore` | 每个会话的草稿与附件本地引用；发送成功才清理（阶段 2） |
+| `PhoneRootView` | iPhone 页面容器（后续阶段按设计改为 `UINavigationController` 逐页推入） |
+| `PadRootView` | iPad 页面容器（阶段 4 改为 Web 三栏与设置布局） |
+| `SettingsRepository` | iPad 设置读写；模板保存调用服务端已有校验接口（阶段 4） |
 
 ## 首次连接与连接管理
 

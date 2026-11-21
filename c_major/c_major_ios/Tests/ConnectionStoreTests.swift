@@ -1,0 +1,143 @@
+import XCTest
+@testable import c_major_ios
+
+@MainActor
+final class ConnectionStoreTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmajor-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func makeRecord(
+        name: String = "",
+        baseURL: String = "http://192.168.1.5:4099",
+        authKind: AuthKind = .none,
+        username: String = ""
+    ) -> ServerConnection {
+        ServerConnection(
+            id: UUID(),
+            name: name,
+            baseURL: baseURL,
+            authKind: authKind,
+            username: username,
+            createdAt: Date()
+        )
+    }
+
+    func testEmptyStoreStartsEmpty() {
+        let store = ConnectionStore(directory: directory)
+        XCTAssertTrue(store.servers.isEmpty)
+        XCTAssertNil(store.activeServerID)
+        XCTAssertNil(store.activeServer)
+    }
+
+    func testSavePersistsAcrossReopen() throws {
+        let store = ConnectionStore(directory: directory)
+        let saved = try store.save(makeRecord(name: "Lab"))
+        XCTAssertEqual(store.servers, [saved])
+
+        let reopened = ConnectionStore(directory: directory)
+        XCTAssertEqual(reopened.servers, [saved])
+        XCTAssertEqual(reopened.activeServerID, saved.id, "the first saved connection becomes the selection")
+    }
+
+    func testSaveAppliesRecordRules() throws {
+        let store = ConnectionStore(directory: directory)
+        let saved = try store.save(makeRecord(
+            name: "  ",
+            baseURL: "http://host:4099///",
+            authKind: .token,
+            username: "leftover"
+        ))
+        XCTAssertEqual(saved.name, "host", "a blank name falls back to the address host")
+        XCTAssertEqual(saved.baseURL, "http://host:4099", "the base URL is normalized at the write entry")
+        XCTAssertEqual(saved.username, "", "non-basic connections keep no username")
+
+        let basic = try store.save(makeRecord(
+            baseURL: "http://host:4099",
+            authKind: .basic,
+            username: " alice "
+        ))
+        // username is passed through for basic; trimming stays the form's job
+        XCTAssertEqual(basic.username, " alice ")
+    }
+
+    func testSaveRejectsBrokenAddresses() {
+        let store = ConnectionStore(directory: directory)
+        XCTAssertThrowsError(try store.save(makeRecord(baseURL: "host:4099"))) { error in
+            guard case ConnectionStore.ConnectionStoreError.invalidRecord = error else {
+                return XCTFail("expected invalidRecord, got \(error)")
+            }
+        }
+    }
+
+    func testUpdateKeepsIdentityAndPosition() throws {
+        let store = ConnectionStore(directory: directory)
+        let first = try store.save(makeRecord(name: "First"))
+        let second = try store.save(makeRecord(name: "Second"))
+        XCTAssertEqual(store.servers.map(\.name), ["First", "Second"])
+
+        var edited = second
+        edited.name = "Second renamed"
+        edited.baseURL = "http://10.0.0.9:4099"
+        let updated = try store.save(edited)
+        XCTAssertEqual(updated.id, second.id)
+        XCTAssertEqual(updated.createdAt, second.createdAt)
+        XCTAssertEqual(store.servers.map(\.name), ["First", "Second renamed"], "an update keeps list position")
+        _ = first
+    }
+
+    func testDeleteReassignsActiveSelection() throws {
+        let store = ConnectionStore(directory: directory)
+        let first = try store.save(makeRecord(name: "First"))
+        let second = try store.save(makeRecord(name: "Second"))
+        try store.setActive(id: second.id)
+        XCTAssertEqual(store.activeServerID, second.id)
+
+        try store.delete(id: second.id)
+        XCTAssertEqual(store.activeServerID, first.id, "deleting the active server selects the first remaining one")
+        XCTAssertThrowsError(try store.delete(id: second.id), "deleting an unknown id throws")
+    }
+
+    func testDeleteLastConnectionClearsSelection() throws {
+        let store = ConnectionStore(directory: directory)
+        let only = try store.save(makeRecord(name: "Only"))
+        try store.delete(id: only.id)
+        XCTAssertTrue(store.servers.isEmpty)
+        XCTAssertNil(store.activeServerID, "no servers left means no selection, which shows the first-launch form")
+
+        let reopened = ConnectionStore(directory: directory)
+        XCTAssertTrue(reopened.servers.isEmpty)
+    }
+
+    func testSetActiveRequiresExistingServer() throws {
+        let store = ConnectionStore(directory: directory)
+        XCTAssertThrowsError(try store.setActive(id: UUID()))
+        let saved = try store.save(makeRecord(name: "Only"))
+        try store.setActive(id: saved.id)
+        XCTAssertEqual(store.activeServer?.id, saved.id)
+    }
+
+    func testUnreadableFileIsKeptAsideAndStoreStartsEmpty() throws {
+        let store = ConnectionStore(directory: directory)
+        _ = try store.save(makeRecord(name: "Old"))
+        let fileURL = directory.appendingPathComponent("connections.json")
+        try Data("not json at all".utf8).write(to: fileURL)
+
+        let reopened = ConnectionStore(directory: directory)
+        XCTAssertTrue(reopened.servers.isEmpty, "an unreadable store starts empty instead of crashing")
+
+        let backup = directory.appendingPathComponent("connections.corrupt.json")
+        XCTAssertTrue(
+            (try? Data(contentsOf: backup)) != nil,
+            "the unreadable file is kept aside so nothing is silently lost"
+        )
+    }
+}

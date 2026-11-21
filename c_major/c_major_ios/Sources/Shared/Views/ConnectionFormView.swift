@@ -1,0 +1,162 @@
+import SwiftUI
+import UIKit
+
+/// The connection form (design §3.1). Used on first launch (no saved
+/// servers), when adding a server, and when editing one. The identical form
+/// serves both devices; the Phone/Pad containers differ in how they present
+/// it.
+struct ConnectionFormView: View {
+    @StateObject private var model: ConnectionFormViewModel
+
+    /// The connection being edited, when in edit mode.
+    private let editingExisting: ServerConnection?
+
+    init(mode: ConnectionFormMode, manager: ConnectionManager, onSaved: @escaping () -> Void = {}) {
+        _model = StateObject(wrappedValue: ConnectionFormViewModel(mode: mode, manager: manager, onSaved: onSaved))
+        if case .edit(let existing) = mode {
+            editingExisting = existing
+        } else {
+            editingExisting = nil
+        }
+    }
+
+    private var title: String {
+        switch model.mode {
+        case .firstLaunch: return "Connect to a server"
+        case .create: return "Add Server"
+        case .edit: return "Edit Server"
+        }
+    }
+
+    var body: some View {
+        Form {
+            if model.mode == .firstLaunch {
+                Section {
+                    Text("Enter the address of your podium server and how it authenticates. All three checks must pass before the connection is saved.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("Server") {
+                TextField("Name (optional)", text: $model.fields.name)
+                    .textContentType(.organizationName)
+                TextField("Server address", text: $model.fields.address, prompt: Text("https://host:port"))
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.URL)
+            }
+
+            Section("Authentication") {
+                Picker("Authentication", selection: $model.fields.authKind) {
+                    ForEach(AuthKind.allCases) { kind in
+                        Text(kind.label).tag(kind)
+                    }
+                }
+                switch model.fields.authKind {
+                case .none:
+                    EmptyView()
+                case .token:
+                    secretField(
+                        prompt: "API token",
+                        text: $model.fields.token,
+                        contentType: nil
+                    )
+                case .basic:
+                    TextField("Username", text: $model.fields.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textContentType(.username)
+                    secretField(
+                        prompt: "Password",
+                        text: $model.fields.password,
+                        contentType: .password
+                    )
+                }
+                if model.isEditingStoredCredential {
+                    Text("Leave the credential blank to keep the stored one.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section {
+                Button {
+                    Task { await model.testAndSave() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if model.isBusy {
+                            ProgressView().padding(.trailing, 8)
+                        }
+                        Text("Test and Save")
+                        Spacer()
+                    }
+                }
+                .disabled(model.isBusy)
+            }
+
+            if let failure = model.failureText {
+                Section {
+                    Label {
+                        Text(failure)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                    }
+                    .foregroundStyle(.red)
+                }
+            } else if case .running(let step) = model.progress {
+                Section {
+                    Label {
+                        Text(step.label)
+                    } icon: {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+    }
+
+    /// The token or password field with the system reveal toggle. Masked by
+    /// default; the reveal button is part of the field (design §3.1).
+    @ViewBuilder
+    private func secretField(prompt: String, text: Binding<String>, contentType: UITextContentType?) -> some View {
+        HStack {
+            if model.showSecret {
+                TextField(prompt, text: text)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(contentType)
+            } else {
+                SecureField(prompt, text: text)
+                    .textContentType(contentType)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            Button {
+                model.showSecret.toggle()
+            } label: {
+                Image(systemName: model.showSecret ? "eye.slash" : "eye")
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.borderless)
+            .padding(.leading, 8)
+        }
+    }
+}
+
+extension View {
+    /// Inline titles keep the form compact on iPhone; iPad ignores this.
+    @ViewBuilder
+    func navigationBarTitleDisplayModeOnPhone(_ mode: NavigationBarItem.TitleDisplayMode) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            navigationBarTitleDisplayMode(mode)
+        } else {
+            self
+        }
+    }
+}
