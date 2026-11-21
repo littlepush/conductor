@@ -212,7 +212,13 @@ scope 两视角：缺省用
   model_apply_failed error 事件，不阻断 turn）/
   `--conversation`（可选，C2 增补：对话槽位，binding 读写按槽位寻址——main 走
   既有冻结路径，其余槽位走带槽位形态；缺省不传 = 主槽 main，行为与旧版逐字一致；
-  重复传值 / 取值不合法在参数解析阶段拒绝）），prompt 内容经 WS 命令下发；
+  重复传值 / 取值不合法在参数解析阶段拒绝）/
+  `--first-token-timeout`（可选，Issue #278，正的秒数：下发提示词后这么多秒
+  内没有任何 provider 活动就按 agent_no_response 错误收尾；缺省不传 = 不启用）/
+  `--event-gap-timeout`（可选，Issue #278，正的秒数：第一个活动之后相邻活动
+  的最大间隔，超过按 agent_no_response 错误收尾；缺省不传 = 不启用；两个计时
+  都由 server（podium）按步骤的 provider 候选情况算值下发，baton 只执行；
+  人工请求挂起期间计时暂停，决定送达即恢复）），prompt 内容经 WS 命令下发；
 - sync 命令参数（扩展配置同步，docs/provisioning.md §3）：`--manifest`（必传，
   podium 生成的同步材料）+ `--provider`（可多次，限定范围）+ `--dry-run`（算
   动作不写盘）+ `--json`（机器可读结果）+ `--home`（`~` 展开基准，测试与隔离

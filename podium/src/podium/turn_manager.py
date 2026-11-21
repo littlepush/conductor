@@ -64,7 +64,11 @@ from podium.conductor.jobs import (
 from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
 from podium.conductor.subtemplate import has_name_references
-from podium.conductor.templates import step_provider_candidates
+from podium.conductor.templates import (
+    EVENT_GAP_TIMEOUT_SECONDS,
+    FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
+    step_provider_candidates,
+)
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.deep_json import dumps_deep, loads_deep
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
@@ -1260,6 +1264,10 @@ class TurnManager:
             created_at=now,
             thought_level=thought_level,
             model=model,
+            # 无响应双计时（Issue #278）：简单 turn 是单 provider 执行（无候选
+            # 可切换），取长值；随 spawn argv 下发给 baton 执行
+            first_token_timeout_seconds=FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
+            event_gap_timeout_seconds=EVENT_GAP_TIMEOUT_SECONDS,
             job_id=job_id,
             job_provider=provider,
         )

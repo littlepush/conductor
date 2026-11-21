@@ -101,10 +101,13 @@ from podium.conductor.templates import (
     DEFAULT_MAX_PARALLEL,
     DETECTOR_LOOP_ENTRY,
     END_LITERAL,
+    EVENT_GAP_TIMEOUT_SECONDS,
+    FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
     FOR_EACH_TYPE,
     FORMATTER_SLOT_SUFFIX,
     LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
+    resolve_first_token_timeout_seconds,
     step_provider_candidates,
     step_routing_tables,
 )
@@ -2378,6 +2381,13 @@ class Engine:
                             thought_level=thought_value,
                             # 步骤级模型（Issue #79）：非 None 时 spawn argv 带 --model=<value>
                             model=model_value,
+                            # 无响应双计时（Issue #278）：首 token 超时按剩余候选
+                            # 算值（步骤声明 > 180 秒短值 / 600 秒长值），事件间隔
+                            # 超时统一 600 秒；随 spawn argv 下发给 baton 执行
+                            first_token_timeout_seconds=resolve_first_token_timeout_seconds(
+                                step, candidates, attempt_no
+                            ),
+                            event_gap_timeout_seconds=EVENT_GAP_TIMEOUT_SECONDS,
                             job_id=job_id,
                             job_provider=provider,
                             conversation=conversation,
@@ -3471,6 +3481,10 @@ class Engine:
             prompt_blocks=job_prompt_blocks,
             token=secrets.token_urlsafe(32),
             created_at=now_ts(),
+            # 无响应双计时（Issue #278）：格式化执行是单次执行（无候选可切换），
+            # 取单 provider 长值
+            first_token_timeout_seconds=FIRST_TOKEN_TIMEOUT_LAST_CANDIDATE,
+            event_gap_timeout_seconds=EVENT_GAP_TIMEOUT_SECONDS,
             job_id=job_id,
             job_provider=provider,
             conversation=conversation,

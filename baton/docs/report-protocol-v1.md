@@ -213,7 +213,7 @@ baton 侧行为（§2.3）：
 | `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。被关闭的请求不产生任何登记（去重与决定复用已删除，§7.1.6；agent 自行作答后重新问出的请求照常重新上报） | 2026-11-07 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮、token 类 usage 键逐轮相加、`used` / `size` / `cost` 取末轮、`duration_ms` 贯穿计算） | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
-| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
+| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_no_response` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
 
 稳定 error 码补充说明：`thought_level_apply_failed`（`recoverable=true`）——
 `--thought-level` 无法生效时的降级上报，**先于 `session_started` 上行**（不变量：
@@ -221,6 +221,9 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 四种触发情形：① provider 未声明 thought_level 选项；② 档位值不在当次会话的
 可用值域中；③ agent 对 `session/set_config_option` 应答错误；④ exec 模式
 （无 ACP 会话）。`message` 含降级原因与可用值域（逗号分隔）。
+
+
+`agent_no_response`（Issue #278，`recoverable=false`）——无响应双计时到点：message 写明是首 token 超时（下发后 N 秒无任何 provider 活动）还是事件间隔超时（首个活动后 N 秒无后续活动）。计时值由 podium 随 spawn 参数下发（`--first-token-timeout` / `--event-gap-timeout`），baton 侧人工请求挂起期间暂停计时；到点按 error 终态收尾（退出码 4），podium 侧走既有 error 判定切换下一个 provider 候选。
 
 未建模的 ACP 变体（`config_option_update`、`compaction_*`、
 `available_commands_update`、`current_mode_update`）**永久安静忽略**（不报错、
