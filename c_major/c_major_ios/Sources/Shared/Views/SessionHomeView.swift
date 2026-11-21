@@ -10,6 +10,13 @@ struct SessionHomeView: View {
     @StateObject private var listModelHolder = SessionListModelHolder()
     @State private var showingServers = false
     @State private var showingNewSession = false
+    /// The console session pushed from a row tap (programmatic navigation —
+    /// a `NavigationLink` would push without the container ever learning
+    /// which session opened).
+    @State private var consoleSessionID: String?
+    /// Reports every row-tapped session upward (iPhone: unused; iPad narrow
+    /// window: the shell follows the session so widening reopens it).
+    var onOpenSession: ((String) -> Void)? = nil
 
     private var listModel: SessionListModel? { listModelHolder.model }
 
@@ -21,6 +28,17 @@ struct SessionHomeView: View {
                 Text("No connection selected. Open Servers to pick one.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .navigationDestination(item: $consoleSessionID) { sessionID in
+            if let server = manager.activeServer {
+                SessionConsoleView(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    sessionID: sessionID,
+                    draftStore: services.draftStore,
+                    uploader: services.uploader
+                )
             }
         }
         .navigationTitle(manager.activeServer?.name ?? "Conductor")
@@ -127,17 +145,14 @@ struct SessionHomeView: View {
     @ViewBuilder
     private func rowView(_ row: SessionListModel.Row) -> some View {
         if let server = manager.activeServer {
-            NavigationLink {
-                SessionConsoleView(
-                    server: server,
-                    credential: manager.credential(for: server),
-                    sessionID: row.session.sessionID,
-                    draftStore: services.draftStore,
-                    uploader: services.uploader
-                )
+            Button {
+                consoleSessionID = row.session.sessionID
+                onOpenSession?(row.session.sessionID)
             } label: {
                 SessionRowView(row: row)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .swipeActions(edge: .trailing) {
                 if row.openedAt != nil {
                     Button(role: .destructive) {

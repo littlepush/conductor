@@ -18,6 +18,14 @@ struct PadRootView: View {
     /// session (design §3.3).
     @State private var consoleSessionID: String?
 
+    /// The shell's detail state, owned here instead of inside the shell so
+    /// the width switch (which replaces the shell view) does not drop it:
+    /// design §3.3 requires "回到原会话和详情" — the open file drawer, the
+    /// terminal panel and the live console pair survive the round trip.
+    @State private var fileDrawerTarget: PadFileDrawerTarget?
+    @State private var showingTerminalPanel = false
+    @StateObject private var consoleHolder = PadConsoleHolder()
+
     init(services: AppServices) {
         _manager = ObservedObject(wrappedValue: services.manager)
         _appearanceModel = StateObject(wrappedValue: AppearanceModel(
@@ -35,11 +43,14 @@ struct PadRootView: View {
                         manager: manager,
                         appearanceModel: appearanceModel,
                         preferences: services.padPreferences,
+                        consoleHolder: consoleHolder,
                         shellWidth: width,
                         selectedSessionID: consoleSessionID,
                         onSelectSession: { sessionID in
                             consoleSessionID = sessionID
-                        }
+                        },
+                        fileDrawerTarget: $fileDrawerTarget,
+                        showingTerminalPanel: $showingTerminalPanel
                     )
                 } else {
                     // Narrow window: the iPhone navigation structure takes

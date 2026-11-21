@@ -7,9 +7,11 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
+    /// Forwarded to the session home's row taps (container sync).
+    var onOpenSession: ((String) -> Void)? = nil
 
     var body: some View {
-        SessionHomeView(manager: manager)
+        SessionHomeView(manager: manager, onOpenSession: onOpenSession)
     }
 }
 
@@ -17,12 +19,14 @@ struct HomeView: View {
 /// whether connection records exist on this device.
 struct RootView: View {
     @ObservedObject var manager: ConnectionManager
+    /// Forwarded to the session home's row taps (container sync).
+    var onOpenSession: ((String) -> Void)? = nil
 
     var body: some View {
         if manager.servers.isEmpty {
             ConnectionFormView(mode: .firstLaunch, manager: manager)
         } else {
-            HomeView(manager: manager)
+            HomeView(manager: manager, onOpenSession: onOpenSession)
         }
     }
 }

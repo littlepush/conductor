@@ -12,6 +12,10 @@ struct PadShellView: View {
     @ObservedObject var manager: ConnectionManager
     /// The custom-skin list model, shared with the Settings Appearance page.
     @ObservedObject var appearanceModel: AppearanceModel
+    /// The console pair, owned by the page container: the width switch
+    /// replaces the shell view, and the holder living above it keeps the
+    /// live channel, the timeline state and the reading position alive.
+    @ObservedObject var consoleHolder: PadConsoleHolder
     /// The shell's width from the root geometry reader — the layout policy
     /// and the drawer width read it.
     let shellWidth: CGFloat
@@ -19,29 +23,36 @@ struct PadShellView: View {
     let selectedSessionID: String?
 
     @ObservedObject private var preferences: PadPreferencesStore
-    @StateObject private var consoleHolder = PadConsoleHolder()
     @StateObject private var listModelHolder = SessionListModelHolder()
 
     @State private var showingNewSession = false
     @State private var showingServersSheet = false
     @State private var showingSettings = false
-    @State private var showingTerminalPanel = false
-    @State private var fileDrawerTarget: PadFileDrawerTarget?
+    /// Detail overlays owned by the page container (see PadRootView): they
+    /// survive the width switch instead of closing with the shell.
+    @Binding var fileDrawerTarget: PadFileDrawerTarget?
+    @Binding var showingTerminalPanel: Bool
     @FocusState private var searchFocused: Bool
 
     init(
         manager: ConnectionManager,
         appearanceModel: AppearanceModel,
         preferences: PadPreferencesStore,
+        consoleHolder: PadConsoleHolder,
         shellWidth: CGFloat,
         selectedSessionID: String?,
-        onSelectSession: @escaping (String?) -> Void
+        onSelectSession: @escaping (String?) -> Void,
+        fileDrawerTarget: Binding<PadFileDrawerTarget?>,
+        showingTerminalPanel: Binding<Bool>
     ) {
         self.manager = manager
         self.appearanceModel = appearanceModel
+        self.consoleHolder = consoleHolder
         self.shellWidth = shellWidth
         self.selectedSessionID = selectedSessionID
         self.onSelectSession = onSelectSession
+        self._fileDrawerTarget = fileDrawerTarget
+        self._showingTerminalPanel = showingTerminalPanel
         // The store comes from the app-wide services, so the shell and the
         // Settings pages observe the same object.
         _preferences = ObservedObject(wrappedValue: preferences)
