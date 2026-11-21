@@ -22,6 +22,9 @@ struct PadFileDrawer: View {
     /// The target the content pane shows; the tree hands picked files here.
     @State private var contentTarget: PadFileDrawerTarget
     @State private var treeRoot: FileRequest
+    /// The active skin (the shell hands it down): the drawer's panel paints
+    /// with the skin like the web's drawer over the shell (web S2.6).
+    @Environment(\.skinPalette) private var palette
 
     init(
         server: ServerConnection,
@@ -62,7 +65,7 @@ struct PadFileDrawer: View {
             contentColumn
         }
         .frame(width: width)
-        .background(Color(.systemBackground))
+        .background(palette.color(.bgElevated))
         .transition(.move(edge: .trailing))
     }
 

@@ -365,19 +365,26 @@ struct MCPCreateBody: Codable, Equatable, Sendable {
 }
 
 /// Body for `PATCH /api/mcp-servers/{id}` — only the given keys change;
-/// `overrides` replaces as a whole; `baseClear` sends an explicit
+/// `overrides` replaces as a whole; `clearBase` sends an explicit
 /// `base: null` (the only way to clear the shared value, api.md §18).
+/// `replaceOverrides` sends the `overrides` key even when the map is empty,
+/// so an edit that removes every override actually replaces the old list
+/// (the server replaces the whole map whenever the key is present and keeps
+/// the old values when the key is absent).
 struct MCPUpdateBody: Encodable, Sendable {
     var name: String?
     var base: MCPEntryValue?
     /// True sends `"base": null` regardless of `base`.
     var clearBase: Bool
     var overrides: [String: MCPEntryValue]?
+    /// True sends `"overrides": {…}` even when the map is nil or empty.
+    var replaceOverrides: Bool
     var enabled: Bool?
 
     enum CodingKeys: String, CodingKey {
         case name, base, overrides, enabled
         case clearBase
+        case replaceOverrides
     }
 
     init(
@@ -385,12 +392,14 @@ struct MCPUpdateBody: Encodable, Sendable {
         base: MCPEntryValue? = nil,
         clearBase: Bool = false,
         overrides: [String: MCPEntryValue]? = nil,
+        replaceOverrides: Bool = false,
         enabled: Bool? = nil
     ) {
         self.name = name
         self.base = base
         self.clearBase = clearBase
         self.overrides = overrides
+        self.replaceOverrides = replaceOverrides
         self.enabled = enabled
     }
 
@@ -402,7 +411,14 @@ struct MCPUpdateBody: Encodable, Sendable {
         } else {
             try container.encodeIfPresent(base, forKey: .base)
         }
-        try container.encodeIfPresent(overrides, forKey: .overrides)
+        if replaceOverrides {
+            // Whole replacement, including the empty map (server §18: the
+            // combination with base must still be non-empty; a rejected
+            // combination surfaces as an error and the editor keeps input).
+            try container.encode(overrides ?? [:], forKey: .overrides)
+        } else {
+            try container.encodeIfPresent(overrides, forKey: .overrides)
+        }
         try container.encodeIfPresent(enabled, forKey: .enabled)
     }
 }

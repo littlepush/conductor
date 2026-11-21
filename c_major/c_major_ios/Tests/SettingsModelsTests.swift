@@ -144,6 +144,44 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(partialObject?["enabled"] as? Bool, false)
     }
 
+    /// The wire shape the PATCH body must produce, decoded back from the
+    /// encoder output (assertions go through the typed decode, not through
+    /// Any-casting).
+    private struct PatchWire: Decodable {
+        let name: String?
+        let base: MCPEntryValue?
+        let overrides: [String: MCPEntryValue]?
+        let enabled: Bool?
+    }
+
+    func testMCPUpdateBodyReplacesOverridesIncludingTheEmptyMap() throws {
+        // replaceOverrides sends the key even for an empty map, so removing
+        // every override actually replaces the server's old list (api.md
+        // §18: the key present = whole replacement; absent = keep).
+        let decoder = JSONDecoder()
+        func wire(_ body: MCPUpdateBody) throws -> PatchWire {
+            try decoder.decode(PatchWire.self, from: JSONEncoder().encode(body))
+        }
+
+        let empty = try wire(MCPUpdateBody(overrides: [:], replaceOverrides: true))
+        XCTAssertNotNil(empty.overrides, "an empty replacement still carries the key")
+        XCTAssertTrue(empty.overrides?.isEmpty ?? true)
+
+        // Without the flag a nil map keeps the key absent (the default
+        // partial patch); an empty map already carries the key.
+        let partial = try wire(MCPUpdateBody())
+        XCTAssertNil(partial.overrides)
+        let emptyNoFlag = try wire(MCPUpdateBody(overrides: [:]))
+        XCTAssertTrue(emptyNoFlag.overrides?.isEmpty ?? false)
+
+        let replacement = try wire(MCPUpdateBody(
+            overrides: ["kimi": MCPEntryValue(kind: .stdio, command: ["npx"])],
+            replaceOverrides: true
+        ))
+        XCTAssertEqual(replacement.overrides?["kimi"]?.kind, .stdio)
+        XCTAssertEqual(replacement.overrides?["kimi"]?.command, ["npx"])
+    }
+
     func testAgentsMDResponseDecodes() throws {
         let json = """
         {

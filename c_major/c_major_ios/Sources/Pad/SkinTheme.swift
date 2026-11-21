@@ -58,9 +58,20 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
 
 /// The 16 resolved colors of one appearance. Built-ins carry the exact
 /// values from `designs/web/design-tokens.md`; a custom skin resolves from
-/// its server-stored colors map.
+/// its server-stored colors map. The palette also decides the color scheme:
+/// the shell paints its chrome with the skin colors, and the matching
+/// scheme keeps the system-adaptive content (text, separators, system
+/// controls) readable on top of them.
 struct SkinPalette: Equatable, Sendable {
     let colors: [SkinColorKey: Color]
+    /// True when the skin's base background is light (only Paper today);
+    /// decides the forced color scheme.
+    let baseIsLight: Bool
+
+    /// The color scheme the skin's backgrounds call for.
+    var preferredColorScheme: ColorScheme {
+        baseIsLight ? .light : .dark
+    }
 
     /// Values in design-tokens.md order: bg-base, bg-panel, bg-elevated,
     /// bg-inset, border-subtle, border-strong, text-primary, text-secondary,
@@ -83,6 +94,7 @@ struct SkinPalette: Equatable, Sendable {
             // let `init(name:colors:)` fill it. Kept safe here so a mistake
             // still renders instead of crashing.
             colors = [:]
+            baseIsLight = false
             return
         }
         var map: [SkinColorKey: Color] = [:]
@@ -90,6 +102,8 @@ struct SkinPalette: Equatable, Sendable {
             map[key] = Self.color(fromHex: hexes[index])
         }
         colors = map
+        // The hex table's first entry is always bg-base (design-tokens order).
+        baseIsLight = Self.isLightHex(hexes[0])
     }
 
     /// The palette for a custom skin's stored colors map. Missing keys fall
@@ -102,6 +116,25 @@ struct SkinPalette: Equatable, Sendable {
             }
         }
         colors = map
+        baseIsLight = Self.isLightHex(customColors["bg-base"] ?? "")
+    }
+
+    /// Luminance of a 6-digit hex: above the midpoint reads as light. Used
+    /// only for the scheme decision; invalid values stay dark (terminal
+    /// default is dark anyway).
+    private static func isLightHex(_ hex: String) -> Bool {
+        var body = hex
+        if body.hasPrefix("#") {
+            body.removeFirst()
+        }
+        guard body.count == 6, let value = UInt64(body, radix: 16) else {
+            return false
+        }
+        let red = Double((value >> 16) & 0xFF)
+        let green = Double((value >> 8) & 0xFF)
+        let blue = Double(value & 0xFF)
+        let luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+        return luminance > 0.5
     }
 
     func color(_ key: SkinColorKey) -> Color {
@@ -292,4 +325,11 @@ final class PadPreferencesStore: ObservableObject {
             throw PadPreferencesError.persistenceFailed(error.localizedDescription)
         }
     }
+}
+
+/// The active skin palette handed down the Pad view tree (shell, drawer,
+/// terminal panel and Settings chrome read it). Default: terminal, so a
+/// view outside the shell still renders.
+extension EnvironmentValues {
+    @Entry var skinPalette: SkinPalette = SkinPalette(.terminal)
 }

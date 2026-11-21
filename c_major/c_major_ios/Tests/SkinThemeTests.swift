@@ -106,6 +106,22 @@ final class SkinThemeTests: XCTestCase {
         _ = SkinPalette.color(fromHex: "")
     }
 
+    func testPreferredColorSchemeFollowsTheBaseLuminance() {
+        // Paper is the only light skin; every other built-in is dark.
+        XCTAssertEqual(SkinPalette(.paper).preferredColorScheme, .light)
+        XCTAssertTrue(SkinPalette(.paper).baseIsLight)
+        for darkSkin in AppearanceChoice.allCases where darkSkin != .paper && darkSkin != .custom {
+            XCTAssertEqual(
+                SkinPalette(darkSkin).preferredColorScheme, .dark,
+                "\(darkSkin.rawValue) should force the dark scheme"
+            )
+        }
+        // A custom skin decides from its own bg-base; missing values stay
+        // dark (the terminal default).
+        XCTAssertTrue(SkinPalette(colors: ["bg-base": "#FFFFFF"]).baseIsLight)
+        XCTAssertFalse(SkinPalette(colors: ["accent": "#FFFFFF"]).baseIsLight)
+    }
+
     func testCustomSkinWireModelRoundTrip() throws {
         let json = """
         {

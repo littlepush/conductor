@@ -9,6 +9,9 @@ struct SettingsShellView: View {
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
     @ObservedObject var appearanceModel: AppearanceModel
+    /// The active skin — Settings covers the whole screen, so it paints its
+    /// chrome with the same palette as the shell (web S3 parity).
+    let palette: SkinPalette
     @Environment(\.dismiss) private var dismiss
 
     enum Section: String, CaseIterable, Identifiable {
@@ -62,7 +65,9 @@ struct SettingsShellView: View {
                 content
             }
         }
-        .background(Color(.systemBackground))
+        .background(palette.color(.bgBase))
+        .preferredColorScheme(palette.preferredColorScheme)
+        .tint(palette.color(.accent))
     }
 
     private var topBar: some View {
@@ -70,16 +75,19 @@ struct SettingsShellView: View {
             Text("CONDUCTOR")
                 .font(.system(size: 14, weight: .bold))
                 .kerning(2.5)
+                .foregroundStyle(palette.color(.textPrimary))
             Text("/ settings" + (section == .appearance ? "" : " / \(section.rawValue)"))
                 .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(palette.color(.textSecondary))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 4))
             Spacer()
             Button {
                 dismiss()
             } label: {
                 Image(systemName: "xmark")
+                    .foregroundStyle(palette.color(.textSecondary))
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
@@ -88,6 +96,7 @@ struct SettingsShellView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: PadShellMetrics.topBarHeight)
+        .background(palette.color(.bgPanel))
     }
 
     private var navigation: some View {
@@ -128,7 +137,7 @@ struct SettingsShellView: View {
             Spacer()
         }
         .frame(width: PadShellMetrics.settingsNavWidth)
-        .background(Color(.secondarySystemBackground))
+        .background(palette.color(.bgPanel))
     }
 
     @ViewBuilder

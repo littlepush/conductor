@@ -28,6 +28,9 @@ struct PadShellView: View {
     @State private var showingTerminalPanel = false
     @State private var fileDrawerTarget: PadFileDrawerTarget?
     @FocusState private var searchFocused: Bool
+    /// The palette the subtree carries (equal to `palette`; read through the
+    /// environment by overlay content like the terminal panel).
+    @Environment(\.skinPalette) private var envPalette
 
     init(
         manager: ConnectionManager,
@@ -58,6 +61,13 @@ struct PadShellView: View {
             }
         }
         .background(palette.color(.bgBase))
+        // The skin governs the whole Pad surface: chrome paints with the
+        // palette, and the matching scheme keeps system-adaptive content
+        // readable on it (design §3.3 — the eight built-ins cover the iPad
+        // pages, not only the bars).
+        .environment(\.skinPalette, palette)
+        .preferredColorScheme(palette.preferredColorScheme)
+        .tint(palette.color(.accent))
         .overlay {
             if let target = fileDrawerTarget, let server = manager.activeServer {
                 PadFileDrawer(
@@ -75,7 +85,8 @@ struct PadShellView: View {
                 manager: manager,
                 services: services,
                 preferences: preferences,
-                appearanceModel: appearanceModel
+                appearanceModel: appearanceModel,
+                palette: palette
             )
         }
         .sheet(isPresented: $showingServersSheet) {
@@ -101,6 +112,14 @@ struct PadShellView: View {
         }
         .onAppear {
             listModelHolder.bind(manager: manager)
+            // Bind for a session the shell was created with (the narrow
+            // window switch keeps the selection; a fresh shell instance
+            // must adopt it — onChange alone never fires here).
+            consoleHolder.bind(
+                server: manager.activeServer,
+                sessionID: selectedSessionID,
+                services: services
+            )
         }
         .task {
             guard let listModel else { return }
@@ -425,7 +444,7 @@ struct PadShellView: View {
             TerminalPage(server: server, credential: manager.credential(for: server))
         }
         .frame(height: PadShellMetrics.terminalPanelHeight)
-        .background(Color(.systemBackground))
+        .background(envPalette.color(.bgElevated))
         .overlay(alignment: .top) {
             Divider()
         }

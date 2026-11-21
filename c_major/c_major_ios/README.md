@@ -211,9 +211,12 @@ iPad 不重新规划页面，按 Web 定稿（`designs/web/README.md`
   About。Web 的 Debug 只用于切换 Web 静态目录，原生客户端没有对应资源，
   不进入。内置外观八套：terminal、phantom、paper、ember、orchid、glacier、
   dusk、slate（首次 terminal，颜色变量见 `designs/web/design-tokens.md`）；
-  自定义皮肤走 podium 的 custom-skins 接口，所选皮肤只保存在本机。
-- 窄窗口三栏放不下时改用 iPhone 的页面导航，窗口恢复后回到原会话和详情；
-  不压缩消息列文字。
+  自定义皮肤走 podium 的 custom-skins 接口，所选皮肤只保存在本机。外观作用
+  于整个 iPad 界面：三栏、终端面板、文件抽屉与 Settings 的底色和顶栏用皮肤
+  色绘制，并按皮肤底色亮度强制配套的浅色 / 深色方案，系统控件的颜色随之
+  适配（Paper 浅色，其余深色）。
+- 窄窗口三栏放不下时改用 iPhone 的页面导航，切换时把当前会话交给 iPhone
+  结构（不再退回会话首页），窗口恢复后回到原会话和详情；不压缩消息列文字。
 - 不实现 Visual 执行视图（S2.11 不进入原生客户端）。
 
 键盘快捷键只设系统常用动作：Command+N 新建、Command+F 搜索、Command+Return

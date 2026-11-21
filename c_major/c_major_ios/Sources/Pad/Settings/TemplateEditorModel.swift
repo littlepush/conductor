@@ -11,22 +11,22 @@ import Foundation
 /// changes.
 @MainActor
 final class TemplateEditorModel: ObservableObject {
-    /// What the editor opened with (nil for a new template). The save and
-    /// delete requests echo it back for the server's change comparison
-    /// (api.md §11.1).
-    let originalName: String?
-    let original: TemplateOriginal?
-
+    /// The name and snapshot the editor opened with (nil snapshot fields on
+    /// the wire for a new template). After a successful save both refresh to
+    /// the saved state, so the next save compares against it (api.md §11.1).
+    private(set) var originalName: String?
+    private(set) var original: TemplateOriginal?
     /// False for a template that was never saved — it counts as unsaved
-    /// work from the first keystroke-free moment (the close confirm).
-    let isPersisted: Bool
+    /// work from the first moment and flips to true after its first
+    /// successful save (from then on saves are updates with a snapshot).
+    private(set) var isPersisted: Bool
 
     @Published var draftName: String
     @Published var body: JSONValue
     /// The stored canvas read with the body (kept untouched — the native
     /// editor does not edit positions, and the save must return the same
     /// snapshot the body was compared against).
-    let originalCanvas: JSONValue?
+    private(set) var originalCanvas: JSONValue?
 
     @Published private(set) var validation: TemplateValidateResponse?
     @Published private(set) var validationRunning = false
@@ -37,8 +37,8 @@ final class TemplateEditorModel: ObservableObject {
     @Published private(set) var changedExternally = false
     @Published private(set) var saveRunning = false
 
-    /// The body as first loaded (dirty detection for the close confirm).
-    private let initialBody: JSONValue
+    /// The body the dirty flag compares against; refreshed on save success.
+    private var initialBody: JSONValue
 
     private let manager: ConnectionManager
     /// Injectable so tests route requests through a mock protocol.
@@ -99,13 +99,15 @@ final class TemplateEditorModel: ObservableObject {
         !isPersisted || body != initialBody || draftName != originalName
     }
 
-    /// The save request built from the current state. Renaming sends the
-    /// original name plus the snapshot; creating sends no original.
+    /// The save request built from the current state. A new template sends
+    /// no `original_name` and no `original` (api.md §11.1: both are null on
+    /// create); renaming or updating sends the snapshot the editor opened
+    /// with.
     private func saveRequest() -> TemplateSaveRequest {
         TemplateSaveRequest(
             requestID: UUID().uuidString,
-            originalName: originalName,
-            original: original,
+            originalName: isPersisted ? originalName : nil,
+            original: isPersisted ? original : nil,
             body: renamedBody(),
             canvas: originalCanvas
         )
@@ -154,6 +156,15 @@ final class TemplateEditorModel: ObservableObject {
                 saveFailure = "The server did not commit this save."
                 return false
             }
+            // The saved state becomes the new snapshot: a second save now
+            // compares against it, the dirty flag resets, and the body's
+            // `name` catches up with the saved draft name.
+            isPersisted = true
+            originalName = draftName
+            let savedBody = renamedBody()
+            body = savedBody
+            initialBody = savedBody
+            original = TemplateOriginal(body: savedBody, canvas: originalCanvas ?? .null)
             saveFailure = nil
             return true
         } catch let error as PodiumAPIError {

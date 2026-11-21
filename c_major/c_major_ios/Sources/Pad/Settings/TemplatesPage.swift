@@ -59,6 +59,9 @@ struct TemplatesPage: View {
         }
         .sheet(item: $editingTemplate) { record in
             TemplateEditorView(manager: manager, record: record) {
+                // The editor's close path: dismiss this sheet, then refresh
+                // the table with the saved state.
+                editingTemplate = nil
                 Task { await reload() }
             }
         }
@@ -68,6 +71,7 @@ struct TemplatesPage: View {
                 record: nil,
                 newTemplateName: "template-\(Int(Date().timeIntervalSince1970) % 100_000)"
             ) {
+                creatingTemplate = false
                 Task { await reload() }
             }
         }

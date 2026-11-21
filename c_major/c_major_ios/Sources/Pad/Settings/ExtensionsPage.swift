@@ -522,12 +522,17 @@ struct MCPEditorSheet: View {
     private func save() async {
         let ok: Bool
         if let existing {
+            // The editor owns every field at once, so the update always
+            // replaces the whole overrides map — including with an empty
+            // map when every override was removed. Omitting the key would
+            // keep the server's old overrides instead (api.md §18).
             ok = await model.updateMCPServer(
                 id: existing.id,
                 name: name.isEmpty ? nil : name,
                 base: baseEnabled ? (base ?? MCPEntryValue(kind: .http, url: "")) : nil,
                 clearBase: !baseEnabled && existing.base != nil,
-                overrides: overrides.isEmpty ? nil : overrides,
+                overrides: overrides,
+                replaceOverrides: true,
                 enabled: nil
             )
         } else {

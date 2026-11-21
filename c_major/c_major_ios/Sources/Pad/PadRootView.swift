@@ -42,7 +42,11 @@ struct PadRootView: View {
                         }
                     )
                 } else {
-                    PhoneRootView(services: services)
+                    // Narrow window: the iPhone navigation structure takes
+                    // over with the session the shell had open (design §3.3
+                    // — the switch never drops the user back to the home
+                    // list).
+                    PhoneRootView(services: services, initialSessionID: consoleSessionID)
                 }
             }
         }

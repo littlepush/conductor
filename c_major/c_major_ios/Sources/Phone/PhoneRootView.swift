@@ -4,13 +4,19 @@ import SwiftUI
 /// the root; the new-session page and the message console push onto this
 /// stack. Listens for the created-session notification so a first send from
 /// the blank draft hands over to the new session's console.
+///
+/// `initialSessionID` seeds the console with a session selected elsewhere —
+/// the iPad shell hands its open session over when the window narrows, so
+/// the iPhone structure reopens the same session instead of the home list
+/// (design §3.3).
 struct PhoneRootView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
     @State private var consoleSessionID: String?
 
-    init(services: AppServices) {
+    init(services: AppServices, initialSessionID: String? = nil) {
         _manager = ObservedObject(wrappedValue: services.manager)
+        _consoleSessionID = State(initialValue: initialSessionID)
     }
 
     var body: some View {

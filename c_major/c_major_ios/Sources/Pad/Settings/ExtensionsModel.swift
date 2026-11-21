@@ -136,13 +136,16 @@ final class ExtensionsModel: ObservableObject {
     }
 
     /// `PATCH` semantics: only the given keys change; `overrides` replaces
-    /// as a whole; `clearBase` sends an explicit `base: null`.
+    /// as a whole — `replaceOverrides` sends the key even when the map is
+    /// empty, so removing every override sticks; `clearBase` sends an
+    /// explicit `base: null`.
     func updateMCPServer(
         id: String,
         name: String?,
         base: MCPEntryValue?,
         clearBase: Bool,
         overrides: [String: MCPEntryValue]?,
+        replaceOverrides: Bool = false,
         enabled: Bool?
     ) async -> Bool {
         guard let repository = repository() else { return false }
@@ -154,6 +157,7 @@ final class ExtensionsModel: ObservableObject {
                     base: base,
                     clearBase: clearBase,
                     overrides: overrides,
+                    replaceOverrides: replaceOverrides,
                     enabled: enabled
                 )
             )

@@ -17,7 +17,9 @@ struct TemplateEditorView: View {
     }
 
     @State private var selection: Selection = .template
-    @Environment(\.dismiss) private var dismiss
+    /// Raised from Back when the template has unsaved edits (design: a
+    /// close with unsaved input asks first).
+    @State private var confirmingDiscard = false
 
     init(
         manager: ConnectionManager,
@@ -48,12 +50,34 @@ struct TemplateEditorView: View {
             statusBar
         }
         .background(Color(.systemBackground))
+        .confirmationDialog(
+            "Discard changes to “\(model.draftName)”?",
+            isPresented: $confirmingDiscard,
+            titleVisibility: .visible
+        ) {
+            Button("Discard changes", role: .destructive) {
+                onDone()
+            }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("The template has not been saved. Closing now loses the edits.")
+        }
+    }
+
+    /// The editor's own close path: unsaved edits ask for confirmation
+    /// first; a clean editor (or a saved one) closes directly.
+    private func closeEditor() {
+        if model.isDirty {
+            confirmingDiscard = true
+        } else {
+            onDone()
+        }
     }
 
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                onDone()
+                closeEditor()
             } label: {
                 Label("Back", systemImage: "chevron.left")
                     .font(.footnote)

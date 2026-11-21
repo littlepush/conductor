@@ -140,6 +140,60 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertFalse(model.changedExternally)
     }
 
+    func testCreateSaveRequestOmitsOriginalSnapshot() async throws {
+        // A new template sends no original_name and no original (api.md
+        // §11.1: both are null on create) — sending the starter snapshot
+        // would make the server treat the create as an update.
+        let model = makeModel()
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "fresh", "committed": true, "warnings": []}"#
+        )
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        let request = MockURLProtocol.recordedRequests.first
+        XCTAssertEqual(request?.url?.path, "/api/templates/save")
+        let sent = try recordedBody(request)
+        XCTAssertNil(sent["original_name"], "create sends no original_name")
+        XCTAssertNil(sent["original"], "create sends no original snapshot")
+        // The template body rides under the `body` key.
+        let sentBody = sent["body"] as? [String: Any]
+        XCTAssertEqual(sentBody?["name"] as? String, "fresh")
+    }
+
+    func testUpdateSaveRequestCarriesTheSnapshotAndResetsDirty() async throws {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "warnings": []}"#
+        )
+        model.draftName = "demo-renamed"
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+
+        let sent = try recordedBody(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(sent["original_name"] as? String, "demo", "update sends the opened name")
+        XCTAssertNotNil(sent["original"], "update sends the opened snapshot")
+
+        // After a successful save the saved state is the new baseline: the
+        // dirty flag resets and a second save compares against it.
+        XCTAssertFalse(model.isDirty)
+        XCTAssertTrue(model.isPersisted)
+        MockURLProtocol.recordedRequests.removeAll()
+        let savedAgain = await model.save()
+        XCTAssertTrue(savedAgain)
+        let second = try recordedBody(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(second["original_name"] as? String, "demo-renamed")
+    }
+
+    private func recordedBody(_ request: URLRequest?) throws -> [String: Any] {
+        let data = MockURLProtocol.body(of: request ?? URLRequest(url: URL(string: "http://x")!))
+        guard !data.isEmpty else { return [:] }
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+
     // MARK: - Body helpers
 
     func testStepAddAndRemove() {
