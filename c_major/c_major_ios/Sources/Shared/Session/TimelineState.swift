@@ -104,6 +104,10 @@ enum TimelineReducer {
             applyEvent(&state, event: event, frameTurnID: frameTurnID, frameJobID: frameJobID)
         case .queue(let action, let queueID, let item, _):
             applyQueue(&state, action: action, queueID: queueID, item: item)
+        case .customSkinsChanged:
+            // Server-scope skin notification — not timeline data (the
+            // Appearance model consumes it).
+            break
         case .sessionTitle(let frameSessionID, let title, _):
             guard frameSessionID == sessionID else { return }
             state.title = title

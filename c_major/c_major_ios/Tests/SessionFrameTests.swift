@@ -57,6 +57,17 @@ final class SessionFrameTests: XCTestCase {
         XCTAssertEqual(SessionFrame.decode(#"{"frame":"future_thing"}"#), .unrecognized)
     }
 
+    func testDecodeCustomSkinsChangedFrame() throws {
+        let frame = SessionFrame.decode(
+            #"{"frame":"custom_skins_changed","action":"deleted","id":"skin_1"}"#
+        )
+        guard case .customSkinsChanged(let action, let skinID)? = frame else {
+            return XCTFail("expected a custom_skins_changed frame")
+        }
+        XCTAssertEqual(action, "deleted")
+        XCTAssertEqual(skinID, "skin_1")
+    }
+
     func testGarbageWithoutFrameFieldIsNil() {
         XCTAssertNil(SessionFrame.decode("not json"))
         XCTAssertNil(SessionFrame.decode(#"{"hello":"world"}"#))

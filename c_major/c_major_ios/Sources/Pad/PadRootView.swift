@@ -1,39 +1,63 @@
 import SwiftUI
 
-/// iPad page container (design §5 `PadNavigation`). Phase 4 replaces this
-/// with the three-column desktop-web layout; until then the same content
-/// runs inside a plain navigation stack, with the Pad composer view in the
-/// console.
+/// iPad page container (design §5 `PadNavigation`). Two structures share
+/// one selected-session state:
+/// - regular width (or a window wide enough for three columns): the S2
+///   three-column shell;
+/// - narrow windows (Split View slide-over, small Stage Manager windows):
+///   the iPhone navigation structure — the design forbids squeezing the
+///   message text. Returning to a regular width reopens the same session.
 struct PadRootView: View {
     @EnvironmentObject private var services: AppServices
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var manager: ConnectionManager
+    @StateObject private var appearanceModel: AppearanceModel
+
+    /// The console session to show in the shell's center column; kept here
+    /// so a narrow window that returns to regular width restores the same
+    /// session (design §3.3).
     @State private var consoleSessionID: String?
 
     init(services: AppServices) {
         _manager = ObservedObject(wrappedValue: services.manager)
+        _appearanceModel = StateObject(wrappedValue: AppearanceModel(
+            manager: services.manager,
+            preferences: services.padPreferences
+        ))
     }
 
     var body: some View {
-        NavigationStack {
-            RootView(manager: manager)
-                .navigationDestination(isPresented: Binding(
-                    get: { consoleSessionID != nil },
-                    set: { if !$0 { consoleSessionID = nil } }
-                )) {
-                    if let sessionID = consoleSessionID, let server = manager.activeServer {
-                        SessionConsoleView(
-                            server: server,
-                            credential: manager.credential(for: server),
-                            sessionID: sessionID,
-                            draftStore: services.draftStore,
-                            uploader: services.uploader
-                        )
-                    }
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            Group {
+                if useShell(width: width) {
+                    PadShellView(
+                        manager: manager,
+                        appearanceModel: appearanceModel,
+                        preferences: services.padPreferences,
+                        shellWidth: width,
+                        selectedSessionID: consoleSessionID,
+                        onSelectSession: { sessionID in
+                            consoleSessionID = sessionID
+                        }
+                    )
+                } else {
+                    PhoneRootView(services: services)
                 }
+            }
         }
+        .environmentObject(services)
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID
         }
+    }
+
+    /// The narrow-window policy (design §3.3): a compact horizontal size
+    /// class (Split View slide-over) or a width under the three-column
+    /// minimum falls back to the iPhone navigation structure.
+    private func useShell(width: CGFloat) -> Bool {
+        horizontalSizeClass != .compact
+            && PadShellMetrics.prefersThreeColumns(totalWidth: width)
     }
 }

@@ -7,6 +7,15 @@ import SwiftUI
 /// progress and cancel, then hand the file to the system share sheet and
 /// delete the temporary copy when the sheet closes.
 struct FileContentView: View {
+    /// How the "Browse files" action behaves (design §3.5 vs §3.3): the
+    /// pushed page keeps the button (iPhone); the iPad file drawer already
+    /// shows the tree beside the content, so it hides the button and the
+    /// push destination.
+    enum BrowseButtonStyle {
+        case push
+        case hidden
+    }
+
     let server: ServerConnection
     let credential: PodiumCredential
     /// The loaded target. Replacing it reloads the page (the tree page hands
@@ -18,6 +27,7 @@ struct FileContentView: View {
     /// listings handing a file over). The absolute server path and an
     /// optional workdir context.
     let onOpenAbsolutePath: (String, String?) -> Void
+    private let browseButtonStyle: BrowseButtonStyle
 
     @StateObject private var download: FileDownloadModel
     @State private var model: FileContentModel
@@ -31,13 +41,15 @@ struct FileContentView: View {
         credential: PodiumCredential,
         request: FileRequest,
         diffText: String?,
-        onOpenAbsolutePath: @escaping (String, String?) -> Void
+        onOpenAbsolutePath: @escaping (String, String?) -> Void,
+        browseButtonStyle: BrowseButtonStyle = .push
     ) {
         self.server = server
         self.credential = credential
         _request = State(initialValue: request)
         self.diffText = diffText
         self.onOpenAbsolutePath = onOpenAbsolutePath
+        self.browseButtonStyle = browseButtonStyle
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let client = PodiumClient(baseURL: base, auth: credential, timeout: 30)
         self.client = client
@@ -59,37 +71,39 @@ struct FileContentView: View {
         .navigationTitle(model.request.displayName)
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                // The tree is its own pushed page (design: the tree never
-                // shares the screen with the content). Attachments have no
-                // directory to browse.
-                if !model.isAttachment {
-                    Button {
-                        showingTree = true
-                    } label: {
-                        Image(systemName: "folder")
+            if browseButtonStyle == .push {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // The tree is its own pushed page (design: the tree never
+                    // shares the screen with the content). Attachments have no
+                    // directory to browse.
+                    if !model.isAttachment {
+                        Button {
+                            showingTree = true
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .accessibilityLabel("Browse files")
                     }
-                    .accessibilityLabel("Browse files")
                 }
             }
         }
         .task(id: model.request) {
             await model.load()
         }
-        .navigationDestination(isPresented: $showingTree) {
-            FileTreePage(
-                repository: SessionRepository(client: client),
-                request: model.request,
-                onSelect: { picked in
-                    // Back to this page with the new file replacing the old.
-                    showingTree = false
-                    request = picked
-                    model = FileContentModel(
-                        request: picked, diffText: nil, repository: SessionRepository(client: client)
-                    )
-                }
-            )
-        }
+        .modifier(TreeDestinationModifier(
+            showingTree: $showingTree,
+            enabled: browseButtonStyle == .push,
+            client: client,
+            request: model.request,
+            onSelect: { picked in
+                // Back to this page with the new file replacing the old.
+                showingTree = false
+                request = picked
+                model = FileContentModel(
+                    request: picked, diffText: nil, repository: SessionRepository(client: client)
+                )
+            }
+        ))
         .sheet(isPresented: $showingShare) {
             if case .finished(let url) = download.phase {
                 ShareSheet(items: [url]) {
@@ -324,5 +338,30 @@ struct FileContentView: View {
             return
         }
         download.start(request: request, fallbackName: model.request.displayName)
+    }
+}
+
+/// The pushed page's tree destination, attached only when the content page
+/// owns the browse button. The drawer variant hides both, because its tree
+/// sits beside the content on the same screen (design §3.3).
+private struct TreeDestinationModifier: ViewModifier {
+    @Binding var showingTree: Bool
+    let enabled: Bool
+    let client: PodiumClient
+    let request: FileRequest
+    let onSelect: (FileRequest) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.navigationDestination(isPresented: $showingTree) {
+                FileTreePage(
+                    repository: SessionRepository(client: client),
+                    request: request,
+                    onSelect: onSelect
+                )
+            }
+        } else {
+            content
+        }
     }
 }

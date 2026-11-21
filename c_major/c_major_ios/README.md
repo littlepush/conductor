@@ -36,12 +36,36 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   `WS /ws/terminal` 帧协议（hello / input / output / resize / exit /
   error），离开页面即关闭连接（服务端结束该 shell），断线或退出后须手动
   打开新终端。iPhone 导航容器为 SwiftUI `NavigationStack`（底层即
-  `UINavigationController`，推入动画与侧滑返回一致）。单元测试共 194 项，
-  新增覆盖：路径可信度过滤与链接解析、根拆分、FILES 聚合与合并、统一
-  diff 展示解析、文件端点请求形态（会话级 / workdir 级 / 附件 / 下载）、
-  图片扩展名白名单、下载文件名（Content-Disposition 两种写法）与私有目录
-  存储、终端帧编解码与尺寸计算、终端 WebSocket 请求构造。
-- **待办**：阶段 4（iPad 三栏与设置）、阶段 5（文档核对与真机验收）。
+  `UINavigationController`，推入动画与侧滑返回一致）。
+- **阶段 4（iPad Web 等价页面）已完成**：三栏布局按 Web S2——顶栏
+  （logo + 当前服务器 + 终端开关 + 外观菜单 + 设置）、左栏会话列表
+  264 pt / 收起 52 pt、中央消息与输入列最大 800 pt、右栏 TURN/FILES
+  296 pt / 收起 48 pt；左右栏各自有收起 / 展开按钮，切换动画 180 ms
+  （系统「减少动态效果」开启时不播位移动画），收展状态保存在本机、切换
+  会话不变；中央内容列宽度始终按两栏都展开时的可用宽度计算，收起某栏只
+  增加空白、阅读位置不动。窄窗口（分屏侧栏、过窄的窗口）自动改用 iPhone
+  的页面导航，窗口恢复后回到原会话。文件查看沿用 S2.6 右侧 720 pt 全高
+  覆盖抽屉（文件树与内容同屏、背景遮罩、关闭后三栏与阅读位置不变）；
+  终端是底部 280 pt 页级面板；设置是 S3 全屏覆盖层（左导航 224 pt）：
+  Appearance（八套内置 terminal/phantom/paper/ember/orchid/glacier/dusk/
+  slate + 服务器端自定义皮肤的增改删与 `custom_skins_changed` 通知重拉，
+  所选皮肤被服务器删除时回退 terminal）、Servers、Templates（列表 +
+  编辑器）、Providers（含后台重采刷新）、Storage（本机草稿 / 外观 /
+  连接记录清理，不动服务器数据）、Statistics（7/30 天窗口）、Extensions
+  （同步、AGENTS.md、MCP、Skills）、About。模板编辑器沿用 Web「画布 +
+  检查区」的操作关系：左栏列出模板层与步骤，右栏按选中对象显示检查区
+  （模板级字段 / 步骤 BASIC、I/O、TRANSITION、ADVANCED 原始 JSON），
+  校验与保存调用 podium 既有接口（validate + save + delete 均带
+  request_id 与「打开时」快照），校验或保存失败时编辑内容原样保留；
+  步骤连线画布（节点坐标）不在原生客户端编辑，画布数据随保存原样带回。
+  键盘快捷键：Command+N 新建、Command+F 聚焦搜索、Command+Return 发送。
+  单元测试共 266 项，新增覆盖：外观与收展状态存储、八套外观色值与十六
+  键解析、三栏布局策略（中央列宽度与栏状态无关、窄窗口阈值、抽屉宽度）、
+  设置端点请求形态（皮肤 CRUD、模板 validate/save/delete、统计、MCP、
+  AGENTS.md、Skills、同步）、模板编辑模型（校验 / 保存失败保留输入、
+  template_changed 标记、步骤与路由编辑、删除模板快照）、外观模型
+  （`custom_skins_changed` 帧重拉、被删皮肤回退 terminal）。
+- **待办**：阶段 5（文档核对与真机验收）。
 
 ### 构建与测试
 
@@ -113,8 +137,16 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 | **`FileContentModel`** | 文件内容页加载：文本走 content 端点、图片走 raw 字节端点（§13.7 白名单）、附件走上传目录端点（§15.1）；失败保留页面与重试 |
 | **`FileDownloadModel`** | §13.8 下载：带认证头的请求流式落盘（应用私有临时目录），进度与取消，分享结束后删除 |
 | **`TerminalModel` + `TerminalFrame`** | `WS /ws/terminal`（§16）：一连接一新 PTY，无恢复语义；离开页面即关闭；输出尾部保留上限防失控 |
-| `PhoneRootView` / `PadRootView` | 两端页面容器（阶段 4 按设计改为三栏等最终形态） |
-| `SettingsRepository` | iPad 设置读写；模板保存调用服务端已有校验接口（阶段 4） |
+| `PhoneRootView` / `PadRootView` | 两端页面容器：iPhone 单栈推入；iPad 按窗口宽度在 S2 三栏 shell 与 iPhone 导航结构之间切换，回到宽窗口恢复原会话 |
+| `PadShellView` + `PadShellMetrics` | iPad 三栏布局（264/52、296/48、内容列最大 800、180 ms 收展动画、减少动态效果时即时切换）与布局策略；收展状态存 `PadPreferencesStore` |
+| `PadConsoleHolder` | shell 持有的执行台模型对（时间线 + 输入区），左右栏读同一模型，切换会话先停旧对 |
+| `PadSessionSidebar` / `PadInspectorPanel` | 左栏会话列表（已打开 + 搜索 + 新建）与右栏 TURN / FILES 手风琴（TURN 新在前、展开显示步骤 job，FILES 行打开文件抽屉） |
+| `PadFileDrawer` | 720 pt 右侧全高覆盖抽屉：文件树与内容同屏、背景遮罩；打开 / 关闭不改变三栏与阅读位置 |
+| `PadPreferencesStore` | 本机外观选择（每服务器八套内置 + custom + 皮肤 id）与左右栏收展布尔值的唯一写入口 |
+| `AppearanceModel` | 自定义皮肤清单与增改删；订阅服务器范围 `custom_skins_changed` 帧后重拉，被删的所选皮肤回退 terminal |
+| `SettingsRepository` | iPad 设置读写（皮肤、模板 validate/save/delete、统计、MCP、AGENTS.md、Skills、同步）；模板保存调用服务端既有校验 |
+| `TemplateEditorModel` + 编辑器视图 | 模板编辑：打开时快照 + request_id 的保存与删除、服务端校验结果展示，校验 / 保存失败保留全部输入；画布坐标原样带回不改写 |
+| `ExtensionsModel` | 同步状态与手动触发、AGENTS.md 各段读写、MCP 增改删与启停、Skills 列表 / 新建 / SKILL.md 编辑 / 删除 |
 
 ## 首次连接与连接管理
 

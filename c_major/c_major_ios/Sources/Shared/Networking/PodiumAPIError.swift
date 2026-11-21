@@ -104,3 +104,12 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
         }
     }
 }
+
+extension Error {
+    /// The user-facing explanation for a failed request: the explained
+    /// `LocalizedError` text when available, otherwise the default
+    /// description. One shared implementation for every screen.
+    var requestMessage: String {
+        (self as? LocalizedError)?.errorDescription ?? localizedDescription
+    }
+}

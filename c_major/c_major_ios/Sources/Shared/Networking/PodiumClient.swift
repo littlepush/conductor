@@ -157,6 +157,18 @@ struct PodiumClient: Sendable {
         return try decodeResponse(data)
     }
 
+    /// Performs `PUT path` with a JSON body and decodes the response.
+    func put<Body: Encodable, Response: Decodable>(
+        _ path: String,
+        body: Body
+    ) async throws -> Response {
+        let (data, _) = try await perform(
+            method: "PUT", path: path, query: [:],
+            body: try jsonBody(body), contentType: "application/json"
+        )
+        return try decodeResponse(data)
+    }
+
     /// Performs `DELETE path`, expecting 204 without a body.
     func delete(_ path: String) async throws {
         _ = try await perform(method: "DELETE", path: path, query: [:], body: nil, contentType: "application/json")

@@ -448,8 +448,18 @@ struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Full metadata envelope (api.md §6, `GET /api/providers/metadata`).
+/// `collecting` names providers queued for a forced background re-collect;
+/// `generatedAt` is the newest collected time across providers.
 struct ProvidersMetadataResponse: Codable, Equatable, Sendable {
     let providers: [ProviderMetadata]
+    let generatedAt: String?
+    let collecting: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case providers
+        case generatedAt = "generated_at"
+        case collecting
+    }
 }
 
 /// Server-level directory listing (api.md §13.5): single level, directories

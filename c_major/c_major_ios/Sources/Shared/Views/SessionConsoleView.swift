@@ -1,31 +1,29 @@
 import SwiftUI
 
+/// How the console's drawer-equivalent entries open (design §3.2/§3.3):
+/// iPhone pushes them as pages; iPad routes them to the shell's overlays
+/// (720 pt file drawer, bottom terminal panel, FILES tab).
+struct ConsoleOverlayRouting {
+    /// Opens one file target; the diff text accompanies edit-tool entries.
+    let openFile: (FileRequest, String?) -> Void
+    /// Opens the session's FILES summary.
+    let openFilesSummary: () -> Void
+    /// Opens the server terminal.
+    let openTerminal: () -> Void
+}
+
 /// The message console (design §3.2 "消息执行台"): session header, timeline,
-/// human-request banner, queue rows and the input area. Both devices use
-/// this screen; only the composer view differs (Phone above the keyboard,
-/// Pad in the central column once Phase 4 builds the three-column layout).
+/// human-request banner, queue rows and the input area. iPhone owns its
+/// model pair and pushes detail pages; iPad receives the shell-owned pair
+/// and hands file/terminal entries to the shell overlays. Both devices use
+/// the same body view below.
 struct SessionConsoleView: View {
     let server: ServerConnection
     let sessionID: String
     private let credential: PodiumCredential
 
-    @Environment(\.dismiss) private var dismiss
     @StateObject private var model: SessionConsoleModel
     @StateObject private var composer: ComposerModel
-    @State private var showingHumanSheet = false
-
-    /// One file the console wants to open in the content page: the request
-    /// plus the diff when the entry was an edit tool call (design §3.5).
-    struct OpenFile: Equatable {
-        let request: FileRequest
-        let diffText: String?
-    }
-
-    /// The pushed file content page (Web drawer entries become push pages —
-    /// design §3.2). Nil = not showing.
-    @State private var openFile: OpenFile?
-    @State private var showingFiles = false
-    @State private var showingTerminal = false
 
     init(
         server: ServerConnection,
@@ -47,6 +45,59 @@ struct SessionConsoleView: View {
             uploader: uploader,
             console: console
         ))
+    }
+
+    var body: some View {
+        ConsoleBodyView(
+            server: server,
+            sessionID: sessionID,
+            credential: credential,
+            model: model,
+            composer: composer
+        )
+    }
+}
+
+/// The console content shared by both page containers. The model pair comes
+/// from the caller (the iPhone page or the iPad shell) so the shell's right
+/// column can read the same timeline state.
+struct ConsoleBodyView: View {
+    let server: ServerConnection
+    let sessionID: String
+    private let credential: PodiumCredential
+    @ObservedObject var model: SessionConsoleModel
+    @ObservedObject var composer: ComposerModel
+
+    /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
+    var overlayRouting: ConsoleOverlayRouting?
+
+    init(
+        server: ServerConnection,
+        sessionID: String,
+        credential: PodiumCredential,
+        model: SessionConsoleModel,
+        composer: ComposerModel,
+        overlayRouting: ConsoleOverlayRouting? = nil
+    ) {
+        self.server = server
+        self.sessionID = sessionID
+        self.credential = credential
+        self.model = model
+        self.composer = composer
+        self.overlayRouting = overlayRouting
+    }
+
+    @State private var showingHumanSheet = false
+    /// The pushed file content page (iPhone). Nil = not showing.
+    @State private var openFile: OpenFile?
+    @State private var showingFiles = false
+    @State private var showingTerminal = false
+
+    /// One file the console wants to open in the content page: the request
+    /// plus the diff when the entry was an edit tool call (design §3.5).
+    struct OpenFile: Equatable {
+        let request: FileRequest
+        let diffText: String?
     }
 
     var body: some View {
@@ -110,27 +161,30 @@ struct SessionConsoleView: View {
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
-        // Drawer-equivalent entries become pushed pages (design §3.2/§3.5):
-        // the FILES summary, the terminal and every file content page live
-        // one push away from the console.
+        // Drawer-equivalent entries become pushed pages on iPhone (design
+        // §3.2/§3.5); iPad routes them through the shell overlays instead,
+        // so the push destinations and the toolbar buttons only exist for
+        // the push routing.
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    showingFiles = true
-                } label: {
-                    Image(systemName: "folder")
+            if overlayRouting == nil {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingFiles = true
+                    } label: {
+                        Image(systemName: "folder")
+                    }
+                    .accessibilityLabel("Files changed in this session")
+                    Button {
+                        showingTerminal = true
+                    } label: {
+                        Image(systemName: "terminal")
+                    }
+                    .accessibilityLabel("Open the server terminal")
                 }
-                .accessibilityLabel("Files changed in this session")
-                Button {
-                    showingTerminal = true
-                } label: {
-                    Image(systemName: "terminal")
-                }
-                .accessibilityLabel("Open the server terminal")
             }
         }
         .navigationDestination(isPresented: Binding(
-            get: { openFile != nil },
+            get: { overlayRouting == nil && openFile != nil },
             set: { if !$0 { openFile = nil } }
         )) {
             if let file = openFile {
@@ -143,7 +197,10 @@ struct SessionConsoleView: View {
                 )
             }
         }
-        .navigationDestination(isPresented: $showingFiles) {
+        .navigationDestination(isPresented: Binding(
+            get: { overlayRouting == nil && showingFiles },
+            set: { if !$0 { showingFiles = false } }
+        )) {
             FileSummaryPage(
                 server: server,
                 credential: credential,
@@ -151,7 +208,10 @@ struct SessionConsoleView: View {
                 onOpenAbsolutePath: openAbsolutePath
             )
         }
-        .navigationDestination(isPresented: $showingTerminal) {
+        .navigationDestination(isPresented: Binding(
+            get: { overlayRouting == nil && showingTerminal },
+            set: { if !$0 { showingTerminal = false } }
+        )) {
             TerminalPage(server: server, credential: credential)
         }
         .task {
@@ -185,8 +245,8 @@ struct SessionConsoleView: View {
         }
     }
 
-    /// The composer, device-selected. The Pad container swaps in its own
-    /// layout in Phase 4; the composer model stays the same object.
+    /// The composer, device-selected. The Pad container hosts it in the
+    /// central column; the Phone one sits above the keyboard.
     @ViewBuilder
     private var composerArea: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
@@ -198,7 +258,8 @@ struct SessionConsoleView: View {
 
     // MARK: - File opening (tool chips, FILES rows, message links)
 
-    /// Routes one row's file request to the content page.
+    /// Routes one row's file request: through the shell overlay when the
+    /// container provides one, otherwise to the pushed content page.
     private func handleFileAction(_ action: FileOpenAction) {
         switch action {
         case .absolutePath(let path, let workdir):
@@ -206,8 +267,8 @@ struct SessionConsoleView: View {
         case .toolTarget(let path, let tool):
             openToolTarget(path, tool: tool)
         case .attachment(let name, let attachmentSessionID):
-            openFile = OpenFile(
-                request: .uploaded(name: name, sessionID: attachmentSessionID),
+            openFileTarget(
+                FileRequest.uploaded(name: name, sessionID: attachmentSessionID),
                 diffText: nil
             )
         }
@@ -220,20 +281,25 @@ struct SessionConsoleView: View {
     /// for links without one.
     private func openAbsolutePath(_ path: String, workdirContext: String?) {
         let workdir = workdirContext ?? sessionWorkdir ?? ""
-        openFile = OpenFile(
-            request: .path(path, workdir: workdir, sessionID: sessionID),
-            diffText: nil
-        )
+        openFileTarget(FileRequest.path(path, workdir: workdir, sessionID: sessionID), diffText: nil)
     }
 
     /// Opens a tool call's file target: an edit call also carries its diff
     /// for the DIFF view (web S2.8 parity).
     private func openToolTarget(_ path: String, tool: ToolCallRecord) {
         let workdir = model.state.turns[tool.turnID]?.turn.workdir ?? sessionWorkdir ?? ""
-        openFile = OpenFile(
-            request: .path(path, workdir: workdir, sessionID: sessionID),
+        openFileTarget(
+            FileRequest.path(path, workdir: workdir, sessionID: sessionID),
             diffText: FileSummary.diffText(for: tool)
         )
+    }
+
+    private func openFileTarget(_ request: FileRequest, diffText: String?) {
+        if let routing = overlayRouting {
+            routing.openFile(request, diffText)
+        } else {
+            openFile = OpenFile(request: request, diffText: diffText)
+        }
     }
 
     /// The first turn's workdir — the fallback context for paths opened

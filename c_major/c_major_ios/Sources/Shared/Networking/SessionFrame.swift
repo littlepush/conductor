@@ -22,6 +22,10 @@ enum SessionFrame: Equatable, Sendable {
     case sessionTitle(sessionID: String, title: String, source: String?)
     case sessionsChanged(action: String, sessionID: String)
     case openedSessionsChanged(action: String, sessionID: String, openedAt: String?)
+    /// Server-scope notification (api.md §4.8): a custom skin was created,
+    /// updated or deleted. The frame carries no snapshot — the Appearance
+    /// page refetches the list.
+    case customSkinsChanged(action: String, skinID: String)
     case unrecognized
 
     /// Decodes one text message. Nil means the text carried no `frame`
@@ -99,6 +103,11 @@ enum SessionFrame: Equatable, Sendable {
                 action: object["action"] as? String ?? "",
                 sessionID: object["session_id"] as? String ?? "",
                 openedAt: object["opened_at"] as? String
+            )
+        case "custom_skins_changed":
+            return .customSkinsChanged(
+                action: object["action"] as? String ?? "",
+                skinID: object["id"] as? String ?? ""
             )
         default:
             return .unrecognized

@@ -1,0 +1,233 @@
+import Combine
+import Foundation
+
+/// The Extensions section's data (web S3.7): sync status, the AGENTS.md
+/// sections, the MCP servers and the skills, all for the active server.
+/// Every write goes through the server's own endpoints; failures keep the
+/// edited text in the fields.
+@MainActor
+final class ExtensionsModel: ObservableObject {
+    @Published private(set) var sync: SyncStatusResponse?
+    @Published private(set) var agentsMD: AgentsMDResponse?
+    @Published private(set) var mcpServers: [MCPServer] = []
+    @Published private(set) var skills: [SkillSummary] = []
+    @Published private(set) var isLoading = false
+    @Published private(set) var syncBusy = false
+    /// Failure of a write action, shown next to the section that caused it.
+    @Published var failureText: String?
+
+    private let manager: ConnectionManager
+    /// Injectable so tests route requests through a mock protocol.
+    private let networkSession: URLSession
+    private var serverID: UUID?
+
+    init(manager: ConnectionManager, session: URLSession = .shared) {
+        self.manager = manager
+        self.networkSession = session
+    }
+
+    private func repository() -> SettingsRepository? {
+        guard let server = manager.activeServer else { return nil }
+        let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+        let credential = manager.credential(for: server)
+        return SettingsRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 15, session: networkSession))
+    }
+
+    /// Loads everything. A section that fails keeps its previous content.
+    func reload() async {
+        guard let repository = repository(), let server = manager.activeServer else { return }
+        if serverID != server.id {
+            serverID = server.id
+            sync = nil
+            agentsMD = nil
+            mcpServers = []
+            skills = []
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            sync = try await repository.syncStatus()
+        } catch {
+            failureText = error.requestMessage
+        }
+        do {
+            agentsMD = try await repository.agentsMD()
+        } catch {
+            failureText = error.requestMessage
+        }
+        do {
+            mcpServers = try await repository.mcpServers().items
+        } catch {
+            failureText = error.requestMessage
+        }
+        do {
+            skills = try await repository.skills().items
+        } catch {
+            failureText = error.requestMessage
+        }
+    }
+
+    // MARK: - Sync
+
+    /// Manual trigger; the run then progresses on the server. The status
+    /// stays read-only here — the client never computes sync results.
+    func triggerSync(providers: [String]? = nil) async {
+        guard let repository = repository() else { return }
+        syncBusy = true
+        defer { syncBusy = false }
+        do {
+            _ = try await repository.triggerSync(providers: providers)
+            // Give the server a moment, then read the fresh status.
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            sync = try await repository.syncStatus()
+            failureText = nil
+        } catch {
+            failureText = error.requestMessage
+        }
+    }
+
+    // MARK: - AGENTS.md
+
+    /// Writes one section; on failure the editor keeps the text (the caller
+    /// does not clear its field).
+    func writeAgentsMD(sectionKey: String?, content: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            if let sectionKey {
+                _ = try await repository.writeProviderAgentsMD(provider: sectionKey, content: content)
+            } else {
+                _ = try await repository.writeGlobalAgentsMD(content: content)
+            }
+            agentsMD = try await repository.agentsMD()
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    func deleteProviderSection(provider: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            try await repository.deleteProviderAgentsMD(provider: provider)
+            agentsMD = try await repository.agentsMD()
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    // MARK: - MCP servers
+
+    func createMCPServer(name: String, base: MCPEntryValue?, overrides: [String: MCPEntryValue]) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            _ = try await repository.createMCPServer(MCPCreateBody(name: name, base: base, overrides: overrides))
+            mcpServers = try await repository.mcpServers().items
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    /// `PATCH` semantics: only the given keys change; `overrides` replaces
+    /// as a whole; `clearBase` sends an explicit `base: null`.
+    func updateMCPServer(
+        id: String,
+        name: String?,
+        base: MCPEntryValue?,
+        clearBase: Bool,
+        overrides: [String: MCPEntryValue]?,
+        enabled: Bool?
+    ) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            _ = try await repository.updateMCPServer(
+                id: id,
+                body: MCPUpdateBody(
+                    name: name,
+                    base: base,
+                    clearBase: clearBase,
+                    overrides: overrides,
+                    enabled: enabled
+                )
+            )
+            mcpServers = try await repository.mcpServers().items
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    func deleteMCPServer(id: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            try await repository.deleteMCPServer(id: id)
+            mcpServers.removeAll { $0.id == id }
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    // MARK: - Skills
+
+    func createSkill(name: String, content: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            _ = try await repository.createSkill(name: name, content: content)
+            skills = try await repository.skills().items
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    /// Reads the current SKILL.md for the editor.
+    func skillMD(skillID: String) async -> String? {
+        guard let repository = repository() else { return nil }
+        do {
+            return try await repository.skillMD(skillID: skillID).content
+        } catch {
+            failureText = error.requestMessage
+            return nil
+        }
+    }
+
+    func writeSkillMD(skillID: String, content: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            _ = try await repository.writeSkillMD(skillID: skillID, content: content)
+            skills = try await repository.skills().items
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+
+    func deleteSkill(skillID: String) async -> Bool {
+        guard let repository = repository() else { return false }
+        do {
+            try await repository.deleteSkill(skillID: skillID)
+            skills.removeAll { $0.id == skillID }
+            failureText = nil
+            return true
+        } catch {
+            failureText = error.requestMessage
+            return false
+        }
+    }
+}

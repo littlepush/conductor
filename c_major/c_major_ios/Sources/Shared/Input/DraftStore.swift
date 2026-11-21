@@ -159,6 +159,25 @@ final class DraftStore: ObservableObject {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// The private attachments root. The Storage settings page reads its
+    /// size and clears it; no other screen needs it.
+    var attachmentsRootDirectory: URL { attachmentsRoot }
+
+    /// Deletes every draft and every attachment file (Storage page's
+    /// "clear all drafts" action). Connection records and credentials are
+    /// untouched — they belong to the connection store.
+    func clearAll() {
+        let updated: [String: Draft] = [:]
+        do {
+            try persist(updated)
+        } catch {
+            // A failed write keeps the drafts visible; nothing is deleted.
+            return
+        }
+        drafts = updated
+        try? FileManager.default.removeItem(at: attachmentsRoot)
+    }
+
     private func attachmentDirectory(serverID: UUID, sessionKey: String) -> URL {
         attachmentsRoot
             .appendingPathComponent(serverID.uuidString, isDirectory: true)

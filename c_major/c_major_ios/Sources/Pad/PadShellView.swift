@@ -1,0 +1,553 @@
+import SwiftUI
+
+/// The iPad three-column shell (web S2): top bar, left session column
+/// (264 pt / 52 pt collapsed), central message and input column (max
+/// 800 pt), right TURN/FILES column (296 pt / 48 pt collapsed). The two
+/// collapse buttons animate in 180 ms; the state survives on this device
+/// across sessions and launches. Files open in the 720 pt drawer, the
+/// terminal in the bottom panel, and Settings as the full-screen S3
+/// overlay. With "Reduce Motion" on, the bar switches are instant.
+struct PadShellView: View {
+    @EnvironmentObject private var services: AppServices
+    @ObservedObject var manager: ConnectionManager
+    /// The custom-skin list model, shared with the Settings Appearance page.
+    @ObservedObject var appearanceModel: AppearanceModel
+    /// The shell's width from the root geometry reader — the layout policy
+    /// and the drawer width read it.
+    let shellWidth: CGFloat
+    let onSelectSession: (String?) -> Void
+    let selectedSessionID: String?
+
+    @ObservedObject private var preferences: PadPreferencesStore
+    @StateObject private var consoleHolder = PadConsoleHolder()
+    @StateObject private var listModelHolder = SessionListModelHolder()
+
+    @State private var showingNewSession = false
+    @State private var showingServersSheet = false
+    @State private var showingSettings = false
+    @State private var showingTerminalPanel = false
+    @State private var fileDrawerTarget: PadFileDrawerTarget?
+    @FocusState private var searchFocused: Bool
+
+    init(
+        manager: ConnectionManager,
+        appearanceModel: AppearanceModel,
+        preferences: PadPreferencesStore,
+        shellWidth: CGFloat,
+        selectedSessionID: String?,
+        onSelectSession: @escaping (String?) -> Void
+    ) {
+        self.manager = manager
+        self.appearanceModel = appearanceModel
+        self.shellWidth = shellWidth
+        self.selectedSessionID = selectedSessionID
+        self.onSelectSession = onSelectSession
+        // The store comes from the app-wide services, so the shell and the
+        // Settings pages observe the same object.
+        _preferences = ObservedObject(wrappedValue: preferences)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            ZStack(alignment: .bottom) {
+                columns
+                if showingTerminalPanel, let server = manager.activeServer {
+                    terminalPanel(server: server)
+                }
+            }
+        }
+        .background(palette.color(.bgBase))
+        .overlay {
+            if let target = fileDrawerTarget, let server = manager.activeServer {
+                PadFileDrawer(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    target: target,
+                    shellWidth: shellWidth,
+                    onClose: { fileDrawerTarget = nil }
+                )
+                .zIndex(10)
+            }
+        }
+        .fullScreenCover(isPresented: $showingSettings) {
+            SettingsShellView(
+                manager: manager,
+                services: services,
+                preferences: preferences,
+                appearanceModel: appearanceModel
+            )
+        }
+        .sheet(isPresented: $showingServersSheet) {
+            NavigationStack {
+                ConnectionListView(manager: manager)
+            }
+        }
+        .sheet(isPresented: $showingNewSession) {
+            NavigationStack {
+                if let server = manager.activeServer {
+                    NewSessionView(
+                        server: server,
+                        credential: manager.credential(for: server),
+                        draftStore: services.draftStore,
+                        uploader: services.uploader
+                    )
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
+            guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
+            onSelectSession(sessionID)
+        }
+        .onAppear {
+            listModelHolder.bind(manager: manager)
+        }
+        .task {
+            guard let listModel else { return }
+            listModel.start()
+            await listModel.reload()
+        }
+        .onChange(of: selectedSessionID) { sessionID in
+            consoleHolder.bind(
+                server: manager.activeServer,
+                sessionID: sessionID,
+                services: services
+            )
+        }
+        .onChange(of: manager.activeServer?.id) {
+            // Switching servers closes the session (the session belongs to
+            // the server) and stops the old console pair.
+            onSelectSession(nil)
+            consoleHolder.bind(server: manager.activeServer, sessionID: nil, services: services)
+            listModelHolder.bind(manager: manager)
+            Task { [listModel] in
+                await listModel?.reload()
+            }
+        }
+    }
+
+    // MARK: - Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Text("C")
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .frame(width: 24, height: 24)
+                .background(palette.color(.accent), in: RoundedRectangle(cornerRadius: 5))
+                .foregroundStyle(palette.color(.bgBase))
+            Text("CONDUCTOR")
+                .font(.system(size: 14, weight: .bold))
+                .kerning(2.5)
+            if let server = manager.activeServer {
+                Text("/ \(server.name)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .lineLimit(1)
+            }
+            Spacer()
+            topBarButton(
+                systemImage: "terminal",
+                label: "Toggle the terminal panel",
+                active: showingTerminalPanel
+            ) {
+                showingTerminalPanel.toggle()
+            }
+            appearanceMenu
+            topBarButton(
+                systemImage: "gearshape",
+                label: "Open Settings",
+                active: false
+            ) {
+                showingSettings = true
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: PadShellMetrics.topBarHeight)
+        .background(palette.color(.bgPanel))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    private func topBarButton(
+        systemImage: String,
+        label: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13))
+                .frame(width: 36, height: 36)
+                .foregroundStyle(active ? palette.color(.accent) : palette.color(.textSecondary))
+                .background(
+                    active ? palette.color(.accentSoft) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    /// The quick appearance menu (web top bar's palette dropdown): the eight
+    /// built-ins plus any stored custom skins.
+    private var appearanceMenu: some View {
+        Menu {
+            ForEach(AppearanceChoice.allCases.filter { $0 != .custom }) { choice in
+                Button(choice.displayName) {
+                    appearanceModel.selectBuiltIn(choice)
+                }
+            }
+            if !appearanceModel.skins.isEmpty {
+                Divider()
+                ForEach(appearanceModel.skins) { skin in
+                    Button(skin.name) {
+                        appearanceModel.selectSkin(skin)
+                    }
+                }
+            }
+            Divider()
+            Button("More…") {
+                showingSettings = true
+            }
+        } label: {
+            Image(systemName: "paintpalette")
+                .font(.system(size: 13))
+                .frame(width: 36, height: 36)
+                .foregroundStyle(palette.color(.textSecondary))
+        }
+        .accessibilityLabel("Appearance")
+    }
+
+    // MARK: - Three columns
+
+    private var columns: some View {
+        HStack(spacing: 0) {
+            leftColumn
+            centerColumn
+            rightColumn
+        }
+    }
+
+    @ViewBuilder
+    private var leftColumn: some View {
+        if preferences.leftBarCollapsed {
+            // Collapsed rail: the expand button plus the session count.
+            VStack(spacing: 10) {
+                Button {
+                    toggleLeftBar(false)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand the session list")
+                .padding(.top, 6)
+                Button {
+                    toggleLeftBar(false)
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "list.bullet")
+                        Text("\(listModel?.rows.count ?? 0)")
+                            .font(.caption2)
+                    }
+                    .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Sessions")
+                Spacer()
+            }
+            .frame(width: PadShellMetrics.leftBarCollapsed)
+            .background(palette.color(.bgPanel))
+            .overlay(alignment: .trailing) {
+                Divider()
+            }
+        } else {
+            PadSessionSidebar(
+                manager: manager,
+                preferences: preferences,
+                onSelect: { sessionID in
+                    onSelectSession(sessionID)
+                },
+                onNewSession: { showingNewSession = true },
+                onOpenServers: { showingServersSheet = true },
+                searchFocus: $searchFocused
+            )
+            .frame(width: PadShellMetrics.leftBarExpanded)
+            .background(palette.color(.bgPanel))
+            .overlay(alignment: .trailing) {
+                Divider()
+            }
+            .overlay(alignment: .topTrailing) {
+                collapseLeftButton
+            }
+        }
+    }
+
+    private var collapseLeftButton: some View {
+        Button {
+            toggleLeftBar(true)
+        } label: {
+            Image(systemName: "chevron.left")
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Collapse the session list")
+        .padding(.trailing, 6)
+    }
+
+    @ViewBuilder
+    private var centerColumn: some View {
+        // The content width is fixed against both bars expanded, so
+        // collapsing a bar only adds whitespace and the reading position
+        // never moves (design §3.3).
+        let contentWidth = PadShellMetrics.centerColumnWidth(totalWidth: shellWidth)
+        ZStack {
+            palette.color(.bgBase)
+            if let model = consoleHolder.model, let composer = consoleHolder.composer {
+                ScrollView(.horizontal) {
+                    ConsoleBodyView(
+                        server: activeServerOrCrash,
+                        sessionID: selectedSessionID ?? "",
+                        credential: activeCredential,
+                        model: model,
+                        composer: composer,
+                        overlayRouting: routing
+                    )
+                    .frame(width: contentWidth)
+                }
+                .scrollDisabled(true)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: "bubble.left.and.bubble.right")
+                        .font(.largeTitle)
+                        .foregroundStyle(palette.color(.textDim))
+                    Text("Select a session on the left, or create a new one.")
+                        .font(.footnote)
+                        .foregroundStyle(palette.color(.textSecondary))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var rightColumn: some View {
+        if preferences.rightBarCollapsed {
+            // Collapsed rail: expand button, then the turn and file counts
+            // (web: two icon+count groups under the 48 pt head).
+            VStack(spacing: 14) {
+                Button {
+                    toggleRightBar(false)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Expand the inspector")
+                .frame(height: PadShellMetrics.columnHeaderHeight)
+                railStat(systemImage: "arrow.turn.up.right", value: turnCount, label: "Turns")
+                railStat(systemImage: "doc.text", value: fileCount, label: "Files")
+                Spacer()
+            }
+            .frame(width: PadShellMetrics.rightBarCollapsed)
+            .background(palette.color(.bgPanel))
+            .overlay(alignment: .leading) {
+                Divider()
+            }
+        } else {
+            PadInspectorPanel(
+                state: consoleHolder.model?.state ?? TimelineState(),
+                turnCount: turnCount,
+                fileCount: fileCount,
+                onOpenAbsolutePath: { path in
+                    openDrawerForAbsolutePath(path)
+                }
+            )
+            .frame(width: PadShellMetrics.rightBarExpanded)
+            .background(palette.color(.bgPanel))
+            .overlay(alignment: .leading) {
+                Divider()
+            }
+            .overlay(alignment: .topLeading) {
+                collapseRightButton
+            }
+        }
+    }
+
+    private var collapseRightButton: some View {
+        Button {
+            toggleRightBar(true)
+        } label: {
+            Image(systemName: "chevron.right")
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Collapse the inspector")
+        .padding(.leading, 6)
+    }
+
+    private func railStat(systemImage: String, value: Int, label: String) -> some View {
+        VStack(spacing: 2) {
+            Image(systemName: systemImage)
+            Text("\(value)")
+                .font(.caption2.monospaced())
+        }
+        .foregroundStyle(palette.color(.textDim))
+        .font(.system(size: 11))
+        .frame(width: 36, height: 36)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label): \(value)")
+    }
+
+    // MARK: - Terminal panel
+
+    @ViewBuilder
+    private func terminalPanel(server: ServerConnection) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "terminal")
+                Text("Terminal — \(server.name)")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Button {
+                    showingTerminalPanel = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close the terminal panel")
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            Divider()
+            TerminalPage(server: server, credential: manager.credential(for: server))
+        }
+        .frame(height: PadShellMetrics.terminalPanelHeight)
+        .background(Color(.systemBackground))
+        .overlay(alignment: .top) {
+            Divider()
+        }
+        .zIndex(5)
+    }
+
+    // MARK: - Overlay routing and helpers
+
+    /// The console's overlay routing: file entries open the drawer, the
+    /// FILES summary is the right column's tab, the terminal is the bottom
+    /// panel. Files opened from FILES rows keep their session context.
+    private var routing: ConsoleOverlayRouting {
+        ConsoleOverlayRouting(
+            openFile: { request, diffText in
+                fileDrawerTarget = PadFileDrawerTarget(request: request, diffText: diffText)
+            },
+            openFilesSummary: {
+                // The FILES summary lives in the right column; expanding it
+                // and switching to the FILES tab is the drawer-equivalent.
+                toggleRightBar(false)
+            },
+            openTerminal: {
+                showingTerminalPanel = true
+            }
+        )
+    }
+
+    /// Opens the drawer for a FILES row: the row path plus the console's
+    /// first workdir (same fallback as the console rows).
+    private func openDrawerForAbsolutePath(_ path: String) {
+        let workdir = consoleHolder.model?.state.order
+            .compactMap { consoleHolder.model?.state.turns[$0]?.turn.workdir }
+            .first ?? ""
+        let sessionID = selectedSessionID ?? ""
+        fileDrawerTarget = PadFileDrawerTarget(
+            request: FileRequest.path(path, workdir: workdir, sessionID: sessionID),
+            diffText: nil
+        )
+    }
+
+    private var activeServerOrCrash: ServerConnection {
+        // The console pair only exists while a server is active; the guard
+        // keeps the types honest without unwrapping in the view tree.
+        manager.activeServer ?? ServerConnection(
+            id: UUID(), name: "missing", baseURL: "http://invalid.local",
+            authKind: .none, username: "", createdAt: Date()
+        )
+    }
+
+    private var activeCredential: PodiumCredential {
+        if let server = manager.activeServer {
+            return manager.credential(for: server)
+        }
+        return PodiumCredential(authKind: .none, username: "", credential: nil)
+    }
+
+    private var turnCount: Int {
+        consoleHolder.model?.state.order.count ?? 0
+    }
+
+    private var fileCount: Int {
+        consoleHolder.model.map { FileSummary.sessionRows(from: $0.state).count } ?? 0
+    }
+
+    // MARK: - Bar toggles
+
+    /// 180 ms animated switches (design §3.3); instant under Reduce Motion.
+    /// The collapsed state persists on this device — switching sessions does
+    /// not change it.
+    private func toggleLeftBar(_ collapse: Bool) {
+        let apply = {
+            do {
+                try preferences.setLeftBarCollapsed(collapse)
+            } catch {
+                // A failed write keeps the previous state visible; the
+                // toggle simply did not happen.
+            }
+        }
+        if reduceMotion {
+            apply()
+        } else {
+            withAnimation(.easeInOut(duration: PadShellMetrics.barAnimationDuration)) {
+                apply()
+            }
+        }
+    }
+
+    private func toggleRightBar(_ collapse: Bool) {
+        let apply = {
+            do {
+                try preferences.setRightBarCollapsed(collapse)
+            } catch {
+                // Same as the left bar: a failed write changes nothing.
+            }
+        }
+        if reduceMotion {
+            apply()
+        } else {
+            withAnimation(.easeInOut(duration: PadShellMetrics.barAnimationDuration)) {
+                apply()
+            }
+        }
+    }
+
+    /// The system Reduce Motion switch: no displacement animation then.
+    private var reduceMotion: Bool {
+        UIAccessibility.isReduceMotionEnabled
+    }
+
+    // MARK: - Appearance
+
+    private var palette: SkinPalette {
+        guard let server = manager.activeServer else {
+            return SkinPalette(.terminal)
+        }
+        let choice = preferences.appearance(for: server.id)
+        if choice == .custom, let skinID = preferences.skinID(for: server.id),
+           let skin = appearanceModel.skins.first(where: { $0.id == skinID }) {
+            return SkinPalette(colors: skin.colors)
+        }
+        return SkinPalette(choice)
+    }
+
+    private var listModel: SessionListModel? { listModelHolder.model }
+}
