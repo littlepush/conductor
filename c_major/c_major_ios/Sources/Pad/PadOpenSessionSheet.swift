@@ -93,10 +93,6 @@ struct PadHistoryListView: View {
     /// after a keystroke the rows still belong to the previous query —
     /// OPEN SELECTED must not act on them.
     @State private var loadedQuery = ""
-    /// Loads that have not finished yet. The loading flag clears only when
-    /// the last one leaves: a stale load exiting early must not mark a
-    /// still-running newer load as done.
-    @State private var inFlightLoads = 0
     /// The explicitly picked row; OPEN SELECTED falls back to the first.
     @State private var selectedID: String?
     @State private var pendingDelete: SessionItem?
@@ -244,11 +240,13 @@ struct PadHistoryListView: View {
         loadGeneration += 1
         let generation = loadGeneration
         let requestQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        inFlightLoads += 1
         isLoading = true
         defer {
-            inFlightLoads -= 1
-            if inFlightLoads == 0 {
+            // Only the newest load owns the loading flag: an older load
+            // exiting late has already lost its right to update anything,
+            // so it must not keep the flag up either — the newer load's
+            // own exit clears it.
+            if generation == loadGeneration {
                 isLoading = false
             }
         }
