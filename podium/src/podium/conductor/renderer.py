@@ -12,8 +12,9 @@ A collection of pure functions, doing no IO at all:
   text (generation rules per type);
 - environment_hint_block / append_environment_hint: the execution environment
   hint block appended to every delivered prompt (session / turn / step identity
-  + the read-only HTTP query guide), so the underlying agent can look up the
-  full conversation context on its own.
+  + the read-only HTTP query guide and the static SKILL address), so the
+  underlying agent can look up the full conversation context on its own and
+  fetch the headless HTTP usage guide when needed.
 
 Since the dataflow upgrade, step-to-step data flows only through named
 artifacts: the "previous step output" / "upstream step outputs" sections are
@@ -397,6 +398,11 @@ def environment_hint_block(
     - the wording is 「本轮 TurnId」 instead of「当前 Turn」: a resumed agent
       session accumulates one hint per turn in its history, and "this turn"
       stays unambiguous among them;
+    - the SKILL line points at the static HTTP usage guide served from the
+      musical build output (`/web/conductor-api/SKILL.md`); the agent fetches
+      it on demand to learn how to create a subtask session and read its
+      result without the Web UI — the hint itself stays one line and never
+      inlines the guide;
     - the 401 line is the minimal self-contained guidance so the agent does
       not retry forever on a deployment with credentials configured.
     """
@@ -419,6 +425,8 @@ def environment_hint_block(
     api_lines = [
         "## Conductor Info Query API",
         f"* Server URL: {server_base_url}",
+        f"* To create a session for a subtask or use Conductor without the Web UI, "
+        f"read GET {server_base_url}/web/conductor-api/SKILL.md for the HTTP API guide.",
         f"* Full conversation history of this session (messages across all turns, paginated): "
         f"GET {server_base_url}/api/sessions/{session_id}/messages",
         f"* Basic info of all turns in this session (paginated): "

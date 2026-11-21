@@ -341,6 +341,8 @@ def test_environment_hint_simple_turn_verbatim() -> None:
             "\n"
             "## Conductor Info Query API\n"
             "* Server URL: http://127.0.0.1:4099\n"
+            "* To create a session for a subtask or use Conductor without the Web UI, "
+            "read GET http://127.0.0.1:4099/web/conductor-api/SKILL.md for the HTTP API guide.\n"
             "* Full conversation history of this session (messages across all turns, paginated): "
             "GET http://127.0.0.1:4099/api/sessions/cs_x/messages\n"
             "* Basic info of all turns in this session (paginated): "
@@ -352,6 +354,27 @@ def test_environment_hint_simple_turn_verbatim() -> None:
         ),
     }
     assert "Current step" not in block["text"]
+
+
+def test_environment_hint_skill_url_line_same_for_step_and_positions() -> None:
+    """The SKILL address line sits right after the Server URL line and renders the
+    same URL derived from server_base_url for an orchestration step with full
+    job-position values (the simple-turn form is pinned verbatim above)."""
+    block = environment_hint_block(
+        **ENV_KWARGS,
+        step_id="fix_problem#2#write_code",
+        turn_number=3,
+        job_number=10,
+        previous_job_step_id="fix_problem",
+    )
+    text = block["text"]
+    line = (
+        "* To create a session for a subtask or use Conductor without the Web UI, "
+        "read GET http://127.0.0.1:4099/web/conductor-api/SKILL.md for the HTTP API guide."
+    )
+    assert line in text
+    assert text.index("* Server URL: http://127.0.0.1:4099") < text.index(line)
+    assert text.index(line) < text.index("* Full conversation history of this session")
 
 
 def test_environment_hint_orchestration_renders_step_line() -> None:
