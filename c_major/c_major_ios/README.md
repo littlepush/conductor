@@ -35,7 +35,9 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 
 ## 模块边界
 
-共用模块全部放在 `Sources/Shared/`，两端不各自实现业务规则：
+共用业务模块放在 `Sources/Shared/`，两端不各自实现业务规则；下表的两个页面
+容器 `PhoneNavigation` 与 `PadNavigation` 分别放在 `Sources/Phone/` 和
+`Sources/Pad/`（同一应用 target 内）：
 
 | 模块 | 职责 |
 | --- | --- |
@@ -58,7 +60,8 @@ LOCAL 服务器。字段：服务器名称（可空，保存时以地址主机�
 
 「测试并保存」按顺序三步，全部成功才保存并进入会话首页：
 
-1. `GET /api/health` 判定地址可达（健康检查不鉴权，仅凭它不算认证成功）；
+1. `GET /api/health` 判定地址可达并核对响应中的 `protocol` 协议字段（健康
+   检查不鉴权，仅凭它不算认证成功）；
 2. 用选定凭证请求 `GET /api/opened-sessions`，401 明确提示凭证错误；
 3. 用相同认证头建立 `WS /ws/client` 并订阅服务器范围，收到 `sub_ack` 后关闭
    测试连接。
