@@ -120,6 +120,11 @@ final class SkinThemeTests: XCTestCase {
         // dark (the terminal default).
         XCTAssertTrue(SkinPalette(colors: ["bg-base": "#FFFFFF"]).baseIsLight)
         XCTAssertFalse(SkinPalette(colors: ["accent": "#FFFFFF"]).baseIsLight)
+        // The design allows 6- and 8-digit hex; the alpha byte of an
+        // 8-digit background must not flip the scheme decision.
+        XCTAssertTrue(SkinPalette(colors: ["bg-base": "#F2F0E9FF"]).baseIsLight)
+        XCTAssertFalse(SkinPalette(colors: ["bg-base": "#0A0E0AFF"]).baseIsLight)
+        XCTAssertFalse(SkinPalette(colors: ["bg-base": "#12"]).baseIsLight)
     }
 
     func testCustomSkinWireModelRoundTrip() throws {

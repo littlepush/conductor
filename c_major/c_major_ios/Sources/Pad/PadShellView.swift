@@ -28,9 +28,6 @@ struct PadShellView: View {
     @State private var showingTerminalPanel = false
     @State private var fileDrawerTarget: PadFileDrawerTarget?
     @FocusState private var searchFocused: Bool
-    /// The palette the subtree carries (equal to `palette`; read through the
-    /// environment by overlay content like the terminal panel).
-    @Environment(\.skinPalette) private var envPalette
 
     init(
         manager: ConnectionManager,
@@ -64,8 +61,10 @@ struct PadShellView: View {
         // The skin governs the whole Pad surface: chrome paints with the
         // palette, and the matching scheme keeps system-adaptive content
         // readable on it (design §3.3 — the eight built-ins cover the iPad
-        // pages, not only the bars).
-        .environment(\.skinPalette, palette)
+        // pages, not only the bars). Overlay content (the file drawer) and
+        // the terminal panel receive the palette explicitly — an
+        // `.overlay` attached after this point would not inherit a
+        // `.environment` value set here.
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
         .overlay {
@@ -74,6 +73,7 @@ struct PadShellView: View {
                     server: server,
                     credential: manager.credential(for: server),
                     target: target,
+                    palette: palette,
                     shellWidth: shellWidth,
                     onClose: { fileDrawerTarget = nil }
                 )
@@ -444,7 +444,7 @@ struct PadShellView: View {
             TerminalPage(server: server, credential: manager.credential(for: server))
         }
         .frame(height: PadShellMetrics.terminalPanelHeight)
-        .background(envPalette.color(.bgElevated))
+        .background(palette.color(.bgElevated))
         .overlay(alignment: .top) {
             Divider()
         }

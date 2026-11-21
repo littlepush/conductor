@@ -45,8 +45,15 @@ struct PadRootView: View {
                     // Narrow window: the iPhone navigation structure takes
                     // over with the session the shell had open (design §3.3
                     // — the switch never drops the user back to the home
-                    // list).
-                    PhoneRootView(services: services, initialSessionID: consoleSessionID)
+                    // list). Selections made while narrow report back, so
+                    // widening reopens the session the user ended up in.
+                    PhoneRootView(
+                        services: services,
+                        initialSessionID: consoleSessionID,
+                        onConsoleSessionChange: { sessionID in
+                            consoleSessionID = sessionID
+                        }
+                    )
                 }
             }
         }

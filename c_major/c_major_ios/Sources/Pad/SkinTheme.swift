@@ -119,20 +119,31 @@ struct SkinPalette: Equatable, Sendable {
         baseIsLight = Self.isLightHex(customColors["bg-base"] ?? "")
     }
 
-    /// Luminance of a 6-digit hex: above the midpoint reads as light. Used
-    /// only for the scheme decision; invalid values stay dark (terminal
+    /// Luminance of a 6- or 8-digit hex (the alpha byte of an 8-digit value
+    /// is ignored — the design allows both shapes, and a light color stays
+    /// light whichever it ships as). Above the midpoint reads as light. Used
+    /// only for the scheme decision; invalid values stay dark (the terminal
     /// default is dark anyway).
     private static func isLightHex(_ hex: String) -> Bool {
         var body = hex
         if body.hasPrefix("#") {
             body.removeFirst()
         }
-        guard body.count == 6, let value = UInt64(body, radix: 16) else {
+        guard body.count == 6 || body.count == 8, let value = UInt64(body, radix: 16) else {
             return false
         }
-        let red = Double((value >> 16) & 0xFF)
-        let green = Double((value >> 8) & 0xFF)
-        let blue = Double(value & 0xFF)
+        let red: Double
+        let green: Double
+        let blue: Double
+        if body.count == 8 {
+            red = Double((value >> 24) & 0xFF)
+            green = Double((value >> 16) & 0xFF)
+            blue = Double((value >> 8) & 0xFF)
+        } else {
+            red = Double((value >> 16) & 0xFF)
+            green = Double((value >> 8) & 0xFF)
+            blue = Double(value & 0xFF)
+        }
         let luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
         return luminance > 0.5
     }
@@ -325,11 +336,4 @@ final class PadPreferencesStore: ObservableObject {
             throw PadPreferencesError.persistenceFailed(error.localizedDescription)
         }
     }
-}
-
-/// The active skin palette handed down the Pad view tree (shell, drawer,
-/// terminal panel and Settings chrome read it). Default: terminal, so a
-/// view outside the shell still renders.
-extension EnvironmentValues {
-    @Entry var skinPalette: SkinPalette = SkinPalette(.terminal)
 }

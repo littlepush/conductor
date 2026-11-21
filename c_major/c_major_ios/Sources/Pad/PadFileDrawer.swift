@@ -22,20 +22,23 @@ struct PadFileDrawer: View {
     /// The target the content pane shows; the tree hands picked files here.
     @State private var contentTarget: PadFileDrawerTarget
     @State private var treeRoot: FileRequest
-    /// The active skin (the shell hands it down): the drawer's panel paints
-    /// with the skin like the web's drawer over the shell (web S2.6).
-    @Environment(\.skinPalette) private var palette
+    /// The active skin, handed over explicitly by the shell — the drawer is
+    /// an overlay created outside the shell's subtree, so it cannot rely on
+    /// an environment value (web S2.6: the drawer paints with the skin).
+    let palette: SkinPalette
 
     init(
         server: ServerConnection,
         credential: PodiumCredential,
         target: PadFileDrawerTarget,
+        palette: SkinPalette,
         shellWidth: CGFloat,
         onClose: @escaping () -> Void
     ) {
         self.server = server
         self.credential = credential
         self.target = target
+        self.palette = palette
         self.shellWidth = shellWidth
         self.onClose = onClose
         _contentTarget = State(initialValue: target)

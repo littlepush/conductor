@@ -8,15 +8,23 @@ import SwiftUI
 /// `initialSessionID` seeds the console with a session selected elsewhere —
 /// the iPad shell hands its open session over when the window narrows, so
 /// the iPhone structure reopens the same session instead of the home list
-/// (design §3.3).
+/// (design §3.3). `onConsoleSessionChange` reports every selection change
+/// back, so the Pad shell keeps following the session while the window is
+/// narrow and reopens the right one when it widens again.
 struct PhoneRootView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
     @State private var consoleSessionID: String?
+    private let onConsoleSessionChange: ((String?) -> Void)?
 
-    init(services: AppServices, initialSessionID: String? = nil) {
+    init(
+        services: AppServices,
+        initialSessionID: String? = nil,
+        onConsoleSessionChange: ((String?) -> Void)? = nil
+    ) {
         _manager = ObservedObject(wrappedValue: services.manager)
         _consoleSessionID = State(initialValue: initialSessionID)
+        self.onConsoleSessionChange = onConsoleSessionChange
     }
 
     var body: some View {
@@ -36,6 +44,9 @@ struct PhoneRootView: View {
                         )
                     }
                 }
+        }
+        .onChange(of: consoleSessionID) { sessionID in
+            onConsoleSessionChange?(sessionID)
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }

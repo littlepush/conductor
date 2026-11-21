@@ -50,6 +50,10 @@ struct TemplateEditorView: View {
             statusBar
         }
         .background(Color(.systemBackground))
+        // Unsaved edits must leave only through the confirmed paths: while
+        // the template is dirty the sheet's swipe-down dismissal is off, so
+        // the gesture cannot skip the discard confirmation.
+        .interactiveDismissDisabled(model.isDirty)
         .confirmationDialog(
             "Discard changes to “\(model.draftName)”?",
             isPresented: $confirmingDiscard,
