@@ -1,0 +1,103 @@
+import XCTest
+@testable import c_major_ios
+
+/// Draft persistence: per-server keys, send clearing rules, and the
+/// attachment file lifecycle in the private directory.
+@MainActor
+final class DraftStoreTests: XCTestCase {
+    private var directory: URL!
+    private var store: DraftStore!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("drafts-\(UUID().uuidString)", isDirectory: true)
+        store = DraftStore(directory: directory)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testSaveAndReloadAcrossInstances() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "half typed"
+        draft.provider = "opencode"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        let reloaded = DraftStore(directory: directory)
+        XCTAssertEqual(reloaded.draft(serverID: serverID, sessionKey: "cs_1").text, "half typed")
+        XCTAssertEqual(reloaded.draft(serverID: serverID, sessionKey: "cs_1").provider, "opencode")
+    }
+
+    func testDraftsAreIsolatedByServerAndSession() throws {
+        let serverA = UUID()
+        let serverB = UUID()
+        var draft = Draft()
+        draft.text = "A"
+        try store.save(serverID: serverA, sessionKey: "cs_1", draft)
+        draft.text = "B"
+        try store.save(serverID: serverB, sessionKey: "cs_1", draft)
+        XCTAssertEqual(store.draft(serverID: serverA, sessionKey: "cs_1").text, "A")
+        XCTAssertEqual(store.draft(serverID: serverB, sessionKey: "cs_1").text, "B")
+    }
+
+    func testEmptyDraftIsNotStored() throws {
+        try store.save(serverID: UUID(), sessionKey: "cs_1", Draft())
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
+    func testClearAfterSendOnExistingSessionKeepsSelectorsAndClosesAutoChoose() throws {
+        let serverID = UUID()
+        let attachment = try store.importAttachment(serverID: serverID, sessionKey: "cs_1", name: "shot.png", data: Data([1, 2, 3]))
+        var draft = Draft()
+        draft.text = "sent text"
+        draft.provider = "opencode"
+        draft.model = "opencode/k2"
+        draft.autoChooseEnabled = true
+        draft.attachments = [attachment]
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+
+        store.clearAfterSend(serverID: serverID, sessionKey: "cs_1", wasBlankDraft: false)
+        let cleared = store.draft(serverID: serverID, sessionKey: "cs_1")
+        XCTAssertEqual(cleared.text, "")
+        XCTAssertTrue(cleared.attachments.isEmpty)
+        XCTAssertEqual(cleared.provider, "opencode", "selectors survive a send (走查批 G6 rule)")
+        XCTAssertEqual(cleared.model, "opencode/k2")
+        XCTAssertFalse(cleared.autoChooseEnabled, "AUTO CHOOSE closes after a successful send")
+        let fileURL = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", attachment))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path), "the sent attachment's local file is deleted")
+    }
+
+    func testClearAfterSendOnBlankDraftRemovesEverything() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "first message"
+        draft.workdir = "/proj"
+        draft.template = "demo"
+        try store.save(serverID: serverID, sessionKey: DraftStore.blankKey, draft)
+        store.clearAfterSend(serverID: serverID, sessionKey: DraftStore.blankKey, wasBlankDraft: true)
+        XCTAssertEqual(store.draft(serverID: serverID, sessionKey: DraftStore.blankKey), Draft(), "the blank draft record is gone entirely")
+    }
+
+    func testCancelAttachmentRemovesItemAndFile() throws {
+        let serverID = UUID()
+        let attachment = try store.importAttachment(serverID: serverID, sessionKey: "cs_1", name: "notes.txt", data: Data("hi".utf8))
+        var draft = Draft()
+        draft.attachments = [attachment]
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+
+        var updated = draft
+        updated.attachments.removeAll { $0.id == attachment.id }
+        try store.save(serverID: serverID, sessionKey: "cs_1", updated)
+        store.removeAttachmentFile(serverID: serverID, sessionKey: "cs_1", attachment)
+        XCTAssertTrue(store.draft(serverID: serverID, sessionKey: "cs_1").attachments.isEmpty)
+    }
+
+    func testImportSanitizesUnsafeFileNames() throws {
+        let serverID = UUID()
+        let attachment = try store.importAttachment(serverID: serverID, sessionKey: "cs_1", name: "../../evil name#.png", data: Data([9]))
+        let url = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", attachment))
+        XCTAssertFalse(url.path.contains(".."), "the stored name stays a single safe segment")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+}

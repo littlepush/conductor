@@ -45,6 +45,17 @@ final class ConnectionManager: ObservableObject {
     var servers: [ServerConnection] { store.servers }
     var activeServer: ServerConnection? { store.activeServer }
 
+    /// Builds the request identity for one connection by reading its
+    /// secret from the Keychain. Returned only to the request layer —
+    /// never displayed or logged.
+    func credential(for server: ServerConnection) -> PodiumCredential {
+        PodiumCredential(
+            authKind: server.authKind,
+            username: server.username,
+            credential: credentials.read(for: server.id)
+        )
+    }
+
     /// Adds a new connection and makes it the active server.
     ///
     /// Write order: credential first, then the record together with the

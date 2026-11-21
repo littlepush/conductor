@@ -1,0 +1,188 @@
+import Foundation
+
+/// A baton event envelope as stored by podium (api.md §5 events endpoint and
+/// §7 event frames). `event_id` is the dedup key everywhere; only events
+/// read back from the events endpoint carry `seq` — live WebSocket frames do
+/// not, so they register dedup but never advance the gap-refill cursor.
+struct StoredEvent: Codable, Equatable, Sendable {
+    let seq: Int?
+    let eventID: String
+    let turnID: String?
+    let sessionID: String?
+    let event: String
+    let ts: String
+    let jobID: String?
+    let stepID: String?
+    let subagent: String?
+    let data: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case seq
+        case eventID = "event_id"
+        case turnID = "turn_id"
+        case sessionID = "session_id"
+        case event, ts
+        case jobID = "job_id"
+        case stepID = "step_id"
+        case subagent, data
+    }
+
+    /// The `data` object, or an empty object when the event carries none.
+    var dataObject: [String: JSONValue] {
+        data?.objectValue ?? [:]
+    }
+}
+
+/// A tool call record. Live updates arrive as `tool_call` events whose
+/// `data` holds a full snapshot (api.md §5: events are atomic records —
+/// replaying replaces the record for the same `tool_call_id`); terminal
+/// turns read the same shape from the snapshot endpoint.
+struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
+    let toolCallID: String
+    /// Envelope turn id when known (authoritative ownership).
+    let turnID: String
+    let jobID: String?
+    let subagent: String?
+    let title: String?
+    let name: String?
+    let kind: String?
+    let action: String
+    let status: String
+    let targets: JSONValue?
+    let content: JSONValue?
+    let startedAt: String?
+    let endedAt: String?
+    let raw: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case toolCallID = "tool_call_id"
+        case turnID = "turn_id"
+        case jobID = "job_id"
+        case subagent
+        case title, name, kind, action, status, targets, content
+        case startedAt = "started_at"
+        case endedAt = "ended_at"
+        case raw
+    }
+
+    var id: String { toolCallID }
+
+    /// Terminal tool statuses (same set the web client treats as closed).
+    var isTerminal: Bool {
+        ["success", "error", "cancelled", "timeout", "aborted"].contains(status)
+    }
+
+    /// Builds a record from a `tool_call` event's payload data. Returns nil
+    /// when the snapshot carries no usable `tool_call_id`.
+    static func fromEventData(
+        _ data: [String: JSONValue],
+        event: StoredEvent,
+        frameTurnID: String?,
+        frameJobID: String?
+    ) -> ToolCallRecord? {
+        guard let toolCallID = data["tool_call_id"]?.stringValue, !toolCallID.isEmpty else {
+            return nil
+        }
+        return ToolCallRecord(
+            toolCallID: toolCallID,
+            // The event envelope's turn id is authoritative when podium
+            // stored it; the frame wrapper is the fallback.
+            turnID: event.turnID ?? frameTurnID ?? "",
+            jobID: frameJobID ?? data["job_id"]?.stringValue,
+            subagent: event.subagent,
+            title: data["title"]?.stringValue,
+            name: data["name"]?.stringValue,
+            kind: data["kind"]?.stringValue,
+            action: data["action"]?.stringValue ?? "other",
+            status: data["status"]?.stringValue ?? "pending",
+            targets: data["targets"],
+            content: data["content"],
+            startedAt: data["started_at"]?.stringValue,
+            endedAt: data["ended_at"]?.stringValue,
+            raw: data["raw"]
+        )
+    }
+}
+
+/// A human request record extracted from a `human_request` event (api.md
+/// §4.2e/§4.2f) or read from the terminal snapshot. Keyed by `request_id`.
+struct HumanRequestRecord: Codable, Equatable, Identifiable, Sendable {
+    let requestID: String
+    let kind: String
+    let title: String
+    let description: String
+    let options: [String]
+    let ts: String
+    let subagent: String?
+    let jobID: String?
+    /// When the agent ended its own question (e.g. an internal timer), the
+    /// closing event's timestamp; nil while the question still waits.
+    let closedAt: String?
+
+    var id: String { requestID }
+}
+
+/// One context-usage sample from a `usage` event (api.md §4.2b: the console
+/// surface only; the statistics page aggregates server-side later).
+struct UsageSample: Codable, Equatable, Identifiable, Sendable {
+    let eventID: String
+    let ts: String
+    let used: Double
+    let size: Double?
+
+    var id: String { eventID }
+}
+
+/// `GET …/snapshot` (api.md §5): structured final state for a turn in one
+/// response. The client uses it for terminal turns; it also answers for
+/// running turns, but the live path stays on events.
+struct TurnSnapshotResponse: Codable, Equatable, Sendable {
+    let toolCalls: [ToolCallRecord]
+    let usage: [UsageEntry]?
+    let humanRequests: [SnapshotHumanRequest]
+
+    struct UsageEntry: Codable, Equatable, Sendable {
+        let ts: String
+        let used: Double
+        let size: Double?
+    }
+
+    struct SnapshotHumanRequest: Codable, Equatable, Sendable {
+        let requestID: String
+        let kind: String
+        let title: String
+        let description: String
+        let options: [String]
+        let ts: String
+        let subagent: String?
+        let jobID: String?
+
+        enum CodingKeys: String, CodingKey {
+            case requestID = "request_id"
+            case kind, title, description, options, ts, subagent
+            case jobID = "job_id"
+        }
+
+        /// Converts to the same record shape the live path produces, so the
+        /// reducer merges both sources through one code path.
+        var record: HumanRequestRecord {
+            HumanRequestRecord(
+                requestID: requestID,
+                kind: kind,
+                title: title,
+                description: description,
+                options: options,
+                ts: ts,
+                subagent: subagent,
+                jobID: jobID,
+                closedAt: nil
+            )
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case toolCalls = "tool_calls"
+        case usage
+        case humanRequests = "human_requests"
+    }
+}

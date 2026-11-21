@@ -1,0 +1,283 @@
+import SwiftUI
+
+/// The session home (design §3.2 "会话首页", mobile M2.14): opened sessions
+/// first, then the full history with server-side search (`?q=`), status
+/// badges straight from the server fields, pull-to-refresh and the
+/// new-session entry. The connection management entry stays here.
+struct SessionHomeView: View {
+    @EnvironmentObject private var services: AppServices
+    @ObservedObject var manager: ConnectionManager
+    @StateObject private var listModelHolder = SessionListModelHolder()
+    @State private var showingServers = false
+    @State private var showingNewSession = false
+
+    private var listModel: SessionListModel? { listModelHolder.model }
+
+    var body: some View {
+        Group {
+            if let server = manager.activeServer, let listModel {
+                content(server: server, listModel: listModel)
+            } else {
+                Text("No connection selected. Open Servers to pick one.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(manager.activeServer?.name ?? "Conductor")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if manager.activeServer != nil {
+                        showingNewSession = true
+                    }
+                } label: {
+                    Label("New session", systemImage: "plus")
+                }
+                .disabled(manager.activeServer == nil)
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button {
+                    showingServers = true
+                } label: {
+                    Label("Servers", systemImage: "server.rack")
+                }
+            }
+        }
+        .sheet(isPresented: $showingServers) {
+            NavigationStack {
+                ConnectionListView(manager: manager)
+            }
+        }
+        .navigationDestination(isPresented: $showingNewSession) {
+            if let server = manager.activeServer {
+                NewSessionView(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    draftStore: services.draftStore,
+                    uploader: services.uploader
+                )
+            }
+        }
+        .onAppear {
+            listModelHolder.bind(manager: manager)
+        }
+    }
+
+    @ViewBuilder
+    private func content(server: ServerConnection, listModel: SessionListModel) -> some View {
+        List {
+            Section {
+                TextField("Search all sessions", text: listModelHolder.searchBinding)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+            if let error = listModel.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+            let opened = listModel.rows.filter { $0.openedAt != nil }
+            let rest = listModel.rows.filter { $0.openedAt == nil }
+            if !opened.isEmpty {
+                Section("Opened") {
+                    ForEach(opened) { row in
+                        rowView(row)
+                    }
+                }
+            }
+            Section(opened.isEmpty ? "Sessions" : "All sessions") {
+                if listModel.rows.isEmpty && !listModel.isLoading {
+                    Text(searchIsEmpty ? "No sessions match the search." : "No sessions yet. Create the first one.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(rest) { row in
+                    rowView(row)
+                }
+                if !listModel.rows.isEmpty && listModel.rows.count < listModel.total {
+                    Button("Load more") {
+                        Task { await listModel.loadMore() }
+                    }
+                }
+            }
+            Section {
+                serverSummary(server, listModel: listModel)
+            }
+        }
+        .refreshable {
+            await listModel.reload()
+        }
+        .task {
+            listModel.start()
+            await listModel.reload()
+        }
+        .onDisappear {
+            // Keep the list model alive but stop its socket while away.
+            listModel.stop()
+        }
+    }
+
+    private var searchIsEmpty: Bool {
+        !listModelHolder.searchBinding.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: SessionListModel.Row) -> some View {
+        if let server = manager.activeServer {
+            NavigationLink {
+                SessionConsoleView(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    sessionID: row.session.sessionID,
+                    draftStore: services.draftStore,
+                    uploader: services.uploader
+                )
+            } label: {
+                SessionRowView(row: row)
+            }
+            .swipeActions(edge: .trailing) {
+                if row.openedAt != nil {
+                    Button(role: .destructive) {
+                        Task { await listModel?.removeFromOpened(row.session.sessionID) }
+                    } label: {
+                        Label("Close", systemImage: "xmark.circle")
+                    }
+                }
+            }
+        }
+    }
+
+    private func serverSummary(_ server: ServerConnection, listModel: SessionListModel) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(listModel.connected ? Color.green : Color.orange)
+                .frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(server.name)
+                    .font(.footnote.weight(.medium))
+                Text(server.baseURL)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            Spacer()
+            Button {
+                showingServers = true
+            } label: {
+                Text("Servers")
+                    .font(.footnote)
+            }
+        }
+    }
+}
+
+/// One session row: title, status badge and the last-input time.
+struct SessionRowView: View {
+    let row: SessionListModel.Row
+
+    var body: some View {
+        HStack(spacing: 10) {
+            statusDot
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.session.title.isEmpty ? "(untitled)" : row.session.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if let provider = row.session.defaultProvider {
+                        Text(provider)
+                    } else if let template = row.session.firstTemplateName {
+                        Text(template)
+                    } else {
+                        Text("—")
+                    }
+                    Text("·")
+                    Text(lastInputText)
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if row.openedAt != nil {
+                Image(systemName: "pin.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Opened")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private var statusDot: some View {
+        let status = SessionRowStatus.of(row.session)
+        Circle()
+            .fill(color(of: status))
+            .frame(width: 9, height: 9)
+            .overlay {
+                if status == .waitingHuman {
+                    Circle().stroke(color(of: status), lineWidth: 1).opacity(0.6)
+                }
+            }
+            .accessibilityLabel(accessibility(of: status))
+    }
+
+    private func color(of status: SessionRowStatus) -> Color {
+        switch status {
+        case .waitingHuman: return .orange
+        case .running: return .blue
+        case .failed: return .red
+        case .idle: return .green
+        case .noTurns: return .secondary
+        }
+    }
+
+    private func accessibility(of status: SessionRowStatus) -> String {
+        switch status {
+        case .waitingHuman: return "Waiting for you"
+        case .running: return "Running"
+        case .failed: return "Failed"
+        case .idle: return "Idle"
+        case .noTurns: return "No turns yet"
+        }
+    }
+
+    private var lastInputText: String {
+        let time = row.session.lastTurnCreatedAt ?? row.session.createdAt
+        // Show the date part only; exact times live in the console.
+        return String(time.prefix(10))
+    }
+}
+
+/// Holds the `SessionListModel` for the home screen across renders, bound
+/// to the active server. A struct wrapper keeps `@StateObject` semantics
+/// while the server can change.
+@MainActor
+final class SessionListModelHolder: ObservableObject {
+    var model: SessionListModel?
+    @Published var search = ""
+    private var boundServerID: UUID?
+
+    /// The search field binding: writes flow into the list model, which
+    /// debounces and reloads with the server-side `q` filter.
+    var searchBinding: Binding<String> {
+        Binding(
+            get: { self.search },
+            set: { newValue in
+                self.search = newValue
+                self.model?.searchText = newValue
+            }
+        )
+    }
+
+    func bind(manager: ConnectionManager) {
+        guard let server = manager.activeServer else { return }
+        if model == nil || boundServerID != server.id {
+            model?.stop()
+            model = SessionListModel(server: server, credential: manager.credential(for: server))
+            boundServerID = server.id
+        }
+    }
+}

@@ -12,13 +12,19 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 - **阶段 1（连接与认证）已完成**：`c_major_ios.xcodeproj` Universal 工程
   （一个应用 target，同时支持 iPhone 与 iPad）、连接表单、连接管理（增、改、
   删、选当前服务器）、本机连接记录存储、iOS 钥匙串凭证存储、统一请求模块
-  （REST 与 WebSocket 使用同一个认证头）。单元测试在 `Tests/`，共 62 项，
-  覆盖地址规范化、连接记录、钥匙串、认证头、REST 错误映射、WS 帧解析与
-  三步测试流程（含用本地 RFC 6455 测试服务器做的真实握手验证，凭证走
-  请求头而不是 URL 参数）。在 iOS 模拟器上验证了 iPhone 与 iPad 首次
-  启动显示的连接表单。
-- **待办**：设计文档阶段 1 要求的真机验收（尤其 Basic 认证的 WebSocket
-  订阅）留待有真机环境时执行；阶段 2（消息流与输入）尚未开始。
+  （REST 与 WebSocket 使用同一个认证头）。真机验收（尤其 Basic 认证的
+  WebSocket 订阅）待有真机环境时执行。
+- **阶段 2（消息流与输入）已完成**：会话首页（已打开会话 + 全量搜索 +
+  下拉刷新 + 状态角标）、消息执行台（订阅先于拉历史、按 `event_id` 去重
+  合并、断线重连按 `after_seq` 补读、子代理分组、流式输出、人工请求横幅
+  与应答页）、输入区（五个选择器 + AUTO CHOOSE、每会话草稿持久化、附件
+  上传含进度与取消、SEND / QUEUE / STOP / SUBMIT / INTERRUPT 五态、
+  队列的立即执行 / 编辑回填 / 撤销）、新建会话（工作目录服务端补全 +
+  上次选择一次性回填 + 首发创建会话）。单元测试共 140 项，覆盖事件去重
+  与合并、时间线归约、帧解析、订阅-装载-缓冲时序、断线补读、输入五态、
+  发布体构造、草稿持久化与附件文件生命周期。
+- **待办**：阶段 3（iPhone 文件内容页与终端）、阶段 4（iPad 三栏与设置）、
+  阶段 5（文档核对与真机验收）。
 
 ### 构建与测试
 
@@ -42,16 +48,17 @@ target 内，**没有独立库**（暂无 `c_major_ios_lib`；未来出现其他
 工程：协议、任务状态、数据模型和发布动作完全相同，拆开只会重复实现并增加
 差异。
 
-目录结构（阶段 1 已实现，后续阶段在此基础上扩展）：
+目录结构（阶段 1–2 已实现，后续阶段在此基础上扩展）：
 
 ```text
 c_major/c_major_ios/
 ├── c_major_ios.xcodeproj
 ├── Support/                  # Info.plist（NSAllowsLocalNetworking 允许用户填写的局域网 http 地址）
 ├── Sources/
-│   ├── Shared/               # 两端共用：AppEntry、连接模型与地址规范化、存储（记录 + 钥匙串）、请求模块、三步测试流程、连接页面
-│   ├── Phone/                # iPhone 页面容器（阶段 1 承载连接页；会话与消息页后续阶段加入）
-│   └── Pad/                  # iPad 页面容器（阶段 4 换成 Web 三栏布局）
+│   ├── Shared/               # 两端共用：AppEntry、连接模型与地址规范化、存储（记录 + 钥匙串 + 草稿）、
+│   │                         #   请求模块、会话通道与时间线归约、输入状态、页面（首页 / 执行台 / 人工请求 / 队列）
+│   ├── Phone/                # iPhone 页面容器与输入区视图
+│   └── Pad/                  # iPad 页面容器与输入区视图（阶段 4 换成 Web 三栏布局）
 ├── Tests/                    # 单元测试（独立 test target，托管在应用进程内，不形成第二个应用或库）
 └── README.md                 # 本文件
 ```
@@ -73,10 +80,16 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 | **`PodiumWebSocket`** | WebSocket 帧（hello / sub_ack / pong / error）、服务器范围订阅与超时；传输层可替换 |
 | **`ConnectionTester`** | 「测试并保存」三步流程：health → opened-sessions（带认证）→ `WS /ws/client` 订阅确认，每步 5 秒 |
 | **`ConnectionFormViewModel`** | 连接表单流程：输入检查、逐步测试、编辑时空白凭证表示保留已存凭证 |
-| `SessionRepository` | 会话、消息、事件、队列与断线补读；服务端数据只在这里组装（阶段 2） |
-| `DraftStore` | 每个会话的草稿与附件本地引用；发送成功才清理（阶段 2） |
-| `PhoneRootView` | iPhone 页面容器（后续阶段按设计改为 `UINavigationController` 逐页推入） |
-| `PadRootView` | iPad 页面容器（阶段 4 改为 Web 三栏与设置布局） |
+| **`SessionRepository`** | podium 各端点的类型化封装（会话、消息、任务、事件、队列、发布、人工应答、上传选择器数据）；服务端数据只在这里组装 |
+| **`SessionChannel`** | 一个作用域（会话 / 服务器）的 WebSocket 通道：连接、订阅确认、帧派发、固定退避重连 |
+| **`EventDeduper` + `TimelineReducer`** | 按 `event_id` 去重与 `after_seq` 游标；turn / job / 消息 / 工具调用 / 人工请求按键合并，流式分词按事件编号去重，终态收尾与快照全量替换 |
+| **`SessionConsoleModel`** | 执行台编排：订阅 → 拉历史 → 合并缓冲帧；断线重连补读；STOP / 人工应答 / 队列动作（请求期间锁按钮） |
+| **`SessionListModel`** | 会话首页数据：已打开会话 + 全量搜索（服务端 `q`）+ 服务器作用域通知触发重拉 |
+| **`DraftStore`** | 每会话草稿与附件本地文件；发送成功才清理（已有会话保留选择器，空白草稿整份删除） |
+| **`ComposerModel`** | 输入区状态：五选择器、附件上传（进度 / 取消 / 重试）、SUBMIT 接管、发布与队列回填 |
+| **`NewSessionModel`** | 空白草稿：上次选择一次性回填（对照当前清单过滤失效值）、工作目录服务端补全、首发创建会话 |
+| **`AttachmentUploader`** | `POST /api/uploads` 逐文件上传，进度与取消；50 MiB 本地预检 |
+| `PhoneRootView` / `PadRootView` | 两端页面容器（阶段 4 按设计改为三栏等最终形态） |
 | `SettingsRepository` | iPad 设置读写；模板保存调用服务端已有校验接口（阶段 4） |
 
 ## 首次连接与连接管理

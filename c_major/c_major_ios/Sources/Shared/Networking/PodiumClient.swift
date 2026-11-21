@@ -21,30 +21,49 @@ struct PodiumClient: Sendable {
 
     /// Builds the absolute URL for an API path such as `/api/health`.
     /// The base never carries a path, so replacing the path component is
-    /// always the correct join.
-    func url(for path: String) -> URL? {
+    /// always the correct join. Query values are percent-encoded (needed for
+    /// `?q=` search and filesystem paths).
+    func url(for path: String, query: [String: String] = [:]) -> URL? {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             return nil
         }
         components.path = path
-        components.query = nil
         components.fragment = nil
+        if !query.isEmpty {
+            components.queryItems = query
+                .sorted { $0.key < $1.key }
+                .map { URLQueryItem(name: $0.key, value: $0.value) }
+        } else {
+            components.query = nil
+        }
         return components.url
     }
 
-    /// Performs `GET path` and decodes the JSON response body.
-    func get<Response: Decodable>(_ path: String) async throws -> Response {
-        guard let url = url(for: path) else {
+    /// Performs one JSON request and decodes the response body. Empty 204
+    /// bodies are surfaced as nil data for the no-content callers.
+    private func perform(
+        method: String,
+        path: String,
+        query: [String: String],
+        body: Data?,
+        contentType: String
+    ) async throws -> (data: Data?, status: Int) {
+        guard let url = url(for: path, query: query) else {
             throw PodiumAPIError.invalidAddress("The server address is not usable.")
         }
         var request = URLRequest(url: url)
+        request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = body
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
         if let header = auth.authorizationHeader {
             request.setValue(header, forHTTPHeaderField: "Authorization")
         }
 
-        let data: Data
+        let data: Data?
         let response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
@@ -57,18 +76,92 @@ struct PodiumClient: Sendable {
 
         switch http.statusCode {
         case 200...299:
-            do {
-                return try JSONDecoder().decode(Response.self, from: data)
-            } catch {
-                throw PodiumAPIError.decoding(error.localizedDescription)
-            }
+            return (data, http.statusCode)
         case 401:
             throw PodiumAPIError.unauthorized
         default:
-            if let body = try? JSONDecoder().decode(PodiumErrorBody.self, from: data) {
-                throw PodiumAPIError.api(code: body.error.code, message: body.error.message)
+            if let body = data, let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: body) {
+                throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
             }
             throw PodiumAPIError.transport("The server answered with HTTP \(http.statusCode).")
         }
+    }
+
+    private static let jsonEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+
+    private func jsonBody<B: Encodable>(_ body: B) throws -> Data {
+        do {
+            return try Self.jsonEncoder.encode(body)
+        } catch {
+            throw PodiumAPIError.transport("The request body could not be built: \(error.localizedDescription)")
+        }
+    }
+
+    private func decodeResponse<Response: Decodable>(_ data: Data?) throws -> Response {
+        guard let data, !data.isEmpty else {
+            throw PodiumAPIError.decoding("The server answered with an empty body.")
+        }
+        do {
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            throw PodiumAPIError.decoding(error.localizedDescription)
+        }
+    }
+
+    /// Performs `GET path?query` and decodes the JSON response body.
+    func get<Response: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> Response {
+        let (data, _) = try await perform(method: "GET", path: path, query: query, body: nil, contentType: "application/json")
+        return try decodeResponse(data)
+    }
+
+    /// Performs `POST path` with a JSON body and decodes the response.
+    func post<Body: Encodable, Response: Decodable>(
+        _ path: String,
+        query: [String: String] = [:],
+        body: Body
+    ) async throws -> Response {
+        let (data, _) = try await perform(
+            method: "POST", path: path, query: query,
+            body: try jsonBody(body), contentType: "application/json"
+        )
+        return try decodeResponse(data)
+    }
+
+    /// Performs `PATCH path` with a JSON body and decodes the response.
+    func patch<Body: Encodable, Response: Decodable>(
+        _ path: String,
+        body: Body
+    ) async throws -> Response {
+        let (data, _) = try await perform(
+            method: "PATCH", path: path, query: [:],
+            body: try jsonBody(body), contentType: "application/json"
+        )
+        return try decodeResponse(data)
+    }
+
+    /// Performs `DELETE path`, expecting 204 without a body.
+    func delete(_ path: String) async throws {
+        _ = try await perform(method: "DELETE", path: path, query: [:], body: nil, contentType: "application/json")
+    }
+
+    /// Performs `POST path` with an already-built body (multipart uploads)
+    /// and decodes the JSON response.
+    func postRaw<Response: Decodable>(_ path: String, body: Data, contentType: String) async throws -> Response {
+        let (data, _) = try await perform(method: "POST", path: path, query: [:], body: body, contentType: contentType)
+        return try decodeResponse(data)
+    }
+
+    /// Performs `GET path?query` and returns the raw bytes (attachments and
+    /// downloads read original file data; credentials never enter the URL).
+    func getRawData(_ path: String, query: [String: String] = [:]) async throws -> Data {
+        let (data, _) = try await perform(method: "GET", path: path, query: query, body: nil, contentType: "application/json")
+        guard let data else {
+            throw PodiumAPIError.decoding("The server answered with an empty body.")
+        }
+        return data
     }
 }

@@ -1,0 +1,71 @@
+import XCTest
+@testable import c_major_ios
+
+/// SessionFrame decoding: the data frames of api.md §7, garbage, and
+/// unknown-but-valid names.
+final class SessionFrameTests: XCTestCase {
+    func testDecodeTurnFrame() throws {
+        let frame = SessionFrame.decode(#"{"frame":"turn","turn_id":"tn_1","turn":{"turn_id":"tn_1","session_id":"cs_1","provider":"opencode","agent":null,"thought_level":null,"model":null,"workdir":"/tmp","status":"pending","stop_reason":null,"error_code":null,"error_message":null,"created_at":"2026-11-01T10:00:00.000Z","started_at":null,"finished_at":null,"usage":null,"response":null,"resumed_from":null,"wait_kind":null,"waiting_request":null,"steps_total":1}}"#)
+        guard case .turn(let turn)? = frame else {
+            return XCTFail("expected a turn frame")
+        }
+        XCTAssertEqual(turn.turnID, "tn_1")
+        XCTAssertEqual(turn.status, "pending")
+    }
+
+    func testDecodeEventFrameWithEnvelope() throws {
+        let frame = SessionFrame.decode(#"{"frame":"event","turn_id":"tn_1","job_id":"jb_1","event":{"frame":"event","event":"tool_call","event_id":"e1","ts":"t","session_id":"cs_1","subagent":null,"data":{"tool_call_id":"t1","status":"success","action":"read"}}}"#)
+        guard case .event(let event, let frameTurnID, let frameJobID)? = frame else {
+            return XCTFail("expected an event frame")
+        }
+        XCTAssertEqual(event.eventID, "e1")
+        XCTAssertEqual(frameTurnID, "tn_1")
+        XCTAssertEqual(frameJobID, "jb_1")
+        XCTAssertEqual(event.dataObject["tool_call_id"]?.stringValue, "t1")
+    }
+
+    func testDecodeQueueFrameCarriesItem() throws {
+        // enqueue frames carry the item, not a queue id (api.md §7).
+        let frame = SessionFrame.decode(#"{"frame":"queue","session_id":"cs_1","action":"enqueue","queued_count":1,"item":{"queue_id":"qu_1","session_id":"cs_1","created_at":"2026-11-01T10:00:00.000Z","provider":null,"agent":null,"thought_level":null,"model":null,"workdir":"/tmp","prompt":[{"type":"text","text":"hi"}],"conductor_template":null,"preferred":false}}"#)
+        guard case .queue(let action, let queueID, let item, _)? = frame else {
+            return XCTFail("expected a queue frame")
+        }
+        XCTAssertEqual(action, "enqueue")
+        XCTAssertNil(queueID)
+        XCTAssertEqual(item?.promptText, "hi")
+        // prefer / withdraw frames carry the queue id instead.
+        guard case .queue("withdraw", let withdrawnID, let withdrawnItem, _)? = SessionFrame.decode(#"{"frame":"queue","session_id":"cs_1","action":"withdraw","queue_id":"qu_9","queued_count":0}"#) else {
+            return XCTFail("expected a withdraw frame")
+        }
+        XCTAssertEqual(withdrawnID, "qu_9")
+        XCTAssertNil(withdrawnItem)
+    }
+
+    func testDecodeNotificationFrames() {
+        guard case .sessionsChanged(let action, let sessionID)? = SessionFrame.decode(#"{"frame":"sessions_changed","action":"created","session_id":"cs_9"}"#) else {
+            return XCTFail("expected sessions_changed")
+        }
+        XCTAssertEqual(action, "created")
+        XCTAssertEqual(sessionID, "cs_9")
+        guard case .openedSessionsChanged("registered", "cs_9", let openedAt)? = SessionFrame.decode(#"{"frame":"opened_sessions_changed","action":"registered","session_id":"cs_9","opened_at":"2026-11-08T03:00:00.123Z"}"#) else {
+            return XCTFail("expected opened_sessions_changed")
+        }
+        XCTAssertEqual(openedAt, "2026-11-08T03:00:00.123Z")
+    }
+
+    func testUnknownButValidFrameIsRecognizedNotLost() {
+        XCTAssertEqual(SessionFrame.decode(#"{"frame":"future_thing"}"#), .unrecognized)
+    }
+
+    func testGarbageWithoutFrameFieldIsNil() {
+        XCTAssertNil(SessionFrame.decode("not json"))
+        XCTAssertNil(SessionFrame.decode(#"{"hello":"world"}"#))
+    }
+
+    func testDecodeSubscribeEncodesBothScopes() throws {
+        let session = try JSONSerialization.jsonObject(with: Data(SessionChannel.encodeSubscribe(target: .session("cs_1")).utf8)) as? [String: Any]
+        XCTAssertEqual(session?["session_id"] as? String, "cs_1")
+        let server = try JSONSerialization.jsonObject(with: Data(SessionChannel.encodeSubscribe(target: .server).utf8)) as? [String: Any]
+        XCTAssertEqual(server?["scope"] as? String, "server")
+    }
+}

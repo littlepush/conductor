@@ -1,51 +1,15 @@
 import SwiftUI
 
-/// The session home (design §3.1/§3.2) — Phase 1 hosts the active server
-/// summary and the entry into connection management. The session list,
-/// search and new-session flow land with the message-flow phase and will
-/// replace the placeholder section.
+/// The session home: the active server's sessions with search, status
+/// badges, the new-session flow and the connection management entry.
+/// Replaces the Phase 1 placeholder once a server exists; the first-launch
+/// connection form still shows when no connection record is saved.
 struct HomeView: View {
+    @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
-    @State private var showingServers = false
-
-    private var activeServer: ServerConnection? { manager.activeServer }
 
     var body: some View {
-        List {
-            if let server = activeServer {
-                Section("Active server") {
-                    LabeledContent("Name", value: server.name)
-                    LabeledContent("Address", value: server.baseURL)
-                        .textSelection(.enabled)
-                    LabeledContent("Authentication", value: server.authKind.label)
-                }
-            }
-            Section {
-                Label {
-                    Text("Session and message screens arrive with the next implementation phase. Use Servers to manage connections.")
-                } icon: {
-                    Image(systemName: "hourglass")
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle(activeServer?.name ?? "Conductor")
-        .navigationBarTitleDisplayModeOnPhone(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingServers = true
-                } label: {
-                    Label("Servers", systemImage: "server.rack")
-                }
-            }
-        }
-        .sheet(isPresented: $showingServers) {
-            NavigationStack {
-                ConnectionListView(manager: manager)
-            }
-        }
+        SessionHomeView(manager: manager)
     }
 }
 

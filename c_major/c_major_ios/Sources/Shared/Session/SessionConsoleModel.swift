@@ -1,0 +1,436 @@
+import Combine
+import Foundation
+
+/// Orchestrates one session's message console: owns the WebSocket channel,
+/// loads history after the subscription is confirmed, merges buffered and
+/// live frames by key, refills missed events after a reconnect, and sends
+/// the control requests (publish, stop, human answers, queue actions).
+///
+/// Ordering guarantee (api.md §7 "subscribe first, then load history"):
+/// frames that arrive before the history load finishes are buffered and
+/// applied afterwards — a REST response fetched earlier can never overwrite
+/// newer live state. All mutations are keyed upserts, so replays converge.
+@MainActor
+final class SessionConsoleModel: ObservableObject {
+    /// Connection phase shown in the console header.
+    enum Phase: Equatable {
+        case connecting
+        case loading
+        case live
+        case offline
+    }
+
+    /// Requests currently in flight; the matching buttons stay locked until
+    /// the request settles ("重复点击无效" for stop and submit).
+    enum BusyAction: Hashable {
+        case stopping
+        case answering
+        case queueAction(String)
+    }
+
+    let sessionID: String
+    let server: ServerConnection
+    private let repository: SessionRepository
+    private let channel: SessionChannel
+
+    @Published private(set) var state = TimelineState()
+    @Published private(set) var phase: Phase = .connecting
+    /// Set when entry loading failed; the console keeps whatever is visible
+    /// and offers a retry (design: network errors never clear messages).
+    @Published private(set) var loadError: String?
+    /// Failure of a user-triggered action (publish, stop, answer, queue).
+    @Published private(set) var actionError: String?
+    @Published private(set) var busyActions: Set<BusyAction> = []
+    /// Sub-agent groups the user collapsed; frame arrivals never reset it.
+    @Published var collapsedGroups: Set<String> = []
+    /// A queued item the user asked to edit; the composer consumes it once
+    /// (withdraw + refill the input box) and clears it.
+    @Published var refillCandidate: QueueItem?
+
+    /// The session title, from the detail response and `session_title` frames.
+    var title: String? { state.title }
+
+    private var deduper = EventDeduper()
+    /// Gap-refill cursor per running turn: the highest `seq` applied for it.
+    private var seqCursors: [String: Int] = [:]
+    private var bufferedFrames: [SessionFrame] = []
+    private var historyLoaded = false
+    private var consumeTask: Task<Void, Never>?
+    private var loadGeneration = 0
+
+    /// Production wiring: REST client and WebSocket channel for one server.
+    convenience init(server: ServerConnection, credential: PodiumCredential, sessionID: String) {
+        let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+        let client = PodiumClient(baseURL: base, auth: credential, timeout: 15)
+        self.init(
+            server: server,
+            sessionID: sessionID,
+            repository: SessionRepository(client: client),
+            channel: SessionChannel(server: server, credential: credential, target: .session(sessionID))
+        )
+    }
+
+    /// Explicit wiring for tests: a custom repository (mock transport) and a
+    /// scripted channel.
+    init(
+        server: ServerConnection,
+        sessionID: String,
+        repository: SessionRepository,
+        channel: SessionChannel
+    ) {
+        self.server = server
+        self.sessionID = sessionID
+        self.repository = repository
+        self.channel = channel
+    }
+
+    deinit {
+        consumeTask?.cancel()
+        channel.stop()
+    }
+
+    // MARK: - Lifecycle
+
+    /// Opens the channel and starts consuming. Registers the session as
+    /// opened on the server (api.md §4.6); registration failure is not
+    /// fatal — the console still works.
+    func start() {
+        guard consumeTask == nil else { return }
+        consumeTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = self.channel.events()
+            for await event in stream {
+                await self.handle(event)
+            }
+        }
+        Task { [weak self] in
+            guard let sessionID = self?.sessionID else { return }
+            _ = try? await self?.repository.markOpened(sessionID: sessionID)
+        }
+    }
+
+    /// Stops the channel and cancels the consume loop.
+    func stop() {
+        consumeTask?.cancel()
+        consumeTask = nil
+        channel.stop()
+    }
+
+    private func handle(_ event: SessionChannelEvent) async {
+        switch event {
+        case .subscribed:
+            phase = .loading
+            if historyLoaded {
+                await refillAfterReconnect()
+            } else {
+                await loadHistory()
+            }
+        case .frame(let frame):
+            applyFrame(frame)
+        case .serverError(let code, let message):
+            // slow_consumer arrives right before the server closes the link;
+            // surfaced through the next .disconnected.
+            if code != "slow_consumer" {
+                actionError = message
+            }
+        case .disconnected:
+            phase = .offline
+        }
+    }
+
+    // MARK: - Frame application
+
+    private func applyFrame(_ frame: SessionFrame) {
+        guard historyLoaded else {
+            // Held until the history merge (design §3.4): a frame may be
+            // newer than the REST responses still being fetched.
+            bufferedFrames.append(frame)
+            return
+        }
+        applyNow(frame)
+    }
+
+    private func applyNow(_ frame: SessionFrame) {
+        if case .event(let event, let frameTurnID, _) = frame {
+            if event.seq == nil {
+                // Live frames register dedup only; the cursor stays on REST
+                // values so a reconnect refetches them (api.md §7).
+                guard deduper.noteLive(eventID: event.eventID) else { return }
+            }
+        }
+        TimelineReducer.apply(&state, frame: frame, sessionID: sessionID)
+        objectWillChange.send()
+    }
+
+    // MARK: - History load (subscribe → load → merge)
+
+    private func loadHistory() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        do {
+            // 1. Turns first so later data has its owners.
+            let turns = try await repository.turns(sessionID: sessionID)
+                .sorted { $0.createdAt < $1.createdAt }
+            TimelineReducer.loadTurns(&state, turns)
+            // 2. Session-level message history (one request, keyed into the
+            // turns by the reducer).
+            let messages = try await repository.messages(sessionID: sessionID)
+            var byTurn = [String: [MessageItem]]()
+            for message in messages {
+                byTurn[message.turnID, default: []].append(message)
+            }
+            for (turnID, items) in byTurn {
+                TimelineReducer.loadMessages(&state, turnID: turnID, items)
+            }
+            // 3. Jobs per turn; terminal turns also load the final snapshot,
+            // running turns replay their events from the start (which also
+            // establishes the gap-refill cursor).
+            for turn in turns {
+                let jobs = try await repository.jobs(sessionID: sessionID, turnID: turn.turnID)
+                TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs)
+                if turn.isTerminal {
+                    if let snapshot = try? await repository.snapshot(sessionID: sessionID, turnID: turn.turnID) {
+                        TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
+                    }
+                } else {
+                    await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: 0, generation: generation)
+                }
+            }
+            // 4. The queue snapshot (queue frames are not replayed).
+            let queue = try await repository.queue(sessionID: sessionID)
+            TimelineReducer.loadQueue(&state, queue)
+            // 5. Session metadata (title for the header).
+            if let detail = try? await repository.sessionDetail(sessionID: sessionID) {
+                if state.title == nil {
+                    state.title = detail.title
+                }
+            }
+            loadError = nil
+        } catch {
+            // The partially loaded state stays visible; frames keep flowing
+            // once this completes, and retry re-enters through refill.
+            loadError = (error as? LocalizedError)?.errorDescription ?? "Loading the session history failed."
+        }
+        // Frames buffered while the requests ran are now applied; duplicates
+        // (already covered by the replay or history) drop out by key.
+        let pending = bufferedFrames
+        bufferedFrames = []
+        historyLoaded = true
+        phase = .live
+        for frame in pending {
+            applyNow(frame)
+        }
+        objectWillChange.send()
+    }
+
+    /// Pages through a turn's events and applies them, advancing the
+    /// per-turn cursor. `generation` discards stale loads after a stop.
+    private func replayEvents(sessionID: String, turnID: String, fromSeq: Int, generation: Int) async {
+        var cursor = fromSeq
+        while !Task.isCancelled, generation == loadGeneration {
+            let items: [StoredEvent]
+            do {
+                items = try await repository.events(sessionID: sessionID, turnID: turnID, afterSeq: cursor)
+            } catch {
+                // A failed replay page is not fatal: live frames keep the
+                // console current, and a later reconnect replays the gap.
+                break
+            }
+            let fresh = deduper.mergeBackfill(items)
+            for event in fresh {
+                TimelineReducer.applyEvent(&state, event: event, frameTurnID: turnID, frameJobID: event.jobID)
+            }
+            if items.isEmpty { break }
+            if let maxSeq = items.compactMap({ $0.seq }).max() {
+                cursor = maxSeq
+            } else {
+                // Items without seq cannot advance the cursor; avoid looping.
+                break
+            }
+            if items.count < 500 {
+                break
+            }
+        }
+        seqCursors[turnID] = cursor
+        objectWillChange.send()
+    }
+
+    // MARK: - Reconnect refill
+
+    /// After a reconnect: refresh turns and the queue, refill running
+    /// turns' events from each cursor, and snapshot turns that finished
+    /// while offline. Displayed content is never cleared.
+    private func refillAfterReconnect() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        do {
+            let turns = try await repository.turns(sessionID: sessionID)
+                .sorted { $0.createdAt < $1.createdAt }
+            TimelineReducer.loadTurns(&state, turns)
+            for turn in turns {
+                let known = state.turns[turn.turnID]
+                if turn.isTerminal {
+                    // Snapshot replaces the records for turns whose end we
+                    // may have missed; cheap and authoritative.
+                    if let snapshot = try? await repository.snapshot(sessionID: sessionID, turnID: turn.turnID) {
+                        TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
+                    }
+                } else if known != nil {
+                    await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: seqCursors[turn.turnID] ?? 0, generation: generation)
+                } else {
+                    // A turn created while offline: pull its jobs, messages
+                    // and a running replay from zero.
+                    let jobs = try await repository.jobs(sessionID: sessionID, turnID: turn.turnID)
+                    TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs)
+                    await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: 0, generation: generation)
+                }
+            }
+            let messages = try await repository.messages(sessionID: sessionID)
+            var byTurn = [String: [MessageItem]]()
+            for message in messages {
+                byTurn[message.turnID, default: []].append(message)
+            }
+            for (turnID, items) in byTurn {
+                TimelineReducer.loadMessages(&state, turnID: turnID, items)
+            }
+            let queue = try await repository.queue(sessionID: sessionID)
+            TimelineReducer.loadQueue(&state, queue)
+            loadError = nil
+        } catch {
+            loadError = (error as? LocalizedError)?.errorDescription ?? "Refreshing after the reconnect failed."
+        }
+        phase = .live
+        objectWillChange.send()
+    }
+
+    /// Manual retry after a load failure.
+    func retryLoad() {
+        guard phase != .loading else { return }
+        phase = .loading
+        if historyLoaded {
+            Task { await refillAfterReconnect() }
+        } else {
+            Task { await loadHistory() }
+        }
+    }
+
+    // MARK: - Derived values for views
+
+    var activeTurn: Turn? { state.activeTurnEntry?.turn }
+
+    /// The waiting request and its turn, when a human answer is expected.
+    var waiting: (turn: Turn, request: WaitingRequest)? {
+        state.waitingTurnEntry.map { ($0.turn, $0.turn.waitingRequest!) }
+    }
+
+    /// Queue depth for the header badge.
+    var queueCount: Int { state.queue.count }
+
+    /// Reports a composer-side failure (for example a body build error)
+    /// into the same channel the console shows action errors through.
+    func reportActionError(_ message: String?) {
+        actionError = message
+    }
+
+    // MARK: - Actions
+
+    /// Publishes a turn (or queues it when the session is busy). Returns
+    /// false when the request failed; the composer keeps its draft then.
+    @discardableResult
+    func publish(_ body: PublishModels.TurnPublishBody) async -> Bool {
+        do {
+            actionError = nil
+            _ = try await repository.appendTurn(sessionID: sessionID, body)
+            return true
+        } catch {
+            actionError = (error as? LocalizedError)?.errorDescription ?? "Sending failed."
+            return false
+        }
+    }
+
+    /// Cancels the active turn. Locked while the request is in flight; a
+    /// 409 (turn already finished) is not an error — the state converges.
+    func stopTurn() async {
+        guard let turn = activeTurn, !busyActions.contains(.stopping) else { return }
+        busyActions.insert(.stopping)
+        defer { busyActions.remove(.stopping) }
+        do {
+            actionError = nil
+            _ = try await repository.cancelTurn(sessionID: sessionID, turnID: turn.turnID)
+            // The `turn` frame with the terminal status confirms the cancel;
+            // no local mutation (design: wait for the server's word).
+        } catch let error as PodiumAPIError {
+            if case .api(let code, let message) = error {
+                // Already finished (or never cancellable): the state frame
+                // settles it; not an error to the user.
+                if code == "turn_not_cancellable" {
+                    return
+                }
+                actionError = message.isEmpty ? error.errorDescription : "\(message) (\(code))"
+            } else {
+                actionError = error.errorDescription
+            }
+        } catch {
+            actionError = (error as? LocalizedError)?.errorDescription ?? "Cancelling failed."
+        }
+    }
+
+    /// Submits a human answer for the waiting turn. The caller freezes the
+    /// composer while `busyActions` contains `.answering`.
+    func submitHumanAnswer(_ body: PublishModels.HumanInputBody, turnID: String) async -> Bool {
+        guard !busyActions.contains(.answering) else { return false }
+        busyActions.insert(.answering)
+        defer { busyActions.remove(.answering) }
+        do {
+            actionError = nil
+            _ = try await repository.submitHumanInput(sessionID: sessionID, turnID: turnID, body: body)
+            return true
+        } catch {
+            actionError = (error as? LocalizedError)?.errorDescription ?? "Submitting the answer failed."
+            return false
+        }
+    }
+
+    /// Runs a queued item now (api.md §4.2h preemption).
+    func runQueuedNow(_ item: QueueItem) async {
+        let key = BusyAction.queueAction(item.queueID)
+        guard !busyActions.contains(key) else { return }
+        busyActions.insert(key)
+        defer { busyActions.remove(key) }
+        do {
+            actionError = nil
+            _ = try await repository.runQueued(sessionID: sessionID, queueID: item.queueID)
+            // `dequeue` / `prefer` frames update the list; a refresh keeps
+            // the view exact even if a frame was missed.
+            if let queue = try? await repository.queue(sessionID: sessionID) {
+                TimelineReducer.loadQueue(&state, queue)
+                objectWillChange.send()
+            }
+        } catch {
+            actionError = (error as? LocalizedError)?.errorDescription ?? "Starting the queued item failed."
+        }
+    }
+
+    /// Withdraws a queued item. When `refill` is true the item's input is
+    /// handed back to the composer for editing (the documented edit path:
+    /// withdraw → refill → edit → publish again).
+    func withdrawQueued(_ item: QueueItem, refill: Bool) async {
+        let key = BusyAction.queueAction(item.queueID)
+        guard !busyActions.contains(key) else { return }
+        busyActions.insert(key)
+        defer { busyActions.remove(key) }
+        do {
+            actionError = nil
+            try await repository.withdrawQueued(sessionID: sessionID, queueID: item.queueID)
+            if refill {
+                refillCandidate = item
+            }
+            if let queue = try? await repository.queue(sessionID: sessionID) {
+                TimelineReducer.loadQueue(&state, queue)
+                objectWillChange.send()
+            }
+        } catch {
+            actionError = (error as? LocalizedError)?.errorDescription ?? "Withdrawing the queued item failed."
+        }
+    }
+}

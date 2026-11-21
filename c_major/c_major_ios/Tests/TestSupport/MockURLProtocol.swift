@@ -16,9 +16,16 @@ final class MockURLProtocol: URLProtocol {
 
     /// An ephemeral session that uses this protocol.
     static func makeSession() -> URLSession {
+        URLSession(configuration: makeConfiguration())
+    }
+
+    /// An ephemeral configuration routed through this protocol — for
+    /// components that build their own session (the attachment uploader
+    /// attaches its progress delegate that way).
+    static func makeConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
-        return URLSession(configuration: configuration)
+        return configuration
     }
 
     /// Convenience for JSON responses.
@@ -35,6 +42,27 @@ final class MockURLProtocol: URLProtocol {
             )!
             return (response, Data(body.utf8))
         }
+    }
+
+    /// Reads the request body whether it arrived as bytes or as a stream
+    /// (URLProtocol hands upload bodies over as streams).
+    static func body(of request: URLRequest) -> Data {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let bufferSize = 4096
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let read = stream.read(buffer, maxLength: bufferSize)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }

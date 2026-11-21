@@ -1,0 +1,303 @@
+import Combine
+import Foundation
+
+/// Drives one input area: the draft for its (server, session) pair, the
+/// attachment uploads, the declared-text takeover and the send actions.
+/// All business rules live here; the Phone and Pad views only present it.
+///
+/// Draft persistence: every change is saved through `DraftStore` (debounced
+/// for typing), so switching sessions, short network drops and backgrounding
+/// never lose the draft (design §3.6).
+@MainActor
+final class ComposerModel: ObservableObject {
+    let server: ServerConnection
+    let sessionKey: String
+    /// The connection's credential — uploads send the same header as the
+    /// console's requests.
+    private let credential: PodiumCredential
+    private let draftStore: DraftStore
+    private let uploader: AttachmentUploader
+    /// The console this composer publishes into; nil only in tests that
+    /// exercise draft handling alone.
+    weak var console: SessionConsoleModel?
+
+    /// The live draft. Persisted on every mutation (debounced).
+    @Published var draft: Draft {
+        didSet { schedulePersist() }
+    }
+    /// The normal draft while a declared text wait has taken the input over.
+    /// Restored when the answer goes through (design: "成功后恢复原草稿").
+    @Published private(set) var frozenDraft: Draft?
+    /// The answer text in takeover mode.
+    @Published var answerText: String = ""
+    /// Attachment-local failure (upload error) shown under the row.
+    @Published private(set) var uploadError: String?
+    /// True while a send or a takeover submit is in flight — one request
+    /// per click, retries only after it settles.
+    @Published private(set) var isSending = false
+    /// Ids of attachments currently uploading (progress from the uploader).
+    @Published private(set) var uploadingIDs: Set<UUID> = []
+
+    private var persistTask: Task<Void, Never>?
+    private var uploadTasks: [UUID: Task<Void, Never>] = [:]
+    /// The REST session for picker loads (tests route it through a mock).
+    private let networkSession: URLSession
+
+    /// Picker data for the five selectors, loaded on first menu open.
+    @Published private(set) var templates: [TemplateSummary] = []
+    @Published private(set) var providers: [ProviderMetadata] = []
+    private var pickersLoaded = false
+
+    /// Loads the template list and the provider metadata once. Failures are
+    /// silent here: the menus stay as-is and the next open retries.
+    func loadPickersIfNeeded() async {
+        guard !pickersLoaded else { return }
+        pickersLoaded = true
+        let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+        let repository = SessionRepository(client: PodiumClient(
+            baseURL: base, auth: credential, timeout: 10, session: networkSession
+        ))
+        async let templates = repository.templates()
+        async let providers = repository.providersMetadata().providers
+        self.templates = (try? await templates) ?? []
+        self.providers = (try? await providers) ?? []
+    }
+
+    /// The provider entry for the currently selected provider.
+    var selectedProvider: ProviderMetadata? {
+        draft.provider.flatMap { name in providers.first { $0.provider == name } }
+    }
+
+    /// Selector disable rules (the web composer's): a selected template
+    /// locks everything below it; without a template the agent, thought and
+    /// model menus need a provider for their options.
+    func isSelectorDisabled(_ field: SelectorField) -> Bool {
+        if draft.template != nil { return true }
+        switch field {
+        case .template, .provider:
+            return false
+        case .agent, .thought, .model:
+            return draft.provider == nil
+        }
+    }
+
+    enum SelectorField {
+        case template, provider, agent, thought, model
+    }
+
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        sessionKey: String,
+        draftStore: DraftStore,
+        uploader: AttachmentUploader,
+        console: SessionConsoleModel?,
+        networkSession: URLSession = .shared
+    ) {
+        self.server = server
+        self.credential = credential
+        self.sessionKey = sessionKey
+        self.draftStore = draftStore
+        self.uploader = uploader
+        self.console = console
+        self.networkSession = networkSession
+        self.draft = draftStore.draft(serverID: server.id, sessionKey: sessionKey)
+    }
+
+    deinit {
+        persistTask?.cancel()
+        for task in uploadTasks.values {
+            task.cancel()
+        }
+    }
+
+    // MARK: - Draft persistence
+
+    private func schedulePersist() {
+        persistTask?.cancel()
+        persistTask = Task { [weak self] in
+            // Coalesce keystrokes: one write per pause, not per character.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            try? self.draftStore.save(
+                serverID: self.server.id, sessionKey: self.sessionKey, self.draft
+            )
+        }
+    }
+
+    /// Saves immediately (called when leaving the screen or sending).
+    func persistNow() {
+        persistTask?.cancel()
+        try? draftStore.save(serverID: server.id, sessionKey: sessionKey, draft)
+    }
+
+    // MARK: - Input state
+
+    /// The action state for the input area, from the console's turn status
+    /// and this draft's content.
+    var inputState: InputState {
+        let waiting = console?.waiting
+        return InputState.compute(
+            activeTurn: console?.activeTurn,
+            waiting: waiting?.request,
+            hasSendableContent: frozenDraft == nil
+                ? draft.hasSendableContent
+                : !answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+    }
+
+    /// The takeover answer needs text; the sendable-content check above
+    /// covers it through `answerText`.
+    var isTakeOver: Bool { inputState.takeOver }
+
+    // MARK: - Attachments
+
+    /// Adds picked bytes as a new attachment and starts its upload. A
+    /// failing upload keeps the item and records the reason; the user can
+    /// retry or cancel. A retry never duplicates the item (the same id is
+    /// reused, api.md §15 semantics: one upload per item).
+    func addAttachment(name: String, data: Data) {
+        let attachment: DraftAttachment
+        do {
+            attachment = try draftStore.importAttachment(
+                serverID: server.id, sessionKey: sessionKey, name: name, data: data
+            )
+        } catch {
+            uploadError = (error as? LocalizedError)?.errorDescription ?? "The attachment could not be saved on this device."
+            return
+        }
+        draft.attachments.append(attachment)
+        startUpload(attachment)
+    }
+
+    /// Starts (or restarts) the upload of one attachment.
+    func startUpload(_ attachment: DraftAttachment) {
+        guard attachment.isPendingUpload, uploadTasks[attachment.id] == nil else { return }
+        uploadError = nil
+        uploadingIDs.insert(attachment.id)
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.uploadingIDs.remove(attachment.id)
+                self.uploadTasks[attachment.id] = nil
+            }
+            guard let localURL = self.draftStore.attachmentURL(
+                serverID: self.server.id, sessionKey: self.sessionKey, attachment
+            ), let data = try? Data(contentsOf: localURL) else {
+                self.uploadError = "The attachment file is no longer readable on this device."
+                return
+            }
+            do {
+                let item = try await self.uploader.upload(
+                    id: attachment.id,
+                    server: self.server,
+                    credential: self.credential,
+                    name: attachment.name,
+                    data: data
+                )
+                if let index = self.draft.attachments.firstIndex(where: { $0.id == attachment.id }) {
+                    self.draft.attachments[index].uploadedURI = item.uri
+                    self.draft.attachments[index].name = item.name
+                }
+            } catch {
+                if (error as? PodiumAPIError) != .cancelled {
+                    self.uploadError = (error as? LocalizedError)?.errorDescription ?? "Uploading \(attachment.name) failed."
+                }
+            }
+        }
+        uploadTasks[attachment.id] = task
+    }
+
+    /// Cancels an in-flight upload and removes the item with its local file.
+    func cancelAttachment(_ attachment: DraftAttachment) {
+        uploader.cancel(id: attachment.id)
+        uploadTasks[attachment.id]?.cancel()
+        uploadTasks[attachment.id] = nil
+        uploadingIDs.remove(attachment.id)
+        draft.attachments.removeAll { $0.id == attachment.id }
+        draftStore.removeAttachmentFile(serverID: server.id, sessionKey: sessionKey, attachment)
+    }
+
+    /// Progress fraction for one attachment (nil when not uploading).
+    func progress(for attachment: DraftAttachment) -> Double? {
+        uploadingIDs.contains(attachment.id) ? uploader.progress[attachment.id] ?? 0 : nil
+    }
+
+    // MARK: - Send
+
+    /// Sends the draft as a new turn (or queues it — the server decides).
+    /// Success clears the sent content and closes AUTO CHOOSE; failure
+    /// keeps the complete draft and attachments (design §3.4).
+    func send() async {
+        guard !isSending, let console else { return }
+        isSending = true
+        defer { isSending = false }
+        do {
+            let body = try PublishBodyBuilder.buildForExistingSession(draft)
+            persistNow()
+            let success = await console.publish(body)
+            if success {
+                draftStore.clearAfterSend(
+                    serverID: server.id, sessionKey: sessionKey, wasBlankDraft: false
+                )
+                // Rebind to the cleared draft without re-persisting a
+                // non-draft; the save above already removed attachments.
+                draft = draftStore.draft(serverID: server.id, sessionKey: sessionKey)
+            }
+        } catch {
+            console.reportActionError((error as? LocalizedError)?.errorDescription)
+        }
+    }
+
+    // MARK: - Takeover (declared text wait)
+
+    /// Enters takeover when the console reports a declared text wait: the
+    /// normal draft is frozen (kept untouched) and the answer field starts
+    /// empty. Called from the view when the waiting state changes.
+    func syncTakeOver(with console: SessionConsoleModel) {
+        let waiting = console.waiting
+        let isDeclaredTextWait = waiting?.turn.waitKind == "declared"
+            && (waiting?.request.phase == "input" || waiting?.request.options.isEmpty == true)
+        if isDeclaredTextWait, frozenDraft == nil {
+            frozenDraft = draft
+            answerText = ""
+        } else if !isDeclaredTextWait, frozenDraft != nil {
+            // Leave takeover (answered, cancelled or closed by the agent):
+            // restore the frozen draft, keep any typed answer out of it.
+            draft = frozenDraft ?? draft
+            frozenDraft = nil
+            answerText = ""
+        }
+    }
+
+    /// Submits the takeover answer as `{text}`. On success the frozen draft
+    /// is restored; on failure the answer text stays for a retry.
+    func submitAnswer() async {
+        guard !isSending, let console, let waiting = console.waiting else { return }
+        let text = answerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        isSending = true
+        defer { isSending = false }
+        let success = await console.submitHumanAnswer(
+            .text(text), turnID: waiting.turn.turnID
+        )
+        if success {
+            draft = frozenDraft ?? draft
+            frozenDraft = nil
+            answerText = ""
+            persistNow()
+        }
+    }
+
+    /// INTERRUPT during takeover: cancel the waiting turn.
+    func interrupt() async {
+        await console?.stopTurn()
+    }
+
+    /// Consumes a queue refill handed over by the console (withdraw →
+    /// refill → edit → publish again).
+    func consumeRefill(_ item: QueueItem) {
+        draft = PublishBodyBuilder.refillDraft(from: item)
+        persistNow()
+    }
+}
