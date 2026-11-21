@@ -15,11 +15,14 @@ and examples in the same change. These tests are that sync-check:
   and inside the api.md section that owns its interface. Dropping the field
   from either side fails, and a word surviving elsewhere in the manual does
   not satisfy the check.
-- The request bodies and 202 response shapes the SKILL teaches (verdict /
-  text / choice / answers / decline bodies, and the pending / queued /
-  waiting_input / running / completed responses) must appear as JSON usage in
-  both the SKILL and the owning api.md section, so a changed submission or
-  response usage fails even when the field names still exist.
+- The request bodies and 202 response shapes the SKILL teaches must exist as
+  JSON objects in BOTH documents with the pinned key sets and pinned values:
+  the create-session request body (provider / workdir / text), the verdict /
+  text / choice / answers / decline submission bodies, and the pending /
+  queued / waiting_input / running / completed responses. Keys and value
+  literals must co-occur within one extracted object, so dropping a key from
+  the target example while it survives in other examples fails, and a value
+  change such as decline: false fails.
 - The authoritative environment-hint form recorded in §10.5 must equal the
   rendered hint, placeholder expansion included.
 
@@ -88,9 +91,116 @@ def _token_in_code_form(text: str, token: str) -> bool:
     return any(token in fence for fence in _FENCED_BLOCK_RE.findall(text))
 
 
-def _braced_key(text: str, key: str) -> bool:
-    """A JSON object usage of key: {"a": ..., "key": ...}, {"key": ...} or {key} shorthand."""
-    return re.search(r"[{,]\s*\"?" + re.escape(key) + r"\"?\s*[,:}\]]", text) is not None
+def _skip_string(text: str, start: int) -> int:
+    """Index just past the double-quoted string literal opening at start; -1 if unterminated."""
+    end = text.find('"', start + 1)
+    return -1 if end == -1 else end + 1
+
+
+def _code_objects(text: str) -> list[str]:
+    """Balanced {...} spans found in code contexts (backtick spans and fences).
+
+    Scanning only code contexts keeps prose braces out; string literals are
+    quote-aware, so braces inside values neither split nor join objects.
+    """
+    chunks: list[str] = [span[1] for span in _BACKTICK_SPAN_RE.finditer(text)]
+    chunks.extend(_FENCED_BLOCK_RE.findall(text))
+    snippets: list[str] = []
+    for chunk in chunks:
+        i = 0
+        n = len(chunk)
+        while i < n:
+            if chunk[i] != "{":
+                i += 1
+                continue
+            depth = 0
+            j = i
+            closed = -1
+            while j < n:
+                c = chunk[j]
+                if c == '"':
+                    k = _skip_string(chunk, j)
+                    if k == -1:
+                        break
+                    j = k
+                    continue
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        closed = j
+                        break
+                j += 1
+            if closed != -1:
+                snippets.append(chunk[i : closed + 1])
+                i = closed + 1
+            else:
+                i += 1
+    return snippets
+
+
+def _object_keys(snippet: str) -> frozenset[str] | None:
+    """Top-level key names of one JSON-ish object snippet.
+
+    Tolerates quoted and unquoted keys, shorthand key lists ({"choice",
+    "text"?}, {verdict}), placeholder values ("cs_...", …, true) and nested
+    arrays/objects; values are never mistaken for keys.
+    """
+    keys: list[str] = []
+    depth = 0
+    expect_value = False
+    i = 0
+    n = len(snippet)
+    while i < n:
+        ch = snippet[i]
+        if ch == '"':
+            end = snippet.find('"', i + 1)
+            if end == -1:
+                break
+            if depth == 1 and not expect_value:
+                key = snippet[i + 1 : end]
+                rest = re.match(r"\s*\??\s*", snippet[end + 1 :])
+                j = end + 1 + rest.end()
+                nxt = snippet[j] if j < n else "}"
+                if nxt in ":,}" and re.fullmatch(r"[A-Za-z_]\w*", key):
+                    keys.append(key)
+                    if nxt == ":":
+                        expect_value = True
+                    i = j + 1 if nxt in ":," else j
+                    continue
+            skipped = _skip_string(snippet, i)
+            if skipped == -1:
+                break
+            i = skipped
+            continue
+        if ch in "{[":
+            depth += 1
+            i += 1
+            continue
+        if ch in "}]":
+            depth -= 1
+            if depth == 0:
+                break
+            i += 1
+            continue
+        if depth == 1 and expect_value:
+            if ch == ",":
+                expect_value = False
+            i += 1
+            continue
+        if depth == 1:
+            m = re.match(r"([A-Za-z_]\w*)\s*\??\s*(?=[: ,}])", snippet[i:])
+            if m:
+                keys.append(m[1])
+                i += m.end()
+                # Swallow an unquoted value after a colon (e.g. name: enum 条目名).
+                if i < n and snippet[i] == ":":
+                    expect_value = True
+                    i += 1
+                continue
+        i += 1
+    return frozenset(keys) if keys else None
 
 
 def _skill_endpoint_pairs() -> list[tuple[str, str]]:
@@ -244,42 +354,64 @@ _FIELD_CASES = [
 ]
 
 # Request bodies and 202 response shapes the SKILL teaches, per interface.
-# Each case is attested in BOTH documents: "braced" needles must appear as a
-# JSON object usage ({"key" or {key}) on both sides; "quoted" needles as a
-# quoted key; "literal" needles as a squashed JSON fragment. A usage change
-# (rename, added or dropped body key, changed status value) fails here even
-# when the field names themselves still exist.
-_USAGE_CASES: list[tuple[str, str, list[tuple[str, str]]]] = [
+# Each case is attested in BOTH documents by an actual JSON object: one
+# extracted object whose top-level key set is in the allowed sets AND whose
+# content carries the required squashed fragment (status literals, true).
+# Keys and values must co-occur within the same object, so a key surviving in
+# other examples does not satisfy the check, and {"decline": false} fails the
+# decline case.
+_OBJECT_CASES: list[tuple[str, str, list[frozenset[str]], str | None]] = [
+    (
+        "create request body",
+        "### 4.1",
+        [frozenset({"provider", "workdir", "text"})],
+        None,
+    ),
     (
         "create 202 response",
         "### 4.1",
-        [("braced", "session_id"), ("braced", "turn_id"), ("literal", '"status":"pending"')],
+        [frozenset({"session_id", "turn_id", "status"})],
+        '"status":"pending"',
+    ),
+    (
+        "append-turn idle 202 response",
+        "### 4.2 追加",
+        [frozenset({"turn_id", "status"})],
+        '"status":"pending"',
     ),
     (
         "append-turn busy 202 response",
         "### 4.2 追加",
-        [("literal", '"status":"queued"'), ("quoted", "queue_id")],
+        [frozenset({"status", "queue_id"})],
+        '"status":"queued"',
     ),
-    ("declared verdict body", "### 4.2d", [("braced", "verdict")]),
-    ("declared text body", "### 4.2d", [("braced", "text")]),
+    ("declared verdict body", "### 4.2d", [frozenset({"verdict"})], None),
+    ("declared free-text body", "### 4.2d", [frozenset({"text"})], None),
     (
         "two-step waiting_input response",
         "### 4.2d",
-        [("braced", "job_id"), ("literal", '"status":"waiting_input"')],
+        [frozenset({"job_id", "status"})],
+        '"status":"waiting_input"',
     ),
-    ("agent question choice body", "### 4.2f", [("braced", "choice")]),
-    ("agent question free-text body", "### 4.2f", [("braced", "text")]),
-    ("multi-question answers body", "### 4.2f", [("braced", "answers")]),
-    ("decline body", "### 4.2f", [("braced", "decline")]),
+    (
+        "agent question choice body",
+        "### 4.2f",
+        [frozenset({"choice"}), frozenset({"choice", "text"})],
+        None,
+    ),
+    ("multi-question answers body", "### 4.2f", [frozenset({"answers"})], None),
+    ("decline body", "### 4.2f", [frozenset({"decline"})], '"decline":true'),
     (
         "agent question running response",
         "### 4.2f",
-        [("braced", "job_id"), ("literal", '"status":"running"')],
+        [frozenset({"job_id", "status"})],
+        '"status":"running"',
     ),
     (
         "human-input completed response",
         "## 5.",
-        [("braced", "job_id"), ("literal", '"status":"completed"')],
+        [frozenset({"job_id", "status"})],
+        '"status":"completed"',
     ),
 ]
 
@@ -362,42 +494,42 @@ def test_skill_field_stays_in_sync(section_name: str, heading: str, field: str) 
 
 
 @pytest.mark.parametrize(
-    "case_name,heading,needles",
-    _USAGE_CASES,
-    ids=[case_name for case_name, _, _ in _USAGE_CASES],
+    "case_name,heading,allowed_key_sets,required_fragment",
+    _OBJECT_CASES,
+    ids=[case_name for case_name, _, _, _ in _OBJECT_CASES],
 )
-def test_request_and_response_usages_stay_in_sync(
-    case_name: str, heading: str, needles: list[tuple[str, str]]
+def test_request_and_response_examples_stay_in_sync(
+    case_name: str,
+    heading: str,
+    allowed_key_sets: list[frozenset[str]],
+    required_fragment: str | None,
 ) -> None:
-    """A taught body or response shape must exist as JSON usage on both sides.
+    """A taught body or response example must exist as one JSON object on both sides.
 
-    Checks the usage level (object keys, status values), not just the field
-    names: renaming a body key or changing a response status value in either
-    document fails here.
+    The example is matched at object level: one extracted object must carry the
+    pinned key set and the pinned value fragment together. A key dropped from
+    the target example but surviving in other examples fails, and a value
+    change such as decline: false fails the literal check.
     """
+
+    def finds_case(text: str) -> bool:
+        for snippet in _code_objects(text):
+            keys = _object_keys(snippet)
+            if keys is None or keys not in allowed_key_sets:
+                continue
+            if required_fragment is None or re.search(required_fragment, _squash(snippet)):
+                return True
+        return False
+
     section = _api_section(heading)
-    squashed_section = _squash(section)
-    squashed_skill = _squash(_SKILL_MD)
-    for kind, needle in needles:
-        if kind == "braced":
-            in_manual = _braced_key(section, needle)
-            in_skill = _braced_key(_SKILL_MD, needle)
-        elif kind == "quoted":
-            in_manual = f'"{needle}"' in section
-            in_skill = f'"{needle}"' in _SKILL_MD
-        elif kind == "literal":
-            in_manual = needle in squashed_section
-            in_skill = needle in squashed_skill
-        else:  # pragma: no cover - guards against typos in the table above
-            raise AssertionError(f"unknown usage needle kind {kind!r}")
-        assert in_manual, (
-            f"api.md section {heading!r} no longer shows the {case_name} usage ({needle}); "
-            "update api.md first, then sync-check the SKILL's examples"
-        )
-        assert in_skill, (
-            f"the SKILL no longer teaches the {case_name} usage ({needle}) while "
-            f"api.md section {heading!r} still documents it; sync the SKILL in the same change"
-        )
+    assert finds_case(section), (
+        f"api.md section {heading!r} no longer shows the {case_name} example; "
+        "update api.md first, then sync-check the SKILL's examples"
+    )
+    assert finds_case(_SKILL_MD), (
+        f"the SKILL no longer teaches the {case_name} example while "
+        f"api.md section {heading!r} still documents it; sync the SKILL in the same change"
+    )
 
 
 def test_skill_url_is_consistent_across_code_and_docs() -> None:
