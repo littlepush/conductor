@@ -14,10 +14,25 @@ enum ConsoleRow: Identifiable, Equatable {
     /// The turn's final response line for completed turns.
     case finalResponse(Turn)
 
+    /// The stable content id of a message-shaped row: identical for the
+    /// streaming bubble and the closed message it becomes (the reducer
+    /// replaces the live row whose (message id, role, sub-agent) triple
+    /// matches the closed frame). Reading anchors saved against the live
+    /// row therefore keep resolving after the message closes.
+    static func messageRowID(messageID: String, role: String, subagent: String?) -> String {
+        "msg-\(messageID)|\(role)|\(subagent ?? "-")"
+    }
+
     var id: String {
         switch self {
-        case .message(let message): return "m\(message.id)"
-        case .live(let live): return "live-\(live.id)"
+        case .message(let message):
+            return Self.messageRowID(
+                messageID: message.messageID, role: message.role, subagent: message.subagent
+            )
+        case .live(let live):
+            return Self.messageRowID(
+                messageID: live.messageID, role: live.role, subagent: live.subagent
+            )
         case .tool(let tool): return "t-\(tool.toolCallID)"
         case .humanRequest(let request, _): return "hr-\(request.requestID)"
         case .finalResponse(let turn): return "final-\(turn.turnID)"
