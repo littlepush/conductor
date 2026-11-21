@@ -12,6 +12,7 @@ import pytest
 
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.subtemplate import (
+    BARE_SIGNALS,
     SUB_NS_SEP,
     TemplateRefMissing,
     expand_template_refs,
@@ -22,7 +23,7 @@ from podium.conductor.subtemplate import (
     resolve_step,
     rewrite_sub_template,
 )
-from podium.conductor.templates import TemplateInvalid, validate_template
+from podium.conductor.templates import TemplateInvalid, built_in_signal_names, validate_template
 from podium.deep_json import dumps_deep, loads_deep
 
 
@@ -211,6 +212,87 @@ def test_rewrite_keeps_bare_signals_and_nested_templates() -> None:
     # copy stays verbatim (it is rewritten with its own namespace at its call)
     assert call["inputs"] == {"task": "outer#1#each.item"}
     assert call["template"] == inner
+
+
+def test_bare_signals_are_the_signal_vocabulary() -> None:
+    """The rewrite skip-list and the validation vocabulary are one list.
+
+    Issue #285: BARE_SIGNALS was a hand-copied second list and went stale when
+    auto_reply landed — every auto_reply step inside a sub-template failed its
+    turn with no_transition. The derived form makes the drift impossible; the
+    concrete set is pinned so a silent drop or rename still fails loudly.
+    """
+    assert built_in_signal_names() == BARE_SIGNALS
+    assert frozenset({"loop", "has_item", "auto_reply"}) == BARE_SIGNALS
+
+
+@pytest.mark.parametrize(
+    ("step_type", "signal", "source_field", "source_value", "rewritten_source"),
+    [
+        (
+            "auto_reply",
+            "auto_reply",
+            "max_reply_count",
+            1,
+            1,
+        ),
+        ("for_each", "has_item", "items", "analyze.todos", "work#1#analyze.todos"),
+        ("loop_count_detector", "loop", "watch", "analyze", "work#1#analyze"),
+    ],
+)
+def test_rewrite_keeps_every_bare_signal(
+    step_type: str,
+    signal: str,
+    source_field: str,
+    source_value: object,
+    rewritten_source: object,
+) -> None:
+    """Every engine-evaluated step type's bare routing signal survives the
+    rewrite, while artifact-style atom outputs and step references are
+    prefixed (the contrast pins both halves of the rule)."""
+    body = {
+        "name": "child",
+        "entry": "analyze",
+        "steps": {
+            "analyze": {
+                "provider": "fake",
+                "config": "work",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}},
+                    {"name": "verdict", "format": {"type": "string"}},
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "rework"}],
+                        "to": "gate",
+                    }
+                ],
+            },
+            "gate": {
+                "type": step_type,
+                source_field: source_value,
+                "routing": [
+                    {"when": [{"output": signal, "op": "match", "value": True}], "to": "analyze"},
+                    {"when": [{"output": signal, "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+        },
+    }
+    rewritten, return_id = rewrite_sub_template(body, "work#1")
+    gate = rewritten["steps"]["work#1#gate"]
+    # the bare built-in signal stays bare; targets and the end marker rewrite on
+    assert gate["routing"][0]["when"][0]["output"] == signal
+    assert gate["routing"][1]["when"][0]["output"] == signal
+    assert gate["routing"][0]["to"] == "work#1#analyze"
+    assert gate["routing"][1]["to"] == return_id
+    # the step reference / artifact key fields still take the prefix
+    assert gate[source_field] == rewritten_source
+    analyze = rewritten["steps"]["work#1#analyze"]
+    assert analyze["routing"][0]["when"][0]["output"] == "work#1#verdict"
+    assert [entry["name"] for entry in analyze["outputs"]] == [
+        "work#1#todos",
+        "work#1#verdict",
+    ]
 
 
 def test_rewrite_does_not_mutate_the_source_body() -> None:

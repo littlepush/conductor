@@ -1048,3 +1048,65 @@ async def test_auto_reply_count_follows_the_commit_order_not_the_timestamp(store
     # stale record with its future timestamp and bigger turn-local seq
     assert third["output"]["replied_count_before"] == 8
     assert third["output"]["replied_count_after"] == 9
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_step_inside_a_sub_template(store) -> None:
+    """An auto_reply step nested in a sub-template call routes on the bare
+    signal after the namespace rewrite (Issue #285: the rewritten atom read
+    ``work#0#auto_reply``, both rules missed, and the turn failed with
+    no_transition right after the first reply).
+
+    analyze routes back to the gate unconditionally, so the flow must loop
+    analyze -> gate three times: two replies (true), then the budget-exhausted
+    false that ends the call through the synthetic return step; the parent
+    turn completes.
+    """
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_auto_reply_sub", turn_id)
+    template = {
+        "name": "parent",
+        "entry": "work",
+        "steps": {
+            "work": {
+                "type": "sub_template",
+                "template": {
+                    "name": "child",
+                    "entry": "analyze",
+                    "steps": {
+                        "analyze": {
+                            "provider": "fake",
+                            "config": "analyze the problem",
+                            # reads the reply text back on every re-entry (the
+                            # namespaced gate.step_response artifact)
+                            "extra_inputs": ["gate.step_response"],
+                            "routing": [{"when": True, "to": "gate"}],
+                        },
+                        "gate": auto_reply_step(2, "analyze", "end"),
+                    },
+                },
+                "routing": [{"when": True, "to": "end"}],
+            }
+        },
+    }
+    await run(store, turn_id, "cs_auto_reply_sub", template)
+
+    # The headline: the turn completes instead of dying with no_transition
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+
+    # The true branch looped back to analyze twice before the false branch
+    # ended the call: analyze runs 3 times, the gate replies 3 times
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs].count("work#0#analyze") == 3
+    payloads = await gate_records(store, turn_id, step_id="work#0#gate")
+    assert [(p["output"]["step_response"], p["output"]["auto_reply"]) for p in payloads] == [
+        (REPLY_TEXT, True),
+        (REPLY_TEXT, True),
+        ("", False),
+    ]
+
+    # The built-in boolean artifact carries the namespaced step id, and the
+    # final value is the limit-reached false
+    boolean_row = await store.get_artifact(turn_id, "work#0#gate.auto_reply")
+    assert boolean_row is not None and json.loads(boolean_row["content"]) is False
