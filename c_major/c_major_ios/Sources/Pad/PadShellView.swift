@@ -173,18 +173,15 @@ struct PadShellView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            // The brand mark follows the web top bar (AppTopBar): the bare
-            // accent mark ahead of the wordmark, tinted so it follows the
-            // skin — no letter badge.
-            Image("BrandLogoMark")
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: 17, height: 17)
-                .foregroundStyle(palette.color(.accent))
+            // The brand mark follows the web top bar (AppTopBar): the
+            // dedicated 17 px mark converted from LogoMark17, tinted with
+            // the skin accent like the web's currentColor — no letter badge.
+            BrandMark17(color: palette.color(.accent))
                 .accessibilityLabel("Conductor")
             Text("CONDUCTOR")
-                .font(.system(size: 14, weight: .bold))
-                .kerning(2.5)
+                .font(WebFont.mono(14, weight: .bold))
+                .tracking(2.5)
+                .foregroundStyle(palette.color(.textPrimary))
             if let server = manager.activeServer {
                 Text("/ \(server.name)")
                     .font(.system(size: 10, design: .monospaced))
@@ -279,29 +276,51 @@ struct PadShellView: View {
     @ViewBuilder
     private var leftColumn: some View {
         if preferences.leftBarCollapsed {
-            // Collapsed rail: the expand button plus the session count.
-            VStack(spacing: 10) {
+            // Collapsed rail (web `.rail`, 52 wide): the 48 head with the
+            // centered expand chevron over a border-subtle line, the 31
+            // NEW SESSION "+" strip over a border-strong line, then the
+            // group dot and open count.
+            VStack(spacing: 0) {
                 Button {
                     toggleLeftBar(false)
                 } label: {
                     Image(systemName: "chevron.right")
-                        .frame(width: 36, height: 36)
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.color(.textDim))
+                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 48)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expand the session list")
-                .padding(.top, 6)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+                }
                 Button {
-                    toggleLeftBar(false)
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "list.bullet")
-                        Text("\(listModel?.rows.count ?? 0)")
-                            .font(.caption2)
+                    if manager.activeServer != nil {
+                        showingNewSession = true
                     }
-                    .frame(width: 36, height: 36)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.color(.accent))
+                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 31)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Sessions")
+                .accessibilityLabel("New session")
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.color(.borderStrong)).frame(height: 1)
+                }
+                VStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(manager.activeServer != nil ? palette.color(.ok) : palette.color(.textDim))
+                            .frame(width: 8, height: 8)
+                        Text("\(listModel?.rows.count ?? 0)")
+                            .font(WebFont.mono(9.5))
+                            .foregroundStyle(palette.color(.textDim))
+                    }
+                }
+                .padding(.top, 12)
                 Spacer()
             }
             .frame(width: PadShellMetrics.leftBarCollapsed)
@@ -313,11 +332,14 @@ struct PadShellView: View {
             PadSessionSidebar(
                 manager: manager,
                 preferences: preferences,
+                appearanceModel: appearanceModel,
                 onSelect: { sessionID in
                     onSelectSession(sessionID)
                 },
                 onNewSession: { showingNewSession = true },
                 onOpenServers: { showingServersSheet = true },
+                onCollapse: { toggleLeftBar(true) },
+                selectedSessionID: selectedSessionID,
                 searchFocus: $searchFocused
             )
             .frame(width: PadShellMetrics.leftBarExpanded)
@@ -325,22 +347,7 @@ struct PadShellView: View {
             .overlay(alignment: .trailing) {
                 Divider()
             }
-            .overlay(alignment: .topTrailing) {
-                collapseLeftButton
-            }
         }
-    }
-
-    private var collapseLeftButton: some View {
-        Button {
-            toggleLeftBar(true)
-        } label: {
-            Image(systemName: "chevron.left")
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Collapse the session list")
-        .padding(.trailing, 6)
     }
 
     @ViewBuilder
