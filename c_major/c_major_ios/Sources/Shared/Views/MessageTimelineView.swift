@@ -55,6 +55,11 @@ struct MessageTimelineView: View {
     @State private var isNearBottom = true
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
+    /// The first-fill settle runs once, when the measurements for the
+    /// current content exist — not on the first content-signature change,
+    /// which never fires when the console data is already complete (the
+    /// width switch keeps it in the holder above this view).
+    @State private var firstFillSettled = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -120,32 +125,31 @@ struct MessageTimelineView: View {
             )
             .onPreferenceChange(TimelineContentBottomKey.self) { value in
                 contentBottomY = value
-                recomputeFollow()
+                recomputeFollow(proxy: proxy)
             }
             .onPreferenceChange(TimelineViewportFrameKey.self) { value in
                 viewportFrame = value
-                recomputeFollow()
+                recomputeFollow(proxy: proxy)
             }
             .onPreferenceChange(TimelineTurnFrameKey.self) { value in
                 turnFrames = value
-                recomputeFollow()
+                recomputeFollow(proxy: proxy)
             }
             .onChange(of: contentSignature) { signature in
                 // Streaming appends change the signature without adding rows.
                 guard signature != lastContentSignature else { return }
                 let firstContent = lastContentSignature == 0
                 lastContentSignature = signature
-                if firstContent, let saved = savedReadingPosition,
-                   !saved.atBottom, let anchor = saved.anchorTurnID {
-                    // Window switch (or coming back to a session): put the
-                    // reader back on the saved anchor turn instead of the
-                    // tail (design §3.3/§3.6).
-                    proxy.scrollTo(anchor, anchor: .top)
-                } else if isNearBottom {
+                if firstContent && !firstFillSettled {
+                    // Content arrived before the first measurement pass —
+                    // the settle (below) places the reader once the
+                    // preferences land; scrolling here would race it.
+                    return
+                }
+                if isNearBottom {
                     // Reading at the tail: keep the view pinned to the
-                    // newest content (design §3.4). The first fill after
-                    // opening the console also lands on the newest turn.
-                    withAnimation(firstContent ? nil : .easeOut(duration: 0.2)) {
+                    // newest content (design §3.4).
+                    withAnimation(.easeOut(duration: 0.2)) {
                         proxy.scrollTo("timeline-bottom", anchor: .bottom)
                     }
                 } else {
@@ -155,13 +159,38 @@ struct MessageTimelineView: View {
         }
     }
 
-    private func recomputeFollow() {
+    private func recomputeFollow(proxy: ScrollViewProxy) {
+        if !firstFillSettled {
+            guard settleFirstFill(proxy: proxy) else { return }
+            // The settle scrolled; the current measurements predate it. Wait
+            // for the next measurement pass before reporting the position —
+            // an early report would overwrite the saved entry this restore
+            // just consumed.
+            return
+        }
         let gap = contentBottomY - viewportFrame.maxY
         isNearBottom = gap < Self.bottomThreshold
         if isNearBottom {
             unreadTail = false
         }
         reportReadingPosition()
+    }
+
+    /// The one-time first fill: with a saved mid-content position, scroll
+    /// its anchor turn under the viewport top (the width switch rebuilt this
+    /// view — design §3.3/§3.6); otherwise land on the tail like a fresh
+    /// open. Returns false while the measurements are not in yet, so the
+    /// settle runs on the first preference pass that has them.
+    private func settleFirstFill(proxy: ScrollViewProxy) -> Bool {
+        guard !state.order.isEmpty, viewportFrame != .zero else { return false }
+        firstFillSettled = true
+        if let saved = savedReadingPosition, !saved.atBottom,
+           let anchor = saved.anchorTurnID, state.turns[anchor] != nil {
+            proxy.scrollTo(anchor, anchor: .top)
+        } else {
+            proxy.scrollTo("timeline-bottom", anchor: .bottom)
+        }
+        return true
     }
 
     /// Reports the current position to the container: the last turn in

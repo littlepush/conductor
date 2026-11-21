@@ -53,6 +53,13 @@ struct PhoneRootView: View {
         .onChange(of: consoleSessionID) { sessionID in
             onConsoleSessionChange?(sessionID)
         }
+        .onChange(of: manager.activeServer?.id) { _ in
+            // Sessions belong to their server: while narrow, a server
+            // switch must close the pushed console — its view pairs the
+            // session with `manager.activeServer`, which is now a different
+            // server.
+            consoleSessionID = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID

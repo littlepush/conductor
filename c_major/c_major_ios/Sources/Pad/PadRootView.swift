@@ -75,6 +75,15 @@ struct PadRootView: View {
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID
         }
+        .onChange(of: manager.activeServer?.id) { _ in
+            // A server switch invalidates the session-scoped state no matter
+            // which container is on screen: the shell's own handler covers
+            // only the wide case, so the container clears the selection and
+            // the drawer entries here — the narrow iPhone structure reads
+            // the same selection when it reappears.
+            consoleSessionID = nil
+            fileDrawerTargets.removeAll()
+        }
     }
 
     /// The narrow-window policy (design §3.3): a compact horizontal size
