@@ -123,16 +123,16 @@ struct PadShellView: View {
             }
         }
         .sheet(isPresented: $showingNewSession) {
-            NavigationStack {
-                if let server = manager.activeServer {
-                    NewSessionView(
-                        server: server,
-                        credential: manager.credential(for: server),
-                        draftStore: services.draftStore,
-                        uploader: services.uploader
-                    )
+            // The web's S1 open-session modal: NEW SESSION (creation) and
+            // OPEN HISTORY (every server session — the sidebar lists only
+            // opened ones) side by side as tabs.
+            PadOpenSessionSheet(
+                manager: manager,
+                palette: palette,
+                onOpenSession: { sessionID in
+                    onSelectSession(sessionID)
                 }
-            }
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }

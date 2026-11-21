@@ -1,0 +1,241 @@
+import SwiftUI
+
+/// The iPad's open-session sheet, the native form of the web's S1 modal
+/// (designs/web/navigation.md「S1 打开会话弹窗」): one sheet with a NEW
+/// SESSION tab (the creation form) and an OPEN HISTORY tab. The sidebar
+/// lists only opened sessions, so this sheet is also the way back to any
+/// session on the server.
+struct PadOpenSessionSheet: View {
+    @EnvironmentObject private var services: AppServices
+    @ObservedObject var manager: ConnectionManager
+    let palette: SkinPalette
+    /// Opens a picked session: the sheet closes and the shell selects it.
+    let onOpenSession: (String) -> Void
+
+    enum Tab: Hashable {
+        case new
+        case history
+    }
+
+    @State private var tab: Tab = .new
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Mode", selection: $tab) {
+                    Text("NEW SESSION").tag(Tab.new)
+                    Text("OPEN HISTORY").tag(Tab.history)
+                }
+                .pickerStyle(.segmented)
+                .font(WebFont.mono(11, weight: .semibold))
+                .padding(12)
+                if let server = manager.activeServer {
+                    if tab == .new {
+                        NewSessionView(
+                            server: server,
+                            credential: manager.credential(for: server),
+                            draftStore: services.draftStore,
+                            uploader: services.uploader
+                        )
+                    } else {
+                        PadHistoryListView(
+                            server: server,
+                            credential: manager.credential(for: server),
+                            palette: palette,
+                            onOpen: { sessionID in
+                                dismiss()
+                                onOpenSession(sessionID)
+                            }
+                        )
+                    }
+                } else {
+                    Text("No connection selected.")
+                        .font(WebFont.body(13))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationTitle("Conductor")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(palette.preferredColorScheme)
+        .tint(palette.color(.accent))
+    }
+}
+
+/// The OPEN HISTORY tab (navigation.md S1 历史页): the five most recent
+/// sessions by default (`?limit=5`, the search reaches older ones with a
+/// larger page), a server-side debounced search, a total footnote, a
+/// row-end ✕ that deletes the session on the server (an in-flight turn is
+/// rejected with a 409 and surfaces as a light note), and OPEN SELECTED
+/// (Return) opening the picked row — the first row when nothing is picked.
+struct PadHistoryListView: View {
+    let server: ServerConnection
+    let credential: PodiumCredential
+    let palette: SkinPalette
+    let onOpen: (String) -> Void
+
+    @State private var query = ""
+    @State private var rows: [SessionItem] = []
+    @State private var total = 0
+    @State private var error: String?
+    @State private var isLoading = false
+    /// The explicitly picked row; OPEN SELECTED falls back to the first.
+    @State private var selectedID: String?
+    @State private var pendingDelete: SessionItem?
+    @State private var confirmingDelete = false
+    /// The light note a rejected delete leaves (web: 409 → 轻提示).
+    @State private var deleteError: String?
+
+    private static let defaultLimit = 5
+    private static let searchLimit = 50
+    /// The web's search debounce.
+    private let debounceNanos: UInt64 = 250_000_000
+
+    private var repository: SessionRepository {
+        SessionRepository(client: PodiumClient(
+            baseURL: URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!,
+            auth: credential, timeout: 10
+        ))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                searchField
+                if let deleteError {
+                    Label(deleteError, systemImage: "exclamationmark.triangle")
+                        .font(WebFont.body(12))
+                        .foregroundStyle(palette.color(.warn))
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(WebFont.body(12))
+                        .foregroundStyle(palette.color(.err))
+                }
+                if rows.isEmpty && !isLoading && error == nil {
+                    Text(query.trimmingCharacters(in: .whitespaces).isEmpty
+                            ? "NO SESSIONS ON THE SERVER"
+                            : "NO SESSIONS MATCH THE SEARCH")
+                        .font(WebFont.mono(10.5, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                }
+                ForEach(rows) { row in
+                    SessionListRow(
+                        row: SessionListModel.Row(session: row, openedAt: nil),
+                        selected: row.sessionID == selectedID,
+                        palette: palette,
+                        onTap: { selectedID = row.sessionID },
+                        onDelete: {
+                            pendingDelete = row
+                            confirmingDelete = true
+                        }
+                    )
+                }
+                // The web's footnote: the list is capped; the search
+                // reaches the rest.
+                Text("\(total) sessions on the server")
+                    .font(WebFont.mono(9.5))
+                    .foregroundStyle(palette.color(.textDim))
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+                Button {
+                    openSelected()
+                } label: {
+                    Text("OPEN SELECTED")
+                        .font(WebFont.mono(11, weight: .semibold))
+                        .tracking(2)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            palette.color(.accentSoft),
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(rows.isEmpty)
+                .keyboardShortcut(.return)
+                .accessibilityLabel("Open selected session")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+        }
+        .refreshable { await load() }
+        .task(id: query) {
+            // The server-side search is debounced (web: 250 ms).
+            try? await Task.sleep(nanoseconds: debounceNanos)
+            guard !Task.isCancelled else { return }
+            await load()
+        }
+        .confirmationDialog(
+            "Delete this session?",
+            isPresented: $confirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete permanently", role: .destructive) {
+                Task { await deleteConfirmed() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\"\(pendingDelete?.title ?? "")\" will be deleted on the server. This cannot be undone.")
+        }
+    }
+
+    private var searchField: some View {
+        TextField("Search all sessions…", text: $query)
+            .font(WebFont.mono(11))
+            .foregroundStyle(palette.color(.textPrimary))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .textFieldStyle(.roundedBorder)
+            .submitLabel(.search)
+    }
+
+    private func openSelected() {
+        let target = selectedID ?? rows.first?.sessionID
+        guard let target else { return }
+        onOpen(target)
+    }
+
+    private func load() async {
+        isLoading = true
+        defer { isLoading = false }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let page = try await repository.listSessions(
+                limit: trimmed.isEmpty ? Self.defaultLimit : Self.searchLimit,
+                offset: 0,
+                query: trimmed.isEmpty ? nil : trimmed
+            )
+            rows = page.items
+            total = page.total
+            error = nil
+        } catch {
+            // Keep the previous rows; show the reason.
+            self.error = (error as? LocalizedError)?.errorDescription
+                ?? "Loading the session history failed."
+        }
+    }
+
+    private func deleteConfirmed() async {
+        guard let target = pendingDelete else { return }
+        do {
+            try await repository.deleteSession(sessionID: target.sessionID)
+            deleteError = nil
+            pendingDelete = nil
+            // The server's delete notification refreshes the sidebar; this
+            // list reloads here.
+            await load()
+        } catch {
+            // Light note, no dialog: an in-flight turn makes the server
+            // refuse with 409, among other failures.
+            deleteError = (error as? LocalizedError)?.errorDescription
+                ?? "Deleting the session failed."
+        }
+    }
+}

@@ -109,6 +109,28 @@ final class SessionListModelTests: XCTestCase {
         XCTAssertNotNil(model.error, "the failure is reported")
     }
 
+    func testFailedOpenedListKeepsOpenedRowsAndReportsError() async {
+        installListHandler()
+        let model = makeModel()
+        await model.reload()
+        let rowsBefore = model.rows
+
+        // Only the opened-sessions endpoint fails now: the sidebar would
+        // otherwise lose every opened mark and read as an empty list with
+        // no reason shown.
+        let previous = MockURLProtocol.handler!
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/opened-sessions" {
+                throw URLError(.cannotConnectToHost)
+            }
+            return try previous(request)
+        }
+        await model.reload()
+
+        XCTAssertNotNil(model.error, "the opened-list failure is reported")
+        XCTAssertEqual(model.rows, rowsBefore, "a failed opened read keeps the previous rows with their marks")
+    }
+
     /// An opened session that sits outside the fetched page must still show
     /// on the home screen — pulled individually by id (api.md §4.6).
     func testOpenedSessionOutsidePageAppearsViaDetail() async {

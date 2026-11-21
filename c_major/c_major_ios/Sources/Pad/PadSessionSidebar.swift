@@ -3,7 +3,8 @@ import SwiftUI
 /// The left column's session list, following the web S2 sidebar
 /// (`Sidebar.module.css` / `SessionItem.module.css` / `sidebarOrder.ts`):
 /// it lists only the server's opened sessions (the full history lives in
-/// the OPEN HISTORY sheet, web's S1 modal), sorted by last input time with
+/// the NEW SESSION sheet's OPEN HISTORY tab, the web's S1 modal), sorted
+/// by last input time with
 /// a collapsible server group head, a visible read-error block, and 54 pt
 /// rows with the status dot and the provider · workdir · relative-time
 /// meta row. The filter narrows opened rows in place (title or session
@@ -31,7 +32,6 @@ struct PadSessionSidebar: View {
     /// Web `expandOverride`: the user's expand/collapse choice for the
     /// server group. Nil = follow the connection (online expands).
     @State private var groupExpandedOverride: Bool?
-    @State private var showingHistory = false
 
     private var listModel: SessionListModel? { listModelHolder.model }
 
@@ -62,7 +62,6 @@ struct PadSessionSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             head
             newSessionStrip
-            openHistoryStrip
             if let server = manager.activeServer, let listModel {
                 groupsArea(server: server, listModel: listModel)
             } else {
@@ -77,16 +76,6 @@ struct PadSessionSidebar: View {
         .onChange(of: searchFocus.wrappedValue) { focused in
             // Command+F opens the in-place filter when it is still closed.
             if focused { filterOpen = true }
-        }
-        .sheet(isPresented: $showingHistory) {
-            historySheet
-        }
-        .onChange(of: showingHistory) { showing in
-            if !showing {
-                // The sheet's server-side search must not keep narrowing
-                // the sidebar's opened list after it closes.
-                listModelHolder.searchBinding.wrappedValue = ""
-            }
         }
     }
 
@@ -190,29 +179,6 @@ struct PadSessionSidebar: View {
         .accessibilityLabel("New session")
     }
 
-    /// The web keeps the full history inside the S1 open-session modal; the
-    /// sheet below is its native form, so the sidebar itself can stay
-    /// opened-only.
-    private var openHistoryStrip: some View {
-        Button {
-            showingHistory = true
-        } label: {
-            Text("OPEN HISTORY")
-                .font(WebFont.mono(11, weight: .semibold))
-                .tracking(2)
-                .foregroundStyle(palette.color(.textSecondary))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(manager.activeServer == nil)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
-        }
-        .accessibilityLabel("Open history")
-    }
-
     // MARK: - Groups area (web `.groups`)
 
     private func groupsArea(server: ServerConnection, listModel: SessionListModel) -> some View {
@@ -220,7 +186,9 @@ struct PadSessionSidebar: View {
             VStack(alignment: .leading, spacing: 0) {
                 loadError(listModel)
                 if openedRows.isEmpty {
-                    if listModel.error == nil {
+                    // Wait for the current read: an in-flight reload must
+                    // not flash the empty state over existing sessions.
+                    if listModel.error == nil && !listModel.isLoading {
                         emptyState
                     }
                 } else {
@@ -301,86 +269,6 @@ struct PadSessionSidebar: View {
         .accessibilityLabel(groupExpanded ? "Collapse the server group" : "Expand the server group")
     }
 
-    // MARK: - OPEN HISTORY sheet (web S1 modal's history side)
-
-    private var historySheet: some View {
-        NavigationStack {
-            Group {
-                if let server = manager.activeServer, let listModel {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            TextField("Search all sessions…", text: listModelHolder.searchBinding)
-                                .font(WebFont.mono(11))
-                                .foregroundStyle(palette.color(.textPrimary))
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .textFieldStyle(.roundedBorder)
-                                .padding(.horizontal, 12)
-                            loadError(listModel)
-                            if listModel.rows.isEmpty && !listModel.isLoading && listModel.error == nil {
-                                Text("NO SESSIONS ON THE SERVER")
-                                    .font(WebFont.mono(10.5, weight: .bold))
-                                    .tracking(1)
-                                    .foregroundStyle(palette.color(.textSecondary))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 24)
-                            }
-                            ForEach(listModel.rows) { row in
-                                SessionListRow(
-                                    row: row,
-                                    selected: row.session.sessionID == selectedSessionID,
-                                    palette: palette,
-                                    onTap: {
-                                        showingHistory = false
-                                        onSelect(row.session.sessionID)
-                                    }
-                                )
-                            }
-                            if !listModel.rows.isEmpty && listModel.rows.count < listModel.total {
-                                Button {
-                                    Task { await listModel.loadMore() }
-                                } label: {
-                                    Text("LOAD MORE")
-                                        .font(WebFont.mono(10.5, weight: .semibold))
-                                        .tracking(1)
-                                        .foregroundStyle(palette.color(.textDim))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 12)
-                    }
-                    .refreshable {
-                        await listModel.reload()
-                    }
-                    .navigationTitle(server.name)
-                    .navigationBarTitleDisplayMode(.inline)
-                } else {
-                    Text("No connection selected.")
-                        .font(WebFont.body(13))
-                        .foregroundStyle(palette.color(.textSecondary))
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showingHistory = false }
-                }
-            }
-        }
-        .task {
-            // The sheet reads the same list model; refresh on open so a
-            // session created elsewhere is there.
-            listModelHolder.bind(manager: manager)
-            if let model = listModelHolder.model {
-                model.start()
-                await model.reload()
-            }
-        }
-    }
-
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "folder")
@@ -390,7 +278,7 @@ struct PadSessionSidebar: View {
                 .font(WebFont.mono(10.5, weight: .bold))
                 .tracking(1)
                 .foregroundStyle(palette.color(.textSecondary))
-            Text("The sidebar lists only opened sessions. Long-press a row to remove one from the list; use OPEN HISTORY for every session on the server.")
+            Text("The sidebar lists only opened sessions. Long-press a row to remove one from the list; use NEW SESSION \u{2192} OPEN HISTORY for every session on the server.")
                 .font(WebFont.mono(9))
                 .foregroundStyle(palette.color(.textDim))
                 .multilineTextAlignment(.center)
@@ -417,6 +305,9 @@ struct SessionListRow: View {
     let palette: SkinPalette
     let onTap: () -> Void
     var onCloseOpened: (() -> Void)? = nil
+    /// Trailing ✕ that deletes the session on the server (web S1 history
+    /// rows). Nil hides the button.
+    var onDelete: (() -> Void)? = nil
 
     var body: some View {
         let dot = SessionDotState.of(row.session)
@@ -432,6 +323,19 @@ struct SessionListRow: View {
                         .foregroundStyle(palette.color(.textPrimary))
                         .lineLimit(1)
                     Spacer(minLength: 0)
+                    if onDelete != nil {
+                        Button {
+                            onDelete!()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.color(.textDim))
+                                .frame(width: 18, height: 18)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Delete \(row.session.title)")
+                    }
                 }
                 .frame(height: 22)
                 HStack(spacing: 5) {

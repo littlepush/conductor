@@ -113,7 +113,19 @@ final class SessionListModel: ObservableObject {
             let sessions = try await repository.listSessions(
                 limit: Self.pageSize, offset: 0, query: effectiveQuery()
             )
-            let opened = try? await repository.openedSessions()
+            let opened: OpenedSessionsResponse
+            do {
+                opened = try await repository.openedSessions()
+            } catch {
+                guard generation == loadGeneration else { return }
+                // The sessions read succeeded but the opened list failed.
+                // Dropping the marks would render opened sessions as
+                // unopened and, on an opened-only sidebar, as an empty
+                // list — keep the previous rows and show the reason.
+                self.error = (error as? LocalizedError)?.errorDescription
+                    ?? "Loading the opened sessions failed."
+                return
+            }
             // Opened sessions are authoritative server state (api.md §4.6)
             // and the home shows every one of them; sessions outside the
             // fetched page are pulled individually by id.
