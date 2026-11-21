@@ -64,4 +64,55 @@ final class FileDownloadModelTests: XCTestCase {
         XCTAssertTrue(saved.path.hasPrefix(FileDownloadModel.storageDirectory.path))
         XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), "payload")
     }
+
+    // MARK: - HTTP error rejection
+
+    private func statusResponse(_ code: Int) -> HTTPURLResponse {
+        HTTPURLResponse(
+            url: URL(string: "https://example.com/api/fs/download")!,
+            statusCode: code, httpVersion: "HTTP/1.1", headerFields: [:]
+        )!
+    }
+
+    private func scratchFile(with body: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dl-reject-\(UUID().uuidString)")
+        try Data(body.utf8).write(to: url)
+        return url
+    }
+
+    func testSuccessStatusesPassThrough() throws {
+        let location = try scratchFile(with: "payload")
+        try FileDownloadModel.rejectHTTPFailures(response: statusResponse(200), location: location)
+        try FileDownloadModel.rejectHTTPFailures(response: statusResponse(204), location: location)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: location.path))
+        try? FileManager.default.removeItem(at: location)
+    }
+
+    func testPodiumErrorBodyBecomesExplainedFailureAndFileIsDeleted() throws {
+        let location = try scratchFile(with: #"{"error":{"code":"not_found","message":"no such file"}}"#)
+        XCTAssertThrowsError(
+            try FileDownloadModel.rejectHTTPFailures(response: statusResponse(404), location: location)
+        ) { error in
+            XCTAssertEqual(
+                error as? PodiumAPIError,
+                .api(code: "not_found", message: "no such file")
+            )
+        }
+        // The error body must not survive as a shareable file.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.path))
+    }
+
+    func testNonJSONErrorBodyReportsTheStatus() throws {
+        let location = try scratchFile(with: "<html>denied</html>")
+        XCTAssertThrowsError(
+            try FileDownloadModel.rejectHTTPFailures(response: statusResponse(401), location: location)
+        ) { error in
+            XCTAssertEqual(
+                error as? PodiumAPIError,
+                .transport("The server answered the download with HTTP 401.")
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: location.path))
+    }
 }

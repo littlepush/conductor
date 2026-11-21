@@ -108,7 +108,7 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 | **`ComposerModel`** | 输入区状态：五选择器、附件上传（进度 / 取消 / 重试）、SUBMIT 接管、发布与队列回填 |
 | **`NewSessionModel`** | 空白草稿：上次选择一次性回填（对照当前清单过滤失效值）、工作目录服务端补全、首发创建会话 |
 | **`AttachmentUploader`** | `POST /api/uploads` 逐文件上传，进度与取消；50 MiB 本地预检 |
-| **`FileTargets`** | 文件路径口径的唯一实现：展示过滤（URL / glob / shell 元字符挡下，中文不误伤）、markdown 链接解析（`/`、`~`、`file://`）、浏览根拆分（§13.4：workdir 内走会话级端点，外以所在目录为根） |
+| **`FileTargets`** | 文件路径口径的唯一实现：展示过滤（URL / glob / shell 元字符挡下，中文与含空格文件名不误伤）、markdown 链接解析（`/`、`~`、`file://`，百分号编码先解码）、浏览根拆分（§13.4：workdir 内走会话级端点，外以所在目录为根） |
 | **`FileSummary`** | FILES 汇总：`tool_call` targets 聚合（write / edit / delete / move 四类动作），同路径跨 turn 合并，增删行数从内容尽力推导；统一 diff 的展示解析（`@@` 头、`+`/`-` 着色，仅展示不做语义合并） |
 | **`FileContentModel`** | 文件内容页加载：文本走 content 端点、图片走 raw 字节端点（§13.7 白名单）、附件走上传目录端点（§15.1）；失败保留页面与重试 |
 | **`FileDownloadModel`** | §13.8 下载：带认证头的请求流式落盘（应用私有临时目录），进度与取消，分享结束后删除 |

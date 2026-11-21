@@ -72,9 +72,18 @@ struct FileTreeListView: View {
                         .foregroundStyle(.orange)
                 }
             } else if let loadError {
-                Label(loadError, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                // The load stays failed until the user retries — the retry
+                // keeps the current path so the failure is repeatable in
+                // place (design: failures keep the page and the action).
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(loadError, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                    Button("Retry") {
+                        Task { await load() }
+                    }
+                    .buttonStyle(.bordered)
+                }
             } else if loading {
                 HStack {
                     Spacer()

@@ -56,6 +56,12 @@ final class FileDownloadModel: ObservableObject {
                         }
                     }
                 }
+                // A download task does not throw for HTTP errors — the error
+                // body arrives as the "file". Reject anything outside 2xx so
+                // an expired credential or a missing file is never shared
+                // (the review finding: 401/404 bodies must not reach the
+                // share sheet).
+                try Self.rejectHTTPFailures(response: result.response, location: result.location)
                 let saved = try Self.storeDownloadedFile(
                     result.location, response: result.response, fallbackName: fallback
                 )
@@ -116,6 +122,24 @@ final class FileDownloadModel: ObservableObject {
         let destination = folder.appendingPathComponent(name)
         try FileManager.default.moveItem(at: location, to: destination)
         return destination
+    }
+
+    /// Throws when the response is an HTTP error, turning the downloaded
+    /// body into the explained failure: a podium error body names its code,
+    /// anything else reports the status. The error-page file is deleted —
+    /// it must never reach the share sheet.
+    nonisolated static func rejectHTTPFailures(response: URLResponse?, location: URL) throws {
+        guard let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) else {
+            return
+        }
+        let body = (try? Data(contentsOf: location)) ?? Data()
+        try? FileManager.default.removeItem(at: location)
+        if let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: body) {
+            throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
+        }
+        throw PodiumAPIError.transport(
+            "The server answered the download with HTTP \(http.statusCode)."
+        )
     }
 
     /// The download name: the server's `Content-Disposition` filename when

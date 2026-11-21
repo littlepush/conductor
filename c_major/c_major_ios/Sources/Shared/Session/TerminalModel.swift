@@ -26,6 +26,9 @@ final class TerminalModel: ObservableObject {
     /// cannot grow memory without end; older output is dropped from the
     /// front (the server drops the oldest side of its buffer the same way).
     @Published private(set) var output: String = ""
+    /// Why the last typed command was not delivered; the input stays in the
+    /// field so the user can retry (design: failures keep the action).
+    @Published private(set) var sendError: String?
 
     /// Cap on retained output characters.
     static let maxOutputCharacters = 400_000
@@ -68,6 +71,7 @@ final class TerminalModel: ObservableObject {
     func open() {
         close()
         output = ""
+        sendError = nil
         phase = .connecting
         let transport = transportFactory()
         self.transport = transport
@@ -87,12 +91,27 @@ final class TerminalModel: ObservableObject {
         transport = nil
     }
 
-    /// Sends typed input to the shell.
-    func send(_ text: String) {
-        guard case .live = phase, let transport else { return }
-        guard let encoded = TerminalFrame.encodeInput(text) else { return }
-        Task {
-            try? await transport.send(encoded)
+    /// Sends typed input to the shell. Returns false when the input was
+    /// not delivered — the caller keeps it in the field for a retry and
+    /// shows `sendError` (a dropped connection at the moment of submit must
+    /// not silently lose the command).
+    @discardableResult
+    func send(_ text: String) async -> Bool {
+        guard case .live = phase, let transport else {
+            sendError = "The terminal is not connected."
+            return false
+        }
+        guard let encoded = TerminalFrame.encodeInput(text) else {
+            return true // empty input is a documented no-op; nothing to lose
+        }
+        do {
+            try await transport.send(encoded)
+            sendError = nil
+            return true
+        } catch {
+            sendError = (error as? LocalizedError)?.errorDescription
+                ?? "The command was not delivered."
+            return false
         }
     }
 

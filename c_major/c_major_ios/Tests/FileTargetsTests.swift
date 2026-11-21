@@ -13,17 +13,23 @@ final class FileTargetsTests: XCTestCase {
         // Non-ASCII file names are not restricted by the blocklist.
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/alice/文档/设计图.png"))
         XCTAssertTrue(FileTargets.isPlausibleFilePath("/home/bob/datei_mit_umlaut.txt"))
+        // Interior spaces are legal in real names (Phase 3 requirement).
+        XCTAssertTrue(FileTargets.isPlausibleFilePath("/Users/a b/c.txt"))
+        XCTAssertTrue(FileTargets.isPlausibleFilePath("/tmp/Untitled Folder 2/shot.png"))
     }
 
     func testRejectsClearNonPaths() {
         XCTAssertFalse(FileTargets.isPlausibleFilePath(""))
         XCTAssertFalse(FileTargets.isPlausibleFilePath("."))
         XCTAssertFalse(FileTargets.isPlausibleFilePath(".."))
-        // Shell metacharacters and whitespace.
+        // Shell metacharacters.
         XCTAssertFalse(FileTargets.isPlausibleFilePath("2>/dev/null"))
         XCTAssertFalse(FileTargets.isPlausibleFilePath("$(ls)"))
         XCTAssertFalse(FileTargets.isPlausibleFilePath("src/*.py"))
-        XCTAssertFalse(FileTargets.isPlausibleFilePath("file with space.txt"))
+        XCTAssertFalse(FileTargets.isPlausibleFilePath("echo hi; rm -rf /"))
+        // Padded tokens are junk; only the padding, not interior spaces.
+        XCTAssertFalse(FileTargets.isPlausibleFilePath(" /padded/path.txt"))
+        XCTAssertFalse(FileTargets.isPlausibleFilePath("/padded/path.txt "))
         // URL-ish tokens.
         XCTAssertFalse(FileTargets.isPlausibleFilePath("http://example.com/a"))
         XCTAssertFalse(FileTargets.isPlausibleFilePath("localhost:4099"))
@@ -46,9 +52,18 @@ final class FileTargetsTests: XCTestCase {
         XCTAssertEqual(FileTargets.filePathFromHref("~/notes/a.md"), "~/notes/a.md")
         XCTAssertEqual(FileTargets.filePathFromHref("~carol/notes/a.md"), "~carol/notes/a.md")
         XCTAssertEqual(FileTargets.filePathFromHref("file:///Users/alice/x.py"), "/Users/alice/x.py")
-        // Percent-encoded hrefs decode before the check.
-        XCTAssertEqual(FileTargets.filePathFromHref("/Users/a%20b/c.txt"), nil)
+        // Percent-encoded hrefs decode before the check — spaces included.
+        XCTAssertEqual(FileTargets.filePathFromHref("/Users/a%20b/c.txt"), "/Users/a b/c.txt")
+        XCTAssertEqual(
+            FileTargets.filePathFromHref("file:///Users/old%20reports/q4.pdf"),
+            "/Users/old reports/q4.pdf"
+        )
         XCTAssertEqual(FileTargets.filePathFromHref("/Users/%E6%96%87%E6%A1%A3/a.png"), "/Users/文档/a.png")
+        // Only padding of the whole token is junk; a decoded space inside a
+        // segment is a legal (if unusual) name.
+        XCTAssertEqual(FileTargets.filePathFromHref("/Users/%20a.txt"), "/Users/ a.txt")
+        // Whole-token padding stays rejected.
+        XCTAssertNil(FileTargets.filePathFromHref("/Users/a.txt%20"))
     }
 
     func testFilePathFromHrefRejectsOtherLinks() {

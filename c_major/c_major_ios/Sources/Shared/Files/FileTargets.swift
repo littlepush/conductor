@@ -2,16 +2,20 @@ import Foundation
 
 /// File path rules shared by every entry point that opens the file content
 /// page (tool-row file chips, FILES rows and markdown links in assistant
-/// messages — api.md §13.4). One implementation for all of them, the same
-/// as the web client's `lib/filePaths.ts`: a blocklist that rejects tokens
-/// which clearly cannot be real file paths (URLs, globs, shell metacharacters,
-/// plain-number names) without restricting the character set — non-ASCII file
-/// names pass through untouched.
+/// messages — api.md §13.4). One implementation for all of them: a blocklist
+/// that rejects tokens which clearly cannot be real file paths (URLs, globs,
+/// shell metacharacters, plain-number names) without restricting the rest of
+/// the character set — non-ASCII file names and names containing spaces pass
+/// through untouched (Phase 3 requires space-containing names to open; the
+/// shell-junk tokens are still caught by their metacharacters, and a false
+/// positive costs only a content page whose read answers 404 with a retry).
 enum FileTargets {
-    /// Tokens containing shell metacharacters or whitespace (`2>/dev/null;`,
-    /// `$(ls …`) cannot be file paths.
+    /// Tokens containing these characters (`2>/dev/null;`, `$(ls …`,
+    /// `src/*.py`) cannot be file paths. Interior plain spaces are not in
+    /// the list — real file names carry them ("Untitled Folder 2"); only
+    /// leading/trailing whitespace is rejected (padded junk, not a name).
     private static let implausibleCharacters: Set<Character> = [
-        ";", "|", "&", "<", ">", "(", ")", "{", "}", "$", "*", "?", "[", "]", "'", "\"", "`", "\\", " ",
+        ";", "|", "&", "<", ">", "(", ")", "{", "}", "$", "*", "?", "[", "]", "'", "\"", "`", "\\",
         "\t", "\n", "\r",
     ]
     /// A scheme segment (`http:`); real file names contain no colon segment
@@ -60,6 +64,10 @@ enum FileTargets {
         if path.isEmpty || path == "." || path == ".." {
             return false
         }
+        // Padded tokens are junk, not names; interior spaces are fine.
+        if path != path.trimmingCharacters(in: .whitespaces) {
+            return false
+        }
         if path.contains(where: { implausibleCharacters.contains($0) }) {
             return false
         }
@@ -76,8 +84,7 @@ enum FileTargets {
     /// `/` path, the `~/` or `~user/` home spelling, and a local `file://`
     /// URI. Everything else (http(s), relative links, anchors, the remote
     /// `file://host` form) returns nil. Percent-encoding is decoded before
-    /// the check, so `/a%20b` decodes to a space and the blocklist rejects it
-    /// like a bare path with a space.
+    /// the check, so `/a%20b` opens as `/a b` — spaces are legal in names.
     static func filePathFromHref(_ href: String?) -> String? {
         guard var path = href, !path.isEmpty else { return nil }
         if path.hasPrefix("file://") {
@@ -88,6 +95,10 @@ enum FileTargets {
             path = String(path.dropFirst("file://".count))
         }
         let decoded = path.removingPercentEncoding ?? ""
+        // Padded results are junk; interior spaces survive the decode.
+        if decoded.isEmpty || decoded != decoded.trimmingCharacters(in: .whitespaces) {
+            return nil
+        }
         if decoded.contains(where: { implausibleCharacters.contains($0) }) {
             return nil
         }

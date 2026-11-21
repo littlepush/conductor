@@ -12,6 +12,7 @@ struct TerminalPage: View {
 
     @StateObject private var model: TerminalModel
     @State private var inputText = ""
+    @State private var sending = false
     @FocusState private var inputFocused: Bool
 
     init(server: ServerConnection, credential: PodiumCredential) {
@@ -108,26 +109,38 @@ struct TerminalPage: View {
     }
 
     /// The input line: text field plus send; return sends, so multi-line
-    /// input rides through paste.
+    /// input rides through paste. A failed delivery keeps the text in the
+    /// field and explains the failure right above it — the command is
+    /// retryable (review finding: a send dropped at submit time must not
+    /// silently lose the input).
     private var inputBar: some View {
-        HStack(spacing: 8) {
-            TextField("Command", text: $inputText)
-                .textFieldStyle(.plain)
-                .font(.system(.footnote, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .focused($inputFocused)
-                .submitLabel(.send)
-                .onSubmit {
-                    submit()
-                }
-            Button {
-                submit()
-            } label: {
-                Image(systemName: "return")
+        VStack(spacing: 6) {
+            if let error = model.sendError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .disabled(inputText.isEmpty)
-            .accessibilityLabel("Send the command")
+            HStack(spacing: 8) {
+                TextField("Command", text: $inputText)
+                    .textFieldStyle(.plain)
+                    .font(.system(.footnote, design: .monospaced))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($inputFocused)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        submit()
+                    }
+                Button {
+                    submit()
+                } label: {
+                    Image(systemName: "return")
+                }
+                .disabled(inputText.isEmpty || sending)
+                .accessibilityLabel("Send the command")
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -136,9 +149,15 @@ struct TerminalPage: View {
 
     private func submit() {
         let text = inputText
-        guard !text.isEmpty else { return }
-        model.send("\(text)\n")
-        inputText = ""
+        guard !text.isEmpty, !sending else { return }
+        sending = true
+        Task {
+            let delivered = await model.send("\(text)\n")
+            sending = false
+            if delivered {
+                inputText = ""
+            }
+        }
     }
 }
 
@@ -165,7 +184,6 @@ struct TerminalOutputView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        view.text = output
         context.coordinator.syncOutput(view: view, output: output)
         let grid = TerminalGrid.grid(for: view.bounds.size, font: view.font)
         if let last = context.coordinator.lastGrid, last == grid { return }
@@ -192,12 +210,23 @@ struct TerminalOutputView: UIViewRepresentable {
             following = scrollView.contentOffset.y >= maxOffset - 24
         }
 
+        /// Replaces the text only when it changed, and only in a way that
+        /// keeps the reading position stable (review finding: assigning
+        /// `view.text` wholesale can move the scroll position):
+        /// - at the tail: replace, then pin the visible range to the end;
+        /// - reading above: capture the content offset, replace, restore it
+        ///   (new output only appends, so earlier content stays in place).
         func syncOutput(view: UITextView, output: String) {
             guard output != lastRenderedOutput else { return }
             lastRenderedOutput = output
             if following {
+                view.text = output
                 let tail = NSRange(location: max(0, (output as NSString).length - 1), length: 1)
                 view.scrollRangeToVisible(tail)
+            } else {
+                let offset = view.contentOffset
+                view.text = output
+                view.contentOffset = offset
             }
         }
     }

@@ -68,6 +68,17 @@ final class FileSummaryTests: XCTestCase {
         XCTAssertEqual(rows.map { $0.path }, ["/w/ok.txt"])
     }
 
+    func testRowsKeepSpaceContainingNames() {
+        let entry = entry(
+            turn: turnWithWorkdir("/w"),
+            tools: [tool(id: "tc_1", action: "write_file",
+                         targets: ["/w/my report final.pdf", "/w/ok.txt"],
+                         content: .string("a"))]
+        )
+        let rows = FileSummary.rows(for: entry)
+        XCTAssertEqual(rows.map { $0.path }, ["/w/my report final.pdf", "/w/ok.txt"])
+    }
+
     func testRowsMarkOutsideWorkdir() {
         let entry = entry(
             turn: turnWithWorkdir("/w"),
