@@ -99,8 +99,16 @@ struct MessageTimelineView: View {
             .onChange(of: contentSignature) { signature in
                 // Streaming appends change the signature without adding rows.
                 guard signature != lastContentSignature else { return }
+                let firstContent = lastContentSignature == 0
                 lastContentSignature = signature
-                if !isNearBottom {
+                if isNearBottom {
+                    // Reading at the tail: keep the view pinned to the
+                    // newest content (design §3.4). The first fill after
+                    // opening the console also lands on the newest turn.
+                    withAnimation(firstContent ? nil : .easeOut(duration: 0.2)) {
+                        proxy.scrollTo("timeline-bottom", anchor: .bottom)
+                    }
+                } else {
                     unreadTail = true
                 }
             }

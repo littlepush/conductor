@@ -245,11 +245,14 @@ final class ComposerModel: ObservableObject {
             persistNow()
             let success = await console.publish(body)
             if success {
-                // The store clears the sent text, attachments (files
-                // included) and AUTO CHOOSE — operating on the persisted
-                // draft, which is the snapshot above.
+                // The store clears the sent text, the sent attachments
+                // (their files included) and AUTO CHOOSE — keyed by the
+                // send-time snapshot, so attachments added mid-flight keep
+                // their files on disk.
                 draftStore.clearAfterSend(
-                    serverID: server.id, sessionKey: sessionKey, wasBlankDraft: false
+                    serverID: server.id, sessionKey: sessionKey,
+                    sentAttachments: sentDraft.attachments,
+                    wasBlankDraft: false
                 )
                 // Then re-apply whatever the user changed during the flight.
                 var kept = draft

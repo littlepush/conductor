@@ -106,11 +106,12 @@ final class ComposerModelSendTests: XCTestCase {
 
         let sendTask = Task { await composer.send() }
         // While the publish request is in flight, the user types more and
-        // attaches another (already uploaded) file.
+        // attaches another file (a real local file, like a freshly picked
+        // one waiting for its upload).
         try await Task.sleep(nanoseconds: 30_000_000)
         composer.draft.text = "sent text plus later typing"
-        let added = DraftAttachment(
-            id: UUID(), name: "second.png", size: 4, localFileName: nil, uploadedURI: "file:///uploads/s/second.png"
+        let added = try draftStore.importAttachment(
+            serverID: server.id, sessionKey: "cs_1", name: "later.png", data: Data([7, 8, 9])
         )
         composer.draft.attachments.append(added)
 
@@ -120,5 +121,10 @@ final class ComposerModelSendTests: XCTestCase {
         XCTAssertEqual(composer.draft.attachments.map { $0.id }, [added.id], "the sent attachment goes, the later one stays")
         XCTAssertEqual(draftStore.draft(serverID: server.id, sessionKey: "cs_1").text, "sent text plus later typing")
         XCTAssertFalse(composer.draft.autoChooseEnabled)
+        // The mid-flight attachment's local file must exist — the earlier
+        // cleanup deleted every file in the persisted draft, which by then
+        // already included the mid-flight item.
+        let keptURL = try XCTUnwrap(draftStore.attachmentURL(serverID: server.id, sessionKey: "cs_1", added))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keptURL.path), "the mid-flight attachment's file survives the send cleanup")
     }
 }

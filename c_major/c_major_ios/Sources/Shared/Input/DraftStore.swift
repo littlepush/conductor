@@ -95,21 +95,31 @@ final class DraftStore: ObservableObject {
     }
 
     /// Post-send clearing (design §3.4): an existing session keeps the
-    /// selectors, clears the text and the sent attachments, and closes
+    /// selectors, clears the sent text and the sent attachments, and closes
     /// AUTO CHOOSE; a blank draft disappears completely once its first send
     /// created the session.
-    func clearAfterSend(serverID: UUID, sessionKey: String, wasBlankDraft: Bool) {
+    ///
+    /// The sent attachments come from the caller's send-time snapshot, NOT
+    /// from whatever the store currently holds: while the request was in
+    /// flight the user may have added more attachments (and their files are
+    /// already on disk) — those are unsent input and their files must
+    /// survive the cleanup.
+    func clearAfterSend(
+        serverID: UUID, sessionKey: String,
+        sentAttachments: [DraftAttachment],
+        wasBlankDraft: Bool
+    ) {
         if wasBlankDraft {
             clear(serverID: serverID, sessionKey: sessionKey)
             return
         }
+        let sentIDs = Set(sentAttachments.map { $0.id })
         var draft = self.draft(serverID: serverID, sessionKey: sessionKey)
-        let sent = draft.attachments
         draft.text = ""
-        draft.attachments = []
+        draft.attachments.removeAll { sentIDs.contains($0.id) }
         draft.autoChooseEnabled = false
         try? save(serverID: serverID, sessionKey: sessionKey, draft)
-        for attachment in sent {
+        for attachment in sentAttachments {
             removeAttachmentFile(serverID: serverID, sessionKey: sessionKey, attachment)
         }
     }

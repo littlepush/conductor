@@ -37,50 +37,56 @@ struct SessionConsoleView: View {
     var body: some View {
         VStack(spacing: 0) {
             connectionBar
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let error = model.loadError {
-                        loadErrorView(error)
+            // The timeline owns the only scroll container on this screen.
+            // The queue and the human-request banner sit pinned above the
+            // input area (design §3.2: the waiting request belongs to the
+            // input area, not to the reading flow) — nesting another
+            // ScrollView here would make the timeline's bottom detection
+            // measure the wrong viewport.
+            MessageTimelineView(
+                state: model.state,
+                collapsedGroups: model.collapsedGroups,
+                onToggleGroup: { key in
+                    if model.collapsedGroups.contains(key) {
+                        model.collapsedGroups.remove(key)
+                    } else {
+                        model.collapsedGroups.insert(key)
                     }
-                    if !model.state.queue.isEmpty {
-                        QueueListView(
-                            items: model.state.queue,
-                            busyQueueIDs: Set(model.busyActions.compactMap { action in
-                                if case .queueAction(let id) = action { return id }
-                                return nil
-                            }),
-                            onRun: { item in Task { await model.runQueuedNow(item) } },
-                            onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
-                            onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
-                        )
-                    }
-                    if let waiting = model.waiting {
-                        HumanRequestBanner(
-                            turn: waiting.turn,
-                            request: waiting.request,
-                            busy: model.busyActions.contains(.answering),
-                            onVerdict: { option in
-                                Task {
-                                    _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
-                                }
-                            },
-                            onOpenSheet: { showingHumanSheet = true }
-                        )
-                    }
-                    MessageTimelineView(
-                        state: model.state,
-                        collapsedGroups: model.collapsedGroups,
-                        onToggleGroup: { key in
-                            if model.collapsedGroups.contains(key) {
-                                model.collapsedGroups.remove(key)
-                            } else {
-                                model.collapsedGroups.insert(key)
-                            }
-                        }
-                    )
                 }
+            )
+            if let error = model.loadError {
+                loadErrorView(error)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+            }
+            if !model.state.queue.isEmpty {
+                QueueListView(
+                    items: model.state.queue,
+                    busyQueueIDs: Set(model.busyActions.compactMap { action in
+                        if case .queueAction(let id) = action { return id }
+                        return nil
+                    }),
+                    onRun: { item in Task { await model.runQueuedNow(item) } },
+                    onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
+                    onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
+                )
                 .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.bottom, 4)
+            }
+            if let waiting = model.waiting {
+                HumanRequestBanner(
+                    turn: waiting.turn,
+                    request: waiting.request,
+                    busy: model.busyActions.contains(.answering),
+                    onVerdict: { option in
+                        Task {
+                            _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
+                        }
+                    },
+                    onOpenSheet: { showingHumanSheet = true }
+                )
+                .padding(.horizontal)
+                .padding(.bottom, 4)
             }
             composerArea
         }

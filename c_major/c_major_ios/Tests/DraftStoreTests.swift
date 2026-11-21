@@ -57,7 +57,7 @@ final class DraftStoreTests: XCTestCase {
         draft.attachments = [attachment]
         try store.save(serverID: serverID, sessionKey: "cs_1", draft)
 
-        store.clearAfterSend(serverID: serverID, sessionKey: "cs_1", wasBlankDraft: false)
+        store.clearAfterSend(serverID: serverID, sessionKey: "cs_1", sentAttachments: [attachment], wasBlankDraft: false)
         let cleared = store.draft(serverID: serverID, sessionKey: "cs_1")
         XCTAssertEqual(cleared.text, "")
         XCTAssertTrue(cleared.attachments.isEmpty)
@@ -68,6 +68,29 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path), "the sent attachment's local file is deleted")
     }
 
+    /// Attachments added while the request was in flight are unsent input:
+    /// the cleanup keyed by the send-time snapshot must leave their local
+    /// files in place (second review round, finding 1).
+    func testClearAfterSendKeepsMidFlightAttachmentFiles() throws {
+        let serverID = UUID()
+        let sent = try store.importAttachment(serverID: serverID, sessionKey: "cs_1", name: "sent.png", data: Data([1]))
+        let addedDuringFlight = try store.importAttachment(serverID: serverID, sessionKey: "cs_1", name: "later.png", data: Data([2, 3]))
+        var draft = Draft()
+        draft.text = "sent text"
+        draft.attachments = [sent, addedDuringFlight]
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+
+        // Only the snapshot's attachment counts as sent.
+        store.clearAfterSend(serverID: serverID, sessionKey: "cs_1", sentAttachments: [sent], wasBlankDraft: false)
+
+        let cleared = store.draft(serverID: serverID, sessionKey: "cs_1")
+        XCTAssertEqual(cleared.attachments.map { $0.id }, [addedDuringFlight.id], "the mid-flight attachment stays in the draft")
+        let keptURL = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", addedDuringFlight))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keptURL.path), "the mid-flight attachment's file survives")
+        let sentURL = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", sent))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sentURL.path), "the sent attachment's file is gone")
+    }
+
     func testClearAfterSendOnBlankDraftRemovesEverything() throws {
         let serverID = UUID()
         var draft = Draft()
@@ -75,7 +98,7 @@ final class DraftStoreTests: XCTestCase {
         draft.workdir = "/proj"
         draft.template = "demo"
         try store.save(serverID: serverID, sessionKey: DraftStore.blankKey, draft)
-        store.clearAfterSend(serverID: serverID, sessionKey: DraftStore.blankKey, wasBlankDraft: true)
+        store.clearAfterSend(serverID: serverID, sessionKey: DraftStore.blankKey, sentAttachments: [], wasBlankDraft: true)
         XCTAssertEqual(store.draft(serverID: serverID, sessionKey: DraftStore.blankKey), Draft(), "the blank draft record is gone entirely")
     }
 

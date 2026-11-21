@@ -160,13 +160,15 @@ final class SessionListModel: ObservableObject {
     }
 
     /// Fetches the detail of every opened session the current page does not
-    /// carry, bounded to a sane maximum (opened lists are small server-side).
+    /// carry. The server's opened list has no size limit (api.md §4.6) and
+    /// the home must show all of it, so there is no cap here either; the
+    /// per-item fetch is one small request each and runs sequentially.
     private func detailsForOpenedNotInPage(
         opened: OpenedSessionsResponse?, loadedIDs: Set<String>
     ) async -> [SessionItem] {
         guard let opened, !opened.items.isEmpty else { return [] }
         var details: [SessionItem] = []
-        for item in opened.items.prefix(50) where !loadedIDs.contains(item.sessionID) {
+        for item in opened.items where !loadedIDs.contains(item.sessionID) {
             if let detail = try? await repository.sessionDetail(sessionID: item.sessionID) {
                 details.append(detail)
             }
