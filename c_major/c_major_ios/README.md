@@ -169,11 +169,11 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 | `PhoneRootView` / `PadRootView` | 两端页面容器：iPhone 单栈推入；iPad 按窗口宽度在 S2 三栏 shell 与 iPhone 导航结构之间切换，回到宽窗口恢复原会话 |
 | `PadShellView` + `PadShellMetrics` | iPad 三栏布局（264/52、296/48、内容列最大 800、180 ms 收展动画、减少动态效果时即时切换）与布局策略；收展状态存 `PadPreferencesStore` |
 | `PadConsoleHolder` | shell 持有的执行台模型对（时间线 + 输入区），左右栏读同一模型，切换会话先停旧对 |
-| `PadSessionSidebar` / `PadInspectorPanel` | 左栏会话列表按 Web S2 侧栏实现（SESSIONS 头 + 就地过滤、NEW SESSION 通栏条、服务器分组头、54 pt 会话行：状态圆点 + provider · workdir · 相对时间；行内长按可关闭已打开会话），右栏 TURN / FILES 手风琴（TURN 新在前、展开显示步骤 job，FILES 行打开文件抽屉） |
+| `PadSessionSidebar` / `PadInspectorPanel` | 左栏会话列表按 Web S2 侧栏实现：只列已打开会话（最后输入时间倒排；分组头可展开 / 收起，在线默认展开）、SESSIONS 头 + 就地过滤、NEW SESSION 与 OPEN HISTORY 两条通栏（全量历史在 OPEN HISTORY sheet，含服务端搜索与分页）、读取失败显示错误块、54 pt 会话行（状态圆点 + provider · workdir · 相对时间，长按关闭已打开会话）；右栏 TURN / FILES 手风琴（TURN 新在前、展开显示步骤 job，FILES 行打开文件抽屉） |
 | `PadFileDrawer` | 720 pt 右侧全高覆盖抽屉：文件树与内容同屏、背景遮罩；打开 / 关闭不改变三栏与阅读位置 |
 | `PadPreferencesStore` | 本机外观选择（每服务器八套内置 + custom + 皮肤 id）与左右栏收展布尔值的唯一写入口 |
 | `AppearanceModel` | 自定义皮肤清单与增改删；订阅服务器范围 `custom_skins_changed` 帧后重拉，被删的所选皮肤回退 terminal |
-| `WebFont` / `BrandMark17` / `SessionRowPresentation` | Web 规范的客户端载体：Inter 与 JetBrains Mono（与 Web 同源字体文件，Info.plist 注册）、LogoMark17 的 17 pt 矢量重绘（颜色跟随皮肤 accent）、侧栏行的状态圆点 / 相对时间 / workdir 短名规则（移植自 Web sessionStatus 与 format） |
+| `WebFont` / `BrandMark17` / `SessionRowPresentation` | Web 规范的客户端载体：Inter 与 JetBrains Mono（与 Web 同源字体文件，Info.plist 注册；mono 字重只有 Regular/Medium/Bold，semibold 解析为 Bold，同浏览器字重匹配）、LogoMark17 的 17 pt 矢量重绘（颜色跟随皮肤 accent）、侧栏行的状态圆点 / 相对时间 / workdir 短名 / 已打开会话排序规则（移植自 Web sessionStatus、format 与 sidebarOrder） |
 | `SettingsRepository` | iPad 设置读写（皮肤、模板 validate/save/delete、统计、MCP、AGENTS.md、Skills、同步）；模板保存调用服务端既有校验 |
 | `TemplateEditorModel` + 编辑器视图 | 模板编辑：打开时快照 + request_id 的保存与删除、服务端校验结果展示，校验 / 保存失败保留全部输入；画布坐标原样带回不改写 |
 | `ExtensionsModel` | 同步状态与手动触发、AGENTS.md 各段读写、MCP 增改删与启停、Skills 列表 / 新建 / SKILL.md 编辑 / 删除 |

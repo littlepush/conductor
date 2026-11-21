@@ -145,4 +145,41 @@ final class SessionRowPresentationTests: XCTestCase {
             "—"
         )
     }
+
+    // MARK: - Opened rows sort (sidebarOrder.ts)
+
+    private func row(sessionID: String, lastTurnCreatedAt: String?, openedAt: String) -> SessionListModel.Row {
+        let item = session("""
+        {"session_id": "\(sessionID)", "title": "S", "default_provider": null,
+         "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z",
+         "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+         "last_turn_status": "completed",
+         "last_turn_created_at": \(lastTurnCreatedAt.map { "\"\($0)\"" } ?? "null"),
+         "waiting_human": null, "first_template_name": null}
+        """)
+        return SessionListModel.Row(session: item, openedAt: openedAt)
+    }
+
+    func testOpenedRowsSortByLastInputThenOpenedTime() {
+        let rows = [
+            row(sessionID: "older_input", lastTurnCreatedAt: "2026-11-20T08:00:00.000Z", openedAt: "2026-11-21T08:00:00.000Z"),
+            row(sessionID: "never_input", lastTurnCreatedAt: nil, openedAt: "2026-11-19T08:00:00.000Z"),
+            row(sessionID: "newest_input", lastTurnCreatedAt: "2026-11-22T09:00:00.000Z", openedAt: "2026-11-19T09:00:00.000Z"),
+            row(sessionID: "fresh_open", lastTurnCreatedAt: nil, openedAt: "2026-11-22T08:00:00.000Z"),
+        ]
+        let sorted = sortOpenedByLastInputDesc(rows)
+        // The key is last input, falling back to opened time — a freshly
+        // opened session that was never written to still ranks by its
+        // opened time ("a new open inserts at the top", like the web).
+        XCTAssertEqual(sorted.map { $0.session.sessionID }, [
+            "newest_input", "fresh_open", "older_input", "never_input",
+        ])
+    }
+
+    func testOpenedSortKeepsInputOrderOnEqualKeys() {
+        let first = row(sessionID: "a", lastTurnCreatedAt: nil, openedAt: "2026-11-20T08:00:00.000Z")
+        let second = row(sessionID: "b", lastTurnCreatedAt: nil, openedAt: "2026-11-20T08:00:00.000Z")
+        let sorted = sortOpenedByLastInputDesc([first, second])
+        XCTAssertEqual(sorted.map { $0.session.sessionID }, ["a", "b"], "equal keys keep the input order")
+    }
 }

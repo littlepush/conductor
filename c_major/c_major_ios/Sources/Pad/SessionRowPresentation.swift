@@ -55,6 +55,23 @@ func sessionProviderLabel(_ session: SessionItem?) -> String {
     session?.defaultProvider ?? session?.firstTemplateName ?? "—"
 }
 
+/// Opened rows sorted by last input time, newest first
+/// (sortByLastInputDesc): the key is the session's `last_turn_created_at`
+/// (the last publish into it; a turn finishing never refreshes it), and a
+/// session never written to falls back to its opened time. Ties keep the
+/// input order, like the web's stable sort.
+func sortOpenedByLastInputDesc(_ rows: [SessionListModel.Row]) -> [SessionListModel.Row] {
+    let indexed = rows.enumerated().map { ($0.offset, $0.element) }
+    return indexed
+        .sorted { a, b in
+            let keyA = a.1.session.lastTurnCreatedAt ?? a.1.openedAt ?? ""
+            let keyB = b.1.session.lastTurnCreatedAt ?? b.1.openedAt ?? ""
+            if keyA != keyB { return keyA > keyB }
+            return a.0 < b.0
+        }
+        .map { $0.1 }
+}
+
 /// ISO instant → the web's relative-day label (formatRelativeDay): "now",
 /// "12m", calendar "Yesterday" before hours, then "5h", then the weekday.
 /// Unparseable input renders empty, like the web. The calendar is a
