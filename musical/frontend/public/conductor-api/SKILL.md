@@ -133,7 +133,7 @@ A normal (non-template) child session can also pause when the agent asks a quest
 | `options` | The answer strings shown at the top level. |
 | `questions` | Optional. Present for multi-question requests: a list of `{header, question, options}` per question, each optionally with `multiSelect: true` and `option_details` (a list of `{label, description}` for options that have an explanation). |
 
-When `questions` is present, present every question with its own header, text, and options. Never assemble answers for a multi-question request from the flattened top-level `options`.
+When `questions` is present, present every question with its own header, text, and options, and show each option's `description` from `option_details` next to that option when present. Never assemble answers for a multi-question request from the flattened top-level `options`.
 
 Submission: the same `human-input` endpoint. `verdict` is not allowed here. Re-read the turn first and confirm it is still `wait_kind: "agent_question"`, then submit according to the current request:
 
@@ -188,6 +188,8 @@ Terminal and waiting cases:
 #                        "description": "<question text>",
 #                        "options": ["<option a>", "<option b>"]}
 #     Show title, description and options to the user. The user picks one.
+#     Re-read the turn and confirm the request is still waiting:
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
 curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
   -H 'Content-Type: application/json' \
   -d '{"choice": "<option a>"}'
@@ -195,23 +197,34 @@ curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
 
 # 3c. wait_kind "declared", one-step option wait (kind "verdict"):
 #     Show title, options and any inputs. The user picks one.
+#     Re-read the turn and confirm it is still wait_kind "declared":
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
 curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
   -H 'Content-Type: application/json' \
   -d '{"verdict": "<selected option>"}'
 # 202 {"job_id": "...", "status": "completed"} -> keep polling the turn.
 
 # 3d. wait_kind "declared", one-step text wait (kind "input"):
+#     Re-read the turn and confirm it is still wait_kind "declared":
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
 curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
   -H 'Content-Type: application/json' \
   -d '{"text": "<user text>"}'
 # 202 {"job_id": "...", "status": "completed"} -> keep polling the turn.
 
-# 3e. wait_kind "declared", two-step wait:
-#     Step 1: waiting_request has kind "verdict", phase "choice".
-#             Submit {"verdict": "<selected option>"}.
-#     Response 202 {"job_id": "...", "status": "waiting_input"}:
-#     re-read the turn. waiting_request now has kind "input", phase "input",
-#     a new title and updated inputs. Show them, get the extra text, then:
+# 3e. wait_kind "declared", two-step wait.
+#     First submission: waiting_request has kind "verdict", phase "choice".
+#     Show title, options and any inputs. The user picks one. Re-read the
+#     turn and confirm it is still wait_kind "declared", then submit:
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
+curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
+  -H 'Content-Type: application/json' \
+  -d '{"verdict": "<selected option>"}'
+#     Response 202 {"job_id": "...", "status": "waiting_input"}: the choice
+#     was saved but the job is not finished. Re-read the turn:
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
+#     waiting_request now has kind "input", phase "input", a new title and
+#     updated inputs. Show them, get the extra text from the user, then submit:
 curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
   -H 'Content-Type: application/json' \
   -d '{"text": "<extra text from the user>"}'
