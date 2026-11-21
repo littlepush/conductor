@@ -29,7 +29,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "auto_choose_enabled" in columns
         assert "input_source" in columns
         assert "original_requirement_turn_id" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 28
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 29
         # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
         # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
         # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
@@ -67,6 +67,9 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         assert "inputs_json" in job_columns
         assert "attempt_no" in job_columns
         assert "previous_job_id" in job_columns
+        # v29: the output processing failed flag (Issue #282) — the resume
+        # judgment reads it instead of trusting the completed status alone
+        assert "output_failed" in job_columns
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(templates)") as cursor,

@@ -25,9 +25,11 @@ Terminology (consistent with the design doc):
 - **broken step**: a step whose goal was not reached at the abnormal ending
   and that still has a follow-up path (at least one declared outgoing
   transition); "goal not reached" = the job failed / was cancelled / is
-  unfinished, or the job completed but was terminated by a human request
+  unfinished, the job completed but was terminated by a human request
   (the output is only the question text, and the business goal of the step
-  was not achieved);
+  was not achieved), or the job completed but the step's output processing
+  did not complete (the engine recorded the output_failed flag on the job
+  row at the failure location);
 - **continuation chain**: the chain formed by the new turn's `resumed_from`
   pointing at the previous link turn. The newest turn on the chain comes
   first. The continuation chain length = the number of turns on the chain
@@ -64,6 +66,12 @@ SUPPORTED_ON_ABNORMAL_EXIT_MODES = (ON_ABNORMAL_EXIT_RESTART, ON_ABNORMAL_EXIT_R
 
 # The continuation chain length cap (configurable at the template level; default 3)
 DEFAULT_MAX_RESUME_DEPTH = 3
+
+# The turn-level / job-level failure code of a step's output processing (the
+# structured extraction and the structured artifact writes after the agent
+# finished). The engine writes it at the failure location together with the
+# job row's output_failed flag; the resume judgment reads both saved facts.
+OUTPUT_FORMAT_ERROR_CODE = "output_format_error"
 
 
 def resolve_on_abnormal_exit(template: dict) -> str:
@@ -234,9 +242,14 @@ def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
     Whether the job is completed is not the criterion; whether the goal was
     reached is: on a human-request close, the job may be completed, but the
     output is only the question text and the business goal of the step was not
-    reached.
+    reached; with the output_failed flag set (Issue #282), the agent exited
+    successfully but the step's output processing did not complete — the
+    structured artifacts and the routing evaluation of that run are missing,
+    so the goal was not reached either.
     """
     if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST:
+        return False
+    if job.get("output_failed"):
         return False
     return str(job.get("status") or "") == "completed"
 
@@ -303,15 +316,22 @@ async def find_disconnected_steps(
         else []
     )
     human_request_job_ids = {str(job.get("job_id") or "") for job in human_request_jobs}
+    # The jobs whose step's output processing failed after the agent finished
+    # (the engine wrote the flag at the failure location): the known unfinished
+    # positions of this execution.
+    output_failed_jobs = [job for job in step_jobs if job.get("output_failed")]
     if start is None:
         # 2) Human-request turns select the job that persisted the request.
-        # Other abnormal endings retain the existing last-job reading. The
-        # for_each same-entry rule short-circuits the goal / follow-up checks.
+        # Other abnormal endings select the last job whose output processing
+        # failed when there is one (a later parallel sibling may have completed
+        # meanwhile — the recorded failure is the authoritative unfinished
+        # position), otherwise the existing last-job reading. The for_each
+        # same-entry rule short-circuits the goal / follow-up checks.
         primary = None
         if human_request_jobs:
             primary = human_request_jobs[-1]
         elif step_jobs and exit_kind != ABNORMAL_EXIT_HUMAN_REQUEST:
-            primary = step_jobs[-1]
+            primary = output_failed_jobs[-1] if output_failed_jobs else step_jobs[-1]
         primary_sid = str((primary or {}).get("step_id") or "")
         primary_resolved = _continuable_step(template, primary_sid)
         primary_type = primary_resolved[1].get("type") if primary_resolved else None
@@ -345,9 +365,10 @@ async def find_disconnected_steps(
         return [], []
     # 3) The other broken branches (Task #235): last job per step, not completed,
     # follow-up path still declared; order follows job seq. A human-request turn
-    # also includes the job whose own stop reason records that request, even when
-    # a pending activation from another branch became the primary start. Other
-    # completed siblings remain excluded.
+    # also includes the job whose own stop reason records that request, and an
+    # output-failed job (the flag marks a goal not reached, Issue #282) counts
+    # as unfinished too, even when a pending activation from another branch
+    # became the primary start. Other completed siblings remain excluded.
     last_by_step: dict[str, dict[str, Any]] = {}
     for job in step_jobs:
         sid = str(job.get("step_id") or "")
@@ -361,7 +382,9 @@ async def find_disconnected_steps(
         if resolved is not None and resolved[1].get("type") == "for_each":
             continue
         is_human_request_job = str(job.get("job_id") or "") in human_request_job_ids
-        if str(job.get("status") or "") == "completed" and not is_human_request_job:
+        if str(job.get("status") or "") == "completed" and not (
+            is_human_request_job or job.get("output_failed")
+        ):
             continue
         candidates.append((sid, job, resolved))
 
@@ -436,6 +459,17 @@ async def decide_resume(
         )
     starts, extras = await find_disconnected_steps(store, prev_turn, template, exit_kind)
     if not starts:
+        if str(prev_turn.get("error_code") or "") == OUTPUT_FORMAT_ERROR_CODE:
+            # The turn failed in a step's output processing but no continuable
+            # step can be located (an older row without the output_failed flag,
+            # a step without a follow-up path, an id that no longer resolves).
+            # Silently starting over would rerun finished steps as if nothing
+            # happened (Issue #282); report the dead end instead.
+            raise ResumeUnavailable(
+                "The previous turn failed in a step's output processing and no step "
+                "to continue from could be located. "
+                "Start a new session to run the template from the beginning."
+            )
         return None, "the previous link turn has no broken step to continue from"
     step_ids = [*starts, *extras]
     listing = ", ".join(step_ids)

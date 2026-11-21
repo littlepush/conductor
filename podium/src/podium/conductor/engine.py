@@ -81,7 +81,7 @@ from podium.conductor.renderer import (
     render_formatter_prompt,
     render_step_prompt,
 )
-from podium.conductor.resume import ResumePlan
+from podium.conductor.resume import OUTPUT_FORMAT_ERROR_CODE, ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_bases as resume_rebuild_bases
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
@@ -3514,7 +3514,7 @@ class Engine:
                 await self._store.update_job(
                     job_id,
                     status="failed",
-                    error_code="output_format_error",
+                    error_code=OUTPUT_FORMAT_ERROR_CODE,
                     error_message=f"step {step_id}: entry {entry.get('name')!r} failed to submit its result: {reason}",
                 )
                 return False
@@ -3696,13 +3696,22 @@ class Engine:
                     conversation=formatter_conversation,
                 )
                 if error is not None:
+                    # The agent already finished, but this entry's output
+                    # processing did not complete. Record that fact on this
+                    # job row at the failure location (Issue #282): the resume
+                    # judgment later reads the saved flag instead of mistaking
+                    # the completed job for a reached goal. The agent's own
+                    # successful exit (status / stop_reason / exit_code) stays
+                    # unchanged. A cancel / deadline landing here still counts —
+                    # the extraction did not finish either way.
+                    await self._store.update_job(job_id, output_failed=1)
                     # A cancellation / turn timeout during the formatter takes precedence over the failure
                     if orchestration.user_cancel_requested:
                         return _sentinel("__cancel__")
                     if orchestration.deadline_exceeded:
                         return _sentinel("__deadline__")
                     return _fail_result(
-                        "output_format_error",
+                        OUTPUT_FORMAT_ERROR_CODE,
                         f"step {current_step}: entry {entry.get('name')!r} failed to process: {error}",
                     )
                 # The success path also checks the handle flags (a cancel / timeout may

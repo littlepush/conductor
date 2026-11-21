@@ -33,6 +33,10 @@ Schema v27 adds messages.request_id so a human answer can refer to the exact
 agent request it resolves. Existing messages keep NULL.
 Schema v28 stores turn input sources and startup paths, and permits the
 system-managed original requirement artifact to have no producing job.
+Schema v29 adds jobs.output_failed so a step whose output processing failed
+after the agent finished is recorded at failure time; the resume judgment
+reads this flag instead of mistaking the agent's completed job for a reached
+goal.
 
 This module only handles connecting, creating tables, and migrations; the
 business table reads and writes belong to the store repository layer (the
@@ -52,7 +56,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -224,7 +228,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- turn's implicit _main job) and on formatter jobs (kind='formatter'
     -- already identifies them; the serializer prefers kind over step_type),
     -- and on rows written before this schema.
-    step_type          TEXT
+    step_type          TEXT,
+    -- schema v29: the step's output processing (structured extraction and the
+    -- structured artifact writes) did not complete after the agent finished.
+    -- 1 = failed, 0 / unset = not failed. Written once at the failure location
+    -- in the engine; the agent's own successful exit (status / stop_reason /
+    -- exit_code) stays unchanged. The resume judgment reads this flag: such a
+    -- job does not count as the step's goal being reached.
+    output_failed      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -1047,6 +1058,13 @@ class Database:
             # response message. Old messages remain NULL and are read with the
             # conservative compatibility rule in the client.
             await self._add_column_if_missing("messages", "request_id", "TEXT")
+        if version is not None and version < 29:
+            # v28 -> v29: jobs.output_failed — the step's output processing did
+            # not complete after the agent finished (Issue #282). A constant
+            # default keeps old rows at 0, so readers treat them as "not
+            # failed" without a backfill; the ALTER is idempotent through the
+            # existence check.
+            await self._add_column_if_missing("jobs", "output_failed", "INTEGER NOT NULL DEFAULT 0")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -21,6 +21,7 @@ import pytest_asyncio
 from podium.bus import Bus
 from podium.conductor.engine import Engine
 from podium.conductor.jobs import JobOutcome
+from podium.conductor.llm_extract import ExtractOutcome
 from podium.conductor.resume import (
     ResumeUnavailable,
     chain_turn_ids,
@@ -162,6 +163,7 @@ async def add_job(
     status: str = "completed",
     texts: list[str] | None = None,
     session_id: str = "cs_r",
+    output_failed: bool = False,
 ) -> str:
     """Register a job row (with the agent's final messages attached)."""
     job_id = new_job_id()
@@ -196,6 +198,8 @@ async def add_job(
             job_id=job_id,
         )
     await store.update_job(job_id, status=status)
+    if output_failed:
+        await store.update_job(job_id, output_failed=1)
     return job_id
 
 
@@ -1298,3 +1302,280 @@ async def test_original_restart_policy_is_not_changed_by_catalog_edit(store) -> 
     prev = await make_turn(store, "t1", template=make_template(on_abnormal_exit="restart"))
     plan, _ = await decide_resume(store, template=make_template(), prev_turn=prev, new_turn_id="t2")
     assert plan is None
+
+
+# ---- Output processing failures after the agent finished (Issue #282) ----
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_output_failed_job_is_disconnected(store) -> None:
+    """An agent job that completed but whose step's output processing failed is a broken step:
+    the resume continues from it instead of restarting from the entry (the Issue #282 incident
+    shape — the last step job is completed, the turn failed with output_format_error)."""
+    await make_session(store)
+    template = make_template()
+    prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
+    job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
+    await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
+    await add_job(
+        store, "t1", step_id="b", seq=2, status="completed", texts=["B 的输出"], output_failed=True
+    )
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "b"
+    assert plan.extra_starts == []
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_output_failed_terminal_step_is_unavailable(store) -> None:
+    """A located output failure on a terminal step has no follow-up path: an explicit
+    ResumeUnavailable instead of a silent restart from the entry."""
+    await make_session(store)
+    template = make_template()
+    prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
+    await add_job(store, "t1", step_id="c", seq=1, status="completed", output_failed=True)
+    with pytest.raises(ResumeUnavailable, match="output processing"):
+        await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_output_format_error_without_flag_is_unavailable(store) -> None:
+    """A turn that failed in output processing but carries no output_failed flag (a row written
+    before the flag existed) must not silently restart: an explicit ResumeUnavailable."""
+    await make_session(store)
+    template = make_template()
+    prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
+    await add_job(store, "t1", step_id="a", seq=1, status="completed")
+    with pytest.raises(ResumeUnavailable, match="output processing"):
+        await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+
+
+def make_sub_template_with_child_tail() -> dict:
+    """A parent whose sub-template call has a three-child chain (write -> review -> wrap)."""
+    return {
+        "name": "sub-output-failed",
+        "entry": "develop",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "develop": {
+                "type": "sub_template",
+                "template_ref": "Develop",
+                "template": {
+                    "name": "Develop",
+                    "entry": "write",
+                    "steps": {
+                        "write": {
+                            "provider": "fake",
+                            "config": "Write",
+                            "routing": [{"when": True, "to": "review"}],
+                        },
+                        "review": {
+                            "provider": "fake",
+                            "config": "Review",
+                            "routing": [{"when": True, "to": "wrap"}],
+                        },
+                        "wrap": {"provider": "fake", "config": "Wrap"},
+                    },
+                },
+                "routing": [{"when": True, "to": "done"}],
+            },
+            "done": {"provider": "fake", "config": "Done"},
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_sub_template_child_output_failed_is_disconnected(store) -> None:
+    """The output processing of a sub-template child step failed: the resume re-enters that child
+    step (the call, its inputs and its conversation are inherited); the parent call is not rebuilt
+    and no duplicate sub-template call is created."""
+    await make_session(store)
+    template = make_sub_template_with_child_tail()
+    prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
+    await add_job(store, "t1", step_id="develop", seq=1, status="completed")
+    await add_job(store, "t1", step_id="develop#1#write", seq=2, status="completed")
+    await add_job(
+        store, "t1", step_id="develop#1#review", seq=3, status="completed", output_failed=True
+    )
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "develop#1#review"
+    assert plan.extra_starts == []
+
+
+def make_output_template() -> dict:
+    """The engine-test template: a -> b -> c; b declares one structured output entry, so its
+    completion runs the extraction that can fail after the agent finished."""
+    return make_template(
+        steps={
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "extra_inputs": ["a.step_response"],
+                "outputs": [{"name": "result", "format": {"type": "string"}}],
+                "routing": [{"when": True, "to": "c"}],
+            },
+            "c": {
+                "provider": "fake",
+                "config": "做 C",
+                "extra_inputs": ["b.step_response"],
+            },
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stub_error",
+    [
+        # An HTTP-class extraction failure fails at once (the Issue #282 incident shape)
+        "http: request failed (HTTP network error)",
+        # A validation failure reruns within the budget, then exhausts it
+        "validation: the extracted result does not satisfy the requirements",
+    ],
+)
+async def test_engine_llm_output_failure_marks_job_and_resumes(
+    store, monkeypatch: pytest.MonkeyPatch, tmp_path, stub_error: str
+) -> None:
+    """The llm_endpoint extraction failing after the agent finished records output_failed on the
+    completed job and fails the turn; the next input continues from that step without rerunning
+    the steps that finished before it."""
+    await make_session(store)
+    template = make_output_template()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "llm.json").write_text(
+        json.dumps({"base_url": "https://llm.example.com/v1", "model": "test-model"}),
+        encoding="utf-8",
+    )
+    extract_calls: list[str] = []
+
+    async def failing_extract(config, format_spec, response_text):
+        extract_calls.append(response_text)
+        return ExtractOutcome(value=None, error=stub_error)
+
+    monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", failing_extract)
+
+    await make_turn(store, "t1", template=template, status="pending", error_code=None)
+    runner = FakeRunner(store)
+    runner.script("a", (["A 的输出"], "completed"))
+    runner.script("b", (["B 的输出"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
+    await engine.run_turn(
+        turn_id="t1",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        default_provider="fake",
+    )
+    t1_row = await store.get_turn("t1")
+    assert t1_row is not None and t1_row["status"] == "failed"
+    assert t1_row["error_code"] == "output_format_error"
+    jobs_t1 = {job["step_id"]: job for job in await store.list_jobs_by_turn("t1")}
+    # The agent's own successful exit stays unchanged; only the output flag records the failure
+    assert jobs_t1["b"]["status"] == "completed"
+    assert jobs_t1["b"]["exit_code"] == 0
+    assert jobs_t1["b"]["output_failed"] == 1
+    assert jobs_t1["a"]["output_failed"] == 0
+    # The failure landed in b's extraction (a declares no outputs)
+    assert len(extract_calls) >= 1
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=t1_row, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "b"
+    assert plan.extra_starts == []
+
+    await make_turn(
+        store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
+    )
+
+    async def ok_extract(config, format_spec, response_text):
+        return ExtractOutcome(value="提取结果", error=None)
+
+    monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", ok_extract)
+    runner2 = FakeRunner(store)
+    runner2.script("b", (["B 的输出"], "completed"))
+    runner2.script("c", (["C 的输出"], "completed"))
+    engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
+    await engine2.run_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    t2_row = await store.get_turn("t2")
+    assert t2_row is not None and t2_row["status"] == "completed"
+    assert t2_row["resumed_from"] == "t1"
+    # The completed step a is not rerun; only the broken step and its successors run
+    assert [step for step, _ in runner2.prompts] == ["b", "c"]
+    jobs_t2 = await store.list_jobs_by_turn("t2")
+    assert [job["step_id"] for job in jobs_t2] == ["b", "c"]
+    assert jobs_t2[0]["iteration"] == 2
+
+
+@pytest.mark.asyncio
+async def test_engine_formatter_job_failure_marks_job_and_resumes(store) -> None:
+    """The formatter-job extraction channel failing after the agent finished (no submit within the
+    repair budget) records output_failed on the completed agent job; the resume continues from the
+    step and a working formatter completes the flow."""
+    await make_session(store)
+    template = make_output_template()
+    await make_turn(store, "t1", template=template, status="pending", error_code=None)
+    runner = FakeRunner(store)
+    runner.script("a", (["A 的输出"], "completed"))
+    runner.script("b", (["B 的输出"], "completed"))
+    # The formatter slot: the initial round and the one repair rerun both end without a submit
+    runner.script("b__formatter", (["正在提取"], "completed"), (["再次提取"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0)
+    await engine.run_turn(
+        turn_id="t1",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        default_provider="fake",
+    )
+    t1_row = await store.get_turn("t1")
+    assert t1_row is not None and t1_row["status"] == "failed"
+    assert t1_row["error_code"] == "output_format_error"
+    jobs_t1 = await store.list_jobs_by_turn("t1")
+    agent_job = next(job for job in jobs_t1 if job["step_id"] == "b" and job["kind"] == "step")
+    formatter_job = next(job for job in jobs_t1 if job["kind"] == "formatter")
+    # The agent job keeps its successful exit; the formatter job carries its own failure
+    assert agent_job["status"] == "completed"
+    assert agent_job["exit_code"] == 0
+    assert agent_job["output_failed"] == 1
+    assert formatter_job["status"] == "failed"
+
+    plan, _ = await decide_resume(store, template=template, prev_turn=t1_row, new_turn_id="t2")
+    assert plan is not None
+    assert plan.start_step == "b"
+
+    await make_turn(
+        store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
+    )
+    runner2 = FakeRunner(store)
+    runner2.script("b", (["B 的输出"], "completed"))
+    runner2.script("b__formatter", (["正在提取"], "completed"))
+    runner2.script("c", (["C 的输出"], "completed"))
+    engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, submit_grace_seconds=0)
+    runner2.on_submit = engine2.resolve_output_submit
+    runner2.submit_value = "提取结果"
+    await engine2.run_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    t2_row = await store.get_turn("t2")
+    assert t2_row is not None and t2_row["status"] == "completed"
+    # The agent slot and its formatter slot run; the completed step a is not rerun
+    assert [step for step, _ in runner2.prompts] == ["b", "b__formatter", "c"]

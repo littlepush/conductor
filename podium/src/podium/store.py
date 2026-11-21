@@ -115,6 +115,7 @@ JOB_UPDATABLE_COLUMNS = frozenset(
         "wait_kind",
         "waiting_request_json",
         "inputs_json",
+        "output_failed",
     }
 )
 

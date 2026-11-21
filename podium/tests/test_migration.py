@@ -1179,7 +1179,7 @@ CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
     await migrated.connect()
     try:
         await migrated.init_schema()
-        assert await read_schema_version(path) == SCHEMA_VERSION == 28
+        assert await read_schema_version(path) == SCHEMA_VERSION
         assert {"input_source", "original_requirement_turn_id"} <= set(
             await _columns(migrated.connection, "turns")
         )
@@ -1240,6 +1240,55 @@ CREATE INDEX IF NOT EXISTS idx_turn_startup_paths_turn
         queued = await store.get_queued_task("qu_new")
         assert queued is not None
         assert queued["input_source"] == "system"
+        await migrated.init_schema()
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.asyncio
+async def test_v29_migration_adds_output_failed(tmp_path: Path) -> None:
+    """v28 -> v29 adds jobs.output_failed (Issue #282); existing rows read as not failed."""
+    path = tmp_path / "v28.db"
+
+    schema_v28 = _SCHEMA_SQL
+    current = """    -- and on rows written before this schema.
+    step_type          TEXT,
+    -- schema v29: the step's output processing (structured extraction and the
+    -- structured artifact writes) did not complete after the agent finished.
+    -- 1 = failed, 0 / unset = not failed. Written once at the failure location
+    -- in the engine; the agent's own successful exit (status / stop_reason /
+    -- exit_code) stays unchanged. The resume judgment reads this flag: such a
+    -- job does not count as the step's goal being reached.
+    output_failed      INTEGER NOT NULL DEFAULT 0
+"""
+    previous = """    -- and on rows written before this schema.
+    step_type          TEXT
+"""
+    assert schema_v28.count(current) == 1
+    schema_v28 = schema_v28.replace(current, previous, 1)
+
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(schema_v28)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '28')")
+        await conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, step_id, seq, provider, workdir,"
+            " prompt_json, status, created_at) VALUES"
+            " ('jb_old', 'tn_old', 'cs_old', 'a', 1, 'fake', '/work', '{}', 'completed', 'now')"
+        )
+        await conn.commit()
+        assert "output_failed" not in await _columns(conn, "jobs")
+
+    migrated = Database(path)
+    await migrated.connect()
+    try:
+        await migrated.init_schema()
+        assert await read_schema_version(path) == SCHEMA_VERSION == 29
+        assert "output_failed" in await _columns(migrated.connection, "jobs")
+        async with migrated.connection.execute(
+            "SELECT status, output_failed FROM jobs WHERE job_id = 'jb_old'"
+        ) as cursor:
+            assert tuple(await cursor.fetchone()) == ("completed", 0)
+        # A second startup changes nothing (idempotent)
         await migrated.init_schema()
     finally:
         await migrated.close()
