@@ -106,16 +106,11 @@ struct SessionConsoleView: View {
                 HumanRequestSheet(
                     turn: waiting.turn,
                     request: waiting.request,
-                    busy: model.busyActions.contains(.answering),
                     onSubmit: { body in
-                        Task {
-                            _ = await model.submitHumanAnswer(body, turnID: waiting.turn.turnID)
-                        }
+                        await model.submitHumanAnswer(body, turnID: waiting.turn.turnID)
                     },
                     onDecline: {
-                        Task {
-                            _ = await model.submitHumanAnswer(.decline, turnID: waiting.turn.turnID)
-                        }
+                        await model.submitHumanAnswer(.decline, turnID: waiting.turn.turnID)
                     }
                 )
             }

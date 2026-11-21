@@ -9,6 +9,9 @@ struct LiveMessage: Sendable, Equatable, Identifiable {
     /// `assistant` or `reasoning` (chunks carry no other roles).
     let role: String
     let subagent: String?
+    /// Owning job from the frame wrapper — grouping uses (sub-agent, job),
+    /// so two jobs running the same sub-agent name stay separate.
+    let jobID: String?
     var text: String
     let startedAt: String
     var appliedEventIDs: Set<String>
@@ -234,7 +237,7 @@ enum TimelineReducer {
     ) {
         switch event.event {
         case "message_chunk":
-            applyChunk(&state, event: event, frameTurnID: frameTurnID)
+            applyChunk(&state, event: event, frameTurnID: frameTurnID, frameJobID: frameJobID)
         case "tool_call":
             guard let record = ToolCallRecord.fromEventData(
                 event.dataObject, event: event, frameTurnID: frameTurnID, frameJobID: frameJobID
@@ -317,7 +320,8 @@ enum TimelineReducer {
     private static func applyChunk(
         _ state: inout TimelineState,
         event: StoredEvent,
-        frameTurnID: String
+        frameTurnID: String,
+        frameJobID: String?
     ) {
         let data = event.dataObject
         guard let messageID = data["message_id"]?.stringValue, !messageID.isEmpty else { return }
@@ -342,7 +346,7 @@ enum TimelineReducer {
             entry.liveMessages[index].appliedEventIDs.insert(event.eventID)
         } else {
             entry.liveMessages.append(LiveMessage(
-                messageID: messageID, role: role, subagent: subagent,
+                messageID: messageID, role: role, subagent: subagent, jobID: frameJobID,
                 text: text, startedAt: event.ts, appliedEventIDs: [event.eventID]
             ))
         }

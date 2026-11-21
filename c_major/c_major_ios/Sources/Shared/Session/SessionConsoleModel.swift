@@ -266,20 +266,25 @@ final class SessionConsoleModel: ObservableObject {
         do {
             let turns = try await repository.turns(sessionID: sessionID)
                 .sorted { $0.createdAt < $1.createdAt }
+            // Which turns this console already knew, captured before the
+            // fresh list lands — loadTurns below inserts every turn into
+            // the state, so a check against the state afterwards would
+            // never find a "new" turn and its jobs would stay unloaded.
+            let knownTurnIDs = Set(state.turns.keys)
             TimelineReducer.loadTurns(&state, turns)
             for turn in turns {
-                let known = state.turns[turn.turnID]
                 if turn.isTerminal {
                     // Snapshot replaces the records for turns whose end we
                     // may have missed; cheap and authoritative.
                     if let snapshot = try? await repository.snapshot(sessionID: sessionID, turnID: turn.turnID) {
                         TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
                     }
-                } else if known != nil {
+                } else if knownTurnIDs.contains(turn.turnID) {
                     await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: seqCursors[turn.turnID] ?? 0, generation: generation)
                 } else {
-                    // A turn created while offline: pull its jobs, messages
-                    // and a running replay from zero.
+                    // A turn created while offline: pull its jobs and a
+                    // running replay from zero (its messages arrive with the
+                    // session-wide messages reload below).
                     let jobs = try await repository.jobs(sessionID: sessionID, turnID: turn.turnID)
                     TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs)
                     await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: 0, generation: generation)

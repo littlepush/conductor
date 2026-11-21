@@ -40,7 +40,6 @@ final class SessionListModel: ObservableObject {
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
-    private var loadedAll = false
 
     init(server: ServerConnection, credential: PodiumCredential, session: URLSession = .shared) {
         self.server = server
@@ -96,7 +95,18 @@ final class SessionListModel: ObservableObject {
 
     /// Pull-to-refresh and notification-driven reload: page one plus the
     /// opened list.
+    /// Monotonic version for list loads. The search debounce, the
+    /// notification-triggered refetch and pull-to-refresh can overlap; only
+    /// the newest-started load may apply its result — an older response
+    /// finishing late must never overwrite fresher rows.
+    private var loadGeneration = 0
+    /// Sessions loaded through pagination only (opened-session extras that
+    /// arrived via detail fetches do not count toward it).
+    private var loadedFromPages = 0
+
     func reload() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         isLoading = true
         defer { isLoading = false }
         do {
@@ -104,10 +114,19 @@ final class SessionListModel: ObservableObject {
                 limit: Self.pageSize, offset: 0, query: effectiveQuery()
             )
             let opened = try? await repository.openedSessions()
-            apply(sessions: sessions.items, total: sessions.total, opened: opened, append: false)
-            loadedAll = sessions.items.count >= sessions.total
+            // Opened sessions are authoritative server state (api.md §4.6)
+            // and the home shows every one of them; sessions outside the
+            // fetched page are pulled individually by id.
+            let extras = await detailsForOpenedNotInPage(
+                opened: opened, loadedIDs: Set(sessions.items.map { $0.sessionID })
+            )
+            guard generation == loadGeneration else { return }
+            apply(sessions: sessions.items + extras, opened: opened, append: false)
+            total = sessions.total
+            loadedFromPages = sessions.items.count
             error = nil
         } catch {
+            guard generation == loadGeneration else { return }
             // Keep the displayed list; show the reason (design: errors do
             // not clear content).
             self.error = (error as? LocalizedError)?.errorDescription ?? "Loading the sessions failed."
@@ -117,19 +136,42 @@ final class SessionListModel: ObservableObject {
     /// Loads the next page for the "load more" control at the list bottom.
     func loadMore() async {
         guard !isLoading, !loadedAll else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
         isLoading = true
         defer { isLoading = false }
         do {
             let sessions = try await repository.listSessions(
-                limit: Self.pageSize, offset: rows.count, query: effectiveQuery()
+                limit: Self.pageSize, offset: loadedFromPages, query: effectiveQuery()
             )
-            let opened = try? await repository.openedSessions()
-            apply(sessions: sessions.items, total: sessions.total, opened: opened, append: true)
-            loadedAll = rows.count >= sessions.total
+            guard generation == loadGeneration else { return }
+            apply(sessions: sessions.items, opened: nil, append: true)
+            total = sessions.total
+            loadedFromPages += sessions.items.count
             error = nil
         } catch {
+            guard generation == loadGeneration else { return }
             self.error = (error as? LocalizedError)?.errorDescription ?? "Loading more sessions failed."
         }
+    }
+
+    private var loadedAll: Bool {
+        loadedFromPages >= total
+    }
+
+    /// Fetches the detail of every opened session the current page does not
+    /// carry, bounded to a sane maximum (opened lists are small server-side).
+    private func detailsForOpenedNotInPage(
+        opened: OpenedSessionsResponse?, loadedIDs: Set<String>
+    ) async -> [SessionItem] {
+        guard let opened, !opened.items.isEmpty else { return [] }
+        var details: [SessionItem] = []
+        for item in opened.items.prefix(50) where !loadedIDs.contains(item.sessionID) {
+            if let detail = try? await repository.sessionDetail(sessionID: item.sessionID) {
+                details.append(detail)
+            }
+        }
+        return details
     }
 
     private func effectiveQuery() -> String? {
@@ -138,9 +180,8 @@ final class SessionListModel: ObservableObject {
     }
 
     private func apply(
-        sessions: [SessionItem], total: Int, opened: OpenedSessionsResponse?, append: Bool
+        sessions: [SessionItem], opened: OpenedSessionsResponse?, append: Bool
     ) {
-        self.total = total
         var openedAtByID = [String: String]()
         var openedOrder = [String]()
         if let opened {
@@ -159,6 +200,15 @@ final class SessionListModel: ObservableObject {
             for row in rows {
                 byID[row.session.sessionID] = row.session
                 order.append(row.session.sessionID)
+                // Carry the previous opened marks over: loadMore refetches
+                // no opened list, and dropping the marks would demote
+                // opened rows into the plain section.
+                if row.openedAt != nil, openedAtByID[row.session.sessionID] == nil {
+                    openedAtByID[row.session.sessionID] = row.openedAt
+                    if !openedOrder.contains(row.session.sessionID) {
+                        openedOrder.append(row.session.sessionID)
+                    }
+                }
             }
         }
         for session in sessions {
@@ -178,7 +228,7 @@ final class SessionListModel: ObservableObject {
         }
         for sessionID in order where !seen.contains(sessionID) {
             guard let session = byID[sessionID] else { continue }
-            newRows.append(Row(session: session, openedAt: nil))
+            newRows.append(Row(session: session, openedAt: openedAtByID[sessionID]))
         }
         rows = newRows
     }

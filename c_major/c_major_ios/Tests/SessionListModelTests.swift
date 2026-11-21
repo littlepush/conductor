@@ -108,4 +108,99 @@ final class SessionListModelTests: XCTestCase {
         await model.reload()
         XCTAssertNotNil(model.error, "the failure is reported")
     }
+
+    /// An opened session that sits outside the fetched page must still show
+    /// on the home screen — pulled individually by id (api.md §4.6).
+    func testOpenedSessionOutsidePageAppearsViaDetail() async {
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            if path == "/api/sessions" {
+                // The page carries only cs_1.
+                return json("""
+                {"items": [
+                  {"session_id": "cs_1", "title": "First", "default_provider": "opencode",
+                   "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z",
+                   "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+                   "last_turn_status": null, "last_turn_created_at": null}
+                ], "total": 1}
+                """)
+            }
+            if path == "/api/opened-sessions" {
+                // cs_2 is opened but not in the page above.
+                return json(#"{"items": [{"session_id": "cs_2", "opened_at": "2026-11-01T12:00:00.000Z"}], "total": 1}"#)
+            }
+            if path == "/api/sessions/cs_2" {
+                return json("""
+                {"session_id": "cs_2", "title": "Second", "default_provider": null,
+                 "default_workdir": null, "created_at": "2026-11-01T11:00:00.000Z",
+                 "updated_at": "2026-11-01T11:00:00.000Z", "active_turn": null,
+                 "last_turn_status": null, "last_turn_created_at": null, "queued_count": 0}
+                """)
+            }
+            return json(#"{"error":{"code":"not_found","message":"no route"}}"#)
+        }
+        let model = makeModel()
+        await model.reload()
+        XCTAssertEqual(model.rows.first?.session.sessionID, "cs_2", "the opened session leads even outside the page")
+        XCTAssertEqual(model.rows.first?.openedAt, "2026-11-01T12:00:00.000Z")
+        XCTAssertEqual(model.rows.count, 2)
+    }
+
+    /// Two overlapping loads: the older request finishing late must never
+    /// overwrite the newer rows (review finding 6).
+    func testStaleLoadDoesNotOverwriteNewerRows() async throws {
+        var callCount = 0
+        let lock = NSLock()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            guard path == "/api/sessions" else {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+            }
+            let count = lock.withLock {
+                callCount += 1
+                return callCount
+            }
+            // The first call is slow; the second finishes first.
+            if count == 1 {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            let title = count == 1 ? "Slow stale session" : "Fast fresh session"
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = """
+            {"items": [{"session_id": "cs_\(count)", "title": "\(title)", "default_provider": null,
+              "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+              "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+              "last_turn_status": null, "last_turn_created_at": null}], "total": 1}
+            """
+            return (response, Data(body.utf8))
+        }
+        let model = makeModel()
+        let first = Task { await model.reload() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        await model.reload()
+        await first.value
+        XCTAssertEqual(model.rows.first?.session.title, "Fast fresh session", "the stale first load never applies over the newer one")
+    }
+}
+
+extension NSLock {
+    fileprivate func withLock<T>(_ body: () -> T) -> T {
+        lock()
+        defer { unlock() }
+        return body()
+    }
 }

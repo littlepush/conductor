@@ -5,16 +5,27 @@ import SwiftUI
 /// bubbles. Follows the reading-position rules from the design: while the
 /// user is at the bottom, new content keeps the view pinned there; once the
 /// user scrolls up, content stops moving and a "new messages" pill appears.
+///
+/// Bottom detection compares two measurements inside the scroll's named
+/// coordinate space (which moves with the content): the content's own
+/// bottom edge (constant per content) and the viewport's bottom edge
+/// (moves with scrolling). The gap between them is the distance from the
+/// tail — a small gap means the reader is at the bottom. Streaming text
+/// that appends to an existing bubble also counts as new content via the
+/// content signature.
 struct MessageTimelineView: View {
     let state: TimelineState
     let collapsedGroups: Set<String>
     let onToggleGroup: (String) -> Void
 
-    /// Fires when new content arrives while the user is reading above the
-    /// bottom; the view shows the pill and stops following.
+    /// Gap below which the reader counts as sitting on the tail.
+    private static let bottomThreshold: CGFloat = 240
+
+    @State private var contentBottomY: CGFloat = 0
+    @State private var viewportBottomY: CGFloat = 0
     @State private var isNearBottom = true
     @State private var unreadTail = false
-    @State private var lastRowCount = 0
+    @State private var lastContentSignature = 0
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -36,6 +47,16 @@ struct MessageTimelineView: View {
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 8)
+                // The content's bottom edge: measured inside the named space,
+                // so it reports the content height, not the viewport.
+                .background(
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: TimelineContentBottomKey.self,
+                            value: geometry.frame(in: .named("timeline")).maxY
+                        )
+                    }
+                )
             }
             .coordinateSpace(name: "timeline")
             .overlay(alignment: .bottom) {
@@ -57,23 +78,28 @@ struct MessageTimelineView: View {
                 }
             }
             .onDisappear { unreadTail = false }
+            // The viewport's bottom edge: the ScrollView's frame measured in
+            // the content-anchored space moves with scrolling.
             .background(
                 GeometryReader { geometry in
                     Color.clear.preference(
-                        key: TimelineBottomKey.self,
+                        key: TimelineViewportBottomKey.self,
                         value: geometry.frame(in: .named("timeline")).maxY
                     )
                 }
             )
-            .onPreferenceChange(TimelineBottomKey.self) { bottomY in
-                // Distance from the viewport bottom: a small value means the
-                // reader is at the tail. Above it, stop following.
-                isNearBottom = bottomY < UIScreen.main.bounds.height * 1.2
-                if isNearBottom {
-                    unreadTail = false
-                }
+            .onPreferenceChange(TimelineContentBottomKey.self) { value in
+                contentBottomY = value
+                recomputeFollow()
             }
-            .onChange(of: totalRowCount) {
+            .onPreferenceChange(TimelineViewportBottomKey.self) { value in
+                viewportBottomY = value
+                recomputeFollow()
+            }
+            .onChange(of: contentSignature) { signature in
+                // Streaming appends change the signature without adding rows.
+                guard signature != lastContentSignature else { return }
+                lastContentSignature = signature
                 if !isNearBottom {
                     unreadTail = true
                 }
@@ -81,8 +107,31 @@ struct MessageTimelineView: View {
         }
     }
 
-    private var totalRowCount: Int {
-        state.turns.values.reduce(0) { $0 + $1.messages.count + $1.liveMessages.count + $1.toolCalls.count + $1.humanRequests.count }
+    private func recomputeFollow() {
+        let gap = contentBottomY - viewportBottomY
+        isNearBottom = gap < Self.bottomThreshold
+        if isNearBottom {
+            unreadTail = false
+        }
+    }
+
+    /// Rows plus text volume: grows when rows arrive AND when streaming
+    /// text appends to an existing bubble, so long outputs raise the pill
+    /// while the user reads above.
+    private var contentSignature: Int {
+        var rows = 0
+        var textVolume = 0
+        for entry in state.turns.values {
+            rows += entry.messages.count + entry.liveMessages.count
+                + entry.toolCalls.count + entry.humanRequests.count
+            for message in entry.messages {
+                textVolume += message.text.count
+            }
+            for live in entry.liveMessages {
+                textVolume += live.text.count
+            }
+        }
+        return rows * 1_000_000 + textVolume
     }
 
     // MARK: - Turn section
@@ -106,7 +155,7 @@ struct MessageTimelineView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: collapsedGroups.contains(key) ? "chevron.right" : "chevron.down")
                                     .font(.caption.weight(.semibold))
-                                Text(group.subagent ?? "Sub-agent")
+                                Text(group.displayName)
                                     .font(.subheadline.weight(.semibold))
                                 Text("\(group.rows.count) items")
                                     .font(.caption)
@@ -153,8 +202,17 @@ struct MessageTimelineView: View {
     }
 }
 
-/// Reports the y position of the timeline tail for the follow behavior.
-private struct TimelineBottomKey: PreferenceKey {
+/// Reports the content's own bottom edge inside the scroll coordinate space.
+private struct TimelineContentBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Reports the viewport's bottom edge inside the scroll coordinate space —
+/// this value moves as the user scrolls.
+private struct TimelineViewportBottomKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())

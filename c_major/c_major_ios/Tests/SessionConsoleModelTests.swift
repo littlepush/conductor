@@ -279,4 +279,99 @@ final class SessionConsoleModelTests: XCTestCase {
         // A real cancel returns 202 and the state waits for the frame.
         model.stop()
     }
+
+    func testSubmitHumanAnswerFailureReturnsFalseAndUnlocks() async throws {
+        installHistoryHandler()
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_done/human-input" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 409, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"error":{"code":"not_waiting","message":"already handled"}}"#.utf8))
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.turns["tn_done"] != nil }
+        let success = await model.submitHumanAnswer(.text("late answer"), turnID: "tn_done")
+        XCTAssertFalse(success, "a rejected submission reports failure so the UI keeps the sheet open")
+        XCTAssertTrue(model.busyActions.isEmpty, "the answering lock releases after the failure")
+        model.stop()
+    }
+
+    /// A turn created while offline: the reconnect must treat it as new and
+    /// load its jobs — the review found the known-check always passed
+    /// because the fresh list had already been written into the state.
+    func testReconnectLoadsJobsForTurnsCreatedWhileOffline() async throws {
+        installHistoryHandler()
+        let runningTurnFrame = #"{"frame":"turn","turn_id":"tn_run","turn":{"turn_id":"tn_run","session_id":"cs_1","provider":"opencode","agent":null,"thought_level":null,"model":null,"workdir":"/tmp","status":"running","stop_reason":null,"error_code":null,"error_message":null,"created_at":"2026-11-01T10:05:00.000Z","started_at":null,"finished_at":null,"usage":null,"response":null,"resumed_from":null,"wait_kind":null,"waiting_request":null,"steps_total":1}}"#
+        var turnsCallCount = 0
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/sessions/cs_1/turns" {
+                turnsCallCount += 1
+                // Second fetch happens on the reconnect: a new turn exists.
+                let includesNew = turnsCallCount >= 2
+                let newTurn = """
+                ,{"turn_id": "tn_new", "session_id": "cs_1", "provider": "opencode", "agent": null, "thought_level": null, "model": null, "workdir": "/tmp", "status": "running", "stop_reason": null, "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "usage": null, "response": null, "resumed_from": null, "wait_kind": null, "waiting_request": null, "steps_total": 1}
+                """
+                let items = "[{\"turn_id\": \"tn_run\", \"session_id\": \"cs_1\", \"provider\": \"opencode\", \"agent\": null, \"thought_level\": null, \"model\": null, \"workdir\": \"/tmp\", \"status\": \"running\", \"stop_reason\": null, \"error_code\": null, \"error_message\": null, \"created_at\": \"2026-11-01T10:05:00.000Z\", \"started_at\": null, \"finished_at\": null, \"usage\": null, \"response\": null, \"resumed_from\": null, \"wait_kind\": null, \"waiting_request\": null, \"steps_total\": 1}\(includesNew ? newTurn : "")]"
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data("{\"items\": \(items), \"total\": \(includesNew ? 2 : 1)}".utf8))
+            }
+            if path == "/api/sessions/cs_1/turns/tn_new/jobs" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [{"job_id": "jb_new", "turn_id": "tn_new", "session_id": "cs_1", "kind": "step", "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null, "status": "waiting_human", "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "wait_kind": "declared", "waiting_request": {"kind": "input", "title": "Notes?", "description": "", "options": []}, "step_type": "human"}], "total": 1}"#.utf8))
+            }
+            if path == "/api/sessions/cs_1/turns/tn_new/events" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": []}"#.utf8))
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [
+            [
+                #"{"frame":"hello","version":"p","protocol":1}"#,
+                #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+                runningTurnFrame,
+                "", // drop
+            ],
+            [
+                #"{"frame":"hello","version":"p","protocol":1}"#,
+                #"{"frame":"sub_ack","sub_id":"s2","scope":{"session_id":"cs_1"}}"#,
+            ],
+        ])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.turns["tn_run"] != nil }
+        // Reconnect happens after the drop; tn_new appears with its jobs.
+        try await waitUntil(timeout: 10) { model.state.turns["tn_new"]?.jobs.isEmpty == false }
+        let newEntry = try XCTUnwrap(model.state.turns["tn_new"])
+        XCTAssertEqual(newEntry.jobs.first?.jobID, "jb_new")
+        XCTAssertEqual(newEntry.turn.waitKind, "declared", "the waiting state of the offline-created turn is present")
+        model.stop()
+    }
 }

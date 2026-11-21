@@ -35,6 +35,17 @@ enum ConsoleRow: Identifiable, Equatable {
         }
     }
 
+    /// The owning job where the row carries one (nil otherwise).
+    var jobID: String? {
+        switch self {
+        case .message(let message): return message.jobID
+        case .live(let live): return live.jobID
+        case .tool(let tool): return tool.jobID
+        case .humanRequest(let request, _): return request.jobID
+        case .finalResponse: return nil
+        }
+    }
+
     /// Sort key: ISO 8601 UTC strings compare chronologically as strings.
     var sortTime: String {
         switch self {
@@ -47,26 +58,29 @@ enum ConsoleRow: Identifiable, Equatable {
     }
 }
 
-/// One sub-agent group within a turn: the main agent's rows first (always
-/// expanded), then one collapsible group per sub-agent in first-appearance
-/// order (design §3.2: same-sub-agent output forms an expandable group).
+/// One collapsible group of the same sub-agent execution within a turn.
+/// The key is (sub-agent, job): the design (§3.2) groups "同一子代理" outputs
+/// by `job_id` and `subagent`, so two jobs running the same sub-agent name
+/// keep separate groups with separate expansion states. The main agent's
+/// rows stay in one leading group.
 struct SubagentGroup: Identifiable, Equatable {
     /// Nil = main agent.
     let subagent: String?
+    let jobID: String?
     let rows: [ConsoleRow]
+    /// The header label: the sub-agent name, suffixed with the job tail
+    /// only when the same name runs in more than one group of this turn.
+    let displayName: String
 
-    var id: String { subagent ?? "(main)" }
     var isMain: Bool { subagent == nil }
+
+    var id: String { "\(subagent ?? "(main)")|\(jobID ?? "-")" }
 }
 
 /// Builds the per-turn display rows from the timeline entry. Pure and
 /// deterministic so both device containers render identically.
 enum ConsoleRowBuilder {
     static func rows(for entry: TurnEntry) -> [ConsoleRow] {
-        var rows: [ConsoleRow] = []
-        // Closed messages ordered by the server id; the streaming
-        // aggregations slot in by their start time so in-progress text
-        // stays readable next to what came before it.
         let messages = entry.messages.map(ConsoleRow.message)
         let live = entry.liveMessages.map(ConsoleRow.live)
         let tools = entry.toolCalls.map(ConsoleRow.tool)
@@ -90,33 +104,51 @@ enum ConsoleRowBuilder {
             if ta != tb { return ta < tb }
             return a.id < b.id
         }
-        rows = all
-        return rows
+        return all
     }
 
-    /// Groups rows by sub-agent, preserving row order inside each group.
+    /// Groups rows by (sub-agent, job), preserving row order inside each
+    /// group and first-appearance order across groups; the main agent's
+    /// group leads even when a sub-agent spoke first.
     static func groups(for entry: TurnEntry) -> [SubagentGroup] {
         let rows = rows(for: entry)
-        var groups: [SubagentGroup] = []
-        var indexBySubagent = [String?: Int]()
+        var buckets: [(key: String, subagent: String?, jobID: String?, rows: [ConsoleRow])] = []
+        var indexByKey = [String: Int]()
         for row in rows {
-            if let index = indexBySubagent[row.subagent] {
-                let group = groups[index]
-                groups[index] = SubagentGroup(subagent: group.subagent, rows: group.rows + [row])
+            let key = "\(row.subagent ?? "(main)")|\(row.jobID ?? "-")"
+            if let index = indexByKey[key] {
+                buckets[index].rows.append(row)
             } else {
-                indexBySubagent[row.subagent] = groups.count
-                groups.append(SubagentGroup(subagent: row.subagent, rows: [row]))
+                indexByKey[key] = buckets.count
+                buckets.append((key, row.subagent, row.jobID, [row]))
             }
         }
-        // The main agent's group leads even when a sub-agent spoke first.
-        groups.sort { a, b in
-            if a.isMain != b.isMain { return a.isMain }
-            return false
+        // Count groups per sub-agent name to decide the header disambiguation.
+        var groupsPerName = [String: Int]()
+        for bucket in buckets {
+            guard let name = bucket.subagent else { continue }
+            groupsPerName[name, default: 0] += 1
         }
-        return groups
+        var groups = buckets.map { bucket in
+            let name = bucket.subagent ?? "Main agent"
+            var displayName = bucket.subagent ?? name
+            if let subagent = bucket.subagent, groupsPerName[subagent] ?? 0 > 1 {
+                let jobTail = String((bucket.jobID ?? "").suffix(6))
+                displayName = jobTail.isEmpty ? subagent : "\(subagent) · \(jobTail)"
+            }
+            return SubagentGroup(
+                subagent: bucket.subagent, jobID: bucket.jobID,
+                rows: bucket.rows, displayName: displayName
+            )
+        }
+        // The main agent's group leads; the rest keep first-appearance order
+        // (a partition, not a full sort).
+        let main = groups.filter { $0.isMain }
+        let rest = groups.filter { !$0.isMain }
+        return main + rest
     }
 
-    /// Collapse key for one group ("turn::subagent").
+    /// Collapse key for one group ("turn::group").
     static func collapseKey(turnID: String, group: SubagentGroup) -> String {
         "\(turnID)::\(group.id)"
     }

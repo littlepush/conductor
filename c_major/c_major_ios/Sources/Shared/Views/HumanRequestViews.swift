@@ -78,18 +78,26 @@ struct HumanRequestBanner: View {
 /// The full answer page for agent questions: per-question entries (api.md
 /// §4.2f), single or multi select with option descriptions, per-question
 /// free text, decline, and the single-question free-text answer path.
+///
+/// Submit and decline wait for the request result: the page closes only on
+/// success, so a failed submission keeps every selection and typed text for
+/// a retry (design: errors never clear unsubmitted input).
 struct HumanRequestSheet: View {
     let turn: Turn
     let request: WaitingRequest
-    let busy: Bool
-    let onSubmit: (PublishModels.HumanInputBody) -> Void
-    let onDecline: () -> Void
+    let onSubmit: (PublishModels.HumanInputBody) async -> Bool
+    let onDecline: () async -> Bool
     @Environment(\.dismiss) private var dismiss
 
     /// Selected options per question index (single questions hold one).
     @State private var selections: [Set<String>] = []
     /// Free-text per question (and the single-question answer text).
     @State private var texts: [String] = []
+    /// True while a submit or decline request is in flight; the buttons
+    /// lock so one tap sends one request.
+    @State private var isSubmitting = false
+    /// Failure reason from the last submission, shown inline.
+    @State private var submitError: String?
 
     var body: some View {
         NavigationStack {
@@ -113,14 +121,21 @@ struct HumanRequestSheet: View {
                         }
                     }
                 }
+                if let submitError {
+                    Section {
+                        Label(submitError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
                 if request.kind == "question" {
                     Section {
                         Button(role: .destructive) {
-                            onDecline()
-                            dismiss()
+                            Task { await decline() }
                         } label: {
                             Label("Decline — continue with the recommended answer", systemImage: "hand.raised")
                         }
+                        .disabled(isSubmitting)
                     } footer: {
                         Text("Declining tells the agent to proceed with its recommended answer.")
                     }
@@ -134,10 +149,9 @@ struct HumanRequestSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Submit") {
-                        onSubmit(buildBody())
-                        dismiss()
+                        Task { await submit() }
                     }
-                    .disabled(busy || !isComplete)
+                    .disabled(isSubmitting || !isComplete)
                 }
             }
             .onAppear {
@@ -148,6 +162,32 @@ struct HumanRequestSheet: View {
                     texts = questions.map { _ in "" }
                 }
             }
+        }
+    }
+
+    private func submit() async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let success = await onSubmit(buildBody())
+        if success {
+            dismiss()
+        } else {
+            // Keep every selection and text; the console surfaces the
+            // server's reason in its own bar as well.
+            submitError = "The answer was not accepted. Your entries are kept — try again."
+        }
+    }
+
+    private func decline() async {
+        guard !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let success = await onDecline()
+        if success {
+            dismiss()
+        } else {
+            submitError = "Declining did not go through. Try again."
         }
     }
 

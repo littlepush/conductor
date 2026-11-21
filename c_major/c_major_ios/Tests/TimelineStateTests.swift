@@ -236,6 +236,40 @@ final class TimelineStateTests: XCTestCase {
 
     // MARK: - Rows and grouping
 
+    /// The design groups sub-agent output by `job_id` and `subagent`: two
+    /// jobs running the same sub-agent name stay in separate groups so each
+    /// keeps its own expansion state (review finding 5).
+    func testSameSubagentNameInDifferentJobsFormsSeparateGroups() {
+        var state = TimelineState()
+        state.turns["tn_2"] = TurnEntry(turn: Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.upsertMessage(&state, Fixtures.messageItem(id: 2, text: "scout run one", subagent: "scout", turnID: "tn_2"))
+        // Give the two messages different jobs through the job field.
+        let second = Fixtures.messageItem(id: 3, text: "scout run two", subagent: "scout", turnID: "tn_2")
+        let withJob = MessageItem(
+            id: second.id, turnID: second.turnID, sessionID: second.sessionID,
+            messageID: second.messageID, role: second.role, subagent: second.subagent,
+            origin: second.origin, content: second.content, text: second.text,
+            startedAt: second.startedAt, endedAt: nil, jobID: "jb_2", requestID: nil
+        )
+        TimelineReducer.upsertMessage(&state, withJob)
+        let groups = ConsoleRowBuilder.groups(for: state.turns["tn_2"]!)
+        let scoutGroups = groups.filter { $0.subagent == "scout" }
+        XCTAssertEqual(scoutGroups.count, 2, "same name, different jobs -> separate groups")
+        XCTAssertEqual(Set(scoutGroups.map { $0.jobID }), [nil, "jb_2"])
+        XCTAssertTrue(scoutGroups.contains { $0.displayName.contains("jb_2") || $0.displayName.contains("scout") })
+    }
+
+    func testChunkEventRecordsOwningJobForGrouping() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(seq: 1, eventID: "c1", messageID: "mA", text: "Hi", subagent: "scout"),
+            frameTurnID: "tn_2", frameJobID: "jb_scout"
+        )
+        let live = state.turns["tn_2"]?.liveMessages.first
+        XCTAssertEqual(live?.jobID, "jb_scout", "the streaming bubble keeps its job for grouping")
+    }
+
     func testSubagentGroupsKeepMainFirstAndPreserveOrder() {
         let entry = TurnEntry(turn: Fixtures.runningTurn(id: "tn_2"))
         var state = TimelineState()

@@ -226,23 +226,41 @@ final class ComposerModel: ObservableObject {
     // MARK: - Send
 
     /// Sends the draft as a new turn (or queues it — the server decides).
-    /// Success clears the sent content and closes AUTO CHOOSE; failure
-    /// keeps the complete draft and attachments (design §3.4).
+    /// Success clears exactly the sent content and closes AUTO CHOOSE;
+    /// failure keeps the complete draft and attachments (design §3.4).
+    ///
+    /// The request does not lock the text field: anything the user types or
+    /// attaches while it is in flight is newer, unsent input and must
+    /// survive the success cleanup. Only the snapshot taken at send time is
+    /// treated as "sent content".
     func send() async {
         guard !isSending, let console else { return }
         isSending = true
         defer { isSending = false }
+        // Snapshot: what this send carries.
+        let sentDraft = draft
+        let sentAttachmentIDs = Set(sentDraft.attachments.map { $0.id })
         do {
-            let body = try PublishBodyBuilder.buildForExistingSession(draft)
+            let body = try PublishBodyBuilder.buildForExistingSession(sentDraft)
             persistNow()
             let success = await console.publish(body)
             if success {
+                // The store clears the sent text, attachments (files
+                // included) and AUTO CHOOSE — operating on the persisted
+                // draft, which is the snapshot above.
                 draftStore.clearAfterSend(
                     serverID: server.id, sessionKey: sessionKey, wasBlankDraft: false
                 )
-                // Rebind to the cleared draft without re-persisting a
-                // non-draft; the save above already removed attachments.
-                draft = draftStore.draft(serverID: server.id, sessionKey: sessionKey)
+                // Then re-apply whatever the user changed during the flight.
+                var kept = draft
+                if kept.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == sentDraft.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    kept.text = ""
+                }
+                kept.attachments.removeAll { sentAttachmentIDs.contains($0.id) }
+                kept.autoChooseEnabled = false
+                draft = kept
+                try? draftStore.save(serverID: server.id, sessionKey: sessionKey, kept)
             }
         } catch {
             console.reportActionError((error as? LocalizedError)?.errorDescription)
