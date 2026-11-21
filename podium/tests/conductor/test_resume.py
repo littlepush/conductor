@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
+from podium.conductor import artifacts as artifacts_mod
 from podium.conductor.engine import Engine
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.llm_extract import ExtractOutcome
@@ -932,8 +933,8 @@ class FakeRunner:
             outcome = await self._execute_once(ctx)
         return outcome
 
-    async def _execute_once(self, ctx):
-        step_id = ctx.conversation or "_main"
+    async def _execute_once(self, ctx, key: str | None = None):
+        step_id = key if key is not None else (ctx.conversation or "_main")
         rounds = self.scripts.get(step_id) or []
         texts, status = rounds.pop(0) if rounds else ([], "completed")
         prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
@@ -972,6 +973,26 @@ class FakeRunner:
                 ctx.job_id, status=status, exit_code=0, finished_at=now_ts()
             )
         return JobOutcome(status=status)
+
+
+class StepKeyedRunner(FakeRunner):
+    """Scripts keyed by the job row's step id: sub-template child steps run under
+    namespaced ids with hashed conversation slots, so the slot cannot key the
+    scripts; the job row is authoritative."""
+
+    async def run_job(self, ctx, *, retry_decider=None):
+        row = await self.store.get_job(ctx.job_id)
+        key = str(row["step_id"]) if row else (ctx.conversation or "_main")
+        outcome = await self._execute_once(ctx, key)
+        while (
+            retry_decider is not None
+            and outcome.status == "completed"
+            and ctx.format_retry_count < 2
+            and await retry_decider(ctx)
+        ):
+            ctx.format_retry_count += 1
+            outcome = await self._execute_once(ctx, key)
+        return outcome
 
 
 @pytest.mark.asyncio
@@ -1351,7 +1372,9 @@ async def test_decide_resume_output_format_error_without_flag_is_unavailable(sto
 
 
 def make_sub_template_with_child_tail() -> dict:
-    """A parent whose sub-template call has a three-child chain (write -> review -> wrap)."""
+    """A parent whose sub-template call has a three-child chain (write -> review -> wrap);
+    review declares one structured output entry, so its completion runs the extraction
+    that can fail after the agent finished."""
     return {
         "name": "sub-output-failed",
         "entry": "develop",
@@ -1372,6 +1395,7 @@ def make_sub_template_with_child_tail() -> dict:
                         "review": {
                             "provider": "fake",
                             "config": "Review",
+                            "outputs": [{"name": "result", "format": {"type": "string"}}],
                             "routing": [{"when": True, "to": "wrap"}],
                         },
                         "wrap": {"provider": "fake", "config": "Wrap"},
@@ -1385,22 +1409,132 @@ def make_sub_template_with_child_tail() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_sub_template_child_output_failed_is_disconnected(store) -> None:
-    """The output processing of a sub-template child step failed: the resume re-enters that child
-    step (the call, its inputs and its conversation are inherited); the parent call is not rebuilt
-    and no duplicate sub-template call is created."""
+async def test_engine_sub_template_child_output_failure_resumes_inside_the_call(
+    store, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """The output processing of a sub-template child step failed after the agent finished: the
+    next input resumes inside the same call from that child step (Issue #282) — the finished
+    child does not re-run, the resumed review keeps the original conversation slot, and no
+    duplicate sub-template call is created."""
     await make_session(store)
     template = make_sub_template_with_child_tail()
-    prev = await make_turn(store, "t1", template=template, error_code="output_format_error")
-    await add_job(store, "t1", step_id="develop", seq=1, status="completed")
-    await add_job(store, "t1", step_id="develop#1#write", seq=2, status="completed")
-    await add_job(
-        store, "t1", step_id="develop#1#review", seq=3, status="completed", output_failed=True
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "llm.json").write_text(
+        json.dumps({"base_url": "https://llm.example.com/v1", "model": "test-model"}),
+        encoding="utf-8",
     )
-    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+
+    async def failing_extract(config, format_spec, response_text):
+        return ExtractOutcome(value=None, error="http: request failed (HTTP network error)")
+
+    monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", failing_extract)
+
+    await store.insert_turn(
+        turn_id="t1",
+        session_id="cs_r",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="sub-output-failed",
+        template_json=dumps_deep(template),
+    )
+    runner = StepKeyedRunner(store)
+    # The parent step is the entry step (no activation entered it yet), so the
+    # first call's ordinal is 0 and the child ids are develop#0#*
+    runner.script("develop#0#write", (["已写好"], "completed"))
+    runner.script("develop#0#review", (["已评审"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
+    await engine.run_turn(
+        turn_id="t1",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "旧输入"}],
+        default_provider="fake",
+    )
+    t1_row = await store.get_turn("t1")
+    assert t1_row is not None and t1_row["status"] == "failed"
+    assert t1_row["error_code"] == "output_format_error"
+    jobs1 = await store.list_jobs_by_turn("t1")
+    review1 = next(job for job in jobs1 if job["step_id"] == "develop#0#review")
+    # The agent finished successfully; only the output flag records the failure
+    assert review1["status"] == "completed"
+    assert review1["exit_code"] == 0
+    assert review1["output_failed"] == 1
+
+    plan, reason = await decide_resume(store, template=template, prev_turn=t1_row, new_turn_id="t2")
     assert plan is not None, reason
-    assert plan.start_step == "develop#1#review"
+    assert plan.start_step == "develop#0#review"
     assert plan.extra_starts == []
+
+    async def ok_extract(config, format_spec, response_text):
+        return ExtractOutcome(value="提取结果", error=None)
+
+    monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", ok_extract)
+
+    await store.insert_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="sub-output-failed",
+        template_json=dumps_deep(plan.template),
+        resumed_from="t1",
+    )
+    runner2 = StepKeyedRunner(store)
+    runner2.script("develop#0#review", (["已评审"], "completed"))
+    runner2.script("develop#0#wrap", (["已收尾"], "completed"))
+    runner2.script("done", (["全部完成"], "completed"))
+    engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
+    await engine2.run_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        template=plan.template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    t2_row = await store.get_turn("t2")
+    assert t2_row is not None and t2_row["status"] == "completed"
+    assert t2_row["resumed_from"] == "t1"
+    # The finished child does not re-run; the resumed review, the call's last child and
+    # the flow's next step run, in that order
+    assert [step for step, _ in runner2.prompts] == [
+        "develop#0#review",
+        "develop#0#wrap",
+        "done",
+    ]
+    jobs2 = await store.list_jobs_by_turn("t2")
+    step_ids = [job["step_id"] for job in jobs2]
+    # No second call at the same parent position anywhere on the continuation
+    assert not any(step_id.startswith("develop#1#") for step_id in step_ids)
+    review2 = next(job for job in jobs2 if job["step_id"] == "develop#0#review")
+    # The resumed review stays inside the original call (identical conversation slot)
+    assert review2["conversation"] == review1["conversation"]
+    assert review2["iteration"] == 2
+    # The resumed review keeps the original call's saved materials: its prompt carries
+    # this turn's input, not a rebuilt call input section
+    resumed_prompt = json.loads(review2["prompt_json"])[0]["text"]
+    assert resumed_prompt.startswith("# Current Turn Input\n新的答案")
+    assert "# Saved Call Input" not in resumed_prompt
+    # The parent call is not rebuilt: the continuation's return step completes the
+    # original call's job row (no new parent job row on the continuation turn)
+    parent_jobs2 = [job for job in jobs2 if job["step_id"] == "develop"]
+    assert parent_jobs2 == []
+    jobs1_after = await store.list_jobs_by_turn("t1")
+    parent1 = next(job for job in jobs1_after if job["step_id"] == "develop")
+    assert parent1["status"] == "completed"
 
 
 def make_output_template() -> dict:
@@ -1579,3 +1713,80 @@ async def test_engine_formatter_job_failure_marks_job_and_resumes(store) -> None
     assert t2_row is not None and t2_row["status"] == "completed"
     # The agent slot and its formatter slot run; the completed step a is not rerun
     assert [step for step, _ in runner2.prompts] == ["b", "b__formatter", "c"]
+
+
+@pytest.mark.asyncio
+async def test_engine_structured_artifact_overflow_marks_job_and_resumes(
+    store, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """The entry's structured artifact write failing with an overflow records output_failed on
+    the completed job too (that structured write did not complete, so the goal was not reached);
+    the resume continues from the step even though the turn's failure code is artifact_overflow."""
+    await make_session(store)
+    template = make_output_template()
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "llm.json").write_text(
+        json.dumps({"base_url": "https://llm.example.com/v1", "model": "test-model"}),
+        encoding="utf-8",
+    )
+
+    async def big_extract(config, format_spec, response_text):
+        return ExtractOutcome(value="x" * 100, error=None)
+
+    monkeypatch.setattr("podium.conductor.engine.extract_via_tool_call", big_extract)
+
+    # A 20-byte artifact limit: the small agent messages still write, the 100-byte
+    # extracted value overflows exactly at the entry's structured artifact write
+    artifacts_mod.configure_artifact_byte_limit(20)
+    try:
+        await make_turn(store, "t1", template=template, status="pending", error_code=None)
+        runner = FakeRunner(store)
+        runner.script("a", (["A 的输出"], "completed"))
+        runner.script("b", (["ok"], "completed"))
+        engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, home=home)
+        await engine.run_turn(
+            turn_id="t1",
+            session_id="cs_r",
+            template=template,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "旧输入"}],
+            default_provider="fake",
+        )
+        t1_row = await store.get_turn("t1")
+        assert t1_row is not None and t1_row["status"] == "failed"
+        assert t1_row["error_code"] == "artifact_overflow"
+        jobs_t1 = {job["step_id"]: job for job in await store.list_jobs_by_turn("t1")}
+        assert jobs_t1["b"]["status"] == "completed"
+        assert jobs_t1["b"]["exit_code"] == 0
+        assert jobs_t1["b"]["output_failed"] == 1
+        assert jobs_t1["a"]["output_failed"] == 0
+
+        plan, reason = await decide_resume(
+            store, template=template, prev_turn=t1_row, new_turn_id="t2"
+        )
+        assert plan is not None, reason
+        assert plan.start_step == "b"
+        assert plan.extra_starts == []
+    finally:
+        artifacts_mod.configure_artifact_byte_limit(2 * 1024 * 1024)
+
+    await make_turn(
+        store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
+    )
+    runner2 = FakeRunner(store)
+    runner2.script("b", (["ok"], "completed"))
+    runner2.script("c", (["C 的输出"], "completed"))
+    engine2 = Engine(store=store, bus=Bus(), runner=runner2, manager=None, home=home)
+    await engine2.run_turn(
+        turn_id="t2",
+        session_id="cs_r",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "新的答案"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    t2_row = await store.get_turn("t2")
+    assert t2_row is not None and t2_row["status"] == "completed"
+    assert [step for step, _ in runner2.prompts] == ["b", "c"]

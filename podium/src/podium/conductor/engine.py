@@ -3751,6 +3751,12 @@ class Engine:
                         chain_turn_ids=chain,
                     )
                 except artifacts_mod.ArtifactOverflow as exc:
+                    # The entry's structured artifact write did not complete:
+                    # the same goal-not-reached fact as a failed extraction —
+                    # record the flag here too, or the completed job would
+                    # still read as a reached goal at the next resume (the
+                    # turn keeps its artifact_overflow failure code)
+                    await self._store.update_job(job_id, output_failed=1)
                     return _fail_result("artifact_overflow", str(exc))
             if extracted:
                 extracted_output = extracted
