@@ -11,7 +11,32 @@ final class WSFrameTests: XCTestCase {
         let frame = WSFrame.decode(
             #"{"frame":"sub_ack","sub_id":"sub_01j","scope":{"server":true}}"#
         )
-        XCTAssertEqual(frame, .subAck(subID: "sub_01j", scopeDescription: "server"))
+        XCTAssertEqual(frame, .subAck(subID: "sub_01j", scope: .server))
+    }
+
+    func testDecodeServerScopeRequiresTrueValue() {
+        // The key alone is not the confirmation; api.md §7 documents
+        // exactly {"server": true}.
+        let frame = WSFrame.decode(
+            #"{"frame":"sub_ack","sub_id":"sub_01j","scope":{"server":false}}"#
+        )
+        XCTAssertEqual(frame, .subAck(subID: "sub_01j", scope: .other))
+    }
+
+    func testDecodeSessionAndTurnScopeAcks() {
+        XCTAssertEqual(
+            WSFrame.decode(#"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_x"}}"#),
+            .subAck(subID: "s1", scope: .session("cs_x"))
+        )
+        XCTAssertEqual(
+            WSFrame.decode(#"{"frame":"sub_ack","sub_id":"s2","scope":{"turn_id":"tn_y"}}"#),
+            .subAck(subID: "s2", scope: .turn("tn_y"))
+        )
+        XCTAssertEqual(
+            WSFrame.decode(#"{"frame":"sub_ack","sub_id":"s3"}"#),
+            .subAck(subID: "s3", scope: nil),
+            "no scope field decodes as nil, never as the server scope"
+        )
     }
 
     func testDecodePongAndError() {

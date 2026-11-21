@@ -174,4 +174,30 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.setActive(id: first.id), "setActive fails the same way")
         XCTAssertEqual(store.servers, [first])
     }
+
+    func testAddSelectsActiveInOneWrite() throws {
+        let store = ConnectionStore(directory: directory)
+        let older = try store.save(makeRecord(name: "Older"))
+        try store.setActive(id: older.id)
+
+        let added = try store.add(makeRecord(name: "New"))
+        XCTAssertEqual(store.servers.map(\.name), ["Older", "New"])
+        XCTAssertEqual(store.activeServerID, added.id, "add selects the new record as the active server")
+
+        // The selection survives a reload, proving it was persisted
+        // together with the record in the same write.
+        let reopened = ConnectionStore(directory: directory)
+        XCTAssertEqual(reopened.activeServerID, added.id)
+    }
+
+    func testAddReportsPersistenceFailureAndKeepsMemoryState() throws {
+        let store = try makeBlockedStore()
+        XCTAssertThrowsError(try store.add(makeRecord(name: "First"))) { error in
+            guard case ConnectionStore.ConnectionStoreError.persistenceFailed = error else {
+                return XCTFail("expected persistenceFailed, got \(error)")
+            }
+        }
+        XCTAssertTrue(store.servers.isEmpty)
+        XCTAssertNil(store.activeServerID, "no selection is left behind either")
+    }
 }

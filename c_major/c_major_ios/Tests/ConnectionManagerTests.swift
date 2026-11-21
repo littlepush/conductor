@@ -134,4 +134,24 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertTrue(manager.servers.isEmpty, "no record is left behind when the store cannot be written")
         XCTAssertNil(manager.credentials.read(for: record.id), "no credential is left behind either")
     }
+
+    func testDeleteFailureRestoresCredentialAndKeepsRecord() throws {
+        let record = makeRecord(authKind: .token)
+        try manager.addConnection(record, credential: "tok")
+
+        // Block the store file so the record delete fails after the
+        // credential was already removed.
+        let storeFile = directory.appendingPathComponent("connections.json")
+        try FileManager.default.removeItem(at: storeFile)
+        try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try manager.deleteConnection(id: record.id))
+        XCTAssertEqual(manager.servers.count, 1, "the original record stays when the delete fails")
+        XCTAssertEqual(manager.servers[0].id, record.id)
+        XCTAssertEqual(
+            manager.credentials.read(for: record.id),
+            "tok",
+            "the stored credential is restored, leaving the original connection usable"
+        )
+    }
 }

@@ -10,6 +10,9 @@ struct ConnectionListView: View {
     @State private var showingAddForm = false
     @State private var editingServer: ServerConnection?
     @State private var deleteCandidate: ServerConnection?
+    /// Set when delete or select fails, shown in an alert so the user can
+    /// tell the operation did not go through.
+    @State private var failureText: String?
 
     var body: some View {
         List {
@@ -65,11 +68,26 @@ struct ConnectionListView: View {
             presenting: deleteCandidate
         ) { candidate in
             Button("Delete “\(candidate.name)”?", role: .destructive) {
-                try? manager.deleteConnection(id: candidate.id)
+                do {
+                    try manager.deleteConnection(id: candidate.id)
+                } catch {
+                    failureText = error.localizedDescription
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Only this device's connection record and its stored credential are removed. Sessions on the server are not touched.")
+        }
+        .alert(
+            "The operation failed",
+            isPresented: Binding(
+                get: { failureText != nil },
+                set: { if !$0 { failureText = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failureText ?? "")
         }
         .onChange(of: manager.servers.isEmpty) { _, isEmpty in
             // Deleting the last server returns to the first-launch form;
@@ -83,7 +101,11 @@ struct ConnectionListView: View {
         let isActive = manager.activeServer?.id == server.id
         Button {
             if !isActive {
-                try? manager.selectActive(id: server.id)
+                do {
+                    try manager.selectActive(id: server.id)
+                } catch {
+                    failureText = error.localizedDescription
+                }
             }
         } label: {
             HStack {

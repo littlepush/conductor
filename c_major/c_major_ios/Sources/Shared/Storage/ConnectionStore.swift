@@ -115,6 +115,44 @@ final class ConnectionStore: ObservableObject {
     ///   the address or name rules, or `ConnectionStoreError.persistenceFailed`
     ///   when writing the store file fails (memory state stays unchanged).
     func save(_ record: ServerConnection) throws -> ServerConnection {
+        let cleaned = try validated(record)
+        var newServers = servers
+        if let index = newServers.firstIndex(where: { $0.id == cleaned.id }) {
+            newServers[index] = cleaned
+        } else {
+            newServers.append(cleaned)
+        }
+        // Write first, publish after: a failed write leaves the previous
+        // state visible instead of a record that vanishes on next launch.
+        try persist(file: StoreFile(servers: newServers, activeServerID: activeServerID))
+        servers = newServers
+        return cleaned
+    }
+
+    /// Inserts a record and selects it as the active server in one file
+    /// write, so the pair cannot be half-committed by a failure in between
+    /// (used when adding a connection). The single-write rule is why this
+    /// is not `save` + `setActive`.
+    /// - Throws: the same errors as `save`.
+    func add(_ record: ServerConnection) throws -> ServerConnection {
+        let cleaned = try validated(record)
+        var newServers = servers
+        if let index = newServers.firstIndex(where: { $0.id == cleaned.id }) {
+            newServers[index] = cleaned
+        } else {
+            newServers.append(cleaned)
+        }
+        try persist(file: StoreFile(servers: newServers, activeServerID: cleaned.id))
+        servers = newServers
+        activeServerID = cleaned.id
+        return cleaned
+    }
+
+    /// The record rules every write entry applies: address normalization,
+    /// display-name fallback, username only for Basic, and creation time at
+    /// whole-second precision (the same shape the ISO 8601 file holds, so a
+    /// record compares equal after being reloaded from disk).
+    private func validated(_ record: ServerConnection) throws -> ServerConnection {
         let normalizedBase: String
         do {
             normalizedBase = try BaseURLNormalizer.normalize(record.baseURL)
@@ -130,21 +168,7 @@ final class ConnectionStore: ObservableObject {
         if cleaned.authKind != .basic {
             cleaned.username = ""
         }
-        // The creation time is stored at whole-second precision — the same
-        // shape the ISO 8601 file holds — so a record compares equal after
-        // being reloaded from disk.
         cleaned.createdAt = Date(timeIntervalSince1970: record.createdAt.timeIntervalSince1970.rounded(.down))
-
-        var newServers = servers
-        if let index = newServers.firstIndex(where: { $0.id == cleaned.id }) {
-            newServers[index] = cleaned
-        } else {
-            newServers.append(cleaned)
-        }
-        // Write first, publish after: a failed write leaves the previous
-        // state visible instead of a record that vanishes on next launch.
-        try persist(file: StoreFile(servers: newServers, activeServerID: activeServerID))
-        servers = newServers
         return cleaned
     }
 

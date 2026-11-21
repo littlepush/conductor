@@ -27,9 +27,9 @@ struct PodiumWebSocket: Sendable {
                 let text = try await receiveText(deadline: deadline, clock: clock)
                 switch WSFrame.decode(text) {
                 case .subAck(_, let scope):
-                    guard scope == "server" else {
+                    guard scope == .server else {
                         throw PodiumAPIError.transport(
-                            "The server confirmed scope “\(scope)” instead of the required server scope."
+                            "The server did not confirm the required server scope for the subscription."
                         )
                     }
                     return

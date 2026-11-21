@@ -1,5 +1,17 @@
 import Foundation
 
+/// The scope a `sub_ack` confirms, decoded exactly as api.md §7 documents
+/// them: the server scope is `{"server": true}`; the session and turn
+/// scopes carry the respective id. Anything else — including a missing
+/// scope or `{"server": false}` — is `.other` and cannot pass as a
+/// server-scope confirmation.
+enum WSSubscriptionScope: Equatable, Sendable {
+    case server
+    case session(String)
+    case turn(String)
+    case other
+}
+
 /// Podium WebSocket frames (api.md §7). Phase 1 only interprets the
 /// handshake frames (`hello`, `sub_ack`, `pong`, `error`); data frames such
 /// as `turn`, `event`, `message` and `job` belong to later phases and are
@@ -7,9 +19,9 @@ import Foundation
 /// never break the connection.
 enum WSFrame: Equatable, Sendable {
     case hello(version: String, protocolValue: Int?)
-    /// Subscription confirmation. `scopeDescription` is "server" for a
-    /// server-scope ack, otherwise a readable rendering of the scope object.
-    case subAck(subID: String, scopeDescription: String)
+    /// Subscription confirmation. `scope` is nil when the frame carries no
+    /// scope field at all.
+    case subAck(subID: String, scope: WSSubscriptionScope?)
     case pong
     case error(code: String, message: String)
     /// Any other frame name; payload decoding comes with later phases.
@@ -30,7 +42,7 @@ enum WSFrame: Equatable, Sendable {
             return .hello(version: version ?? "", protocolValue: protocolValue)
         case "sub_ack":
             let subID = object["sub_id"] as? String ?? ""
-            return .subAck(subID: subID, scopeDescription: Self.describeScope(object["scope"]))
+            return .subAck(subID: subID, scope: decodeScope(object["scope"]))
         case "pong":
             return .pong
         case "error":
@@ -42,16 +54,22 @@ enum WSFrame: Equatable, Sendable {
         }
     }
 
-    /// api.md §7: the server-scope ack arrives as `{"server": true}`; the
-    /// session and turn scopes arrive as id objects. Rendered readably for
-    /// tests and later-phase matching.
-    private static func describeScope(_ scope: Any?) -> String {
-        guard let scope else { return "" }
-        if let flag = scope as? String { return flag }
-        if let object = scope as? [String: Any] {
-            return object.keys.sorted().joined(separator: ",")
+    /// Decodes the scope object. Only exactly `{"server": true}` counts as
+    /// the server scope — the value is checked, not just the key, so
+    /// `{"server": false}` decodes as `.other`.
+    private static func decodeScope(_ scope: Any?) -> WSSubscriptionScope? {
+        guard let scope else { return nil }
+        guard let object = scope as? [String: Any] else { return .other }
+        if object.count == 1, let flag = object["server"] as? Bool {
+            return flag ? .server : .other
         }
-        return ""
+        if let sessionID = object["session_id"] as? String {
+            return .session(sessionID)
+        }
+        if let turnID = object["turn_id"] as? String {
+            return .turn(turnID)
+        }
+        return .other
     }
 
     /// Encodes `C→S {"frame":"subscribe","scope":"server"}`.

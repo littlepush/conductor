@@ -45,24 +45,33 @@ final class ConnectionManager: ObservableObject {
     var servers: [ServerConnection] { store.servers }
     var activeServer: ServerConnection? { store.activeServer }
 
-    /// Adds a new connection and makes it the active server. The credential
-    /// is stored before the record; if the record write fails afterwards,
-    /// the freshly stored credential is removed again.
+    /// Adds a new connection and makes it the active server.
+    ///
+    /// Write order: credential first, then the record together with the
+    /// active selection in one store write. Every failure therefore leaves
+    /// the previous state untouched:
+    ///
+    /// - a credential write failure happens before anything else is written;
+    /// - a record write failure rolls the new secret back, so no unusable
+    ///   record without its credential can remain. In the unlikely event
+    ///   that the rollback delete also fails, the residue is the opposite,
+    ///   safe direction: a stored secret with no record, which no screen
+    ///   can reach or display.
     func addConnection(_ record: ServerConnection, credential: String?) throws {
-        let saved = try store.save(record)
-        if saved.authKind.needsCredential {
+        if record.authKind.needsCredential {
             guard let secret = credential, !secret.isEmpty else {
-                try? store.delete(id: saved.id)
                 throw ConnectionManagerError.missingCredential
             }
-            do {
-                try credentials.save(secret, for: saved.id)
-            } catch {
-                try? store.delete(id: saved.id)
-                throw error
-            }
+            try credentials.save(secret, for: record.id)
         }
-        try store.setActive(id: saved.id)
+        do {
+            _ = try store.add(record)
+        } catch {
+            if record.authKind.needsCredential {
+                try? credentials.delete(for: record.id)
+            }
+            throw error
+        }
     }
 
     /// Replaces an edited record. A nil or blank `credential` means "keep
@@ -90,13 +99,28 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// Deletes the Keychain entry first, then the record. A failing record
-    /// delete can therefore leave the user with a record whose credential
-    /// must be re-entered — recoverable — instead of an unreachable orphan
-    /// secret — not recoverable from the UI.
+    /// Deletes the record together with its Keychain credential. The
+    /// secret is read before deletion, so a failing record delete restores
+    /// it: on any failure the original connection stays complete and
+    /// usable, matching the "keep the original connection on failure"
+    /// requirement.
     func deleteConnection(id: UUID) throws {
-        try credentials.delete(for: id)
-        try store.delete(id: id)
+        let storedSecret = credentials.read(for: id)
+        do {
+            try credentials.delete(for: id)
+            try store.delete(id: id)
+        } catch {
+            // Put the secret back when this deletion took effect but the
+            // record delete failed. The keychain write is independent of
+            // the failed file write, so the restore itself is expected to
+            // succeed; if it did not, the residue is a record whose
+            // credential must be re-entered — recoverable through the
+            // edit form.
+            if let storedSecret, credentials.read(for: id) == nil {
+                try? credentials.save(storedSecret, for: id)
+            }
+            throw error
+        }
     }
 
     /// Selects the active server.

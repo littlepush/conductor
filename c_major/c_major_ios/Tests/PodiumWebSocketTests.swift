@@ -70,6 +70,25 @@ final class PodiumWebSocketTests: XCTestCase {
         XCTAssertEqual(transport.closeCount, 1)
     }
 
+    func testAckWithServerFalseFailsTheWait() async {
+        // {"server": false} must not pass as a server-scope confirmation.
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"sub_ack","sub_id":"sub_5","scope":{"server":false}}"#,
+        ])
+        let socket = PodiumWebSocket(transport: transport)
+        do {
+            try await socket.connectAndSubscribeServerScope(timeout: 2)
+            XCTFail("expected a server:false ack to fail the wait")
+        } catch let error as PodiumAPIError {
+            guard case .transport = error else {
+                return XCTFail("expected transport, got \(error)")
+            }
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+        XCTAssertEqual(transport.closeCount, 1)
+    }
+
     /// A transport whose send never completes, used to prove the step's
     /// deadline covers the send.
     final class HangingSendTransport: WebSocketTransport, @unchecked Sendable {
