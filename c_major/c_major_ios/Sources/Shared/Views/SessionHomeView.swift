@@ -270,9 +270,10 @@ struct SessionRowView: View {
 /// The holder owns the binding lifecycle: it follows the manager's own
 /// change notifications (so a server switch rebinds even when no view
 /// re-enters `onAppear`), forwards the list model's change notifications
-/// (so the views see row and error updates), and starts plus reloads every
+/// (so the views see row and error updates), starts plus reloads every
 /// freshly bound model (so a rebound model connects without waiting for a
-/// view-level `.task` that only runs once).
+/// view-level `.task` that only runs once), and restarts a model the page
+/// stopped on disappearing when the user comes back.
 @MainActor
 final class SessionListModelHolder: ObservableObject {
     @Published private(set) var model: SessionListModel?
@@ -316,19 +317,28 @@ final class SessionListModelHolder: ObservableObject {
 
     private func rebindIfNeeded(manager: ConnectionManager) {
         guard let server = manager.activeServer else { return }
-        guard model == nil || boundServerID != server.id else { return }
-        model?.stop()
-        let newModel = SessionListModel(
-            server: server, credential: manager.credential(for: server), session: session
-        )
-        model = newModel
-        boundServerID = server.id
-        // Row, error and status updates reach the views through this
-        // forwarding — the model is nested, so SwiftUI alone never sees it.
-        modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
+        if model == nil || boundServerID != server.id {
+            model?.stop()
+            let newModel = SessionListModel(
+                server: server, credential: manager.credential(for: server), session: session
+            )
+            model = newModel
+            boundServerID = server.id
+            // Row, error and status updates reach the views through this
+            // forwarding — the model is nested, so SwiftUI alone never sees it.
+            modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            newModel.start()
+            Task { await newModel.reload() }
+            return
         }
-        newModel.start()
-        Task { await newModel.reload() }
+        // Same server as before: make sure the model is live again. The
+        // home page stops its model on disappear, and returning must
+        // restart the subscription — otherwise list changes that happened
+        // while away never show up. `start()` is a no-op when the
+        // subscription is already running; the reload refreshes the rows.
+        model?.start()
+        Task { await model?.reload() }
     }
 }

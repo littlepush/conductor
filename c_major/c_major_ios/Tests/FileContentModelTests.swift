@@ -1,0 +1,114 @@
+import XCTest
+@testable import c_major_ios
+
+/// The file content model's reuse rules: the page reuses one model, so a
+/// read still in flight for the previous file must never land under the
+/// newly picked file.
+@MainActor
+final class FileContentModelTests: XCTestCase {
+    override func setUpWithError() throws {
+        MockURLProtocol.reset()
+    }
+
+    override func tearDownWithError() throws {
+        MockURLProtocol.reset()
+        super.tearDown()
+    }
+
+    private func makeRequest(_ name: String) -> FileRequest {
+        FileRequest(
+            source: .workdir(sessionID: "cs_1", root: "/tmp"),
+            relativePath: name,
+            displayName: name
+        )
+    }
+
+    private func makeModel(request: FileRequest) -> FileContentModel {
+        let client = PodiumClient(
+            baseURL: URL(string: "http://127.0.0.1:4099")!,
+            auth: PodiumCredential(authKind: .none),
+            session: MockURLProtocol.makeSession()
+        )
+        return FileContentModel(
+            request: request, diffText: nil, repository: SessionRepository(client: client)
+        )
+    }
+
+    private func contentBody(path: String, text: String) -> String {
+        """
+        {"path": "\(path)", "name": "\(path)", "size": 3, "binary": false,
+         "encoding": null, "lines": 1, "truncated": false, "content": "\(text)"}
+        """
+    }
+
+    func testSlowReadForThePreviousFileNeverLandsUnderTheNewFile() async throws {
+        // Pick A (a slow response), then pick B before A answers: A's late
+        // response must be dropped, B's content stays on the page.
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            if request.url?.query?.contains("path=a.txt") == true {
+                Thread.sleep(forTimeInterval: 0.3)
+                return (response, Data(self.contentBody(path: "a.txt", text: "AAA").utf8))
+            }
+            return (response, Data(self.contentBody(path: "b.txt", text: "BBB").utf8))
+        }
+        let model = makeModel(request: makeRequest("a.txt"))
+        let slowLoad = Task { await model.load() }
+
+        // A is still in flight when the user picks B.
+        try await Task.sleep(nanoseconds: 50_000_000)
+        model.reconfigure(to: makeRequest("b.txt"), newDiffText: nil)
+        await model.load()
+        XCTAssertEqual(model.textContent?.content, "BBB")
+        XCTAssertEqual(model.phase, .loaded)
+
+        // Wait out A's slow response; it must not overwrite B's content
+        // and must not turn the page back into a failure either.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        await slowLoad.value
+        XCTAssertEqual(model.textContent?.content, "BBB", "the late answer for a.txt is dropped")
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(model.request, makeRequest("b.txt"))
+    }
+
+    func testFailedReadForThePreviousFileNeverSurfacesOnTheNewFile() async throws {
+        // A fails slowly; B succeeds fast. The late failure must not put
+        // the page into the failed state for B.
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            if request.url?.query?.contains("path=a.txt") == true {
+                Thread.sleep(forTimeInterval: 0.3)
+                return (HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: "HTTP/1.1", headerFields: nil)!, Data(#"{"error":{"code":"boom","message":"late failure"}}"#.utf8))
+            }
+            return (response, Data(self.contentBody(path: "b.txt", text: "BBB").utf8))
+        }
+        let model = makeModel(request: makeRequest("a.txt"))
+        let slowLoad = Task { await model.load() }
+
+        try await Task.sleep(nanoseconds: 50_000_000)
+        model.reconfigure(to: makeRequest("b.txt"), newDiffText: nil)
+        await model.load()
+        XCTAssertEqual(model.textContent?.content, "BBB")
+        XCTAssertEqual(model.phase, .loaded)
+
+        try await Task.sleep(nanoseconds: 400_000_000)
+        await slowLoad.value
+        XCTAssertEqual(model.phase, .loaded, "the late failure for a.txt does not touch b.txt's page")
+        XCTAssertEqual(model.textContent?.content, "BBB")
+    }
+
+    func testReconfigureResetsTheModeForTheNewFile() {
+        let model = makeModel(request: makeRequest("notes.md"))
+        model.mode = .source
+        model.reconfigure(to: makeRequest("notes.md"), newDiffText: nil)
+        // A markdown target resets to its default PREVIEW mode.
+        XCTAssertEqual(model.mode, .preview)
+        XCTAssertNil(model.textContent)
+    }
+}

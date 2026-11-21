@@ -135,6 +135,32 @@ final class SessionListModelHolderTests: XCTestCase {
         firstModel.stop()
     }
 
+    func testReturningToThePageRestartsTheStoppedModel() async throws {
+        // The home page stops its model on disappear. Returning to the
+        // same server must restart the subscription and refresh the rows —
+        // list changes made while away have to show up.
+        installSessionListHandler()
+        try manager.addConnection(makeServer(name: "first"), credential: nil)
+        holder.bind(manager: manager)
+        try await waitUntil { self.holder.model != nil }
+        try await waitUntil { !MockURLProtocol.recordedRequests.isEmpty }
+
+        let model = try XCTUnwrap(holder.model)
+        // The first bind reloads twice (sessions + opened list); wait for
+        // both and let any stray tail settle before snapshotting the count.
+        try await waitUntil { MockURLProtocol.recordedRequests.count >= 2 }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        model.stop()
+        let requestsAfterStop = MockURLProtocol.recordedRequests.count
+
+        // The return: onAppear binds again to the same server.
+        holder.bind(manager: manager)
+        try await waitUntil { MockURLProtocol.recordedRequests.count > requestsAfterStop }
+        // The restarted model still works for a manual pull-to-refresh.
+        await model.reload()
+        XCTAssertNil(model.error)
+    }
+
     func testSearchBindingWritesIntoTheBoundModel() async throws {
         installSessionListHandler()
         try manager.addConnection(makeServer(name: "first"), credential: nil)
