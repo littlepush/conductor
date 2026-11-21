@@ -19,19 +19,29 @@ enum ConsoleRow: Identifiable, Equatable {
     /// replaces the live row whose (message id, role, sub-agent) triple
     /// matches the closed frame). Reading anchors saved against the live
     /// row therefore keep resolving after the message closes.
-    static func messageRowID(messageID: String, role: String, subagent: String?) -> String {
-        "msg-\(messageID)|\(role)|\(subagent ?? "-")"
+    ///
+    /// `job_id` is part of the identity: api.md §5 defines the persistent
+    /// message identity as (turn_id, job_id, message_id, role, subagent) —
+    /// different jobs may reuse the same `message_id`, so leaving it out
+    /// would give two rows one scroll anchor. Turn id travels separately
+    /// in the composite anchor (`<turnID>/<rowID>`).
+    static func messageRowID(
+        messageID: String, role: String, subagent: String?, jobID: String?
+    ) -> String {
+        "msg-\(messageID)|\(role)|\(subagent ?? "-")|\(jobID ?? "-")"
     }
 
     var id: String {
         switch self {
         case .message(let message):
             return Self.messageRowID(
-                messageID: message.messageID, role: message.role, subagent: message.subagent
+                messageID: message.messageID, role: message.role,
+                subagent: message.subagent, jobID: message.jobID
             )
         case .live(let live):
             return Self.messageRowID(
-                messageID: live.messageID, role: live.role, subagent: live.subagent
+                messageID: live.messageID, role: live.role,
+                subagent: live.subagent, jobID: live.jobID
             )
         case .tool(let tool): return "t-\(tool.toolCallID)"
         case .humanRequest(let request, _): return "hr-\(request.requestID)"
