@@ -28,10 +28,10 @@ final class FileContentModel: ObservableObject {
     @Published private(set) var textContent: FSContentResponse?
     @Published private(set) var image: UIImage?
     /// The unified diff from the edit tool the page was opened from.
-    let diffText: String?
+    private(set) var diffText: String?
     @Published var mode: Mode = .source
 
-    let request: FileRequest
+    private(set) var request: FileRequest
     private let repository: SessionRepository
 
     init(request: FileRequest, diffText: String?, repository: SessionRepository) {
@@ -77,6 +77,20 @@ final class FileContentModel: ObservableObject {
     static func initialMode(request: FileRequest) -> Mode {
         if FSImages.isMarkdownFile(request.displayName) { return .preview }
         return .source
+    }
+
+    /// Points the model at a new target: resets the loaded state and sets
+    /// the new file's default mode. The page reuses one model instance for
+    /// the whole view identity (the drawer hands over files, the tree page
+    /// hands the picked file back), and every `@Published` write here tells
+    /// the page to re-render.
+    func reconfigure(to newRequest: FileRequest, newDiffText: String?) {
+        request = newRequest
+        diffText = newDiffText
+        mode = Self.initialMode(request: newRequest)
+        textContent = nil
+        image = nil
+        phase = .loading
     }
 
     /// Loads the target. Called again by the page's retry button.

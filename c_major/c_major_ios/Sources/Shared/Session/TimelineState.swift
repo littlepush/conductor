@@ -317,13 +317,15 @@ enum TimelineReducer {
     }
 
     private static func upsertToolCall(_ state: inout TimelineState, _ record: ToolCallRecord) {
-        guard var entry = state.turns[record.turnID] else { return }
+        // Event records always carry their owning turn; without one there
+        // is no place to put the record.
+        guard let ownerID = record.turnID, var entry = state.turns[ownerID] else { return }
         if let index = entry.toolCalls.firstIndex(where: { $0.toolCallID == record.toolCallID }) {
             entry.toolCalls[index] = record
         } else {
             entry.toolCalls.append(record)
         }
-        state.turns[record.turnID] = entry
+        state.turns[ownerID] = entry
     }
 
     private static func applyChunk(
@@ -388,7 +390,9 @@ enum TimelineReducer {
     /// already provided.
     static func loadSnapshot(_ state: inout TimelineState, turnID: String, snapshot: TurnSnapshotResponse) {
         guard var entry = state.turns[turnID] else { return }
-        entry.toolCalls = snapshot.toolCalls
+        // The snapshot's tool items carry no turn id (the request path owns
+        // that knowledge) — fill it in so the records land like event ones.
+        entry.toolCalls = snapshot.toolCalls.map { $0.assigningTurnID(turnID) }
         var requests = snapshot.humanRequests.map { $0.record }
         // A live record with a closing time (set by a `human_request_closed`
         // event) beats the snapshot row, which never carries that time.

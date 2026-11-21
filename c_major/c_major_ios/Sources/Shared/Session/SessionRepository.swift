@@ -128,10 +128,11 @@ struct SessionRepository: Sendable {
     }
 
     /// One page of raw events after `afterSeq` (api.md §5). Returns the
-    /// items; the caller advances its cursor.
+    /// items; the caller advances its cursor. The REST items wrap the baton
+    /// envelope under `payload`, so they flatten into the shared shape here.
     func events(sessionID: String, turnID: String, afterSeq: Int, limit: Int = 500) async throws -> [StoredEvent] {
         struct Paged: Codable {
-            let items: [StoredEvent]
+            let items: [StoredEventItem]
         }
         let page = try await client.get(
             "/api/sessions/\(sessionID)/turns/\(turnID)/events",
@@ -140,7 +141,7 @@ struct SessionRepository: Sendable {
                 "limit": String(limit),
             ]
         ) as Paged
-        return page.items
+        return page.items.map { $0.storedEvent }
     }
 
     // MARK: - Publish and control

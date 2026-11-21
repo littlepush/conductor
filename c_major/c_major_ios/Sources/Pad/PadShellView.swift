@@ -139,6 +139,8 @@ struct PadShellView: View {
             onSelectSession(sessionID)
         }
         .onAppear {
+            // The holder starts and reloads the model it binds, and follows
+            // later server switches on its own.
             listModelHolder.bind(manager: manager)
             // Bind for a session the shell was created with (the narrow
             // window switch keeps the selection; a fresh shell instance
@@ -148,11 +150,6 @@ struct PadShellView: View {
                 sessionID: selectedSessionID,
                 services: services
             )
-        }
-        .task {
-            guard let listModel else { return }
-            listModel.start()
-            await listModel.reload()
         }
         .onChange(of: selectedSessionID) { sessionID in
             consoleHolder.bind(
@@ -169,9 +166,6 @@ struct PadShellView: View {
             consoleHolder.bind(server: manager.activeServer, sessionID: nil, services: services)
             fileDrawerTargets.removeAll()
             listModelHolder.bind(manager: manager)
-            Task { [listModel] in
-                await listModel?.reload()
-            }
         }
     }
 

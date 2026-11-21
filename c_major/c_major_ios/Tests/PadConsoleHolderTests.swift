@@ -63,6 +63,32 @@ final class PadConsoleHolderTests: XCTestCase {
         )
     }
 
+    func testConsoleModelUpdatesReachTheHolder() throws {
+        // The shell's right column reads the model through the holder. The
+        // console model is nested, so its @Published updates must be
+        // forwarded — otherwise TURN/FILES and the counts stay stale until
+        // some unrelated redraw happens to run.
+        let services = Self.makeServices()
+        let server = ServerConnection(
+            id: UUID(), name: "test", baseURL: "http://127.0.0.1:4099",
+            authKind: .none, username: "", createdAt: Date()
+        )
+        let holder = PadConsoleHolder()
+        holder.bind(server: server, sessionID: "cs_1", services: services)
+        let model = try XCTUnwrap(holder.model)
+
+        var holderNotifications = 0
+        let subscription = holder.objectWillChange.sink { _ in
+            holderNotifications += 1
+        }
+        // Any @Published write on the console model fires its notification;
+        // an action error is the cheapest deterministic one.
+        model.reportActionError("probe")
+        XCTAssertGreaterThan(holderNotifications, 0, "the model's update reaches the holder's observers")
+        subscription.cancel()
+        holder.bind(server: nil, sessionID: nil, services: services)
+    }
+
     /// A scratch-directory services object (no real Keychain or store file).
     private static func makeServices() -> AppServices {
         let directory = FileManager.default.temporaryDirectory

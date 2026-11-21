@@ -232,7 +232,7 @@ struct ConsoleBodyView: View {
         .onDisappear {
             composer.persistNow()
         }
-        .onChange(of: model.waiting?.request.requestID ?? "") {
+        .onChange(of: model.waitingKey) {
             composer.syncTakeOver(with: model)
         }
         .onChange(of: model.refillCandidate) { candidate in
@@ -298,7 +298,7 @@ struct ConsoleBodyView: View {
     /// Opens a tool call's file target: an edit call also carries its diff
     /// for the DIFF view (web S2.8 parity).
     private func openToolTarget(_ path: String, tool: ToolCallRecord) {
-        let workdir = model.state.turns[tool.turnID]?.turn.workdir ?? sessionWorkdir ?? ""
+        let workdir = tool.turnID.flatMap { model.state.turns[$0]?.turn.workdir } ?? sessionWorkdir ?? ""
         openFileTarget(
             FileRequest.path(path, workdir: workdir, sessionID: sessionID),
             diffText: FileSummary.diffText(for: tool)

@@ -328,6 +328,21 @@ final class SessionConsoleModel: ObservableObject {
         state.waitingTurnEntry.map { ($0.turn, $0.turn.waitingRequest!) }
     }
 
+    /// The waiting state's change key for view observers. Declared waits
+    /// may carry no `request_id`, and two-phase declared waits move between
+    /// `choice` and `input` — so the key folds the turn, the wait kind, the
+    /// phase and the request id together. Any of them changing (including
+    /// entering or leaving the wait) means the composer must re-sync.
+    var waitingKey: String {
+        guard let waiting else { return "" }
+        return [
+            waiting.turn.turnID,
+            waiting.turn.waitKind ?? "",
+            waiting.request.phase ?? "",
+            waiting.request.requestID ?? "",
+        ].joined(separator: "/")
+    }
+
     /// Queue depth for the header badge.
     var queueCount: Int { state.queue.count }
 

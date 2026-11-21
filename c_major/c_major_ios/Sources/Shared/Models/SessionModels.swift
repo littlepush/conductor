@@ -133,9 +133,55 @@ struct WaitingRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Turn usage summary (api.md §4.2b): provider-specific token keys; null
-/// when the agent reported nothing.
-typealias TurnUsage = [String: Double]?
+/// Turn usage summary (api.md §4.2b): provider-specific numeric token keys
+/// plus the optional `cost` object. The cost arrives as
+/// `{amount, currency}` (report-protocol-v1 §5.2) — a plain number
+/// dictionary would fail the decode, which is why the shape is typed here.
+struct TurnUsage: Codable, Equatable, Sendable {
+    /// The `cost` object when the agent reported one; nil otherwise.
+    let cost: UsageCost?
+    /// The remaining numeric keys (input tokens, output tokens, …). Keys
+    /// with non-numeric values other than `cost` are skipped, so a newer
+    /// server can add fields without breaking the decode.
+    let values: [String: Double]
+
+    struct UsageCost: Codable, Equatable, Sendable {
+        let amount: Double
+        let currency: String
+    }
+
+    /// Dynamic keys: token key names are provider-specific, so the decoder
+    /// walks whatever the server sent.
+    private struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DynamicKey.self)
+        var values: [String: Double] = [:]
+        var cost: UsageCost?
+        for key in container.allKeys {
+            if key.stringValue == "cost" {
+                cost = try container.decodeIfPresent(UsageCost.self, forKey: key)
+            } else {
+                values[key.stringValue] = try? container.decodeIfPresent(Double.self, forKey: key) ?? nil
+            }
+        }
+        self.cost = cost
+        self.values = values
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: DynamicKey.self)
+        try container.encodeIfPresent(cost, forKey: DynamicKey(stringValue: "cost")!)
+        for (name, value) in values {
+            try container.encode(value, forKey: DynamicKey(stringValue: name)!)
+        }
+    }
+}
 
 /// A turn row, fully serialized (api.md §4.2b / §5). This shape is shared
 /// by the turns list, the turn detail and the WebSocket `turn` frames.
@@ -154,7 +200,8 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
     let createdAt: String
     let startedAt: String?
     let finishedAt: String?
-    let usage: TurnUsage
+    /// Null on the wire when the agent reported nothing.
+    let usage: TurnUsage?
     let response: String?
     let resumedFrom: String?
     /// `declared` or `agent_question` while a step waits for a human.

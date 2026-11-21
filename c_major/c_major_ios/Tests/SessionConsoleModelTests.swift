@@ -184,13 +184,15 @@ final class SessionConsoleModelTests: XCTestCase {
                         url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                         headerFields: ["Content-Type": "application/json"]
                     )!
-                    return (response, Data(#"{"items": [{"seq": 1, "event_id": "e1", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "pending", "action": "read"}}]}"#.utf8))
+                    // REST items wrap the baton envelope under `payload`; the
+                    // body rides in payload.data (api.md §5).
+                    return (response, Data(#"{"items": [{"seq": 1, "event_id": "e1", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "payload": {"event_id": "e1", "event": "tool_call", "ts": "t", "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "pending", "action": "read"}}}]}"#.utf8))
                 }
                 let response = HTTPURLResponse(
                     url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                     headerFields: ["Content-Type": "application/json"]
                 )!
-                return (response, Data(#"{"items": [{"seq": 2, "event_id": "e2", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "success", "action": "read"}}]}"#.utf8))
+                return (response, Data(#"{"items": [{"seq": 2, "event_id": "e2", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "payload": {"event_id": "e2", "event": "tool_call", "ts": "t", "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "success", "action": "read"}}}]}"#.utf8))
             }
             // The turns list must include the running turn so the refill
             // loop sees it (merge keeps one copy).
@@ -372,6 +374,51 @@ final class SessionConsoleModelTests: XCTestCase {
         let newEntry = try XCTUnwrap(model.state.turns["tn_new"])
         XCTAssertEqual(newEntry.jobs.first?.jobID, "jb_new")
         XCTAssertEqual(newEntry.turn.waitKind, "declared", "the waiting state of the offline-created turn is present")
+        model.stop()
+    }
+
+    func testWaitingKeyChangesForADeclaredWaitWithoutRequestID() async throws {
+        // Declared text waits carry no request_id, so the old observation
+        // key (the request id) never changed and the composer never
+        // re-synced. The key must fold the turn and the wait kind in.
+        installHistoryHandler()
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/sessions/cs_1/turns" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [{"turn_id": "tn_new", "session_id": "cs_1", "provider": "opencode", "agent": null, "thought_level": null, "model": null, "workdir": "/tmp", "status": "running", "stop_reason": null, "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "usage": null, "response": null, "resumed_from": null, "wait_kind": null, "waiting_request": null, "steps_total": 1}], "total": 1}"#.utf8))
+            }
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_new/jobs" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [{"job_id": "jb_new", "turn_id": "tn_new", "session_id": "cs_1", "kind": "step", "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null, "status": "waiting_human", "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "wait_kind": "declared", "waiting_request": {"kind": "input", "title": "Notes?", "description": "", "options": []}, "step_type": "human"}], "total": 1}"#.utf8))
+            }
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_new/events" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": []}"#.utf8))
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        XCTAssertEqual(model.waitingKey, "", "no wait before the load — the key is empty")
+        try await waitUntil(timeout: 10) { model.state.turns["tn_new"]?.jobs.isEmpty == false }
+        XCTAssertEqual(model.waitingKey, "tn_new/declared//", "the declared wait without a request_id still changes the key")
         model.stop()
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The session home (design §3.2 "会话首页", mobile M2.14): opened sessions
@@ -126,10 +127,6 @@ struct SessionHomeView: View {
             }
         }
         .refreshable {
-            await listModel.reload()
-        }
-        .task {
-            listModel.start()
             await listModel.reload()
         }
         .onDisappear {
@@ -267,13 +264,28 @@ struct SessionRowView: View {
 }
 
 /// Holds the `SessionListModel` for the home screen across renders, bound
-/// to the active server. A struct wrapper keeps `@StateObject` semantics
+/// to the active server. A class wrapper keeps `@StateObject` semantics
 /// while the server can change.
+///
+/// The holder owns the binding lifecycle: it follows the manager's own
+/// change notifications (so a server switch rebinds even when no view
+/// re-enters `onAppear`), forwards the list model's change notifications
+/// (so the views see row and error updates), and starts plus reloads every
+/// freshly bound model (so a rebound model connects without waiting for a
+/// view-level `.task` that only runs once).
 @MainActor
 final class SessionListModelHolder: ObservableObject {
-    var model: SessionListModel?
+    @Published private(set) var model: SessionListModel?
     @Published var search = ""
     private var boundServerID: UUID?
+    private var managerSubscription: AnyCancellable?
+    private var modelSubscription: AnyCancellable?
+    /// Injectable so tests route requests through a mock protocol.
+    private let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
 
     /// The search field binding: writes flow into the list model, which
     /// debounces and reloads with the server-side `q` filter.
@@ -288,11 +300,35 @@ final class SessionListModelHolder: ObservableObject {
     }
 
     func bind(manager: ConnectionManager) {
-        guard let server = manager.activeServer else { return }
-        if model == nil || boundServerID != server.id {
-            model?.stop()
-            model = SessionListModel(server: server, credential: manager.credential(for: server))
-            boundServerID = server.id
+        if managerSubscription == nil {
+            // `objectWillChange` fires before the manager's properties land,
+            // so the callback still reads the previous active server; the
+            // rebind therefore runs on the next tick, after the write.
+            managerSubscription = manager.objectWillChange.sink { [weak self, weak manager] _ in
+                guard let self, let manager else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.bind(manager: manager)
+                }
+            }
         }
+        rebindIfNeeded(manager: manager)
+    }
+
+    private func rebindIfNeeded(manager: ConnectionManager) {
+        guard let server = manager.activeServer else { return }
+        guard model == nil || boundServerID != server.id else { return }
+        model?.stop()
+        let newModel = SessionListModel(
+            server: server, credential: manager.credential(for: server), session: session
+        )
+        model = newModel
+        boundServerID = server.id
+        // Row, error and status updates reach the views through this
+        // forwarding — the model is nested, so SwiftUI alone never sees it.
+        modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        newModel.start()
+        Task { await newModel.reload() }
     }
 }

@@ -18,9 +18,10 @@ struct FileContentView: View {
 
     let server: ServerConnection
     let credential: PodiumCredential
-    /// The loaded target. Replacing it reloads the page (the tree page hands
-    /// the picked file back here).
-    @State var request: FileRequest
+    /// The target this page instance was created for. A re-created page
+    /// (the iPad drawer handing over another file) carries a new value here;
+    /// the load task below follows it and reconfigures the model.
+    let request: FileRequest
     /// The unified diff shown in DIFF mode when opened from an edit tool.
     let diffText: String?
     /// Pushes another content page (markdown preview links, directory
@@ -30,7 +31,10 @@ struct FileContentView: View {
     private let browseButtonStyle: BrowseButtonStyle
 
     @StateObject private var download: FileDownloadModel
-    @State private var model: FileContentModel
+    /// The page observes the model, so a finished load (or a mode switch)
+    /// reaches the body. The model instance survives view re-creations of
+    /// this identity; a changed target goes through `reconfigure`.
+    @StateObject private var model: FileContentModel
     @State private var showingTree = false
     @State private var showingShare = false
 
@@ -46,14 +50,14 @@ struct FileContentView: View {
     ) {
         self.server = server
         self.credential = credential
-        _request = State(initialValue: request)
+        self.request = request
         self.diffText = diffText
         self.onOpenAbsolutePath = onOpenAbsolutePath
         self.browseButtonStyle = browseButtonStyle
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let client = PodiumClient(baseURL: base, auth: credential, timeout: 30)
         self.client = client
-        _model = State(initialValue: FileContentModel(
+        _model = StateObject(wrappedValue: FileContentModel(
             request: request, diffText: diffText, repository: SessionRepository(client: client)
         ))
         _download = StateObject(wrappedValue: FileDownloadModel())
@@ -87,7 +91,12 @@ struct FileContentView: View {
                 }
             }
         }
-        .task(id: model.request) {
+        .task(id: request) {
+            // The task id is the plain parameter, so it changes whenever a
+            // re-created page instance carries another target — including
+            // the drawer's tree hand-over. The model is reconfigured and
+            // reloaded through one path.
+            model.reconfigure(to: request, newDiffText: diffText)
             await model.load()
         }
         .modifier(TreeDestinationModifier(
@@ -98,10 +107,7 @@ struct FileContentView: View {
             onSelect: { picked in
                 // Back to this page with the new file replacing the old.
                 showingTree = false
-                request = picked
-                model = FileContentModel(
-                    request: picked, diffText: nil, repository: SessionRepository(client: client)
-                )
+                switchTo(picked, diffText: nil)
             }
         ))
         .sheet(isPresented: $showingShare) {
@@ -116,6 +122,14 @@ struct FileContentView: View {
                 showingShare = true
             }
         }
+    }
+
+    /// Shows another target in this page: the tree picker and the directory
+    /// listing hand files over directly (the task id cannot see these —
+    /// they are not init parameters), so the reload runs here.
+    private func switchTo(_ picked: FileRequest, diffText: String?) {
+        model.reconfigure(to: picked, newDiffText: diffText)
+        Task { await model.load() }
     }
 
     // MARK: - Content
@@ -145,10 +159,7 @@ struct FileContentView: View {
                     repository: SessionRepository(client: client),
                     request: model.request,
                     onSelect: { picked in
-                        request = picked
-                        model = FileContentModel(
-                            request: picked, diffText: nil, repository: SessionRepository(client: client)
-                        )
+                        switchTo(picked, diffText: nil)
                     },
                     onOpenAbsolutePath: onOpenAbsolutePath
                 )
@@ -200,7 +211,7 @@ struct FileContentView: View {
         case .source:
             sourceView
         case .diff:
-            DiffTextView(diffText: diffText ?? "")
+            DiffTextView(diffText: model.diffText ?? "")
         case .preview:
             MarkdownPreviewView(text: model.textContent?.content ?? "", onOpenLink: handlePreviewLink)
         }

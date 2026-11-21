@@ -40,12 +40,9 @@ struct PadSessionSidebar: View {
             }
         }
         .onAppear {
+            // The holder starts and reloads the model it binds, and follows
+            // later server switches on its own.
             listModelHolder.bind(manager: manager)
-        }
-        .task {
-            guard let listModel else { return }
-            listModel.start()
-            await listModel.reload()
         }
     }
 

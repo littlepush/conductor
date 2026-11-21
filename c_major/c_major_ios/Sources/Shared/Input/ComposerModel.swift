@@ -48,19 +48,26 @@ final class ComposerModel: ObservableObject {
     @Published private(set) var providers: [ProviderMetadata] = []
     private var pickersLoaded = false
 
-    /// Loads the template list and the provider metadata once. Failures are
-    /// silent here: the menus stay as-is and the next open retries.
+    /// Loads the template list and the provider metadata once. A failed
+    /// load leaves the flag unset, so the next open retries both requests;
+    /// the menus keep whatever they had.
     func loadPickersIfNeeded() async {
         guard !pickersLoaded else { return }
-        pickersLoaded = true
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let repository = SessionRepository(client: PodiumClient(
             baseURL: base, auth: credential, timeout: 10, session: networkSession
         ))
-        async let templates = repository.templates()
-        async let providers = repository.providersMetadata().providers
-        self.templates = (try? await templates) ?? []
-        self.providers = (try? await providers) ?? []
+        async let templatesTask = repository.templates()
+        async let providersTask = repository.providersMetadata().providers
+        do {
+            let templates = try await templatesTask
+            let providers = try await providersTask
+            self.templates = templates
+            self.providers = providers
+            pickersLoaded = true
+        } catch {
+            // Nothing to mark: the next menu open tries again.
+        }
     }
 
     /// The provider entry for the currently selected provider.
@@ -69,9 +76,12 @@ final class ComposerModel: ObservableObject {
     }
 
     /// Selector disable rules (the web composer's): a selected template
-    /// locks everything below it; without a template the agent, thought and
-    /// model menus need a provider for their options.
+    /// locks the other four selectors, while the TEMPLATE menu itself stays
+    /// usable so the selection can change or clear to None; without a
+    /// template the agent, thought and model menus need a provider for
+    /// their options.
     func isSelectorDisabled(_ field: SelectorField) -> Bool {
+        if field == .template { return false }
         if draft.template != nil { return true }
         switch field {
         case .template, .provider:

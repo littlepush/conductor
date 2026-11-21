@@ -40,7 +40,13 @@ struct PadRootView: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             Group {
-                if useShell(width: width) {
+                if manager.servers.isEmpty {
+                    // First launch (no saved connection yet): the connection
+                    // form directly, the same policy as the phone's RootView
+                    // — the three-column shell without a server is not the
+                    // first-run flow.
+                    ConnectionFormView(mode: .firstLaunch, manager: manager)
+                } else if useShell(width: width) {
                     PadShellView(
                         manager: manager,
                         appearanceModel: appearanceModel,

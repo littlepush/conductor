@@ -15,6 +15,11 @@ final class PadConsoleHolder: ObservableObject {
     private(set) var model: SessionConsoleModel?
     private(set) var composer: ComposerModel?
     private var readingPositions: [String: TimelineReadingPosition] = [:]
+    /// Forwards the console model's change notifications. The shell's right
+    /// column reads the model through this holder; without the forwarding a
+    /// timeline update would refresh the center column (which observes the
+    /// model directly) but leave TURN/FILES and the counts stale.
+    private var modelSubscription: AnyCancellable?
 
     /// The saved position for one session (nil when the reader sat at the
     /// bottom or never scrolled).
@@ -57,6 +62,9 @@ final class PadConsoleHolder: ObservableObject {
         composer = composerModel
         boundSessionID = sessionID
         boundServerID = server.id
+        modelSubscription = console.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
         objectWillChange.send()
     }
 
@@ -66,6 +74,7 @@ final class PadConsoleHolder: ObservableObject {
         model?.stop()
         model = nil
         composer = nil
+        modelSubscription = nil
         boundSessionID = nil
         boundServerID = nil
         objectWillChange.send()

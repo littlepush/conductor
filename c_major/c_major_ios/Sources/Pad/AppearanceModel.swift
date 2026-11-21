@@ -37,9 +37,15 @@ final class AppearanceModel: ObservableObject {
         self.networkSession = session
         self.channelFactory = channelFactory
         // The skin list belongs to the active server; switching servers
-        // restarts the subscription and the list.
+        // restarts the subscription and the list. `objectWillChange` fires
+        // before the store's properties land, so the callback would still
+        // read the previous active server — the first connection (no server
+        // → one server) would then never bind. The rebind runs on the next
+        // tick, after the write.
         serverChangeSubscription = manager.objectWillChange.sink { [weak self] _ in
-            self?.rebindIfNeeded()
+            DispatchQueue.main.async { [weak self] in
+                self?.rebindIfNeeded()
+            }
         }
         rebindIfNeeded()
     }
