@@ -25,6 +25,11 @@ struct ServerConnection: Codable, Equatable, Identifiable, Hashable, Sendable {
         URL(string: baseURL)?.host ?? baseURL
     }
 
+    /// The display name with the host fallback applied.
+    var displayName: String {
+        Self.resolvedName(name, host: host)
+    }
+
     /// Single implementation of the display-name rule: a blank or
     /// whitespace-only name falls back to the address host name.
     static func resolvedName(_ name: String, host: String) -> String {

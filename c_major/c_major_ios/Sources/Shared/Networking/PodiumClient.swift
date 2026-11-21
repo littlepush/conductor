@@ -39,6 +39,20 @@ struct PodiumClient: Sendable {
         return components.url
     }
 
+    /// Builds a GET request with the shared authentication header. The file
+    /// download (§13.8) uses it to stream the response with progress while
+    /// staying on the same request-building rules as every other call.
+    func authorizedGetRequest(path: String, query: [String: String] = [:], timeout: TimeInterval = 120) -> URLRequest? {
+        guard let url = url(for: path, query: query) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        if let header = auth.authorizationHeader {
+            request.setValue(header, forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
     /// Performs one JSON request and decodes the response body. Empty 204
     /// bodies are surfaced as nil data for the no-content callers.
     private func perform(

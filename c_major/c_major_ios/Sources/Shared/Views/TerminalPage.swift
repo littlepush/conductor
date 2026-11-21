@@ -1,0 +1,217 @@
+import SwiftUI
+import UIKit
+
+/// The full-screen terminal page (design §3.2, web M2.12): the server name
+/// sits right in the header, the output area keeps the last lines visible,
+/// and the input line sends on return. Leaving the page closes the
+/// connection — the server ends that shell — and the page offers a new
+/// terminal after an exit or a drop, never a silent reconnect.
+struct TerminalPage: View {
+    let server: ServerConnection
+    let credential: PodiumCredential
+
+    @StateObject private var model: TerminalModel
+    @State private var inputText = ""
+    @FocusState private var inputFocused: Bool
+
+    init(server: ServerConnection, credential: PodiumCredential) {
+        self.server = server
+        self.credential = credential
+        _model = StateObject(wrappedValue: TerminalModel(server: server, credential: credential))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            serverBar
+            switch model.phase {
+            case .connecting:
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("Connecting to \(server.displayName)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed(let message):
+                terminalNotice(
+                    title: "The terminal connection failed",
+                    detail: message,
+                    systemImage: "exclamationmark.triangle",
+                    color: .red
+                )
+            case .ended(let code):
+                terminalNotice(
+                    title: "The shell exited (code \(code))",
+                    detail: "Every connection is a new shell. Opening a new terminal starts a fresh one.",
+                    systemImage: "terminal",
+                    color: .orange
+                )
+            case .live:
+                TerminalOutputView(
+                    output: model.output,
+                    onGridChange: { cols, rows in
+                        model.resize(cols: cols, rows: rows)
+                    }
+                )
+                inputBar
+            }
+        }
+        .navigationTitle("Terminal")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .task {
+            model.open()
+        }
+        .onDisappear {
+            model.close()
+        }
+    }
+
+    /// The server identity stays visible for the whole session — the design
+    /// requires that terminal operations visibly act on the selected server.
+    private var serverBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "terminal")
+                .font(.footnote.weight(.semibold))
+            Text(server.displayName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            if case .live(let pid) = model.phase, let pid {
+                Text("PID \(pid)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(Color.secondary.opacity(0.08))
+    }
+
+    private func terminalNotice(title: String, detail: String, systemImage: String, color: Color) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.largeTitle)
+                .foregroundStyle(color)
+            Text(title)
+                .font(.headline)
+            Text(detail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Open a new terminal") {
+                model.open()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The input line: text field plus send; return sends, so multi-line
+    /// input rides through paste.
+    private var inputBar: some View {
+        HStack(spacing: 8) {
+            TextField("Command", text: $inputText)
+                .textFieldStyle(.plain)
+                .font(.system(.footnote, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($inputFocused)
+                .submitLabel(.send)
+                .onSubmit {
+                    submit()
+                }
+            Button {
+                submit()
+            } label: {
+                Image(systemName: "return")
+            }
+            .disabled(inputText.isEmpty)
+            .accessibilityLabel("Send the command")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func submit() {
+        let text = inputText
+        guard !text.isEmpty else { return }
+        model.send("\(text)\n")
+        inputText = ""
+    }
+}
+
+/// The output surface: a monospaced text view that grows with the output
+/// and keeps the reader pinned to the tail unless they scroll up — the same
+/// reading rules as the timeline. Also reports the character grid the view
+/// fits so the server-side PTY wraps its lines to match.
+struct TerminalOutputView: UIViewRepresentable {
+    let output: String
+    /// Called when the view's size-derived column/row count changes.
+    let onGridChange: (Int, Int) -> Void
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
+        view.alwaysBounceVertical = true
+        view.keyboardDismissMode = .interactive
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        view.text = output
+        context.coordinator.syncOutput(view: view, output: output)
+        let grid = TerminalGrid.grid(for: view.bounds.size, font: view.font)
+        if let last = context.coordinator.lastGrid, last == grid { return }
+        context.coordinator.lastGrid = grid
+        onGridChange(grid.cols, grid.rows)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        /// True while the reader sits on the tail; scrolling up stops the
+        /// pinning until they come back to the bottom.
+        private var following = true
+        private var lastRenderedOutput: String?
+        var lastGrid: (cols: Int, rows: Int)?
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            let maxOffset = scrollView.contentSize.height
+                + scrollView.adjustedContentInset.top
+                + scrollView.adjustedContentInset.bottom
+                - scrollView.bounds.height
+            following = scrollView.contentOffset.y >= maxOffset - 24
+        }
+
+        func syncOutput(view: UITextView, output: String) {
+            guard output != lastRenderedOutput else { return }
+            lastRenderedOutput = output
+            if following {
+                let tail = NSRange(location: max(0, (output as NSString).length - 1), length: 1)
+                view.scrollRangeToVisible(tail)
+            }
+        }
+    }
+}
+
+/// Terminal size math: how many columns and rows of the monospaced terminal
+/// font fit a view, clamped to the protocol's 1–999 range (api.md §16.1).
+enum TerminalGrid {
+    static func grid(for size: CGSize, font: UIFont?) -> (cols: Int, rows: Int) {
+        let resolvedFont = font ?? UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let charWidth = ("0" as NSString).size(withAttributes: [.font: resolvedFont]).width
+        let lineHeight = resolvedFont.lineHeight
+        let cols = charWidth > 0 ? Int(size.width / charWidth) : 80
+        let rows = lineHeight > 0 ? Int(size.height / lineHeight) : 24
+        return (max(1, min(cols, 999)), max(1, min(rows, 999)))
+    }
+}

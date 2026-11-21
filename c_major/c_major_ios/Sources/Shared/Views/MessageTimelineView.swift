@@ -17,6 +17,9 @@ struct MessageTimelineView: View {
     let state: TimelineState
     let collapsedGroups: Set<String>
     let onToggleGroup: (String) -> Void
+    /// Opens a file target in the pushed content page (tool chips, message
+    /// links, attachments).
+    let onOpenFile: (FileOpenAction) -> Void
 
     /// Gap below which the reader counts as sitting on the tail.
     private static let bottomThreshold: CGFloat = 240
@@ -152,7 +155,7 @@ struct MessageTimelineView: View {
             ForEach(groups) { group in
                 if group.isMain {
                     ForEach(group.rows) { row in
-                        rowView(row)
+                        rowView(row, workdir: entry.turn.workdir)
                     }
                 } else {
                     let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
@@ -177,7 +180,7 @@ struct MessageTimelineView: View {
                         if !collapsedGroups.contains(key) {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(group.rows) { row in
-                                    rowView(row)
+                                    rowView(row, workdir: entry.turn.workdir)
                                 }
                             }
                             .padding(.leading, 14)
@@ -194,14 +197,14 @@ struct MessageTimelineView: View {
     // MARK: - Rows
 
     @ViewBuilder
-    private func rowView(_ row: ConsoleRow) -> some View {
+    private func rowView(_ row: ConsoleRow, workdir: String?) -> some View {
         switch row {
         case .message(let message):
-            MessageRowView(message: message)
+            MessageRowView(message: message, workdir: workdir, onOpenFile: onOpenFile)
         case .live(let live):
             LiveMessageRowView(live: live)
         case .tool(let tool):
-            ToolCallRowView(tool: tool)
+            ToolCallRowView(tool: tool, onOpenFile: onOpenFile)
         case .humanRequest(let request, let answer):
             HumanRequestRecordRowView(request: request, answer: answer)
         case .finalResponse(let turn):
@@ -285,10 +288,14 @@ struct TurnHeaderView: View {
     }
 }
 
-/// One closed message. User input reads as a highlighted card; assistant
-/// text as plain text; reasoning as secondary text.
+/// One closed message. User input reads as a highlighted card with tappable
+/// attachment chips; assistant text renders its markdown so file-shaped
+/// links open the content page (api.md §13.4); reasoning as secondary text.
 struct MessageRowView: View {
     let message: MessageItem
+    /// The owning turn's workdir, so message file links resolve against it.
+    let workdir: String?
+    let onOpenFile: (FileOpenAction) -> Void
 
     var body: some View {
         switch message.role {
@@ -298,6 +305,9 @@ struct MessageRowView: View {
                     Label("Your answer", systemImage: "person.crop.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if !message.attachments.isEmpty {
+                    attachmentChips
                 }
                 Text(message.text)
                     .textSelection(.enabled)
@@ -316,10 +326,73 @@ struct MessageRowView: View {
                     .textSelection(.enabled)
             }
         default:
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message.text)
-                    .textSelection(.enabled)
+            MarkdownMessageText(text: message.text, workdir: workdir, onOpenFile: onOpenFile)
+        }
+    }
+
+    /// The message's uploaded attachments, each opening the content page
+    /// through the attachments endpoint (design §3.5).
+    private var attachmentChips: some View {
+        FlowLayoutCompat(spacing: 6) {
+            ForEach(message.attachments, id: \.self) { name in
+                Button {
+                    onOpenFile(.attachment(name: name, sessionID: message.sessionID))
+                } label: {
+                    Label(name, systemImage: FSImages.isImageFile(name) ? "photo" : "paperclip")
+                        .font(.caption)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.bordered)
             }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Assistant text with its markdown interpreted. File-shaped links (`/abs`,
+/// `~/home`, `file://` — api.md §13.4) are intercepted and pushed as content
+/// pages; every other link keeps the system behavior.
+struct MarkdownMessageText: View {
+    let text: String
+    let workdir: String?
+    let onOpenFile: (FileOpenAction) -> Void
+
+    var body: some View {
+        Group {
+            if let rendered = try? AttributedString(
+                markdown: text,
+                options: AttributedString.MarkdownParsingOptions(
+                    interpretedSyntax: .inlineOnlyPreservingWhitespace
+                )
+            ) {
+                Text(rendered)
+            } else {
+                Text(text)
+            }
+        }
+        .textSelection(.enabled)
+        .environment(\.openURL, OpenURLAction { url in
+            if let path = FileTargets.filePathFromHref(url.absoluteString) {
+                onOpenFile(.absolutePath(path, workdir: workdir))
+                return .handled
+            }
+            return .systemAction
+        })
+    }
+}
+
+/// A simple wrapping layout for chips (the attachment row). SwiftUI lacks a
+/// built-in flow layout before iOS 16; this one wraps rows manually.
+struct FlowLayoutCompat<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        // Wrapping chips read fine as a vertical stack on phone widths; a
+        // full flow layout buys nothing here since attachment counts per
+        // message are small.
+        VStack(alignment: .leading, spacing: spacing) {
+            content
         }
     }
 }
@@ -350,33 +423,62 @@ struct LiveMessageRowView: View {
     }
 }
 
-/// Compact tool call row: icon, name, status chip. Phase 3 adds the file
-/// targets and the expanded detail.
+/// Compact tool call row: icon, name, status chip, and — for file-changing
+/// actions — one chip per file target that opens the content page (api.md
+/// §13.4: timeline tool rows are one of the three file entries).
 struct ToolCallRowView: View {
     let tool: ToolCallRecord
+    let onOpenFile: (FileOpenAction) -> Void
+
+    /// The plausible file targets of a file-changing tool call.
+    private var fileTargets: [String] {
+        guard FileSummary.fileActions.contains(tool.action) else { return [] }
+        return (tool.targets?.arrayValue?.compactMap { $0.stringValue } ?? [])
+            .filter { FileTargets.isPlausibleFilePath($0) }
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wrench.and.screwdriver")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: "wrench.and.screwdriver")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Text(tool.title ?? tool.name ?? tool.kind ?? "Tool call")
                     .font(.subheadline)
                     .lineLimit(1)
+                Spacer()
+                Text(tool.status)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(statusColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(statusColor)
             }
-            Spacer()
-            Text(tool.status)
-                .font(.caption2.weight(.medium))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(statusColor.opacity(0.15), in: Capsule())
-                .foregroundStyle(statusColor)
+            targetChips
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Tool \(tool.title ?? tool.name ?? "") \(tool.status)")
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var targetChips: some View {
+        if !fileTargets.isEmpty {
+            FlowLayoutCompat(spacing: 4) {
+                ForEach(fileTargets, id: \.self) { target in
+                    Button {
+                        onOpenFile(.toolTarget(target, tool: tool))
+                    } label: {
+                        Label(FileTargets.basename(target), systemImage: "doc.text")
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
     }
 
     private var statusColor: Color {

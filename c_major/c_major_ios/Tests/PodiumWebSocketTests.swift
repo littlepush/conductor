@@ -196,3 +196,25 @@ final class PodiumWebSocketTests: XCTestCase {
         )
     }
 }
+
+/// The terminal rides the same transport rules (design §4.2): ws scheme
+/// mapping, the Authorization header and the `/ws/terminal` path.
+final class TerminalWebSocketRequestTests: XCTestCase {
+    func testTerminalRequestUsesTerminalPathAndHeader() {
+        let base = URL(string: "http://127.0.0.1:4099")!
+        let auth = PodiumCredential(authKind: .basic, username: "alice", credential: "secret")
+        let request = PodiumWebSocketRequest.make(baseURL: base, auth: auth, timeout: 30, path: "/ws/terminal")
+        XCTAssertEqual(request.url?.scheme, "ws")
+        XCTAssertEqual(request.url?.path, "/ws/terminal")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic YWxpY2U6c2VjcmV0")
+    }
+
+    func testClientRequestDefaultsToClientPath() {
+        let base = URL(string: "https://podium.example")!
+        let auth = PodiumCredential(authKind: .none)
+        let request = PodiumWebSocketRequest.make(baseURL: base, auth: auth, timeout: 10)
+        XCTAssertEqual(request.url?.scheme, "wss")
+        XCTAssertEqual(request.url?.path, "/ws/client")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+}

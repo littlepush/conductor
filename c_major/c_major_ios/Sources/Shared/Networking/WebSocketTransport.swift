@@ -16,15 +16,19 @@ protocol WebSocketTransport: AnyObject, Sendable {
     func close()
 }
 
-/// Builds the `/ws/client` request for a normalized server base: `http`
-/// maps to `ws`, `https` maps to `wss`, and the shared `Authorization`
-/// header is attached (api.md §1.1, design §4.2 — no `?token=` query
-/// parameter). Kept as a pure function so its rules are directly testable.
+/// Builds a WebSocket request for a normalized server base: `http` maps to
+/// `ws`, `https` maps to `wss`, and the shared `Authorization` header is
+/// attached (api.md §1.1, design §4.2 — no `?token=` query parameter).
+/// `path` selects the endpoint: `/ws/client` for the session channel,
+/// `/ws/terminal` for the terminal (api.md §16). Kept as a pure function so
+/// its rules are directly testable.
 enum PodiumWebSocketRequest {
-    static func make(baseURL: URL, auth: PodiumCredential, timeout: TimeInterval) -> URLRequest {
+    static func make(
+        baseURL: URL, auth: PodiumCredential, timeout: TimeInterval, path: String = "/ws/client"
+    ) -> URLRequest {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         components?.scheme = baseURL.scheme?.lowercased() == "https" ? "wss" : "ws"
-        components?.path = "/ws/client"
+        components?.path = path
         components?.query = nil
         var request = URLRequest(url: components?.url ?? baseURL)
         request.timeoutInterval = timeout
@@ -43,8 +47,16 @@ final class URLSessionWebSocketTransport: WebSocketTransport, @unchecked Sendabl
     private let lock = NSLock()
     private var task: URLSessionWebSocketTask?
 
-    init(baseURL: URL, auth: PodiumCredential, timeout: TimeInterval, session: URLSession = .shared) {
-        self.request = PodiumWebSocketRequest.make(baseURL: baseURL, auth: auth, timeout: timeout)
+    init(
+        baseURL: URL,
+        auth: PodiumCredential,
+        timeout: TimeInterval,
+        path: String = "/ws/client",
+        session: URLSession = .shared
+    ) {
+        self.request = PodiumWebSocketRequest.make(
+            baseURL: baseURL, auth: auth, timeout: timeout, path: path
+        )
         self.session = session
     }
 

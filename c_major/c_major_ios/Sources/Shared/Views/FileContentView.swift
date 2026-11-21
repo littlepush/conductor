@@ -1,0 +1,328 @@
+import SwiftUI
+
+/// The file content page (design §3.5): the content fills the available
+/// width, the "Browse files" action pushes the standalone tree page, and the
+/// bottom switch offers SOURCE / DIFF / PREVIEW for the modes the file
+/// supports. Images render with native pinch zoom; downloads run with
+/// progress and cancel, then hand the file to the system share sheet and
+/// delete the temporary copy when the sheet closes.
+struct FileContentView: View {
+    let server: ServerConnection
+    let credential: PodiumCredential
+    /// The loaded target. Replacing it reloads the page (the tree page hands
+    /// the picked file back here).
+    @State var request: FileRequest
+    /// The unified diff shown in DIFF mode when opened from an edit tool.
+    let diffText: String?
+    /// Pushes another content page (markdown preview links, directory
+    /// listings handing a file over). The absolute server path and an
+    /// optional workdir context.
+    let onOpenAbsolutePath: (String, String?) -> Void
+
+    @StateObject private var download: FileDownloadModel
+    @State private var model: FileContentModel
+    @State private var showingTree = false
+    @State private var showingShare = false
+
+    private let client: PodiumClient
+
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        request: FileRequest,
+        diffText: String?,
+        onOpenAbsolutePath: @escaping (String, String?) -> Void
+    ) {
+        self.server = server
+        self.credential = credential
+        _request = State(initialValue: request)
+        self.diffText = diffText
+        self.onOpenAbsolutePath = onOpenAbsolutePath
+        let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+        let client = PodiumClient(baseURL: base, auth: credential, timeout: 30)
+        self.client = client
+        _model = State(initialValue: FileContentModel(
+            request: request, diffText: diffText, repository: SessionRepository(client: client)
+        ))
+        _download = StateObject(wrappedValue: FileDownloadModel())
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+        }
+        .safeAreaInset(edge: .bottom) {
+            if !model.supportedModes.isEmpty {
+                modeSwitch
+            }
+        }
+        .navigationTitle(model.request.displayName)
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // The tree is its own pushed page (design: the tree never
+                // shares the screen with the content). Attachments have no
+                // directory to browse.
+                if !model.isAttachment {
+                    Button {
+                        showingTree = true
+                    } label: {
+                        Image(systemName: "folder")
+                    }
+                    .accessibilityLabel("Browse files")
+                }
+            }
+        }
+        .task(id: model.request) {
+            await model.load()
+        }
+        .navigationDestination(isPresented: $showingTree) {
+            FileTreePage(
+                repository: SessionRepository(client: client),
+                request: model.request,
+                onSelect: { picked in
+                    // Back to this page with the new file replacing the old.
+                    showingTree = false
+                    request = picked
+                    model = FileContentModel(
+                        request: picked, diffText: nil, repository: SessionRepository(client: client)
+                    )
+                }
+            )
+        }
+        .sheet(isPresented: $showingShare) {
+            if case .finished(let url) = download.phase {
+                ShareSheet(items: [url]) {
+                    download.cleanupAfterShare()
+                }
+            }
+        }
+        .onChange(of: download.phase) { phase in
+            if case .finished = phase {
+                showingShare = true
+            }
+        }
+    }
+
+    // MARK: - Content
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .loading:
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Loading the file")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            failedView(message)
+        case .loaded:
+            loadedContent
+        }
+    }
+
+    private var loadedContent: some View {
+        Group {
+            if model.isDirectoryTarget {
+                FileTreeListView(
+                    repository: SessionRepository(client: client),
+                    request: model.request,
+                    onSelect: { picked in
+                        request = picked
+                        model = FileContentModel(
+                            request: picked, diffText: nil, repository: SessionRepository(client: client)
+                        )
+                    },
+                    onOpenAbsolutePath: onOpenAbsolutePath
+                )
+            } else if model.isImage {
+                if let image = model.image {
+                    ZoomableImageView(image: image)
+                        .ignoresSafeArea(edges: .bottom)
+                } else {
+                    Text("This file cannot be shown as a picture.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if case .attachment = model.request.source {
+                attachmentCard
+            } else {
+                textContent
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) {
+            downloadBar
+        }
+    }
+
+    /// Attachment cards: the upload directory endpoint serves raw bytes but
+    /// no text preview, so non-image attachments show a download card.
+    private var attachmentCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "paperclip")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text(model.request.displayName)
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+            Button {
+                startDownload()
+            } label: {
+                Label("Download", systemImage: "square.and.arrow.down")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var textContent: some View {
+        switch model.mode {
+        case .source:
+            sourceView
+        case .diff:
+            DiffTextView(diffText: diffText ?? "")
+        case .preview:
+            MarkdownPreviewView(text: model.textContent?.content ?? "", onOpenLink: handlePreviewLink)
+        }
+    }
+
+    private var sourceView: some View {
+        Group {
+            if let content = model.textContent {
+                if content.binary {
+                    VStack(spacing: 12) {
+                        Image(systemName: "doc")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("Binary file — no text preview. Download to open it elsewhere.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        Text(content.content ?? "")
+                            .font(.system(.footnote, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                            .padding()
+                    }
+                    if content.truncated {
+                        Label("The file is longer than the preview limit (2 MiB). Download for the full content.", systemImage: "scissors")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal)
+                            .padding(.bottom, 6)
+                    }
+                }
+            } else {
+                Text("This file has no readable text.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    /// Markdown preview links: file-shaped hrefs push another content page;
+    /// everything else keeps the system behavior.
+    private func handlePreviewLink(_ url: URL) {
+        if let path = FileTargets.filePathFromHref(url.absoluteString) {
+            onOpenAbsolutePath(path, workdirForLinks)
+        }
+    }
+
+    /// The workdir context handed to link-opened pages, so a link into the
+    /// session workdir still binds to the session endpoints.
+    private var workdirForLinks: String? {
+        if case .workdir(let sessionID, let root) = model.request.source {
+            return sessionID != nil ? root : nil
+        }
+        return nil
+    }
+
+    private func failedView(_ message: String) -> some View {
+        VStack(spacing: 10) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .multilineTextAlignment(.center)
+            Button("Retry") {
+                Task { await model.load() }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Modes and download
+
+    private var modeSwitch: some View {
+        Picker("View", selection: $model.mode) {
+            ForEach(model.supportedModes, id: \.self) { mode in
+                Text(mode.rawValue).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    /// The download controls: progress while running, cancel while running,
+    /// a share-triggering download button otherwise. Failures surface right
+    /// above the bar; the original page and the retry stay available.
+    @ViewBuilder
+    private var downloadBar: some View {
+        VStack(spacing: 6) {
+            if case .failed(let message) = download.phase {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+            HStack(spacing: 12) {
+                switch download.phase {
+                case .downloading(let fraction):
+                    ProgressView(value: min(max(fraction, 0), 1))
+                    Button("Cancel") {
+                        download.cancel()
+                    }
+                    .font(.subheadline)
+                default:
+                    if download.isBusy {
+                        ProgressView()
+                    } else {
+                        Button {
+                            startDownload()
+                        } label: {
+                            Label("Download", systemImage: "square.and.arrow.down")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private func startDownload() {
+        guard let request = SessionRepository(client: client).downloadRequest(model.request) else {
+            return
+        }
+        download.start(request: request, fallbackName: model.request.displayName)
+    }
+}

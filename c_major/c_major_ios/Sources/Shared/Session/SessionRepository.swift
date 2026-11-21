@@ -218,6 +218,94 @@ struct SessionRepository: Sendable {
     func listDirectory(path: String) async throws -> FSDirectoryResponse {
         try await client.get("/api/fs", query: ["path": path])
     }
+
+    // MARK: - Files (api.md §13, §15)
+
+    /// Session endpoints when the request's root is the session's workdir;
+    /// workdir-level endpoints otherwise (api.md §13.4). The workdir string
+    /// travels verbatim — `~` spellings are expanded on the server, never on
+    /// the phone (§13.6).
+    private func fsParts(_ request: FileRequest) -> (sessionID: String?, workdir: String?) {
+        switch request.source {
+        case .workdir(let sessionID, let root):
+            return (sessionID, sessionID == nil ? root : nil)
+        case .attachment:
+            return (nil, nil)
+        }
+    }
+
+    /// One directory level under the request root (§13.1 / §13.6).
+    func browseFiles(_ request: FileRequest, path: String) async throws -> FSBrowseResponse {
+        let parts = fsParts(request)
+        if let sessionID = parts.sessionID {
+            return try await client.get(
+                "/api/sessions/\(sessionID)/fs", query: ["path": path]
+            )
+        }
+        return try await client.get(
+            "/api/fs/browse",
+            query: ["workdir": parts.workdir ?? "", "path": path]
+        )
+    }
+
+    /// One text file's content (§13.2 / §13.6). Binary files come back with
+    /// `binary=true` and null content; images then go through `rawImageData`.
+    func fileContent(_ request: FileRequest) async throws -> FSContentResponse {
+        let parts = fsParts(request)
+        if let sessionID = parts.sessionID {
+            return try await client.get(
+                "/api/sessions/\(sessionID)/fs/content", query: ["path": request.relativePath]
+            )
+        }
+        return try await client.get(
+            "/api/fs/content",
+            query: ["workdir": parts.workdir ?? "", "path": request.relativePath]
+        )
+    }
+
+    /// Raw bytes of an image file (§13.7), served only for the extension
+    /// whitelist; the view renders them as an image.
+    func rawImageData(_ request: FileRequest) async throws -> Data {
+        let parts = fsParts(request)
+        if let sessionID = parts.sessionID {
+            return try await client.getRawData(
+                "/api/sessions/\(sessionID)/fs/raw", query: ["path": request.relativePath]
+            )
+        }
+        return try await client.getRawData(
+            "/api/fs/raw", query: ["workdir": parts.workdir ?? "", "path": request.relativePath]
+        )
+    }
+
+    /// The download request for a file (§13.8). The native client sends the
+    /// same authentication headers as every other request — no download
+    /// ticket, and credentials never enter the URL. Attachments download
+    /// through the upload directory endpoint (§15.1).
+    func downloadRequest(_ request: FileRequest) -> URLRequest? {
+        switch request.source {
+        case .workdir(let sessionID, let root):
+            if let sessionID {
+                return client.authorizedGetRequest(
+                    path: "/api/sessions/\(sessionID)/fs/download",
+                    query: ["path": request.relativePath]
+                )
+            }
+            return client.authorizedGetRequest(
+                path: "/api/fs/download",
+                query: ["workdir": root, "path": request.relativePath]
+            )
+        case .attachment(let sessionID, let name):
+            return client.authorizedGetRequest(
+                path: "/api/sessions/\(sessionID)/attachments/\(name)"
+            )
+        }
+    }
+
+    /// Raw bytes of an uploaded attachment (§15.1). `name` must be a single
+    /// path segment — the request builder guarantees that by construction.
+    func attachmentData(sessionID: String, name: String) async throws -> Data {
+        try await client.getRawData("/api/sessions/\(sessionID)/attachments/\(name)")
+    }
 }
 
 /// Multipart/form-data encoding for `POST /api/uploads` (api.md §15). The
