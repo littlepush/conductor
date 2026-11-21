@@ -1838,6 +1838,32 @@ native transfer starts are handled by the browser download manager.
   `0` 可关闭 podium 内的限制；该设置对全部端点生效，不单判上传路径；
   multipart 之外的请求体 → 400 `bad_request`。
 
+### 15.1 会话附件读取（2026-11-04）
+
+`GET /api/sessions/{sid}/attachments/{name}` —— 读取某会话名下已发布附件的
+原始字节。用途：消息区把历史图片附件（发布重写后的 resource_link 块，§10.4）
+渲染成可点缩略图，点开后由本端点取字节预览；原生客户端同样用它加载附件。
+已随上传接口一并实现并注册路由，本节补记协议说明。
+
+```bash
+curl "http://127.0.0.1:4099/api/sessions/<sid>/attachments/shot.png" --output shot.png
+```
+
+- **路径字段**：`sid` 是会话编号；`name` 是附件文件名，取发布重写后
+  resource_link `uri` 的最后一段（§15 发布时归属重写把暂存文件移入
+  `uploads/sessions/<sid>/`，原始文件名保留在路径尾段）。`name` 必须是
+  单一路径段：为空、含 `/` 或 `\`、为 `.` 或 `..` 时一律 404，不做目录解析；
+- **读取边界**：文件按符号链接解析后必须仍在该会话的附件目录内，越界、
+  非普通文件或文件不存在 → 404 `not_found`（三种情况统一 404，不区分
+  具体原因）；会话删除时附件目录一并移除（§15 级联删除），此后读取同样
+  404；
+- **鉴权**：同对外 API（§1.1，配置了 Basic / Token 则校验），由访问控制
+  中间件统一处理；
+- **成功响应 200**：字节原样返回，`Content-Type` 按扩展名推断（mimetypes
+  通用表，如 `.png→image/png`），未知扩展名 → `application/octet-stream`。
+  与 §13.7 的 raw 端点不同：本端点服务任意已发布附件，不设扩展名白名单，
+  也没有文本截断语义。
+
 ## 16. 服务器终端通道（W9）
 
 `WS /ws/terminal` —— 服务器级伪终端（PTY）通道，对应设计稿 S2.7 底部

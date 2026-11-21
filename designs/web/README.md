@@ -98,6 +98,34 @@
 | `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | 人工枚举选择 |
 | `C-Additional_Input_Item.png` | 720 × 500 | 附加输入条目的首项、末项、缺省标题和保存错误状态 |
 
+## 原生 iPad 客户端的画板对应（c_major_ios）
+
+原生 iPhone / iPad 客户端（`c_major/`，设计说明见
+[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）的
+iPad 版沿用本目录的页面结构，不重新规划页面：
+
+- **主界面按 S2**：顶栏、左栏 264 pt、中央消息与输入列最大 800 pt、右栏
+  TURN/FILES 296 pt；收起后左栏 52 pt、右栏 48 pt，展开收起动画 180 ms。
+  与 Web 的交互差异：点击切换收展，不做 S0.2 的悬停 1.5 秒展开（触屏没有
+  稳定的悬停动作）；收展状态保存在本机，切换会话不变；系统「减少动态效果」
+  开启时不播位移动画。可用宽度放不下三栏时改用 iPhone 的页面导航，窗口恢复
+  后回到原会话和详情；不压缩消息列文字。
+- **文件查看沿用 S2.6**：右侧 720 pt 全高覆盖抽屉，文件树与内容同屏、背景
+  遮罩与关闭动作不变；打开或关闭后三栏与阅读位置不变。iPad 的其他 Web 抽屉
+  也按对应桌面页面呈现，只有 iPhone 把抽屉入口改为推入新页面。
+- **设置按 S3**：左导航与内容区，含 Templates 的 S3.3 画布与检查区。范围：
+  Appearance（含 CUSTOM 自定义皮肤）、Servers、Templates、Providers、Storage、
+  Statistics、Extensions、About。Web 独有的 Debug（S3.9）只用于切换 Web 静态
+  目录，原生客户端没有对应资源，不进入。内置外观八套：terminal、phantom、
+  paper、ember、orchid、glacier、dusk、slate，首次 terminal；颜色取值见
+  [design-tokens.md](design-tokens.md)，自定义皮肤走 podium 的 custom-skins
+  接口。
+- **不进入 iPad 原生版的画板**：S2.11 系列 Visual 执行视图（原生客户端不做
+  Visual）；S2.11.2 / S2.11.5 / S2.11.6 窄屏参考稿同属 Visual 范围。
+
+本目录画板仍是 Web 的实现与验收基线；原生 iPad 版按上述对应实现，不改这些
+画板，也不对原生版做像素对比。
+
 ## 使用规则
 
 1. 实现 Web 页面时，先按上面的清单找到对应定稿图，按图实现布局和内容。

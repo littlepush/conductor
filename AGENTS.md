@@ -20,6 +20,8 @@ conductor/
 │   ├── docs/                 # Protocol, architecture, providers and metadata
 │   ├── src/baton/            # Providers, protocol helpers, runtime and CLI
 │   └── tests/
+├── c_major/                  # Native iOS client (iPhone + iPad); one Universal Xcode project
+│   └── c_major_ios/          # Single app target (Sources/Shared, Sources/Phone, Sources/Pad); no separate library yet
 ├── podium/                   # SQLite storage, HTTP/WebSocket API and orchestration
 │   ├── pyproject.toml
 │   ├── docs/                 # api.md and templates.md own their protocols

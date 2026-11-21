@@ -1,0 +1,193 @@
+# Conductor 原生 iPhone / iPad 客户端（c_major_ios）
+
+Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPhone 和 iPad
+上提供会话、消息、人工请求、文件、图片与终端的日常操作。设计唯一来源是
+`$HOME/.agents/plans/conductor-native-ios-design.md`（GitLab work item 279），
+设计调整只改该文件与对应 Issue，不另建设计文档。
+
+本目录当前处于实施前的文档阶段：先有本说明，工程代码按阶段逐步提交。
+
+## 工程形态
+
+**一个 Universal iOS 工程。** 根目录为 `c_major/`，应用目录为
+`c_major/c_major_ios/`；只有一个 Xcode project、一个 iOS 应用 target，同时
+支持 iPhone 和 iPad。消息解析、认证、请求、草稿和输入状态由同一套代码负责；
+iPhone 与 iPad 各有自己的页面容器和输入区视图。两端共用的业务代码放在应用
+target 内，**没有独立库**（暂无 `c_major_ios_lib`；未来出现其他原生端时再按
+实际可复用代码决定）。两端也不拆成 `c_major_iphone` 和 `c_major_ipad` 两个
+工程：协议、任务状态、数据模型和发布动作完全相同，拆开只会重复实现并增加
+差异。
+
+目标目录结构：
+
+```text
+c_major/c_major_ios/
+├── c_major_ios.xcodeproj
+├── Sources/
+│   ├── Shared/               # 网络、数据、输入状态：两端共用
+│   ├── Phone/                # iPhone 页面容器与页面
+│   └── Pad/                  # iPad 页面容器与页面
+├── Tests/                    # 单元测试（独立 test target，不形成第二个应用或库）
+└── README.md                 # 本文件
+```
+
+SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容器统一管理。
+
+## 模块边界
+
+共用模块全部放在 `Sources/Shared/`，两端不各自实现业务规则：
+
+| 模块 | 职责 |
+| --- | --- |
+| `ConnectionStore` | 管理本机连接资料与当前服务器；只在新增 / 编辑入口检查地址和认证字段 |
+| `CredentialStore` | 钥匙串读写；不参与展示和导出 |
+| `PodiumClient` | 统一 REST、WebSocket 请求、认证头与错误解释；所有页面共用 |
+| `SessionRepository` | 会话、消息、事件、队列与断线补读；服务端数据只在这里组装 |
+| `DraftStore` | 每个会话的草稿与附件本地引用；发送成功才清理 |
+| `PhoneNavigation` | iPhone 页面容器：`UINavigationController` 逐页推入 |
+| `PadNavigation` | iPad 页面容器：保持 Web 三栏与设置布局 |
+| `SettingsRepository` | iPad 设置读写；模板保存调用服务端已有校验接口 |
+
+## 首次连接与连接管理
+
+首次启动且本机没有服务器记录时只显示连接表单；不猜本机地址，也不自动创建
+LOCAL 服务器。字段：服务器名称（可空，保存时以地址主机名显示）、服务器地址
+（必填，完整 `https://host[:port]` 或 `http://host[:port]`，可带 IPv6 方括号，
+不接受路径、查询串、片段或 URL 内用户名密码）、认证方式（无认证 / API Token
+/ Basic），以及按方式出现的 Token 或用户名和密码。
+
+「测试并保存」按顺序三步，全部成功才保存并进入会话首页：
+
+1. `GET /api/health` 判定地址可达（健康检查不鉴权，仅凭它不算认证成功）；
+2. 用选定凭证请求 `GET /api/opened-sessions`，401 明确提示凭证错误；
+3. 用相同认证头建立 `WS /ws/client` 并订阅服务器范围，收到 `sub_ack` 后关闭
+   测试连接。
+
+网络超时、证书错误、协议不符、401 和 WebSocket 失败分别显示简短原因，输入
+原样保留；每步超时 5 秒。连接管理可新增、编辑、删除、选择服务器；删除只删
+本机连接资料与对应钥匙串项，不调服务器删除接口，不删会话。凭证存 iOS 钥匙串
+（`AfterFirstUnlockThisDeviceOnly`），不写日志、地址参数或导出记录。iPhone 的
+连接管理入口在首页服务器名称菜单；iPad 在左列服务器标题和 Settings > Servers。
+
+## 页面映射
+
+### iPhone：原生导航
+
+Web 与移动版里从边缘覆盖内容的抽屉入口一律改为 `pushViewController` 推入
+新页面；页面结构与数据口径对应移动版画板（见 `designs/mobile/README.md`
+「原生 iPhone 客户端的画板对应」）：
+
+| 页面 | 对应资料 | 要点 |
+| --- | --- | --- |
+| 会话首页 | mobile M2.14、M2.14.1 | 服务器分组、已打开会话、全局历史搜索（服务端 `q` 参数）、下拉刷新 |
+| 新建会话 | M1、M1.2、M2.4 | 系统 sheet 选服务器与工作目录；首次发送才创建会话 |
+| 消息执行台 | M2.1–M2.6、M2.1.1 | 按 turn 展示消息；子代理按 `job_id` 与 `subagent` 分组；草稿、排队、STOP |
+| 人工请求 | M2、M2.2.1 | 待处理请求在输入区上方，点击进系统 sheet 应答 |
+| 任务与文件 | M2.8、M2.8.1、M2.9–M2.11 | 文件内容页优先：从链接、附件、FILES 行或产物行直接推入内容页；文件树是独立推入页，不与内容并排 |
+| 终端 | M2.12 | 全屏终端，标出服务器；离开即按服务端语义结束 |
+| 会话操作 | M2.13、M1.1 | 系统菜单：改名、复制编号 / 工作目录、导出、删除 |
+
+iPhone 不设 Settings 入口或页面（模板、服务商、统计、存储、关于等设置只在
+iPad Settings 提供）；不实现 Web 的 Visual 执行视图。外观跟随系统浅色 / 深色
+与动态字体，不做独立皮肤编辑。
+
+### iPad：沿用 Web 页面结构
+
+iPad 不重新规划页面，按 Web 定稿（`designs/web/README.md`
+「原生 iPad 客户端的画板对应」）实现：
+
+- 主界面按 S2：顶栏、左栏 264 pt、中央消息与输入列最大 800 pt、右栏
+  TURN/FILES 296 pt；收起后左栏 52 pt、右栏 48 pt，动画 180 ms；点击切换
+  收展（触屏没有稳定的悬停，不做 Web 的悬停展开）；收展状态保存在本机，
+  切换会话不变；系统「减少动态效果」开启时不播位移动画。
+- 文件查看沿用 S2.6 的右侧 720 pt 全高覆盖抽屉，文件树与内容同屏；打开或
+  关闭后三栏与阅读位置不变。其他 Web 抽屉也按对应桌面页面呈现，只有 iPhone
+  把抽屉入口改为推入新页面。
+- 设置按 S3 左导航与内容区：Appearance（CUSTOM 自定义皮肤）、Servers、
+  Templates（S3.3 画布与检查区）、Providers、Storage、Statistics、Extensions、
+  About。Web 的 Debug 只用于切换 Web 静态目录，原生客户端没有对应资源，
+  不进入。内置外观八套：terminal、phantom、paper、ember、orchid、glacier、
+  dusk、slate（首次 terminal，颜色变量见 `designs/web/design-tokens.md`）；
+  自定义皮肤走 podium 的 custom-skins 接口，所选皮肤只保存在本机。
+- 窄窗口三栏放不下时改用 iPhone 的页面导航，窗口恢复后回到原会话和详情；
+  不压缩消息列文字。
+- 不实现 Visual 执行视图（S2.11 不进入原生客户端）。
+
+键盘快捷键只设系统常用动作：Command+N 新建、Command+F 搜索、Command+Return
+发送。
+
+## 消息数据流与输入区
+
+进入消息页：先订阅当前会话并等待 `sub_ack`，再拉 turn、messages、jobs、
+queue 与终态 snapshot；订阅期间到达的帧先暂存，历史完成后按 `event_id`、
+消息 `id`、turn / job id 合并，只呈现一份。运行中事件按 `seq` 递增处理，工具
+调用每次更新替换同一条记录；断线重连先重新订阅，再用 `after_seq` 补读缺口。
+用户向上翻阅时新消息不打断阅读位置，显示「新消息」入口。网络错误不清空已
+显示消息与未发草稿。
+
+输入区状态与提交规则（两端一致，页面容器各自实现）：
+
+| 当前状态 | 可见操作 | 提交与草稿规则 |
+| --- | --- | --- |
+| 空闲、无文本且无附件 | SEND 禁用 | 不发请求 |
+| 空闲、有文本或已上传的附件 | SEND | 点击一次后锁定该次请求；成功才清理，失败保留完整草稿和附件 |
+| turn 运行中、无待发内容 | STOP | 取消当前 turn；等待结果，重复点击无效 |
+| turn 运行中、有待发内容 | QUEUE + 独立 STOP | QUEUE 得到 `queue_id` 后清理本次内容；STOP 只取消当前 turn |
+| 人工文本步骤等待中 | SUBMIT + INTERRUPT | 普通草稿冻结并隐藏附件；应答写入 `{text}`，成功后恢复原草稿 |
+| 枚举或 agent 问题等待中 | 人工请求入口 | iPhone 推入原生应答页；`request_id` 不一致时不当作待处理 |
+
+附件从系统 Files、Photos 或粘贴板选择，经 `POST /api/uploads` 上传，发送时
+引用返回的 `uri` 与 `name` 组装 `resource_link`；上传或发送失败均保留未发
+内容。选择器顺序 TEMPLATE、PROVIDER、AGENT、THOUGHT、MODEL；选中模板后只
+保留 TEMPLATE 与 AUTO CHOOSE。`/` 技能候选只在单一任务模式、光标位于分词
+开头时出现。
+
+## 本机字段（不写入 podium）
+
+会话、任务、消息、模板与已打开会话清单保存在 podium；客户端只保存以下连接
+资料、凭证、草稿和界面选择。无需新数据库表或新服务端 API。
+
+| 字段 | 类型及规则 | 存放 |
+| --- | --- | --- |
+| `id` | 客户端生成 UUID；一个连接一值 | 本机应用数据 |
+| `name` | 非空显示名；未填时取地址主机名 | 本机应用数据 |
+| `baseURL` | 规范化 `http` / `https` 基址，无尾 `/`；不含账号、路径、查询和片段 | 本机应用数据 |
+| `authKind` | 枚举 `none`、`token`、`basic` | 本机应用数据 |
+| `username` | Basic 时必填；其他类型不保存 | 本机应用数据 |
+| `credential` | Token 或 Basic 密码；以 `id` 为索引，删除 / 改认证方式时删除旧值 | iOS 钥匙串，`AfterFirstUnlockThisDeviceOnly` |
+| `createdAt` | UTC ISO 8601 时间，创建时写入 | 本机应用数据 |
+| `activeServerID` | 可空 UUID，必须指向现存连接 | 本机应用数据 |
+| `appearanceChoice[serverID]` | iPad 外观枚举（八套 + `custom`），首次 `terminal` | 本机应用数据 |
+| `selectedSkinID[serverID]` | iPad 自定义皮肤 id，可空；被服务器删除时置空并改回 `terminal` | 本机应用数据 |
+| `leftBarCollapsed` / `rightBarCollapsed` | iPad 左右栏各自的收展布尔值，切换会话保持 | 本机应用数据 |
+| `draft[serverID, sessionID]` | 文本、已选模板 / 模型与未发送附件本地引用；新会话用固定 `new` 键；发送成功后清除 | 本机应用数据 |
+
+## 接口对应
+
+全部使用 podium 现有接口；`podium/docs/api.md` 是字段与错误码的唯一权威，
+本客户端不新增请求、数据库字段或服务端接口。认证：`none` 无头；`token` 为
+`Authorization: Bearer <token>`；`basic` 为
+`Authorization: Basic base64(UTF-8(username:password))`。REST 与 WebSocket
+用同一认证头，WS 不使用 `?token=`（原生 `URLSessionWebSocketTask` 经带请求头
+的 `URLRequest` 建连）。
+
+| 功能 | 端点（详见 api.md 对应章节） |
+| --- | --- |
+| 首次探测 | `GET /api/health`（§3）、`GET /api/opened-sessions`（§4.6） |
+| 列表与登记 | `GET /api/sessions`（§4.3）、`POST /api/opened-sessions`、`DELETE /api/opened-sessions/{sid}`（§4.6） |
+| 新建和继续 | `GET /api/last-selected`（§4.7）、`POST /api/sessions`（§4.1）、`POST /api/sessions/{sid}/turns`（§4.2） |
+| 时间线 | `WS /ws/client`（§7）、`.../messages`、`.../turns`、`.../jobs`、`.../snapshot`、`.../events?after_seq=` |
+| 人工请求和任务 | `POST .../turns/{tid}/human-input`、`POST .../turns/{tid}/cancel`（§4.2d–h、§5）、`GET .../queue`、`POST .../queue/{queue_id}/run`、`DELETE .../queue/{queue_id}`（§4.2h） |
+| 文件和附件 | 会话级 `.../fs`、`.../fs/content`、`.../fs/raw`、`.../fs/download`（§13）；工作目录外 `GET /api/fs/*?workdir=&path=`（§13.6）；历史图片附件 `GET /api/sessions/{sid}/attachments/{name}`（§15.1）；上传 `POST /api/uploads`（§15） |
+| 设置（仅 iPad） | 模板 §11、provider metadata §6、统计 §14、自定义皮肤 §4.8、Extensions §17–§19、同步 §21 |
+| 终端 | `WS /ws/terminal`（§16），仅在用户打开终端时连接 |
+
+## 验证
+
+- 单元测试在 `Tests/`，覆盖连接与认证、消息合并与去重、草稿与输入状态、
+  文件与下载路径处理。
+- 手动验收按设计文档 §3.6：常用路径不超过两次导航；主要触控目标至少
+  44×44 pt；适配动态字体、VoiceOver、横竖屏与 iPad 分屏；三种认证的 REST 与
+  WebSocket（含 Basic 的 WS）都经真机验证。
+- 本客户端是原生工程，不做 Web 的像素对比；视觉基线是画板对应关系与
+  `designs/web/design-tokens.md` 的颜色变量，不是像素阈值。
