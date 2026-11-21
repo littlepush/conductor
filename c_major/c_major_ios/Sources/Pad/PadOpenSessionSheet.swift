@@ -65,11 +65,12 @@ struct PadOpenSessionSheet: View {
 }
 
 /// The OPEN HISTORY tab (navigation.md S1 历史页): the five most recent
-/// sessions by default (`?limit=5`, the search reaches older ones with a
-/// larger page), a server-side debounced search, a total footnote, a
-/// row-end ✕ that deletes the session on the server (an in-flight turn is
-/// rejected with a 409 and surfaces as a light note), and OPEN SELECTED
-/// (Return) opening the picked row — the first row when nothing is picked.
+/// reopenable sessions — the request asks for 5 + openedCount rows and the
+/// result excludes the sessions the server reports as opened — plus a
+/// server-side debounced search, a total footnote, a row-end ✕ that
+/// deletes the session on the server (an in-flight turn is rejected with a
+/// 409 and surfaces as a light note), and OPEN SELECTED (Return) opening
+/// the picked row — the first row when nothing is picked.
 struct PadHistoryListView: View {
     let server: ServerConnection
     let credential: PodiumCredential
@@ -81,6 +82,13 @@ struct PadHistoryListView: View {
     @State private var total = 0
     @State private var error: String?
     @State private var isLoading = false
+    /// The server's opened-session ids — the history page excludes them
+    /// (those sessions already sit in the sidebar).
+    @State private var openedSessionIDs: Set<String> = []
+    /// Monotonic load token: only the newest-started load may apply its
+    /// result, so a late failure or response from an older search, a
+    /// refresh or a post-delete reload never overwrites current content.
+    @State private var loadGeneration = 0
     /// The explicitly picked row; OPEN SELECTED falls back to the first.
     @State private var selectedID: String?
     @State private var pendingDelete: SessionItem?
@@ -89,7 +97,6 @@ struct PadHistoryListView: View {
     @State private var deleteError: String?
 
     private static let defaultLimit = 5
-    private static let searchLimit = 50
     /// The web's search debounce.
     private let debounceNanos: UInt64 = 250_000_000
 
@@ -115,9 +122,9 @@ struct PadHistoryListView: View {
                         .foregroundStyle(palette.color(.err))
                 }
                 if rows.isEmpty && !isLoading && error == nil {
-                    Text(query.trimmingCharacters(in: .whitespaces).isEmpty
-                            ? "NO SESSIONS ON THE SERVER"
-                            : "NO SESSIONS MATCH THE SEARCH")
+                    // Web: server has sessions, nothing is being searched,
+                    // yet every row was filtered out — they are all open.
+                    Text(emptyStateText)
                         .font(WebFont.mono(10.5, weight: .bold))
                         .tracking(1)
                         .foregroundStyle(palette.color(.textSecondary))
@@ -196,26 +203,56 @@ struct PadHistoryListView: View {
             .submitLabel(.search)
     }
 
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var emptyStateText: String {
+        if isSearching { return "NO SESSIONS MATCH THE SEARCH" }
+        if total > 0 { return "EVERY SESSION IS ALREADY OPEN" }
+        return "NO SESSIONS ON THE SERVER"
+    }
+
     private func openSelected() {
-        let target = selectedID ?? rows.first?.sessionID
-        guard let target else { return }
-        onOpen(target)
+        // The picked row must still be in the current results: a stale id
+        // (search changed, row deleted) falls back to the first row, like
+        // the web's no-explicit-selection rule.
+        if let selected = selectedID, rows.contains(where: { $0.sessionID == selected }) {
+            onOpen(selected)
+        } else if let first = rows.first {
+            onOpen(first.sessionID)
+        }
     }
 
     private func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let requestQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         isLoading = true
         defer { isLoading = false }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
+            // The opened list is fetched first so the sessions request can
+            // ask for enough rows that five reopenable ones survive the
+            // opened filter (web: HISTORY_LIMIT + openedCount).
+            let opened = try await repository.openedSessions()
+            guard generation == loadGeneration else { return }
+            openedSessionIDs = Set(opened.items.map { $0.sessionID })
             let page = try await repository.listSessions(
-                limit: trimmed.isEmpty ? Self.defaultLimit : Self.searchLimit,
+                limit: Self.defaultLimit + openedSessionIDs.count,
                 offset: 0,
-                query: trimmed.isEmpty ? nil : trimmed
+                query: requestQuery.isEmpty ? nil : requestQuery
             )
-            rows = page.items
+            guard generation == loadGeneration else { return }
+            rows = historyRows(from: page.items, openedIDs: openedSessionIDs)
             total = page.total
             error = nil
+            // A selection that fell out of the current results (search
+            // changed, row deleted) no longer drives OPEN SELECTED.
+            if let selected = selectedID, !rows.contains(where: { $0.sessionID == selected }) {
+                selectedID = nil
+            }
         } catch {
+            guard generation == loadGeneration else { return }
             // Keep the previous rows; show the reason.
             self.error = (error as? LocalizedError)?.errorDescription
                 ?? "Loading the session history failed."
@@ -227,9 +264,12 @@ struct PadHistoryListView: View {
         do {
             try await repository.deleteSession(sessionID: target.sessionID)
             deleteError = nil
+            if selectedID == target.sessionID {
+                selectedID = nil
+            }
             pendingDelete = nil
             // The server's delete notification refreshes the sidebar; this
-            // list reloads here.
+            // list reloads here (its generation check drops stale loads).
             await load()
         } catch {
             // Light note, no dialog: an in-flight turn makes the server
@@ -238,4 +278,13 @@ struct PadHistoryListView: View {
                 ?? "Deleting the session failed."
         }
     }
+}
+
+/// The history page's row rule (OpenSessionModal.tsx): the server page
+/// still contains opened sessions, so they are excluded and the list is
+/// capped at the most recent reopenable entries.
+func historyRows(
+    from items: [SessionItem], openedIDs: Set<String>, limit: Int = 5
+) -> [SessionItem] {
+    Array(items.filter { !openedIDs.contains($0.sessionID) }.prefix(limit))
 }

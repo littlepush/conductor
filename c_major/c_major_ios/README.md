@@ -171,7 +171,7 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 | `PadConsoleHolder` | shell 持有的执行台模型对（时间线 + 输入区），左右栏读同一模型，切换会话先停旧对 |
 | `PadSessionSidebar` / `PadInspectorPanel` | 左栏会话列表按 Web S2 侧栏实现：只列已打开会话（最后输入时间倒排；分组头可展开 / 收起，在线默认展开）、SESSIONS 头 + 就地过滤、NEW SESSION 通栏条、读取失败显示错误块（已打开清单读取失败保留旧行并报错，不渲染成空列表）、54 pt 会话行（状态圆点 + provider · workdir · 相对时间，长按关闭已打开会话）；右栏 TURN / FILES 手风琴（TURN 新在前、展开显示步骤 job，FILES 行打开文件抽屉） |
 | `PadFileDrawer` | 720 pt 右侧全高覆盖抽屉：文件树与内容同屏、背景遮罩；打开 / 关闭不改变三栏与阅读位置 |
-| `PadOpenSessionSheet` | NEW SESSION 按钮弹出的打开会话 sheet（Web S1 弹窗的原生形态）：NEW SESSION 页签为创建表单，OPEN HISTORY 页签按规范实现——默认列最近 5 条（搜索走服务端 `q`、250 ms 防抖、放大页宽）、脚注注明总数、行尾 ✕ 服务端删除（确认弹窗；在途 turn 409 轻提示）、OPEN SELECTED（回车）打开选中行（未选则开第一条） |
+| `PadOpenSessionSheet` | NEW SESSION 按钮弹出的打开会话 sheet（Web S1 弹窗的原生形态）：NEW SESSION 页签为创建表单，OPEN HISTORY 页签按规范实现——结果排除服务端已打开的会话（请求取 5 + 已打开数，保证筛后仍有最多 5 条可重开）、250 ms 防抖的服务端 `q` 搜索、脚注注明总数、全部已打开时显示专属空态、读取按代次取最新结果（旧搜索/刷新/删除后的迟到响应不落屏）、行尾 ✕ 服务端删除（确认弹窗；在途 turn 409 轻提示）、OPEN SELECTED（回车）打开选中行（选择已失效或未选则开第一条） |
 | `PadPreferencesStore` | 本机外观选择（每服务器八套内置 + custom + 皮肤 id）与左右栏收展布尔值的唯一写入口 |
 | `AppearanceModel` | 自定义皮肤清单与增改删；订阅服务器范围 `custom_skins_changed` 帧后重拉，被删的所选皮肤回退 terminal |
 | `WebFont` / `BrandMark17` / `SessionRowPresentation` | Web 规范的客户端载体：Inter 与 JetBrains Mono（与 Web 同源字体文件，Info.plist 注册；mono 字重只有 Regular/Medium/Bold，semibold 解析为 Bold，同浏览器字重匹配）、LogoMark17 的 17 pt 矢量重绘（颜色跟随皮肤 accent）、侧栏行的状态圆点 / 相对时间 / workdir 短名 / 已打开会话排序规则（移植自 Web sessionStatus、format 与 sidebarOrder） |
