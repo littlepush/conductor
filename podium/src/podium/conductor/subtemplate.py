@@ -31,7 +31,7 @@ from collections.abc import Callable
 from typing import Any
 
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
-from podium.conductor.templates import END_LITERAL
+from podium.conductor.templates import END_LITERAL, built_in_signal_names
 from podium.deep_json import clone_deep
 
 # The step type of a sub-template call in a parent template
@@ -43,8 +43,13 @@ SUB_NS_SEP = "#"
 # call's internal flow reaches its successful ending
 SUB_RETURN_BASE = "return"
 # Bare signal names of routing conditions that are not artifact entry names
-# (the detector's built-in boolean and the for_each has_item); never prefixed
-BARE_SIGNALS = frozenset({"loop", "has_item"})
+# (the built-in booleans the engine writes for the engine-evaluated step
+# types); never prefixed. Sourced from templates.built_in_signal_names — the
+# same vocabulary step_signal_map answers validation from — so a new built-in
+# step type cannot leave this skip-list stale again (Issue #285: auto_reply
+# was missing here and every auto_reply step inside a sub-template failed
+# its turn with no_transition).
+BARE_SIGNALS = built_in_signal_names()
 
 
 class TemplateRefMissing(Exception):

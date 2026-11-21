@@ -289,6 +289,28 @@ def step_signal_map(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return signals
 
 
+# The engine-evaluated step types: each one's routing vocabulary is exactly its
+# built-in boolean (see step_signal_map); used to derive the bare signal names
+ENGINE_EVALUATED_TYPES = (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE, AUTO_REPLY_TYPE)
+
+
+def built_in_signal_names() -> frozenset[str]:
+    """The bare routing-signal names of the engine-evaluated step types.
+
+    One source of truth for "which routing-condition output names are step-local
+    built-in booleans, not artifact entry names": the sub-template namespace
+    rewriter must never prefix these (a bare signal resolves against the step's
+    own extracted values, not the artifact pool). Derived from step_signal_map
+    so a new engine-evaluated step type updates the vocabulary exactly once —
+    a hand-copied second list in the rewriter went stale exactly this way
+    (auto_reply, Issue #285).
+    """
+    names: set[str] = set()
+    for step_type in ENGINE_EVALUATED_TYPES:
+        names.update(step_signal_map({"type": step_type}))
+    return frozenset(names)
+
+
 def step_routing_table(step_id: str, step: dict[str, Any]) -> dict[str, Any] | None:
     """The step's single routing table: {"rules": [...], "where": <error prefix>} or None when the step declares none.
 
