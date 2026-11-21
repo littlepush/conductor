@@ -16,15 +16,18 @@ struct LiveMessage: Sendable, Equatable, Identifiable {
     let startedAt: String
     var appliedEventIDs: Set<String>
 
-    /// Streaming aggregations are keyed by (message id, role, sub-agent):
-    /// a closed frame only replaces its own triple, never another role's
-    /// or another sub-agent's aggregation.
-    static func key(messageID: String, role: String, subagent: String?) -> String {
-        "\(messageID)/\(role)/\(subagent ?? "-")"
+    /// Streaming aggregations are keyed by the full persistent message
+    /// identity (message id, role, sub-agent, job) — api.md §5: different
+    /// jobs of one turn may reuse the same `message_id`, so leaving the job
+    /// out would merge two streams into one row and let a closed frame from
+    /// one job remove another job's aggregation. A closed frame only
+    /// replaces its own identity's aggregation.
+    static func key(messageID: String, role: String, subagent: String?, jobID: String?) -> String {
+        "\(messageID)/\(role)/\(subagent ?? "-")/\(jobID ?? "-")"
     }
 
     var id: String {
-        Self.key(messageID: messageID, role: role, subagent: subagent)
+        Self.key(messageID: messageID, role: role, subagent: subagent, jobID: jobID)
     }
 }
 
@@ -213,9 +216,11 @@ enum TimelineReducer {
         }
         entry.messages.sort { $0.id < $1.id }
         // The closed message replaces its own streaming aggregation (same
-        // message id + role + sub-agent); other aggregations keep running.
+        // persistent identity — api.md §5: message id + role + sub-agent +
+        // job); other jobs' aggregations keep running.
         let key = LiveMessage.key(
-            messageID: message.messageID, role: message.role, subagent: message.subagent
+            messageID: message.messageID, role: message.role,
+            subagent: message.subagent, jobID: message.jobID
         )
         entry.liveMessages.removeAll { $0.id == key }
         state.turns[message.turnID] = entry
@@ -343,7 +348,9 @@ enum TimelineReducer {
         if closed, entry.turn.isTerminal {
             return
         }
-        let key = LiveMessage.key(messageID: messageID, role: role, subagent: subagent)
+        let key = LiveMessage.key(
+            messageID: messageID, role: role, subagent: subagent, jobID: frameJobID
+        )
         if let index = entry.liveMessages.firstIndex(where: { $0.id == key }) {
             guard !entry.liveMessages[index].appliedEventIDs.contains(event.eventID) else { return }
             entry.liveMessages[index].text += text

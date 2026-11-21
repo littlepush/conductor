@@ -72,7 +72,8 @@ enum Fixtures {
         origin: String = "agent",
         messageID: String = "",
         turnID: String = "tn_1",
-        requestID: String? = nil
+        requestID: String? = nil,
+        jobID: String? = nil
     ) -> MessageItem {
         let resolvedMessageID = messageID.isEmpty ? "m\(id)" : messageID
         let second = min(max(id, 0), 9)
@@ -81,7 +82,7 @@ enum Fixtures {
          "message_id": "\(resolvedMessageID)", "role": "\(role)", "subagent": \(jsonOptional(subagent)),
          "origin": "\(origin)", "content": [{"type": "text", "text": "\(text)"}], "text": "\(text)",
          "synthetic_message_id": false, "started_at": "2026-11-01T10:00:0\(second).000Z",
-         "ended_at": null, "job_id": null, "request_id": \(jsonOptional(requestID))}
+         "ended_at": null, "job_id": \(jsonOptional(jobID)), "request_id": \(jsonOptional(requestID))}
         """)
     }
 

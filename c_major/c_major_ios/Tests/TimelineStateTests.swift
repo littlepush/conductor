@@ -82,6 +82,46 @@ final class TimelineStateTests: XCTestCase {
         XCTAssertEqual(state.turns["tn_1"]?.liveMessages.isEmpty, true, "no stream restarts on a closed terminal turn")
     }
 
+    func testJobsSharingOneMessageIDStreamIntoSeparateRows() {
+        // api.md §5: message_id may repeat across jobs of one turn. Two
+        // jobs with the same message id, role and sub-agent stream into
+        // two aggregations, and one job's closed message removes only its
+        // own — the other job's stream keeps running.
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(seq: 1, eventID: "c1", messageID: "mA", text: "from one: "),
+            frameTurnID: "tn_2", frameJobID: "jb_1"
+        )
+        TimelineReducer.applyEvent(
+            &state, event: Fixtures.chunkEvent(seq: 2, eventID: "c2", messageID: "mA", text: "from two: "),
+            frameTurnID: "tn_2", frameJobID: "jb_2"
+        )
+        let liveRows = state.turns["tn_2"]?.liveMessages ?? []
+        XCTAssertEqual(liveRows.count, 2, "same message_id on two jobs stays two streams")
+        XCTAssertEqual(liveRows.first { $0.jobID == "jb_1" }?.text, "from one: ")
+        XCTAssertEqual(liveRows.first { $0.jobID == "jb_2" }?.text, "from two: ")
+
+        // Job 1 closes its message — job 2's stream must survive.
+        TimelineReducer.upsertMessage(
+            &state, Fixtures.messageItem(
+                id: 1, text: "job one done", messageID: "mA", turnID: "tn_2", jobID: "jb_1"
+            )
+        )
+        let afterClose = state.turns["tn_2"]?.liveMessages ?? []
+        XCTAssertEqual(afterClose.count, 1)
+        XCTAssertEqual(afterClose.first?.jobID, "jb_2")
+
+        // Job 2 closes its message — its own aggregation is replaced too.
+        TimelineReducer.upsertMessage(
+            &state, Fixtures.messageItem(
+                id: 2, text: "job two done", messageID: "mA", turnID: "tn_2", jobID: "jb_2"
+            )
+        )
+        XCTAssertEqual(state.turns["tn_2"]?.liveMessages.isEmpty, true)
+        XCTAssertEqual(state.turns["tn_2"]?.messages.count, 2)
+    }
+
     // MARK: - Tool calls
 
     func testToolCallUpdatesReplaceTheSameRecord() {
