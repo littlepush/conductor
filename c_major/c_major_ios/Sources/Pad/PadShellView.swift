@@ -173,11 +173,15 @@ struct PadShellView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Text("C")
-                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                .frame(width: 24, height: 24)
-                .background(palette.color(.accent), in: RoundedRectangle(cornerRadius: 5))
-                .foregroundStyle(palette.color(.bgBase))
+            // The brand mark follows the web top bar (AppTopBar): the bare
+            // accent mark ahead of the wordmark, tinted so it follows the
+            // skin — no letter badge.
+            Image("BrandLogoMark")
+                .renderingMode(.template)
+                .resizable()
+                .frame(width: 17, height: 17)
+                .foregroundStyle(palette.color(.accent))
+                .accessibilityLabel("Conductor")
             Text("CONDUCTOR")
                 .font(.system(size: 14, weight: .bold))
                 .kerning(2.5)

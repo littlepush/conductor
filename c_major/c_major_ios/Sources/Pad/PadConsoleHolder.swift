@@ -65,6 +65,13 @@ final class PadConsoleHolder: ObservableObject {
         modelSubscription = console.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
+        // The shell swaps the pair in without recreating the view around
+        // it, so the view's own `.task { model.start() }` never re-runs for
+        // a second or third session — every new binding must start its
+        // model here, or the console stays on Connecting with no
+        // subscription and no history load. `start()` is idempotent, so
+        // the iPhone page's later start call adds nothing.
+        console.start()
         objectWillChange.send()
     }
 
