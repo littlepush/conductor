@@ -22,7 +22,9 @@ struct PadRootView: View {
     /// the width switch (which replaces the shell view) does not drop it:
     /// design §3.3 requires "回到原会话和详情" — the open file drawer, the
     /// terminal panel and the live console pair survive the round trip.
-    @State private var fileDrawerTarget: PadFileDrawerTarget?
+    /// Drawer targets are per session (§3.3: 每个会话的当前详情) — a switch
+    /// to another session never shows session A's file over session B.
+    @State private var fileDrawerTargets: [String: PadFileDrawerTarget] = [:]
     @State private var showingTerminalPanel = false
     @StateObject private var consoleHolder = PadConsoleHolder()
 
@@ -49,7 +51,7 @@ struct PadRootView: View {
                         onSelectSession: { sessionID in
                             consoleSessionID = sessionID
                         },
-                        fileDrawerTarget: $fileDrawerTarget,
+                        fileDrawerTargets: $fileDrawerTargets,
                         showingTerminalPanel: $showingTerminalPanel
                     )
                 } else {

@@ -70,6 +70,11 @@ struct ConsoleBodyView: View {
 
     /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
     var overlayRouting: ConsoleOverlayRouting?
+    /// The position to restore on the first fill (iPad window switch).
+    var savedReadingPosition: TimelineReadingPosition? = nil
+    /// Reports the reader's position while scrolling (iPad keeps it per
+    /// session; nil on iPhone).
+    var onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
 
     init(
         server: ServerConnection,
@@ -77,7 +82,9 @@ struct ConsoleBodyView: View {
         credential: PodiumCredential,
         model: SessionConsoleModel,
         composer: ComposerModel,
-        overlayRouting: ConsoleOverlayRouting? = nil
+        overlayRouting: ConsoleOverlayRouting? = nil,
+        savedReadingPosition: TimelineReadingPosition? = nil,
+        onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
     ) {
         self.server = server
         self.sessionID = sessionID
@@ -85,6 +92,8 @@ struct ConsoleBodyView: View {
         self.model = model
         self.composer = composer
         self.overlayRouting = overlayRouting
+        self.savedReadingPosition = savedReadingPosition
+        self.onReadingPositionChanged = onReadingPositionChanged
     }
 
     @State private var showingHumanSheet = false
@@ -121,7 +130,9 @@ struct ConsoleBodyView: View {
                 },
                 onOpenFile: { action in
                     handleFileAction(action)
-                }
+                },
+                savedReadingPosition: savedReadingPosition,
+                onReadingPositionChanged: onReadingPositionChanged
             )
             if let error = model.loadError {
                 loadErrorView(error)

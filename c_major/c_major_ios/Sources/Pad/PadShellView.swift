@@ -29,10 +29,17 @@ struct PadShellView: View {
     @State private var showingServersSheet = false
     @State private var showingSettings = false
     /// Detail overlays owned by the page container (see PadRootView): they
-    /// survive the width switch instead of closing with the shell.
-    @Binding var fileDrawerTarget: PadFileDrawerTarget?
+    /// survive the width switch instead of closing with the shell. Drawer
+    /// targets are per session — switching sessions keeps each session's
+    /// own open file and never shows another session's file (design §3.3).
+    @Binding var fileDrawerTargets: [String: PadFileDrawerTarget]
     @Binding var showingTerminalPanel: Bool
     @FocusState private var searchFocused: Bool
+
+    /// The current session's drawer target (nil = no drawer for it).
+    private var activeDrawerTarget: PadFileDrawerTarget? {
+        fileDrawerTargets[selectedSessionID ?? ""]
+    }
 
     init(
         manager: ConnectionManager,
@@ -42,7 +49,7 @@ struct PadShellView: View {
         shellWidth: CGFloat,
         selectedSessionID: String?,
         onSelectSession: @escaping (String?) -> Void,
-        fileDrawerTarget: Binding<PadFileDrawerTarget?>,
+        fileDrawerTargets: Binding<[String: PadFileDrawerTarget]>,
         showingTerminalPanel: Binding<Bool>
     ) {
         self.manager = manager
@@ -51,11 +58,21 @@ struct PadShellView: View {
         self.shellWidth = shellWidth
         self.selectedSessionID = selectedSessionID
         self.onSelectSession = onSelectSession
-        self._fileDrawerTarget = fileDrawerTarget
+        self._fileDrawerTargets = fileDrawerTargets
         self._showingTerminalPanel = showingTerminalPanel
         // The store comes from the app-wide services, so the shell and the
         // Settings pages observe the same object.
         _preferences = ObservedObject(wrappedValue: preferences)
+    }
+
+    /// Opens the drawer for the current session.
+    private func openDrawer(_ target: PadFileDrawerTarget) {
+        fileDrawerTargets[selectedSessionID ?? ""] = target
+    }
+
+    /// Closes the current session's drawer.
+    private func closeDrawer() {
+        fileDrawerTargets[selectedSessionID ?? ""] = nil
     }
 
     var body: some View {
@@ -79,14 +96,14 @@ struct PadShellView: View {
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
         .overlay {
-            if let target = fileDrawerTarget, let server = manager.activeServer {
+            if let target = activeDrawerTarget, let server = manager.activeServer {
                 PadFileDrawer(
                     server: server,
                     credential: manager.credential(for: server),
                     target: target,
                     palette: palette,
                     shellWidth: shellWidth,
-                    onClose: { fileDrawerTarget = nil }
+                    onClose: { closeDrawer() }
                 )
                 .zIndex(10)
             }
@@ -146,9 +163,11 @@ struct PadShellView: View {
         }
         .onChange(of: manager.activeServer?.id) {
             // Switching servers closes the session (the session belongs to
-            // the server) and stops the old console pair.
+            // the server) and stops the old console pair. The drawer targets
+            // belonged to that server's sessions — drop them with it.
             onSelectSession(nil)
             consoleHolder.bind(server: manager.activeServer, sessionID: nil, services: services)
+            fileDrawerTargets.removeAll()
             listModelHolder.bind(manager: manager)
             Task { [listModel] in
                 await listModel?.reload()
@@ -342,7 +361,11 @@ struct PadShellView: View {
                         credential: activeCredential,
                         model: model,
                         composer: composer,
-                        overlayRouting: routing
+                        overlayRouting: routing,
+                        savedReadingPosition: consoleHolder.readingPosition(for: selectedSessionID),
+                        onReadingPositionChanged: { [consoleHolder] position in
+                            consoleHolder.storeReadingPosition(position, for: selectedSessionID)
+                        }
                     )
                     .frame(width: contentWidth)
                 }
@@ -470,7 +493,7 @@ struct PadShellView: View {
     private var routing: ConsoleOverlayRouting {
         ConsoleOverlayRouting(
             openFile: { request, diffText in
-                fileDrawerTarget = PadFileDrawerTarget(request: request, diffText: diffText)
+                openDrawer(PadFileDrawerTarget(request: request, diffText: diffText))
             },
             openFilesSummary: {
                 // The FILES summary lives in the right column; expanding it
@@ -490,10 +513,10 @@ struct PadShellView: View {
             .compactMap { consoleHolder.model?.state.turns[$0]?.turn.workdir }
             .first ?? ""
         let sessionID = selectedSessionID ?? ""
-        fileDrawerTarget = PadFileDrawerTarget(
+        openDrawer(PadFileDrawerTarget(
             request: FileRequest.path(path, workdir: workdir, sessionID: sessionID),
             diffText: nil
-        )
+        ))
     }
 
     private var activeServerOrCrash: ServerConnection {

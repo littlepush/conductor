@@ -6,10 +6,28 @@ import Foundation
 /// lives above both columns; switching sessions stops the old model and
 /// builds a new pair (drafts live in the shared `DraftStore`, so nothing is
 /// lost — the composer persists on teardown as well).
+///
+/// The holder also keeps each session's reading position (design §3.6: per
+/// session, not device-wide): the width switch rebuilds the timeline view,
+/// and the rebuilt view restores from the entry saved here.
 @MainActor
 final class PadConsoleHolder: ObservableObject {
     private(set) var model: SessionConsoleModel?
     private(set) var composer: ComposerModel?
+    private var readingPositions: [String: TimelineReadingPosition] = [:]
+
+    /// The saved position for one session (nil when the reader sat at the
+    /// bottom or never scrolled).
+    func readingPosition(for sessionID: String?) -> TimelineReadingPosition? {
+        guard let sessionID else { return nil }
+        return readingPositions[sessionID]
+    }
+
+    /// Saves one session's position as the reader scrolls.
+    func storeReadingPosition(_ position: TimelineReadingPosition, for sessionID: String?) {
+        guard let sessionID else { return }
+        readingPositions[sessionID] = position
+    }
 
     private var boundSessionID: String?
     private var boundServerID: UUID?

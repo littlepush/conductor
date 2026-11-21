@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// One saved reading position (design §3.6: scroll positions stay per
+/// session; §3.3: the width switch returns to the same session and detail).
+/// The anchor is the turn sitting at the viewport's top edge — restoring
+/// scrolls that turn back to the top, which lands the reader on the same
+/// content even though the pixel offset cannot be replayed directly.
+struct TimelineReadingPosition: Equatable, Sendable {
+    let anchorTurnID: String?
+    /// True when the reader sat on the tail; restoring then just follows
+    /// the bottom like a fresh open would.
+    let atBottom: Bool
+}
+
 /// The message timeline shared by both devices: turns in order, each with
 /// its sub-agent groups, tool rows, human request records and the streaming
 /// bubbles. Follows the reading-position rules from the design: while the
@@ -13,6 +25,11 @@ import SwiftUI
 /// tail — a small gap means the reader is at the bottom. Streaming text
 /// that appends to an existing bubble also counts as new content via the
 /// content signature.
+///
+/// The container can save and restore the reading position (`iPad` window
+/// switches rebuild this view): every turn reports its frame, the position
+/// is the last turn whose top edge is at or above the viewport's top, and
+/// restoring scrolls that turn back under the top edge.
 struct MessageTimelineView: View {
     let state: TimelineState
     let collapsedGroups: Set<String>
@@ -20,12 +37,21 @@ struct MessageTimelineView: View {
     /// Opens a file target in the pushed content page (tool chips, message
     /// links, attachments).
     let onOpenFile: (FileOpenAction) -> Void
+    /// The position to restore on the first fill (iPad window switch).
+    /// Nil or `atBottom` restores the normal bottom-follow behavior.
+    var savedReadingPosition: TimelineReadingPosition? = nil
+    /// Reports the current position as the reader scrolls (nil on iPhone —
+    /// positions are only kept per session on the Pad shell).
+    var onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
 
     /// Gap below which the reader counts as sitting on the tail.
     private static let bottomThreshold: CGFloat = 240
+    /// Tolerance when matching a turn's top edge against the viewport top.
+    private static let anchorTolerance: CGFloat = 40
 
     @State private var contentBottomY: CGFloat = 0
-    @State private var viewportBottomY: CGFloat = 0
+    @State private var viewportFrame: CGRect = .zero
+    @State private var turnFrames: [String: CGRect] = [:]
     @State private var isNearBottom = true
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
@@ -44,6 +70,7 @@ struct MessageTimelineView: View {
                     ForEach(state.order, id: \.self) { turnID in
                         if let entry = state.turns[turnID] {
                             turnSection(entry)
+                                .id(turnID)
                         }
                     }
                     Color.clear.frame(height: 1).id("timeline-bottom")
@@ -81,13 +108,13 @@ struct MessageTimelineView: View {
                 }
             }
             .onDisappear { unreadTail = false }
-            // The viewport's bottom edge: the ScrollView's frame measured in
-            // the content-anchored space moves with scrolling.
+            // The viewport's rect inside the content-anchored space: its
+            // top edge moves with scrolling, its height is the viewport's.
             .background(
                 GeometryReader { geometry in
                     Color.clear.preference(
-                        key: TimelineViewportBottomKey.self,
-                        value: geometry.frame(in: .named("timeline")).maxY
+                        key: TimelineViewportFrameKey.self,
+                        value: geometry.frame(in: .named("timeline"))
                     )
                 }
             )
@@ -95,8 +122,12 @@ struct MessageTimelineView: View {
                 contentBottomY = value
                 recomputeFollow()
             }
-            .onPreferenceChange(TimelineViewportBottomKey.self) { value in
-                viewportBottomY = value
+            .onPreferenceChange(TimelineViewportFrameKey.self) { value in
+                viewportFrame = value
+                recomputeFollow()
+            }
+            .onPreferenceChange(TimelineTurnFrameKey.self) { value in
+                turnFrames = value
                 recomputeFollow()
             }
             .onChange(of: contentSignature) { signature in
@@ -104,7 +135,13 @@ struct MessageTimelineView: View {
                 guard signature != lastContentSignature else { return }
                 let firstContent = lastContentSignature == 0
                 lastContentSignature = signature
-                if isNearBottom {
+                if firstContent, let saved = savedReadingPosition,
+                   !saved.atBottom, let anchor = saved.anchorTurnID {
+                    // Window switch (or coming back to a session): put the
+                    // reader back on the saved anchor turn instead of the
+                    // tail (design §3.3/§3.6).
+                    proxy.scrollTo(anchor, anchor: .top)
+                } else if isNearBottom {
                     // Reading at the tail: keep the view pinned to the
                     // newest content (design §3.4). The first fill after
                     // opening the console also lands on the newest turn.
@@ -119,11 +156,32 @@ struct MessageTimelineView: View {
     }
 
     private func recomputeFollow() {
-        let gap = contentBottomY - viewportBottomY
+        let gap = contentBottomY - viewportFrame.maxY
         isNearBottom = gap < Self.bottomThreshold
         if isNearBottom {
             unreadTail = false
         }
+        reportReadingPosition()
+    }
+
+    /// Reports the current position to the container: the last turn in
+    /// order whose top edge sits at or above the viewport's top (within the
+    /// tolerance) — the turn the reader is looking at.
+    private func reportReadingPosition() {
+        guard let onReadingPositionChanged else { return }
+        var candidate: String?
+        for turnID in state.order {
+            guard let frame = turnFrames[turnID] else { continue }
+            if frame.minY <= viewportFrame.minY + Self.anchorTolerance {
+                candidate = turnID
+            } else {
+                break
+            }
+        }
+        onReadingPositionChanged(TimelineReadingPosition(
+            anchorTurnID: candidate,
+            atBottom: isNearBottom
+        ))
     }
 
     /// Rows plus text volume: grows when rows arrive AND when streaming
@@ -192,6 +250,17 @@ struct MessageTimelineView: View {
             }
         }
         .padding(.vertical, 4)
+        // The turn's frame inside the scroll space — the reading-position
+        // anchor is the last turn whose top edge is at or above the
+        // viewport's top edge (design §3.6: per-session scroll positions).
+        .background(
+            GeometryReader { geometry in
+                Color.clear.preference(
+                    key: TimelineTurnFrameKey.self,
+                    value: [entry.turn.turnID: geometry.frame(in: .named("timeline"))]
+                )
+            }
+        )
     }
 
     // MARK: - Rows
@@ -221,12 +290,22 @@ private struct TimelineContentBottomKey: PreferenceKey {
     }
 }
 
-/// Reports the viewport's bottom edge inside the scroll coordinate space —
-/// this value moves as the user scrolls.
-private struct TimelineViewportBottomKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+/// Reports the viewport's rect inside the content-anchored space — the top
+/// edge moves as the user scrolls; the height is the viewport's.
+private struct TimelineViewportFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // One viewport reports; the union stays stable if several do.
+        value = value.isNull ? nextValue() : value.union(nextValue())
+    }
+}
+
+/// Collects each materialized turn's frame inside the scroll coordinate
+/// space (the reading-position anchor reads it).
+private struct TimelineTurnFrameKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { current, _ in current }
     }
 }
 
