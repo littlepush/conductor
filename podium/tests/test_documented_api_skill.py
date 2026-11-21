@@ -23,6 +23,12 @@ and examples in the same change. These tests are that sync-check:
   literals must co-occur within one extracted object, so dropping a key from
   the target example while it survives in other examples fails, and a value
   change such as decline: false fails.
+- On the SKILL side each object must come from the section owning its
+  operation, so a same-shaped object from another operation (for example the
+  template human step's {"text": ...}) cannot satisfy the agent question's
+  free-text example. The multi-question answers example is checked down to
+  its per-question inner objects, so a renamed inner key fails even when the
+  outer {"answers": ...} survives.
 - The authoritative environment-hint form recorded in §10.5 must equal the
   rendered hint, placeholder expansion included.
 
@@ -44,6 +50,7 @@ from podium.conductor.renderer import environment_hint_block
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SKILL_PATH = _REPO_ROOT / "musical" / "frontend" / "public" / "conductor-api" / "SKILL.md"
 _SKILL_MD = _SKILL_PATH.read_text(encoding="utf-8")
+_SKILL_LINES = _SKILL_MD.splitlines()
 _API_LINES = (_REPO_ROOT / "podium" / "docs" / "api.md").read_text(encoding="utf-8").splitlines()
 _API_MD = "\n".join(_API_LINES)
 
@@ -238,6 +245,84 @@ def _api_section(heading_prefix: str) -> str:
     return "\n".join(_API_LINES[start:end])
 
 
+def _skill_section(heading_prefix: str) -> str:
+    """Text of one SKILL operation section, from its heading to the next heading."""
+    start = None
+    for i, line in enumerate(_SKILL_LINES):
+        if line.startswith(heading_prefix):
+            start = i + 1
+            break
+    assert start is not None, f"the SKILL is missing a {heading_prefix!r} heading"
+    end = len(_SKILL_LINES)
+    for j in range(start, len(_SKILL_LINES)):
+        if _SKILL_LINES[j].startswith("## "):
+            end = j
+            break
+    return "\n".join(_SKILL_LINES[start:end])
+
+
+def _array_element_objects(snippet: str, key: str) -> list[str]:
+    """Object elements of the array value of key inside one object snippet."""
+    m = re.search(r'"' + re.escape(key) + r'"\s*:\s*\[', snippet)
+    if not m:
+        return []
+    start = m.end() - 1  # position of the opening bracket
+    depth = 0
+    i = start
+    n = len(snippet)
+    end = -1
+    while i < n:
+        ch = snippet[i]
+        if ch == '"':
+            k = _skip_string(snippet, i)
+            if k == -1:
+                break
+            i = k
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+        i += 1
+    if end == -1:
+        return []
+    array_text = snippet[start + 1 : end]
+    elements: list[str] = []
+    i = 0
+    n = len(array_text)
+    while i < n:
+        if array_text[i] != "{":
+            i += 1
+            continue
+        depth = 0
+        j = i
+        elem_end = -1
+        while j < n:
+            c = array_text[j]
+            if c == '"':
+                k = _skip_string(array_text, j)
+                if k == -1:
+                    break
+                j = k
+                continue
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    elem_end = j
+                    break
+            j += 1
+        if elem_end == -1:
+            break
+        elements.append(array_text[i : elem_end + 1])
+        i = elem_end + 1
+    return elements
+
+
 def _section_attests(section: str, method: str, path: str) -> bool:
     """The owning section states this endpoint with this method.
 
@@ -353,65 +438,121 @@ _FIELD_CASES = [
     for field in fields
 ]
 
-# Request bodies and 202 response shapes the SKILL teaches, per interface.
-# Each case is attested in BOTH documents by an actual JSON object: one
+# Request bodies and 202 response shapes the SKILL teaches, per operation.
+# Each case is attested in BOTH documents by an actual JSON object taken from
+# the owning section (api.md interface section, SKILL operation section): one
 # extracted object whose top-level key set is in the allowed sets AND whose
 # content carries the required squashed fragment (status literals, true).
 # Keys and values must co-occur within the same object, so a key surviving in
-# other examples does not satisfy the check, and {"decline": false} fails the
-# decline case.
-_OBJECT_CASES: list[tuple[str, str, list[frozenset[str]], str | None]] = [
+# other examples or other operations does not satisfy the check, and
+# {"decline": false} fails the decline case. Cases with inner_objects pin the
+# per-question shapes inside an array value (the multi-question answers).
+_OBJECT_CASES: list[
+    tuple[str, str, str, list[frozenset[str]], str | None, tuple[str, list[frozenset[str]]] | None]
+] = [
     (
         "create request body",
         "### 4.1",
+        "## Create a session",
         [frozenset({"provider", "workdir", "text"})],
+        None,
         None,
     ),
     (
         "create 202 response",
         "### 4.1",
+        "## Create a session",
         [frozenset({"session_id", "turn_id", "status"})],
         '"status":"pending"',
+        None,
     ),
     (
         "append-turn idle 202 response",
         "### 4.2 追加",
+        "## Append input",
         [frozenset({"turn_id", "status"})],
         '"status":"pending"',
+        None,
     ),
     (
         "append-turn busy 202 response",
         "### 4.2 追加",
+        "## Append input",
         [frozenset({"status", "queue_id"})],
         '"status":"queued"',
+        None,
     ),
-    ("declared verdict body", "### 4.2d", [frozenset({"verdict"})], None),
-    ("declared free-text body", "### 4.2d", [frozenset({"text"})], None),
+    (
+        "declared verdict body",
+        "### 4.2d",
+        "## Answer a template human step",
+        [frozenset({"verdict"})],
+        None,
+        None,
+    ),
+    (
+        "declared free-text body",
+        "### 4.2d",
+        "## Answer a template human step",
+        [frozenset({"text"})],
+        None,
+        None,
+    ),
     (
         "two-step waiting_input response",
         "### 4.2d",
+        "## Answer a template human step",
         [frozenset({"job_id", "status"})],
         '"status":"waiting_input"',
+        None,
     ),
     (
         "agent question choice body",
         "### 4.2f",
+        "## Answer an agent question",
         [frozenset({"choice"}), frozenset({"choice", "text"})],
         None,
+        None,
     ),
-    ("multi-question answers body", "### 4.2f", [frozenset({"answers"})], None),
-    ("decline body", "### 4.2f", [frozenset({"decline"})], '"decline":true'),
+    (
+        "agent question free-text body",
+        "### 4.2f",
+        "## Answer an agent question",
+        [frozenset({"text"})],
+        None,
+        None,
+    ),
+    (
+        "multi-question answers body",
+        "## 5.",
+        "## Answer an agent question",
+        [frozenset({"answers"})],
+        None,
+        ("answers", [frozenset({"choice", "text"}), frozenset({"text"})]),
+    ),
+    (
+        "decline body",
+        "### 4.2f",
+        "## Answer an agent question",
+        [frozenset({"decline"})],
+        '"decline":true',
+        None,
+    ),
     (
         "agent question running response",
         "### 4.2f",
+        "## Answer an agent question",
         [frozenset({"job_id", "status"})],
         '"status":"running"',
+        None,
     ),
     (
         "human-input completed response",
         "## 5.",
+        "## Answer a template human step",
         [frozenset({"job_id", "status"})],
         '"status":"completed"',
+        None,
     ),
 ]
 
@@ -494,41 +635,57 @@ def test_skill_field_stays_in_sync(section_name: str, heading: str, field: str) 
 
 
 @pytest.mark.parametrize(
-    "case_name,heading,allowed_key_sets,required_fragment",
+    "case_name,api_heading,skill_heading,allowed_key_sets,required_fragment,inner_objects",
     _OBJECT_CASES,
-    ids=[case_name for case_name, _, _, _ in _OBJECT_CASES],
+    ids=[case_name for case_name, *_ in _OBJECT_CASES],
 )
 def test_request_and_response_examples_stay_in_sync(
     case_name: str,
-    heading: str,
+    api_heading: str,
+    skill_heading: str,
     allowed_key_sets: list[frozenset[str]],
     required_fragment: str | None,
+    inner_objects: tuple[str, list[frozenset[str]]] | None,
 ) -> None:
     """A taught body or response example must exist as one JSON object on both sides.
 
-    The example is matched at object level: one extracted object must carry the
-    pinned key set and the pinned value fragment together. A key dropped from
-    the target example but surviving in other examples fails, and a value
-    change such as decline: false fails the literal check.
+    The example is matched at object level inside the section owning the
+    operation: one extracted object must carry the pinned key set and the
+    pinned value fragment together. A key dropped from the target example but
+    surviving in other examples or other operations fails, and a value change
+    such as decline: false fails the literal check. Cases with inner_objects
+    also require every per-question object inside the pinned array value to
+    carry one of the documented inner key sets.
     """
 
-    def finds_case(text: str) -> bool:
+    def finds_case(text: str) -> str | None:
         for snippet in _code_objects(text):
             keys = _object_keys(snippet)
             if keys is None or keys not in allowed_key_sets:
                 continue
-            if required_fragment is None or re.search(required_fragment, _squash(snippet)):
-                return True
-        return False
+            if required_fragment is not None and not re.search(required_fragment, _squash(snippet)):
+                continue
+            if inner_objects is not None:
+                array_key, inner_allowed = inner_objects
+                elements = _array_element_objects(snippet, array_key)
+                if not elements:
+                    continue
+                inner_keys = [_object_keys(element) for element in elements]
+                if any(k is None or k not in inner_allowed for k in inner_keys):
+                    continue
+            return snippet
+        return None
 
-    section = _api_section(heading)
-    assert finds_case(section), (
-        f"api.md section {heading!r} no longer shows the {case_name} example; "
+    api_section = _api_section(api_heading)
+    skill_section = _skill_section(skill_heading)
+    assert finds_case(api_section), (
+        f"api.md section {api_heading!r} no longer shows the {case_name} example; "
         "update api.md first, then sync-check the SKILL's examples"
     )
-    assert finds_case(_SKILL_MD), (
-        f"the SKILL no longer teaches the {case_name} example while "
-        f"api.md section {heading!r} still documents it; sync the SKILL in the same change"
+    assert finds_case(skill_section), (
+        f"the SKILL section {skill_heading!r} no longer teaches the {case_name} example "
+        f"while api.md section {api_heading!r} still documents it; "
+        "sync the SKILL in the same change"
     )
 
 
