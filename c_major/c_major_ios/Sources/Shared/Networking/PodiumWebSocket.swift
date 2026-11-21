@@ -9,20 +9,29 @@ struct PodiumWebSocket: Sendable {
 
     /// Connects, sends the server-scope subscribe frame and waits for the
     /// matching `sub_ack`. Frames arriving before the ack (such as `hello`)
-    /// are tolerated; an `error` frame aborts with a WebSocket failure. A
-    /// failed wait always closes the connection: without the ack the
-    /// session is useless. The whole step is bounded by `timeout` seconds,
-    /// matching the design's per-step time limit.
+    /// are tolerated; an `error` frame aborts with a WebSocket failure. The
+    /// ack must confirm the server scope — a different scope means the
+    /// required subscription did not happen. A failed wait always closes
+    /// the connection: without the ack the session is useless. The deadline
+    /// starts before the connect and send, so the whole step ends within
+    /// `timeout` seconds, matching the design's per-step time limit.
     func connectAndSubscribeServerScope(timeout: TimeInterval) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + Duration.seconds(timeout)
         transport.connect()
         do {
-            try await transport.send(WSFrame.encodeSubscribeServerScope())
-            let clock = ContinuousClock()
-            let deadline = clock.now + Duration.seconds(timeout)
+            try await bounded(deadline: deadline, clock: clock) {
+                try await transport.send(WSFrame.encodeSubscribeServerScope())
+            }
             while true {
                 let text = try await receiveText(deadline: deadline, clock: clock)
                 switch WSFrame.decode(text) {
-                case .subAck:
+                case .subAck(_, let scope):
+                    guard scope == "server" else {
+                        throw PodiumAPIError.transport(
+                            "The server confirmed scope “\(scope)” instead of the required server scope."
+                        )
+                    }
                     return
                 case .error(_, let message):
                     throw PodiumAPIError.transport("The server refused the subscription: \(message)")
@@ -38,15 +47,19 @@ struct PodiumWebSocket: Sendable {
         }
     }
 
-    /// Receives one message but never later than `deadline`.
-    private func receiveText(deadline: ContinuousClock.Instant, clock: ContinuousClock) async throws -> String {
-        let remaining = clock.now.duration(to: deadline)
-        guard remaining > .zero else {
+    /// Runs one operation but never later than `deadline` — the same race
+    /// the receive path uses, applied to the send so a slow send cannot
+    /// push the step past its time limit.
+    private func bounded<T: Sendable>(
+        deadline: ContinuousClock.Instant,
+        clock: ContinuousClock,
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard clock.now.duration(to: deadline) > .zero else {
             throw PodiumAPIError.timeout
         }
-        return try await withThrowingTaskGroup(of: String.self) { group in
-            let transport = self.transport
-            group.addTask { try await transport.receive() }
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
             group.addTask {
                 try await Task.sleep(until: deadline, tolerance: .milliseconds(20), clock: clock)
                 throw PodiumAPIError.timeout
@@ -56,6 +69,13 @@ struct PodiumWebSocket: Sendable {
                 throw PodiumAPIError.timeout
             }
             return first
+        }
+    }
+
+    /// Receives one message but never later than `deadline`.
+    private func receiveText(deadline: ContinuousClock.Instant, clock: ContinuousClock) async throws -> String {
+        try await bounded(deadline: deadline, clock: clock) {
+            try await transport.receive()
         }
     }
 

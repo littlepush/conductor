@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Orchestrates writes that span the record store and the Keychain, keeping
@@ -5,6 +6,10 @@ import Foundation
 /// credentials are written first with a rollback of the record if the
 /// record write fails, and deletions remove the credential before the
 /// record so no stored secret survives its connection.
+///
+/// Views observe this manager, so every change the record store publishes
+/// is forwarded here — without that forwarding, a first successful save
+/// would leave the first-launch form on screen.
 @MainActor
 final class ConnectionManager: ObservableObject {
     enum ConnectionManagerError: LocalizedError {
@@ -20,10 +25,14 @@ final class ConnectionManager: ObservableObject {
 
     let store: ConnectionStore
     let credentials: CredentialStore
+    private var storeChangeSubscription: AnyCancellable?
 
     init(store: ConnectionStore, credentials: CredentialStore) {
         self.store = store
         self.credentials = credentials
+        storeChangeSubscription = store.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     /// The app-facing wiring: default storage locations and Keychain

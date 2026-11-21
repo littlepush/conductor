@@ -81,6 +81,18 @@ struct ConnectionFormView: View {
                 }
             }
 
+            if model.showsPlaintextTransportWarning {
+                Section {
+                    Label {
+                        Text("This address uses HTTP, so the token or password would travel unencrypted. Use https:// if the server supports it.")
+                    } icon: {
+                        Image(systemName: "lock.open")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                }
+            }
+
             Section {
                 Button {
                     Task { await model.testAndSave() }

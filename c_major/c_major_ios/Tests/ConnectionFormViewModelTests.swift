@@ -181,4 +181,23 @@ final class ConnectionFormViewModelTests: XCTestCase {
         XCTAssertEqual(model.failureText, nil, model.failureText ?? "unexpected failure")
         XCTAssertEqual(manager.credentials.read(for: stored.id), "new-tok")
     }
+
+    func testPlaintextTransportWarningAppearsOnlyForHTTPWithCredentials() {
+        let model = ConnectionFormViewModel(mode: .create, manager: manager, tester: makeTester())
+
+        model.fields = makeFields(address: "http://192.168.1.5:4099", authKind: .token, token: "tok")
+        XCTAssertTrue(model.showsPlaintextTransportWarning, "a token over HTTP warns about the unencrypted transport")
+
+        model.fields = makeFields(address: "https://192.168.1.5:4099", authKind: .token, token: "tok")
+        XCTAssertFalse(model.showsPlaintextTransportWarning, "HTTPS needs no warning")
+
+        model.fields = makeFields(address: "http://192.168.1.5:4099", authKind: .basic, username: "alice", password: "pw")
+        XCTAssertTrue(model.showsPlaintextTransportWarning, "a Basic password over HTTP warns the same way")
+
+        model.fields = makeFields(address: "http://192.168.1.5:4099", authKind: .none)
+        XCTAssertFalse(model.showsPlaintextTransportWarning, "no credential sent means no warning")
+
+        model.fields = makeFields(address: "host:4099", authKind: .token, token: "tok")
+        XCTAssertFalse(model.showsPlaintextTransportWarning, "an unusable address shows no transport warning")
+    }
 }

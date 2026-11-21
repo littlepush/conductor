@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import c_major_ios
 
@@ -97,5 +98,40 @@ final class ConnectionManagerTests: XCTestCase {
         try manager.deleteConnection(id: second.id)
         XCTAssertNil(manager.credentials.read(for: second.id))
         XCTAssertEqual(manager.activeServer?.id, first.id, "the selection falls back to the first remaining connection")
+    }
+
+    func testStoreChangesAreForwardedToObservers() throws {
+        // Views observe the manager, so a store change must reach the
+        // manager's objectWillChange — otherwise a first successful save
+        // would leave the first-launch form on screen.
+        var changeCount = 0
+        let cancellable = manager.objectWillChange.sink { _ in changeCount += 1 }
+        defer { cancellable.cancel() }
+
+        let record = makeRecord()
+        try manager.addConnection(record, credential: nil)
+        XCTAssertGreaterThanOrEqual(changeCount, 1, "saving a connection publishes a change")
+
+        changeCount = 0
+        try manager.deleteConnection(id: record.id)
+        XCTAssertGreaterThanOrEqual(changeCount, 1, "deleting a connection publishes a change")
+
+        changeCount = 0
+        try manager.addConnection(makeRecord(), credential: nil)
+        let activeID = try XCTUnwrap(manager.activeServer?.id)
+        try manager.selectActive(id: activeID)
+        XCTAssertGreaterThanOrEqual(changeCount, 1, "selecting the active server publishes a change")
+    }
+
+    func testAddConnectionReportsPersistenceFailureAndWritesNothing() throws {
+        // Block the store file path so the record write fails; the
+        // credential must not survive either.
+        let storeFile = directory.appendingPathComponent("connections.json")
+        try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
+
+        let record = makeRecord(authKind: .token)
+        XCTAssertThrowsError(try manager.addConnection(record, credential: "tok"))
+        XCTAssertTrue(manager.servers.isEmpty, "no record is left behind when the store cannot be written")
+        XCTAssertNil(manager.credentials.read(for: record.id), "no credential is left behind either")
     }
 }

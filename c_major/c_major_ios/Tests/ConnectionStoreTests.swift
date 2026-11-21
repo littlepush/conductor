@@ -140,4 +140,38 @@ final class ConnectionStoreTests: XCTestCase {
             "the unreadable file is kept aside so nothing is silently lost"
         )
     }
+
+    /// Blocks the store file path by placing a directory where the JSON
+    /// file would be written; every write to the store then fails.
+    private func makeBlockedStore() throws -> ConnectionStore {
+        let storeFile = directory.appendingPathComponent("connections.json")
+        try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
+        return ConnectionStore(directory: directory)
+    }
+
+    func testSaveReportsPersistenceFailureAndKeepsMemoryState() throws {
+        let store = try makeBlockedStore()
+        XCTAssertThrowsError(try store.save(makeRecord(name: "First"))) { error in
+            guard case ConnectionStore.ConnectionStoreError.persistenceFailed = error else {
+                return XCTFail("expected persistenceFailed, got \(error)")
+            }
+        }
+        XCTAssertTrue(store.servers.isEmpty, "a failed write must not leave a record that only exists in memory")
+    }
+
+    func testSecondSaveReportsFailureAndKeepsPreviousState() throws {
+        // Start healthy, then block the file between mutations.
+        let store = ConnectionStore(directory: directory)
+        let first = try store.save(makeRecord(name: "First"))
+        let storeFile = directory.appendingPathComponent("connections.json")
+        try FileManager.default.removeItem(at: storeFile)
+        try FileManager.default.createDirectory(at: storeFile, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(try store.save(makeRecord(name: "Second")))
+        XCTAssertEqual(store.servers, [first], "memory keeps the last successfully persisted state")
+        XCTAssertThrowsError(try store.delete(id: first.id), "delete fails the same way")
+        XCTAssertEqual(store.servers, [first], "delete does not change memory when the write fails")
+        XCTAssertThrowsError(try store.setActive(id: first.id), "setActive fails the same way")
+        XCTAssertEqual(store.servers, [first])
+    }
 }

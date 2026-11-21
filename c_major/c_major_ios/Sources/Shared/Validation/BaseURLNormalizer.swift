@@ -46,10 +46,21 @@ enum BaseURLNormalizer {
             )
         }
 
-        if let query = components.query, !query.isEmpty {
+        // A bare "?" or "#" still marks a query string or fragment, so any
+        // presence — with or without content — breaks the base-address rule.
+        // For "http://host?" URLComponents reports the empty query as nil on
+        // some OS versions, so the marker characters are checked in the raw
+        // text as well.
+        if components.query != nil {
             throw InvalidAddressError(reason: "The address must not contain a query string.")
         }
-        if let fragment = components.fragment, !fragment.isEmpty {
+        if components.fragment != nil {
+            throw InvalidAddressError(reason: "The address must not contain a fragment.")
+        }
+        if candidate.contains("?") {
+            throw InvalidAddressError(reason: "The address must not contain a query string.")
+        }
+        if candidate.contains("#") {
             throw InvalidAddressError(reason: "The address must not contain a fragment.")
         }
         if components.path.nilIfEmptyOrRoot != nil {

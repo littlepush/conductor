@@ -13,11 +13,17 @@ final class ConnectionStore: ObservableObject {
     enum ConnectionStoreError: LocalizedError, Equatable {
         case invalidRecord(String)
         case unknownServer
+        /// Writing the store file failed. The in-memory state is left
+        /// unchanged, so callers never see a save that exists only in
+        /// memory.
+        case persistenceFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .invalidRecord(let reason): return reason
             case .unknownServer: return "That connection no longer exists on this device."
+            case .persistenceFailed(let reason):
+                return "Saving the connection records on this device failed: \(reason)"
             }
         }
     }
@@ -44,9 +50,11 @@ final class ConnectionStore: ObservableObject {
         // Selection repair, not validation: the invariant "a non-empty list
         // has an active server" belongs to this store, so a file that lost
         // its selection (older format, hand edit) gets the first server.
+        // No caller could receive an error here, so the write stays
+        // best-effort; the next regular mutation retries it.
         if activeServerID == nil, let first = servers.first {
             activeServerID = first.id
-            persist(file: StoreFile(servers: servers, activeServerID: activeServerID))
+            try? persist(file: StoreFile(servers: servers, activeServerID: activeServerID))
         }
     }
 
@@ -104,7 +112,8 @@ final class ConnectionStore: ObservableObject {
     /// persisted. Updates keep list position, id and `createdAt` as passed
     /// in by the caller.
     /// - Throws: `ConnectionStoreError.invalidRecord` when the record breaks
-    ///   the address or name rules.
+    ///   the address or name rules, or `ConnectionStoreError.persistenceFailed`
+    ///   when writing the store file fails (memory state stays unchanged).
     func save(_ record: ServerConnection) throws -> ServerConnection {
         let normalizedBase: String
         do {
@@ -126,51 +135,62 @@ final class ConnectionStore: ObservableObject {
         // being reloaded from disk.
         cleaned.createdAt = Date(timeIntervalSince1970: record.createdAt.timeIntervalSince1970.rounded(.down))
 
-        if let index = servers.firstIndex(where: { $0.id == cleaned.id }) {
-            servers[index] = cleaned
+        var newServers = servers
+        if let index = newServers.firstIndex(where: { $0.id == cleaned.id }) {
+            newServers[index] = cleaned
         } else {
-            servers.append(cleaned)
+            newServers.append(cleaned)
         }
-        persist(file: StoreFile(servers: servers, activeServerID: activeServerID))
+        // Write first, publish after: a failed write leaves the previous
+        // state visible instead of a record that vanishes on next launch.
+        try persist(file: StoreFile(servers: newServers, activeServerID: activeServerID))
+        servers = newServers
         return cleaned
     }
 
     /// Deletes a connection record. Deleting the active connection selects
     /// the first remaining one; deleting the last one leaves no selection,
     /// which returns the app to the first-launch form.
+    /// - Throws: `ConnectionStoreError.unknownServer`, or
+    ///   `ConnectionStoreError.persistenceFailed` (memory state unchanged).
     func delete(id: UUID) throws {
         guard servers.contains(where: { $0.id == id }) else {
             throw ConnectionStoreError.unknownServer
         }
-        servers.removeAll { $0.id == id }
-        if activeServerID == id {
-            activeServerID = servers.first?.id
+        var newServers = servers
+        newServers.removeAll { $0.id == id }
+        var newActiveServerID = activeServerID
+        if newActiveServerID == id {
+            newActiveServerID = newServers.first?.id
         }
-        persist(file: StoreFile(servers: servers, activeServerID: activeServerID))
+        try persist(file: StoreFile(servers: newServers, activeServerID: newActiveServerID))
+        servers = newServers
+        activeServerID = newActiveServerID
     }
 
     /// Selects the active server. The id must point at an existing record.
+    /// - Throws: `ConnectionStoreError.unknownServer`, or
+    ///   `ConnectionStoreError.persistenceFailed` (memory state unchanged).
     func setActive(id: UUID) throws {
         guard servers.contains(where: { $0.id == id }) else {
             throw ConnectionStoreError.unknownServer
         }
+        try persist(file: StoreFile(servers: servers, activeServerID: id))
         activeServerID = id
-        persist(file: StoreFile(servers: servers, activeServerID: activeServerID))
     }
 
     /// Writes the store file atomically. The file is tiny, so the write
-    /// happens inline on the calling (main) thread.
-    private func persist(file: StoreFile) {
+    /// happens inline on the calling (main) thread. Failures propagate so
+    /// the caller can report them — a silently lost mutation would look
+    /// saved until the app restarts.
+    private func persist(file: StoreFile) throws {
         do {
             let directory = fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let data = try Self.encoder.encode(file)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            // Losing the last mutation is better than losing the app state:
-            // the in-memory lists stay correct, and the next mutation retries
-            // the write. Nothing is logged with credentials because none of
-            // this data contains secrets.
+            throw ConnectionStoreError.persistenceFailed(error.localizedDescription)
         }
     }
 }

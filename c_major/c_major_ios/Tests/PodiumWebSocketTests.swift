@@ -31,6 +31,81 @@ final class PodiumWebSocketTests: XCTestCase {
         XCTAssertEqual(transport.sent.count, 1)
     }
 
+    func testAckWithWrongScopeFailsTheWait() async {
+        // A session-scope ack does not prove the required server-scope
+        // subscription happened, so the step must fail.
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"sub_ack","sub_id":"sub_3","scope":{"session_id":"cs_x"}}"#,
+        ])
+        let socket = PodiumWebSocket(transport: transport)
+        do {
+            try await socket.connectAndSubscribeServerScope(timeout: 2)
+            XCTFail("expected a wrong-scope ack to fail the wait")
+        } catch let error as PodiumAPIError {
+            guard case .transport(let message) = error else {
+                return XCTFail("expected transport, got \(error)")
+            }
+            XCTAssertTrue(message.contains("scope"), message)
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+        XCTAssertEqual(transport.closeCount, 1)
+    }
+
+    func testAckWithoutScopeFailsTheWait() async {
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"sub_ack","sub_id":"sub_4"}"#,
+        ])
+        let socket = PodiumWebSocket(transport: transport)
+        do {
+            try await socket.connectAndSubscribeServerScope(timeout: 2)
+            XCTFail("expected a scope-less ack to fail the wait")
+        } catch let error as PodiumAPIError {
+            guard case .transport = error else {
+                return XCTFail("expected transport, got \(error)")
+            }
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+        XCTAssertEqual(transport.closeCount, 1)
+    }
+
+    /// A transport whose send never completes, used to prove the step's
+    /// deadline covers the send.
+    final class HangingSendTransport: WebSocketTransport, @unchecked Sendable {
+        private(set) var closeCount = 0
+        private let lock = NSLock()
+
+        func connect() {}
+        func send(_ text: String) async throws {
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            throw PodiumAPIError.timeout
+        }
+        func receive() async throws -> String {
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            throw PodiumAPIError.timeout
+        }
+        func close() {
+            lock.lock()
+            closeCount += 1
+            lock.unlock()
+        }
+    }
+
+    func testHangingSendIsBoundedByTheStepDeadline() async {
+        let transport = HangingSendTransport()
+        let socket = PodiumWebSocket(transport: transport)
+        do {
+            try await socket.connectAndSubscribeServerScope(timeout: 0.3)
+            XCTFail("expected a timeout while the send hangs")
+        } catch let error as PodiumAPIError {
+            XCTAssertEqual(error, .timeout)
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+        XCTAssertEqual(transport.closeCount, 1, "a failed send closes the connection")
+    }
+
     func testErrorFrameFailsTheWait() async {
         let transport = ScriptedWebSocketTransport(incoming: [
             #"{"frame":"error","code":"protocol_error","message":"bad subscribe"}"#,

@@ -65,6 +65,11 @@ final class BaseURLNormalizerTests: XCTestCase {
         assertRejected("http://host:4099/api", containing: "path")
         assertRejected("http://host:4099?q=1", containing: "query")
         assertRejected("http://host:4099#top", containing: "fragment")
+        // Bare markers count as a query string / fragment too.
+        assertRejected("http://host:4099?", containing: "query")
+        assertRejected("http://host:4099#", containing: "fragment")
+        assertRejected("http://host:4099/?", containing: "query")
+        assertRejected("http://host:4099/#", containing: "fragment")
     }
 
     func testRejectsEmbeddedCredentials() {

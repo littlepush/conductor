@@ -74,6 +74,17 @@ final class ConnectionFormViewModel: ObservableObject {
         return existing.authKind.needsCredential
     }
 
+    /// True when the typed address is http:// and the chosen authentication
+    /// kind would send a credential over it. The design requires telling
+    /// the user the transport is not encrypted in that case (design §4.2);
+    /// the warning is informational and does not block saving, because
+    /// podium servers on the local network legitimately run plain HTTP.
+    var showsPlaintextTransportWarning: Bool {
+        guard fields.authKind.needsCredential else { return false }
+        guard let normalized = try? fields.normalizedBaseURL() else { return false }
+        return normalized.hasPrefix("http://")
+    }
+
     /// Runs the full "test and save" flow for the current field values.
     func testAndSave() async {
         guard !isBusy else { return }
