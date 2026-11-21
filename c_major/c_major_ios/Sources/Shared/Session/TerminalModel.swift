@@ -26,6 +26,11 @@ final class TerminalModel: ObservableObject {
     /// cannot grow memory without end; older output is dropped from the
     /// front (the server drops the oldest side of its buffer the same way).
     @Published private(set) var output: String = ""
+    /// Total characters ever dropped from the front of `output`, counted in
+    /// UTF-16 units to match `UITextView` offsets. The output view uses it to
+    /// keep the reading position stable across a truncation: the content the
+    /// reader was on shifts left by exactly this delta.
+    @Published private(set) var truncationOffset: Int = 0
     /// Why the last typed command was not delivered; the input stays in the
     /// field so the user can retry (design: failures keep the action).
     @Published private(set) var sendError: String?
@@ -40,6 +45,8 @@ final class TerminalModel: ObservableObject {
     private var transport: (any WebSocketTransport)?
     private let transportFactory: @Sendable () -> any WebSocketTransport
     private var receiveTask: Task<Void, Never>?
+    /// Test seam: lower in tests so truncation needs only a few characters.
+    var outputLimit = maxOutputCharacters
 
     init(
         server: ServerConnection,
@@ -71,6 +78,9 @@ final class TerminalModel: ObservableObject {
     func open() {
         close()
         output = ""
+        // A fresh buffer is a reset, not a front-drop: the counter restarts
+        // so the view treats the next output as a new terminal (pin to tail).
+        truncationOffset = 0
         sendError = nil
         phase = .connecting
         let transport = transportFactory()
@@ -161,8 +171,13 @@ final class TerminalModel: ObservableObject {
 
     private func appendOutput(_ chunk: String) {
         output += chunk
-        if output.count > Self.maxOutputCharacters {
-            output = String(output.suffix(Self.maxOutputCharacters / 2))
+        if output.count > outputLimit {
+            let kept = String(output.suffix(outputLimit / 2))
+            // Count what left the front in UTF-16 units — the same unit the
+            // output view's character offsets use, so it can map the reading
+            // position across the truncation.
+            truncationOffset += (output as NSString).length - (kept as NSString).length
+            output = kept
         }
     }
 }

@@ -50,6 +50,7 @@ struct TerminalPage: View {
             case .live:
                 TerminalOutputView(
                     output: model.output,
+                    truncationOffset: model.truncationOffset,
                     onGridChange: { cols, rows in
                         model.resize(cols: cols, rows: rows)
                     }
@@ -154,10 +155,27 @@ struct TerminalPage: View {
         Task {
             let delivered = await model.send("\(text)\n")
             sending = false
-            if delivered {
-                inputText = ""
-            }
+            guard delivered else { return }
+            // Clear exactly what was sent. The field stays editable while
+            // the send is in flight, so text typed meanwhile must survive
+            // (review finding: an unconditional clear wipes it).
+            inputText = TerminalInput.remainingAfterSend(current: inputText, sent: text)
         }
+    }
+}
+
+/// What stays in the input field after a command was delivered: only the
+/// sent part goes — text typed while the send was in flight survives, and a
+/// field the user rewrote mid-send is left untouched (they decide).
+enum TerminalInput {
+    static func remainingAfterSend(current: String, sent: String) -> String {
+        if current == sent {
+            return ""
+        }
+        if current.hasPrefix(sent) {
+            return String(current.dropFirst(sent.count))
+        }
+        return current
     }
 }
 
@@ -167,6 +185,9 @@ struct TerminalPage: View {
 /// fits so the server-side PTY wraps its lines to match.
 struct TerminalOutputView: UIViewRepresentable {
     let output: String
+    /// UTF-16 units ever dropped from the front of `output` (the model's
+    /// counter); drives the truncation-aware scroll correction.
+    let truncationOffset: Int
     /// Called when the view's size-derived column/row count changes.
     let onGridChange: (Int, Int) -> Void
 
@@ -184,7 +205,9 @@ struct TerminalOutputView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
-        context.coordinator.syncOutput(view: view, output: output)
+        let truncationDelta = truncationOffset - context.coordinator.lastTruncationOffset
+        context.coordinator.lastTruncationOffset = truncationOffset
+        context.coordinator.syncOutput(view: view, output: output, truncationDelta: truncationDelta)
         let grid = TerminalGrid.grid(for: view.bounds.size, font: view.font)
         if let last = context.coordinator.lastGrid, last == grid { return }
         context.coordinator.lastGrid = grid
@@ -200,6 +223,9 @@ struct TerminalOutputView: UIViewRepresentable {
         /// pinning until they come back to the bottom.
         private var following = true
         private var lastRenderedOutput: String?
+        /// The truncation counter this coordinator last saw (UTF-16 units
+        /// ever dropped from the front of the output).
+        var lastTruncationOffset: Int = 0
         var lastGrid: (cols: Int, rows: Int)?
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -211,23 +237,45 @@ struct TerminalOutputView: UIViewRepresentable {
         }
 
         /// Replaces the text only when it changed, and only in a way that
-        /// keeps the reading position stable (review finding: assigning
-        /// `view.text` wholesale can move the scroll position):
+        /// keeps the reading position stable:
         /// - at the tail: replace, then pin the visible range to the end;
-        /// - reading above: capture the content offset, replace, restore it
-        ///   (new output only appends, so earlier content stays in place).
-        func syncOutput(view: UITextView, output: String) {
+        /// - reading above, plain append: capture the content offset,
+        ///   replace, restore it (new output only appends, so earlier
+        ///   content stays in place);
+        /// - reading above, front truncated: the restored pixel offset would
+        ///   now point at different text, so instead keep the first visible
+        ///   character in view — the same content shifts left by the
+        ///   truncation delta.
+        /// A negative delta means the buffer was reset (fresh terminal):
+        /// pin to the tail like a first render.
+        func syncOutput(view: UITextView, output: String, truncationDelta: Int) {
+            let hadPrevious = lastRenderedOutput != nil
             guard output != lastRenderedOutput else { return }
             lastRenderedOutput = output
-            if following {
+            if following || !hadPrevious || truncationDelta < 0 {
                 view.text = output
                 let tail = NSRange(location: max(0, (output as NSString).length - 1), length: 1)
                 view.scrollRangeToVisible(tail)
+            } else if truncationDelta > 0 {
+                let firstVisible = Self.firstVisibleCharacterOffset(in: view)
+                view.text = output
+                let target = max(0, firstVisible - truncationDelta)
+                view.scrollRangeToVisible(NSRange(location: target, length: 1))
             } else {
                 let offset = view.contentOffset
                 view.text = output
                 view.contentOffset = offset
             }
+        }
+
+        /// The character offset (UTF-16 units) of the first visible line.
+        private static func firstVisibleCharacterOffset(in view: UITextView) -> Int {
+            let point = CGPoint(
+                x: view.textContainerInset.left + 1,
+                y: view.textContainerInset.top + 1
+            )
+            guard let position = view.closestPosition(to: point) else { return 0 }
+            return view.offset(from: view.beginningOfDocument, to: position)
         }
     }
 }
