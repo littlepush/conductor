@@ -58,25 +58,55 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   校验与保存调用 podium 既有接口（validate + save + delete 均带
   request_id 与「打开时」快照），校验或保存失败时编辑内容原样保留；
   步骤连线画布（节点坐标）不在原生客户端编辑，画布数据随保存原样带回。
-  键盘快捷键：Command+N 新建、Command+F 聚焦搜索、Command+Return 发送。
-  单元测试共 266 项，新增覆盖：外观与收展状态存储、八套外观色值与十六
+  键盘快捷键只实现了 Command+Return 发送；设计中的 Command+N 新建与
+  Command+F 聚焦搜索未实现（见「手动走查步骤」）。
+  单元测试共 279 项，新增覆盖：外观与收展状态存储、八套外观色值与十六
   键解析、三栏布局策略（中央列宽度与栏状态无关、窄窗口阈值、抽屉宽度）、
   设置端点请求形态（皮肤 CRUD、模板 validate/save/delete、统计、MCP、
   AGENTS.md、Skills、同步）、模板编辑模型（校验 / 保存失败保留输入、
   template_changed 标记、步骤与路由编辑、删除模板快照）、外观模型
   （`custom_skins_changed` 帧重拉、被删皮肤回退 terminal）。
-- **待办**：阶段 5（文档核对与真机验收）。
+- **阶段 5（文档核对与整体验收）已完成**：本 README 更新为实现后的真实入口
+  与手动走查步骤；逐项核对根 README、项目 AGENTS.md、`designs/mobile/README.md`
+  与 `designs/web/README.md` 的页面对应表，修正与实现不符的条目（新建会话
+  不在表单内选服务器、M2.13 会话操作菜单未实现、模板编辑器不画连线画布）；
+  iOS 单元测试在 iPhone 17 Pro 与 iPad Pro 13-inch (M5) 模拟器全部通过。
+  真机验收（三种认证的 REST 与 WebSocket、VoiceOver、动态字体、横竖屏）
+  待有真机环境时按「手动走查步骤」末尾清单执行。
 
-### 构建与测试
+### 真实入口与构建
 
-```bash
-cd c_major/c_major_ios
-xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
-```
+- **应用入口**：`Sources/Shared/AppEntry.swift` 的 `CMajorApp`。启动时按设备
+  选择页面容器：iPhone 进 `PhoneRootView`（单栈推入），iPad 进 `PadRootView`
+  （S2 三栏 shell，窄窗口自动切 iPhone 结构）；两端共用同一个 `AppServices`
+  （连接记录、钥匙串、草稿与上传会话）。
+- **首屏分支**：本机没有连接记录时是连接表单（`ConnectionFormView`），三步
+  测试全部通过才保存并进入会话首页（`SessionHomeView`）。连接管理入口：
+  iPhone 在首页底部服务器区的「Servers」按钮；iPad 在左栏服务器标题旁的
+  「Manage servers」按钮与 Settings > Servers。
+- **Xcode 打开工程**：
 
-测试 target 托管在应用进程内运行（钥匙串测试依赖宿主应用）。`DEVELOPMENT_TEAM`
-留空；真机安装时在 Xcode 里选择自己的开发团队。
+  ```bash
+  open c_major/c_major_ios/c_major_ios.xcodeproj
+  ```
+
+  Scheme 只有 `c_major_ios`；target 为应用 `c_major_ios` 与测试
+  `c_major_ios_tests`（测试托管在应用进程内运行，钥匙串测试依赖宿主应用）。
+  模拟器跑 iPhone 选 iPhone 系列机型，跑 iPad 选 iPad 系列机型（三栏布局与
+  窄窗口切换必须在 iPad 模拟器上看）。
+- **命令行测试**（本机装有多个模拟器 runtime 时 destination 必须带 OS 版本，
+  否则 `OS:latest` 解析到没有同名设备的 runtime 会报找不到设备）：
+
+  ```bash
+  cd c_major/c_major_ios
+  xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
+    -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' test
+  xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
+    -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.5' test
+  ```
+
+- `DEVELOPMENT_TEAM` 留空；真机安装时在 Xcode 里选择自己的开发团队签名后
+  Run。真机要补验的项目见「手动走查步骤」末尾。
 
 ## 工程形态
 
@@ -89,7 +119,7 @@ target 内，**没有独立库**（暂无 `c_major_ios_lib`；未来出现其他
 工程：协议、任务状态、数据模型和发布动作完全相同，拆开只会重复实现并增加
 差异。
 
-目录结构（阶段 1–2 已实现，后续阶段在此基础上扩展）：
+目录结构（五个阶段全部落地后的形态）：
 
 ```text
 c_major/c_major_ios/
@@ -111,32 +141,31 @@ SwiftUI 内容可由 `UIHostingController` 承载，但导航动作由页面容�
 ## 模块边界
 
 共用业务模块放在 `Sources/Shared/`，两端不各自实现业务规则；页面容器分别放在
-`Sources/Phone/` 和 `Sources/Pad/`（同一应用 target 内）。阶段 1–3 已实现的
-模块加粗，其余按设计预留、后续阶段实现：
+`Sources/Phone/` 和 `Sources/Pad/`（同一应用 target 内）。全部模块均已实现：
 
 | 模块 | 职责 |
 | --- | --- |
-| **`ConnectionStore`** | 本机连接记录与当前服务器选择的唯一写入口；保存时统一做地址规范化、显示名回退和用户名字段清理 |
-| **`CredentialStore`** | 钥匙串读写（`AfterFirstUnlockThisDeviceOnly`）；不参与展示和导出 |
-| **`ConnectionManager`** | 编排记录与凭证的写入顺序：先凭证后记录、失败回滚，删除先删凭证；保证不留半成品连接 |
-| **`PodiumClient`** | 统一 REST 请求、认证头与错误解释；所有页面共用 |
-| **`PodiumWebSocket`** | WebSocket 帧（hello / sub_ack / pong / error）、服务器范围订阅与超时；传输层可替换 |
-| **`ConnectionTester`** | 「测试并保存」三步流程：health → opened-sessions（带认证）→ `WS /ws/client` 订阅确认，每步 5 秒 |
-| **`ConnectionFormViewModel`** | 连接表单流程：输入检查、逐步测试、编辑时空白凭证表示保留已存凭证 |
-| **`SessionRepository`** | podium 各端点的类型化封装（会话、消息、任务、事件、队列、发布、人工应答、上传选择器数据）；服务端数据只在这里组装 |
-| **`SessionChannel`** | 一个作用域（会话 / 服务器）的 WebSocket 通道：连接、订阅确认、帧派发、固定退避重连 |
-| **`EventDeduper` + `TimelineReducer`** | 按 `event_id` 去重与 `after_seq` 游标；turn / job / 消息 / 工具调用 / 人工请求按键合并，流式分词按事件编号去重，终态收尾与快照全量替换 |
-| **`SessionConsoleModel`** | 执行台编排：订阅 → 拉历史 → 合并缓冲帧；断线重连补读；STOP / 人工应答 / 队列动作（请求期间锁按钮） |
-| **`SessionListModel`** | 会话首页数据：已打开会话 + 全量搜索（服务端 `q`）+ 服务器作用域通知触发重拉 |
-| **`DraftStore`** | 每会话草稿与附件本地文件；发送成功才清理（已有会话保留选择器，空白草稿整份删除） |
-| **`ComposerModel`** | 输入区状态：五选择器、附件上传（进度 / 取消 / 重试）、SUBMIT 接管、发布与队列回填 |
-| **`NewSessionModel`** | 空白草稿：上次选择一次性回填（对照当前清单过滤失效值）、工作目录服务端补全、首发创建会话 |
-| **`AttachmentUploader`** | `POST /api/uploads` 逐文件上传，进度与取消；50 MiB 本地预检 |
-| **`FileTargets`** | 文件路径口径的唯一实现：展示过滤（URL / glob / shell 元字符挡下，中文与含空格文件名不误伤）、markdown 链接解析（`/`、`~`、`file://`，百分号编码先解码）、浏览根拆分（§13.4：workdir 内走会话级端点，外以所在目录为根） |
-| **`FileSummary`** | FILES 汇总：`tool_call` targets 聚合（write / edit / delete / move 四类动作），同路径跨 turn 合并，增删行数从内容尽力推导；统一 diff 的展示解析（`@@` 头、`+`/`-` 着色，仅展示不做语义合并） |
-| **`FileContentModel`** | 文件内容页加载：文本走 content 端点、图片走 raw 字节端点（§13.7 白名单）、附件走上传目录端点（§15.1）；失败保留页面与重试 |
-| **`FileDownloadModel`** | §13.8 下载：带认证头的请求流式落盘（应用私有临时目录），进度与取消，分享结束后删除 |
-| **`TerminalModel` + `TerminalFrame`** | `WS /ws/terminal`（§16）：一连接一新 PTY，无恢复语义；离开页面即关闭；输出尾部保留上限防失控 |
+| `ConnectionStore` | 本机连接记录与当前服务器选择的唯一写入口；保存时统一做地址规范化、显示名回退和用户名字段清理 |
+| `CredentialStore` | 钥匙串读写（`AfterFirstUnlockThisDeviceOnly`）；不参与展示和导出 |
+| `ConnectionManager` | 编排记录与凭证的写入顺序：先凭证后记录、失败回滚，删除先删凭证；保证不留半成品连接 |
+| `PodiumClient` | 统一 REST 请求、认证头与错误解释；所有页面共用 |
+| `PodiumWebSocket` | WebSocket 帧（hello / sub_ack / pong / error）、服务器范围订阅与超时；传输层可替换 |
+| `ConnectionTester` | 「测试并保存」三步流程：health → opened-sessions（带认证）→ `WS /ws/client` 订阅确认，每步 5 秒 |
+| `ConnectionFormViewModel` | 连接表单流程：输入检查、逐步测试、编辑时空白凭证表示保留已存凭证 |
+| `SessionRepository` | podium 各端点的类型化封装（会话、消息、任务、事件、队列、发布、人工应答、上传选择器数据）；服务端数据只在这里组装 |
+| `SessionChannel` | 一个作用域（会话 / 服务器）的 WebSocket 通道：连接、订阅确认、帧派发、固定退避重连 |
+| `EventDeduper` + `TimelineReducer` | 按 `event_id` 去重与 `after_seq` 游标；turn / job / 消息 / 工具调用 / 人工请求按键合并，流式分词按事件编号去重，终态收尾与快照全量替换 |
+| `SessionConsoleModel` | 执行台编排：订阅 → 拉历史 → 合并缓冲帧；断线重连补读；STOP / 人工应答 / 队列动作（请求期间锁按钮） |
+| `SessionListModel` | 会话首页数据：已打开会话 + 全量搜索（服务端 `q`）+ 服务器作用域通知触发重拉 |
+| `DraftStore` | 每会话草稿与附件本地文件；发送成功才清理（已有会话保留选择器，空白草稿整份删除） |
+| `ComposerModel` | 输入区状态：五选择器、附件上传（进度 / 取消 / 重试）、SUBMIT 接管、发布与队列回填 |
+| `NewSessionModel` | 空白草稿：上次选择一次性回填（对照当前清单过滤失效值）、工作目录服务端补全、首发创建会话 |
+| `AttachmentUploader` | `POST /api/uploads` 逐文件上传，进度与取消；50 MiB 本地预检 |
+| `FileTargets` | 文件路径口径的唯一实现：展示过滤（URL / glob / shell 元字符挡下，中文与含空格文件名不误伤）、markdown 链接解析（`/`、`~`、`file://`，百分号编码先解码）、浏览根拆分（§13.4：workdir 内走会话级端点，外以所在目录为根） |
+| `FileSummary` | FILES 汇总：`tool_call` targets 聚合（write / edit / delete / move 四类动作），同路径跨 turn 合并，增删行数从内容尽力推导；统一 diff 的展示解析（`@@` 头、`+`/`-` 着色，仅展示不做语义合并） |
+| `FileContentModel` | 文件内容页加载：文本走 content 端点、图片走 raw 字节端点（§13.7 白名单）、附件走上传目录端点（§15.1）；失败保留页面与重试 |
+| `FileDownloadModel` | §13.8 下载：带认证头的请求流式落盘（应用私有临时目录），进度与取消，分享结束后删除 |
+| `TerminalModel` + `TerminalFrame` | `WS /ws/terminal`（§16）：一连接一新 PTY，无恢复语义；离开页面即关闭；输出尾部保留上限防失控 |
 | `PhoneRootView` / `PadRootView` | 两端页面容器：iPhone 单栈推入；iPad 按窗口宽度在 S2 三栏 shell 与 iPhone 导航结构之间切换，回到宽窗口恢复原会话 |
 | `PadShellView` + `PadShellMetrics` | iPad 三栏布局（264/52、296/48、内容列最大 800、180 ms 收展动画、减少动态效果时即时切换）与布局策略；收展状态存 `PadPreferencesStore` |
 | `PadConsoleHolder` | shell 持有的执行台模型对（时间线 + 输入区），左右栏读同一模型，切换会话先停旧对 |
@@ -168,7 +197,8 @@ LOCAL 服务器。字段：服务器名称（可空，保存时以地址主机�
 原样保留；每步超时 5 秒。连接管理可新增、编辑、删除、选择服务器；删除只删
 本机连接资料与对应钥匙串项，不调服务器删除接口，不删会话。凭证存 iOS 钥匙串
 （`AfterFirstUnlockThisDeviceOnly`），不写日志、地址参数或导出记录。iPhone 的
-连接管理入口在首页服务器名称菜单；iPad 在左列服务器标题和 Settings > Servers。
+连接管理入口在首页底部服务器区的「Servers」按钮；iPad 在左栏服务器标题旁的
+「Manage servers」按钮和 Settings > Servers。
 
 ## 页面映射
 
@@ -183,12 +213,15 @@ Web 与移动版里从边缘覆盖内容的抽屉入口一律改为导航推入�
 | 页面 | 对应资料 | 要点 |
 | --- | --- | --- |
 | 会话首页 | mobile M2.14、M2.14.1 | 服务器分组、已打开会话、全局历史搜索（服务端 `q` 参数）、下拉刷新 |
-| 新建会话 | M1、M1.2、M2.4 | 系统 sheet 选服务器与工作目录；首次发送才创建会话 |
+| 新建会话 | M1、M1.2、M2.4 | 推入新建页：服务器跟随当前所选服务器（表单内不再选服务器），工作目录用服务端补全 sheet 选择；首次发送才创建会话 |
 | 消息执行台 | M2.1–M2.6、M2.1.1 | 按 turn 展示消息；子代理按 `job_id` 与 `subagent` 分组；草稿、排队、STOP |
 | 人工请求 | M2、M2.2.1 | 待处理请求在输入区上方，点击进系统 sheet 应答 |
-| 任务与文件 | M2.8、M2.8.1、M2.9–M2.11 | 文件内容页优先：从工具行文件目标片、消息里的 markdown 文件链接、用户消息附件片或 FILES 行直接推入内容页；文件树是独立推入页（执行台 → FILES 页 → 内容页 → 「浏览文件」按钮 → 树页），选中文件后回到内容页替换所选文件，不与内容并排 |
+| 任务与文件 | M2.8、M2.8.1、M2.9–M2.11 | 文件内容页优先：从工具行文件目标片、消息里的 markdown 文件链接、用户消息附件片或 FILES 行直接推入内容页；文件树是独立推入页（执行台 → FILES 页 → 内容页 → 「浏览文件」按钮 → 树页），选中文件后回到内容页替换所选文件，不与内容并排；M2.8 的 TURN 页签不设独立页面，任务记录内联在执行台时间线 |
 | 终端 | M2.12 | 全屏终端，标出服务器与 PTY 进程号；离开即按服务端语义结束该 shell，退出或断线后手动打开新终端 |
-| 会话操作 | M2.13、M1.1 | 系统菜单：改名、复制编号 / 工作目录、导出、删除 |
+
+M2.13 的会话操作菜单（改名、复制编号 / 工作目录、导出、删除）未进入原生版：
+会话的改名与删除接口（`SessionRepository.renameSession` / `deleteSession`）已
+封装但没有界面入口，已打开清单只有首页侧滑的「Close」移出动作。
 
 iPhone 不设 Settings 入口或页面（模板、服务商、统计、存储、关于等设置只在
 iPad Settings 提供）；不实现 Web 的 Visual 执行视图。外观跟随系统浅色 / 深色
@@ -229,8 +262,8 @@ iPad 不重新规划页面，按 Web 定稿（`designs/web/README.md`
   和详情；不压缩消息列文字。
 - 不实现 Visual 执行视图（S2.11 不进入原生客户端）。
 
-键盘快捷键只设系统常用动作：Command+N 新建、Command+F 搜索、Command+Return
-发送。
+键盘快捷键目前只有 Command+Return 发送（Command+N 新建与 Command+F 搜索
+未实现，见「手动走查步骤」）。
 
 ## 消息数据流与输入区
 
@@ -298,12 +331,105 @@ queue 与终态 snapshot；订阅期间到达的帧先暂存，历史完成后�
 | 设置（仅 iPad） | 模板 §11、provider metadata §6、统计 §14、自定义皮肤 §4.8、Extensions §17–§19、同步 §21 |
 | 终端 | `WS /ws/terminal`（§16），仅在用户打开终端时连接 |
 
+## 手动走查步骤
+
+单元测试之外，按下面的顺序人工走查（模拟器覆盖大部分条目，真机补验项在
+末尾）。走查前先准备 podium：`uv run podium serve`（默认监听 127.0.0.1:4099；
+带鉴权时按三种认证分别准备实例）。界面文字以应用实际显示的英文为准。
+
+### 首次连接与连接管理（iPhone 模拟器即可覆盖）
+
+1. 全新启动（删除应用或抹掉模拟器数据）：只显示连接表单，不预填地址，
+   不自动创建 LOCAL 服务器。
+2. 填名称（可空）、地址（如 `http://127.0.0.1:4099`）、认证方式「无认证」，
+   点「Test and Save」：health → opened-sessions → WebSocket 订阅三步逐项
+   进行，全部通过后保存并进入会话首页。
+3. 换 API Token 与 Basic 各走一遍；三种失败各试一次（Token 填错 → 401
+   提示、地址填错 → 连接失败、podium 停掉 → 超时）：失败显示对应原因，
+   输入原样保留，不产生半成品连接记录。
+4. 编辑连接（空白凭证表示保留原凭证）与删除：删除当前唯一连接后回到
+   首次连接表单。
+5. 连接管理入口：iPhone 在首页底部服务器区的「Servers」按钮；iPad 在左栏
+   服务器标题旁的「Manage servers」按钮与 Settings > Servers。
+
+### iPhone 会话全流程（iPhone 模拟器）
+
+1. 首页：已打开会话分区与全部会话、顶部全量搜索（服务端 `q`）、下拉刷新、
+   等待人工 / 运行中 / 失败状态角标、已打开行侧滑「Close」移出。
+2. 新建会话（首页右上「New session」）：工作目录服务端补全 sheet、上次
+   选择一次性回填（清空后不被再次覆盖）、模板选中后只留 TEMPLATE 与
+   AUTO CHOOSE；首次发送才创建会话并自动进入执行台。
+3. 执行台：发送一条会流式输出的指令，观察流式输出、子代理分组展开收起、
+   STOP 取消；turn 运行中再输入走 QUEUE，队列行可立即执行 / 编辑回填 /
+   撤销；上翻阅读时新消息不打断位置，出现「新消息」入口。
+4. 人工请求：触发 human 步骤（枚举、自由文本、多问题多选各一次），待处理
+   请求横幅在输入区上方，点开系统 sheet 应答；提交中按钮锁定，`request_id`
+   不一致的旧请求不当成待处理。
+5. 文件：执行台右上角文件夹按钮进 FILES 汇总页；从工具行文件目标片、
+   消息里的 markdown 文件链接、用户消息附件片或 FILES 行推入内容页；
+   SOURCE / DIFF / PREVIEW 按文件类型出现（markdown 默认 PREVIEW，DIFF
+   仅编辑类工具行且带统一 diff 时出现）；「浏览文件」进文件树，选中文件
+   回到内容页替换所选文件，浏览不能越过浏览根。含空格与中文文件名各试
+   一个；工作目录外路径以所在目录为浏览根打开。
+6. 图片与下载：历史图片附件走原始字节端点显示，双指缩放、单指平移、
+   双击在适配与放大间切换，加载失败保留重试；下载显示进度、可取消，
+   完成后调系统分享，分享结束临时文件清理。
+7. 终端：右上角终端按钮进全屏终端（显示服务器名与 PTY 进程号），执行
+   一两条命令；离开页面连接即关闭，服务端结束该 shell；重进须重新打开。
+8. 键盘：外接键盘 Command+Return 发送；普通 Return 换行；输入法组合
+   期间不误发。
+
+### iPad 三栏与设置（iPad Pro 13-inch (M5) 模拟器）
+
+1. 三栏布局：顶栏（logo + 当前服务器 + 终端开关 + 外观菜单 + 设置）、
+   左栏 264 pt（收起 52 pt）、中央列最大 800 pt、右栏 TURN/FILES 296 pt
+   （收起 48 pt）；左右栏各自点击收展，180 ms 动画，收展状态切换会话
+   不变；系统「减少动态效果」开启时无位移动画；中央列宽度始终按两栏
+   展开计算，收起某栏只增加空白、阅读位置不动。
+2. 窄窗口：分屏拖窄后自动切 iPhone 页面导航并带走当前会话；窄窗口里的
+   会话选择同步回三栏；窗口拉宽后回到原会话与详情，阅读位置按行保真；
+   切换服务器时清掉上一服务器的会话选择与抽屉目标。
+3. 文件抽屉：右栏 FILES 行打开 720 pt 全高覆盖抽屉（文件树与内容同屏、
+   背景遮罩），打开 / 关闭不改变三栏与阅读位置；文件抽屉按会话各留各的
+   打开目标。终端为底部 280 pt 页级面板。
+4. 设置（顶栏齿轮进入全屏覆盖层，左导航 224 pt）：Appearance 切八套内置
+   外观（terminal、phantom、paper、ember、orchid、glacier、dusk、slate）
+   与自定义皮肤增改删——另开一个 Web 客户端改皮肤，iPad 端按
+   `custom_skins_changed` 通知重拉，删除所选皮肤后回退 terminal；Servers、
+   Templates（编辑器校验 / 保存失败时输入原样保留，画布坐标原样带回）、
+   Providers（后台重采刷新）、Storage（本机清理，不动服务器数据）、
+   Statistics（7/30 天窗口）、Extensions（同步 / AGENTS.md / MCP /
+   Skills）、About；Web 的 Debug 不出现。外观作用于整个 iPad 界面
+   （Paper 浅色，其余深色）。
+5. 键盘快捷键：已实现 Command+Return 发送；Command+N 新建与 Command+F
+   聚焦搜索未实现，不要按这两个键做验收。
+
+### 草稿与断线恢复（两端通用）
+
+1. 输入文本与附件后切换会话再切回，草稿与选择器保留；应用进后台再回
+   前台，草稿保留；只有明确发送才发请求。
+2. 停掉 podium：已显示消息与草稿不清空；重启 podium 后自动重连，先重新
+   订阅再按 `after_seq` 补读，不重复展示、不重复提交。
+3. 附件上传中取消其中一项，其余附件与文本保留；上传失败可重试且不重复
+   插入附件。
+
+### 真机补验清单（待真机环境）
+
+- 三种认证（无认证 / API Token / Basic）的 REST 与 WebSocket 都经真机
+  验证，尤其 Basic 认证的 WebSocket 订阅（模拟器已覆盖逻辑路径）。
+- 局域网地址（`http://<局域网 IP>:端口`）经 Info.plist 的
+  `NSAllowsLocalNetworking` 直连；HTTPS 证书错误按提示处理，不绕过。
+- 动态字体放大、VoiceOver 读出状态与按钮含义、横竖屏旋转与 iPad 分屏
+  在真机 / 真机尺寸下再过一遍。
+
 ## 验证
 
-- 单元测试在 `Tests/`，覆盖连接与认证、消息合并与去重、草稿与输入状态、
-  文件与下载路径处理。
-- 手动验收按设计文档 §3.6：常用路径不超过两次导航；主要触控目标至少
-  44×44 pt；适配动态字体、VoiceOver、横竖屏与 iPad 分屏；三种认证的 REST 与
-  WebSocket（含 Basic 的 WS）都经真机验证。
+- 单元测试在 `Tests/`（279 项，iPhone 17 Pro 与 iPad Pro 13-inch (M5)
+  模拟器均全部通过），覆盖连接与认证、消息合并与去重、草稿与输入状态、
+  文件与下载路径处理、三栏布局与外观、设置端点请求形态与模板编辑模型。
+- 手动验收按上一节「手动走查步骤」执行，对照设计文档 §3.6：常用路径不
+  超过两次导航；主要触控目标至少 44×44 pt；适配动态字体、VoiceOver、
+  横竖屏与 iPad 分屏；三种认证的 REST 与 WebSocket（含 Basic 的 WS）都
+  经真机验证。
 - 本客户端是原生工程，不做 Web 的像素对比；视觉基线是画板对应关系与
   `designs/web/design-tokens.md` 的颜色变量，不是像素阈值。

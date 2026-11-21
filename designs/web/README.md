@@ -113,8 +113,10 @@ iPad 版沿用本目录的页面结构，不重新规划页面：
 - **文件查看沿用 S2.6**：右侧 720 pt 全高覆盖抽屉，文件树与内容同屏、背景
   遮罩与关闭动作不变；打开或关闭后三栏与阅读位置不变。iPad 的其他 Web 抽屉
   也按对应桌面页面呈现，只有 iPhone 把抽屉入口改为推入新页面。
-- **设置按 S3**：左导航与内容区，含 Templates 的 S3.3 画布与检查区。范围：
-  Appearance（含 CUSTOM 自定义皮肤）、Servers、Templates、Providers、Storage、
+- **设置按 S3**：左导航与内容区。Templates 沿用 S3.3「画布 + 检查区」的
+  操作关系（左栏列模板层与步骤，右栏按选中对象显示检查区），但步骤连线
+  画布不在原生端绘制或编辑，画布数据随保存原样带回。范围：Appearance
+  （含 CUSTOM 自定义皮肤）、Servers、Templates、Providers、Storage、
   Statistics、Extensions、About。Web 独有的 Debug（S3.9）只用于切换 Web 静态
   目录，原生客户端没有对应资源，不进入。内置外观八套：terminal、phantom、
   paper、ember、orchid、glacier、dusk、slate，首次 terminal；颜色取值见
