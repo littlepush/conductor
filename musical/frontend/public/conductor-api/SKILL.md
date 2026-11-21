@@ -116,7 +116,7 @@ Submission: `POST $BASE/api/sessions/{session_id}/turns/{turn_id}/human-input` w
 
 After submission:
 
-- `waiting_input` means your choice was saved but the human job is not finished. Immediately re-read the turn: `waiting_request` now has `kind: "input"` and `phase: "input"` with a new `title` and updated `inputs`. Show the new question, get the extra text from the user, and submit only `{"text": ...}`.
+- `waiting_input` means your choice was saved but the human job is not finished. Immediately re-read the turn: `waiting_request` now has `kind: "input"` and `phase: "input"` with a new `title` and updated `inputs`. Show the new question and get the extra text from the user. Then re-read the turn again right before submitting, and submit only `{"text": ...}` if the wait is still this second-step question.
 - `completed` means this human job is done. It does not mean the whole turn is done. Keep polling the turn until a final status or a new human wait appears.
 
 ## Answer an agent question (wait_kind = "agent_question")
@@ -224,7 +224,10 @@ curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
 #     was saved but the job is not finished. Re-read the turn:
 curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
 #     waiting_request now has kind "input", phase "input", a new title and
-#     updated inputs. Show them, get the extra text from the user, then submit:
+#     updated inputs. Show them and get the extra text from the user. Then
+#     re-read the turn again right before submitting, and submit only if the
+#     wait is still this second-step question:
+curl -sS "$BASE/api/sessions/cs_example/turns/tn_example"
 curl -sS -X POST "$BASE/api/sessions/cs_example/turns/tn_example/human-input" \
   -H 'Content-Type: application/json' \
   -d '{"text": "<extra text from the user>"}'
