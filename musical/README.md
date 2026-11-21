@@ -23,7 +23,7 @@ musical/
 │   ├── vite.config.ts            # base '/web/'；构建输出到 ../src/conductor/musical；vitest 配置
 │   ├── tsconfig.json
 │   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico 与 /web/favicon-180.png）
-│   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png）
+│   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png、conductor-api/SKILL.md）
 │   ├── scripts/
 │   │   ├── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
 │   │   └── generate-favicon.mjs  # 生成 favicon.ico（16/32/48 三档）与 favicon-180.png（npm run favicon）
@@ -81,6 +81,7 @@ musical/
 │   ├── index.html                # 首页（vite 输出）
 │   ├── favicon.ico               # vite public 拷贝（16/32/48 三档 PNG）
 │   ├── favicon-180.png           # vite public 拷贝（苹果收藏 / 现代浏览器）
+│   ├── conductor-api/SKILL.md    # vite public 拷贝（无浏览器 HTTP 交互使用说明，读取地址由注入提示词给出，见 podium/docs/api.md §10.5）
 │   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
     └── test_web_assets.py        # 布局校验：__init__.py 恒校验；index.html、assets/、favicon.ico 三档在已构建时校验，未构建跳过
@@ -98,6 +99,7 @@ musical/
 - 前端构建时 `base` 固定为 `/web/`，产物内的资源引用全部带 `/web/` 前缀；
 - podium 的 webroot 查找顺序：显式 `--webroot` / `PODIUM_WEBROOT` → `$PODIUM_HOME/share/web` → 扫描 `sys.path` 找含 `index.html` 的 `conductor/musical`（musical 命中这里）→ 都找不到则静态路由照常注册、页面入口返回统一 404（运行期可经 Settings → Debug 指向有效目录后提供界面，见 api.md §12.2）；
 - 界面内部用 hash 路由（`#/session/...`、`#/settings/...`），不同页面有各自独立的完整 URL，可以直接打开；hash 部分不会发送到服务器。
+- 静态 SKILL（无浏览器交互使用说明）：源文件 `frontend/public/conductor-api/SKILL.md`，vite 构建时原样拷贝到产物 `src/conductor/musical/conductor-api/SKILL.md`，podium 按 `/web/conductor-api/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；下发提示词的环境信息块（api.md §10.5）把这个读取地址写给 agent，agent 需要创建子任务会话时按需读取该地址，即可无浏览器使用 Conductor 的会话 API（创建会话、查询结果、回答人工请求）。自定义 webroot 无此文件时该地址返回 404。
 
 ## 路由表
 
