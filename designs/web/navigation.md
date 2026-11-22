@@ -18,6 +18,10 @@
 | S3.6 About | 关于 |
 | S3.8 Extensions | 扩展配置：MCP / AGENTS.md / skills 统一管理 + 同步（S3.8.1 是抽屉态） |
 | S3.9 Debug | 调试：Web 界面静态目录临时切换（work item #271；仅桌面 Settings，移动端无入口） |
+| S4 conductor 网站首页 | conductor 服务的介绍页：登录 / 注册入口（work item 288；conductor 服务端提供，不走 podium） |
+| S4.1 登录 | conductor 账号登录 |
+| S4.2 注册 | conductor 账号注册 |
+| S4.3 服务列表 | 登录后的个人服务列表（在线状态、打开 Web、删除服务） |
 
 S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Artifact Row、Queue Row、Human Banner。
 
@@ -216,6 +220,58 @@ Settings 左侧导航有 DEBUG 入口（ABOUT 之前），移动端无入口；�
 
 四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）见 S3.9.1 定稿图。
 
+## S4 conductor 网站
+
+S4 系列是 conductor 服务自己的网站（非 musical 控制台）。顶栏所有页面同一规格：
+左 = logo mark（accent 色 chip 形态）+ CONDUCTOR（mono 14/700/字距 2.5）；右 = 页面动作。
+底色固定 terminal 皮肤 `bg-base`，不提供换肤。画板登记见 [README.md](README.md)
+「Conductor 网站（S4 系列）」。
+
+### S4 首页（/）
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| Sign in（右上） | 页面：S4.1 登录 |
+| Create account（右上与主按钮区） | 页面：S4.2 注册 |
+| 主按钮区 Create account / Sign in | 同右上两个入口，仅放大为 34 高主按钮 / ghost 按钮 |
+| 能力卡 ×3 | 无跳转：单账号（`GET /api/conductor/services`）、代理 web 控制台（`/p/{service_id}/web/`）、API 与 WebSocket（`/p/{service_id}/api/` 与 `/ws`）；路线行是 mono 说明文字，不是链接 |
+
+### S4.1 登录（/login）
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| Email / Password 输入框 | 状态：Email 已填 / Password 圆点遮罩；错误时 `err` 描边 + 字段下方 `code · message`（401 密码错误、429 显示 `Retry-After` 剩余秒数） |
+| Sign in 按钮 | 动作：POST /api/conductor/login；成功设置会话 Cookie 并进 S4.3；429 期间按钮禁用 |
+| Create account（右上与卡底链接） | 页面：S4.2 注册 |
+| 卡下说明文 | 状态：会话固定 7 天过期，过期后重新登录签发新会话 |
+
+### S4.2 注册（/register）
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| Email / Password 输入框 | 状态：Password 提示 12–128 字符；409 邮箱已存在、400 长度不合法按字段错误显示 |
+| Create account 按钮 | 动作：POST /api/conductor/register；成功即设置会话 Cookie 并进 S4.3 |
+| Sign in（右上与卡底链接） | 页面：S4.1 登录 |
+| 卡下说明文 | 状态：一个邮箱一个账号，保存在这台 conductor 实例上 |
+
+### S4.3 服务列表（/services）
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 邮箱（右上） | 状态：当前会话账号，只读（`GET /api/conductor/me`） |
+| Sign out | 动作：POST /api/conductor/logout；清 Cookie 回 S4 首页 |
+| SERVICES + 计数 | 状态：标题行按 S3 骨架（15/700/字距 2 + accent 计数）；数据 = `GET /api/conductor/services` |
+| 服务行 · Open Web | 页面：`/p/{service_id}/web/`（musical 代理入口）；offline 服务按钮禁用（`bg-inset` + `text-dim`） |
+| 服务行 · 删除图标 | 弹窗：删除确认（S4.3.2）；确认后 `DELETE /api/conductor/devices/{device_id}`，成功后移除该行 |
+| 服务行状态点 | 状态：Online = `ok`/accent 圆点，Offline = `text-dim` 圆点；`last_seen_at` 为空显示 `—` |
+| 空状态（S4.3.1） | 状态：无服务时整页空状态；会话过期（401）先跳 S4.1，登录成功后回本页 |
+
+### S4.3.2 删除确认
+
+确认弹窗复用「C / Confirm Modal」三段结构：标题 DELETE SERVICE、一句后果说明
+（服务名 + 远程访问被移除、本机 podium 继续运行）、Cancel（ghost）与 Delete service
+（danger）。Esc 与点遮罩 = 取消。
+
 ## 其他
 
 | 位置 | 控件 | 去向 · 结果 |
@@ -229,6 +285,7 @@ Settings 左侧导航有 DEBUG 入口（ABOUT 之前），移动端无入口；�
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-23 | 新增「S4 conductor 网站」四页（首页 / 登录 / 注册 / 服务列表）与空状态、删除确认两张状态图；页面清单、控件去向表与 Penpot 画板登记（Conductor — iPhone 文件，06 · Conductor site 页）同步；规格条目见 design-spec「S4 conductor 网站」，组件复用见 components.md「Conductor 网站组件」；定稿图导出为 SVG + Chromium 1x 栅格化 | conductor 总代理服务设计（work item 288 第 A 步） |
 | 2026-11-20 | 「S3.9 Debug」（work item #271）：Settings 左侧导航在 ABOUT 前新增 DEBUG（terminal 图标，路由 `#/settings/debug`），页面只含 WEB ROOT 一项——当前目录、目录输入（复用 S1 目录补全，点选候选只填不存）、SAVE / RESET（提交期间双双禁用）、只读启动目录与临时设置说明文；请求只发提供页面的本机 podium，移动端无入口。四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）定稿 S3.9.1。Penpot 新增 S3.9 / S3.9.1 画板并导出；受导航影响的 S3 系 11 张定稿图重绘 DEBUG 项后重导出（S3.6 同步移除超出范围的 Web UI 目录表单、恢复原布局） | work item #271 设计定稿 |
 | 2026-11-18 | 「模板逐选项提示与保存冲突」：human 步骤改为逐 enum 值编辑 `input_prompts`；SAVE 原子提交正文、画布和改名；已保存内容变化时显示 Template changed，并提供 Keep editing / Reload template。Penpot 画板 S3.3.12 已导出到 `screens/S3.3.12-human-follow-up-prompts.png` | 模板修复设计，GitLab Task #259 |
 | 2026-11-15 | 「S2 消息区文件路径链接放开根外 + 正文 markdown 文件链接」（GitLab Issue #232，musical + podium api.md §13.4/§13.6 文档口径）：① tool 行 / FILES 行的根外目标从置灰不可点改为可点——以文件所在目录为浏览根打开文件查看抽屉（取数走 api.md §13.6 workdir 级端点，chip 显示该目录，抽屉不能向上一级），行上显示绝对路径；`~` 写法目录部分原样传递、服务端展开。② agent 正文（think / message / 最终回复）里指向服务器文件的 markdown 链接（`/` 绝对、`~` 家目录、`file://` 本地写法）渲染为文件链接进同一抽屉（workdir 内 = 会话相对路径，判定统一走 makePathTarget）；URL / glob / shell 元字符路径按 isPlausibleFilePath 过滤不点；用户消息与抽屉内预览不链接。正文文件链接形态：正文链接同色（--info）+ 常显浅下划线（toolFileLink 口径）、hover 提亮下划线。**Penpot 画板（S2 系消息区根外行可点态 + 正文文件链接形态）待补画重导出**（本轮 MCP 未连接），此前以 components.md「C / ToolCall Row」2026-11-15 增补为准，登记见 musical/README 偏差表；既有 fixture 不含根外链接与正文文件链接，`npm run visual` 基线零漂移 | 用户 2026-11-15 需求（agent 临时产物都在 `$HOME/.agents/tmp/`，回复里的截图链接在 musical 打不开；GitLab Issue #232 设计定稿，范围 = 任意绝对路径） |

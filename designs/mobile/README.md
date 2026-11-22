@@ -20,6 +20,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `screens/` | 36 张定稿图（390×844，规范图两张为 1560 宽） |
+| `native/` | 原生 iPhone 客户端（c_major_ios）新增画板的定稿图（N 开头，402×874） |
 
 ## 令牌与规范
 
@@ -89,6 +90,41 @@ iPhone 版取本目录画板的信息结构与数据口径，但导航方式不�
 iPad Settings 提供，对应 Web S3）；M2.13 会话操作菜单未实现（改名、复制、
 导出、删除都没有界面入口，已打开清单只有首页侧滑的移出动作）。原生版不做
 Web 的像素对比；本目录画板仍是移动版 Web 的实现与验收基线。
+
+## 原生 iPhone 客户端的 Conductor 账号与服务画板（N 系列，work item 288）
+
+conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + 服务选择」流程，
+画板在 Penpot PushLab 团队的 **Conductor — iPhone** 文件（就是本客户端的画板文件），
+页面 **03 · iPhone**，放在 y=12220 与 y=13160 两条空行上：
+
+| 画板 | Penpot ID | 导出图 |
+| --- | --- | --- |
+| Conductor sign-in / Graphite | `370e516b-7936-80c2-8008-fc7ac22ac8d3` | [N1-conductor-sign-in.png](native/N1-conductor-sign-in.png) |
+| Conductor sign-in / Silver | `370e516b-7936-80c2-8008-fc7ac21537d4` | [N1.1-conductor-sign-in-silver.png](native/N1.1-conductor-sign-in-silver.png) |
+| Conductor account / Graphite | `370e516b-7936-80c2-8008-fc7ad0ac55c5` | [N2-conductor-account.png](native/N2-conductor-account.png) |
+| Conductor services / Graphite | `370e516b-7936-80c2-8008-fc7adfbbd337` | [N3-conductor-services.png](native/N3-conductor-services.png) |
+| Conductor services / Empty / Graphite | `370e516b-7936-80c2-8008-fc7aea195c2e` | [N3.1-conductor-services-empty.png](native/N3.1-conductor-services-empty.png) |
+| Conductor services / Token expired / Graphite | `370e516b-7936-80c2-8008-fc7af455e008` | [N3.2-conductor-token-expired.png](native/N3.2-conductor-token-expired.png) |
+
+画板沿用本文件既有的 iPhone 形态语言（Inter、系统状态栏 / 灵动岛 / Home indicator、
+字段 = 标签 + `inset` 圆角输入面、底部 44 高主按钮），两套外观：Graphite（深色）为
+基准，Silver（浅色）给登录入口配了对版。流程与令牌失效口径：
+
+- **登录（N1 / N1.1）**：Email + Password 换取账号令牌（`POST /api/conductor/app-tokens`），
+  令牌只存设备钥匙串；卡底链接指向 conductor 网站注册页（App 内不做注册）。
+- **账号页（N2）**：登录后显示账号邮箱、令牌到期日（签发后 30 天）与服务数；Your
+  services 行进服务列表；Sign out 删除本机令牌，并经 conductor 删除该设备与其服务
+  记录；conductor 不可达时退出操作报错并保留授权，可重试。
+- **服务列表（N3）**：行 = 状态点（在线 good / 离线 soft）+ 服务名 + 最近连接时间 +
+  行尾动作（已添加 = Added，未添加 = Add）。选中服务后以 `app_base_url` 作为既有
+  服务地址接入，API 与 WebSocket 走 `/p/{service_id}` 前缀并用同一账号令牌。
+- **空状态（N3.1）**：账号下没有服务时显示 logo、No services yet 与引导文。
+- **令牌失效（N3.2）**：接口返回 401 时列表顶部出现 wait 色横幅「Your session
+  expired. Sign in again.」，行内容置灰，主按钮变 Sign in again 回登录页；重新登录
+  签发新令牌。
+
+导出方式：Penpot 生成的 SVG 在 Chromium 里按 1 倍栅格化（402×874），字体内嵌
+Inter。实现与走查按这些定稿图执行；原生端不做 Web 的像素对比。
 
 ## 使用规则
 

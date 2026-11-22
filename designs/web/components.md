@@ -366,3 +366,22 @@ SEND，空闲有草稿为 SEND，执行中空草稿为 STOP，执行中有草稿
 - 后续窄屏参考：[Narrow](screens/S2.11.2-visual-narrow.png)、
   [Messages drawer](screens/S2.11.5-visual-narrow-messages.png)、
   [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png)。
+
+## Conductor 网站组件（S4，work item 288）
+
+S4 四个页面（首页 / 登录 / 注册 / 服务列表）不新增独立组件定稿图，全部复用既有控件
+与形态（同 S3.9 Debug 页的处理）；颜色、字体、圆角、间距均取自 design-tokens.md，
+没有新增值。页面私有形态的构成与尺寸在 [design-spec.md](design-spec.md)
+「S4 conductor 网站」中逐条定义：
+
+- **Site header（网站顶栏）**：logo mark（accent 单色 18 chip）+ CONDUCTOR 字标 +
+  右侧动作区；所有 S4 页面同规格。
+- **Auth card（认证卡）**：登录 / 注册共用的 400 宽卡片（标题、Email、Password、
+  通栏提交按钮、卡底链接）；字段行复用「设置类表单行」的 Input 与 Field 规格。
+- **Service row（服务行）**：名称 / 状态点 / 上次连接 / Open Web / 删除图标一行，
+  在线与离线两态、空值占位与禁用按钮形态见 design-spec「S4 conductor 网站」。
+- **空状态（S4.3.1）**：logo mark + 标题 + 两行引导，无独立组件画板。
+- **删除确认**：复用「C / Confirm Modal」三段结构，danger 按钮 + ghost Cancel。
+
+画板在 Penpot 的 Conductor — iPhone 文件（06 · Conductor site 页），登记见
+[README.md](README.md)「Conductor 网站（S4 系列）」。

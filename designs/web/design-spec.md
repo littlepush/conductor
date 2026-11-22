@@ -323,3 +323,50 @@ WEB ROOT 区块，沿用 S3 页面骨架（标题行与首块内容之间不设�
 - **取值与控件**：颜色、字号、圆角、间距全部取既有设计变量与既有组件（Input、Button、
   Toast、目录补全），不新增设计变量；画板扫描值无对应 token 的按数值规则保留 px 并注明来源，
   实测差异留档 `musical/frontend/visual/calibration/s39-debug/README.md`。
+
+## S4 conductor 网站（work item 288）
+
+conductor 服务自己的页面（首页、登录、注册、服务列表），画板登记与导出说明见
+[README.md](README.md)「Conductor 网站（S4 系列）」，控件去向见
+[navigation.md](navigation.md)「S4 conductor 网站」。与 S1–S3 的 musical 控制台不同，
+这些页面由 conductor 服务端直接提供。
+
+- **取值**：颜色、字体、圆角、间距全部取 `design-tokens.md` 既有变量，不新增值。
+  网站固定使用 terminal 皮肤取值（`bg-base` 页面底、`bg-panel` 卡与行、`bg-inset`
+  输入框、`border-subtle` 默认描边、`text-primary/secondary/dim` 文字、`accent`
+  主操作、`err` 危险操作），不提供换肤入口。
+- **顶栏**（1440 宽页面高 50）：左 = logo mark（accent 单色，18 × 18 圆角 chip 形态，
+  画板中为简化矢量；实现取标准 `C / Logo Mark` 资源）+ CONDUCTOR（mono 14/700/
+  字距 2.5/`text-primary`）；右 = 页面动作（文字链接 mono 10.5/700 或按钮）。顶栏
+  下缘 1px `border-subtle` 分隔线。
+- **首页（S4）**：主标题 mono 36/700/`text-primary` 居中（画板标注值）；说明两行
+  Inter 13/行高 1.6/`text-secondary`，居中，最大 640；按钮区 = primary「Create
+  account」150 × 34 + ghost「Sign in」110 × 34，间距 16，整体居中；三张能力卡
+  373 × 200、`bg-panel` r8、内边距 24，卡头 mono 10.5/700/字距 1/`text-secondary`
+  全大写，卡文 Inter 13/1.6/`text-secondary`，卡底路线行 mono 9.5/`text-dim`；
+  底部署名行 mono 9.5/`text-dim` 居中。卡片不承载跳转。
+- **认证卡（S4.1 / S4.2）**：400 宽居中卡，`bg-panel` r8，内边距 28；标题
+  mono 20/700/`text-primary`；字段行沿用「设置类表单行」堆叠规范——标签 body 11
+  `text-dim`，输入框 34 高、`bg-inset` r4、`border-subtle` 描边，值 mono 11
+  `text-primary`（Password 用圆点遮罩，画板值字体为 JetBrains Mono）；提交按钮
+  34 高通栏 accent 实心，文字 mono 12/700 深色；卡底链接 Inter 12 `accent` 居中；
+  卡外说明文 mono 9.5/`text-dim` 居中。注册卡 Password 下提示「Use 12–128
+  characters.」（mono 9.5/`text-dim`）。
+- **服务列表（S4.3）**：标题行按「S3 页面骨架与标题行」——SERVICES（body 15/700/
+  字距 2/全大写）+ accent 计数；列头 NAME / STATUS / LAST SEEN（mono 9.5/700/
+  字距 1/`text-dim`）；服务行 1160 × 48、`bg-panel` r3：名称 mono 11/600
+  `text-primary`，状态 = 6px 圆点（Online 取 `ok`（terminal 皮肤下与 `accent`
+  同值），Offline 取 `text-dim`）+ mono 10 文字，上次连接 mono 10/`text-dim`
+  （空值显示 `—`），行尾「Open Web」26 高小按钮（在线 primary，offline 同尺寸
+  disabled：`bg-inset` + `text-dim`）与删除图标（12 宽 trash 简形，`text-secondary`，
+  悬停 `err`）。行下脚注 mono 9.5/`text-dim`。
+- **空状态（S4.3.1）**：40px accent logo mark 居中，No services yet（Inter 13/600/
+  `text-primary` 居中），两行引导（Inter 11.5/`text-dim` 居中）。
+- **删除确认（S4.3.2）**：复用「C / Confirm Modal」——`scrim` 遮罩 + 420 宽
+  `bg-elevated` r8 弹窗：标题 mono 12/700 全大写，正文 Inter 12.5/行高 1.6
+  `text-secondary`，底部右对齐 Cancel（ghost）+ Delete service（danger），均为
+  29 高。
+- **错误与会话**：字段错误 = `err` 描边 + 字段下方 `code · message`（接口错误原文，
+  全英文）；429 附剩余秒数；401 会话过期跳 `/login`，登录成功后回到原页面；登出清
+  Cookie 回首页。S4 页面整页滚动（营销页与账号页不受应用内滚动组件约束），页面内部
+  不出现独立滚动容器。

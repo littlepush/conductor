@@ -1,0 +1,47 @@
+# Conductor Stand 菜单定稿设计图
+
+这个目录存放 stand（macOS 菜单栏应用，Conductor.app）菜单部分的定稿设计图。
+设计源文件在 Penpot：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，文件
+**Conductor — iPhone**，页面 **07 · Stand menu**。改动设计时先在 Penpot 改画板，
+再导出图片替换本目录同名文件，不要直接改图片。
+
+导出方式与其他目录一致：Penpot 生成的 SVG 在 Chromium 里按 1 倍栅格化
+（画板尺寸即图片尺寸）。
+
+## 目录内容
+
+| 路径 | 内容 |
+| --- | --- |
+| `screens/` | stand 菜单定稿图 |
+
+## 画板登记（work item 288）
+
+| 画板 | Penpot ID | 导出图 |
+| --- | --- | --- |
+| ST1 / Stand menu states | `370e516b-7936-80c2-8008-fc7bacc34356` | [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png) |
+
+ST1 一张画板并排画出菜单的三种 Conductor 账号状态，菜单其余条目不变。菜单整体
+保持 macOS 原生 `.menu` 形态（行高、字体、高亮交给系统渲染；画板里用 Inter 近似
+系统字体，浅色系统外观），既有八项固定结构不变：头行（Conductor 版本）、podium
+状态行、Turns / Tokens in 7 days 两行统计、Open Web Console、Operator 子菜单、
+Settings…、Quit Conductor。
+
+新增的 Conductor 分组插在统计行之后、Open Web Console 之前，三态：
+
+| 状态 | 账号状态行（禁用态灰字） | 可点条目 |
+| --- | --- | --- |
+| 1 · 远程关闭，未登录（默认） | `Conductor: Not signed in` | `Sign in…`（打开浏览器进行设备授权）、`Enable Remote Access`（无勾选） |
+| 2 · 远程开启，已连接 | `Conductor: Connected` | `Sign out`、`Enable Remote Access`（带勾选） |
+| 3 · 远程开启，连接断开 | `Conductor: Disconnected` | `Sign out`、`Enable Remote Access`（带勾选） |
+
+行为口径（与设计文档 §6 / §8 一致）：
+
+- 启用远程连接是独立开关，默认关闭；登录成功不自动启用远程连接。
+- `Sign in…` 打开 conductor 网站的设备授权页（菜单 URL 只带 `user_code`）；
+  podium 在本机轮询授权结果，stand 经本机接口展示状态。
+- `Sign out` 经 conductor 确认后删除本机设备与服务记录并断开出站连接；
+  conductor 不可达时报错并保留授权，可重试。
+- 无 stand 的平台由 podium CLI 的 `podium account login/status/logout` 提供同一流程。
+
+菜单里不出现账号邮箱（悬停状态行可见详情的口径与既有状态行一致）；实时连接细节
+不在菜单展开，走系统通知。

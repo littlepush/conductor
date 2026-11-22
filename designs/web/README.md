@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 56 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 62 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
 | `components/` | 24 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -69,6 +69,12 @@
 | `S3.8.1-settings-mcp-editor.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 | `S3.9-settings-debug.png` | 设置：Debug（work item #271）——Web 界面静态目录临时切换：当前目录、目录输入、SAVE / RESET、只读启动目录与临时设置说明文 |
 | `S3.9.1-debug-states.png` | 设置：Debug 页四种状态（SAVED 成功轻提示 / CANDIDATES 目录候选 / SUBMITTING 提交中 / SAVE FAILED 错误保留输入） |
+| `S4-site-home.png` | conductor 网站首页：顶栏（logo + CONDUCTOR + Sign in / Create account）、主标题、说明、双按钮入口与三张能力卡（单账号 / 代理 web 控制台 / API 与 WebSocket），底部署名行 |
+| `S4.1-site-login.png` | conductor 网站登录页：居中登录卡（Email、Password、Sign in、指向注册的链接）与卡下会话说明 |
+| `S4.2-site-register.png` | conductor 网站注册页：注册卡（Email、Password 与 12–128 字符提示、Create account、指向登录的链接） |
+| `S4.3-site-services.png` | conductor 网站服务列表（已登录）：顶栏邮箱 + Sign out、SERVICES 标题与计数、NAME / STATUS / LAST SEEN 列、两行服务（在线 studio 可打开，离线 build-box 禁用）、行尾删除入口与页脚说明 |
+| `S4.3.1-site-services-empty.png` | conductor 网站服务列表空状态：logo、No services yet 与两条引导说明 |
+| `S4.3.2-site-delete-confirm.png` | conductor 网站删除服务确认弹窗：遮罩 + 确认卡（DELETE SERVICE 标题、后果说明、Cancel 与红色 Delete service） |
 
 ## 组件定稿图清单（components/）
 
@@ -228,3 +234,44 @@ S3.2、S3.4、S3.5、S3.6、S3.7、S3.8、S3.8.1 共 11 张；其中 S3.6 About 
 [components.md](components.md)「S3.9 Debug 页复用组件」；像素对比已入矩阵（页面图 1% 通过线，
 画板改稿重导出前按实测量失败），消除差异与复测定线流程见
 `musical/frontend/visual/calibration/s39-debug/README.md`。
+
+## Conductor 网站（S4 系列，work item 288）
+
+S4 系列是 conductor 网站本身的定稿：首页、登录、注册与登录后的服务列表。它和 S1–S3 的
+musical 控制台是两个产品面：S4 的页面由 conductor 服务端直接提供，访问规则见仓库协议
+文档（`/`、`/login`、`/register` 无需登录，`/services` 需要网站会话 Cookie，musical 走
+`/p/{service_id}/web/` 代理前缀）。
+
+画板源文件在 Penpot PushLab 团队的 **Conductor — iPhone** 文件（与 iOS 原生端同一文件），
+页面 **06 · Conductor site**；musical 控制台的画板仍以 conductor-web 文件为准，不变。
+本轮 Penpot MCP 连接挂在该文件上，因此 S4 与 stand、iOS 的画板都在这个文件里，画板
+ID 如下：
+
+| 画板 | Penpot ID | 导出图 |
+| --- | --- | --- |
+| S4 / Site home | `370e516b-7936-80c2-8008-fc7b3bb8f357` | [S4-site-home.png](screens/S4-site-home.png) |
+| S4.1 / Login | `370e516b-7936-80c2-8008-fc7b5295a56b` | [S4.1-site-login.png](screens/S4.1-site-login.png) |
+| S4.2 / Register | `370e516b-7936-80c2-8008-fc7b531e521c` | [S4.2-site-register.png](screens/S4.2-site-register.png) |
+| S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | [S4.3-site-services.png](screens/S4.3-site-services.png) |
+| S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | [S4.3.1-site-services-empty.png](screens/S4.3.1-site-services-empty.png) |
+| S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | [S4.3.2-site-delete-confirm.png](screens/S4.3.2-site-delete-confirm.png) |
+
+导出方式与既有约定一致：Penpot 生成的 SVG 在 Chromium 里按 1 倍清晰度栅格化
+（1440 × 900，画板尺寸即图片尺寸），字体按 `design-tokens.md` 内嵌 Inter 与
+JetBrains Mono。页面规格见 [design-spec.md](design-spec.md)「S4 conductor 网站」，
+控件去向见 [navigation.md](navigation.md)「S4 conductor 网站」，复用组件见
+[components.md](components.md)「Conductor 网站组件」。
+
+页面级要点（详见上述规范条目）：
+
+- 网站固定使用 terminal 皮肤的 16 个颜色变量，不提供换肤入口；字体、圆角、间距全部
+  取自 `design-tokens.md`，不新增值。
+- 已知画板偏差：顶栏与空状态里的 logo mark 在画板与导出图里是简化矢量 chip（沿用
+  iPhone 文件的浅色墨线，未做 accent 单色重着色）；实现与后续改稿按 design-spec 的
+  口径取 accent 色标准 `C / Logo Mark` 资源，不照抄导出图里的墨线色。
+- 首页只做用途介绍与登录 / 注册两个入口；服务列表显示名称、在线状态、上次连接时间、
+  打开 Web 与删除服务；离线服务不可打开但可删除；无服务时显示空状态画板。
+- 删除服务复用 Confirm Modal 形态，动作是 `DELETE /api/conductor/devices/{device_id}`；
+  成功后列表条目移除，podium 本身继续本地运行。
+- 会话过期（401）跳回 `/login`，登录成功后回到原页面；表单错误在字段下方显示
+  `code · message`，429 显示剩余等待秒数。
