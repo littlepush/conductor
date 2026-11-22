@@ -126,6 +126,12 @@ class ActiveTurn:
     conversation: str | None = None
     # Format-repair rerun count (a same-job rerun adds no row; the rerun trigger decision is in JobRunner)
     format_retry_count: int = 0
+    # Fresh-native-session execution (Issue #289): True -> the spawn argv carries
+    # --new-session=true, so baton ignores the stored binding and starts a new
+    # native agent session (codex thread/start) instead of resuming the old one;
+    # the new session id replaces the stored binding through baton's normal
+    # write-back. Off by default: normal runs still resume the stored session.
+    new_session: bool = False
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
@@ -210,6 +216,39 @@ def reconcile_exit(
         return "error", None, (message or EXIT4_NO_CAPTURE_MESSAGE)
     # 130 (killed by a signal) / other abnormal exits: the result is unknown, pending manual adjudication
     return "incomplete", None, None
+
+
+def startup_failure_signature(
+    *,
+    status: str,
+    error_code: str | None,
+    exit_code: int | None,
+    session_started: bool,
+) -> bool:
+    """Whether a finished execution failed during agent-session startup (Issue #289).
+
+    This is the "startup failed, the task never executed" discriminator that
+    gates the one fresh-native-session fallback: session_started was never
+    ingested for this execution (the prompt was never delivered, nothing ran),
+    and the terminal state is one of the two startup-failure shapes —
+
+    - error_code == "startup_timeout": podium's startup guard terminated the
+      job because session_started never arrived;
+    - status == "error" with no error_code and exit code 4: baton exited by
+      itself with "agent session setup failed" on stdout. A turn-level error
+      always arrives with the turn_finished event first (stop_reason set ->
+      status error via that path, and the session had started), so this shape
+      can only be the establishment phase.
+
+    Anything else — a cancel, a step timeout, a mid-task error, a server
+    restart — does not qualify. The caller supplies session_started from the
+    execution context (unset = nothing ran), not from the database.
+    """
+    if session_started:
+        return False
+    if error_code == "startup_timeout":
+        return True
+    return status == "error" and error_code is None and exit_code == 4
 
 
 async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:
@@ -311,6 +350,10 @@ class JobRunner:
         # byte-identical to the old baton / the old argv)
         if getattr(ctx, "conversation", None):
             argv += ["--conversation", ctx.conversation]
+        # Fresh-native-session execution (Issue #289): equals form like --model,
+        # so the value can never be read as a flag (injection-safe reading)
+        if getattr(ctx, "new_session", False):
+            argv.append("--new-session=true")
         argv += ["--server-url", self.server_base_url]
         return argv
 

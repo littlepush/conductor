@@ -409,10 +409,12 @@ class FakeRunner:
             status = round_spec.get("status", "completed")
             submit_override = round_spec.get("submit", _MISSING)
             script_error_code = round_spec.get("error_code")
+            script_exit_code = round_spec.get("exit_code", _MISSING)
         else:
             texts, status = round_spec
             submit_override = _MISSING
             script_error_code = None
+            script_exit_code = _MISSING
         prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
         self.executions.append(
             {
@@ -473,7 +475,11 @@ class FakeRunner:
             await self.store.update_job(
                 ctx.job_id,
                 status=status,
-                exit_code=0 if status == "completed" else None,
+                exit_code=(
+                    (0 if status == "completed" else None)
+                    if script_exit_code is _MISSING
+                    else script_exit_code
+                ),
                 error_code=script_error_code,
                 finished_at=now_ts(),
             )

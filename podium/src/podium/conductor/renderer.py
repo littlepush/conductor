@@ -229,6 +229,52 @@ def render_continuation_note(
     return {"type": "text", "text": text}
 
 
+# The heading of the fresh-session note (a separate text block of the one
+# fresh-native-session fallback attempt's prompt; Issue #289)
+HEADING_FRESH_SESSION_NOTE = "# Fresh Session Note"
+
+
+def render_fresh_session_note(
+    *,
+    previous_job_id: str,
+    session_id: str,
+    turn_id: str,
+    server_base_url: str,
+) -> dict[str, str]:
+    """The note of the fresh-native-session fallback attempt (Issue #289).
+
+    Appended by the caller after the original task and the attachment section,
+    like the provider-switch continuation note, but for the different situation:
+    the previous attempt with the SAME provider never got an agent session (the
+    startup failed), so nothing executed and there are no partial actions to
+    reconcile. The attempt runs in a brand-new native session; the note says
+    exactly that, points at the failed attempt's read-only records, and keeps
+    the original task (the first block) as the thing to execute from the
+    beginning. Counted within the caller's 1 MiB prompt-size check.
+    """
+    base = server_base_url.rstrip("/")
+    text = "\n".join(
+        [
+            HEADING_FRESH_SESSION_NOTE,
+            (
+                f"The previous attempt (job {previous_job_id}) failed while starting the"
+                " agent session, before anything executed: there is no partial work and"
+                " no output from it. This attempt runs in a brand-new agent session of"
+                " the same provider."
+            ),
+            (
+                "The complete original task and its attachments are at the top of this"
+                " prompt: start the task from the beginning. For read-only context you"
+                f" can inspect GET {base}/api/sessions/{session_id}/turns/{turn_id}"
+                f" and GET {base}/api/sessions/{session_id}/turns/{turn_id}/jobs/{previous_job_id},"
+                f" and read GET {base}/api/sessions/{session_id}/turns/{turn_id}/messages"
+                " for earlier messages of this conversation."
+            ),
+        ]
+    )
+    return {"type": "text", "text": text}
+
+
 def render_sugared_single_prompt(
     *, user_input: str, prev_response: str | None, history_url: str
 ) -> str:

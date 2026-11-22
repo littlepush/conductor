@@ -60,6 +60,7 @@ from podium.conductor.jobs import (
     JobOutcome,
     JobRunner,
     reconcile_exit,
+    startup_failure_signature,
 )
 from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
@@ -1315,6 +1316,14 @@ class TurnManager:
     async def _run_turn(self, ctx: ActiveTurn) -> None:
         """Execute the implicit _main job (spawn/monitor/reconcile/flush in JobRunner) -> write the turn terminal state."""
         outcome: JobOutcome = await self._runner.run_job(ctx)
+        # The one fresh-native-session fallback (Issue #289): when the job died
+        # during agent-session startup (nothing executed), retry once in a
+        # brand-new native session — same provider, same delivered prompt, as a
+        # second job row linked by previous_job_id. Cancels, shutdowns and
+        # anything that got past startup never enter the fallback.
+        fallback = await self._fresh_session_fallback(ctx)
+        if fallback is not None:
+            ctx, outcome = fallback
         request = ctx.human_request
         if request is not None and request.get("action") == ON_HUMAN_REQUEST_TERMINATE:
             # Human-request close (terminate): the turn terminal state = completed +
@@ -1351,6 +1360,102 @@ class TurnManager:
             error_message=outcome.error_message,
             exit_code=outcome.exit_code,
         )
+
+    async def _fresh_session_fallback(
+        self, ctx: ActiveTurn
+    ) -> tuple[ActiveTurn, JobOutcome] | None:
+        """One fresh-native-session retry for a simple turn's startup failure (Issue #289).
+
+        The user's original requirement (the delivered prompt blocks, already
+        carrying the attachment section and the environment hint) is re-sent to
+        a brand-new native session of the same provider; the failed attempt's
+        job row keeps its error and the new row links back through
+        previous_job_id. Returns the fallback context and its outcome, or None
+        when the conditions are not met: the failure must match the
+        startup-failure signature (session_started never arrived — the prompt
+        was never delivered, nothing executed), and a user cancel / graceful
+        shutdown keeps its own path.
+        """
+        if getattr(ctx, "stop_requested", False) or getattr(ctx, "shutdown_requested", False):
+            return None
+        if ctx.job_id is None:
+            return None
+        row = await self._store.get_job(ctx.job_id)
+        if row is None:
+            return None
+        if not startup_failure_signature(
+            status=row["status"],
+            error_code=row["error_code"],
+            exit_code=row["exit_code"],
+            session_started=ctx.session_started.is_set(),
+        ):
+            return None
+        logger.info(
+            "turn %s: job %s failed during agent-session startup, retrying once "
+            "in a fresh native session (provider %s)",
+            ctx.turn_id,
+            ctx.job_id,
+            row["provider"],
+        )
+        fallback_id = new_job_id()
+        now = now_ts()
+        # The fallback row mirrors the failed one (same step slot, same prompt
+        # original text) and links back to it; attempt_no continues the entry's
+        # attempt count. The old row keeps the first failure verbatim.
+        await self._store.insert_job(
+            job_id=fallback_id,
+            turn_id=ctx.turn_id,
+            session_id=ctx.session_id,
+            kind=row["kind"],
+            step_id=row["step_id"],
+            iteration=row["iteration"],
+            seq=row["seq"],
+            provider=row["provider"],
+            agent=row["agent"],
+            workdir=row["workdir"],
+            conversation=row["conversation"],
+            thought_level=row["thought_level"],
+            model=row["model"],
+            prompt_json=row["prompt_json"],
+            status="pending",
+            created_at=now,
+            attempt_no=(row["attempt_no"] or 0) + 1,
+            previous_job_id=ctx.job_id,
+        )
+        fallback_ctx = ActiveTurn(
+            turn_id=ctx.turn_id,
+            session_id=ctx.session_id,
+            provider=row["provider"],
+            agent=row["agent"],
+            workdir=row["workdir"],
+            # The delivered prompt blocks of the failed attempt, verbatim: the
+            # original requirement plus the attachment section — not a bare
+            # "again" (Issue #289: the new session must receive the full task)
+            prompt_blocks=loads_deep(row["prompt_json"]),
+            token=secrets.token_urlsafe(32),
+            created_at=now,
+            thought_level=row["thought_level"],
+            model=row["model"],
+            first_token_timeout_seconds=ctx.first_token_timeout_seconds,
+            event_gap_timeout_seconds=ctx.event_gap_timeout_seconds,
+            job_id=fallback_id,
+            job_provider=row["provider"],
+            conversation=row["conversation"],
+            # The whole point of the fallback: baton ignores the stored binding
+            # and starts a new native session
+            new_session=True,
+        )
+        # Swap the active context registration: the failed attempt's context is
+        # done (its aggregator flushed at reconcile), the fallback takes over
+        # the session slot and the token map.
+        contexts = self._active.get(ctx.session_id)
+        if contexts is not None:
+            contexts.discard(ctx)
+            contexts.add(fallback_ctx)
+        self._tokens.pop(ctx.token, None)
+        self._tokens[fallback_ctx.token] = fallback_ctx
+        outcome = await self._runner.run_job(fallback_ctx)
+        return fallback_ctx, outcome
 
     async def _publish_turn_frame(self, ctx: ActiveTurn) -> None:
         """The turn frame broadcast (§8.4: a full snapshot pushed on every create / run / terminal-state change)."""

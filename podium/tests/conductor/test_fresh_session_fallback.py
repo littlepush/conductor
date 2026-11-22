@@ -1,0 +1,414 @@
+"""启动失败后的一次新建 native 会话备用尝试（Issue #289）测试。
+
+故障形态（Issue #289 定位）：agent 会话恢复阶段的响应超过传输层单行上限时
+（或任何建立失败），baton 以 exit 4 / startup_timeout 收场，而任务从未开始
+执行。行为：同一 turn / 同一步骤内，最多追加一次「同 provider + 新建 native
+会话」的尝试——编排步骤作为运行时追加的候选（模板校验仍拒绝重复 provider），
+简单 turn 作为一条 previous_job_id 关联的第二 job 行。原需求与附件随原提示词
+重发，并附 Fresh Session Note 说明前一次什么都没执行。
+
+覆盖：
+- startup_failure_signature 判定矩阵（两种启动失败形态命中；取消 / 执行期
+  错误 / 已启动不命中）；
+- build_spawn_argv 的 --new-session=true 注入（缺省不注入，普通运行不变）；
+- 编排步骤：启动失败 → 追加一次新会话尝试（同 provider、attempt_no 续接、
+  previous_job_id 关联、提示词带 Fresh Session Note、首块仍是原任务）；
+- 编排步骤：备用尝试再失败 → 不再追加（一次上限）；普通 error（带
+  error_code）不触发备用尝试；
+- 简单 turn：启动失败 → 第二 job 行（same step 槽位 / 同提示词 / 新会话
+  标记），首行保留原错误，turn 以备用结果收尾；用户取消不触发。
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import pytest_asyncio
+from test_engine import FakeRunner, make_providers_template, run_providers_turn
+
+from podium.bus import Bus
+from podium.conductor.jobs import ActiveTurn, JobOutcome, JobRunner, startup_failure_signature
+from podium.conductor.renderer import render_fresh_session_note
+from podium.db import Database
+from podium.ids import new_turn_id, now_ts
+from podium.store import Store
+from podium.turn_manager import TurnManager
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path):
+    """Storage (closed at test end so the aiosqlite worker thread does not hold the process)."""
+    db = Database(tmp_path / "fresh-fallback.db")
+    await db.connect()
+    await db.init_schema()
+    s = Store(db.connection)
+    yield s
+    await db.close()
+
+
+# ---- startup_failure_signature 判定矩阵 ----
+
+
+def test_signature_matches_baton_establish_failure_exit4() -> None:
+    """baton 建立失败退出（exit 4、无 error_code、session 未启动）：命中。"""
+    assert (
+        startup_failure_signature(
+            status="error", error_code=None, exit_code=4, session_started=False
+        )
+        is True
+    )
+
+
+def test_signature_matches_podium_startup_guard() -> None:
+    """podium 启动护栏（startup_timeout）：命中。"""
+    assert (
+        startup_failure_signature(
+            status="failed", error_code="startup_timeout", exit_code=None, session_started=False
+        )
+        is True
+    )
+
+
+def test_signature_rejects_session_already_started() -> None:
+    """session 已启动（任务已执行）：一律不命中，哪怕是执行期错误。"""
+    assert (
+        startup_failure_signature(
+            status="error", error_code=None, exit_code=4, session_started=True
+        )
+        is False
+    )
+    assert (
+        startup_failure_signature(
+            status="failed",
+            error_code="startup_timeout",
+            exit_code=None,
+            session_started=True,
+        )
+        is False
+    )
+
+
+def test_signature_rejects_task_level_errors() -> None:
+    """执行期错误（带 error_code / 非 exit4 / cancelled）：不命中。"""
+    assert (
+        startup_failure_signature(
+            status="error", error_code="quota_exceeded", exit_code=4, session_started=False
+        )
+        is False
+    )
+    assert (
+        startup_failure_signature(
+            status="error", error_code=None, exit_code=None, session_started=False
+        )
+        is False
+    )
+    assert (
+        startup_failure_signature(
+            status="cancelled", error_code=None, exit_code=0, session_started=False
+        )
+        is False
+    )
+    assert (
+        startup_failure_signature(
+            status="failed", error_code="startup_check_failed", exit_code=2, session_started=False
+        )
+        is False
+    )
+
+
+# ---- build_spawn_argv 的 --new-session 注入 ----
+
+
+def _ctx(**overrides) -> ActiveTurn:
+    base = dict(
+        turn_id="tn_1",
+        session_id="cs_1",
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "do it"}],
+        token="tk",
+        created_at=now_ts(),
+    )
+    base.update(overrides)
+    return ActiveTurn(**base)
+
+
+def test_spawn_argv_omits_new_session_by_default(store) -> None:
+    """缺省不注入：普通运行的 argv 与旧版逐字一致。"""
+    runner = JobRunner(store=store, bus=Bus(), baton_exec="baton")
+    argv = runner.build_spawn_argv(_ctx())
+    assert not any(arg.startswith("--new-session") for arg in argv)
+
+
+def test_spawn_argv_carries_new_session_flag(store) -> None:
+    """new_session=True：argv 带 --new-session=true（等号形态，无注入面）。"""
+    runner = JobRunner(store=store, bus=Bus(), baton_exec="baton")
+    argv = runner.build_spawn_argv(_ctx(new_session=True))
+    assert "--new-session=true" in argv
+
+
+# ---- render_fresh_session_note ----
+
+
+def test_fresh_session_note_names_failed_job_and_history_entry() -> None:
+    """说明前一次什么都没执行 + 给出只读查询入口；独立文本块。"""
+    block = render_fresh_session_note(
+        previous_job_id="jb_1",
+        session_id="cs_1",
+        turn_id="tn_1",
+        server_base_url="http://127.0.0.1:4099",
+    )
+    assert block["type"] == "text"
+    text = block["text"]
+    assert "jb_1" in text
+    assert "before anything executed" in text
+    assert "/api/sessions/cs_1/turns/tn_1/jobs/jb_1" in text
+
+
+# ---- 编排步骤：运行时追加一次新会话尝试 ----
+
+
+@pytest.mark.asyncio
+async def test_engine_appends_fresh_session_retry_after_startup_failure(store) -> None:
+    """单候选启动失败 → 运行时追加同 provider 的新会话尝试并完成。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        # 第一轮：baton 建立失败退出（exit 4、无 error_code、session 未启动）
+        {"texts": [], "status": "error", "exit_code": 4},
+        # 第二轮（新会话备用）：正常完成
+        (["done in a fresh session"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 只声明了一个候选，却有两行：第二行是运行时追加的同 provider 备用尝试
+    assert [j["provider"] for j in jobs] == ["kimi", "kimi"]
+    first, second = jobs
+    assert first["status"] == "error" and first["attempt_no"] == 1
+    assert second["status"] == "completed"
+    assert second["attempt_no"] == 2 and second["previous_job_id"] == first["job_id"]
+    assert first["step_id"] == second["step_id"] == "a"
+    assert first["iteration"] == second["iteration"] == 1
+    # 备用尝试的提示词：Fresh Session Note 在原任务之后，原任务仍是首块
+    note = render_fresh_session_note(
+        previous_job_id=first["job_id"],
+        session_id="cs_e",
+        turn_id=turn_id,
+        server_base_url="",
+    )
+    first_blocks = json.loads(first["prompt_json"])
+    second_blocks = json.loads(second["prompt_json"])
+    assert all(block.get("text") != note["text"] for block in first_blocks)
+    assert any(block.get("text") == note["text"] for block in second_blocks)
+    assert second_blocks[0]["text"] == first_blocks[0]["text"]
+    assert "做 A" in second_blocks[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_engine_fresh_session_retry_happens_only_once(store) -> None:
+    """备用尝试再次启动失败：不再追加，步骤按普通失败收场。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": [], "status": "error", "exit_code": 4},
+        {"texts": [], "status": "error", "exit_code": 4},
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}])
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 2  # 一次原尝试 + 一次备用尝试，没有第三行
+    assert all(j["provider"] == "kimi" for j in jobs)
+
+
+@pytest.mark.asyncio
+async def test_engine_no_fresh_session_retry_on_task_error(store) -> None:
+    """执行期错误（带 error_code）：不触发新会话尝试，走既有候选切换。"""
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        {"texts": ["first gave up"], "status": "error", "error_code": "quota_exceeded"},
+        (["second finished"], "completed"),
+    )
+    turn_id = await run_providers_turn(
+        store, runner, make_providers_template([{"provider": "kimi"}, {"provider": "codex"}])
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["provider"] for j in jobs] == ["kimi", "codex"]
+
+
+# ---- 简单 turn：第二 job 行的新会话尝试 ----
+
+
+class RowWritingRunner:
+    """Scripted runner: writes each round's terminal state into the job row (like
+    the real reconcile does) and returns the matching outcome."""
+
+    def __init__(self, store: Store, rounds: list[dict]) -> None:
+        self.store = store
+        self.rounds = list(rounds)
+        self.contexts: list[ActiveTurn] = []
+
+    async def run_job(self, ctx, *, retry_decider=None) -> JobOutcome:
+        self.contexts.append(ctx)
+        spec = (
+            self.rounds.pop(0)
+            if self.rounds
+            else {
+                "status": "completed",
+                "error_code": None,
+                "exit_code": 0,
+            }
+        )
+        if ctx.job_id is not None:
+            await self.store.update_job(
+                ctx.job_id,
+                status=spec["status"],
+                error_code=spec.get("error_code"),
+                exit_code=spec.get("exit_code"),
+                finished_at=now_ts(),
+            )
+        return JobOutcome(
+            status=spec["status"],
+            error_code=spec.get("error_code"),
+            exit_code=spec.get("exit_code"),
+        )
+
+
+async def _make_simple_turn(store: Store) -> ActiveTurn:
+    """一 条 pending 的简单 turn（session + turn + 隐式 _main job 行）及其执行上下文。"""
+    session_id = "cs_fresh"
+    turn_id = new_turn_id()
+    job_id = "jb_main_1"
+    await store.insert_session(session_id=session_id, created_at=now_ts())
+    prompt_blocks = [{"type": "text", "text": "the original user task"}]
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=prompt_blocks,
+        status="pending",
+        created_at=now_ts(),
+    )
+    await store.insert_job(
+        job_id=job_id,
+        turn_id=turn_id,
+        session_id=session_id,
+        kind="step",
+        step_id="_main",
+        iteration=1,
+        seq=1,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json=json.dumps(prompt_blocks, ensure_ascii=False),
+        status="pending",
+        created_at=now_ts(),
+    )
+    return ActiveTurn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=prompt_blocks,
+        token="tk_1",
+        created_at=now_ts(),
+        job_id=job_id,
+        job_provider="codex",
+    )
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_fresh_session_fallback_creates_linked_row(store) -> None:
+    """启动失败 → 第二 job 行（同提示词、previous_job_id 关联、new_session），turn 以备用结果收尾。"""
+    ctx = await _make_simple_turn(store)
+    manager = TurnManager(store=store, bus=Bus(), baton_exec="baton")
+    manager._runner = RowWritingRunner(  # noqa: SLF001 - unit wiring
+        store,
+        [
+            {"status": "error", "error_code": None, "exit_code": 4},
+            {"status": "completed", "error_code": None, "exit_code": 0},
+        ],
+    )
+    manager._active.setdefault(ctx.session_id, set()).add(ctx)  # noqa: SLF001
+    manager._tokens[ctx.token] = ctx  # noqa: SLF001
+    await manager._run_turn(ctx)  # noqa: SLF001 - unit wiring
+
+    jobs = await store.list_jobs_by_turn(ctx.turn_id)
+    assert len(jobs) == 2
+    first, second = jobs
+    # 首行保留第一次失败的原样
+    assert first["job_id"] == ctx.job_id
+    assert first["status"] == "error" and first["exit_code"] == 4
+    # 第二行是关联的新会话尝试：同 step 槽位、同提示词、attempt 续接
+    assert second["previous_job_id"] == first["job_id"]
+    assert second["attempt_no"] == 1  # (None or 0) + 1
+    assert second["status"] == "completed"
+    assert second["step_id"] == first["step_id"] == "_main"
+    assert second["seq"] == first["seq"] == 1
+    assert second["prompt_json"] == first["prompt_json"]
+    assert second["provider"] == "codex"
+    # 执行上下文：第二次 run_job 携带 new_session，且以新 job_id 执行
+    assert len(manager._runner.contexts) == 2  # noqa: SLF001
+    assert manager._runner.contexts[0].new_session is False  # noqa: SLF001
+    assert manager._runner.contexts[1].new_session is True  # noqa: SLF001
+    assert manager._runner.contexts[1].job_id == second["job_id"]  # noqa: SLF001
+    # turn 终态取备用尝试的结果
+    turn = await store.get_turn(ctx.turn_id)
+    assert turn["status"] == "completed"
+    # 活动注册表换到了备用上下文上（旧上下文已移除，无悬挂）
+    assert manager._tokens.get(ctx.token) is None  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_no_fallback_on_task_error(store) -> None:
+    """执行期错误：不触发新会话尝试，turn 按失败收场（旧行为不变）。"""
+    ctx = await _make_simple_turn(store)
+    manager = TurnManager(store=store, bus=Bus(), baton_exec="baton")
+    manager._runner = RowWritingRunner(  # noqa: SLF001 - unit wiring
+        store,
+        [{"status": "error", "error_code": "quota_exceeded", "exit_code": None}],
+    )
+    manager._active.setdefault(ctx.session_id, set()).add(ctx)  # noqa: SLF001
+    manager._tokens[ctx.token] = ctx  # noqa: SLF001
+    await manager._run_turn(ctx)  # noqa: SLF001 - unit wiring
+
+    jobs = await store.list_jobs_by_turn(ctx.turn_id)
+    assert len(jobs) == 1
+    turn = await store.get_turn(ctx.turn_id)
+    assert turn["status"] == "error"
+    assert turn["error_code"] == "quota_exceeded"
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_no_fallback_after_user_cancel(store) -> None:
+    """用户取消（stop_requested）：不触发新会话尝试。"""
+    ctx = await _make_simple_turn(store)
+    manager = TurnManager(store=store, bus=Bus(), baton_exec="baton")
+    runner = RowWritingRunner(
+        store,
+        [{"status": "error", "error_code": None, "exit_code": 4}],
+    )
+    manager._runner = runner  # noqa: SLF001 - unit wiring
+    ctx.stop_requested = True
+    manager._active.setdefault(ctx.session_id, set()).add(ctx)  # noqa: SLF001
+    manager._tokens[ctx.token] = ctx  # noqa: SLF001
+    await manager._run_turn(ctx)  # noqa: SLF001 - unit wiring
+
+    jobs = await store.list_jobs_by_turn(ctx.turn_id)
+    assert len(jobs) == 1
+    assert len(runner.contexts) == 1
