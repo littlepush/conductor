@@ -2230,6 +2230,22 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def get_previous_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
+        """The session's most recent turn other than the given one (Issue #289).
+
+        The fresh-native-session fallback of a simple turn reads the previous
+        turn's input and result as the task context: a continuation input like
+        "again" alone cannot drive a brand-new agent session. None when the
+        given turn is the session's first.
+        """
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? AND turn_id != ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id, turn_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
     async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
         """The turn's waiting_human job (the in-flight wait of a human confirmation node; None when absent)."""
         async with self._conn.execute(

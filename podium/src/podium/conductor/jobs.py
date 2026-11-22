@@ -224,27 +224,38 @@ def startup_failure_signature(
     error_code: str | None,
     exit_code: int | None,
     session_started: bool,
+    resumed_native_session: bool,
 ) -> bool:
-    """Whether a finished execution failed during agent-session startup (Issue #289).
+    """Whether a finished execution failed while resuming the stored native session (Issue #289).
 
     This is the "startup failed, the task never executed" discriminator that
-    gates the one fresh-native-session fallback: session_started was never
-    ingested for this execution (the prompt was never delivered, nothing ran),
-    and the terminal state is one of the two startup-failure shapes —
+    gates the one fresh-native-session fallback. All of the following must
+    hold:
 
-    - error_code == "startup_timeout": podium's startup guard terminated the
-      job because session_started never arrived;
-    - status == "error" with no error_code and exit code 4: baton exited by
-      itself with "agent session setup failed" on stdout. A turn-level error
-      always arrives with the turn_finished event first (stop_reason set ->
-      status error via that path, and the session had started), so this shape
-      can only be the establishment phase.
+    - session_started was never ingested for this execution (the prompt was
+      never delivered, nothing ran);
+    - the terminal state is one of the two establishment-failure shapes:
+      error_code == "startup_timeout" (podium's startup guard terminated the
+      job), or status == "error" with no error_code and exit code 4 (baton
+      exited by itself with "agent session setup failed" on stdout — a
+      turn-level error always arrives with the turn_finished event first,
+      which would have set stop_reason and required a started session);
+    - a stored binding existed for this (session, provider, conversation), so
+      baton attempted to RESUME the old native session. This is the failure
+      the report confirmed: the stored session can no longer be resumed (e.g.
+      its replay response exceeds the transport line limit), and a fresh
+      session is the working remedy. A resume failure also reads the same as
+      other setup failures (quota, login) at this level; the extra retry is
+      harmless there — it fails the same way and the normal candidate switch
+      takes over. Whether a FIRST-EVER start (no stored binding) should also
+      retry is not confirmed yet, so it stays outside this signature.
 
     Anything else — a cancel, a step timeout, a mid-task error, a server
     restart — does not qualify. The caller supplies session_started from the
-    execution context (unset = nothing ran), not from the database.
+    execution context (unset = nothing ran) and reads the binding existence
+    from the store, not from the database job row.
     """
-    if session_started:
+    if session_started or not resumed_native_session:
         return False
     if error_code == "startup_timeout":
         return True

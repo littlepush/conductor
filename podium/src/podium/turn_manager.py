@@ -62,7 +62,11 @@ from podium.conductor.jobs import (
     reconcile_exit,
     startup_failure_signature,
 )
-from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
+from podium.conductor.renderer import (
+    append_environment_hint,
+    render_fresh_session_context,
+    render_sugared_single_prompt,
+)
 from podium.conductor.resume import decide_resume
 from podium.conductor.subtemplate import has_name_references
 from podium.conductor.templates import (
@@ -1366,15 +1370,18 @@ class TurnManager:
     ) -> tuple[ActiveTurn, JobOutcome] | None:
         """One fresh-native-session retry for a simple turn's startup failure (Issue #289).
 
-        The user's original requirement (the delivered prompt blocks, already
-        carrying the attachment section and the environment hint) is re-sent to
-        a brand-new native session of the same provider; the failed attempt's
-        job row keeps its error and the new row links back through
-        previous_job_id. Returns the fallback context and its outcome, or None
-        when the conditions are not met: the failure must match the
-        startup-failure signature (session_started never arrived — the prompt
-        was never delivered, nothing executed), and a user cancel / graceful
-        shutdown keeps its own path.
+        The failed attempt's own user input is re-sent to a brand-new native
+        session of the same provider, composed with the conversation's saved
+        progress: the previous turn's input, its recorded result, and both
+        turns' attachment sections — a continuation input like "again" alone
+        cannot drive a fresh session. The failed attempt's job row keeps its
+        error and the new row links back through previous_job_id. Returns the
+        fallback context and its outcome, or None when the conditions are not
+        met: the failure must match the startup-failure signature
+        (session_started never arrived — the prompt was never delivered,
+        nothing executed — and a stored binding existed, so baton was resuming
+        the old native session), and a user cancel / graceful shutdown keeps
+        its own path.
         """
         if getattr(ctx, "stop_requested", False) or getattr(ctx, "shutdown_requested", False):
             return None
@@ -1388,10 +1395,19 @@ class TurnManager:
             error_code=row["error_code"],
             exit_code=row["exit_code"],
             session_started=ctx.session_started.is_set(),
+            # The fallback covers a failure to RESUME the stored native session
+            # (the binding existed): that is the failure the report confirmed.
+            # Whether a first-ever start should also retry is not confirmed yet.
+            resumed_native_session=(
+                await self._store.get_binding(
+                    ctx.session_id, row["provider"], row["conversation"] or "main"
+                )
+                is not None
+            ),
         ):
             return None
         logger.info(
-            "turn %s: job %s failed during agent-session startup, retrying once "
+            "turn %s: job %s failed while resuming the native session, retrying once "
             "in a fresh native session (provider %s)",
             ctx.turn_id,
             ctx.job_id,
@@ -1399,9 +1415,45 @@ class TurnManager:
         )
         fallback_id = new_job_id()
         now = now_ts()
-        # The fallback row mirrors the failed one (same step slot, same prompt
-        # original text) and links back to it; attempt_no continues the entry's
-        # attempt count. The old row keeps the first failure verbatim.
+        # The fallback prompt (Issue #289 review): a simple continuation input
+        # like "again" alone cannot drive a brand-new session. The failed
+        # attempt's own user input stays the task (first block, verbatim —
+        # baton's skill-token translation reads the first text block); when the
+        # conversation has a previous turn, its input and recorded result ride
+        # along as context, with its attachment section. The assembly mirrors
+        # the original delivery (attachment section, then the environment hint).
+        turn_row = await self._store.get_turn(ctx.turn_id)
+        current_blocks = (
+            loads_deep(str(turn_row["prompt_json"]))
+            if turn_row is not None
+            else list(ctx.prompt_blocks)
+        )
+        prompt_blocks = append_attachment_hint(current_blocks)
+        prev_row = await self._store.get_previous_turn(ctx.session_id, ctx.turn_id)
+        if prev_row is not None:
+            prev_blocks = loads_deep(str(prev_row["prompt_json"] or "[]"))
+            prompt_blocks.append(
+                {
+                    "type": "text",
+                    "text": render_fresh_session_context(
+                        prev_input=text_content(prev_blocks),
+                        prev_response=prev_row.get("response_text"),
+                    ),
+                }
+            )
+            prompt_blocks.extend(attachment_hint_blocks(prev_blocks))
+        prompt_blocks = append_environment_hint(
+            prompt_blocks,
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            provider=row["provider"],
+            server_base_url=self.server_base_url,
+        )
+        fallback_prompt_json = json.dumps(prompt_blocks, ensure_ascii=False)
+        # The fallback row mirrors the failed one (same step slot) and links
+        # back to it; it carries the composed fallback prompt, so the record
+        # stays "job row = delivered full text". The old row keeps the first
+        # failure and its original prompt verbatim.
         await self._store.insert_job(
             job_id=fallback_id,
             turn_id=ctx.turn_id,
@@ -1416,7 +1468,7 @@ class TurnManager:
             conversation=row["conversation"],
             thought_level=row["thought_level"],
             model=row["model"],
-            prompt_json=row["prompt_json"],
+            prompt_json=fallback_prompt_json,
             status="pending",
             created_at=now,
             attempt_no=(row["attempt_no"] or 0) + 1,
@@ -1428,10 +1480,7 @@ class TurnManager:
             provider=row["provider"],
             agent=row["agent"],
             workdir=row["workdir"],
-            # The delivered prompt blocks of the failed attempt, verbatim: the
-            # original requirement plus the attachment section — not a bare
-            # "again" (Issue #289: the new session must receive the full task)
-            prompt_blocks=loads_deep(row["prompt_json"]),
+            prompt_blocks=prompt_blocks,
             token=secrets.token_urlsafe(32),
             created_at=now,
             thought_level=row["thought_level"],

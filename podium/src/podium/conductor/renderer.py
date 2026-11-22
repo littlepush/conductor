@@ -240,6 +240,7 @@ def render_fresh_session_note(
     session_id: str,
     turn_id: str,
     server_base_url: str,
+    progress_text: str | None = None,
 ) -> dict[str, str]:
     """The note of the fresh-native-session fallback attempt (Issue #289).
 
@@ -248,31 +249,70 @@ def render_fresh_session_note(
     the previous attempt with the SAME provider never got an agent session (the
     startup failed), so nothing executed and there are no partial actions to
     reconcile. The attempt runs in a brand-new native session; the note says
-    exactly that, points at the failed attempt's read-only records, and keeps
+    exactly that, delivers the entry's saved progress verbatim (an earlier
+    attempt of the same step may have produced output before its own failure —
+    the new session must not depend on querying records to learn what was
+    already done), points at the failed attempt's read-only records, and keeps
     the original task (the first block) as the thing to execute from the
     beginning. Counted within the caller's 1 MiB prompt-size check.
     """
     base = server_base_url.rstrip("/")
-    text = "\n".join(
+    sections = [
+        HEADING_FRESH_SESSION_NOTE,
+        (
+            f"The previous attempt (job {previous_job_id}) failed while starting the"
+            " agent session, before anything executed: there is no output from it."
+            " This attempt runs in a brand-new agent session of the same provider."
+        ),
+        (
+            "The complete original task and its declared inputs are at the top of"
+            " this prompt: start the task from the beginning."
+        ),
+    ]
+    if progress_text:
+        sections.append(
+            "Saved progress from an earlier attempt of this step (verbatim; treat"
+            " it as already-produced work, do not redo it blindly):\n\n"
+            "## Saved Progress So Far\n\n"
+            f"{progress_text}"
+        )
+    sections.append(
+        "For read-only context you"
+        f" can inspect GET {base}/api/sessions/{session_id}/turns/{turn_id}"
+        f" and GET {base}/api/sessions/{session_id}/turns/{turn_id}/jobs/{previous_job_id},"
+        f" and read GET {base}/api/sessions/{session_id}/turns/{turn_id}/messages"
+        " for earlier messages of this conversation."
+    )
+    return {"type": "text", "text": "\n".join(sections)}
+
+
+def render_fresh_session_context(*, prev_input: str, prev_response: str | None) -> str:
+    """The context block of a simple turn's fresh-native-session fallback (Issue #289).
+
+    A simple continuation turn can carry as little as the word "again" — a
+    fresh session receiving only that cannot continue the task. The caller
+    composes the fallback prompt as: the current task input first (verbatim
+    user blocks), then this context block (the previous turn's input and its
+    recorded result), then the previous turn's attachment section. Plain,
+    honestly framed: the previous turn is context for continuity, not
+    necessarily the same task.
+    """
+    result_section = prev_response if prev_response else "(the previous turn produced no result)"
+    return "\n".join(
         [
-            HEADING_FRESH_SESSION_NOTE,
+            "# Context From The Previous Turn",
             (
-                f"The previous attempt (job {previous_job_id}) failed while starting the"
-                " agent session, before anything executed: there is no partial work and"
-                " no output from it. This attempt runs in a brand-new agent session of"
-                " the same provider."
+                "The previous attempt failed before its agent session could start, so"
+                " this fresh session has no memory of earlier turns. The previous turn's"
+                " input and its recorded result are below for continuity; the current"
+                " task input is at the top of this prompt."
             ),
-            (
-                "The complete original task and its attachments are at the top of this"
-                " prompt: start the task from the beginning. For read-only context you"
-                f" can inspect GET {base}/api/sessions/{session_id}/turns/{turn_id}"
-                f" and GET {base}/api/sessions/{session_id}/turns/{turn_id}/jobs/{previous_job_id},"
-                f" and read GET {base}/api/sessions/{session_id}/turns/{turn_id}/messages"
-                " for earlier messages of this conversation."
-            ),
+            "## Previous Turn Input",
+            prev_input,
+            "## Previous Turn Result",
+            result_section,
         ]
     )
-    return {"type": "text", "text": text}
 
 
 def render_sugared_single_prompt(
