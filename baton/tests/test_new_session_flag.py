@@ -91,9 +91,7 @@ async def test_new_session_ignores_binding_and_starts_fresh(monkeypatch) -> None
         # 第二次运行带 --new-session：不恢复，按新建走
         server.reset_events()
         code = await asyncio.wait_for(
-            app_module.run_main(
-                entry.name, "cs_1", WORKDIR, server.http_url, new_session=True
-            ),
+            app_module.run_main(entry.name, "cs_1", WORKDIR, server.http_url, new_session=True),
             timeout=RUN_TIMEOUT,
         )
         assert code == 0

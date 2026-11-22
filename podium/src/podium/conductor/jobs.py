@@ -42,6 +42,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
+from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
 from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
 from podium.bus import Bus
 from podium.ids import now_ts
@@ -225,6 +227,7 @@ def startup_failure_signature(
     exit_code: int | None,
     session_started: bool,
     resumed_native_session: bool,
+    failure_message: str | None = None,
 ) -> bool:
     """Whether a finished execution failed while resuming the stored native session (Issue #289).
 
@@ -234,32 +237,37 @@ def startup_failure_signature(
 
     - session_started was never ingested for this execution (the prompt was
       never delivered, nothing ran);
-    - the terminal state is one of the two establishment-failure shapes:
-      error_code == "startup_timeout" (podium's startup guard terminated the
-      job), or status == "error" with no error_code and exit code 4 (baton
-      exited by itself with "agent session setup failed" on stdout — a
-      turn-level error always arrives with the turn_finished event first,
-      which would have set stop_reason and required a started session);
     - a stored binding existed for this (session, provider, conversation), so
-      baton attempted to RESUME the old native session. This is the failure
-      the report confirmed: the stored session can no longer be resumed (e.g.
-      its replay response exceeds the transport line limit), and a fresh
-      session is the working remedy. A resume failure also reads the same as
-      other setup failures (quota, login) at this level; the extra retry is
-      harmless there — it fails the same way and the normal candidate switch
-      takes over. Whether a FIRST-EVER start (no stored binding) should also
-      retry is not confirmed yet, so it stays outside this signature.
+      baton attempted to RESUME the old native session — whether a first-ever
+      start (no binding) should also retry is not confirmed yet, so it stays
+      outside this signature;
+    - and the failure is one of the two shapes the report confirmed as the
+      resume-failure problem (report §6.1: explicit initialize / login / other
+      setup errors must not be treated as this problem):
+      error_code == "startup_timeout" (podium's startup guard terminated a
+      live-but-silent baton — explicit setup errors exit baton with a printed
+      reason instead of staying silent), or baton exited by itself with
+      status == "error", no error_code and exit code 4 AND the captured
+      stdout reason carries one of the two stable markers baton prints for
+      these shapes (the dropped over-long response line, or the establish
+      deadline lapse). A turn-level error always arrives with the
+      turn_finished event first, which would have set stop_reason and
+      required a started session, so the exit-4 shape can only be the
+      establishment phase.
 
-    Anything else — a cancel, a step timeout, a mid-task error, a server
-    restart — does not qualify. The caller supplies session_started from the
-    execution context (unset = nothing ran) and reads the binding existence
-    from the store, not from the database job row.
+    The caller supplies session_started from the execution context (unset =
+    nothing ran), reads the binding existence from the store, and passes the
+    job row's error_message (baton's captured stdout reason) as
+    failure_message.
     """
     if session_started or not resumed_native_session:
         return False
     if error_code == "startup_timeout":
         return True
-    return status == "error" and error_code is None and exit_code == 4
+    if status == "error" and error_code is None and exit_code == 4:
+        message = failure_message or ""
+        return RESPONSE_LINE_TOO_LARGE_MARKER in message or STARTUP_TIMEOUT_STDOUT_MARKER in message
+    return False
 
 
 async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:

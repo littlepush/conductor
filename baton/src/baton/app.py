@@ -99,6 +99,14 @@ EXIT_STARTUP_CHECK = 2
 # finish in seconds, so hitting this means the agent is genuinely stuck.
 ESTABLISH_TIMEOUT_SECONDS = 120.0
 
+# 建立时限超时的稳定标记（Issue #289）：这行文字随「agent session setup
+# failed: <原因>」打到 stdout，被 podium 采集进 error_message。podium 判定
+# 「恢复已存会话失败 → 一次新建会话备用尝试」时，与 acp.rpc 的
+# RESPONSE_LINE_TOO_LARGE_MARKER 一起构成报告确认的两类可重试形态
+# （quota / 登录等其它建立失败不带标记，不触发备用尝试）。podium 直接导入
+# 本常量，两侧不会各自硬编码后失配。
+STARTUP_TIMEOUT_STDOUT_MARKER = "no session_started within"
+
 
 class _PreRunCancelled(Exception):
     """A cancel (SIGTERM or the cancel_turn command) interrupted the pre-run phase."""
@@ -812,7 +820,7 @@ async def run_main(
             ESTABLISH_TIMEOUT_SECONDS,
         )
         out_print(
-            "agent session setup failed: no session_started within "
+            f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} "
             f"{ESTABLISH_TIMEOUT_SECONDS:.0f}s, giving up"
         )
         await runner.abort_startup_timeout(ESTABLISH_TIMEOUT_SECONDS)

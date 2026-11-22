@@ -84,6 +84,10 @@ from podium.uploads import StagingFileMissing, UploadStore
 
 logger = logging.getLogger("podium.turn")
 
+# 新建会话备用提示词里「最近成功结果」的节选上限（Issue #289）：够展示进度，
+# 不把整段历史复制进提示词；全文经环境提示里的历史入口可查。
+FRESH_SESSION_RESULT_CHARS = 4000
+
 SHUTDOWN_GRACE_SECONDS = 10.0
 # 取消动作的升级窗口（§6.5）：取消命令与 SIGTERM 都可能被无声忽略——命令写入
 # socket 即算成功（agent 可以完全不理）；baton 对 SIGTERM 的处理也是优雅路径
@@ -1404,6 +1408,9 @@ class TurnManager:
                 )
                 is not None
             ),
+            # baton 的 stdout 失败原因：只认报告确认的两类恢复失败形态的稳定
+            # 标记（quota / 登录等显式建立失败不触发备用尝试）
+            failure_message=row["error_message"],
         ):
             return None
         logger.info(
@@ -1418,10 +1425,13 @@ class TurnManager:
         # The fallback prompt (Issue #289 review): a simple continuation input
         # like "again" alone cannot drive a brand-new session. The failed
         # attempt's own user input stays the task (first block, verbatim —
-        # baton's skill-token translation reads the first text block); when the
-        # conversation has a previous turn, its input and recorded result ride
-        # along as context, with its attachment section. The assembly mirrors
-        # the original delivery (attachment section, then the environment hint).
+        # baton's skill-token translation reads the first text block). The
+        # context delivers two pieces, possibly from different earlier turns:
+        # the nearest earlier turn's input (the requirement of the failed
+        # episode, with its attachment section), and the most recent earlier
+        # turn that actually produced a result — an intermediate turn that
+        # itself died during startup has nothing to give (the confirmed
+        # episode: finished turn -> startup-failed turn -> "again").
         turn_row = await self._store.get_turn(ctx.turn_id)
         current_blocks = (
             loads_deep(str(turn_row["prompt_json"]))
@@ -1431,13 +1441,27 @@ class TurnManager:
         prompt_blocks = append_attachment_hint(current_blocks)
         prev_row = await self._store.get_previous_turn(ctx.session_id, ctx.turn_id)
         if prev_row is not None:
+            result_row = await self._store.get_previous_turn_with_result(
+                ctx.session_id, ctx.turn_id
+            )
+            saved_result: str | None = None
+            saved_result_turn_id: str | None = None
+            if result_row is not None:
+                saved_result_turn_id = str(result_row["turn_id"])
+                saved_result = str(result_row.get("response_text") or "").strip()
+                if len(saved_result) > FRESH_SESSION_RESULT_CHARS:
+                    saved_result = (
+                        saved_result[:FRESH_SESSION_RESULT_CHARS]
+                        + "\n... (truncated; the full text is readable via the history)"
+                    )
             prev_blocks = loads_deep(str(prev_row["prompt_json"] or "[]"))
             prompt_blocks.append(
                 {
                     "type": "text",
                     "text": render_fresh_session_context(
                         prev_input=text_content(prev_blocks),
-                        prev_response=prev_row.get("response_text"),
+                        saved_result=saved_result,
+                        saved_result_turn_id=saved_result_turn_id,
                     ),
                 }
             )

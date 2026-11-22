@@ -31,6 +31,13 @@ from baton.providers.human_request import (
 # agent 反向请求我们暂不支持的统一错误码（JSON-RPC：方法不存在）
 ERR_METHOD_NOT_FOUND = -32601
 
+# 超长应答错误的稳定标记（Issue #289）：这段文字随「agent session setup
+# failed: <原因>」打到 stdout，被 podium 采集进 error_message。podium 判定
+# 「恢复已存会话失败 → 一次新建会话备用尝试」时按此标记识别本故障形态
+# （quota / 登录等其它建立失败不带该标记，不触发备用尝试）。两侧共用同一
+# 常量，podium 直接导入，避免各自硬编码后失配。
+RESPONSE_LINE_TOO_LARGE_MARKER = "the agent sent a line beyond"
+
 
 class ResponseLineTooLarge(ConnectionError):
     """一条合法的 JSON-RPC 应答超过 stdio 单行读入上限，被传输层丢弃。
@@ -39,6 +46,7 @@ class ResponseLineTooLarge(ConnectionError):
     让建立失败的分支当场收场（进程终止 + 退出码 4），而不是空等到
     外层的建立时限才失败（Issue #289 的故障形态）。继承 ConnectionError
     是为了沿用 run 主流程既有的会话建立失败处理（打印 + 清理 + 退出码）。
+    消息文本以 RESPONSE_LINE_TOO_LARGE_MARKER 开头（podium 侧识别用）。
     """
 
 
@@ -183,8 +191,8 @@ class RpcConnection:
         self._closed = True
         self._fail_pending(
             ResponseLineTooLarge(
-                f"the agent sent a line beyond the {limit_bytes} byte stdio read "
-                "limit; the line was dropped, so the pending requests can never "
+                f"{RESPONSE_LINE_TOO_LARGE_MARKER} the {limit_bytes} byte stdio read "
+                "limit: the line was dropped, so the pending requests can never "
                 "receive their responses and the connection is closed"
             )
         )

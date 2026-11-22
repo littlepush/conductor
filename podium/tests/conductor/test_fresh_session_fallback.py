@@ -27,6 +27,8 @@ import pytest
 import pytest_asyncio
 from test_engine import FakeRunner, make_providers_template, run_providers_turn
 
+from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
+from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
 from podium.bus import Bus
 from podium.conductor.engine import Engine
 from podium.conductor.jobs import ActiveTurn, JobOutcome, JobRunner, startup_failure_signature
@@ -38,6 +40,17 @@ from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 from podium.turn_manager import TurnManager
+
+# 与 baton stdout 契约一致的对账行（reconcile_exit 采集 stdout 后的原样形态）
+RESUME_LINE_FAILURE_MESSAGE = (
+    f"agent session setup failed: {RESPONSE_LINE_TOO_LARGE_MARKER} the 16777216 byte"
+    " stdio read limit: the line was dropped, so the pending requests can never"
+    " receive their responses and the connection is closed"
+)
+SETUP_TIMEOUT_FAILURE_MESSAGE = (
+    f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} 120s, giving up"
+)
+QUOTA_FAILURE_MESSAGE = "agent session setup failed: insufficient quota for provider kimi"
 
 
 @pytest_asyncio.fixture
@@ -55,17 +68,20 @@ async def store(tmp_path):
 
 
 def test_signature_matches_baton_establish_failure_exit4() -> None:
-    """baton 建立失败退出（exit 4、无 error_code、session 未启动、有已存 binding）：命中。"""
-    assert (
-        startup_failure_signature(
-            status="error",
-            error_code=None,
-            exit_code=4,
-            session_started=False,
-            resumed_native_session=True,
+    """baton 恢复失败退出（exit 4、无 error_code、session 未启动、有已存 binding、
+    stdout 原因带报告确认的两类稳定标记之一）：命中。"""
+    for message in (RESUME_LINE_FAILURE_MESSAGE, SETUP_TIMEOUT_FAILURE_MESSAGE):
+        assert (
+            startup_failure_signature(
+                status="error",
+                error_code=None,
+                exit_code=4,
+                session_started=False,
+                resumed_native_session=True,
+                failure_message=message,
+            )
+            is True
         )
-        is True
-    )
 
 
 def test_signature_matches_podium_startup_guard() -> None:
@@ -82,6 +98,38 @@ def test_signature_matches_podium_startup_guard() -> None:
     )
 
 
+def test_signature_rejects_setup_failures_without_report_markers() -> None:
+    """显式建立失败（quota / 登录等，stdout 无标记）：不命中。
+
+    审查项（Issue #289）：报告第 6.1 节明确初始化、登录等错误不应一概按
+    恢复响应问题处理；即使有已存 binding 也不触发新建会话尝试。
+    """
+    for message in (QUOTA_FAILURE_MESSAGE, "agent session setup failed: not logged in"):
+        assert (
+            startup_failure_signature(
+                status="error",
+                error_code=None,
+                exit_code=4,
+                session_started=False,
+                resumed_native_session=True,
+                failure_message=message,
+            )
+            is False
+        )
+    # 采集不到 stdout 原因（两路尾巴全空）时同样不命中
+    assert (
+        startup_failure_signature(
+            status="error",
+            error_code=None,
+            exit_code=4,
+            session_started=False,
+            resumed_native_session=True,
+            failure_message=None,
+        )
+        is False
+    )
+
+
 def test_signature_rejects_first_ever_start_failure() -> None:
     """首次启动失败（无已存 binding，thread/start）：不命中（是否覆盖待人工确认）。"""
     assert (
@@ -91,6 +139,7 @@ def test_signature_rejects_first_ever_start_failure() -> None:
             exit_code=4,
             session_started=False,
             resumed_native_session=False,
+            failure_message=RESUME_LINE_FAILURE_MESSAGE,
         )
         is False
     )
@@ -115,6 +164,7 @@ def test_signature_rejects_session_already_started() -> None:
             exit_code=4,
             session_started=True,
             resumed_native_session=True,
+            failure_message=RESUME_LINE_FAILURE_MESSAGE,
         )
         is False
     )
@@ -139,6 +189,7 @@ def test_signature_rejects_task_level_errors() -> None:
             exit_code=4,
             session_started=False,
             resumed_native_session=True,
+            failure_message=RESUME_LINE_FAILURE_MESSAGE,
         )
         is False
     )
@@ -149,6 +200,7 @@ def test_signature_rejects_task_level_errors() -> None:
             exit_code=None,
             session_started=False,
             resumed_native_session=True,
+            failure_message=RESUME_LINE_FAILURE_MESSAGE,
         )
         is False
     )
@@ -159,6 +211,7 @@ def test_signature_rejects_task_level_errors() -> None:
             exit_code=0,
             session_started=False,
             resumed_native_session=True,
+            failure_message=RESUME_LINE_FAILURE_MESSAGE,
         )
         is False
     )
@@ -241,16 +294,18 @@ def test_fresh_session_note_carries_progress_section() -> None:
 
 
 def test_fresh_session_context_renders_previous_turn_sections() -> None:
-    """简单 turn 的上下文块：上一轮输入与结果分节，无结果时给占位说明。"""
+    """简单 turn 的上下文块：上一轮输入与最近成功结果分节，无结果时给占位说明。"""
     text = render_fresh_session_context(
-        prev_input="the requirement text", prev_response="the previous result"
+        prev_input="the requirement text",
+        saved_result="the previous result",
+        saved_result_turn_id="tn_12",
     )
-    assert "## Previous Turn Input" in text
+    assert "## Task Input From The Previous Turn" in text
     assert "the requirement text" in text
-    assert "## Previous Turn Result" in text
+    assert "## Most Recent Saved Result (from turn tn_12)" in text
     assert "the previous result" in text
-    without_result = render_fresh_session_context(prev_input="x", prev_response=None)
-    assert "(the previous turn produced no result)" in without_result
+    without_result = render_fresh_session_context(prev_input="x", saved_result=None)
+    assert "(none of the earlier turns produced a result)" in without_result
 
 
 # ---- 编排步骤：运行时追加一次新会话尝试 ----
@@ -264,7 +319,12 @@ async def test_engine_appends_fresh_session_retry_after_startup_failure(store) -
         "step",
         "a",
         # 第一轮：baton 恢复失败退出（exit 4、无 error_code、session 未启动）
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
         # 第二轮（新会话备用）：正常完成
         (["done in a fresh session"], "completed"),
     )
@@ -310,7 +370,12 @@ async def test_engine_no_fresh_session_retry_without_stored_binding(store) -> No
     runner.script(
         "step",
         "a",
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
         (["never runs"], "completed"),
     )
     turn_id = await run_providers_turn(
@@ -330,8 +395,18 @@ async def test_engine_fresh_session_retry_happens_only_once(store) -> None:
     runner.script(
         "step",
         "a",
-        {"texts": [], "status": "error", "exit_code": 4},
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
     )
     await store.put_binding("cs_e", "kimi", "sess_old", now_ts(), conversation="a")
     turn_id = await run_providers_turn(
@@ -374,7 +449,12 @@ async def test_engine_fresh_session_retry_runs_before_other_candidates(store) ->
         "step",
         "a",
         # 第一家 codex：恢复失败（已有 codex 的 binding）
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
         # 第二次尝试 = codex 的新会话备用：直接完成（kimi 不应再运行）
         (["done in the fresh codex session"], "completed"),
     )
@@ -430,7 +510,12 @@ async def test_engine_fresh_session_note_carries_saved_progress(store) -> None:
         # kimi：先产出部分结果，再以执行期错误收场（带 error_code，不触发备用）
         {"texts": ["partial work from kimi"], "status": "error", "error_code": "quota_exceeded"},
         # codex：恢复失败 → 触发一次新会话备用
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
         # codex 新会话备用：完成
         (["done by the fresh codex session"], "completed"),
     )
@@ -463,7 +548,12 @@ async def test_engine_fresh_session_prompt_appends_original_requirement(store) -
     runner.script(
         "step",
         "a",
-        {"texts": [], "status": "error", "exit_code": 4},
+        {
+            "texts": [],
+            "status": "error",
+            "exit_code": 4,
+            "error_message": RESUME_LINE_FAILURE_MESSAGE,
+        },
         (["done in the fresh session"], "completed"),
     )
     turn_id = new_turn_id()
@@ -541,6 +631,7 @@ class RowWritingRunner:
                 status=spec["status"],
                 error_code=spec.get("error_code"),
                 exit_code=spec.get("exit_code"),
+                error_message=spec.get("error_message"),
                 finished_at=now_ts(),
             )
         return JobOutcome(
@@ -610,7 +701,12 @@ async def test_simple_turn_fresh_session_fallback_creates_linked_row(store) -> N
     manager._runner = RowWritingRunner(  # noqa: SLF001 - unit wiring
         store,
         [
-            {"status": "error", "error_code": None, "exit_code": 4},
+            {
+                "status": "error",
+                "error_code": None,
+                "exit_code": 4,
+                "error_message": RESUME_LINE_FAILURE_MESSAGE,
+            },
             {"status": "completed", "error_code": None, "exit_code": 0},
         ],
     )
@@ -724,7 +820,12 @@ async def test_simple_turn_fallback_prompt_carries_previous_turn_context(store) 
     manager._runner = RowWritingRunner(  # noqa: SLF001 - unit wiring
         store,
         [
-            {"status": "error", "error_code": None, "exit_code": 4},
+            {
+                "status": "error",
+                "error_code": None,
+                "exit_code": 4,
+                "error_message": RESUME_LINE_FAILURE_MESSAGE,
+            },
             {"status": "completed", "error_code": None, "exit_code": 0},
         ],
     )
@@ -741,10 +842,115 @@ async def test_simple_turn_fallback_prompt_carries_previous_turn_context(store) 
     assert texts[0] == "again"
     joined = "\n".join(texts)
     # 上一轮的原需求输入、已保存结果、上下文说明与附件路径都随提示词送达
-    assert "# Context From The Previous Turn" in joined
+    assert "# Context From The Previous Turns" in joined
     assert "the full original requirement" in joined
     assert "the saved progress from the previous turn" in joined
     assert "file:///task/brief.md" in joined
+    turn = await store.get_turn(turn_id)
+    assert turn["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_fallback_result_skips_resultless_turn(store) -> None:
+    """生产故障形态（Issue #289 截图）：12 完成 → 13 恢复失败（无结果）→ 14 again。
+
+    紧邻的上一轮（13）自己就是恢复失败、拿不出结果；备用提示词的任务输入取
+    自 13，最近成功结果必须向前跳过 13、取自 12（审查项：不能只读紧邻一轮）。
+    """
+    session_id = "cs_fresh3"
+    turn_id = new_turn_id()  # 第 14 轮（本轮，again）
+    job_id = "jb_main_3"
+    failed_turn_id = new_turn_id()  # 第 13 轮（恢复失败，无结果）
+    done_turn_id = new_turn_id()  # 第 12 轮（完成，有结果）
+    await store.insert_session(session_id=session_id, created_at=now_ts())
+    # 第 12 轮：完成，留下已保存结果
+    await store.insert_turn(
+        turn_id=done_turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "the task requirement with files"}],
+        status="completed",
+        created_at=now_ts(),
+    )
+    await store.update_turn(done_turn_id, status="completed", response_text="turn 12 saved result")
+    # 第 13 轮：恢复失败（无任何结果）
+    await store.insert_turn(
+        turn_id=failed_turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "the full requirement from turn 13"}],
+        status="error",
+        created_at=now_ts(),
+    )
+    # 第 14 轮：again（本轮，恢复失败）
+    await store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "again"}],
+        status="pending",
+        created_at=now_ts(),
+    )
+    await store.insert_job(
+        job_id=job_id,
+        turn_id=turn_id,
+        session_id=session_id,
+        kind="step",
+        step_id="_main",
+        iteration=1,
+        seq=1,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_json=json.dumps([{"type": "text", "text": "again"}], ensure_ascii=False),
+        status="pending",
+        created_at=now_ts(),
+    )
+    ctx = ActiveTurn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="codex",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "again"}],
+        token="tk_3",
+        created_at=now_ts(),
+        job_id=job_id,
+        job_provider="codex",
+    )
+    await store.put_binding(session_id, "codex", "sess_old", now_ts())
+    manager = TurnManager(store=store, bus=Bus(), baton_exec="baton")
+    manager._runner = RowWritingRunner(  # noqa: SLF001 - unit wiring
+        store,
+        [
+            {
+                "status": "error",
+                "error_code": None,
+                "exit_code": 4,
+                "error_message": RESUME_LINE_FAILURE_MESSAGE,
+            },
+            {"status": "completed", "error_code": None, "exit_code": 0},
+        ],
+    )
+    manager._active.setdefault(session_id, set()).add(ctx)  # noqa: SLF001
+    manager._tokens[ctx.token] = ctx  # noqa: SLF001
+    await manager._run_turn(ctx)  # noqa: SLF001 - unit wiring
+
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert len(jobs) == 2
+    second_blocks = json.loads(jobs[1]["prompt_json"])
+    joined = "\n".join(b.get("text", "") for b in second_blocks)
+    # 任务输入取自紧邻的 13 轮；最近成功结果跳过 13、取自 12（带来源 turn id）
+    assert "the full requirement from turn 13" in joined
+    assert "turn 12 saved result" in joined
+    assert f"(from turn {done_turn_id})" in joined
+    assert "## Task Input From The Previous Turn" in joined
     turn = await store.get_turn(turn_id)
     assert turn["status"] == "completed"
 

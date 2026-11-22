@@ -271,8 +271,9 @@ def render_fresh_session_note(
     ]
     if progress_text:
         sections.append(
-            "Saved progress from an earlier attempt of this step (verbatim; treat"
-            " it as already-produced work, do not redo it blindly):\n\n"
+            "Saved progress from an earlier attempt of this step (excerpt when long;"
+            " treat it as already-produced work and do not redo it blindly; the full"
+            " output stays readable via the history endpoints below):\n\n"
             "## Saved Progress So Far\n\n"
             f"{progress_text}"
         )
@@ -286,30 +287,43 @@ def render_fresh_session_note(
     return {"type": "text", "text": "\n".join(sections)}
 
 
-def render_fresh_session_context(*, prev_input: str, prev_response: str | None) -> str:
+def render_fresh_session_context(
+    *,
+    prev_input: str,
+    saved_result: str | None,
+    saved_result_turn_id: str | None = None,
+) -> str:
     """The context block of a simple turn's fresh-native-session fallback (Issue #289).
 
     A simple continuation turn can carry as little as the word "again" — a
     fresh session receiving only that cannot continue the task. The caller
     composes the fallback prompt as: the current task input first (verbatim
-    user blocks), then this context block (the previous turn's input and its
-    recorded result), then the previous turn's attachment section. Plain,
-    honestly framed: the previous turn is context for continuity, not
-    necessarily the same task.
+    user blocks), then this context block, then the previous turn's
+    attachment section. The two pieces can come from different turns: the
+    task input is the nearest earlier turn's input, while the saved result is
+    the most recent earlier turn that actually produced one — an
+    intermediate turn that itself died during startup has no result to give
+    (report §6.3: deliver the most recent successful result and the saved
+    progress, not only query addresses). Plain, honestly framed: the earlier
+    turns are context for continuity, not necessarily the same task.
     """
-    result_section = prev_response if prev_response else "(the previous turn produced no result)"
+    source = f" (from turn {saved_result_turn_id})" if saved_result_turn_id else ""
+    result_section = (
+        f"## Most Recent Saved Result{source}\n{saved_result}"
+        if saved_result
+        else "## Most Recent Saved Result\n(none of the earlier turns produced a result)"
+    )
     return "\n".join(
         [
-            "# Context From The Previous Turn",
+            "# Context From The Previous Turns",
             (
                 "The previous attempt failed before its agent session could start, so"
-                " this fresh session has no memory of earlier turns. The previous turn's"
-                " input and its recorded result are below for continuity; the current"
-                " task input is at the top of this prompt."
+                " this fresh session has no memory of earlier turns. The conversation's"
+                " recent context is below for continuity; the current task input is at"
+                " the top of this prompt."
             ),
-            "## Previous Turn Input",
+            "## Task Input From The Previous Turn",
             prev_input,
-            "## Previous Turn Result",
             result_section,
         ]
     )

@@ -2541,6 +2541,10 @@ class Engine:
                                 )
                                 is not None
                             ),
+                            # baton 采集的 stdout 失败原因：报告确认的两类恢复
+                            # 失败形态按稳定标记识别（quota / 登录等显式建立
+                            # 失败不带标记，不触发备用尝试）
+                            failure_message=(job_row or {}).get("error_message"),
                         ):
                             fresh_fallback_used = True
                             # Inserted immediately after the failed attempt (not
