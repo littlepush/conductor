@@ -510,6 +510,7 @@ async def run_main(
     decline_mode_switch: bool = True,
     first_token_timeout_cli: float | None = None,
     event_gap_timeout_cli: float | None = None,
+    new_session: bool = False,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -521,6 +522,10 @@ async def run_main(
     conversation_cli 为对话槽位（--conversation，可选）：缺省 None 等价主槽
     main——binding 读写走既有冻结路径，行为与旧版完全一致；显式槽位走带槽位
     形态路径（设计 §4.7）。
+
+    new_session 对应 --new-session：忽略已存 binding 按 miss 打开会话（provider
+    走各自的新建路径），新 id 经 resumed=="new" 的既有路径写回并覆盖旧值。
+    供启动失败后的一次备用尝试使用；普通运行不带该参数，行为与旧版完全一致。
     """
     conversation = conversation_cli or "main"
 
@@ -630,6 +635,16 @@ async def run_main(
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
             with contextlib.suppress(BindingHttpError):
                 await client.get(session_id, provider_name, conversation)
+            agent_session_id = None
+        elif new_session:
+            # --new-session（Issue #289）：显式新建 native 会话，跳过 binding
+            # 查询、恒按 miss 打开会话（provider 走各自的新建路径，codex 即
+            # thread/start）；新 id 由下方 resumed=="new" 的既有路径写回并覆盖
+            # 旧值。普通运行不带该参数，仍按原样恢复原会话。
+            logging.getLogger("baton.app").info(
+                "establish: --new-session given, skipping the binding query "
+                "and starting a new agent session"
+            )
             agent_session_id = None
         else:
             try:
@@ -951,6 +966,7 @@ def run_entry(args: argparse.Namespace) -> int:
             decline_mode_switch=getattr(args, "decline_mode_switch", True),
             first_token_timeout_cli=getattr(args, "first_token_timeout", None),
             event_gap_timeout_cli=getattr(args, "event_gap_timeout", None),
+            new_session=getattr(args, "new_session", False),
         )
     )
 

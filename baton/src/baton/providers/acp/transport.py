@@ -3,6 +3,8 @@
 纯协议层，不理解任何业务语义：
 - 负责把 agent 子进程 spawn 起来，stdin 写行、stdout 读行；
 - 坏 JSON 行（恶意样本）不炸进程：原样交给 on_malformed 回调；
+- 超过单行读入上限的行丢弃后回调 on_overlong（合法应答被丢时上层要能
+  当场失败挂起请求，Issue #289）；
 - stderr 收进环形缓冲，供排障（不刷屏）；
 - 进程退出时回调 on_exit，上层据此收尾。
 """
@@ -40,6 +42,7 @@ class AgentTransport:
         on_malformed: Callable[[str], None],
         on_exit: Callable[[int | None], None],
         env: dict[str, str] | None = None,
+        on_overlong: Callable[[int], None] | None = None,
     ) -> None:
         self._command = command
         self._args = args
@@ -47,6 +50,10 @@ class AgentTransport:
         self._on_line = on_line
         self._on_malformed = on_malformed
         self._on_exit = on_exit
+        # 超长 stdout 行被丢弃时回调（入参为单行读入上限字节数）。合法 RPC
+        # 应答被丢弃后等待方必须立即失败（Issue #289），是否致命由上层判断；
+        # None = 维持旧语义（记排障尾巴后继续读），metadata 探测等短连接用。
+        self._on_overlong = on_overlong
         # 追加注入的环境变量（在继承环境之上覆盖同名键）。None = 纯继承；
         # zcode 需要 provider 表两个环境变量才能完成启动，由 provider 层算好传入。
         self._env = env
@@ -139,10 +146,13 @@ class AgentTransport:
                 except ValueError:
                     # 单行超过读入上限：丢掉这条超长行继续读，不炸读任务
                     # （readline 的内部缓冲会把超长行按限值切片逐次吐出，
-                    # 循环若干次后自然对齐到下一行）
+                    # 循环若干次后自然对齐到下一行）。被丢的可能是一条合法
+                    # RPC 应答，回调上层决定是否致命（Issue #289）。
                     self.stderr_tail.append(
                         "[baton:transport] an over-long stdout line was discarded"
                     )
+                    if self._on_overlong is not None:
+                        self._on_overlong(_STDIO_LINE_LIMIT)
                     continue
                 if not raw:
                     break

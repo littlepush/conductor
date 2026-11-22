@@ -32,6 +32,16 @@ from baton.providers.human_request import (
 ERR_METHOD_NOT_FOUND = -32601
 
 
+class ResponseLineTooLarge(ConnectionError):
+    """一条合法的 JSON-RPC 应答超过 stdio 单行读入上限，被传输层丢弃。
+
+    丢弃意味着等待中的请求永远收不到应答：本异常立即喂给挂起的请求，
+    让建立失败的分支当场收场（进程终止 + 退出码 4），而不是空等到
+    外层的建立时限才失败（Issue #289 的故障形态）。继承 ConnectionError
+    是为了沿用 run 主流程既有的会话建立失败处理（打印 + 清理 + 退出码）。
+    """
+
+
 def _render_error_data(data: object) -> str:
     """把 agent 错误应答的 data 字段渲染成消息尾巴，让错误文本直接带上详情。
 
@@ -81,6 +91,8 @@ class RpcConnection:
         self._closed = False
         # 反向请求的处理任务：handler 挂起等待决定命令时，任务一直活着
         self._server_request_tasks: set[asyncio.Task] = set()
+        # 超长行触发的进程终止任务：回调上下文里不能 await，持引用防被回收
+        self._stop_tasks: set[asyncio.Task] = set()
         # 出站帧省略 jsonrpc 字段的方言开关：zcode app-server 的入站校验器
         # 严格拒绝 jsonrpc 字段（成员只能出现在它认识的清单里），对接它时置 True。
         # 入站解析不受影响——jsonrpc 字段的有无不参与响应/请求/通知的判别。
@@ -154,6 +166,33 @@ class RpcConnection:
     def handle_malformed(self, raw_line: str) -> None:
         """坏行：恶意样本不炸进程，记排障尾巴即弃。"""
         self._transport.stderr_tail.append(f"[baton:malformed] {raw_line[:200]}")
+
+    def handle_overlong_line(self, limit_bytes: int) -> None:
+        """超长 stdout 行被丢弃（transport 回调）：挂起请求当场失败并清理进程。
+
+        丢掉的行可能正是某个挂起请求的应答——它永远不会再到来，等待方必须
+        现在就得到明确失败（Issue #289），而不是空等到调用方自己的建立时限。
+        应答丢失后连接状态不可信：标记关闭、取消反向请求、终止 agent 子进程
+        （收尾动作与进程退出一致）。一条超长行会让 readline 按限值切片多次
+        抛 ValueError，首次调用即关闭连接，后续调用在这里被 _closed 挡掉。
+        没有挂起请求时不动连接（如执行中的大通知），保持既有「记尾巴继续读」
+        的语义。
+        """
+        if self._closed or not self._pending:
+            return
+        self._closed = True
+        self._fail_pending(
+            ResponseLineTooLarge(
+                f"the agent sent a line beyond the {limit_bytes} byte stdio read "
+                "limit; the line was dropped, so the pending requests can never "
+                "receive their responses and the connection is closed"
+            )
+        )
+        self._cancel_server_requests()
+        # 回调上下文里不能 await：调度终止任务，持引用防被垃圾回收
+        stop = asyncio.get_running_loop().create_task(self._transport.stop())
+        self._stop_tasks.add(stop)
+        stop.add_done_callback(self._stop_tasks.discard)
 
     def handle_exit(self, code: int | None) -> None:
         """子进程退出：所有挂起请求一起失败。"""

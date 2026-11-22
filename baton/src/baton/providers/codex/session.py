@@ -203,6 +203,7 @@ class CodexProvider:
             on_line=lambda message: rpc.handle_message(message),
             on_malformed=lambda raw: rpc.handle_malformed(raw),
             on_exit=lambda code: rpc.handle_exit(code),
+            on_overlong=lambda limit: rpc.handle_overlong_line(limit),
         )
         rpc = RpcConnection(
             transport=transport,
