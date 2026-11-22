@@ -91,8 +91,13 @@ def test_signature_matches_baton_establish_failure_exit4() -> None:
         )
 
 
-def test_signature_matches_podium_startup_guard() -> None:
-    """podium 启动护栏（startup_timeout，恢复已存会话）：命中。"""
+def test_signature_rejects_podium_startup_guard() -> None:
+    """podium 启动护栏（startup_timeout）：不算恢复失败。
+
+    审查项（Issue #289）：护栏杀死的 baton 没有留下任何失败原因——卡住的可
+    能是绑定查询或初始化，恢复请求是否发起过无从确认（报告第 6.1 节要求
+    确认恢复失败后才尝试）；即使有已存 binding 也不触发新建会话尝试。
+    """
     assert (
         startup_failure_signature(
             status="failed",
@@ -101,7 +106,7 @@ def test_signature_matches_podium_startup_guard() -> None:
             session_started=False,
             resumed_native_session=True,
         )
-        is True
+        is False
     )
 
 

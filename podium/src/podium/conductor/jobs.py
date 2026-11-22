@@ -241,25 +241,27 @@ def startup_failure_signature(
     - a stored binding existed for this (session, provider, conversation);
       whether a first-ever start should also retry is not confirmed yet, so
       it stays outside this signature;
-    - and the failure is one of the two shapes the report confirmed as the
-      resume-failure problem (report §6.1: explicit initialize / login / other
-      setup errors must not be treated as this problem):
-      error_code == "startup_timeout" (podium's startup guard terminated a
-      live-but-silent baton — explicit setup errors exit baton with a printed
-      reason instead of staying silent; no printed reason can exist here), or
-      baton exited by itself with status == "error", no error_code and exit
-      code 4 and the captured stdout reason names the failing establish step
-      as the resume step — baton prints "(phase: session/resume)" on the
-      establish-deadline line (the 120s window covers binding query +
-      establishment + prompt wait, so the bare timeout text alone cannot
-      prove a resume was attempted; the codex session sets its phase right
-      before each RPC). The dropped-over-long-response marker
-      (RESPONSE_LINE_TOO_LARGE_MARKER) qualifies on its own: at establish
-      time the only plausibly oversized response is the resume replay, which
-      is the report's confirmed cause. A turn-level error always arrives with
-      the turn_finished event first, which would have set stop_reason and
-      required a started session, so the exit-4 shape can only be the
-      establishment phase.
+    - and baton itself reported a failure the report confirmed as the
+      resume-failure problem: it exited by itself with status == "error",
+      no error_code and exit code 4, and the captured stdout reason carries
+      one of the two stable markers baton prints for these shapes — the
+      dropped over-long response line (RESPONSE_LINE_TOO_LARGE_MARKER; at
+      establish time the only plausibly oversized response is the resume
+      replay, the report's confirmed cause), or the establish-deadline lapse
+      with the printed phase naming the resume step ("(phase:
+      session/resume)"; the 120s window covers binding query + establishment
+      + prompt wait, so the bare timeout text alone cannot prove a resume
+      was attempted — the codex session sets its phase right before each
+      RPC). A turn-level error always arrives with the turn_finished event
+      first, which would have set stop_reason and required a started
+      session, so the exit-4 shape can only be the establishment phase.
+
+    Podium's own startup guard outcome (error_code == "startup_timeout") is
+    deliberately NOT accepted: when the guard terminates a live-but-silent
+    baton there is no printed reason, so the failing establish step cannot
+    be confirmed — the resume could have happened, or baton could have been
+    stuck at binding query or initialize (report §6.1 requires confirming
+    the resume request failed first). Such a turn stays terminal-failed.
 
     The caller supplies session_started from the execution context (unset =
     nothing ran), reads the binding existence from the store, and passes the
@@ -268,8 +270,6 @@ def startup_failure_signature(
     """
     if session_started or not resumed_native_session:
         return False
-    if error_code == "startup_timeout":
-        return True
     if status == "error" and error_code is None and exit_code == 4:
         message = failure_message or ""
         if RESPONSE_LINE_TOO_LARGE_MARKER in message:
