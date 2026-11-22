@@ -116,6 +116,15 @@ _FORCE_BLOCKING_QUESTION_ARGS: tuple[str, ...] = (
 # "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
 _USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
 
+# 建立阶段的「会话恢复」步骤名（Issue #289）：current_phase 在 thread/resume
+# 发出前置为此值；建立时限超时（等不来 session_started）时 run 主流程把它
+# 连同失败原因打进 stdout（"… (phase: session/resume)"）。podium 判定「恢复
+# 已存会话失败 → 一次新建会话备用尝试」按此确认恢复请求确实发起过——绑定
+# 查询失败时 baton 会按新会话走，仅有绑定存在证明不了这一点。podium 导入
+# 本常量做匹配，两侧不会各自硬编码后失配。
+SESSION_RESUME_PHASE = "session/resume"
+RESUME_PHASE_STDOUT_MARKER = f"phase: {SESSION_RESUME_PHASE}"
+
 
 def _native_model_id(model: str) -> str:
     """metadata 目录 id（provider_id/model_id 形态）→ codex 原生裸名。
@@ -274,6 +283,11 @@ class CodexSession:
         # turn 级参数：prompt() 时随 turn/start 下发（turn 级覆盖且持久生效）
         self._thought_level = thought_level
         self._model = model
+        # 建立阶段追踪（Issue #289）：initialize / session/start / session/resume
+        # 按当前等待中的步骤置值，establish 完成后清回 None。建立时限超时（等
+        # 不来 session_started）时 run 主流程把该值打进 stdout 失败行——podium
+        # 靠它确认「恢复已存会话」确实发起过，而不是别的阶段卡住
+        self.current_phase: str | None = None
         self._queue: asyncio.Queue = asyncio.Queue()
         self._closed = False
         self._baton_instance = new_baton_instance()
@@ -369,7 +383,9 @@ class CodexSession:
     async def _establish(self, binding: Binding | None) -> None:
         """initialize → initialized → thread/start（无 binding）/ thread/resume。"""
         # 步骤级 INFO（Issue #229 观察项）：codex 活着但不应答时，文件日志
-        # 能直接看出卡在哪个请求上（这三个请求本身无超时，靠外层护栏收场）
+        # 能直接看出卡在哪个请求上（这三个请求本身无超时，靠外层护栏收场）。
+        # current_phase 随每步更新：建立时限超时打进 stdout 失败行（Issue #289）
+        self.current_phase = "initialize"
         logger.info("establish: sending initialize")
         result = await self._rpc.request(
             "initialize",
@@ -393,6 +409,7 @@ class CodexSession:
 
         thread_result: dict = {}
         if binding is None or not binding.agent_session_id:
+            self.current_phase = "session/start"
             logger.info("establish: sending thread/start (new conversation)")
             thread_result = await self._rpc.request(
                 "thread/start",
@@ -405,11 +422,14 @@ class CodexSession:
             self.resumed = "new"
         else:
             self.agent_session_id = binding.agent_session_id
+            self.current_phase = SESSION_RESUME_PHASE
             logger.info("establish: sending thread/resume (threadId=%s)", binding.agent_session_id)
             thread_result = await self._rpc.request(
                 "thread/resume", {"threadId": binding.agent_session_id}
             )
             self.resumed = "resume"
+        # 建立完成：清掉阶段标记（此后的失败与会话建立无关）
+        self.current_phase = None
         logger.info("establish: thread ready (id=%s)", self.agent_session_id)
         thread = thread_result.get("thread") if isinstance(thread_result, dict) else None
         if isinstance(thread, dict):

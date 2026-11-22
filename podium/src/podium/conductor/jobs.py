@@ -44,6 +44,7 @@ from typing import Any, Protocol
 
 from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
 from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
+from baton.providers.codex.session import RESUME_PHASE_STDOUT_MARKER
 from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
 from podium.bus import Bus
 from podium.ids import now_ts
@@ -237,21 +238,26 @@ def startup_failure_signature(
 
     - session_started was never ingested for this execution (the prompt was
       never delivered, nothing ran);
-    - a stored binding existed for this (session, provider, conversation), so
-      baton attempted to RESUME the old native session — whether a first-ever
-      start (no binding) should also retry is not confirmed yet, so it stays
-      outside this signature;
+    - a stored binding existed for this (session, provider, conversation);
+      whether a first-ever start should also retry is not confirmed yet, so
+      it stays outside this signature;
     - and the failure is one of the two shapes the report confirmed as the
       resume-failure problem (report §6.1: explicit initialize / login / other
       setup errors must not be treated as this problem):
       error_code == "startup_timeout" (podium's startup guard terminated a
       live-but-silent baton — explicit setup errors exit baton with a printed
-      reason instead of staying silent), or baton exited by itself with
-      status == "error", no error_code and exit code 4 AND the captured
-      stdout reason carries one of the two stable markers baton prints for
-      these shapes (the dropped over-long response line, or the establish
-      deadline lapse). A turn-level error always arrives with the
-      turn_finished event first, which would have set stop_reason and
+      reason instead of staying silent; no printed reason can exist here), or
+      baton exited by itself with status == "error", no error_code and exit
+      code 4 and the captured stdout reason names the failing establish step
+      as the resume step — baton prints "(phase: session/resume)" on the
+      establish-deadline line (the 120s window covers binding query +
+      establishment + prompt wait, so the bare timeout text alone cannot
+      prove a resume was attempted; the codex session sets its phase right
+      before each RPC). The dropped-over-long-response marker
+      (RESPONSE_LINE_TOO_LARGE_MARKER) qualifies on its own: at establish
+      time the only plausibly oversized response is the resume replay, which
+      is the report's confirmed cause. A turn-level error always arrives with
+      the turn_finished event first, which would have set stop_reason and
       required a started session, so the exit-4 shape can only be the
       establishment phase.
 
@@ -266,7 +272,12 @@ def startup_failure_signature(
         return True
     if status == "error" and error_code is None and exit_code == 4:
         message = failure_message or ""
-        return RESPONSE_LINE_TOO_LARGE_MARKER in message or STARTUP_TIMEOUT_STDOUT_MARKER in message
+        if RESPONSE_LINE_TOO_LARGE_MARKER in message:
+            return True
+        # The deadline shape counts only when the printed phase names the
+        # resume step: initialize / session/start / binding-query / prompt
+        # wait failures read differently and are not the confirmed problem.
+        return STARTUP_TIMEOUT_STDOUT_MARKER in message and RESUME_PHASE_STDOUT_MARKER in message
     return False
 
 

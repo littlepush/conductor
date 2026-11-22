@@ -29,6 +29,7 @@ from test_engine import FakeRunner, make_providers_template, run_providers_turn
 
 from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
 from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
+from baton.providers.codex.session import RESUME_PHASE_STDOUT_MARKER
 from podium.bus import Bus
 from podium.conductor.engine import Engine
 from podium.conductor.jobs import ActiveTurn, JobOutcome, JobRunner, startup_failure_signature
@@ -49,6 +50,12 @@ RESUME_LINE_FAILURE_MESSAGE = (
 )
 SETUP_TIMEOUT_FAILURE_MESSAGE = (
     f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} 120s, giving up"
+    f" ({RESUME_PHASE_STDOUT_MARKER})"
+)
+# 同样的超时，但卡住的阶段不是会话恢复（初始化 / 其它）：不构成恢复失败
+SETUP_TIMEOUT_OTHER_PHASE_MESSAGE = (
+    f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} 120s, giving up"
+    " (phase: initialize)"
 )
 QUOTA_FAILURE_MESSAGE = "agent session setup failed: insufficient quota for provider kimi"
 
@@ -128,6 +135,39 @@ def test_signature_rejects_setup_failures_without_report_markers() -> None:
         )
         is False
     )
+
+
+def test_signature_timeout_requires_resume_phase() -> None:
+    """超时形态只有在失败阶段是会话恢复时才算恢复失败（审查项：120 秒护栏
+    覆盖绑定查询 + 建立会话 + 等待 prompt 整段，光有超时证明不了恢复请求
+    发起过；绑定查询失败时 baton 还会按新会话走，绑定存在也证明不了）。"""
+    assert (
+        startup_failure_signature(
+            status="error",
+            error_code=None,
+            exit_code=4,
+            session_started=False,
+            resumed_native_session=True,
+            failure_message=SETUP_TIMEOUT_FAILURE_MESSAGE,
+        )
+        is True
+    )
+    # 同样的超时，卡在初始化 / 未知阶段：不算恢复失败
+    for message in (
+        SETUP_TIMEOUT_OTHER_PHASE_MESSAGE,
+        f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} 120s, giving up",
+    ):
+        assert (
+            startup_failure_signature(
+                status="error",
+                error_code=None,
+                exit_code=4,
+                session_started=False,
+                resumed_native_session=True,
+                failure_message=message,
+            )
+            is False
+        )
 
 
 def test_signature_rejects_first_ever_start_failure() -> None:
