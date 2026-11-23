@@ -7,7 +7,10 @@ import WebKit
 /// about; certificate problems arrive here as ordinary failures because
 /// the app never overrides the default server-trust decision.
 enum WebPageEvent {
-    case started
+    /// A navigation attempt began. The URL is the address being attempted
+    /// — recorded immediately, so a failure before the first commit
+    /// (offline, bad certificate) still retries the right address.
+    case started(url: URL?)
     case committed(url: URL?, title: String?)
     case finished(title: String?)
     case failed(message: String)
@@ -42,7 +45,7 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        store?.handleEvent(.started, pageID: pageID)
+        store?.handleEvent(.started(url: webView.url), pageID: pageID)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -74,8 +77,11 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         store?.handleEvent(.failed(message: error.localizedDescription), pageID: pageID)
     }
 
-    /// Links that open a new window (`target="_blank"`) load in the same
-    /// web view — the container has no second page to host them in.
+    /// A new-window request (`target="_blank"`) is a new link: it gets
+    /// its own page record and comes to the front, while the page the
+    /// user was reading keeps its instance (design §4.4 — new links
+    /// never silently overwrite an open page). The store's own initial
+    /// load brings the new page's content in; no popup web view needed.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -83,7 +89,7 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url {
-            webView.load(URLRequest(url: url))
+            store?.open(url: url)
         }
         return nil
     }
@@ -230,13 +236,16 @@ final class WebPageStore: ObservableObject {
     /// The reload request the representable must apply in `updateUIView`,
     /// when the page's reload token is ahead of what the pooled web view
     /// has applied. Nil = nothing due (the common case — re-attaching a
-    /// collapsed page must not reload).
+    /// collapsed page must not reload). The pool entry is only consulted
+    /// when it exists, so the retry path is testable without WebKit.
     func reloadRequestIfDue(pageID: UUID) -> URLRequest? {
-        guard let entry = pool[pageID],
-              let index = pages.firstIndex(where: { $0.id == pageID }),
-              pages[index].reloadToken != entry.appliedReloadToken else { return nil }
-        entry.appliedReloadToken = pages[index].reloadToken
-        return URLRequest(url: pages[index].url)
+        guard let index = pages.firstIndex(where: { $0.id == pageID }) else { return nil }
+        let page = pages[index]
+        if let entry = pool[pageID] {
+            guard page.reloadToken != entry.appliedReloadToken else { return nil }
+            entry.appliedReloadToken = page.reloadToken
+        }
+        return URLRequest(url: page.url)
     }
 
     // MARK: - Events from the web views
@@ -246,9 +255,13 @@ final class WebPageStore: ObservableObject {
     func handleEvent(_ event: WebPageEvent, pageID: UUID) {
         guard let index = pages.firstIndex(where: { $0.id == pageID }) else { return }
         switch event {
-        case .started:
+        case .started(let url):
             pages[index].isLoading = true
             pages[index].errorMessage = nil
+            // Record the attempted address now: a navigation that fails
+            // before the first commit never reaches `committed`, and the
+            // retry button must reload what the user just asked for.
+            if let url { pages[index].url = url }
         case .committed(let url, let title):
             pages[index].isLoading = false
             pages[index].errorMessage = nil

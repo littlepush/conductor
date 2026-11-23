@@ -123,7 +123,7 @@ final class WebPageStoreTests: XCTestCase {
         store.open(url: aURL)
         let id = store.pages[0].id
 
-        store.handleEvent(.started, pageID: id)
+        store.handleEvent(.started(url: aURL), pageID: id)
         XCTAssertTrue(store.pages[0].isLoading)
 
         store.handleEvent(.committed(url: bURL, title: "Example"), pageID: id)
@@ -137,6 +137,32 @@ final class WebPageStoreTests: XCTestCase {
         store.handleEvent(.failed(message: "offline"), pageID: id)
         XCTAssertFalse(store.pages[0].isLoading)
         XCTAssertEqual(store.pages[0].errorMessage, "offline")
+    }
+
+    func testRetryUsesTheAttemptedURLWhenTheCommitNeverHappens() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+
+        // The user follows a link; the navigation fails before the first
+        // commit (offline, bad certificate) — the committed event never
+        // arrives.
+        store.handleEvent(.started(url: bURL), pageID: id)
+        store.handleEvent(.failed(message: "A certificate error occurred"), pageID: id)
+        XCTAssertEqual(store.pages[0].url, bURL, "the attempted address is recorded at start")
+
+        store.retryActive()
+        let request = store.reloadRequestIfDue(pageID: id)
+        XCTAssertEqual(request?.url, bURL, "retry must reload the address that just failed, not the old page")
+    }
+
+    func testStartedWithoutAURLKeepsTheCurrentAddress() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+
+        store.handleEvent(.started(url: nil), pageID: id)
+        XCTAssertEqual(store.pages[0].url, aURL)
     }
 
     func testRetryClearsTheErrorAndBumpsTheToken() {
@@ -158,7 +184,7 @@ final class WebPageStoreTests: XCTestCase {
         store.close(id: id)
 
         // Must not crash or resurrect state for the closed page.
-        store.handleEvent(.started, pageID: id)
+        store.handleEvent(.started(url: bURL), pageID: id)
         store.handleEvent(.failed(message: "late failure"), pageID: id)
         XCTAssertTrue(store.pages.isEmpty)
     }
@@ -246,6 +272,29 @@ final class FloatingButtonLayoutTests: XCTestCase {
             .contains(clamped))
         XCTAssertLessThanOrEqual(clamped.y, bounds.maxY - FloatingButtonLayout.side / 2)
         XCTAssertGreaterThanOrEqual(clamped.x, FloatingButtonLayout.side / 2)
+    }
+
+    func testRestPositionKeepsClearOfTheBottomControlBand() {
+        // A drag parked over the composer area (the console pins the
+        // input stack at the bottom, plus the human-request banner above
+        // it) must settle above that band (design §4.4: 不遮挡发送、人工
+        // 应答).
+        let parked = FloatingButtonLayout.snapped(
+            point: CGPoint(x: 370, y: bounds.maxY - 60), in: bounds
+        )
+        let bandCeiling = bounds.maxY - FloatingButtonLayout.side / 2 - FloatingButtonLayout.bottomKeepClear
+        XCTAssertLessThanOrEqual(parked.y, bandCeiling)
+    }
+
+    func testRestPositionKeepsClearOfTheTopBarBand() {
+        // A drag parked over the underlying app's bar row (back, files,
+        // terminal — 44 pt under the safe top) must settle below that
+        // band (design §4.4: 不遮挡系统导航).
+        let parked = FloatingButtonLayout.snapped(
+            point: CGPoint(x: 370, y: bounds.minY + 30), in: bounds
+        )
+        let bandFloor = bounds.minY + FloatingButtonLayout.side / 2 + FloatingButtonLayout.topKeepClear
+        XCTAssertGreaterThanOrEqual(parked.y, bandFloor)
     }
 
     func testSnapGoesToTheNearestVerticalEdge() {

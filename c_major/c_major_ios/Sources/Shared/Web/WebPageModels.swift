@@ -42,31 +42,43 @@ struct WebPageState: Identifiable, Equatable {
 
 /// Pure geometry for the collapsed page's floating button (design §4.4):
 /// the button drags anywhere inside the safe area and always settles on
-/// the nearest vertical edge — it never parks over the top navigation or
-/// the bottom input area.
+/// the nearest vertical edge — and it never rests over the app's top bar
+/// row or over the console's pinned bottom controls, because the safe
+/// area alone does not exclude those in-app controls (design §4.4: 不遮
+/// 挡发送、人工应答或系统导航).
 enum FloatingButtonLayout {
     /// The button's side; round, so width and height match. Meets the 44 pt
     /// minimum touch target.
     static let side: CGFloat = 44
     /// Extra breathing room between the button and the safe-area edge.
     static let edgePadding: CGFloat = 8
+    /// The band below the safe-area top that stays button-free: the
+    /// underlying app's bar row (back, files, terminal) is 44 pt tall
+    /// right under the safe top, plus a margin.
+    static let topKeepClear: CGFloat = 56
+    /// The band above the safe-area bottom that stays button-free: the
+    /// console pins the composer there (attachment row, selector row,
+    /// skill menu and the 44 pt text row stack well past 120 pt) and the
+    /// human-request banner sits right above it when a step waits.
+    static let bottomKeepClear: CGFloat = 160
 
-    /// Brings a center point back inside the safe area after rotation,
-    /// Split View resizes or a drag that overshoots the edges.
+    /// Brings a center point back inside the safe area — minus the two
+    /// keep-clear bands — after rotation, Split View resizes or a drag
+    /// that overshoots the edges.
     static func clamp(point: CGPoint, in bounds: CGRect) -> CGPoint {
         let radius = side / 2
         let minX = bounds.minX + radius
         let maxX = bounds.maxX - radius
-        let minY = bounds.minY + radius
-        let maxY = bounds.maxY - radius
-        // Degenerate containers (the button is bigger than the view) keep
-        // the point centered instead of fighting the math.
-        if minX > maxX { return CGPoint(x: bounds.midX, y: min(max(point.y, minY), maxY)) }
-        if minY > maxY { return CGPoint(x: min(max(point.x, minX), maxX), y: bounds.midY) }
-        return CGPoint(
-            x: min(max(point.x, minX), maxX),
-            y: min(max(point.y, minY), maxY)
-        )
+        let minY = bounds.minY + radius + topKeepClear
+        let maxY = bounds.maxY - radius - bottomKeepClear
+        var x = min(max(point.x, minX), maxX)
+        var y = min(max(point.y, minY), maxY)
+        // Degenerate containers (the button or the keep-clear bands are
+        // bigger than the view) keep the point centered instead of
+        // fighting the math.
+        if minX > maxX { x = bounds.midX }
+        if minY > maxY { y = bounds.midY }
+        return CGPoint(x: x, y: y)
     }
 
     /// The resting spot on the nearest vertical edge, keeping the dragged
