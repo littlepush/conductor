@@ -80,17 +80,21 @@ backup and a possible restore:
   the request limits (design doc §6) — an exhausted limit fails the check
   honestly.
 
-When any check fails or crashes, the process stops and the service itself
-restores the pre-upgrade database backup over the file: the backup is
-staged next to the database, the database being discarded is checkpointed
-first (its WAL content merges into the main file, so nothing committed is
-ever lost and no stale WAL can replay into the restored file), and the swap
-is one atomic rename. The process then exits with code 3 and prints the
-handover instruction on stderr: the previous program files must be restored
-before the service starts again, after which the old version runs against
-the restored database and podium devices reconnect with their persisted
-tokens. On success the backup file stays in place as the rollback point
-for a downgrade.
+An upgraded startup must either end up serving or restore. When any check
+fails or crashes, or the real service address cannot open after the checks
+passed, the process stops and the service itself restores the pre-upgrade
+database backup over the file: the backup is staged next to the database,
+the database being discarded is checkpointed first (its WAL content merges
+into the main file, so nothing committed is ever lost and no stale WAL can
+replay into the restored file), and the swap is one atomic rename. The
+process then exits with code 3 and prints the handover instruction on
+stderr: the previous program files must be restored before the service
+starts again, after which the old version runs against the restored
+database and podium devices reconnect with their persisted tokens. On
+success the backup file stays in place as the rollback point for a
+downgrade. A startup that finds the database already at its own version
+binds its address straight away; if that bind fails, the database is
+unchanged and the failure is a plain startup error.
 
 The install layout is outside this design (design doc §9), and which
 program consumes exit code 3 on a given host — the process supervisor, the

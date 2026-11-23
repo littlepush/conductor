@@ -52,9 +52,11 @@ def main(argv: list[str] | None = None) -> int:
 
     Exit codes: 0 normal stop; 1 startup failure (port, database, migration —
     a failed migration leaves the database unchanged); 2 configuration error;
-    3 the post-upgrade verification failed — the service has already restored
-    the pre-upgrade database backup, and the upgrade procedure must restore
-    the previous program files before starting it again (design doc §9).
+    3 the upgraded startup did not complete (a failed post-upgrade check, or
+    the service address could not open afterwards) — the service has already
+    restored the pre-upgrade database backup, and the upgrade procedure must
+    restore the previous program files before starting it again (design doc
+    §9).
     """
     args = build_parser().parse_args(argv)
     try:

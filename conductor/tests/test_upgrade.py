@@ -537,6 +537,61 @@ async def test_real_address_opens_only_after_verification_passes(
 
 
 @pytest.mark.asyncio
+async def test_bind_failure_after_verification_restores_the_backup(
+    service_config, monkeypatch
+) -> None:
+    """A real address that cannot open after the checks passed restores the backup.
+
+    The upgraded startup must either serve or restore: a bind failure after
+    the migration would otherwise leave the database at the new version,
+    which the previous program version cannot read (design doc §9).
+    """
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        # Correct digest sizes: the checks must pass so the failure lands on
+        # the real address's bind, not on the stored-data checks.
+        await db.connection.execute(
+            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+            " VALUES ('u1', 'bindfail@example.com', ?, ?, '2026-01-01T00:00:00.000Z')",
+            (bytes(16), bytes(32)),
+        )
+    finally:
+        await db.close()
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+
+    # Occupy the real address so the post-verification bind fails while the
+    # checks themselves run to completion against the loopback listener.
+    async def drop_connection(_reader: asyncio.StreamReader, _writer: asyncio.StreamWriter) -> None:
+        return None
+
+    blocker = await asyncio.start_server(drop_connection, "127.0.0.1", 0)
+    real_port = blocker.sockets[0].getsockname()[1]
+    config = Config(
+        host="127.0.0.1",
+        port=real_port,
+        home=service_config.home,
+        public_url=service_config.public_url,
+    )
+    try:
+        with pytest.raises(UpgradeVerificationError) as info:
+            await serve(config)
+    finally:
+        blocker.close()
+        await blocker.wait_closed()
+    assert "opening the service address failed" in "; ".join(info.value.failures)
+    # The database is back at the pre-upgrade state with its data intact.
+    assert await read_schema_version(service_config.db_path) == 1
+    async with (
+        aiosqlite.connect(service_config.db_path) as conn,
+        conn.execute("SELECT email FROM users") as cursor,
+    ):
+        assert (await cursor.fetchone())[0] == "bindfail@example.com"
+
+
+@pytest.mark.asyncio
 async def test_unregistered_migration_version_stops_the_startup(
     service_config, monkeypatch
 ) -> None:

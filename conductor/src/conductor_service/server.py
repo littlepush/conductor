@@ -195,17 +195,22 @@ async def serve(
     checks run before the real address opens (design doc §9): while they run,
     the app answers only on a loopback-only listener on an ephemeral port, so
     no outside write can land between the pre-upgrade backup and a possible
-    restore. A check failure stops the process and restores that backup, so
-    the previous program version can run again. ``ready`` is set once the
-    real site is up and any upgrade verification has passed.
+    restore. An upgraded startup must either end up serving or restore: a
+    failed check, a crashed check, or a real address that cannot open all
+    stop the process and restore that backup, so the previous program version
+    can run again. ``ready`` is set once the real site is up and any upgrade
+    verification has passed.
     """
     app = create_app(config, presence)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     upgrade = app[KEY_UPGRADE]
+    upgraded = upgrade.requires_verification
+    # Which step a non-check failure belongs to, for the failure detail.
+    phase = "the post-upgrade checks"
     verification_site: web.TCPSite | None = None
     try:
-        if upgrade.requires_verification:
+        if upgraded:
             # The real address must not take traffic before the checks pass:
             # a write served during verification would be answered successfully
             # and then lost when a failed check restores the pre-upgrade
@@ -220,37 +225,41 @@ async def serve(
             )
             await verify_upgraded_service(config.db_path, app[KEY_DB], base_url, config.public_url)
             logger.info("post-upgrade checks passed")
+            phase = "opening the service address"
+        if verification_site is not None:
+            await verification_site.stop()
+        site = web.TCPSite(runner, host=config.host, port=config.port)
+        await site.start()
+        addr = runner.addresses[0]
+        logger.info(
+            "conductor service listening on %s:%s (public url %s)",
+            addr[0],
+            addr[1],
+            config.public_url,
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        # Any failed or crashed check counts as a failed upgrade (design doc
-        # §9): stop serving, close the database, put the pre-upgrade file
-        # back, and exit non-zero so the previous program version can run.
         await runner.cleanup()
+        if not upgraded:
+            # A plain startup: no pre-upgrade backup exists, nothing to restore.
+            raise
+        # The upgraded startup did not complete (design doc §9): stop serving,
+        # close the database, put the pre-upgrade file back, and exit non-zero
+        # so the previous program version can run against it.
         assert upgrade.backup_path is not None
         restore_database_backup(config.db_path, upgrade.backup_path)
         detail = (
             exc.failures
             if isinstance(exc, UpgradeVerificationError)
-            else [f"the post-upgrade checks crashed: {exc}"]
+            else [f"{phase} failed: {exc}"]
         )
         logger.error(
-            "the upgrade verification did not pass (%s); the pre-upgrade database"
+            "the upgraded startup did not complete (%s); the pre-upgrade database"
             " backup was restored and the service stopped",
             "; ".join(detail),
         )
         raise UpgradeVerificationError(detail) from exc
-    if verification_site is not None:
-        await verification_site.stop()
-    site = web.TCPSite(runner, host=config.host, port=config.port)
-    await site.start()
-    addr = runner.addresses[0]
-    logger.info(
-        "conductor service listening on %s:%s (public url %s)",
-        addr[0],
-        addr[1],
-        config.public_url,
-    )
     if ready is not None:
         ready.set()
     try:

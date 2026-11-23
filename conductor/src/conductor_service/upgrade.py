@@ -83,15 +83,19 @@ class UpgradeInfo:
 
 
 class UpgradeVerificationError(RuntimeError):
-    """The post-upgrade verification failed; the process must stop and restore the backup.
+    """The upgraded startup did not complete; the process must stop and restore the backup.
 
-    ``failures`` lists every failed check, so one upgrade attempt reports all
-    of its problems instead of only the first.
+    This covers a failed post-upgrade check and a real service address that
+    could not open after the checks passed: both leave the database at the
+    new version, which the previous program version cannot read, so both end
+    in the same stop-and-restore. ``failures`` lists every failed check, so
+    one upgrade attempt reports all of its problems instead of only the
+    first.
     """
 
     def __init__(self, failures: list[str]) -> None:
         self.failures = failures
-        super().__init__("upgrade verification failed: " + "; ".join(failures))
+        super().__init__("the upgrade did not complete: " + "; ".join(failures))
 
 
 async def verify_upgraded_service(
