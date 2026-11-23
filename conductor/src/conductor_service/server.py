@@ -178,6 +178,11 @@ def create_app(config: Config, presence: ServicePresence | None = None) -> web.A
     return app
 
 
+def _base_url_of(host: str, port: int) -> str:
+    """The loopback-style origin of a bound (host, port); IPv6 hosts get brackets."""
+    return f"http://{'[' + host + ']' if ':' in host else host}:{port}"
+
+
 async def serve(
     config: Config,
     presence: ServicePresence | None = None,
@@ -187,28 +192,28 @@ async def serve(
     """Run the service until cancelled (the CLI's process body).
 
     When this startup upgraded the database schema, the automatic post-upgrade
-    checks run before the service settles (design doc §9): a failure stops the
-    process and restores the pre-upgrade database backup, so the previous
-    program version can run again. ``ready`` is set once the site is up and
-    any upgrade verification has passed.
+    checks run before the real address opens (design doc §9): while they run,
+    the app answers only on a loopback-only listener on an ephemeral port, so
+    no outside write can land between the pre-upgrade backup and a possible
+    restore. A check failure stops the process and restores that backup, so
+    the previous program version can run again. ``ready`` is set once the
+    real site is up and any upgrade verification has passed.
     """
     app = create_app(config, presence)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
-    site = web.TCPSite(runner, host=config.host, port=config.port)
-    await site.start()
-    addr = runner.addresses[0]
-    host, port = addr[0], addr[1]
-    base_url = f"http://{'[' + host + ']' if ':' in host else host}:{port}"
-    logger.info(
-        "conductor service listening on %s:%s (public url %s)",
-        host,
-        port,
-        config.public_url,
-    )
     upgrade = app[KEY_UPGRADE]
+    verification_site: web.TCPSite | None = None
     try:
         if upgrade.requires_verification:
+            # The real address must not take traffic before the checks pass:
+            # a write served during verification would be answered successfully
+            # and then lost when a failed check restores the pre-upgrade
+            # backup. The checks run against a loopback-only listener instead.
+            verification_site = web.TCPSite(runner, "127.0.0.1", 0)
+            await verification_site.start()
+            addr = runner.addresses[0]
+            base_url = _base_url_of(str(addr[0]), int(addr[1]))
             logger.info(
                 "schema upgraded from version %s; running the post-upgrade checks",
                 upgrade.previous_version,
@@ -235,6 +240,17 @@ async def serve(
             "; ".join(detail),
         )
         raise UpgradeVerificationError(detail) from exc
+    if verification_site is not None:
+        await verification_site.stop()
+    site = web.TCPSite(runner, host=config.host, port=config.port)
+    await site.start()
+    addr = runner.addresses[0]
+    logger.info(
+        "conductor service listening on %s:%s (public url %s)",
+        addr[0],
+        addr[1],
+        config.public_url,
+    )
     if ready is not None:
         ready.set()
     try:

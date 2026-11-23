@@ -80,9 +80,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except UpgradeVerificationError as exc:
         # The pre-upgrade database backup is already restored at this point;
-        # exit code 3 tells the upgrade procedure to restore the previous
-        # program files, after which the old version runs against the file.
+        # exit code 3 is the handover signal for the upgrade procedure to
+        # restore the previous program files, after which the old version
+        # runs against the restored file.
         print(f"conductor-service: {exc}", file=sys.stderr)
+        print(
+            "conductor-service: the pre-upgrade database backup has been restored;"
+            " restore the previous program files before starting the service again",
+            file=sys.stderr,
+        )
         return 3
     except sqlite3.Error as exc:
         # A failed migration leaves the database at its old version inside the

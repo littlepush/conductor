@@ -23,6 +23,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 import conductor_service.db as db_module
+from conductor_service.config import Config
 from conductor_service.db import (
     Database,
     pre_upgrade_backup_path,
@@ -420,6 +421,119 @@ async def test_serve_migration_failure_stops_without_serving(service_config, mon
         conn.execute("SELECT email FROM users") as cursor,
     ):
         assert (await cursor.fetchone())[0] == "failed@example.com"
+
+
+@pytest.mark.asyncio
+async def test_restore_first_merges_the_discarded_wal(service_config, monkeypatch) -> None:
+    """The database being discarded is checkpointed before the swap (design doc §9).
+
+    Its committed WAL content merges into the main file first: an interruption
+    after that point cannot lose committed data, and a WAL surviving the swap
+    carries no pages that could replay into the restored file.
+    """
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        await db.connection.execute(
+            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+            " VALUES ('u1', 'walmerge@example.com', x'00', x'01', '2026-01-01T00:00:00.000Z')"
+        )
+    finally:
+        await db.close()
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()  # upgrade to version 2, so a restore has something to undo
+    finally:
+        await db.close()
+
+    # A commit that exists only in the WAL of the database being discarded:
+    # the writer connection stays open, so nothing has checkpointed it yet.
+    writer = await aiosqlite.connect(service_config.db_path)
+    try:
+        await writer.execute("INSERT INTO upgrade_probe (id) VALUES ('held')")
+        await writer.commit()
+        wal = Path(str(service_config.db_path) + "-wal")
+        assert wal.exists() and wal.stat().st_size > 0
+
+        def failing_replace(source: object, target: object) -> None:
+            raise OSError("simulated swap failure")
+
+        monkeypatch.setattr(db_module.os, "replace", failing_replace)
+        backup = pre_upgrade_backup_path(service_config.db_path)
+        with pytest.raises(OSError, match="simulated swap failure"):
+            restore_database_backup(service_config.db_path, backup)
+        # The checkpoint ran before the swap attempt: the WAL now holds
+        # nothing, so the committed row lives in the main file alone.
+        assert wal.stat().st_size == 0
+    finally:
+        await writer.close()
+
+
+@pytest.mark.asyncio
+async def test_real_address_opens_only_after_verification_passes(
+    service_config, monkeypatch
+) -> None:
+    """The configured address stays closed while the checks run (design doc §9).
+
+    The verification window binds a loopback-only listener on an ephemeral
+    port, so no outside write can land between the pre-upgrade backup and a
+    possible restore; the real address opens only after the checks passed.
+    """
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()  # a version 1 file, so this startup upgrades
+    finally:
+        await db.close()
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+
+    # A fixed port outside the ephemeral range, so the loopback verification
+    # listener (port 0) can never collide with it.
+    real_port = 18420
+    config = Config(
+        host="127.0.0.1",
+        port=real_port,
+        home=service_config.home,
+        public_url=service_config.public_url,
+    )
+
+    verification_calls: list[str] = []
+
+    async def checking_verification(
+        db_path: Path, db: Database, base_url: str, public_url: str
+    ) -> None:
+        verification_calls.append(base_url)
+        # While the checks run, the configured address must refuse connections.
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", real_port), 1
+            )
+        except (TimeoutError, OSError):
+            return
+        writer.close()
+        raise AssertionError("the configured address accepted connections before the checks passed")
+
+    monkeypatch.setattr("conductor_service.server.verify_upgraded_service", checking_verification)
+
+    ready = asyncio.Event()
+    task = asyncio.create_task(serve(config, ready=ready))
+    try:
+        await asyncio.wait_for(ready.wait(), 15)
+        assert len(verification_calls) == 1
+        assert verification_calls[0].startswith("http://127.0.0.1:")
+        assert not verification_calls[0].endswith(f":{real_port}")
+        # After the checks passed, the configured address accepts connections.
+        _reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", real_port), 5)
+        writer.close()
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 @pytest.mark.asyncio

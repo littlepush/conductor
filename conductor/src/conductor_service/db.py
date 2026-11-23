@@ -187,11 +187,17 @@ def restore_database_backup(db_path: Path, backup_path: Path) -> None:
     stopped: the previous program version cannot read a newer schema, so the
     file must go back to its pre-upgrade state for it to run again.
 
-    The copy is staged next to the database and swapped in with one atomic
-    rename, so an interrupted restore can only leave the live files untouched
-    or fully replaced — never half-written. The WAL sidecar files are removed
-    before the swap because they belong to the discarded database; a stale
-    WAL surviving into the restored file would corrupt it at the next open.
+    The procedure never damages the database it is replacing, however far it
+    gets interrupted:
+    - the backup is copied to a staging file next to the database and swapped
+      in with one atomic rename, so the live files end up either untouched or
+      fully replaced, never half-written;
+    - before the swap, the database being discarded is checkpointed: its WAL
+      content merges into the main file and the WAL shrinks to zero bytes.
+      An interruption after that point loses nothing (the main file alone is
+      complete), and the zero-length WAL left behind can never replay old
+      pages into the restored file.
+    A failing checkpoint aborts the restore with the live files untouched.
     """
     if not backup_path.is_file():
         raise FileNotFoundError(
@@ -199,11 +205,37 @@ def restore_database_backup(db_path: Path, backup_path: Path) -> None:
         )
     staging = db_path.with_name(db_path.name + RESTORE_STAGING_SUFFIX)
     shutil.copyfile(backup_path, staging)
+    _checkpoint_discarded_database(db_path)
+    os.replace(staging, db_path)
+    # The sidecars of the discarded database: after the checkpoint they hold
+    # nothing, and removing them keeps the restored file's first open clean.
     for suffix in ("-wal", "-shm"):
         candidate = Path(str(db_path) + suffix)
         if candidate.exists():
             candidate.unlink()
-    os.replace(staging, db_path)
+
+
+def _checkpoint_discarded_database(db_path: Path) -> None:
+    """Merge the WAL of the database being discarded into its main file.
+
+    ``wal_checkpoint(TRUNCATE)`` folds every committed frame into the main
+    file and truncates the WAL to zero bytes, so the main file alone is a
+    complete database: an interruption before the swap cannot lose committed
+    transactions, and a WAL surviving the swap carries no pages that could
+    replay into the restored file. A checkpoint that cannot finish aborts
+    the caller before anything is replaced.
+    """
+    if not Path(str(db_path) + "-wal").exists():
+        return
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    finally:
+        connection.close()
+    if row is not None and row[0] != 0:
+        raise RuntimeError(
+            f"the database at {db_path} could not be checkpointed; the restore was aborted"
+        )
 
 
 class Database:

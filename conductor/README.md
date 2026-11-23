@@ -60,8 +60,11 @@ At startup the service reads the `schema_version` recorded in the database's
 A migration failure rolls the whole startup step back: the file keeps its
 old version, no service starts, and the process exits with code 1.
 
-After a real upgrade the service binds its port and runs automatic checks
-before settling in, covering the §9 list:
+After a real upgrade the service runs automatic checks before its real
+address opens, covering the §9 list. While the checks run, the app answers
+only on a loopback-only listener on an ephemeral port — the configured
+address stays closed — so no outside write can land between the pre-upgrade
+backup and a possible restore:
 
 - the recorded database version matches this program;
 - the stored digest shapes that the account login and the device handshake
@@ -78,15 +81,22 @@ before settling in, covering the §9 list:
   honestly.
 
 When any check fails or crashes, the process stops and the service itself
-restores the pre-upgrade database backup over the file (staged copy plus
-one atomic rename, so an interrupted restore never leaves a half-written
-database). It then exits with code 3. That exit code is the handover point
-of the upgrade procedure: the surrounding upgrade tooling must restore the
-previous program files (the install layout belongs to that tooling and is
-outside this design), after which the old version runs against the restored
-database and podium devices reconnect with their persisted tokens. On
-success the backup file stays in place as the rollback point for a
-downgrade.
+restores the pre-upgrade database backup over the file: the backup is
+staged next to the database, the database being discarded is checkpointed
+first (its WAL content merges into the main file, so nothing committed is
+ever lost and no stale WAL can replay into the restored file), and the swap
+is one atomic rename. The process then exits with code 3 and prints the
+handover instruction on stderr: the previous program files must be restored
+before the service starts again, after which the old version runs against
+the restored database and podium devices reconnect with their persisted
+tokens. On success the backup file stays in place as the rollback point
+for a downgrade.
+
+The install layout is outside this design (design doc §9), and which
+program consumes exit code 3 on a given host — the process supervisor, the
+installer or the release tooling — is an installation-environment decision
+that is still open. Until that program exists, the exit code, the stderr
+instruction and the restored backup file are the complete handover.
 
 An upgrade never regenerates device tokens or sessions, so no one signs in
 again and every service keeps its id.
