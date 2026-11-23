@@ -12,7 +12,8 @@ enum WebPageEvent {
     /// recorded before the load starts, so a failure before the first
     /// commit (offline, bad certificate) still retries the right address.
     /// (`webView.url` is the currently shown page and cannot identify the
-    /// attempt.)
+    /// attempt.) New-window requests report a nil target frame and never
+    /// produce this event; the createWebViewWith callback owns them.
     case attempted(url: URL?)
     /// The provisional navigation began; loading state starts here.
     case started
@@ -54,11 +55,16 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        // Main-frame navigations define what this page is about to show.
-        // The action's request is the only reliable source for the
-        // attempted address — record it before the load starts, then let
-        // every navigation proceed.
-        if navigationAction.targetFrame?.isMainFrame ?? true {
+        // Only a navigation into this web view's own main frame defines
+        // what this page is about to show — record its request address
+        // before the load starts, then let every navigation proceed.
+        // New-window requests (`target="_blank"`) report a nil target
+        // frame (WKNavigationAction.targetFrame); treating them as
+        // main-frame attempts here would rewrite the current page's
+        // address, and the createWebViewWith callback would then find the
+        // new URL already recorded and skip adding the page. They are
+        // handled exclusively by the createWebViewWith callback below.
+        if navigationAction.targetFrame?.isMainFrame == true {
             store?.handleEvent(.attempted(url: navigationAction.request.url), pageID: pageID)
         }
         decisionHandler(.allow)
