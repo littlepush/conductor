@@ -1,12 +1,14 @@
 import XCTest
 @testable import c_major_ios
 
-/// The timeout resolution for the write actions (design §5): a timed-out
-/// request is never blind-retried — the server is queried whether it
-/// accepted the request, a send counts as accepted when the turn or a
-/// matching queue entry appears, and otherwise the draft/entries stay for
-/// a knowing retry. The mock protocol simulates the timeout by failing the
-/// request with `URLError.timedOut`, which `PodiumAPIError` maps to
+/// The timeout handling for the write actions (design §5): a timed-out
+/// send always ends as "unknown outcome" — the protocol has no field that
+/// attributes a turn or queue entry to its creating request, so the client
+/// refreshes the timeline and keeps the draft for the user's own check,
+/// never re-sending automatically. The stop and answer paths keep their
+/// state-based checks (a finished turn needs no cancel, a cleared wait
+/// needs no answer). The mock protocol simulates the timeout by failing
+/// the request with `URLError.timedOut`, which `PodiumAPIError` maps to
 /// `.timeout` — the same shape a real deadline produces.
 @MainActor
 final class PublishTimeoutTests: XCTestCase {
@@ -93,23 +95,6 @@ final class PublishTimeoutTests: XCTestCase {
         """
     }
 
-    /// The materialized user prompt of a turn: the origin=podium message
-    /// podium writes verbatim from the request blocks (the shape the
-    /// publish-timeout resolution compares against).
-    private func userPromptMessage(contentBlocks: String) -> String {
-        """
-        {"id": 1, "turn_id": "tn_x", "session_id": "cs_1", "message_id": "p_tn_x",
-         "role": "user", "subagent": null, "origin": "podium",
-         "content": [\(contentBlocks)], "text": "",
-         "synthetic_message_id": false, "started_at": "2026-11-23T10:00:01.000Z",
-         "ended_at": "2026-11-23T10:00:01.500Z", "job_id": null, "request_id": null}
-        """
-    }
-
-    private func turnMessagesPage(_ messages: [String]) -> String {
-        #"{"items": [\#(messages.joined(separator: ","))], "total": \#(messages.count)}"#
-    }
-
     private func turnsPage(_ turns: [String]) -> String {
         #"{"items": [\#(turns.joined(separator: ","))], "total": \#(turns.count)}"#
     }
@@ -172,69 +157,28 @@ final class PublishTimeoutTests: XCTestCase {
 
     // MARK: - Publish
 
-    func testTimedOutSendCountsAsAcceptedWhenTheTurnAppears() async throws {
-        // History call 1: empty. After the send times out, the turns page
-        // (call 2) shows a new turn whose materialized user prompt matches
-        // the sent content verbatim — the server accepted the request.
+    func testTimedOutSendStaysUnknownEvenWhenATurnAppears() async throws {
+        // The protocol has no field that attributes a turn to the request
+        // that created it (and stored attachment uris are rewritten
+        // server-side), so the client never claims acceptance: the send
+        // fails, the timeline is refreshed with what the server shows, and
+        // the user decides from what is visible.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
         ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_new/messages"] = [
-            turnMessagesPage([userPromptMessage(contentBlocks: #"{"type": "text", "text": "hello"}"#)])
-        ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
         try await waitUntilLive(console)
         let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertTrue(accepted, "the turn that appeared is the accepted send")
-        XCTAssertEqual(console.state.turns["tn_new"]?.turn.turnID, "tn_new", "the timeline shows the accepted turn")
-        XCTAssertNotNil(console.actionError)
-    }
-
-    func testTimedOutSendIgnoresATurnAnotherClientCreated() async throws {
-        // Another client sent content that starts with the same first line
-        // but differs afterwards: a summary comparison would call this a
-        // match, the full-content comparison does not — the draft stays.
-        var bodies = historyBodies()
-        bodies["/api/sessions/\(sessionID)/turns"] = [
-            turnsPage([]),
-            turnsPage([turnJSON(id: "tn_other", status: "running")]),
-        ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_other/messages"] = [
-            turnMessagesPage([userPromptMessage(
-                contentBlocks: #"{"type": "text", "text": "hello\nsomeone else's continuation"}"#
-            )])
-        ]
-        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
-        let console = makeConsole()
-        try await waitUntilLive(console)
-        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello\nmy own continuation"))
-        XCTAssertFalse(accepted, "same first line, different content: not acceptance")
+        XCTAssertFalse(accepted, "identical content is not proof of acceptance")
+        XCTAssertEqual(console.state.turns["tn_new"]?.turn.turnID, "tn_new", "the resolution refreshes the timeline either way")
+        XCTAssertTrue(console.actionError?.contains("outcome is unknown") ?? false)
         XCTAssertTrue(console.actionError?.contains("draft is kept") ?? false)
     }
 
-    func testTimedOutSendWithUnattributableTurnsKeepsTheFailure() async throws {
-        // The new turn has no podium prompt message at all (an attachments
-        // -only publish elsewhere or an older server): the client cannot
-        // attribute it, so the send stays a failure.
-        var bodies = historyBodies()
-        bodies["/api/sessions/\(sessionID)/turns"] = [
-            turnsPage([]),
-            turnsPage([turnJSON(id: "tn_anon", status: "running")]),
-        ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_anon/messages"] = [
-            turnMessagesPage([])
-        ]
-        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
-        let console = makeConsole()
-        try await waitUntilLive(console)
-        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertFalse(accepted)
-    }
-
-    func testTimedOutSendCountsAsAcceptedWhenTheQueueEntryAppears() async throws {
+    func testTimedOutSendStaysUnknownEvenWhenAQueueEntryAppears() async throws {
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/queue"] = [
             queuePage([]),
@@ -244,11 +188,12 @@ final class PublishTimeoutTests: XCTestCase {
         let console = makeConsole()
         try await waitUntilLive(console)
         let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello queue"))
-        XCTAssertTrue(accepted, "the matching queue entry is the accepted send")
-        XCTAssertEqual(console.state.queue.first?.queueID, "q_2")
+        XCTAssertFalse(accepted, "a queue entry with the same content is not proof either")
+        XCTAssertEqual(console.state.queue.first?.queueID, "q_2", "the refreshed queue is visible for the user's check")
+        XCTAssertTrue(console.actionError?.contains("outcome is unknown") ?? false)
     }
 
-    func testTimedOutSendWithNothingNewKeepsTheFailure() async throws {
+    func testTimedOutSendWithNothingNewKeepsTheDraft() async throws {
         installHandler(
             bodies: historyBodies(turns: [turnJSON(id: "tn_old", status: "running")]),
             timingOutPaths: ["/api/sessions/\(sessionID)/turns"]
@@ -256,38 +201,19 @@ final class PublishTimeoutTests: XCTestCase {
         let console = makeConsole()
         try await waitUntilLive(console)
         let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertFalse(accepted, "no new turn and no matching entry: the send failed")
-        XCTAssertTrue(console.actionError?.contains("draft is kept") ?? false)
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(console.actionError?.contains("outcome is unknown") ?? false)
         XCTAssertEqual(console.state.order, ["tn_old"])
     }
 
-    func testTimedOutSendWithoutLoadedHistoryOnlyTrustsTheQueueMatch() async throws {
-        // The history never loaded (knownTurnIDs nil): a "new" turn cannot
-        // be attributed to this send, so only the queue content decides.
-        installHandler(bodies: [
-            "/api/sessions/\(sessionID)/turns": [turnsPage([turnJSON(id: "tn_other", status: "running")])],
-            "/api/sessions/\(sessionID)/queue": [queuePage([])],
-        ], timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
-        let console = makeConsole() // never started
-        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertFalse(accepted, "an unattributable new turn is not proof of acceptance")
-        // The same setup with a matching queue entry counts as accepted.
-        installHandler(bodies: [
-            "/api/sessions/\(sessionID)/queue": [queuePage([queueItem(id: "q_9", text: "hello")])],
-        ], timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
-        let console2 = makeConsole()
-        let accepted2 = await console2.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertTrue(accepted2)
-    }
-
-    func testComposerSendClearsTheDraftWhenTheTimedOutSendWasAccepted() async throws {
+    func testComposerSendKeepsTheDraftWhenTheSendTimesOut() async throws {
+        // However the server actually handled the request, the client never
+        // clears the draft on a timeout — the user checks the timeline and
+        // decides (design §5: failure keeps the draft, never double-send).
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
-        ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_new/messages"] = [
-            turnMessagesPage([userPromptMessage(contentBlocks: #"{"type": "text", "text": "hello"}"#)])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
@@ -300,7 +226,8 @@ final class PublishTimeoutTests: XCTestCase {
         )
         composer.draft.text = "hello"
         await composer.send()
-        XCTAssertEqual(composer.draft.text, "", "the accepted (timed-out) send cleared the draft")
+        XCTAssertEqual(composer.draft.text, "hello", "a timed-out send keeps the draft")
+        XCTAssertNotNil(console.actionError)
     }
 
     // MARK: - Stop

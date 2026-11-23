@@ -131,41 +131,6 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertThrowsError(try PublishBodyBuilder.buildForExistingSession(blank))
     }
 
-    func testMessageContentSignatureMatchesTheBodySignature() throws {
-        // The timeout attribution compares a turn's materialized user
-        // prompt with the sent body: podium stores the request blocks
-        // verbatim, so the two signatures must agree — full text (trailing
-        // space included) plus the attachment uris, in order.
-        let draft = Draft()
-        var withSkill = draft
-        withSkill.text = "/deploy "
-        withSkill.attachments = [
-            DraftAttachment(id: UUID(), name: "shot.png", size: 3, localFileName: nil, uploadedURI: "file:///uploads/s/shot.png")
-        ]
-        let body = try PublishBodyBuilder.buildForExistingSession(withSkill)
-        let content: [JSONValue] = [
-            .object(["type": .string("resource_link"), "uri": .string("file:///uploads/s/shot.png"), "name": .string("shot.png")]),
-            .object(["type": .string("text"), "text": .string("/deploy ")]),
-            // A block kind the client never sends is skipped on both sides.
-            .object(["type": .string("attachment_hint"), "text": .string("explained")]),
-        ]
-        XCTAssertEqual(
-            PublishBodyBuilder.promptSignature(fromMessageContent: content),
-            PublishBodyBuilder.queueSignature(forBody: body)
-        )
-        // Different text, same first line: the signatures differ (the
-        // review's false-acceptance scenario).
-        var noSpace = draft
-        noSpace.text = "/deploy"
-        let noSpaceBody = try PublishBodyBuilder.buildForExistingSession(noSpace)
-        XCTAssertNotEqual(
-            PublishBodyBuilder.queueSignature(forBody: noSpaceBody),
-            PublishBodyBuilder.queueSignature(forBody: body)
-        )
-        // An empty message page signature never equals a non-empty body's.
-        XCTAssertNotEqual(PublishBodyBuilder.promptSignature(fromMessageContent: []), PublishBodyBuilder.queueSignature(forBody: body))
-    }
-
     func testTemplateModeOmitsProviderAgentThoughtAndModel() throws {
         var draft = Draft()
         draft.text = "run the plan"

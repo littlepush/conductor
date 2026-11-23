@@ -427,47 +427,35 @@ final class SessionConsoleModel: ObservableObject {
     /// Publishes a turn (or queues it when the session is busy). Returns
     /// false when the request failed; the composer keeps its draft then.
     ///
-    /// A timeout is not a final failure (design §5: never blind-retry a
-    /// timed-out send — the server may have accepted it). Before failing,
-    /// the newest turns and the queue are re-read: a turn that appeared, or
-    /// a queue entry with this request's content, means the request went
-    /// through and the send counts as accepted.
+    /// A timeout is never a final failure the client decides about (design
+    /// §5: never blind-retry a timed-out send). The newest turns and the
+    /// queue are re-read and merged into the timeline so the user can see
+    /// the current server state, and the outcome stays "unknown": the
+    /// protocol carries no field that attributes a turn or a queue entry to
+    /// the request that created it, and stored attachment uris are
+    /// rewritten server-side, so no content comparison can prove
+    /// acceptance. The user checks the timeline and decides; nothing is
+    /// re-sent automatically.
     @discardableResult
     func publish(_ body: PublishModels.TurnPublishBody) async -> Bool {
         actionError = nil
-        // What the server showed before the request. Nil when the history
-        // has not loaded yet — the turn check would accept anything then,
-        // so only the queue's content match decides in that case.
-        let knownTurnIDs: Set<String>? = historyLoaded ? Set(state.order) : nil
-        let knownQueueIDs = Set(state.queue.map(\.queueID))
         do {
             _ = try await repository.appendTurn(sessionID: sessionID, body)
             return true
         } catch let error as PodiumAPIError where error.isTimeout {
-            return await resolveTimedOutPublish(
-                body: body, knownTurnIDs: knownTurnIDs, knownQueueIDs: knownQueueIDs
-            )
+            await refreshAfterTimedOutPublish()
+            actionError = "The request timed out and its outcome is unknown. The draft is kept — check the timeline before sending again; if the message already appears there, do not send it twice."
+            return false
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Sending failed."
             return false
         }
     }
 
-    /// The timeout resolution for a send (design §5): the newest turns and
-    /// the queue are re-read and merged into the timeline either way, then
-    /// the server's state decides. A queue entry with this request's exact
-    /// content means accepted; a turn that appeared only counts when its
-    /// materialized user prompt (the origin=podium message, which podium
-    /// stores verbatim from the request) matches the full content this
-    /// request carried — a turn another client created meanwhile, even one
-    /// starting with the same words, is not proof of acceptance. Anything
-    /// else keeps the draft with an explained unknown-result message (the
-    /// user retries knowingly, never twice).
-    private func resolveTimedOutPublish(
-        body: PublishModels.TurnPublishBody,
-        knownTurnIDs: Set<String>?,
-        knownQueueIDs: Set<String>
-    ) async -> Bool {
+    /// Re-reads the newest turns and the queue after a timed-out send and
+    /// merges them into the timeline, so whatever the server did with the
+    /// request is visible for the user's own acceptance check.
+    private func refreshAfterTimedOutPublish() async {
         let turns = (try? await repository.turnPage(
             sessionID: sessionID, limit: SessionRepository.historyPageSize, offset: 0
         ))?.items ?? []
@@ -475,36 +463,6 @@ final class SessionConsoleModel: ObservableObject {
         let queue = (try? await repository.queue(sessionID: sessionID)) ?? []
         TimelineReducer.loadQueue(&state, queue)
         objectWillChange.send()
-        let sent = PublishBodyBuilder.queueSignature(forBody: body)
-        let queueAccepted = queue.contains {
-            !knownQueueIDs.contains($0.queueID)
-                && PublishBodyBuilder.queueSignature(forItem: $0) == sent
-        }
-        var turnAccepted = false
-        if let knownTurnIDs {
-            for turn in turns where !knownTurnIDs.contains(turn.turnID) {
-                // The list items carry no prompt data; the turn's first
-                // messages page holds the materialized user prompt, whose
-                // full content decides whether this turn is ours.
-                guard
-                    let page = try? await repository.turnMessagesPage(
-                        sessionID: sessionID, turnID: turn.turnID,
-                        limit: SessionRepository.historyPageSize, offset: 0
-                    ),
-                    let prompt = page.items.first(where: { $0.origin == "podium" }),
-                    PublishBodyBuilder.promptSignature(fromMessageContent: prompt.content) == sent,
-                    !sent.isEmpty
-                else { continue }
-                turnAccepted = true
-                break
-            }
-        }
-        if turnAccepted || queueAccepted {
-            actionError = "The request timed out, but the server shows it accepted — the entry is in the timeline."
-            return true
-        }
-        actionError = "The request timed out and the server shows no new entry. The draft is kept — check the timeline, then send again if the entry is missing."
-        return false
     }
 
     /// Cancels the active turn. Locked while the request is in flight; a
