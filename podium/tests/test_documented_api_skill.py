@@ -52,14 +52,25 @@ in the same change. These tests are that sync-check:
   routing rule fields) are checked against the owning templates.md section
   on both sides, so a rule change in the spec fails until the skill is
   synced in the same change.
+- The rule statements themselves are pinned too: each paraphrased rule must
+  appear as ONE line carrying its key tokens on both sides (the templates.md
+  table row and the skill's "Minimal template body" row), and the
+  providers/provider mutual-exclusion statement is pinned verbatim on both
+  sides. Changing a rule while keeping the field names breaks the check on
+  the changed side instead of passing silently.
+- Both authoritative docs must keep stating the maintenance rule in full:
+  update api.md / templates.md first, then sync-check the two SKILLs and
+  this test file in the same change. The pinned fragments carry that duty
+  text, so deleting or rewording it fails even when the test file name
+  survives elsewhere.
 - The task skill references the template skill on demand; the injected
   environment hint must keep naming ONLY the task skill URL.
 - The authoritative environment-hint form recorded in §10.5 must equal the
   rendered hint, placeholder expansion included.
 
-What stays outside these checks: prose-level behavioral rules (retry
-etiquette, mutual-exclusion wording). Those are wording, not shape; a review
-should still read the documents on a wording change.
+What stays outside these checks: pure prose rewording that keeps each pinned
+rule's tokens together on its line, and behavioral etiquette (retry
+politeness). A review should still read the documents on a wording change.
 """
 
 from __future__ import annotations
@@ -965,6 +976,59 @@ _TEMPLATE_PROTOCOL_CASES = [
     for token in tokens
 ]
 
+# Rule statements the template skill paraphrases, pinned as token sets that
+# must co-occur on ONE line on each side: the templates.md table row in the
+# owning section, and the corresponding row in the skill's "Minimal template
+# body" section. Field-name existence alone does not satisfy these checks —
+# changing a rule while keeping the field names breaks the co-occurrence on
+# the changed side, so the change cannot land without syncing the other side
+# and this test in the same change. Token lists differ where the two docs
+# state the rule in different languages.
+_TEMPLATE_RULE_LINE_CASES: list[tuple[str, str, list[str], list[str]]] = [
+    (
+        "reserved name prefix",
+        "### 2.1",
+        ["`name`", "`__`"],
+        ["`name`", "`__`"],
+    ),
+    (
+        "entry names a declared step",
+        "### 2.1",
+        ["`entry`", "`steps`"],
+        ["`entry`", "`steps`"],
+    ),
+    (
+        "final_response takes an artifact",
+        "### 2.1",
+        ["`final_response`", '{"artifact"'],
+        ["`final_response`", '{"artifact"'],
+    ),
+    (
+        "providers exclude the single-candidate overrides",
+        "### 2.2",
+        ["`provider`", "`providers`", "`agent`", "`model`", "`thought_level`"],
+        ["`provider`", "`providers`", "`agent`", "`model`", "`thought_level`"],
+    ),
+    (
+        "config is required and non-empty",
+        "### 2.2",
+        ["`config`", "必填", "非空"],
+        ["`config`", "Required", "non-empty"],
+    ),
+    (
+        "a step without routing is a final step",
+        "### 2.2",
+        ["`routing`", "终态步骤"],
+        ["`routing`", "final step"],
+    ),
+    (
+        '"end" finishes the run and is reserved',
+        "### 4.1",
+        ["`to`", '"end"'],
+        ['"to"', '"end"', "reserved"],
+    ),
+]
+
 
 def test_template_skill_file_exists_with_front_matter() -> None:
     """The template guide exists at the documented source path with its pinned identity."""
@@ -1117,6 +1181,11 @@ def _plain_line(line: str) -> str:
     return re.sub(r"\s+", " ", line).replace("`", "")
 
 
+def _line_carries_all(text: str, tokens: list[str]) -> bool:
+    """One single line of text carries every token (rule statements are table rows)."""
+    return any(all(token in line for token in tokens) for line in text.splitlines())
+
+
 @pytest.mark.parametrize(
     "status,code,api_heading,skill_heading",
     _TEMPLATE_STATUS_CODE_CASES,
@@ -1219,19 +1288,90 @@ def test_template_skill_protocol_fact_stays_in_sync(
     )
 
 
-def test_documented_maintenance_rule_stays_in_place() -> None:
-    """Both authoritative docs must keep stating the doc-evolution rule.
+@pytest.mark.parametrize(
+    "rule_name,heading,manual_tokens,skill_tokens",
+    _TEMPLATE_RULE_LINE_CASES,
+    ids=[name for name, _, _, _ in _TEMPLATE_RULE_LINE_CASES],
+)
+def test_template_skill_rule_statement_stays_in_sync(
+    rule_name: str, heading: str, manual_tokens: list[str], skill_tokens: list[str]
+) -> None:
+    """A paraphrased rule must be stated on both sides as one line carrying its tokens.
 
-    The rule: an interface or protocol change updates api.md / templates.md
-    first, then sync-checks the two SKILLs and this test file in the same
-    change. Losing the note on either side would leave future editors without
-    the in-file pointer to that duty.
+    Field names alone do not satisfy this check: the templates.md side needs
+    one line of the owning section (its table row) carrying the manual
+    tokens, and the skill side needs one line of "## Minimal template body"
+    carrying the skill tokens. Changing a rule while keeping the field names
+    breaks the co-occurrence on the changed side, so the rule change cannot
+    pass without syncing the other side and this test in the same change.
     """
-    assert "test_documented_api_skill.py" in _API_MD, (
-        "api.md must keep naming the doc-check test in its §11 maintenance note"
+    section = _templates_md_section(heading)
+    assert _line_carries_all(section, manual_tokens), (
+        f"no line of templates.md section {heading!r} states the rule {rule_name!r} "
+        f"(expected tokens {manual_tokens!r} together on one line); update templates.md "
+        "first, then sync-check the template skill"
     )
-    assert "test_documented_api_skill.py" in _TEMPLATES_MD, (
-        "templates.md must keep naming the doc-check test in its maintenance note"
+    body = _skill_section(_TEMPLATE_SKILL_LINES, "## Minimal template body")
+    assert _line_carries_all(body, skill_tokens), (
+        f"no line of the template skill's 'Minimal template body' section states the "
+        f"rule {rule_name!r} (expected tokens {skill_tokens!r} together on one line) "
+        f"while templates.md section {heading!r} still does; "
+        "sync the SKILL in the same change"
+    )
+
+
+def test_provider_exclusion_statement_stays_in_sync() -> None:
+    """The providers/provider mutual-exclusion statement is pinned verbatim on both sides.
+
+    Token co-occurrence alone cannot tell a changed exclusion set from a
+    skill still teaching the old set once this test's token list is updated,
+    so the full statements are pinned here: rewording either side fails
+    until both sides and this test move together in the same change.
+    """
+    manual_fragment = _squash(
+        "声明了 `providers` 列表的步骤不得再声明本字段与 `agent` / `thought_level` / `model`"
+    )
+    assert manual_fragment in _squash(_templates_md_section("### 2.2")), (
+        "templates.md §2.2 no longer states the providers/provider mutual exclusion "
+        "in the pinned wording; update templates.md first, then sync-check the "
+        "template skill and this test's pinned fragments"
+    )
+    skill_fragment = _squash(
+        "Mutually exclusive with `provider`, `agent`, `model`, and `thought_level`"
+    )
+    assert skill_fragment in _squash(
+        _skill_section(_TEMPLATE_SKILL_LINES, "## Minimal template body")
+    ), (
+        "the template skill no longer states the providers/provider mutual exclusion "
+        "in the pinned wording while templates.md §2.2 still does; sync the SKILL "
+        "and this test's pinned fragments in the same change"
+    )
+
+
+def test_documented_maintenance_rule_stays_in_place() -> None:
+    """Both authoritative docs must keep stating the doc-evolution rule in full.
+
+    The pinned fragments carry the duty text itself — update the
+    authoritative docs first, then sync-check the two SKILLs and this test
+    file in the same change — not just this test file's name, so deleting or
+    rewording the requirement fails even when the file name survives
+    elsewhere.
+    """
+    api_fragment = _squash(
+        "接口形态变化时先更新本手册与 `docs/templates.md`，再在同一变更内同步核对"
+        "两份静态 SKILL 与文档检查测试（`podium/tests/test_documented_api_skill.py`）"
+    )
+    assert api_fragment in _squash(_api_section("## 11.")), (
+        "api.md §11 no longer states the maintenance rule in the pinned wording; "
+        "restore or reword it together with this test's pinned fragment"
+    )
+    templates_fragment = _squash(
+        "本规范或模板 HTTP 接口变化时，先更新 api.md §11 与本规范，再在同一变更内"
+        "同步核对两份静态 SKILL 与文档检查测试 `podium/tests/test_documented_api_skill.py`"
+    )
+    assert templates_fragment in _squash(_TEMPLATES_MD), (
+        "templates.md no longer states the maintenance rule in the pinned wording; "
+        "restore or reword it together with this test's pinned fragment"
     )
 
 
