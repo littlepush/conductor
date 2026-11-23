@@ -116,7 +116,12 @@ again and every service keeps its id.
 
 ```bash
 uv run conductor-service --help
-uv run conductor-service --port 8420 --home "$HOME/.agents/tmp/conductor-service-dev"
+
+# A throwaway instance for a manual try: give every run its own fresh
+# subdirectory under $HOME/.agents/tmp/ — reusing a directory would carry
+# over its database, accounts and device authorizations.
+run_home=$(mktemp -d "$HOME/.agents/tmp/conductor-service-XXXXXX")
+uv run conductor-service --port 8420 --home "$run_home"
 ```
 
 Configuration comes from flags and environment variables (flags win):

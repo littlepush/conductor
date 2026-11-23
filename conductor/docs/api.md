@@ -28,8 +28,12 @@ podium 侧的登录命令、持久化设置与重连行为由 podium 的文档�
 
 ### 1.2 请求与响应形态
 
-- 请求体与响应体均为 JSON；**未列出的字段不接受**（收到即 400），列出的
-  字段必须存在且类型正确（字符串字段收到非字符串也是 400）。
+- **本节的 JSON 请求体规则只约束 conductor 自己的 JSON API**（§3 账号 API
+  与 §4 设备授权）。网站页面返回 HTML（§2.1）；`/p/{service_id}` 代理路径
+  与 `/connect/v1` 转发的是 podium 的静态资源、任意 HTTP 请求 / 响应体与
+  WebSocket 消息（§2.2、§7），数据形态由上游内容决定，不受 JSON 规则约束。
+- 账号 API 的请求体与响应体均为 JSON；**未列出的字段不接受**（收到即
+  400），列出的字段必须存在且类型正确（字符串字段收到非字符串也是 400）。
 - 时间统一为 `YYYY-MM-DDTHH:MM:SS.sssZ`（固定三位毫秒 + `Z`，不写
   `+00:00`）；资源主键为 UUID 文本。
 - 错误响应统一形态 `{"error": {"code": ..., "message": ...}}`，全部英文文案：
@@ -201,21 +205,29 @@ podium 轮询拿到一次性批准载荷。`device_code` 是 32 字节随机值�
 各用一条连接，避免普通写落进别人的事务窗口。UTC 时间统一
 `YYYY-MM-DDTHH:MM:SS.sssZ`；主键为 UUID 文本；令牌只存 SHA-256 摘要。
 
-`meta` 表记录单调递增的 `schema_version`（升级规则见
-[conductor/README.md](../README.md)「Unattended upgrade behavior」）。
+下表与建表语句逐一对应（`_SCHEMA_SQL`，见
+`conductor/src/conductor_service/db.py`；类型、`NOT NULL`、`UNIQUE`、
+`CHECK` 与外键行为均以此为准）：
 
-| 表 | 字段 | 用途 |
+| 表 | 字段（完整定义） | 用途 |
 |---|---|---|
-| `users` | `id TEXT PK`；`email TEXT NOT NULL UNIQUE`；`password_salt BLOB`；`password_hash BLOB`；`created_at TEXT` | 账号 |
-| `web_sessions` | `id_hash BLOB PK`；`user_id → users ON DELETE CASCADE`；`created_at`；`expires_at` | 网站会话（7 天） |
-| `app_tokens` | `token_hash BLOB PK`；`user_id → users ON DELETE CASCADE`；`created_at`；`expires_at` | iOS 令牌（30 天） |
-| `device_codes` | `code_hash BLOB PK`；`user_code_hash BLOB NOT NULL UNIQUE`；`device_name TEXT`；`status CHECK IN ('pending','approved','consumed')`；`user_id → users`（可空）；`created_at`；`expires_at` | 设备授权（5 分钟；批准消费后删除） |
-| `devices` | `id TEXT PK`；`user_id → users ON DELETE CASCADE`；`token_hash BLOB NOT NULL UNIQUE`；`name TEXT`；`created_at` | podium 身份与显示名 |
-| `services` | `id TEXT PK`；`device_id → devices ON DELETE CASCADE`（UNIQUE）；`user_id → users ON DELETE CASCADE`；`name TEXT`；`created_at`；`last_seen_at TEXT NULL` | 一台 podium 一个服务；在线状态只由活跃连接决定 |
-| `rate_limits` | `scope TEXT`；`subject_hash BLOB`；`window_started_at TEXT`；`attempts INTEGER`；`PRIMARY KEY(scope, subject_hash)` | §5 的固定窗口计数 |
+| `meta` | `key TEXT PRIMARY KEY`；`value TEXT NOT NULL` | 元信息（记录 `schema_version`） |
+| `users` | `id TEXT PRIMARY KEY`；`email TEXT NOT NULL UNIQUE`；`password_salt BLOB NOT NULL`；`password_hash BLOB NOT NULL`；`created_at TEXT NOT NULL` | 账号 |
+| `web_sessions` | `id_hash BLOB PRIMARY KEY`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`created_at TEXT NOT NULL`；`expires_at TEXT NOT NULL` | 网站会话（签发后 7 天固定过期） |
+| `app_tokens` | `token_hash BLOB PRIMARY KEY`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`created_at TEXT NOT NULL`；`expires_at TEXT NOT NULL` | iOS 令牌（签发后 30 天固定过期） |
+| `device_codes` | `code_hash BLOB PRIMARY KEY`；`user_code_hash BLOB NOT NULL UNIQUE`；`device_name TEXT NOT NULL`；`status TEXT NOT NULL CHECK(status IN ('pending','approved','consumed'))`；`user_id TEXT REFERENCES users(id)`（可空，用户批准时写入）；`created_at TEXT NOT NULL`；`expires_at TEXT NOT NULL` | 设备授权（5 分钟过期；批准消费后删除该行） |
+| `devices` | `id TEXT PRIMARY KEY`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`token_hash BLOB NOT NULL UNIQUE`；`name TEXT NOT NULL`；`created_at TEXT NOT NULL` | podium 身份与显示名 |
+| `services` | `id TEXT PRIMARY KEY`；`device_id TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`name TEXT NOT NULL`；`created_at TEXT NOT NULL`；`last_seen_at TEXT`（可空，从未连接为 NULL） | 一台 podium 一个服务；在线状态只由活跃连接决定 |
+| `rate_limits` | `scope TEXT NOT NULL`；`subject_hash BLOB NOT NULL`；`window_started_at TEXT NOT NULL`；`attempts INTEGER NOT NULL`；`PRIMARY KEY(scope, subject_hash)` | §5 的固定窗口计数 |
 
-索引：`services(user_id, name, id)`、`devices(user_id)`、
-`web_sessions(user_id)`、`app_tokens(user_id)`。
+索引（建表语句中的同名索引）：`idx_services_user ON services(user_id,
+name, id)`、`idx_devices_user ON devices(user_id)`、
+`idx_web_sessions_user ON web_sessions(user_id)`、`idx_app_tokens_user ON
+app_tokens(user_id)`。
+
+`schema_version` 以键值对记录在 `meta` 表，单调递增；升级规则（迁移在单
+事务内执行、升级前先备份文件、拒绝打开更高版本的数据库）见
+[conductor/README.md](../README.md)「Unattended upgrade behavior」。
 
 事务边界：设备码批准消费、设备 + 服务创建、请求计数（含过期行清理）都在
 单事务内执行；schema 创建 / 迁移也在单事务内（升级前先备份文件）。
