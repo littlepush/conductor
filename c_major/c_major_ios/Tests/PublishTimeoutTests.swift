@@ -263,6 +263,54 @@ final class PublishTimeoutTests: XCTestCase {
         XCTAssertEqual(console.state.order, ["tn_old"])
     }
 
+    func testTimedOutRefreshFillsMessagesForATurnDeliveredWithoutItsPrompt() async throws {
+        // The live link delivered a turn frame but dropped before its
+        // message arrived: the turn sits in the timeline with no content.
+        // The refresh must fill that turn's messages too (not only turns
+        // that are brand new), or the user cannot check what was sent.
+        var bodies = historyBodies(turns: [turnJSON(id: "tn_live", status: "running")])
+        bodies["/api/sessions/\(sessionID)/messages"] = [
+            #"{"items": [], "total": 0}"#,
+            #"{"items": [], "total": 0}"#,
+        ]
+        bodies["/api/sessions/\(sessionID)/turns"] = [
+            turnsPage([turnJSON(id: "tn_live", status: "running")]),
+            turnsPage([turnJSON(id: "tn_live", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_live/messages"] = [
+            turnMessagesPage([userPromptMessage(turnID: "tn_live", text: "hello")])
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        XCTAssertTrue(console.state.turns["tn_live"]?.messages.isEmpty ?? false, "the turn arrived without its prompt")
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(
+            console.state.turns["tn_live"]?.messages.first?.text, "hello",
+            "the refresh fills the prompt-less turn's messages for the user's check"
+        )
+    }
+
+    func testTimedOutRefreshSkipsTurnsThatAlreadyShowMessages() async throws {
+        // A turn whose messages are already merged (from the history load)
+        // needs no per-turn read — the refresh only fills empty ones.
+        var bodies = historyBodies(turns: [turnJSON(id: "tn_old", status: "running")])
+        bodies["/api/sessions/\(sessionID)/messages"] = [
+            turnMessagesPage([userPromptMessage(turnID: "tn_old", text: "earlier text")])
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        XCTAssertEqual(console.state.turns["tn_old"]?.messages.first?.text, "earlier text")
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted)
+        let perTurnReads = MockURLProtocol.recordedRequests.filter {
+            $0.url?.path == "/api/sessions/\(sessionID)/turns/tn_old/messages"
+        }.count
+        XCTAssertEqual(perTurnReads, 0, "a turn that already shows messages is not re-read")
+    }
+
     func testComposerSendKeepsTheDraftWhenTheSendTimesOut() async throws {
         // However the server actually handled the request, the client never
         // clears the draft on a timeout — the user checks the timeline and
