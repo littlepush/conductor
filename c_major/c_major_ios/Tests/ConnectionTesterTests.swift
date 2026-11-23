@@ -175,6 +175,42 @@ final class ConnectionTesterTests: XCTestCase {
         XCTAssertEqual(basic.value(forHTTPHeaderField: "Authorization"), expected)
     }
 
+    /// A path prefix on the base (the reserved relay `/p/{service_id}` form)
+    /// stays in front of the endpoint path on the WebSocket request too.
+    func testWebSocketRequestBuildingKeepsTheBasePathPrefix() throws {
+        let request = PodiumWebSocketRequest.make(
+            baseURL: URL(string: "https://relay.example.com/p/abc123")!,
+            auth: PodiumCredential(authKind: .accountToken, credential: "acc"),
+            timeout: 5
+        )
+        XCTAssertEqual(request.url?.scheme, "wss")
+        XCTAssertEqual(request.url?.path, "/p/abc123/ws/client")
+        XCTAssertEqual(request.url?.host, "relay.example.com")
+        XCTAssertNil(request.url?.query)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer acc")
+    }
+
+    /// The whole three-step run reaches the relay-prefixed paths: the probe
+    /// answers only when both REST steps land on `/p/{id}/api/…`.
+    func testRunKeepsTheBasePathPrefixOnBothRestSteps() async throws {
+        MockURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/p/abc123/api/health":
+                return Self.respond(to: request, status: 200, body: Self.healthBody)
+            case "/p/abc123/api/opened-sessions":
+                return Self.respond(to: request, status: 200, body: Self.openedBody)
+            default:
+                throw URLError(.unsupportedURL)
+            }
+        }
+        try await makeTester().run(
+            baseURLString: "https://relay.example.com/p/abc123", auth: auth
+        )
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, 2)
+        XCTAssertEqual(MockURLProtocol.recordedRequests[0].url?.path, "/p/abc123/api/health")
+        XCTAssertEqual(MockURLProtocol.recordedRequests[1].url?.path, "/p/abc123/api/opened-sessions")
+    }
+
     // MARK: - Response scripting helpers
 
     private static func respond(to request: URLRequest, status: Int, body: String) -> (HTTPURLResponse, Data) {

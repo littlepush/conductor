@@ -95,7 +95,7 @@ final class ConnectionManager: ObservableObject {
             switch record.authKind {
             case .none:
                 try credentials.delete(for: record.id)
-            case .token, .basic:
+            case .token, .basic, .accountToken:
                 if let secret = credential, !secret.isEmpty {
                     try credentials.save(secret, for: record.id)
                 }

@@ -57,6 +57,24 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(manager.credentials.read(for: record.id), "tok")
     }
 
+    /// The reserved `accountToken` kind (for the future `kind=conductor`
+    /// records) flows through the same manager: credential stored, dropped
+    /// when the kind changes away.
+    func testAccountTokenKindStoresAndDropsItsCredential() throws {
+        var record = makeRecord(authKind: .accountToken)
+        record.kind = .conductor
+        record.baseURL = "https://relay.example.com/p/abc123"
+        try manager.addConnection(record, credential: "acc")
+        XCTAssertEqual(manager.credentials.read(for: record.id), "acc")
+        let stored = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        let credential = manager.credential(for: stored)
+        XCTAssertEqual(credential.authorizationHeader, "Bearer acc")
+
+        record.authKind = .none
+        try manager.updateConnection(record, credential: nil)
+        XCTAssertNil(manager.credentials.read(for: record.id), "leaving the credential kinds drops the stored secret")
+    }
+
     func testAddWithoutRequiredCredentialFailsCleanly() throws {
         let record = makeRecord(authKind: .basic)
         XCTAssertThrowsError(try manager.addConnection(record, credential: nil)) { error in

@@ -17,7 +17,7 @@ struct ConnectionFormFields: Equatable, Sendable {
     var secret: String? {
         switch authKind {
         case .none: return nil
-        case .token: return token
+        case .token, .accountToken: return token
         case .basic: return password
         }
     }
@@ -32,6 +32,9 @@ struct ConnectionFormFields: Equatable, Sendable {
         case .token:
             return token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "Enter the API token." : nil
+        case .accountToken:
+            return token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Enter the account token." : nil
         case .basic:
             if username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return "Enter the username."

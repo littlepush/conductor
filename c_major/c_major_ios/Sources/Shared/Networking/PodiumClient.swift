@@ -3,7 +3,10 @@ import Foundation
 /// The unified REST request module shared by every screen (design §5
 /// `PodiumClient`). Builds podium URLs from the normalized base, attaches
 /// the shared authentication header, applies the per-request time limit and
-/// translates failures into the explained `PodiumAPIError` cases.
+/// translates failures into the explained `PodiumAPIError` cases. The base
+/// may carry a relay path prefix (the reserved `kind=conductor`
+/// `/p/{service_id}` form); every request path is appended after it, never
+/// replacing it (design §3).
 struct PodiumClient: Sendable {
     let baseURL: URL
     let auth: PodiumCredential
@@ -19,15 +22,16 @@ struct PodiumClient: Sendable {
         self.session = session
     }
 
-    /// Builds the absolute URL for an API path such as `/api/health`.
-    /// The base never carries a path, so replacing the path component is
-    /// always the correct join. Query values are percent-encoded (needed for
-    /// `?q=` search and filesystem paths).
+    /// Builds the absolute URL for an API path such as `/api/health`. A
+    /// path prefix on the base (relay `/p/{service_id}` form) is preserved:
+    /// the API path is appended after it. Query values are percent-encoded
+    /// (needed for `?q=` search and filesystem paths).
     func url(for path: String, query: [String: String] = [:]) -> URL? {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             return nil
         }
-        components.path = path
+        let base = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
+        components.path = base + path
         components.fragment = nil
         if !query.isEmpty {
             components.queryItems = query

@@ -1,13 +1,17 @@
 import Foundation
 
-/// The single implementation of the server-address rules (design §3.1):
+/// The single implementation of the server-address rules (design §3.1, §6.1):
 ///
-/// - Accepts a full `https://host[:port]` or `http://host[:port]` address.
-///   The scheme must be included; the client never guesses it.
+/// - Accepts a full `http` or `https` address. The scheme must be included;
+///   the client never guesses it.
 /// - IPv6 hosts must be written in square brackets.
-/// - Paths, query strings, fragments and user information embedded in the
-///   URL are rejected, not silently stripped.
+/// - Query strings, fragments and user information embedded in the URL are
+///   rejected, not silently stripped.
 /// - Leading/trailing whitespace and trailing slashes are trimmed.
+/// - The path rule follows the connection kind: a direct base is the server
+///   address alone (`http(s)://host[:port]`); a reserved `conductor` base
+///   keeps a path prefix such as the #288 `/p/{service_id}` form, and every
+///   request URL is then built after that prefix.
 ///
 /// Returns the normalized base URL string without a trailing slash.
 enum BaseURLNormalizer {
@@ -17,7 +21,7 @@ enum BaseURLNormalizer {
         var errorDescription: String? { reason }
     }
 
-    static func normalize(_ raw: String) throws -> String {
+    static func normalize(_ raw: String, kind: ConnectionKind = .direct) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw InvalidAddressError(reason: "The server address is required.")
@@ -63,30 +67,75 @@ enum BaseURLNormalizer {
         if candidate.contains("#") {
             throw InvalidAddressError(reason: "The address must not contain a fragment.")
         }
-        if components.path.nilIfEmptyOrRoot != nil {
-            throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
+
+        // Split the authority (host and port) from any path that follows,
+        // so the port scan below never reads a colon inside the path.
+        let remainder = candidate.droppingSchemePrefix(scheme + "://")
+        let authority: Substring
+        let pathPart: Substring
+        if let slash = remainder.firstIndex(of: "/") {
+            authority = remainder[..<slash]
+            pathPart = remainder[slash...]
+        } else {
+            authority = remainder[...]
+            pathPart = ""
         }
 
+        // Host rules first, then the kind-specific path rule, then the port
+        // scan — the same order the messages present to the user.
         guard let host = components.percentEncodedHost, !host.isEmpty else {
             throw InvalidAddressError(
                 reason: "The address is missing a host. Enter it as http://host[:port] or https://host[:port]."
             )
         }
 
+        switch kind {
+        case .direct:
+            // A direct base is the server address alone; API paths are
+            // appended by the request layer.
+            if !pathPart.isEmpty {
+                throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
+            }
+        case .conductor:
+            // The relay base keeps its path prefix; validate its shape but
+            // keep it exactly as typed.
+            try Self.validatePrefixPath(pathPart)
+        }
+
         // Port rules, checked explicitly: URLComponents quietly reports an
-        // out-of-range port as nil instead of failing, so the port part of
-        // the typed address is scanned by hand. The only colon allowed
+        // out-of-range port as nil instead of failing, so the authority part
+        // of the typed address is scanned by hand. The only colon allowed
         // outside square brackets separates the port, which must be a
         // number between 1 and 65535.
-        let port = try Self.scanPort(remainder: candidate.droppingSchemePrefix(scheme + "://"))
+        let port = try Self.scanPort(remainder: authority)
 
-        if let port {
-            return "\(scheme)://\(host):\(port)"
-        }
-        return "\(scheme)://\(host)"
+        let base = port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+        return base + pathPart
     }
 
-    /// Reads the port off the `host[:port]` remainder. Returns nil when no
+    /// Validates the path prefix of a relay base address (reserved
+    /// `kind=conductor`, the #288 `/p/{service_id}` form). The prefix is
+    /// optional (a bare host is fine); when present it must be plain path
+    /// segments: no empty segments (`//`) and no `.` or `..` segments that
+    /// would climb out of the prefix. Query and fragment markers are
+    /// already rejected before this runs.
+    private static func validatePrefixPath(_ path: Substring) throws {
+        guard !path.isEmpty else { return }
+        guard path.hasPrefix("/") else {
+            throw InvalidAddressError(reason: "The address path must start with a slash.")
+        }
+        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        for segment in segments {
+            if segment.isEmpty {
+                throw InvalidAddressError(reason: "The address path must not contain an empty segment (//).")
+            }
+            if segment == "." || segment == ".." {
+                throw InvalidAddressError(reason: "The address path must not contain . or .. segments.")
+            }
+        }
+    }
+
+    /// Reads the port off the `host[:port]` authority. Returns nil when no
     /// port colon is present.
     private static func scanPort(remainder: Substring) throws -> Int? {
         var inBrackets = false
@@ -105,17 +154,6 @@ enum BaseURLNormalizer {
             throw InvalidAddressError(reason: "The port must be a number between 1 and 65535.")
         }
         return port
-    }
-}
-
-private extension String {
-    /// The path check above only needs to know whether a non-root path is
-    /// present; this keeps that intent readable at the call site.
-    var nilIfEmptyOrRoot: String? {
-        switch self {
-        case "", "/": return nil
-        default: return self
-        }
     }
 }
 

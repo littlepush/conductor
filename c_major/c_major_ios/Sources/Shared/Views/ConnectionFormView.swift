@@ -50,14 +50,14 @@ struct ConnectionFormView: View {
 
             Section("Authentication") {
                 Picker("Authentication", selection: $model.fields.authKind) {
-                    ForEach(AuthKind.allCases) { kind in
+                    ForEach(AuthKind.directChoices) { kind in
                         Text(kind.label).tag(kind)
                     }
                 }
                 switch model.fields.authKind {
                 case .none:
                     EmptyView()
-                case .token:
+                case .token, .accountToken:
                     secretField(
                         prompt: "API token",
                         text: $model.fields.token,
@@ -95,7 +95,7 @@ struct ConnectionFormView: View {
 
             Section {
                 Button {
-                    Task { await model.testAndSave() }
+                    model.startTestAndSave()
                 } label: {
                     HStack {
                         Spacer()
@@ -107,6 +107,13 @@ struct ConnectionFormView: View {
                     }
                 }
                 .disabled(model.isBusy)
+                if model.isBusy {
+                    // The running test is cancellable; cancelling keeps
+                    // every field and writes nothing (design §3).
+                    Button("Cancel", role: .cancel) {
+                        model.cancel()
+                    }
+                }
             }
 
             if let failure = model.failureText {
@@ -131,6 +138,11 @@ struct ConnectionFormView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        // Leaving the form stops a still-running test: the requests are no
+        // longer needed and must not save a record in the background.
+        .onDisappear {
+            model.cancel()
+        }
     }
 
     /// The token or password field with the system reveal toggle. Masked by

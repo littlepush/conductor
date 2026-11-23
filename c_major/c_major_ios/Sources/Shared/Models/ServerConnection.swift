@@ -7,10 +7,16 @@ import Foundation
 struct ServerConnection: Codable, Equatable, Identifiable, Hashable, Sendable {
     /// Client-generated UUID; one value per connection, unchanged by renames.
     let id: UUID
+    /// Which service type this record points at. `direct` is the only kind
+    /// the first version creates; `conductor` is reserved (design §6.1).
+    /// The default keeps hand-built records (tests) on the direct kind.
+    var kind: ConnectionKind = .direct
     /// Non-empty display name; falls back to the address host name.
     var name: String
-    /// Normalized `http`/`https` base URL: no trailing slash, no path,
-    /// query, fragment or embedded user information.
+    /// Normalized `http`/`https` base URL: no trailing slash and no query,
+    /// fragment or embedded user information. A direct connection carries
+    /// no path; a reserved `conductor` record keeps the relay path prefix
+    /// (`/p/{service_id}`) so every request URL is built after it.
     var baseURL: String
     /// Which authentication header this connection sends.
     var authKind: AuthKind

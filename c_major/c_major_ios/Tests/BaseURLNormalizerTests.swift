@@ -3,16 +3,26 @@ import XCTest
 
 /// Tests for the single address-rule implementation (design §3.1).
 final class BaseURLNormalizerTests: XCTestCase {
-    func assertNormalized(_ input: String, _ expected: String,
-                          file: StaticString = #filePath, line: UInt = #line) {
-        let result = try? BaseURLNormalizer.normalize(input)
+    func assertNormalized(
+        _ input: String,
+        _ expected: String,
+        kind: ConnectionKind = .direct,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let result = try? BaseURLNormalizer.normalize(input, kind: kind)
         XCTAssertEqual(result, expected, "input \(input)", file: file, line: line)
     }
 
-    func assertRejected(_ input: String, containing keyword: String? = nil,
-                        file: StaticString = #filePath, line: UInt = #line) {
+    func assertRejected(
+        _ input: String,
+        containing keyword: String? = nil,
+        kind: ConnectionKind = .direct,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         do {
-            let result = try BaseURLNormalizer.normalize(input)
+            let result = try BaseURLNormalizer.normalize(input, kind: kind)
             XCTFail("expected rejection of \(input), got \(result)", file: file, line: line)
         } catch let error as BaseURLNormalizer.InvalidAddressError {
             guard let keyword else { return }
@@ -82,5 +92,56 @@ final class BaseURLNormalizerTests: XCTestCase {
         assertRejected("http://host:notaport", containing: "port")
         assertRejected("http://host:0", containing: "port")
         assertRejected("http://host:99999", containing: "port")
+    }
+
+    // MARK: - Reserved conductor kind: the relay path prefix is kept
+
+    /// The reserved `kind=conductor` base keeps its path prefix — the #288
+    /// `/p/{service_id}` form — while everything else follows the shared
+    /// rules (design §6.1, §6.3).
+    func testConductorKindKeepsThePathPrefix() {
+        assertNormalized(
+            "https://relay.example.com/p/abc123",
+            "https://relay.example.com/p/abc123",
+            kind: .conductor
+        )
+        assertNormalized(
+            "https://relay.example.com/p/abc123/",
+            "https://relay.example.com/p/abc123",
+            kind: .conductor,
+            file: #filePath, line: #line
+        )
+        assertNormalized(
+            "http://127.0.0.1:8080/p/x9",
+            "http://127.0.0.1:8080/p/x9",
+            kind: .conductor
+        )
+        assertNormalized(
+            "HTTPS://Relay.Example.com:8443/p/ABC/pref",
+            "https://Relay.Example.com:8443/p/ABC/pref",
+            kind: .conductor
+        )
+    }
+
+    func testConductorKindStillRejectsQueriesFragmentsCredentialsAndBadPorts() {
+        assertRejected("https://relay.example.com/p/abc?q=1", containing: "query", kind: .conductor)
+        assertRejected("https://relay.example.com/p/abc#top", containing: "fragment", kind: .conductor)
+        assertRejected("http://user:pass@relay.example.com/p/abc", containing: "authentication", kind: .conductor)
+        assertRejected("https://relay.example.com:notaport/p/abc", containing: "port", kind: .conductor)
+        assertRejected("relay.example.com/p/abc", containing: "scheme", kind: .conductor)
+    }
+
+    /// The relay prefix is optional: a bare relay host is a valid
+    /// `conductor` base too.
+    func testConductorKindAcceptsABareHost() {
+        assertNormalized("https://relay.example.com:8443", "https://relay.example.com:8443", kind: .conductor)
+        assertNormalized("http://relay.example.com/", "http://relay.example.com", kind: .conductor)
+    }
+
+    func testConductorKindRejectsBrokenPrefixSegments() {
+        assertRejected("https://relay.example.com/p//abc", containing: "empty segment", kind: .conductor)
+        assertRejected("https://relay.example.com/p/../abc", containing: "..", kind: .conductor)
+        assertRejected("https://relay.example.com/.", containing: ".", kind: .conductor)
+        assertRejected("https://relay.example.com/p/abc/../..", containing: "..", kind: .conductor)
     }
 }

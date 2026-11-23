@@ -36,6 +36,10 @@ final class ConnectionFormViewModel: ObservableObject {
     let mode: ConnectionFormMode
     private let manager: ConnectionManager
     private let tester: ConnectionTester
+    /// The in-flight "test and save" flow, so it can be cancelled from the
+    /// form or when the screen goes away (design §3: leaving a screen
+    /// cancels the requests it no longer needs).
+    private var runningTask: Task<Void, Never>?
     /// Called once after the record was saved successfully.
     var onSaved: () -> Void
 
@@ -85,7 +89,30 @@ final class ConnectionFormViewModel: ObservableObject {
         return normalized.hasPrefix("http://")
     }
 
+    /// Starts the full "test and save" flow for the current field values as
+    /// a cancellable task. The form button calls this; `cancel()` stops it.
+    func startTestAndSave() {
+        guard !isBusy else { return }
+        runningTask = Task { await testAndSave() }
+    }
+
+    /// Cancels the running test. Every typed field stays untouched, no
+    /// record or credential is written, and the cancellation is not shown
+    /// as a failure — the form simply returns to idle. Cancelling a finished
+    /// flow does nothing.
+    func cancel() {
+        guard let task = runningTask else { return }
+        task.cancel()
+        runningTask = nil
+        if case .running = progress {
+            progress = .idle
+        }
+    }
+
     /// Runs the full "test and save" flow for the current field values.
+    /// A cancelled run keeps every field and never reaches the write step.
+    /// Internal so tests can await the flow directly; screens use
+    /// `startTestAndSave()` to get the cancellable task.
     func testAndSave() async {
         guard !isBusy else { return }
         failureText = nil
@@ -132,14 +159,24 @@ final class ConnectionFormViewModel: ObservableObject {
 
         do {
             // The three steps run strictly in order; the progress label
-            // shows which one is in flight.
+            // shows which one is in flight. Each step boundary re-checks
+            // cancellation, so a cancel stops before the next request.
             progress = .running(.health)
+            try Task.checkCancellation()
             try await tester.checkHealth(baseURL: baseURL)
             progress = .running(.credentials)
+            try Task.checkCancellation()
             try await tester.checkCredentials(baseURL: baseURL, auth: auth)
             progress = .running(.websocket)
+            try Task.checkCancellation()
             try await tester.checkWebSocket(baseURL: baseURL, auth: auth)
         } catch is CancellationError {
+            progress = .idle
+            return
+        } catch let error as PodiumAPIError where error == .cancelled {
+            // The request layer surfaced the transport cancellation (for
+            // example the URLSession task being cancelled) — same handling
+            // as a direct cancellation: quiet return to idle.
             progress = .idle
             return
         } catch {
@@ -148,8 +185,13 @@ final class ConnectionFormViewModel: ObservableObject {
             return
         }
 
-        // All three steps passed: only now is anything written. A nil
-        // secret tells the manager to keep the stored credential.
+        // All three steps passed: only now is anything written. A
+        // cancellation that landed between the last step and this check
+        // still prevents the write — a cancelled test never saves.
+        guard !Task.isCancelled else {
+            progress = .idle
+            return
+        }
         progress = .success
         let secret: String? = keepsStoredCredential ? nil : fields.secret
         do {
@@ -157,6 +199,7 @@ final class ConnectionFormViewModel: ObservableObject {
             case .firstLaunch, .create:
                 let record = ServerConnection(
                     id: UUID(),
+                    kind: .direct,
                     name: fields.name,
                     baseURL: normalizedBase,
                     authKind: fields.authKind,
@@ -165,9 +208,12 @@ final class ConnectionFormViewModel: ObservableObject {
                 )
                 try manager.addConnection(record, credential: secret)
             case .edit(let existing):
-                // An edit keeps the connection id and creation time.
+                // An edit keeps the connection id and creation time. The
+                // kind stays what the record already has: the first version
+                // never re-kinds a connection (design §6.1).
                 let edited = ServerConnection(
                     id: existing.id,
+                    kind: existing.kind,
                     name: fields.name,
                     baseURL: normalizedBase,
                     authKind: fields.authKind,

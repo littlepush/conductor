@@ -18,17 +18,20 @@ protocol WebSocketTransport: AnyObject, Sendable {
 
 /// Builds a WebSocket request for a normalized server base: `http` maps to
 /// `ws`, `https` maps to `wss`, and the shared `Authorization` header is
-/// attached (api.md §1.1, design §4.2 — no `?token=` query parameter).
-/// `path` selects the endpoint: `/ws/client` for the session channel,
-/// `/ws/terminal` for the terminal (api.md §16). Kept as a pure function so
-/// its rules are directly testable.
+/// attached (api.md §1.1, design §4.2 — no `?token=` query parameter). A
+/// path prefix on the base (relay `/p/{service_id}` form) is preserved: the
+/// endpoint path is appended after it. `path` selects the endpoint:
+/// `/ws/client` for the session channel, `/ws/terminal` for the terminal
+/// (api.md §16). Kept as a pure function so its rules are directly testable.
 enum PodiumWebSocketRequest {
     static func make(
         baseURL: URL, auth: PodiumCredential, timeout: TimeInterval, path: String = "/ws/client"
     ) -> URLRequest {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
         components?.scheme = baseURL.scheme?.lowercased() == "https" ? "wss" : "ws"
-        components?.path = path
+        let basePath = components?.path ?? ""
+        let base = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
+        components?.path = base + path
         components?.query = nil
         var request = URLRequest(url: components?.url ?? baseURL)
         request.timeoutInterval = timeout

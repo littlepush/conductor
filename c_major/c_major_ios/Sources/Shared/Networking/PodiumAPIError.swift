@@ -15,13 +15,14 @@ struct PodiumCredential: Equatable, Sendable {
     }
 
     /// The `Authorization` header value, or nil when the kind sends none.
-    /// `none` → no header; `token` → `Bearer <token>`; `basic` →
-    /// `Basic base64(UTF-8(username:password))` (api.md §1.1).
+    /// `none` → no header; `token` and the reserved `accountToken` →
+    /// `Bearer <token>`; `basic` → `Basic base64(UTF-8(username:password))`
+    /// (api.md §1.1).
     var authorizationHeader: String? {
         switch authKind {
         case .none:
             return nil
-        case .token:
+        case .token, .accountToken:
             guard let token = credential, !token.isEmpty else { return nil }
             return "Bearer \(token)"
         case .basic:

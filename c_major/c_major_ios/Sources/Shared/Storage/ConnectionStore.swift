@@ -28,10 +28,17 @@ final class ConnectionStore: ObservableObject {
         }
     }
 
-    /// On-disk shape of the store file.
+    /// On-disk shape of the store file. The selection key is spelled
+    /// `activeConnectionID` on disk, matching the design's local field
+    /// table (§6.1).
     private struct StoreFile: Codable {
         var servers: [ServerConnection] = []
         var activeServerID: UUID?
+
+        enum CodingKeys: String, CodingKey {
+            case servers
+            case activeServerID = "activeConnectionID"
+        }
     }
 
     @Published private(set) var servers: [ServerConnection]
@@ -148,14 +155,16 @@ final class ConnectionStore: ObservableObject {
         return cleaned
     }
 
-    /// The record rules every write entry applies: address normalization,
-    /// display-name fallback, username only for Basic, and creation time at
-    /// whole-second precision (the same shape the ISO 8601 file holds, so a
-    /// record compares equal after being reloaded from disk).
+    /// The record rules every write entry applies: address normalization
+    /// (kind-aware — a direct base carries no path, a reserved conductor
+    /// base keeps its relay prefix), display-name fallback, username only
+    /// for Basic, and creation time at whole-second precision (the same
+    /// shape the ISO 8601 file holds, so a record compares equal after
+    /// being reloaded from disk).
     private func validated(_ record: ServerConnection) throws -> ServerConnection {
         let normalizedBase: String
         do {
-            normalizedBase = try BaseURLNormalizer.normalize(record.baseURL)
+            normalizedBase = try BaseURLNormalizer.normalize(record.baseURL, kind: record.kind)
         } catch {
             throw ConnectionStoreError.invalidRecord(error.localizedDescription)
         }

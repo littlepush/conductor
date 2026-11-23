@@ -200,4 +200,112 @@ final class ConnectionFormViewModelTests: XCTestCase {
         model.fields = makeFields(address: "host:4099", authKind: .token, token: "tok")
         XCTAssertFalse(model.showsPlaintextTransportWarning, "an unusable address shows no transport warning")
     }
+
+    func testSuccessfulSaveRecordsTheDirectKind() async throws {
+        serveHealthyREST()
+        let model = ConnectionFormViewModel(mode: .create, manager: manager, tester: makeTester())
+        model.fields = makeFields()
+        await model.testAndSave()
+        XCTAssertEqual(model.progress, .success)
+        XCTAssertEqual(
+            try XCTUnwrap(manager.servers.first).kind, .direct,
+            "the first version only creates direct connections (design §6.1)"
+        )
+    }
+
+    /// The direct form offers the three podium authentication kinds only;
+    /// the relay-only account token and the conductor kind stay reserved
+    /// (design §6.1, §6.3).
+    func testDirectFormOffersOnlyTheDirectKinds() {
+        XCTAssertEqual(AuthKind.directChoices, [.none, .token, .basic])
+        XCTAssertFalse(AuthKind.directChoices.contains(.accountToken))
+        XCTAssertEqual(ConnectionKind.creatable, [.direct])
+    }
+
+    /// A cancel before the flow task starts running stops everything at the
+    /// first step boundary: no request is sent, nothing is written, and no
+    /// failure is shown.
+    func testCancelBeforeStartWritesNothingAndShowsNoFailure() async {
+        serveHealthyREST()
+        let model = ConnectionFormViewModel(mode: .create, manager: manager, tester: makeTester())
+        let typed = makeFields()
+        model.fields = typed
+
+        model.startTestAndSave()
+        // The task body is enqueued behind this MainActor continuation, so
+        // this cancel lands before the first request.
+        model.cancel()
+
+        await waitUntilIdle(model)
+
+        XCTAssertEqual(model.progress, .idle)
+        XCTAssertNil(model.failureText, "a cancellation is not a failure")
+        XCTAssertEqual(model.fields, typed, "cancelling keeps the input exactly as typed")
+        XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty, "no request left the device")
+        XCTAssertTrue(manager.servers.isEmpty, "a cancelled test never saves")
+    }
+
+    /// A cancel while a request is in flight unwinds quietly: whatever the
+    /// in-flight request answers, nothing is written and no failure shows.
+    func testCancelDuringARequestStopsQuietlyWithoutSaving() async throws {
+        // Health answers only after the gate opens, so the run is provably
+        // in flight when the cancel lands.
+        let gate = DispatchSemaphore(value: 0)
+        MockURLProtocol.handler = { request in
+            gate.wait()
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(#"{"status": "ok", "version": "0.1.0", "protocol": 1, "baton_version": "1.0.0"}"#.utf8))
+        }
+        let model = ConnectionFormViewModel(mode: .create, manager: manager, tester: makeTester())
+        let typed = makeFields()
+        model.fields = typed
+
+        model.startTestAndSave()
+        await waitUntil(MockURLProtocol.recordedRequests.count == 1)
+        XCTAssertEqual(model.progress, .running(.health), "the run is parked inside the first step")
+
+        model.cancel()
+        gate.signal()
+        await waitUntilIdle(model)
+
+        XCTAssertEqual(model.progress, .idle)
+        XCTAssertNil(model.failureText, "a cancellation is not a failure")
+        XCTAssertEqual(model.fields, typed, "cancelling keeps the input exactly as typed")
+        XCTAssertTrue(manager.servers.isEmpty, "a cancelled test never saves")
+    }
+
+    // MARK: - Helpers
+
+    /// Whether the form still has a step in flight.
+    private func isRunning(_ model: ConnectionFormViewModel) -> Bool {
+        if case .running = model.progress { return true }
+        return false
+    }
+
+    /// Polls until `condition` holds or fails the test after a generous
+    /// timeout (the flows under test finish in milliseconds).
+    private func waitUntil(
+        _ condition: @autoclosure @escaping () -> Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        for _ in 0..<500 {
+            if condition() { return }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("timed out waiting for a condition", file: file, line: line)
+    }
+
+    /// Waits until the form stopped running (idle or success), so the
+    /// assertions below see the settled state.
+    private func waitUntilIdle(
+        _ model: ConnectionFormViewModel,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        await waitUntil(!self.isRunning(model), file: file, line: line)
+    }
 }
