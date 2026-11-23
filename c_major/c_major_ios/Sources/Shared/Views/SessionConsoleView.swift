@@ -72,6 +72,10 @@ struct ConsoleBodyView: View {
     private let credential: PodiumCredential
     @ObservedObject var model: SessionConsoleModel
     @ObservedObject var composer: ComposerModel
+    /// The app-wide services — the in-app web pages live there, so the
+    /// same container serves both devices from the window root (design
+    /// §4.4).
+    @EnvironmentObject private var services: AppServices
 
     /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
     var overlayRouting: ConsoleOverlayRouting?
@@ -151,6 +155,9 @@ struct ConsoleBodyView: View {
                 },
                 onOpenFile: { action in
                     handleFileAction(action)
+                },
+                onOpenWebLink: { url in
+                    services.webPages.open(url: url)
                 },
                 artifactsByTurn: model.artifactsByTurn,
                 artifactsLoadKey: { entry in

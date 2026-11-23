@@ -153,7 +153,8 @@ final class PadConsoleHolderTests: XCTestCase {
             manager: manager,
             draftStore: DraftStore(directory: directory),
             uploader: AttachmentUploader(),
-            padPreferences: PadPreferencesStore(directory: directory)
+            padPreferences: PadPreferencesStore(directory: directory),
+            webPages: WebPageStore()
         )
     }
 }

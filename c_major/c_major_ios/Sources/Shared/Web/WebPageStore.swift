@@ -1,0 +1,270 @@
+import Combine
+import Foundation
+import WebKit
+
+/// How the pooled web view reports its progress back to the page state.
+/// The events mirror the `WKNavigationDelegate` callbacks the app cares
+/// about; certificate problems arrive here as ordinary failures because
+/// the app never overrides the default server-trust decision.
+enum WebPageEvent {
+    case started
+    case committed(url: URL?, title: String?)
+    case finished(title: String?)
+    case failed(message: String)
+}
+
+/// One pooled `WKWebView` entry: the instance plus the delegate object
+/// that bridges its callbacks to the store. The entry — not the SwiftUI
+/// representable — owns the bridge, so the same web view keeps reporting
+/// while the overlay is collapsed and its representable is gone.
+private final class PooledWebViewEntry: NSObject {
+    let webView: WKWebView
+    let bridge: WebPageEventBridge
+    /// The last reload token the web view actually applied; the
+    /// representable compares it with the page state on each update.
+    var appliedReloadToken: Int = 0
+
+    init(webView: WKWebView, bridge: WebPageEventBridge) {
+        self.webView = webView
+        self.bridge = bridge
+    }
+}
+
+/// The `WKNavigationDelegate` that turns web view callbacks into store
+/// events. Held strongly by the pool entry, weakly referencing the store.
+final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
+    weak var store: WebPageStore?
+    let pageID: UUID
+
+    init(pageID: UUID, store: WebPageStore) {
+        self.pageID = pageID
+        self.store = store
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        store?.handleEvent(.started, pageID: pageID)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        store?.handleEvent(.committed(url: webView.url, title: webView.title), pageID: pageID)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        store?.handleEvent(.finished(title: webView.title), pageID: pageID)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        reportFailure(error)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        reportFailure(error)
+    }
+
+    private func reportFailure(_ error: Error) {
+        // Cancelled loads (the user closed the page or navigated away)
+        // are not failures — the view is going away either way.
+        let isCancelled = (error as NSError).code == NSURLErrorCancelled
+            && (error as NSError).domain == NSURLErrorDomain
+        if isCancelled { return }
+        store?.handleEvent(.failed(message: error.localizedDescription), pageID: pageID)
+    }
+
+    /// Links that open a new window (`target="_blank"`) load in the same
+    /// web view — the container has no second page to host them in.
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    /// The app never implements a server-trust override: invalid
+    /// certificates fail through `didFailProvisionalNavigation` and the
+    /// page shows retry and close (design §4.4).
+}
+
+/// The in-app web pages (design §4.4, §6.1 `webPages`). One store lives in
+/// `AppServices` for the app's lifetime; it keeps the page records and the
+/// pooled `WKWebView` instances in memory only — cookies and site data
+/// persist through WebKit's default data store, and instances are not
+/// restored after a restart.
+///
+/// Collapse keeps the active page's instance alive and shows the floating
+/// button; expanding re-attaches the same instance without reloading, so
+/// scroll position and login state survive the round trip. A new link
+/// always opens a new page — it never silently replaces an existing one.
+@MainActor
+final class WebPageStore: ObservableObject {
+    /// The open pages, oldest first.
+    @Published private(set) var pages: [WebPageState] = []
+    /// The page the expanded container (or the floating button) shows.
+    @Published private(set) var activePageID: UUID? = nil
+    /// True when the container is hidden and only the floating button
+    /// shows. The active page stays set so restore reopens it.
+    @Published var isCollapsed = false
+    /// The floating button's center in window coordinates; nil until the
+    /// overlay places it the first time.
+    @Published var floatingButtonPoint: CGPoint? = nil
+
+    /// The pooled web view instances, keyed by page id. Not published:
+    /// SwiftUI reads instances through `webView(for:)` when the expanded
+    /// container attaches them.
+    private var pool: [UUID: PooledWebViewEntry] = [:]
+
+    // MARK: - Opening and switching
+
+    /// Opens a link: a page already showing the same URL comes back to
+    /// the front; otherwise a new page opens (design §4.4 — new links
+    /// must not silently overwrite existing pages). Either way the
+    /// container expands.
+    func open(url: URL) {
+        if let existing = pages.last(where: { $0.url == url }) {
+            activate(id: existing.id)
+            return
+        }
+        let page = WebPageState(id: UUID(), url: url)
+        pages.append(page)
+        activePageID = page.id
+        isCollapsed = false
+    }
+
+    /// Switches the container to one page and expands it (the switcher
+    /// list's row tap).
+    func activate(id: UUID) {
+        guard pages.contains(where: { $0.id == id }) else { return }
+        activePageID = id
+        isCollapsed = false
+    }
+
+    /// Closes one page and drops its web view instance. Closing the
+    /// active page brings the most recent remaining one to the front;
+    /// closing the last page leaves no button behind.
+    func close(id: UUID) {
+        guard let index = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages.remove(at: index)
+        pool.removeValue(forKey: id)?.webView.stopLoading()
+        if activePageID == id {
+            activePageID = pages.last?.id
+            if activePageID == nil {
+                isCollapsed = false
+            }
+        }
+    }
+
+    // MARK: - Collapse and restore
+
+    /// Hides the container, keeping the active page's instance for the
+    /// floating button to restore (design §4.4: 收起).
+    func collapse() {
+        guard activePageID != nil else { return }
+        isCollapsed = true
+    }
+
+    /// Restores the collapsed container with the same page instance —
+    /// no reload (design §4.4: 恢复同一个网页实例).
+    func expand() {
+        guard activePageID != nil else { return }
+        isCollapsed = false
+    }
+
+    /// Retries the active page's failed navigation: clears the error and
+    /// bumps the reload token the representable watches.
+    func retryActive() {
+        guard let id = activePageID,
+              let index = pages.firstIndex(where: { $0.id == id }) else { return }
+        pages[index].errorMessage = nil
+        pages[index].reloadToken += 1
+    }
+
+    // MARK: - Floating button placement
+
+    /// Places the button on its default spot the first time; afterwards
+    /// keeps the user's position, only re-clamped into the safe area.
+    func placeFloatingButtonIfNeeded(in bounds: CGRect) {
+        guard floatingButtonPoint == nil else {
+            reclampFloatingButton(in: bounds)
+            return
+        }
+        floatingButtonPoint = FloatingButtonLayout.defaultPoint(in: bounds)
+    }
+
+    /// Re-clamps after rotation or Split View resizes (design §4.4).
+    func reclampFloatingButton(in bounds: CGRect) {
+        guard let point = floatingButtonPoint else { return }
+        floatingButtonPoint = FloatingButtonLayout.reclamped(point: point, in: bounds)
+    }
+
+    // MARK: - Web view pool
+
+    /// The page's web view, creating it on first use. The configuration
+    /// uses the persistent default data store — site logins survive app
+    /// restarts — and injects nothing: podium credentials never reach a
+    /// web page (design §4.4).
+    func webView(for id: UUID) -> WKWebView {
+        if let entry = pool[id] { return entry.webView }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = WKWebsiteDataStore.default()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let bridge = WebPageEventBridge(pageID: id, store: self)
+        webView.navigationDelegate = bridge
+        webView.uiDelegate = bridge
+        let entry = PooledWebViewEntry(webView: webView, bridge: bridge)
+        pool[id] = entry
+        if let page = pages.first(where: { $0.id == id }) {
+            webView.load(URLRequest(url: page.url))
+            entry.appliedReloadToken = page.reloadToken
+        }
+        return webView
+    }
+
+    /// The reload request the representable must apply in `updateUIView`,
+    /// when the page's reload token is ahead of what the pooled web view
+    /// has applied. Nil = nothing due (the common case — re-attaching a
+    /// collapsed page must not reload).
+    func reloadRequestIfDue(pageID: UUID) -> URLRequest? {
+        guard let entry = pool[pageID],
+              let index = pages.firstIndex(where: { $0.id == pageID }),
+              pages[index].reloadToken != entry.appliedReloadToken else { return nil }
+        entry.appliedReloadToken = pages[index].reloadToken
+        return URLRequest(url: pages[index].url)
+    }
+
+    // MARK: - Events from the web views
+
+    /// Applies one web view callback to the page state. Unknown pages
+    /// (closed while a load was in flight) drop the event.
+    func handleEvent(_ event: WebPageEvent, pageID: UUID) {
+        guard let index = pages.firstIndex(where: { $0.id == pageID }) else { return }
+        switch event {
+        case .started:
+            pages[index].isLoading = true
+            pages[index].errorMessage = nil
+        case .committed(let url, let title):
+            pages[index].isLoading = false
+            pages[index].errorMessage = nil
+            if let url { pages[index].url = url }
+            if let title, !title.isEmpty { pages[index].title = title }
+        case .finished(let title):
+            pages[index].isLoading = false
+            if let title, !title.isEmpty { pages[index].title = title }
+        case .failed(let message):
+            pages[index].isLoading = false
+            pages[index].errorMessage = message
+        }
+    }
+
+    /// The active page's state, when one exists.
+    var activePage: WebPageState? {
+        pages.first(where: { $0.id == activePageID })
+    }
+}

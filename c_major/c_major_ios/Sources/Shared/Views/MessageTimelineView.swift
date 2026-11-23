@@ -41,6 +41,9 @@ struct MessageTimelineView: View {
     /// Opens a file target in the pushed content page (tool chips, message
     /// links, attachments).
     let onOpenFile: (FileOpenAction) -> Void
+    /// Opens one `http`/`https` message link in the in-app web container
+    /// (design §4.4). Nil keeps the system behavior.
+    var onOpenWebLink: ((URL) -> Void)? = nil
     /// The loaded artifacts per turn (api.md §4.2c); the producing job's
     /// group shows its chips (design plate 01).
     var artifactsByTurn: [String: [ArtifactItem]] = [:]
@@ -394,7 +397,12 @@ struct MessageTimelineView: View {
     private func rowView(_ row: ConsoleRow, workdir: String?) -> some View {
         switch row {
         case .message(let message):
-            MessageRowView(message: message, workdir: workdir, onOpenFile: onOpenFile)
+            MessageRowView(
+                message: message,
+                workdir: workdir,
+                onOpenFile: onOpenFile,
+                onOpenWebLink: onOpenWebLink
+            )
         case .live(let live):
             LiveMessageRowView(live: live)
         case .tool(let tool):
@@ -501,6 +509,8 @@ struct MessageRowView: View {
     /// The owning turn's workdir, so message file links resolve against it.
     let workdir: String?
     let onOpenFile: (FileOpenAction) -> Void
+    /// One `http`/`https` link to open in the in-app web container.
+    var onOpenWebLink: ((URL) -> Void)? = nil
 
     var body: some View {
         switch message.role {
@@ -531,7 +541,12 @@ struct MessageRowView: View {
                     .textSelection(.enabled)
             }
         default:
-            MarkdownMessageText(text: message.text, workdir: workdir, onOpenFile: onOpenFile)
+            MarkdownMessageText(
+                text: message.text,
+                workdir: workdir,
+                onOpenFile: onOpenFile,
+                onOpenWebLink: onOpenWebLink
+            )
         }
     }
 
@@ -556,11 +571,13 @@ struct MessageRowView: View {
 
 /// Assistant text with its markdown interpreted. File-shaped links (`/abs`,
 /// `~/home`, `file://` — api.md §13.4) are intercepted and pushed as content
-/// pages; every other link keeps the system behavior.
+/// pages; `http`/`https` links open the in-app web container (design
+/// §4.4); every other link keeps the system behavior.
 struct MarkdownMessageText: View {
     let text: String
     let workdir: String?
     let onOpenFile: (FileOpenAction) -> Void
+    var onOpenWebLink: ((URL) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -579,6 +596,10 @@ struct MarkdownMessageText: View {
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileTargets.filePathFromHref(url.absoluteString) {
                 onOpenFile(.absolutePath(path, workdir: workdir))
+                return .handled
+            }
+            if WebLinkRouter.opensInApp(url), let onOpenWebLink {
+                onOpenWebLink(url)
                 return .handled
             }
             return .systemAction

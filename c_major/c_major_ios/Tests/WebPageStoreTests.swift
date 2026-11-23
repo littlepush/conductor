@@ -1,0 +1,289 @@
+import CoreGraphics
+import XCTest
+@testable import c_major_ios
+
+/// The in-app web pages (design §4.4, §6.1 `webPages`): opening and
+/// switching multiple pages, collapse/restore transitions, the load-state
+/// events, retry, and the floating button placement. The tests exercise
+/// the store's state transitions only — no `WKWebView` instances are
+/// created.
+@MainActor
+final class WebPageStoreTests: XCTestCase {
+    private let aURL = URL(string: "https://example.org/a")!
+    private let bURL = URL(string: "https://example.org/b")!
+
+    // MARK: - Opening
+
+    func testOpenCreatesPageActivatesAndExpands() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+
+        XCTAssertEqual(store.pages.count, 1)
+        XCTAssertEqual(store.pages[0].url, aURL)
+        XCTAssertEqual(store.activePageID, store.pages[0].id)
+        XCTAssertFalse(store.isCollapsed)
+    }
+
+    func testSecondLinkAppendsAndActivatesWithoutReplacingTheFirst() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let firstID = store.pages[0].id
+        store.open(url: bURL)
+
+        XCTAssertEqual(store.pages.count, 2, "a new link must not silently overwrite an open page")
+        XCTAssertEqual(store.pages[0].id, firstID)
+        XCTAssertEqual(store.activePageID, store.pages[1].id)
+    }
+
+    func testOpeningTheSameURLReactivatesTheExistingPage() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        store.open(url: bURL)
+        store.activate(id: store.pages[0].id)
+        store.open(url: aURL)
+
+        XCTAssertEqual(store.pages.count, 2, "the same URL must not open a duplicate page")
+        XCTAssertEqual(store.activePageID, store.pages[0].id)
+        XCTAssertFalse(store.isCollapsed)
+    }
+
+    // MARK: - Closing and switching
+
+    func testClosingTheActivePageActivatesTheMostRecentRemainingOne() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        store.open(url: bURL)
+        let aID = store.pages[0].id
+        let bID = store.pages[1].id
+
+        store.close(id: bID)
+        XCTAssertEqual(store.activePageID, aID)
+        XCTAssertEqual(store.pages.count, 1)
+    }
+
+    func testClosingTheLastPageLeavesNoActivePageOrButton() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let aID = store.pages[0].id
+
+        store.close(id: aID)
+        XCTAssertTrue(store.pages.isEmpty)
+        XCTAssertNil(store.activePageID)
+        XCTAssertFalse(store.isCollapsed, "no pages means no floating button either")
+    }
+
+    func testClosingAnInactivePageKeepsTheActiveOne() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        store.open(url: bURL)
+        let bID = store.pages[1].id
+
+        store.close(id: store.pages[0].id)
+        XCTAssertEqual(store.activePageID, bID)
+    }
+
+    // MARK: - Collapse and restore
+
+    func testCollapseKeepsTheActivePageAndExpandRestoresIt() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let aID = store.pages[0].id
+
+        store.collapse()
+        XCTAssertTrue(store.isCollapsed)
+        XCTAssertEqual(store.activePageID, aID, "the button must restore the same page")
+
+        store.expand()
+        XCTAssertFalse(store.isCollapsed)
+        XCTAssertEqual(store.activePageID, aID)
+    }
+
+    func testCollapseWithoutPagesIsANoop() {
+        let store = WebPageStore()
+        store.collapse()
+        XCTAssertFalse(store.isCollapsed)
+    }
+
+    func testActivatingAWhileCollapsedExpandsIt() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        store.open(url: bURL)
+        let aID = store.pages[0].id
+        store.collapse()
+
+        store.activate(id: aID)
+        XCTAssertFalse(store.isCollapsed)
+        XCTAssertEqual(store.activePageID, aID)
+    }
+
+    // MARK: - Load-state events
+
+    func testEventsTrackLoadingTitleAndError() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+
+        store.handleEvent(.started, pageID: id)
+        XCTAssertTrue(store.pages[0].isLoading)
+
+        store.handleEvent(.committed(url: bURL, title: "Example"), pageID: id)
+        XCTAssertFalse(store.pages[0].isLoading)
+        XCTAssertEqual(store.pages[0].url, bURL, "following a link inside the page updates its URL")
+        XCTAssertEqual(store.pages[0].title, "Example")
+
+        store.handleEvent(.finished(title: "Example — full title"), pageID: id)
+        XCTAssertEqual(store.pages[0].title, "Example — full title")
+
+        store.handleEvent(.failed(message: "offline"), pageID: id)
+        XCTAssertFalse(store.pages[0].isLoading)
+        XCTAssertEqual(store.pages[0].errorMessage, "offline")
+    }
+
+    func testRetryClearsTheErrorAndBumpsTheToken() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+        store.handleEvent(.failed(message: "certificate error"), pageID: id)
+        let tokenBefore = store.pages[0].reloadToken
+
+        store.retryActive()
+        XCTAssertNil(store.pages[0].errorMessage)
+        XCTAssertEqual(store.pages[0].reloadToken, tokenBefore + 1)
+    }
+
+    func testEventsForClosedPagesAreDropped() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+        store.close(id: id)
+
+        // Must not crash or resurrect state for the closed page.
+        store.handleEvent(.started, pageID: id)
+        store.handleEvent(.failed(message: "late failure"), pageID: id)
+        XCTAssertTrue(store.pages.isEmpty)
+    }
+
+    // MARK: - Floating button placement
+
+    func testFirstPlacementUsesTheDefaultSpot() {
+        let store = WebPageStore()
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+
+        store.placeFloatingButtonIfNeeded(in: bounds)
+        let placed = store.floatingButtonPoint
+        XCTAssertNotNil(placed)
+        XCTAssertEqual(
+            placed!, FloatingButtonLayout.defaultPoint(in: bounds),
+            "the first collapse places the button on its default edge spot"
+        )
+    }
+
+    func testExistingPositionSurvivesPlacementCalls() {
+        let store = WebPageStore()
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        // A spot the button could already be resting on (right edge).
+        store.floatingButtonPoint = CGPoint(x: 370, y: 500)
+
+        store.placeFloatingButtonIfNeeded(in: bounds)
+        XCTAssertEqual(store.floatingButtonPoint, CGPoint(x: 370, y: 500))
+    }
+
+    func testRotationReclampsIntoTheNewSafeArea() {
+        let store = WebPageStore()
+        let portrait = CGRect(x: 0, y: 0, width: 400, height: 800)
+        store.placeFloatingButtonIfNeeded(in: portrait)
+        store.floatingButtonPoint = CGPoint(x: 392, y: 750)
+
+        let landscape = CGRect(x: 0, y: 0, width: 800, height: 400)
+        store.reclampFloatingButton(in: landscape)
+        let reclamped = store.floatingButtonPoint!
+        XCTAssertTrue(landscape.contains(reclamped), "the button must stay inside the rotated bounds")
+        // Still hugging one of the vertical edges, within a button's
+        // width of it.
+        let toLeft = abs(reclamped.x - (landscape.minX + FloatingButtonLayout.side / 2))
+        let toRight = abs(reclamped.x - (landscape.maxX - FloatingButtonLayout.side / 2))
+        XCTAssertLessThanOrEqual(min(toLeft, toRight), FloatingButtonLayout.side)
+    }
+
+    // MARK: - Active page helper
+
+    func testActivePageReturnsTheCurrentState() {
+        let store = WebPageStore()
+        XCTAssertNil(store.activePage)
+        store.open(url: aURL)
+        XCTAssertEqual(store.activePage?.url, aURL)
+    }
+}
+
+/// Which tapped message links open in-app (design §4.4): only
+/// `http`/`https` — file paths and other schemes keep their own handling.
+final class WebLinkRouterTests: XCTestCase {
+    func testHTTPOpensInApp() {
+        XCTAssertTrue(WebLinkRouter.opensInApp(URL(string: "http://example.org/x")!))
+    }
+
+    func testHTTPSOpensInApp() {
+        XCTAssertTrue(WebLinkRouter.opensInApp(URL(string: "https://example.org/x")!))
+    }
+
+    func testOtherSchemesKeepTheSystemBehavior() {
+        XCTAssertFalse(WebLinkRouter.opensInApp(URL(string: "file:///tmp/x.md")!))
+        XCTAssertFalse(WebLinkRouter.opensInApp(URL(string: "mailto:a@example.org")!))
+        XCTAssertFalse(WebLinkRouter.opensInApp(URL(string: "ftp://example.org/x")!))
+    }
+}
+
+/// The floating button geometry (design §4.4): drags stay inside the safe
+/// area, the button settles on the nearest vertical edge, and the default
+/// spot clears the top bar.
+final class FloatingButtonLayoutTests: XCTestCase {
+    private let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+
+    func testClampPullsOvershootingDragsBackInside() {
+        let outside = CGPoint(x: -50, y: 850)
+        let clamped = FloatingButtonLayout.clamp(point: outside, in: bounds)
+        XCTAssertTrue(bounds.insetBy(dx: -FloatingButtonLayout.side / 2, dy: -FloatingButtonLayout.side / 2)
+            .contains(clamped))
+        XCTAssertLessThanOrEqual(clamped.y, bounds.maxY - FloatingButtonLayout.side / 2)
+        XCTAssertGreaterThanOrEqual(clamped.x, FloatingButtonLayout.side / 2)
+    }
+
+    func testSnapGoesToTheNearestVerticalEdge() {
+        let nearLeft = FloatingButtonLayout.snapped(point: CGPoint(x: 60, y: 300), in: bounds)
+        XCTAssertEqual(nearLeft.x, FloatingButtonLayout.side / 2 + FloatingButtonLayout.edgePadding)
+        XCTAssertEqual(nearLeft.y, 300, "the vertical position the user dragged is kept")
+
+        let nearRight = FloatingButtonLayout.snapped(point: CGPoint(x: 340, y: 300), in: bounds)
+        XCTAssertEqual(nearRight.x, bounds.maxX - FloatingButtonLayout.side / 2 - FloatingButtonLayout.edgePadding)
+    }
+
+    func testDefaultPointSitsOnTheRightEdgeBelowTheTop() {
+        let point = FloatingButtonLayout.defaultPoint(in: bounds)
+        XCTAssertEqual(point.x, bounds.maxX - FloatingButtonLayout.side / 2 - FloatingButtonLayout.edgePadding)
+        XCTAssertGreaterThan(point.y, bounds.minY + FloatingButtonLayout.side)
+        XCTAssertLessThan(point.y, bounds.maxY - FloatingButtonLayout.side)
+    }
+
+    func testReclampAfterRotationStaysInsideAndNearTheEdge() {
+        let before = FloatingButtonLayout.defaultPoint(in: bounds)
+        let rotated = CGRect(x: 0, y: 0, width: 800, height: 400)
+        let after = FloatingButtonLayout.reclamped(point: before, in: rotated)
+
+        XCTAssertTrue(rotated.contains(after))
+        // Still hugging the nearest vertical edge of the new bounds,
+        // within one button's width of it — the old right-edge spot is
+        // nearest to the left edge in a much wider window.
+        let distanceToLeft = abs(after.x - (rotated.minX + FloatingButtonLayout.side / 2))
+        let distanceToRight = abs(after.x - (rotated.maxX - FloatingButtonLayout.side / 2))
+        XCTAssertLessThanOrEqual(min(distanceToLeft, distanceToRight), FloatingButtonLayout.side)
+    }
+
+    func testSnapInADegenerateContainerKeepsThePointCentered() {
+        // A container narrower than the button itself must not produce
+        // NaN or a crash.
+        let tiny = CGRect(x: 0, y: 0, width: 20, height: 600)
+        let point = FloatingButtonLayout.snapped(point: CGPoint(x: 10, y: 300), in: tiny)
+        XCTAssertEqual(point.x, tiny.midX)
+        XCTAssertTrue(tiny.contains(point))
+    }
+}

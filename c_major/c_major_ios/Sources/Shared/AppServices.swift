@@ -12,17 +12,22 @@ final class AppServices: ObservableObject {
     let uploader: AttachmentUploader
     /// Device-wide appearance and bar-collapse state for the iPad shell.
     let padPreferences: PadPreferencesStore
+    /// The in-app web pages (design §4.4): one store for the app's
+    /// lifetime, shown by the window-root overlay on both devices.
+    let webPages: WebPageStore
 
     init(
         manager: ConnectionManager,
         draftStore: DraftStore,
         uploader: AttachmentUploader,
-        padPreferences: PadPreferencesStore
+        padPreferences: PadPreferencesStore,
+        webPages: WebPageStore
     ) {
         self.manager = manager
         self.draftStore = draftStore
         self.uploader = uploader
         self.padPreferences = padPreferences
+        self.webPages = webPages
     }
 
     static func standard() -> AppServices {
@@ -30,7 +35,8 @@ final class AppServices: ObservableObject {
             manager: ConnectionManager.standard(),
             draftStore: DraftStore(),
             uploader: AttachmentUploader(),
-            padPreferences: PadPreferencesStore()
+            padPreferences: PadPreferencesStore(),
+            webPages: WebPageStore()
         )
     }
 }
