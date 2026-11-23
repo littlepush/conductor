@@ -17,7 +17,13 @@ import asyncio
 from aiohttp import web
 
 from conductor_service.api.common import bearer_token, peer_ip, subject_email
-from conductor_service.errors import bad_request, parse_json_body, too_many_requests, unauthorized
+from conductor_service.errors import (
+    bad_request,
+    ensure_no_request_fields,
+    parse_json_body,
+    too_many_requests,
+    unauthorized,
+)
 from conductor_service.ids import SECONDS_PER_DAY, format_epoch, now_epoch, now_ts
 from conductor_service.keys import KEY_RATE_LIMITER, KEY_STORE
 from conductor_service.security import (
@@ -76,6 +82,9 @@ async def handle_create_app_token(request: web.Request) -> web.Response:
 
 async def handle_delete_current_app_token(request: web.Request) -> web.Response:
     """DELETE /api/conductor/app-tokens/current: revoke the bearer token in the request."""
+    reject = await ensure_no_request_fields(request)
+    if reject is not None:
+        return reject
     token = bearer_token(request)
     if not token:
         return unauthorized()

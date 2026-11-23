@@ -29,7 +29,13 @@ from conductor_service.api.common import (
     session_token,
     subject_email,
 )
-from conductor_service.errors import bad_request, parse_json_body, too_many_requests, unauthorized
+from conductor_service.errors import (
+    bad_request,
+    ensure_no_request_fields,
+    parse_json_body,
+    too_many_requests,
+    unauthorized,
+)
 from conductor_service.ids import SECONDS_PER_DAY, format_epoch, new_uuid, now_epoch, now_ts
 from conductor_service.keys import KEY_RATE_LIMITER, KEY_STORE
 from conductor_service.security import (
@@ -104,6 +110,9 @@ async def handle_login(request: web.Request) -> web.Response:
 
 async def handle_logout(request: web.Request) -> web.Response:
     """POST /api/conductor/logout: invalidate the current session and expire the cookie."""
+    reject = await ensure_no_request_fields(request)
+    if reject is not None:
+        return reject
     token = session_token(request)
     if not token:
         return unauthorized()
@@ -118,6 +127,9 @@ async def handle_logout(request: web.Request) -> web.Response:
 
 async def handle_me(request: web.Request) -> web.Response:
     """GET /api/conductor/me: the authenticated account (session cookie or iOS bearer)."""
+    reject = await ensure_no_request_fields(request)
+    if reject is not None:
+        return reject
     user = await current_web_or_bearer_user(request)
     if user is None:
         return unauthorized()

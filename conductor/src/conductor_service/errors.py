@@ -103,3 +103,18 @@ async def parse_json_body(request: web.Request, fields: Mapping[str, type]) -> d
         if key not in body or not isinstance(body[key], expected_type):
             return None
     return body
+
+
+async def ensure_no_request_fields(request: web.Request) -> web.Response | None:
+    """The body guard for the endpoints that define no request fields (design doc §6).
+
+    §6: unlisted fields are not accepted, and these endpoints list none — so
+    an attached body is only acceptable as an empty JSON object; any field in
+    it (or a payload that is not a JSON object) answers 400. A request
+    without a body passes; the handler continues when None is returned.
+    """
+    if not request.body_exists:
+        return None
+    if await parse_json_body(request, {}) is None:
+        return bad_request("this endpoint accepts no request fields")
+    return None

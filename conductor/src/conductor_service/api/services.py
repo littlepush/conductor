@@ -23,12 +23,15 @@ from conductor_service.api.common import (
     current_web_user,
     service_urls,
 )
-from conductor_service.errors import not_found, unauthorized
+from conductor_service.errors import ensure_no_request_fields, not_found, unauthorized
 from conductor_service.keys import KEY_CONFIG, KEY_PRESENCE, KEY_STORE
 
 
 async def handle_list_services(request: web.Request) -> web.Response:
     """GET /api/conductor/services: the account's services with their live status."""
+    reject = await ensure_no_request_fields(request)
+    if reject is not None:
+        return reject
     user = await current_web_or_bearer_user(request)
     if user is None:
         return unauthorized()
@@ -53,6 +56,9 @@ async def handle_list_services(request: web.Request) -> web.Response:
 
 async def handle_delete_device(request: web.Request) -> web.Response:
     """DELETE /api/conductor/devices/{device_id}: remove the device and its service."""
+    reject = await ensure_no_request_fields(request)
+    if reject is not None:
+        return reject
     device_id = request.match_info["device_id"]
     store = request.app[KEY_STORE]
 
