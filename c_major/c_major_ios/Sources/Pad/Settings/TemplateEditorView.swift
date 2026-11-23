@@ -431,17 +431,13 @@ struct TemplateInspector: View {
                     validityKey: "num-template-timeout_seconds",
                     title: "Timeout seconds",
                     text: model.templateNumber("timeout_seconds").map { String(format: "%g", $0) } ?? ""
-                ) {
-                    model.setTemplateNumber("timeout_seconds", fromText: $0)
-                }
+                )
                 GlassNumberField(
                     model: model,
                     validityKey: "num-template-max_parallel",
                     title: "Max parallel jobs",
                     text: model.templateNumber("max_parallel").map { String(format: "%g", $0) } ?? ""
-                ) {
-                    model.setTemplateNumber("max_parallel", fromText: $0)
-                }
+                )
             }
             HStack(alignment: .top, spacing: 16) {
                 GlassNumberField(
@@ -449,9 +445,7 @@ struct TemplateInspector: View {
                     validityKey: "num-template-max_resume_depth",
                     title: "Max resume depth",
                     text: model.templateNumber("max_resume_depth").map { String(format: "%g", $0) } ?? ""
-                ) {
-                    model.setTemplateNumber("max_resume_depth", fromText: $0)
-                }
+                )
                 GlassField(title: "Final reply artifact") {
                     TextField("artifact key (optional)", text: Binding(
                         get: {
@@ -539,54 +533,41 @@ private struct AddDeclaredInput: View {
     @Environment(\.skinPalette) private var palette
 }
 
-/// A numeric field in the Glass container. Every change writes through to
-/// the model (the setters keep the previous value for non-numeric text),
-/// and text that cannot be parsed is reported as pending-invalid so it
-/// blocks Save and Close instead of being silently ignored.
+/// A numeric field in the Glass container. The text lives in the model's
+/// pending store under the field's key (it survives tab and step
+/// switches): writable text commits as it is typed, unparsable text
+/// blocks Save and Close until fixed.
 struct GlassNumberField: View {
     @ObservedObject var model: TemplateEditorModel
-    /// This field's identity in the model's pending-invalid registry.
+    /// This field's identity in the model's pending store.
     let validityKey: String
     let title: String
-    @State var text: String
-    let onCommit: (String) -> Void
+    /// The value shown when no pending draft exists for the field.
+    let fallbackText: String
 
     init(
         model: TemplateEditorModel,
         validityKey: String,
         title: String,
-        text: String,
-        onCommit: @escaping (String) -> Void
+        text: String
     ) {
         self.model = model
         self.validityKey = validityKey
         self.title = title
-        _text = State(initialValue: text)
-        self.onCommit = onCommit
-    }
-
-    /// Whether the current text is writable: empty clears the field, so it
-    /// counts as writable too.
-    private var textIsWritable: Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty || Double(trimmed) != nil
+        self.fallbackText = text
     }
 
     var body: some View {
         GlassField(title: title) {
-            TextField("—", text: $text)
-                .font(.system(size: 14, design: .monospaced))
-                .textFieldStyle(.plain)
-                .onSubmit { onCommit(text) }
-                .onChange(of: text) { newValue in
-                    onCommit(newValue)
-                    model.setFieldValidity(validityKey, !textIsWritable)
-                }
-        }
-        .onDisappear {
-            // The field is gone: its draft cannot survive anywhere, so it
-            // must not keep blocking.
-            model.setFieldValidity(validityKey, false)
+            TextField(
+                "—",
+                text: Binding(
+                    get: { model.pendingEditorText(for: validityKey) ?? fallbackText },
+                    set: { model.setPendingEditorText(validityKey, $0) }
+                )
+            )
+            .font(.system(size: 14, design: .monospaced))
+            .textFieldStyle(.plain)
         }
     }
 }
@@ -698,9 +679,7 @@ struct StepInspector: View {
                     validityKey: "num-step-\(stepID)-timeout_seconds",
                     title: "Timeout seconds",
                     text: model.stepNumber(stepID, "timeout_seconds").map { String(format: "%g", $0) } ?? ""
-                ) {
-                    model.setStepNumber(stepID, "timeout_seconds", fromText: $0)
-                }
+                )
                 GlassField(title: "On human request") {
                     Picker("Policy", selection: Binding(
                         get: { model.stepField(stepID, "on_human_request") ?? "pause" },

@@ -176,12 +176,17 @@ final class DraftStore: ObservableObject {
     /// caller reports it instead of a cleared state: a failed file write
     /// leaves the drafts visible, and a failed attachment removal leaves
     /// the files on this device (review: leftovers never read as success).
+    /// A missing attachments directory is not a failure — a device that
+    /// never added attachments (or cleared them before) clears cleanly.
     /// Connection records and credentials are untouched — they belong to
     /// the connection store.
     func clearAll() throws {
         let updated: [String: Draft] = [:]
         try persist(updated)
         drafts = updated
+        guard FileManager.default.fileExists(atPath: attachmentsRoot.path) else {
+            return
+        }
         do {
             try FileManager.default.removeItem(at: attachmentsRoot)
         } catch {

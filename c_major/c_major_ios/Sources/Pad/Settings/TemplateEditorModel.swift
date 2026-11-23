@@ -387,34 +387,32 @@ final class TemplateEditorModel: ObservableObject {
         pendingEditorTexts[key]
     }
 
-    /// Stores one editor's current text. Rule conditions commit as they
-    /// are typed; the outputs and whole-step shapes commit on flush so the
-    /// text field is never rewritten under the typing cursor.
+    /// Stores one editor's current text. Rule conditions and numeric
+    /// fields commit as they are typed; the outputs and whole-step shapes
+    /// commit on flush so the text field is never rewritten under the
+    /// typing cursor.
     func setPendingEditorText(_ key: String, _ text: String) {
         pendingEditorTexts[key] = text
         if key.hasPrefix("rule-"), commitRuleCondition(key: key, text: text) {
             pendingEditorTexts[key] = nil
         }
+        if key.hasPrefix("num-"), commitNumberField(key: key, text: text) {
+            pendingEditorTexts[key] = nil
+        }
         refreshInvalidPendingEditors()
     }
 
-    /// Registers or clears a numeric field's pending-validity flag: the
-    /// field reports invalid while its text cannot be parsed, and clears
-    /// when the text is fixed or the field goes away.
-    func setFieldValidity(_ key: String, _ invalid: Bool) {
-        if invalid {
-            invalidPendingEditors.insert(key)
-        } else {
-            invalidPendingEditors.remove(key)
-        }
-    }
-
     /// Whether one stored editor text can currently be written to the
-    /// document. A rule key whose rule no longer exists drops its draft.
+    /// document.
     private func pendingEditorCommittable(key: String, text: String) -> Bool {
         if key.hasPrefix("rule-") {
             guard ruleIndex(of: key) != nil else { return false }
             return Self.conditionIsCommittable(text)
+        }
+        if key.hasPrefix("num-") {
+            guard numberFieldTargetExists(key) else { return false }
+            let trimmed = text.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty || Double(trimmed) != nil
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = TemplateEditorModel.parseJSON(trimmed) else { return false }
@@ -437,11 +435,50 @@ final class TemplateEditorModel: ObservableObject {
                 pendingEditorTexts[key] = nil
                 continue
             }
+            if key.hasPrefix("num-"), !numberFieldTargetExists(key) {
+                // The field's step is gone; its draft has no target.
+                pendingEditorTexts[key] = nil
+                continue
+            }
             if !pendingEditorCommittable(key: key, text: text) {
                 invalid.insert(key)
             }
         }
         invalidPendingEditors = invalid
+    }
+
+    /// Whether a numeric field's key still points at a writable target
+    /// (template fields always do; step fields need their step).
+    private func numberFieldTargetExists(_ key: String) -> Bool {
+        if key.hasPrefix("num-template-") {
+            return true
+        }
+        guard key.hasPrefix("num-step-") else { return false }
+        let remainder = key.dropFirst("num-step-".count)
+        guard let lastDash = remainder.lastIndex(of: "-") else { return false }
+        let stepID = String(remainder[..<lastDash])
+        return step(stepID) != nil
+    }
+
+    /// Writes one numeric field from its pending text. Returns false for
+    /// text that cannot be parsed or a target that is gone — the text
+    /// then stays pending.
+    private func commitNumberField(key: String, text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard trimmed.isEmpty || Double(trimmed) != nil else { return false }
+        if key.hasPrefix("num-template-") {
+            let field = String(key.dropFirst("num-template-".count))
+            setTemplateNumber(field, fromText: text)
+            return true
+        }
+        guard key.hasPrefix("num-step-") else { return false }
+        let remainder = key.dropFirst("num-step-".count)
+        guard let lastDash = remainder.lastIndex(of: "-") else { return false }
+        let stepID = String(remainder[..<lastDash])
+        let field = String(remainder[remainder.index(after: lastDash)...])
+        guard step(stepID) != nil else { return false }
+        setStepNumber(stepID, field, fromText: text)
+        return true
     }
 
     /// Commits one stored editor text if its shape can take it. Returns
@@ -452,6 +489,8 @@ final class TemplateEditorModel: ObservableObject {
         var committed = false
         if key.hasPrefix("rule-") {
             committed = commitRuleCondition(key: key, text: text)
+        } else if key.hasPrefix("num-") {
+            committed = commitNumberField(key: key, text: text)
         } else if key.hasPrefix("outputs-") {
             let stepID = String(key.dropFirst("outputs-".count))
             if let parsed = TemplateEditorModel.parseJSON(text),
@@ -462,9 +501,19 @@ final class TemplateEditorModel: ObservableObject {
         } else if key.hasPrefix("raw-") {
             let stepID = String(key.dropFirst("raw-".count))
             if let parsed = TemplateEditorModel.parseJSON(text),
-               case .object(let map) = parsed,
+               case .object(var map) = parsed,
                var stepsMap = body.objectValue?["steps"]?.objectValue,
                stepsMap[stepID] != nil {
+                // A pending outputs draft for the same step was typed after
+                // this snapshot was read: fold it in, so the snapshot write
+                // cannot undo it (review: both edits must survive one save).
+                let outputsKey = "outputs-\(stepID)"
+                if let outputsText = pendingEditorTexts[outputsKey],
+                   let outputsParsed = TemplateEditorModel.parseJSON(outputsText),
+                   case .array = outputsParsed {
+                    map["outputs"] = outputsParsed
+                    pendingEditorTexts[outputsKey] = nil
+                }
                 stepsMap[stepID] = .object(map)
                 setTemplateField("steps", to: .object(stepsMap))
                 committed = true
@@ -479,9 +528,15 @@ final class TemplateEditorModel: ObservableObject {
 
     /// Commits every stored editor text its shape can take, so a save
     /// sends what the user typed. Text that cannot be written stays stored
-    /// and keeps the Save guard on.
+    /// and keeps the Save guard on. Whole-step snapshots flush first:
+    /// they fold the same step's pending outputs draft in, and a later
+    /// outputs write would otherwise be overwritten by the older
+    /// snapshot.
     func flushPendingEditors() {
-        for key in pendingEditorTexts.keys.sorted() {
+        for key in pendingEditorTexts.keys.sorted() where key.hasPrefix("raw-") {
+            flushPendingEditor(key)
+        }
+        for key in pendingEditorTexts.keys.sorted() where !key.hasPrefix("raw-") {
             flushPendingEditor(key)
         }
     }
@@ -574,11 +629,21 @@ final class TemplateEditorModel: ObservableObject {
         refreshInvalidPendingEditors()
     }
 
+    /// Drops a stale whole-step draft of one step.
+    private func dropStaleRawDraft(stepID: String) {
+        guard pendingEditorTexts["raw-\(stepID)"] != nil else { return }
+        pendingEditorTexts["raw-\(stepID)"] = nil
+        refreshInvalidPendingEditors()
+    }
+
     /// Drops the pending editor drafts of one step (its editors are gone).
     private func dropPendingEditors(ofStep stepID: String) {
         pendingEditorTexts["raw-\(stepID)"] = nil
         pendingEditorTexts["outputs-\(stepID)"] = nil
         for key in pendingEditorTexts.keys where key.hasPrefix("rule-\(stepID)-") {
+            pendingEditorTexts[key] = nil
+        }
+        for key in pendingEditorTexts.keys where key.hasPrefix("num-step-\(stepID)-") {
             pendingEditorTexts[key] = nil
         }
         refreshInvalidPendingEditors()
@@ -646,7 +711,10 @@ extension TemplateEditorModel {
     }
 
     /// Writes one field on one step. The step and the steps map must exist
-    /// (the editor only writes onto loaded bodies).
+    /// (the editor only writes onto loaded bodies). A pending whole-step
+    /// draft of this step was captured before the write and is stale now —
+    /// it is dropped, so a later flush cannot undo the newer structured
+    /// change; the editor re-reads the document when it next appears.
     func setStepField(_ stepID: String, _ key: String, to value: JSONValue?) {
         guard var stepsMap = body.objectValue?["steps"]?.objectValue,
               var stepMap = stepsMap[stepID]?.objectValue else {
@@ -659,6 +727,7 @@ extension TemplateEditorModel {
         }
         stepsMap[stepID] = .object(stepMap)
         setTemplateField("steps", to: .object(stepsMap))
+        dropStaleRawDraft(stepID: stepID)
     }
 
     func setStepNumber(_ stepID: String, _ key: String, fromText text: String) {
@@ -705,7 +774,8 @@ extension TemplateEditorModel {
         step(stepID)?.objectValue?["routing"]?.arrayValue ?? []
     }
 
-    /// Replaces the whole routing list of one step.
+    /// Replaces the whole routing list of one step (a structured write, so
+    /// a stale whole-step draft of the step is dropped, see setStepField).
     func setRoutingRules(_ stepID: String, rules: [JSONValue]) {
         setStepField(stepID, "routing", to: rules.isEmpty ? nil : .array(rules))
     }

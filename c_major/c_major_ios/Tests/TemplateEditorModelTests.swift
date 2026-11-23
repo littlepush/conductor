@@ -520,23 +520,27 @@ final class TemplateEditorModelTests: XCTestCase {
     }
 
     /// A numeric field's unparsable text blocks the save and the close
-    /// guard until cleared (review: invalid numbers must not be silently
-    /// ignored).
-    func testInvalidNumberFieldBlocksSave() async {
+    /// guard until fixed, and the draft survives (it lives in the model's
+    /// pending store like the JSON editors' text).
+    func testInvalidNumberFieldBlocksSaveAndSurvives() async {
         let model = makeModel(record: makeRecord())
         MockURLProtocol.handler = { _ in
             XCTFail("the save must be refused before any request")
             let response = HTTPURLResponse(url: URL(string: "http://x")!, statusCode: 500, httpVersion: nil, headerFields: [:])!
             return (response, Data())
         }
-        model.setFieldValidity("num-template-timeout_seconds", true)
+        model.setPendingEditorText("num-template-timeout_seconds", "abc")
+        XCTAssertEqual(model.pendingEditorText(for: "num-template-timeout_seconds"), "abc", "the draft survives in the store")
+        XCTAssertTrue(model.invalidPendingEditors.contains("num-template-timeout_seconds"))
         let saved = await model.save()
         XCTAssertFalse(saved)
         XCTAssertNotNil(model.saveFailure)
 
-        // Fixing the field releases the guard and the save goes through.
-        model.setFieldValidity("num-template-timeout_seconds", false)
-        XCTAssertFalse(model.invalidPendingEditors.contains("num-template-timeout_seconds"))
+        // Fixing the field commits immediately and releases the guard.
+        model.setPendingEditorText("num-template-timeout_seconds", "120")
+        XCTAssertNil(model.pendingEditorText(for: "num-template-timeout_seconds"))
+        XCTAssertEqual(model.templateNumber("timeout_seconds"), 120)
+        XCTAssertTrue(model.invalidPendingEditors.isEmpty)
         MockURLProtocol.handler = MockURLProtocol.jsonHandler(
             for: "/api/templates/save",
             status: 200,
@@ -545,6 +549,64 @@ final class TemplateEditorModelTests: XCTestCase {
         let savedAgain = await model.save()
         XCTAssertTrue(savedAgain)
         XCTAssertNil(model.saveFailure)
+    }
+
+    /// Editing a JSON editor must not release a numeric field's guard:
+    /// the pending-invalid set is derived from the whole store, not
+    /// replaced per editor (review: the guard leaked on every JSON write).
+    func testJSONEditKeepsTheNumberGuard() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText("num-template-timeout_seconds", "abc")
+        XCTAssertTrue(model.invalidPendingEditors.contains("num-template-timeout_seconds"))
+        // An unwritable JSON draft is flagged; a JSON write must not drop
+        // the number flag.
+        model.setPendingEditorText("outputs-prepare", "{oops")
+        XCTAssertTrue(model.invalidPendingEditors.contains("outputs-prepare"))
+        XCTAssertTrue(
+            model.invalidPendingEditors.contains("num-template-timeout_seconds"),
+            "the outputs write refreshes the set without dropping the number flag"
+        )
+        // And the reverse: a number write does not drop the JSON flag.
+        model.setPendingEditorText("num-template-max_parallel", "not-a-number")
+        XCTAssertTrue(model.invalidPendingEditors.contains("outputs-prepare"))
+        XCTAssertTrue(model.invalidPendingEditors.contains("num-template-max_parallel"))
+    }
+
+    /// The flush folds the same step's pending outputs draft into the
+    /// whole-step snapshot, so both edits reach the document (review: the
+    /// raw snapshot must not overwrite the outputs edit).
+    func testFlushMergesOutputsIntoTheRawSnapshot() {
+        let model = makeModel(record: makeRecord())
+        // The raw snapshot was read before the outputs edit: it carries
+        // the original config and no outputs.
+        model.setPendingEditorText(
+            "raw-prepare",
+            #"{"type": "agent", "provider": "codex", "config": "Prepare.", "routing": [{"when": true, "to": "end"}]}"#
+        )
+        model.setPendingEditorText(
+            "outputs-prepare",
+            #"[{"name": "out", "format": {"type": "string"}, "consume": "once"}]"#
+        )
+        model.flushPendingEditors()
+        let step = model.step("prepare")
+        XCTAssertEqual(step?.objectValue?["outputs"]?.arrayValue?.count, 1, "the outputs draft survives the snapshot write")
+        XCTAssertEqual(step?.objectValue?["config"]?.stringValue, "Prepare.", "the snapshot's other fields land")
+        XCTAssertNil(model.pendingEditorText(for: "outputs-prepare"))
+        XCTAssertNil(model.pendingEditorText(for: "raw-prepare"))
+        XCTAssertTrue(model.invalidPendingEditors.isEmpty)
+    }
+
+    /// A structured write after a whole-step draft makes that draft stale:
+    /// it is dropped instead of overwriting the newer structured change.
+    func testStructuredWriteDropsTheStaleRawDraft() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText(
+            "raw-prepare",
+            #"{"type": "agent", "provider": "codex", "config": "Old text.", "routing": [{"when": true, "to": "end"}]}"#
+        )
+        model.setStepField("prepare", "config", to: .string("Newer structured text."))
+        XCTAssertNil(model.pendingEditorText(for: "raw-prepare"), "the stale snapshot draft is gone")
+        XCTAssertEqual(model.stepField("prepare", "config"), "Newer structured text.")
     }
 
     /// The explicit reload replaces the local document with the server's

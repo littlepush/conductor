@@ -82,6 +82,19 @@ final class DraftStoreTests: XCTestCase {
         )
     }
 
+    /// A device that never added attachments (or cleared them before) has
+    /// no attachments directory: clearing the drafts succeeds instead of
+    /// reporting a removal failure (review round 4).
+    func testClearAllSucceedsWithoutAttachmentsDirectory() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "no attachments here"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.attachmentsRootDirectory.path))
+        XCTAssertNoThrow(try store.clearAll())
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
     func testSaveAndReloadAcrossInstances() throws {
         let serverID = UUID()
         var draft = Draft()
