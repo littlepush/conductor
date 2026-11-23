@@ -84,11 +84,14 @@ final class SessionConsoleModel: ObservableObject {
     /// The scheduled clear of the "queued instruction started" line.
     private var queueStatusClearTask: Task<Void, Never>?
     private var withdrawnToastTask: Task<Void, Never>?
-    /// Turn ids with an artifact fetch in flight (one request per turn per
-    /// status change; the view re-invokes after the turn's status moves).
-    private var artifactFetchesInFlight: Set<String> = []
-    /// Which artifacts each turn was loaded for (turn id → turn status), so
-    /// a terminal transition refetches once and rerenders stay free.
+    /// Per-turn fetch generation: each load request bumps it, and a late
+    /// response only stores when its generation is still current — the
+    /// timeline's `.task(id:)` cancels the previous fetch when the key
+    /// changes, and the replacement must win (review finding: an in-flight
+    /// skip could leave a cancelled fetch's key unread forever).
+    private var artifactFetchGenerations: [String: Int] = [:]
+    /// Which artifacts each turn was loaded for (turn id → load key), so
+    /// unchanged turns stay free of repeat requests.
     private var artifactsLoadedFor: [String: String] = [:]
 
     /// Production wiring: REST client and WebSocket channel for one server.
@@ -703,29 +706,35 @@ final class SessionConsoleModel: ObservableObject {
     // MARK: - Artifacts
 
     /// The load key deciding whether a turn's artifacts need a refetch:
-    /// the turn status plus how many of its jobs have left the
+    /// the turn status, how many of its jobs have left the
     /// pending/running/waiting set (podium's nonterminal statuses plus the
-    /// wait state, api.md §4.2c). A long turn stays `running` while its
-    /// steps finish one by one — the finished-job count changes each time,
-    /// so artifacts written mid-turn surface without waiting for the turn
-    /// to end (review finding: keying on the status alone missed them).
+    /// wait state, api.md §4.2c), and the jobs' execution revisions. A long
+    /// turn stays `running` while its steps finish one by one — the
+    /// finished-job count changes each time — and a running job that writes
+    /// the same artifact again pushes a job frame with a larger
+    /// `execution_revision` (api.md §7: "记录写入推帧即修订号变大"), so
+    /// version bumps surface without waiting for the turn to end (review
+    /// findings: status alone missed mid-turn writes and rewrites).
     func artifactsLoadKey(for entry: TurnEntry) -> String {
         let finished = entry.jobs.filter {
             $0.status != "pending" && $0.status != "running" && $0.status != "waiting_human"
         }.count
-        return "\(entry.turn.status)|\(finished)"
+        let revisions = entry.jobs.reduce(0) { $0 + ($1.executionRevision ?? 0) }
+        return "\(entry.turn.status)|\(finished)|\(revisions)"
     }
 
     /// Loads a turn's artifacts once per load key (api.md §4.2c). The
     /// timeline calls this while rendering a turn section; a failed read
     /// leaves the previous value (usually none) and can retry on the next
-    /// key change.
+    /// key change. Concurrent calls are safe: each bumps the turn's
+    /// generation, and only the newest one stores — a cancelled or
+    /// superseded read never overwrites fresher data.
     func loadArtifactsIfStale(turnID: String, loadKey: String) async {
         guard artifactsLoadedFor[turnID] != loadKey else { return }
-        guard !artifactFetchesInFlight.contains(turnID) else { return }
-        artifactFetchesInFlight.insert(turnID)
-        defer { artifactFetchesInFlight.remove(turnID) }
+        artifactFetchGenerations[turnID, default: 0] += 1
+        let generation = artifactFetchGenerations[turnID] ?? 0
         if let items = try? await repository.artifacts(sessionID: sessionID, turnID: turnID) {
+            guard artifactFetchGenerations[turnID] == generation else { return }
             artifactsByTurn[turnID] = items
             artifactsLoadedFor[turnID] = loadKey
         }

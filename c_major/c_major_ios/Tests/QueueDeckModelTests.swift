@@ -265,7 +265,7 @@ final class QueueDeckModelTests: XCTestCase {
         model.stop()
     }
 
-    func testLoadKeyCountsFinishedJobs() throws {
+    func testLoadKeyCountsFinishedJobsAndRevisions() throws {
         let turnJSON = """
         {"turn_id": "tn_k", "session_id": "cs_1", "provider": null, "agent": null,
          "thought_level": null, "model": null, "workdir": "/tmp", "status": "running",
@@ -274,32 +274,42 @@ final class QueueDeckModelTests: XCTestCase {
          "usage": null, "response": null, "resumed_from": null, "wait_kind": null,
          "waiting_request": null, "steps_total": 2}
         """
-        func jobJSON(_ jobID: String, _ status: String) -> String {
-            """
+        func jobJSON(_ jobID: String, _ status: String, revision: Int?) -> String {
+            let revisionJSON = revision.map { ", \"execution_revision\": \($0)" } ?? ""
+            return """
             {"job_id": "\(jobID)", "turn_id": "tn_k", "session_id": "cs_1", "kind": "step",
              "step_id": "s1", "seq": 1, "provider": null, "agent": null, "status": "\(status)",
              "error_code": null, "error_message": null,
              "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
-             "wait_kind": null, "waiting_request": null, "step_type": "agent"}
+             "wait_kind": null, "waiting_request": null, "step_type": "agent",
+             "iteration": 1\(revisionJSON)}
             """
         }
-        func entry(_ jobs: [(String, String)]) -> TurnEntry {
+        func entry(_ jobs: [(String, String, Int?)]) -> TurnEntry {
             var turnEntry = TurnEntry(turn: Fixtures.turn(turnJSON))
-            turnEntry.jobs = jobs.map { Fixtures.job(jobJSON($0.0, $0.1)) }
+            turnEntry.jobs = jobs.map { Fixtures.job(jobJSON($0.0, $0.1, revision: $0.2)) }
             return turnEntry
         }
 
         let model = makeModel(transport: makeTransport())
-        let fresh = entry([("jb_1", "running"), ("jb_2", "pending")])
-        XCTAssertEqual(model.artifactsLoadKey(for: fresh), "running|0")
+        let fresh = entry([("jb_1", "running", nil), ("jb_2", "pending", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: fresh), "running|0|0")
         // A waiting job is not finished; the key stays put.
-        let waiting = entry([("jb_1", "waiting_human"), ("jb_2", "running")])
-        XCTAssertEqual(model.artifactsLoadKey(for: waiting), "running|0")
+        let waiting = entry([("jb_1", "waiting_human", 3), ("jb_2", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: waiting), "running|0|3")
         // Finished jobs move the key without a status change.
-        let one = entry([("jb_1", "completed"), ("jb_2", "running")])
-        XCTAssertEqual(model.artifactsLoadKey(for: one), "running|1")
-        let two = entry([("jb_1", "completed"), ("jb_2", "failed")])
-        XCTAssertEqual(model.artifactsLoadKey(for: two), "running|2")
+        let one = entry([("jb_1", "completed", 4), ("jb_2", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: one), "running|1|4")
+        let two = entry([("jb_1", "completed", 4), ("jb_2", "failed", 6)])
+        XCTAssertEqual(model.artifactsLoadKey(for: two), "running|2|10")
+        // A running job that progressed (record writes push job frames with
+        // a larger revision) moves the key too — same-job artifact rewrites
+        // surface (review finding).
+        let progressed = entry([("jb_1", "running", 4), ("jb_2", "pending", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: progressed), "running|0|4")
+        // Old servers omit the field entirely.
+        let legacy = entry([("jb_1", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: legacy), "running|0|0")
         model.stop()
     }
 }

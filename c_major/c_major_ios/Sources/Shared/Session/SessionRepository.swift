@@ -121,7 +121,7 @@ struct SessionRepository: Sendable {
     /// `GET /api/sessions/{sid}/turns/{tid}/jobs` — one page of the turn's
     /// step jobs.
     func jobPage(sessionID: String, turnID: String, limit: Int, offset: Int) async throws -> (items: [Job], total: Int) {
-        struct Paged: Codable {
+        struct Paged: Decodable {
             let items: [Job]
             let total: Int
         }

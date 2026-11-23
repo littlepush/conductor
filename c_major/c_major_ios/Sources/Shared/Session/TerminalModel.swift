@@ -189,9 +189,7 @@ final class TerminalModel: ObservableObject {
 
     // MARK: - Output pipeline
 
-    /// Text received since the last committed point. Held uncommitted while
-    /// a carriage return is open, because what it does depends on the next
-    /// control character — which can arrive in a later frame.
+    /// Text received since the last committed point.
     private var pendingLine = ""
     /// The start of the line an open carriage return is rewriting: text
     /// committed after it replaces the line from here. Nil = no carriage
@@ -205,7 +203,10 @@ final class TerminalModel: ObservableObject {
     /// The carriage-return state lives here, not per chunk: a frame can end
     /// right after `\r`, and the following frame decides what happens — a
     /// `\n` turns the pair into one line break, any other text rewrites the
-    /// line (review finding: per-chunk state broke split progress output).
+    /// line. Every chunk commits its text when it ends, so a stream that
+    /// pauses (or ends) right after a `\r` still shows what arrived —
+    /// nothing is held hostage by a missing control character (review
+    /// finding: held text could stay invisible until the next `\r`/`\n`).
     private func appendOutput(_ rawChunk: String) {
         for scalar in rawChunk.unicodeScalars {
             switch scalar {
@@ -220,11 +221,7 @@ final class TerminalModel: ObservableObject {
                 pendingLine.unicodeScalars.append(scalar)
             }
         }
-        // Plain text commits right away; text after an open carriage return
-        // stays held — its fate (rewrite or line break) is not decided yet.
-        if rewriteMark == nil {
-            commitPendingLine(newline: false)
-        }
+        commitPendingLine(newline: false)
     }
 
     /// The start index of the line the write cursor is on (after the last
@@ -235,15 +232,19 @@ final class TerminalModel: ObservableObject {
         return lineStart == NSNotFound ? 0 : lineStart + 1
     }
 
-    /// Commits the held text: an open rewrite first truncates the replaced
-    /// line (only when replacement text actually arrived — a bare `\r\n`
-    /// pair keeps the line), then the text and its line break append.
+    /// Commits the held text. An open rewrite resolves in one of three
+    /// ways: replacement text arrived (truncate the replaced line, then
+    /// append), a `\n` closed a bare `\r\n` pair (the line survives), or
+    /// the chunk ended right after `\r` (the mark stays open — the next
+    /// frame decides, and the line start is still where it was).
     private func commitPendingLine(newline: Bool) {
         if let mark = rewriteMark {
             if !pendingLine.isEmpty {
                 truncateFrom(mark)
+                rewriteMark = nil
+            } else if newline {
+                rewriteMark = nil
             }
-            rewriteMark = nil
         }
         if !pendingLine.isEmpty || newline {
             var chunk = pendingLine

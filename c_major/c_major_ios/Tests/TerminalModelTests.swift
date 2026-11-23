@@ -233,6 +233,27 @@ final class TerminalModelTests: XCTestCase {
         model.close()
     }
 
+    func testTextAfterCarriageReturnShowsWithoutWaitingForTheNextBreak() async throws {
+        // The stream pauses (or ends) right after "\rX": the chunk's text
+        // must already be visible — nothing is held hostage by a missing
+        // control character (review finding: a paused progress line stayed
+        // stale until the next \r or \n arrived).
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("progress 10%\r"),
+            outputFrame("progress 42%"),
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if model.attributedOutput.string.contains("42%") { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(model.attributedOutput.string, "progress 42%")
+        model.close()
+    }
+
     func testExitFrameAppendsTheInlineNotice() async throws {
         let transport = ScriptedWebSocketTransport(incoming: [
             #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
