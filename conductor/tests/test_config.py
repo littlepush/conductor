@@ -27,7 +27,7 @@ from conductor_service.config import (
     ],
 )
 def test_validate_public_url_accepts_https_and_loopback_http(url: str) -> None:
-    """HTTPS everywhere; plain HTTP only for loopback development hosts."""
+    """HTTPS everywhere; plain HTTP only for the localhost name and loopback IP literals."""
     validate_public_url(url)
 
 
@@ -37,6 +37,10 @@ def test_validate_public_url_accepts_https_and_loopback_http(url: str) -> None:
         "http://conductor.example.com",
         "http://conductor.example.com:8443",
         "ftp://conductor.example.com",
+        # Domain names that merely look like loopback addresses are still
+        # domains: only the localhost name and IP literals count as loopback.
+        "http://127.example.com:8420",
+        "http://sub.localhost:8420",
     ],
 )
 def test_validate_public_url_rejects_plain_http_sites(url: str) -> None:

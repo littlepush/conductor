@@ -17,6 +17,7 @@ Usage examples:
 
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,8 +54,18 @@ class Config:
 
 
 def is_loopback_host(hostname: str) -> bool:
-    """The hosts plain HTTP is allowed for: localhost, 127.x.x.x and ::1."""
-    return hostname == "localhost" or hostname.startswith("127.") or hostname == "::1"
+    """The hosts plain HTTP is allowed for: the localhost name and loopback IP literals.
+
+    The check parses the host as an IP address literal (ipaddress module), so
+    a domain like ``127.example.com`` never passes as loopback: ``is_loopback``
+    answers the address family question exactly and rejects every non-IP name.
+    """
+    if hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
 
 
 def public_origin_of(url: str) -> str:
