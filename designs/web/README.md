@@ -256,6 +256,7 @@ ID 如下：
 | S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | [S4.3-site-services.png](screens/S4.3-site-services.png) |
 | S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | [S4.3.1-site-services-empty.png](screens/S4.3.1-site-services-empty.png) |
 | S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | [S4.3.2-site-delete-confirm.png](screens/S4.3.2-site-delete-confirm.png) |
+| S4.4 / Device authorization | `370e516b-7936-80c2-8008-fc7b52e80569` | [S4.4-site-device-authorization.png](screens/S4.4-site-device-authorization.png) |
 
 导出方式与既有约定一致：Penpot 生成的 SVG 在 Chromium 里按 1 倍清晰度栅格化
 （1440 × 900，画板尺寸即图片尺寸），字体按 `design-tokens.md` 内嵌 Inter 与
