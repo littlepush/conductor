@@ -34,15 +34,21 @@ async def test_page_serves_html(client: TestClient, path: str, marker: str) -> N
 
 @pytest.mark.asyncio
 async def test_site_assets_are_served(client: TestClient) -> None:
-    """The css, the page script and a font come through the /site/ prefix."""
-    for tail, content_type in (
-        ("site.css", "text/css"),
-        ("site.js", "text/javascript"),
-        ("fonts/inter-latin-400-normal.woff2", "font/woff2"),
+    """The css, the page script and a font come through the /site/ prefix.
+
+    The JavaScript media type depends on the runtime's mime registry:
+    Python 3.12+ answers ``text/javascript``, older runtimes answer the
+    historical ``application/javascript`` — both are the valid JS types,
+    so the assertion accepts either.
+    """
+    for tail, content_types in (
+        ("site.css", {"text/css"}),
+        ("site.js", {"text/javascript", "application/javascript"}),
+        ("fonts/inter-latin-400-normal.woff2", {"font/woff2"}),
     ):
         response = await client.get(f"/site/{tail}")
         assert response.status == 200, tail
-        assert response.content_type == content_type, tail
+        assert response.content_type in content_types, tail
 
 
 @pytest.mark.asyncio
