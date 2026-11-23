@@ -52,7 +52,7 @@ After picking candidates, read one in detail:
 GET $BASE/api/templates/{name}
 ```
 
-URL-encode the name in the path. `200` returns the same shape as a list item plus the real `canvas`; `404` with code `not_found` means the template does not exist. Judge a template by its `body` — the `entry`, the `steps`, and their `routing` — not by its name alone. The `canvas` only stores editor display positions; you never need to generate layout for it.
+URL-encode the name in the path. `200` returns the same shape as a list item plus the real `canvas`; `404 not_found` means the template does not exist. Judge a template by its `body` — the `entry`, the `steps`, and their `routing` — not by its name alone. The `canvas` only stores editor display positions; you never need to generate layout for it.
 
 ## Minimal template body
 

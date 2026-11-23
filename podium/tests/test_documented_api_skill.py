@@ -34,12 +34,14 @@ examples in the same change. These tests are that sync-check:
 - The template skill's save workflow is pinned the same way: the wrapper
   request object (request_id / original_name / original / body / canvas), the
   create shape (null originals, 201) versus the update shape (verbatim
-  snapshot, 200), the save response fields scoped to the "Read the save
-  response" section on both sides, each (status, code) pair co-occurring on
-  one line of both documents (a code under the wrong HTTP status fails), and
-  the legacy endpoints stated only as removed (410) with the status on the
-  same line. Deletion stays out of scope for the template skill, so it must
-  not teach the delete endpoint.
+  snapshot, 200), the save response fields scoped to the response contract on
+  both sides (the skill's "Read the save response" section, api.md §11.1's
+  201/200 bullet plus the committed/current replay sentence), each (status,
+  code) pair matched adjacently on one line of both documents (a code moved to
+  another status fails even when a correct pair survives on the same line),
+  and the legacy endpoints stated only as removed (410) with the status on
+  the same line. Deletion stays out of scope for the template skill, so it
+  must not teach the delete endpoint.
 - The template skill's ```json example bodies must pass podium's real write
   validator (`validate_template`) — the tests never re-implement template
   validation rules.
@@ -860,9 +862,11 @@ _TEMPLATE_SAVE_RESPONSE_FIELDS: list[str] = [
 ]
 
 # (status, code) pairs the template skill teaches, each with the api.md section
-# owning the pair and the skill section that states it. Each pair must co-occur
-# within ONE line on both sides, so documenting a code under the wrong HTTP
-# status (for example template_changed as 400) fails.
+# owning the pair and the skill section that states it. Each pair must appear
+# ADJACENTLY (the status directly followed by the code, separators limited to
+# whitespace, backticks, and table pipes) on one line on both sides, so moving
+# a code to another status — on either document — fails, even when a correct
+# pair survives on the same line.
 _TEMPLATE_STATUS_CODE_CASES: list[tuple[str, str, str, str]] = [
     ("400", "template_invalid", "### 11.1", "## Save errors"),
     ("400", "canvas_invalid", "### 11.1", "## Save errors"),
@@ -872,7 +876,7 @@ _TEMPLATE_STATUS_CODE_CASES: list[tuple[str, str, str, str]] = [
     ("409", "request_id_conflict", "### 11.1", "## Save errors"),
     ("404", "not_found", "### 11.3", "## Find existing templates"),
     ("400", "bad_request", "### 11.4", "## Validate before saving"),
-    ("401", "unauthorized", "### 1.1", "## Save errors"),
+    ("401", "unauthorized", "### 1.2", "## Save errors"),
 ]
 
 # Objects the template skill teaches, per operation: attested in BOTH documents
@@ -995,23 +999,46 @@ def test_template_skill_field_stays_in_sync(section_name: str, heading: str, fie
     )
 
 
+def _api_save_response_contract() -> str:
+    """The §11.1 lines that state the save-response contract itself.
+
+    The 201/200 status bullet (with its continuation line) names the response
+    fields; the replay sentence pins committed/current on the historical-commit
+    response. Scoping to these lines keeps the request example (which also
+    contains name/body/canvas) from satisfying the response-field check.
+    """
+    lines = _api_section("### 11.1").splitlines()
+    start = next(
+        (i for i, line in enumerate(lines) if line.startswith("- 201 / 200")),
+        None,
+    )
+    assert start is not None, "api.md §11.1 must keep the 201/200 save-response bullet"
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("- 4"):
+        end += 1
+    replay_lines = [line for line in lines if "`committed: true`" in line]
+    assert replay_lines, "api.md §11.1 must keep the committed/current replay sentence"
+    return "\n".join([*lines[start:end], *replay_lines])
+
+
 @pytest.mark.parametrize(
     "field",
     _TEMPLATE_SAVE_RESPONSE_FIELDS,
     ids=_TEMPLATE_SAVE_RESPONSE_FIELDS,
 )
 def test_template_skill_save_response_fields_stay_in_sync(field: str) -> None:
-    """Each save-response field must be documented in the response section on both sides.
+    """Each save-response field must be documented in the response contract on both sides.
 
     The whole-file field check cannot tell the save-response table from the
     request tables; this check scopes the SKILL side to the "Read the save
-    response" section (and the api.md side to §11.1, which owns the save
-    response), so dropping a field from the response documentation fails even
-    when the word survives elsewhere.
+    response" section and the api.md side to the response contract lines (the
+    201/200 bullet plus the committed/current replay sentence), so dropping a
+    field from the response documentation fails even when the word survives in
+    the request example or other sections.
     """
-    api = _api_section("### 11.1")
-    assert _token_in_code_form(api, field), (
-        f"api.md §11.1 no longer documents the save-response field {field!r} in code form; "
+    api_contract = _api_save_response_contract()
+    assert _token_in_code_form(api_contract, field), (
+        f"api.md §11.1's save-response contract no longer documents {field!r} in code form; "
         "update api.md first, then sync-check the template skill"
     )
     response_section = _skill_section(_TEMPLATE_SKILL_LINES, "## Read the save response")
@@ -1022,10 +1049,10 @@ def test_template_skill_save_response_fields_stay_in_sync(field: str) -> None:
 
 
 def _plain_line(line: str) -> str:
-    """One doc line flattened for status+code co-occurrence: whitespace and code delimiters removed.
+    """One doc line flattened for status+code pairing: whitespace and code delimiters removed.
 
     Unlike _normalize_text this keeps {...} spans intact, so codes documented
-    inside JSON examples (§1.1's unauthorized shape) stay visible.
+    inside JSON examples stay visible.
     """
     return re.sub(r"\s+", " ", line).replace("`", "")
 
@@ -1038,32 +1065,32 @@ def _plain_line(line: str) -> str:
 def test_template_skill_status_code_pairs_stay_in_sync(
     status: str, code: str, api_heading: str, skill_heading: str
 ) -> None:
-    """A pinned (status, code) pair must co-occur on one line on both sides.
+    """A pinned (status, code) pair must appear adjacently on one line on both sides.
 
-    Text presence alone would not catch a wrong HTTP status (for example
-    template_changed documented as 400); each pair must appear within a single
-    line of the owning api.md section AND within a single line of the skill
-    section that teaches it.
+    Same-line co-occurrence is not enough when one line carries several codes
+    (for example `400 template_invalid` or `400 canvas_invalid`): flipping one
+    code to another status would still leave the line holding the right
+    status somewhere. The status must directly precede the code, with only
+    whitespace, backticks, and table pipes allowed between them.
     """
-    status_pattern = rf"\b{re.escape(status)}\b"
-    code_pattern = rf"\b{re.escape(code)}\b"
+    pair_pattern = rf"\b{re.escape(status)}[\s`|]*{re.escape(code)}\b"
 
     def line_carries_pair(text: str) -> bool:
         return any(
-            re.search(status_pattern, plain) and re.search(code_pattern, plain)
+            re.search(pair_pattern, plain)
             for line in text.splitlines()
             for plain in [_plain_line(line)]
         )
 
     api = _api_section(api_heading)
     assert line_carries_pair(api), (
-        f"no line of api.md section {api_heading!r} pairs {code!r} with HTTP {status}; "
-        "update api.md first, then sync-check the template skill"
+        f"no line of api.md section {api_heading!r} pairs {code!r} directly with "
+        f"HTTP {status}; update api.md first, then sync-check the template skill"
     )
     skill_section = _skill_section(_TEMPLATE_SKILL_LINES, skill_heading)
     assert line_carries_pair(skill_section), (
         f"no line of the template skill section {skill_heading!r} pairs {code!r} "
-        f"with HTTP {status} (api.md section {api_heading!r} still does); "
+        f"directly with HTTP {status} (api.md section {api_heading!r} still does); "
         "sync the SKILL in the same change"
     )
 

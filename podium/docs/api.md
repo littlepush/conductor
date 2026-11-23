@@ -1159,7 +1159,8 @@ Content-Type: application/json
 
 - 201 / 200 → 保存后的模板（`name` / `body` / `canvas` / `created_at` /
   `updated_at`）、`affected_parents`、`replayed`、`warnings` 与 `issues`；
-- 400 `template_invalid` / `canvas_invalid` → 写入校验失败；
+- 400 `template_invalid` → 模板正文写入校验失败；
+- 400 `canvas_invalid` → 画布写入校验失败；
 - 404 `template_not_found` → 更新或改名时 `original_name` 指向的模板在保存时
   已不存在（读取后被删除）；
 - 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
@@ -1288,7 +1289,7 @@ Content-Type: application/json
   `["steps", "<step_id>", "extra_input_titles", "<artifact_key>"]`，`field` 为
   `extra_input_titles`；标题必须是非空单行字符串，映射 key 必须同时出现在该步骤的
   `extra_inputs` 中。
-- 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
+- 400 `bad_request` → 请求体不是 JSON 对象（该校验接口唯一的 HTTP 错误形态）。
 
 边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，
 缺失记入 errors。读取、发布、发送、查询与调度不重复校验已保存模板。
