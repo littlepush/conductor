@@ -17,7 +17,7 @@ struct ConductorFlowView: View {
     var body: some View {
         Group {
             if account.needsSignIn {
-                ConductorSignInView(account: account)
+                ConductorSignInView(account: account, manager: manager)
             } else {
                 ConductorAccountView(account: account, manager: manager)
             }

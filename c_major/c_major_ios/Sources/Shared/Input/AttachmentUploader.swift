@@ -56,7 +56,9 @@ final class AttachmentUploader: ObservableObject {
             throw PodiumAPIError.invalidAddress("The server address is not usable.")
         }
         var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
-        components?.path = "/api/uploads"
+        // Same join rule as every other request: a conductor service base
+        // keeps its /p/{service_id} prefix on the upload endpoint too.
+        components?.path = PodiumURLJoin.joinedPath(baseURL: base, path: "/api/uploads")
         components?.query = nil
         guard let url = components?.url else {
             throw PodiumAPIError.invalidAddress("The server address is not usable.")

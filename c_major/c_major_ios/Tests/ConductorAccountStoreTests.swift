@@ -274,3 +274,57 @@ final class ConductorAccountStoreTests: XCTestCase {
         XCTAssertTrue(store.needsSignIn)
     }
 }
+
+/// Account switching: records saved under a previous account must be
+/// dropped when the account or the server changes (their address points
+/// elsewhere, and the new token must never be sent there), while the same
+/// account re-signing in keeps them (N3.2).
+extension ConductorAccountStoreTests {
+    func testDropsRecordsOnlyWhenTheAccountOrServerChanges() async throws {
+        stubTokenExchange(status: 201, body: tokenResponse())
+        let store = makeStore()
+        XCTAssertFalse(store.dropsRecords(from: nil), "a first sign-in replaces nothing")
+
+        try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "https://conductor.example.com")
+        let first = try XCTUnwrap(store.account)
+        XCTAssertFalse(store.dropsRecords(from: first), "the same account signing in again keeps its records")
+
+        // Same user id, different server: records on the old server go.
+        MockURLProtocol.handler = { request in
+            let body = #"{"token": "t2", "expires_at": "2030-01-01T00:00:00.000Z", "user": {"id": "u1", "email": "ada@example.com"}}"#
+            return try Self.response(for: request, status: 201, body: body)
+        }
+        try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "https://other.example.com")
+        XCTAssertTrue(store.dropsRecords(from: first), "records saved on the old server must be dropped")
+
+        // Different user id, same server: the previous account's records go.
+        let second = try XCTUnwrap(store.account)
+        MockURLProtocol.handler = { request in
+            let body = #"{"token": "t3", "expires_at": "2030-01-01T00:00:00.000Z", "user": {"id": "u2", "email": "bob@example.com"}}"#
+            return try Self.response(for: request, status: 201, body: body)
+        }
+        try await store.signIn(email: "bob@example.com", password: "another-pass-1", serverBaseURL: "https://other.example.com")
+        XCTAssertTrue(store.dropsRecords(from: second), "records saved under the previous account must be dropped")
+    }
+
+    func testSignInRejectsPlainHTTPOnRemoteHosts() async throws {
+        let store = makeStore()
+        do {
+            try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "http://conductor.example.com")
+            XCTFail("the password must not travel over plain HTTP to a remote host")
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            XCTAssertTrue(error.reason.lowercased().contains("https"), error.reason)
+        }
+        XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty, "no request goes out for an insecure address")
+    }
+
+    func testSignInAllowsPlainHTTPOnLoopback() async throws {
+        MockURLProtocol.handler = { request in
+            let body = #"{"token": "loopback-token", "expires_at": "2030-01-01T00:00:00.000Z", "user": {"id": "u1", "email": "ada@example.com"}}"#
+            return try Self.response(for: request, status: 201, body: body)
+        }
+        let store = makeStore()
+        try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "http://127.0.0.1:8443")
+        XCTAssertEqual(store.account?.serverBaseURL, "http://127.0.0.1:8443", "loopback development servers keep http")
+    }
+}

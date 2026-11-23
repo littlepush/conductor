@@ -9,6 +9,9 @@ import SwiftUI
 /// website; the app has no in-app registration.
 struct ConductorSignInView: View {
     @ObservedObject var account: ConductorAccountStore
+    /// The manager the flow writes through; a sign-in that replaces a
+    /// different account removes that account's saved remote services.
+    @ObservedObject var manager: ConnectionManager
     /// Called once the sign-in succeeded and the account was saved (used
     /// by the first-launch presentation to close the sheet).
     var onSignedIn: (() -> Void)? = nil
@@ -19,8 +22,13 @@ struct ConductorSignInView: View {
     @State private var isBusy = false
     @State private var failureText: String?
 
-    init(account: ConductorAccountStore, onSignedIn: (() -> Void)? = nil) {
+    init(
+        account: ConductorAccountStore,
+        manager: ConnectionManager,
+        onSignedIn: (() -> Void)? = nil
+    ) {
         self.account = account
+        self.manager = manager
         self.onSignedIn = onSignedIn
         // Re-sign-in (expired token) starts from the saved server address.
         _server = State(initialValue: account.account?.serverBaseURL ?? "")
@@ -29,9 +37,9 @@ struct ConductorSignInView: View {
     }
 
     /// The register page link, when the typed server address is a usable
-    /// origin. Built from the same address the sign-in itself validates.
+    /// origin. Built from the same address rule the sign-in applies.
     private var registerURL: URL? {
-        guard let origin = try? BaseURLNormalizer.normalize(server) else { return nil }
+        guard let origin = try? BaseURLNormalizer.normalizeRemoteOrigin(server) else { return nil }
         return URL(string: origin + "/register")
     }
 
@@ -100,7 +108,15 @@ struct ConductorSignInView: View {
         isBusy = true
         failureText = nil
         do {
+            let previous = account.account
             try await account.signIn(email: email, password: password, serverBaseURL: server)
+            // The sign-in replaced a different account (or server): drop
+            // that account's saved remote services — they point at the old
+            // server and must not be driven with the new token. Same
+            // account re-signing in (expired token) keeps its records.
+            if account.dropsRecords(from: previous) {
+                try manager.deleteRemoteServices()
+            }
             onSignedIn?()
         } catch {
             failureText = error.requestMessage

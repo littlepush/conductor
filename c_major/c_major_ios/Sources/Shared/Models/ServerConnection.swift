@@ -32,6 +32,25 @@ struct ServerConnection: Codable, Equatable, Identifiable, Hashable, Sendable {
         URL(string: baseURL)?.host ?? baseURL
     }
 
+    /// The `scheme://host[:port]` origin of the base address, or nil when
+    /// the address cannot be read. Remote records compare this against the
+    /// signed-in account's server origin: a record saved under a previous
+    /// account points at a different conductor and must not receive the
+    /// current account's token.
+    var origin: String? {
+        guard
+            let components = URLComponents(string: baseURL),
+            let scheme = components.scheme?.lowercased(),
+            let encodedHost = components.percentEncodedHost, !encodedHost.isEmpty
+        else {
+            return nil
+        }
+        if let port = components.port {
+            return "\(scheme)://\(encodedHost):\(port)"
+        }
+        return "\(scheme)://\(encodedHost)"
+    }
+
     /// The display name with the host fallback applied.
     var displayName: String {
         Self.resolvedName(name, host: host)

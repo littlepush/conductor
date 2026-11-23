@@ -161,16 +161,40 @@ final class ConnectionManagerTests: XCTestCase {
 /// sign-out removes them while local records stay.
 extension ConnectionManagerTests {
     /// A manager wired to a conductor account store in the same scratch
-    /// directory (unique Keychain service, no real account file).
+    /// directory (unique Keychain service, mock-routed session).
     private func makeWiredManager() -> (ConnectionManager, ConductorAccountStore, CredentialStore) {
         let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
-        let account = ConductorAccountStore(directory: directory, credentials: credentials)
+        let account = ConductorAccountStore(
+            directory: directory,
+            credentials: credentials,
+            session: MockURLProtocol.makeSession()
+        )
         let manager = ConnectionManager(
             store: ConnectionStore(directory: directory),
             credentials: credentials,
             conductorAccount: account
         )
         return (manager, account, credentials)
+    }
+
+    /// Signs the wired account in against `server` through the mock
+    /// transport, so the store holds a usable account record.
+    private func signInForTest(
+        _ account: ConductorAccountStore,
+        server: String,
+        userID: String = "u1"
+    ) async throws {
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = #"{"token": "issued-token", "expires_at": "2030-01-01T00:00:00.000Z", "user": {"id": "\#(userID)", "email": "ada@example.com"}}"#
+            return (response, Data(body.utf8))
+        }
+        try await account.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: server)
+        MockURLProtocol.reset()
     }
 
     private func makeService(online: Bool = true) -> ConductorService {
@@ -197,20 +221,53 @@ extension ConnectionManagerTests {
         XCTAssertNotNil(manager.remoteServiceRecord(id: saved.remoteServiceID ?? ""), "the Added state resolves")
     }
 
-    func testRemoteCredentialResolvesTheAccountToken() throws {
-        let (manager, _, credentials) = makeWiredManager()
+    func testRemoteCredentialResolvesTheAccountToken() async throws {
+        let (manager, account, credentials) = makeWiredManager()
+        try await signInForTest(account, server: "https://conductor.example.com")
         _ = try manager.addRemoteService(makeService())
 
-        // No token anywhere yet: the credential carries no secret, so the
-        // request would answer 401 (the visible sign-in-again path).
-        XCTAssertNil(manager.credential(for: manager.servers[0]).authorizationHeader)
+        // The record lives on the signed-in account's own server: the
+        // account token resolves.
+        XCTAssertEqual(
+            manager.credential(for: manager.servers[0]).authorizationHeader,
+            "Bearer issued-token",
+            "the remote record sends the account token"
+        )
 
-        // Store the token the way sign-in does.
+        // Without a stored token nothing attaches: 401 is the visible
+        // sign-in-again path.
+        try credentials.delete(account: ConductorAccountStore.tokenKey)
+        XCTAssertNil(manager.credential(for: manager.servers[0]).authorizationHeader)
+    }
+
+    func testRecordFromAnotherServerNeverReceivesTheAccountToken() async throws {
+        let (manager, account, credentials) = makeWiredManager()
+        try await signInForTest(account, server: "https://conductor.example.com")
+        _ = try manager.addRemoteService(makeService())
+
+        // A record left over from a previous account points at another
+        // conductor server. Even with the new token present, it must not
+        // travel there.
+        let stale = ServerConnection(
+            id: UUID(),
+            name: "Old",
+            baseURL: "https://old.example.com/p/5ef50000-0000-4000-8000-000000000009",
+            authKind: .token,
+            username: "",
+            createdAt: Date(),
+            remoteServiceID: "5ef50000-0000-4000-8000-000000000009"
+        )
+        _ = try manager.store.add(stale)
         try credentials.save("account-token", account: ConductorAccountStore.tokenKey)
+
+        XCTAssertNil(
+            manager.credential(for: stale).authorizationHeader,
+            "the new token must not be sent to the old server"
+        )
         XCTAssertEqual(
             manager.credential(for: manager.servers[0]).authorizationHeader,
             "Bearer account-token",
-            "the remote record sends the account token"
+            "records on the account's own server keep working"
         )
     }
 

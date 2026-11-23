@@ -138,14 +138,27 @@ final class ConductorAccountStore: ObservableObject {
         credentials.read(account: Self.tokenKey)
     }
 
+    /// Whether a sign-in replaced `previous` with a different account or a
+    /// different conductor server. The service records saved under the
+    /// previous account must then be removed: they point at the old
+    /// server, and the new token must never be sent there. The same
+    /// account signing in again (an expired token, N3.2) keeps its
+    /// records.
+    func dropsRecords(from previous: ConductorAccount?) -> Bool {
+        guard let previous, let current = account else { return false }
+        return previous.userID != current.userID || previous.serverBaseURL != current.serverBaseURL
+    }
+
     /// Exchanges email and password for an app token and stores the pair
     /// (record file + Keychain). Replaces any previous account. The server
-    /// address must be a plain conductor origin (`BaseURLNormalizer`
-    /// rules); the register link is built from the same origin.
+    /// address must be a plain conductor origin and use HTTPS beyond the
+    /// local machine (`BaseURLNormalizer.normalizeRemoteOrigin` — the
+    /// exchange posts the account password, design §3); the register link
+    /// is built from the same origin.
     /// - Throws: the address error, `PodiumAPIError` for request failures,
     ///   or `ConductorAccountError` cases for rejected credentials.
     func signIn(email: String, password: String, serverBaseURL: String) async throws {
-        let origin = try BaseURLNormalizer.normalize(serverBaseURL)
+        let origin = try BaseURLNormalizer.normalizeRemoteOrigin(serverBaseURL)
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let client = PodiumClient(
             baseURL: URL(string: origin) ?? URL(fileURLWithPath: "/"),

@@ -89,3 +89,35 @@ final class AttachmentUploaderTests: XCTestCase {
         }
     }
 }
+
+/// A conductor service base carries the /p/{service_id} prefix; the upload
+/// endpoint must land inside it like every other request (design §8).
+extension AttachmentUploaderTests {
+    func testUploadKeepsTheServicePrefix() async throws {
+        MockURLProtocol.reset()
+        let serviceID = "5ef50000-0000-4000-8000-000000000001"
+        let server = ServerConnection(
+            id: UUID(), name: "Studio",
+            baseURL: "https://conductor.example.com/p/\(serviceID)",
+            authKind: .token, username: "", createdAt: Date(),
+            remoteServiceID: serviceID
+        )
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/p/\(serviceID)/api/uploads")
+            XCTAssertEqual(request.url?.host, "conductor.example.com")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer account-token")
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(#"{"items":[{"name":"notes.txt","size":11,"uri":"file:///uploads/staging/up_1/notes.txt"}]}"#.utf8))
+        }
+        let uploader = AttachmentUploader(configuration: MockURLProtocol.makeConfiguration())
+        let item = try await uploader.upload(
+            id: UUID(), server: server,
+            credential: PodiumCredential(authKind: .token, credential: "account-token"),
+            name: "notes.txt", data: Data("hello upload".utf8)
+        )
+        XCTAssertEqual(item.name, "notes.txt")
+    }
+}

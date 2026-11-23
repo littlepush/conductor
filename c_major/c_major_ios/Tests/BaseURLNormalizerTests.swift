@@ -180,3 +180,53 @@ final class ServiceBaseURLNormalizerTests: XCTestCase {
         }
     }
 }
+
+/// The conductor origin entry (design §3: every remote entry uses
+/// HTTPS/WSS): plain HTTP survives only on loopback hosts, because the
+/// sign-in posts the account password.
+final class RemoteOriginNormalizerTests: XCTestCase {
+    private func assertAccepted(_ input: String, _ expected: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        let result = try? BaseURLNormalizer.normalizeRemoteOrigin(input)
+        XCTAssertEqual(result, expected, "input \(input)", file: file, line: line)
+    }
+
+    private func assertRejected(_ input: String, containing keyword: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+        do {
+            let result = try BaseURLNormalizer.normalizeRemoteOrigin(input)
+            XCTFail("expected rejection of \(input), got \(result)", file: file, line: line)
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            XCTAssertTrue(
+                error.reason.lowercased().contains(keyword.lowercased()),
+                "expected the reason for \(input) to mention \(keyword), got: \(error.reason)",
+                file: file, line: line
+            )
+        } catch {
+            XCTFail("unexpected error type: \(error)", file: file, line: line)
+        }
+    }
+
+    func testAcceptsHTTPSOrigins() {
+        assertAccepted("https://conductor.example.com", "https://conductor.example.com")
+        assertAccepted("https://conductor.example.com:8443/", "https://conductor.example.com:8443")
+    }
+
+    func testAcceptsPlainHTTPOnLoopbackOnly() {
+        assertAccepted("http://localhost", "http://localhost")
+        assertAccepted("http://127.0.0.1:8443", "http://127.0.0.1:8443")
+        assertAccepted("http://[::1]:8443", "http://[::1]:8443")
+    }
+
+    func testRejectsPlainHTTPOnRemoteHosts() {
+        assertRejected("http://conductor.example.com", containing: "https")
+        assertRejected("http://conductor.example.com:8443", containing: "https")
+        assertRejected("http://192.168.1.5:4099", containing: "https")
+    }
+
+    func testStillAppliesTheOriginRules() {
+        assertRejected("https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001", containing: "path")
+        assertRejected("https://conductor.example.com?x=1", containing: "query")
+        assertRejected("conductor.example.com", containing: "scheme")
+    }
+}

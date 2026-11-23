@@ -2,10 +2,11 @@ import SwiftUI
 
 /// The conductor account page (N2): the signed-in email, the account
 /// token's expiry, the entry into the service list, and sign-out. Sign-out
-/// revokes the token on the conductor first — on any failure the whole
-/// state stays for a retry (design §6) — then removes the saved remote
-/// service records. A podium device's own login is untouched: that is the
-/// podium side's session, removed only there.
+/// removes the saved remote service records first and then revokes the
+/// token on the conductor — every failure happens while the account is
+/// still signed in, so the whole flow stays retryable (design §6). A
+/// podium device's own login is untouched: that is the podium side's
+/// session, removed only there.
 struct ConductorAccountView: View {
     @ObservedObject var account: ConductorAccountStore
     @ObservedObject var manager: ConnectionManager
@@ -79,10 +80,14 @@ struct ConductorAccountView: View {
         isSigningOut = true
         failureText = nil
         do {
-            // Server first: any failure here leaves everything in place
-            // for a retry, exactly like the podium side's sign-out rule.
-            try await account.signOut()
+            // Records first: a failed local delete leaves the account
+            // signed in, so the whole flow can simply be retried. The
+            // reverse order could clear the account and strand leftover
+            // records with no sign-out page left to fix them. If the
+            // revoke fails after the records went, the account stays for
+            // a retry and the services reappear in the list once fetched.
             try manager.deleteRemoteServices()
+            try await account.signOut()
         } catch {
             failureText = error.requestMessage
         }

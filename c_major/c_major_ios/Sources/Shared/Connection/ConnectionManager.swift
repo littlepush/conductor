@@ -57,14 +57,17 @@ final class ConnectionManager: ObservableObject {
 
     /// Builds the request identity for one connection. Local servers read
     /// their secret from the Keychain; a conductor service record sends
-    /// the account token resolved from the conductor account store. With
-    /// no account store (or no stored token) the credential carries no
-    /// secret, so the request fails with 401 — the visible "sign in
-    /// again" path. Returned only to the request layer — never displayed
-    /// or logged.
+    /// the account token resolved from the conductor account store — but
+    /// only when the record lives on the signed-in account's own server.
+    /// A record left over from a previous account (its origin differs)
+    /// carries no secret, so it fails with 401 instead of leaking the new
+    /// token to the old address. With no account store (or no stored
+    /// token) the credential carries no secret either. Returned only to
+    /// the request layer — never displayed or logged.
     func credential(for server: ServerConnection) -> PodiumCredential {
         if server.remoteServiceID != nil, let conductorAccount {
-            return PodiumCredential(authKind: .token, credential: conductorAccount.token)
+            let sameServer = server.origin != nil && server.origin == conductorAccount.account?.serverBaseURL
+            return PodiumCredential(authKind: .token, credential: sameServer ? conductorAccount.token : nil)
         }
         return PodiumCredential(
             authKind: server.authKind,
