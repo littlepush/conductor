@@ -1,0 +1,248 @@
+"""The SQLite storage foundation (design doc §5, §9).
+
+A single aiosqlite pair of connections + WAL, mirroring podium's Database:
+``connection`` serves every ordinary read and write in autocommit mode;
+``txn_connection`` serves the explicit multi-statement transactions (approve
++ consume of a device code, device + service creation, rate-limit counting,
+expired-row cleanup riding a write). Keeping the two apart means an ordinary
+write can never land inside another operation's open BEGIN..COMMIT window.
+
+The schema version is recorded in the meta table and only ever moves forward
+(design doc §9: monotonic ``schema_version``, one transaction per migration,
+a newer database refuses to start on an older program). Version 1 is the
+initial shape; a fresh database is created in one ``executescript``. Future
+versions register their statements in ``_MIGRATIONS``; each entry upgrades
+the previous version to its key inside one BEGIN IMMEDIATE..COMMIT, so a
+mid-way failure rolls back completely and the next startup can migrate again.
+
+Usage examples:
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()   # creates v1 or migrates forward, refuses newer
+    ...
+    await db.close()
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import aiosqlite
+
+SCHEMA_VERSION = 1
+
+_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id            TEXT PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE,
+    password_salt BLOB NOT NULL,
+    password_hash BLOB NOT NULL,
+    created_at    TEXT NOT NULL
+);
+
+-- Browser sessions (design doc §5: 7-day fixed expiry, digest primary key,
+-- validity is decided by expires_at at authentication time, never extended).
+CREATE TABLE IF NOT EXISTS web_sessions (
+    id_hash    BLOB PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_web_sessions_user ON web_sessions(user_id);
+
+-- iOS app tokens (design doc §5: 30-day fixed expiry, digest primary key).
+CREATE TABLE IF NOT EXISTS app_tokens (
+    token_hash BLOB PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_tokens_user ON app_tokens(user_id);
+
+-- Podium browser authorization requests (design doc §5: 5-minute expiry;
+-- pending -> approved at user confirmation; consumed once polled, and the
+-- row is deleted in the same transaction that creates the device/service).
+CREATE TABLE IF NOT EXISTS device_codes (
+    code_hash      BLOB PRIMARY KEY,
+    user_code_hash BLOB NOT NULL UNIQUE,
+    device_name    TEXT NOT NULL,
+    status         TEXT NOT NULL CHECK(status IN ('pending','approved','consumed')),
+    user_id        TEXT REFERENCES users(id),
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT NOT NULL
+);
+
+-- Podium identities (design doc §5: one device token per device; deleting a
+-- device cascades to its service row and closes the live connection).
+CREATE TABLE IF NOT EXISTS devices (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash BLOB NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id);
+
+-- One podium per device (design doc §5: online status lives in the live
+-- connection, never as a stored boolean; last_seen_at is the connect layer's record).
+CREATE TABLE IF NOT EXISTS services (
+    id           TEXT PRIMARY KEY,
+    device_id    TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    last_seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_services_user ON services(user_id, name, id);
+
+-- Fixed-window request counters (design doc §5/§6: subject_hash =
+-- SHA-256(scope + ':' + normalized subject); one row per subject holding the
+-- current window; earlier-window rows are deleted in the same transaction).
+CREATE TABLE IF NOT EXISTS rate_limits (
+    scope             TEXT NOT NULL,
+    subject_hash      BLOB NOT NULL,
+    window_started_at TEXT NOT NULL,
+    attempts          INTEGER NOT NULL,
+    PRIMARY KEY(scope, subject_hash)
+);
+"""
+
+# Future schema changes register one entry per version here: the key is the
+# version produced by the statements, and each entry runs in exactly one
+# transaction (design doc §9). Version 1 needs no entries.
+_MIGRATIONS: dict[int, tuple[str, ...]] = {}
+
+
+class SchemaTooNewError(RuntimeError):
+    """The database file was written by a newer program and cannot be opened here (design doc §9)."""
+
+
+class Database:
+    """A thin wrapper over the aiosqlite connections: connect -> init_schema -> use -> close.
+
+    Two connections share one file: ``connection`` for ordinary reads and
+    writes, ``txn_connection`` for the store's atomic write groups. Both run
+    WAL with synchronous=NORMAL and enforce the declared foreign keys, so a
+    deleted user or device really removes its sessions, tokens and services.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._conn: aiosqlite.Connection | None = None
+        self._txn_conn: aiosqlite.Connection | None = None
+
+    @property
+    def connection(self) -> aiosqlite.Connection:
+        """The ordinary connection (autocommit; raises RuntimeError before connect())."""
+        if self._conn is None:
+            raise RuntimeError("the database is not connected yet (call connect() first)")
+        return self._conn
+
+    @property
+    def txn_connection(self) -> aiosqlite.Connection:
+        """The dedicated transaction connection (atomic write groups; raises RuntimeError before connect())."""
+        if self._txn_conn is None:
+            raise RuntimeError("the database is not connected yet (call connect() first)")
+        return self._txn_conn
+
+    async def connect(self) -> None:
+        """Open both connections (WAL; foreign keys enforced per connection, podium's proven setup)."""
+        self._conn = await aiosqlite.connect(self._path, isolation_level=None)
+        await self._conn.execute("PRAGMA journal_mode = WAL")
+        # synchronous=NORMAL is the recommended WAL pairing: commits append to
+        # the WAL without a per-commit fsync; a power cut can lose at most the
+        # last small stretch of commits, which account/session rows tolerate.
+        await self._conn.execute("PRAGMA synchronous = NORMAL")
+        await self._conn.execute("PRAGMA foreign_keys = ON")
+        await self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._txn_conn = await aiosqlite.connect(self._path, isolation_level=None)
+        await self._txn_conn.execute("PRAGMA synchronous = NORMAL")
+        await self._txn_conn.execute("PRAGMA foreign_keys = ON")
+        await self._txn_conn.execute("PRAGMA busy_timeout = 5000")
+        # Row access by column name keeps the store readable as the tables grow.
+        self._conn.row_factory = aiosqlite.Row
+        self._txn_conn.row_factory = aiosqlite.Row
+
+    async def init_schema(self) -> None:
+        """Create v1 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9)."""
+        version = await self._read_version()
+        if version is not None and version > SCHEMA_VERSION:
+            raise SchemaTooNewError(
+                f"database schema version {version} is newer than the supported"
+                f" version {SCHEMA_VERSION}; upgrade this program first"
+            )
+        conn = self.connection
+        if version is None:
+            # Fresh database: the complete v1 shape in one go (all IF NOT
+            # EXISTS, harmless when a half-created file shows up again).
+            await conn.executescript(_SCHEMA_SQL)
+        else:
+            for target in range(version + 1, SCHEMA_VERSION + 1):
+                statements = _MIGRATIONS.get(target, ())
+                if statements:
+                    await self._run_migration(statements)
+            # Idempotent top-up: pure-addition steps (new tables / indexes)
+            # need no explicit statements, the full schema covers them.
+            await conn.executescript(_SCHEMA_SQL)
+        await conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (str(SCHEMA_VERSION),),
+        )
+        await conn.commit()
+
+    async def _run_migration(self, statements: tuple[str, ...]) -> None:
+        """Run one version step statement by statement inside BEGIN IMMEDIATE..COMMIT.
+
+        executescript is not usable here: it implicitly commits first and
+        auto-commits statement by statement, so a crash mid-way would leave a
+        half-migrated database that the version guard would never re-migrate.
+        One transaction guarantees a mid-way failure rolls back completely.
+        """
+        conn = self.connection
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in statements:
+                await conn.execute(statement)
+        except BaseException:
+            await conn.execute("ROLLBACK")
+            raise
+        await conn.execute("COMMIT")
+
+    async def _read_version(self) -> int | None:
+        """Read the schema_version in the meta table (None when nothing is recorded yet)."""
+        conn = self.connection
+        async with conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+        ) as cursor:
+            if await cursor.fetchone() is None:
+                return None
+        async with conn.execute("SELECT value FROM meta WHERE key = 'schema_version'") as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row is not None else None
+
+    async def close(self) -> None:
+        """Close both connections (idempotent; an unclosed worker thread keeps the process alive)."""
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+        if self._txn_conn is not None:
+            await self._txn_conn.close()
+            self._txn_conn = None
+
+
+async def read_schema_version(path: Path) -> int | None:
+    """Read the schema_version in a database file (None when not recorded; for tests and checks)."""
+    async with (
+        aiosqlite.connect(path) as conn,
+        conn.execute("SELECT value FROM meta WHERE key = 'schema_version'") as cursor,
+    ):
+        row = await cursor.fetchone()
+    if row is None:
+        return None
+    return int(row[0])

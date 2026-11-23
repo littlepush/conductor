@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 members = [
     "baton",
     "conductor",
+    "conductor-service",
     "musical",
     "podium",
 ]
@@ -372,6 +373,7 @@ source = { editable = "." }
 dev = [
     { name = "aiohttp" },
     { name = "baton" },
+    { name = "conductor-service" },
     { name = "musical" },
     { name = "podium" },
     { name = "pyinstaller" },
@@ -386,12 +388,27 @@ dev = [
 dev = [
     { name = "aiohttp", specifier = ">=3.14.5" },
     { name = "baton", editable = "baton" },
+    { name = "conductor-service", editable = "conductor" },
     { name = "musical", editable = "musical" },
     { name = "podium", editable = "podium" },
     { name = "pyinstaller", specifier = ">=6.10" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
     { name = "ruff", specifier = ">=0.6" },
+]
+
+[[package]]
+name = "conductor-service"
+source = { editable = "conductor" }
+dependencies = [
+    { name = "aiohttp" },
+    { name = "aiosqlite" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.5" },
+    { name = "aiosqlite", specifier = ">=0.20.0" },
 ]
 
 [[package]]

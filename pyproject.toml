@@ -20,22 +20,24 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "pyinstaller>=6.10",
-    # Include workspace members so root uv sync enables tests and both CLIs.
+    # Include workspace members so root uv sync enables tests and every CLI.
     "baton",
     "podium",
     "musical",
+    "conductor-service",
     "pytest-asyncio>=1.4.0",
     "aiohttp>=3.14.5",
 ]
 
 # ---- Workspace members and dependency sources ----
 [tool.uv.workspace]
-members = ["baton", "podium", "musical"]
+members = ["baton", "podium", "musical", "conductor"]
 
 [tool.uv.sources]
 baton = { workspace = true }
 podium = { workspace = true }
 musical = { workspace = true }
+conductor-service = { workspace = true }
 
 # ---- Build backend ----
 [build-system]
@@ -52,7 +54,7 @@ path = "src/conductor/__init__.py"
 # ---- Ruff formatting and linting ----
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests", "musical/src", "musical/tests"]
+src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests", "musical/src", "musical/tests", "conductor/src", "conductor/tests"]
 
 [tool.ruff.lint]
 select = [
@@ -70,5 +72,5 @@ ignore = [
 
 # ---- Pytest ----
 [tool.pytest.ini_options]
-testpaths = ["tests", "baton/tests", "podium/tests", "musical/tests"]
+testpaths = ["tests", "baton/tests", "podium/tests", "musical/tests", "conductor/tests"]
 addopts = "-ra"

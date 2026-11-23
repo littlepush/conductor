@@ -1,4 +1,4 @@
-"""Check package imports and version consistency across all four packages.
+"""Check package imports and version consistency across all five packages.
 
 ci/sync-versions.sh updates every version definition for a release (VERSION.md).
 Reject partial version updates during merge-request checks.
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import baton
 import conductor
+import conductor_service
 import podium
 
 _MUSICAL_INIT = (
@@ -43,12 +44,13 @@ def test_version_exists() -> None:
 
 
 def test_versions_unified() -> None:
-    """All four packages must have the same version."""
+    """All five packages must have the same version."""
     versions = {
         "conductor": conductor.__version__,
         "baton": baton.__version__,
         "podium": podium.__version__,
         "musical": _load_musical_version(),
+        "conductor-service": conductor_service.__version__,
     }
     assert len(set(versions.values())) == 1, (
         f"Package versions differ (see VERSION.md; "

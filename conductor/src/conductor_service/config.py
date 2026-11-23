@@ -1,0 +1,92 @@
+"""Service configuration: environment variables plus CLI flags (env wins nothing, flags win).
+
+Names follow the podium convention (``PODIUM_*``): everything the service
+reads comes from ``CONDUCTOR_SERVICE_*``. ``public_url`` is the HTTPS origin
+users reach the site on; it feeds verification URLs, the per-service
+``web_url`` / ``app_base_url`` values, and the Origin check for
+state-changing browser requests (design doc §4). Production URLs must be
+HTTPS; plain HTTP is accepted only for local development because localhost
+deployments terminate TLS elsewhere.
+
+Usage examples:
+    config = load_config(cli_port=8420)
+    config = load_config()  # all values from the environment / defaults
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+
+ENV_HOME = "CONDUCTOR_SERVICE_HOME"
+ENV_HOST = "CONDUCTOR_SERVICE_HOST"
+ENV_PORT = "CONDUCTOR_SERVICE_PORT"
+ENV_PUBLIC_URL = "CONDUCTOR_SERVICE_PUBLIC_URL"
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8420
+DEFAULT_PUBLIC_URL_HOST = "127.0.0.1"
+
+
+@dataclass(frozen=True)
+class Config:
+    """Immutable runtime settings for one service process."""
+
+    host: str
+    port: int
+    home: Path
+    public_url: str
+
+    @property
+    def db_path(self) -> Path:
+        """SQLite database path (WAL mode)."""
+        return self.home / "conductor-service.db"
+
+    @property
+    def public_origin(self) -> str:
+        """The scheme://host[:port] origin used for Origin checks and absolute URLs."""
+        return public_origin_of(self.public_url)
+
+
+def public_origin_of(url: str) -> str:
+    """The origin part of a URL; raises ValueError when unusable as a site origin."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"not a usable site origin: {url}")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError(f"invalid port in site origin: {url}") from exc
+    if port is None:
+        return f"{parts.scheme}://{parts.hostname.lower()}"
+    return f"{parts.scheme}://{parts.hostname.lower()}:{port}"
+
+
+def load_config(
+    cli_home: str | None = None,
+    cli_host: str | None = None,
+    cli_port: int | None = None,
+    cli_public_url: str | None = None,
+) -> Config:
+    """Merge CLI flags over environment variables over defaults; validates public_url."""
+    home = Path(
+        cli_home
+        or os.environ.get(ENV_HOME)
+        or Path.home() / ".local" / "share" / "conductor-service"
+    )
+    host = cli_host or os.environ.get(ENV_HOST) or DEFAULT_HOST
+    port = cli_port
+    if port is None:
+        raw = os.environ.get(ENV_PORT)
+        port = int(raw) if raw else DEFAULT_PORT
+    port = int(port)
+    public_url = cli_public_url or os.environ.get(ENV_PUBLIC_URL)
+    if not public_url:
+        public_url = f"http://{DEFAULT_PUBLIC_URL_HOST}:{port}"
+    public_origin_of(public_url)  # fail fast on a malformed value
+    url_parts = urlsplit(public_url)
+    if url_parts.path not in ("", "/") or url_parts.query or url_parts.fragment:
+        raise ValueError("the public URL must not contain a path, query or fragment")
+    return Config(host=host, port=port, home=home, public_url=public_url.rstrip("/"))

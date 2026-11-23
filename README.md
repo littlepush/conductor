@@ -8,7 +8,7 @@
 
 ## 整体架构
 
-Conductor 生态由五部分组成：
+Conductor 生态由六部分组成：
 
 | 组成 | 说明 | 代码位置 |
 | --- | --- | --- |
@@ -17,8 +17,9 @@ Conductor 生态由五部分组成：
 | **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin）。支持桌面与移动端 Web 页面、八套内置皮肤及自定义皮肤；密度为固定值。当前设计与尚未同步的图稿见 [designs/web](designs/web/README.md) | [`musical/`](musical/README.md) |
 | **stand** | macOS 菜单栏应用（谱架）：常驻菜单栏托管 podium（开机自启、登录环境解析、崩溃重启），一键打开 Web 控制台，查看统计与在途任务；macOS 发布形态为 DMG（Conductor.app，拖入应用程序即装） | [`stand/`](stand/README.md) |
 | **c_major** | 原生 iPhone / iPad 客户端：一个 Universal iOS 工程（单 Xcode 工程、单应用 target，无独立库），iPhone 原生逐页导航、iPad 沿用 Web 三栏布局；首次启动手动输入服务器地址与认证方式。工程说明见 [`c_major/c_major_ios/README.md`](c_major/c_major_ios/README.md) | [`c_major/`](c_major/c_major_ios/README.md) |
+| **conductor service** | 总代理服务（建设中）：提供用户账号（注册/登录、网站会话）、iOS 账号令牌、podium 设备授权与个人服务登记；podium 出站连接与外网代理在后续任务接入。设计标准见仓库外 `$HOME/.agents/plans/conductor-service-design.md` | [`conductor/`](conductor/README.md) |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`；c_major 是 Xcode 工程，同样不参与 uv workspace）。baton 与 podium 各自以 PyInstaller 打包为 onedir 目录（可执行文件与运行依赖一起分发）（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`、`conductor/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`；c_major 是 Xcode 工程，同样不参与 uv workspace）。baton 与 podium 各自以 PyInstaller 打包为 onedir 目录（可执行文件与运行依赖一起分发）（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）；conductor service 是 hatchling Python 包（`conductor-service` 命令行入口，出站代理能力在后续任务交付）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
 
 ## 功能
 
