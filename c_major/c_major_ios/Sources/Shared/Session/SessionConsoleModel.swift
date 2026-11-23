@@ -778,8 +778,12 @@ final class SessionConsoleModel: ObservableObject {
     private func scheduleTrailingArtifactsCheck(turnID: String) {
         artifactTrailingTasks[turnID]?.cancel()
         artifactTrailingTasks[turnID] = Task { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
+                // The model is borrowed per iteration only: a strong hold
+                // across the loop would keep it alive after the user left
+                // the session, and neither the requests nor the model's own
+                // deinit cancellation would ever stop (review finding).
+                guard let self else { return }
                 try? await Task.sleep(
                     nanoseconds: UInt64(self.artifactsTrailingCheckDelay * 1_000_000_000)
                 )

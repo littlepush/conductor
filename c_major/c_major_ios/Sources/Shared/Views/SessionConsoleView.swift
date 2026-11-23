@@ -308,6 +308,16 @@ struct ConsoleBodyView: View {
         }
         .onDisappear {
             composer.persistNow()
+            // Leaving the console stops the model: the session channel and
+            // the artifact re-check chains end here, and nothing keeps
+            // requesting after the user moved on (the Pad shell manages
+            // its own model pair — overlay routing marks it). A pushed
+            // file/terminal page also fires onDisappear for this view
+            // while it stays in the stack, so only a real leave (nothing
+            // pushed) stops anything.
+            if overlayRouting == nil, openFile == nil, !showingFiles, !showingTerminal {
+                model.stop()
+            }
         }
         .onChange(of: model.waitingKey) {
             composer.syncTakeOver(with: model)
