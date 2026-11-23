@@ -143,6 +143,18 @@ class TestRawPathRules:
         # a plain (weird) file name and not path traversal.
         assert raw_path_problem("/p/x/api/a%252Fb") is None
 
+    def test_query_values_are_not_path_checked(self) -> None:
+        """§4 restricts path segments; query values may hold any characters."""
+        for target in (
+            "/p/x/api/a?u=//evil.example",
+            "/p/x/api/a?u=%2Fb",
+            "/p/x/api/a?q=a%5Cb",
+            "/p/x/api/a?q=a\\b",
+            "/p/x/api/a?u=../..",
+            "/p/x/api/a",
+        ):
+            assert raw_path_problem(target) is None, target
+
 
 class TestLocalPathRules:
     def test_allows_public_api_and_web_paths(self) -> None:

@@ -176,11 +176,15 @@ def raw_path_problem(raw_path: str) -> str | None:
     The check runs on the percent-encoded request target: an encoded slash,
     an encoded or literal backslash, and an empty path segment (`//`) are
     rejected outright, and a `.` or `..` segment is rejected on the decoded
-    form (covering the percent-encoded dot variants). Double-encoded forms
-    that survive both checks stay inert: the frame carries the once-decoded
-    path and the connector re-encodes every `%` when building the local URL,
-    so the local server sees the literal characters back.
+    form (covering the percent-encoded dot variants). Only the path portion
+    is inspected — a raw request target may carry a query string whose
+    values legitimately contain any of these characters, and §4 restricts
+    path segments, not query values. Double-encoded forms that survive both
+    checks stay inert: the frame carries the once-decoded path and the
+    connector re-encodes every `%` when building the local URL, so the local
+    server sees the literal characters back.
     """
+    raw_path = raw_path.split("?", 1)[0]
     lowered = raw_path.lower()
     if "%2f" in lowered:
         return "encoded slash"

@@ -237,9 +237,16 @@ async def handle_connect(request: web.Request) -> web.StreamResponse:
 
 
 async def handle_service_root(request: web.Request) -> web.Response:
-    """GET /p/{id}: the documented redirect to the service's musical entry (§4)."""
-    service_id = request.match_info["service_id"]
-    raise web.HTTPFound(f"{SERVICE_PREFIX}{service_id}/web/")
+    """GET /p/{id}: the documented redirect to the service's musical entry (§4).
+
+    Same rules as the proxied routes: unauthenticated answers 401 and an
+    unknown or foreign service answers 404 (design doc §4), so the entry
+    point cannot probe service ids either.
+    """
+    service, error = await _resolve_service(request)
+    if error is not None:
+        return error
+    raise web.HTTPFound(f"{SERVICE_PREFIX}{service['id']}/web/")
 
 
 async def handle_proxy_static(request: web.Request) -> web.StreamResponse:
@@ -396,8 +403,11 @@ async def _consume_response(
     status, raw_headers = event[1], event[2]
     headers = filter_response_headers(raw_headers)
     try:
-        if "Location" in headers:
-            headers["Location"] = _rewrite_location(headers["Location"], request.path, service_id)
+        # The filter keeps the upstream header spelling, so the redirect
+        # target is matched case-insensitively (§7.2: a foreign-host
+        # Location must answer 502 whatever casing it arrived in).
+        for name in [name for name in headers if name.lower() == "location"]:
+            headers[name] = _rewrite_location(headers[name], request.path, service_id)
     except LocationRewriteError as exc:
         with contextlib.suppress(Exception):
             await session.send_cancel(flow, "upstream_timeout")
@@ -405,6 +415,29 @@ async def _consume_response(
 
     if request.method == "HEAD" or status in (204, 304):
         # §7.2: these never carry a body; the podium side guarantees it too.
+        # The podium's response_end still has to be consumed (a retired flow
+        # receiving its end frame would otherwise count as a frame-contract
+        # breach and tear the whole tunnel down), so wait for it before
+        # answering the client.
+        while True:
+            event = await flow.wait_event()
+            if event is None:
+                with contextlib.suppress(Exception):
+                    await session.send_cancel(flow, "upstream_timeout")
+                return error_response(504, "upstream_timeout", "the service did not answer in time")
+            kind = event[0]
+            if kind == "end":
+                break
+            if kind == "data":
+                continue  # §7.2 guarantees none for these statuses; drop it
+            if kind == "error":
+                error_status, code, message = frame_error_response(event[1], event[2])
+                return error_response(error_status, code, message)
+            if kind == "timeout":
+                with contextlib.suppress(Exception):
+                    await session.send_cancel(flow, "upstream_timeout")
+                return error_response(504, "upstream_timeout", "the service did not answer in time")
+            return error_response(503, "service_offline", "the service connection was lost")
         return web.Response(status=status, headers=headers, body=b"")
 
     response = web.StreamResponse(status=status)

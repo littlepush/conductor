@@ -39,6 +39,7 @@ import contextlib
 import logging
 import time
 import uuid
+from collections import deque
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -84,6 +85,8 @@ RESPONSE_BUFFER_HIGH_WATERMARK_BYTES = 8 * 1024 * 1024
 RESPONSE_BUFFER_LOW_WATERMARK_BYTES = 4 * 1024 * 1024
 # Wake-up cadence of an unarmed stage wait (see HttpFlow.wait_event).
 _UNARMED_DEADLINE_POLL_SECONDS = 0.25
+# Retired request ids remembered for in-flight frame tolerance (§7.2).
+RETIRED_ID_CACHE_SIZE = 2048
 
 # Events the tunnel read loop pushes into an HTTP flow's queue.
 EVENT_START = "start"
@@ -135,11 +138,17 @@ class HttpFlow:
         Suspending here pauses the tunnel read loop (design doc §7.2: the
         queued data of one request in one direction stays below 8 MiB), so a
         slow client download throttles the podium instead of the memory.
+        When the flow is retired while suspended (the client disconnected and
+        the consumer cancelled it, or the session ended), the wait wakes up
+        and the chunk is discarded so the tunnel read loop resumes and the
+        other requests on the same connection keep moving.
         """
         if self.finished or not self.response_started:
             raise ProtocolError(f"unexpected response_data for request {self.flow_id}")
         while self._pending_bytes >= RESPONSE_BUFFER_HIGH_WATERMARK_BYTES:
             self._resumed.clear()
+            if self.finished:
+                return  # retired while the read loop waited; drop the chunk
             await self._resumed.wait()
         self._pending_bytes += len(data)
         self.deadline = _now() + STAGE_TIMEOUT_SECONDS
@@ -150,6 +159,7 @@ class HttpFlow:
         if self.finished or not self.response_started:
             raise ProtocolError(f"unexpected response_end for request {self.flow_id}")
         self.finished = True
+        self.resume_reads()
         self._events.put_nowait((EVENT_END,))
 
     def receive_error(self, code: str, message: str) -> None:
@@ -157,9 +167,20 @@ class HttpFlow:
         if self.finished:
             raise ProtocolError(f"unexpected error frame for request {self.flow_id}")
         self.finished = True
+        self.resume_reads()
         self._events.put_nowait((EVENT_ERROR, code, message))
 
     # ---- producer/consumer side ------------------------------------------
+
+    def resume_reads(self) -> None:
+        """Wake a tunnel read loop suspended on this flow's watermark.
+
+        Called whenever the flow is retired from outside the read loop
+        (client disconnect, stage timeout, session death): without it the
+        suspended receive_data would keep the whole tunnel frozen even
+        though nobody will drain the queue any more.
+        """
+        self._resumed.set()
 
     def push_timeout(self) -> None:
         """Signal a stage idle timeout (exactly once; ignored when already finished)."""
@@ -171,6 +192,7 @@ class HttpFlow:
         if self.finished:
             return
         self.finished = True
+        self.resume_reads()
         self._events.put_nowait((EVENT_DEAD,))
 
     def progress(self) -> None:
@@ -268,6 +290,10 @@ class TunnelSession:
         self.websocket_max_message_bytes: int | None = None
         self._http_flows: dict[str, HttpFlow] = {}
         self._ws_flows: dict[str, WsFlow] = {}
+        # Ids of retired flows, oldest evicted first (§7.2: frames already in
+        # flight when a flow was retired arrive afterwards and are ignored).
+        self._retired: set[str] = set()
+        self._retired_order: deque[str] = deque()
         self._closed = False
         self._last_activity = _now()
 
@@ -292,11 +318,26 @@ class TunnelSession:
         return flow
 
     def retire_flow(self, flow: HttpFlow | WsFlow) -> None:
-        """Stop counting a finished flow (the busy limit tracks live ones)."""
+        """Stop counting a finished flow (the busy limit tracks live ones).
+
+        The id moves into a small retired cache: frames that were already in
+        flight when the flow was retired (the client disconnected and the
+        cancel is still travelling to the podium) answer as ignored instead
+        of counting as a frame-contract breach that would kill the tunnel.
+        """
         if isinstance(flow, HttpFlow):
             self._http_flows.pop(flow.flow_id, None)
         else:
             self._ws_flows.pop(flow.flow_id, None)
+        if flow.flow_id not in self._retired:
+            self._retired.add(flow.flow_id)
+            self._retired_order.append(flow.flow_id)
+            if len(self._retired_order) > RETIRED_ID_CACHE_SIZE:
+                self._retired.discard(self._retired_order.popleft())
+
+    def _is_retired(self, flow_id: str) -> bool:
+        """Whether this id named a flow that was already retired (§7.2 race)."""
+        return flow_id in self._retired
 
     async def send_cancel(self, flow: HttpFlow | WsFlow, reason: str) -> None:
         """Tell the podium to stop one flow; idempotent, ignores a dead tunnel.
@@ -307,6 +348,8 @@ class TunnelSession:
         if flow.finished:
             return
         flow.finished = True
+        if isinstance(flow, HttpFlow):
+            flow.resume_reads()
         self.retire_flow(flow)
         await self.send_frame(
             {"v": PROTOCOL_VERSION, "id": flow.flow_id, "type": "cancel", "reason": reason}
@@ -455,6 +498,8 @@ class TunnelSession:
         if frame_type == "response_start":
             flow = self._http_flows.get(flow_id)
             if flow is None:
+                if self._is_retired(flow_id):
+                    return  # the client left before the answer set out (§7.2)
                 raise ProtocolError(f"response_start for unknown request: {flow_id}")
             status = header.get("status")
             if isinstance(status, bool) or not isinstance(status, int) or not 200 <= status <= 599:
@@ -470,6 +515,8 @@ class TunnelSession:
         if frame_type == "response_data":
             flow = self._http_flows.get(flow_id)
             if flow is None:
+                if self._is_retired(flow_id):
+                    return  # already cancelled; drop the in-flight chunk
                 raise ProtocolError(f"response_data for unknown request: {flow_id}")
             if len(data) > HTTP_DATA_MAX_BYTES:
                 raise ProtocolError("response_data carries more than 1 MiB")
@@ -478,6 +525,8 @@ class TunnelSession:
         if frame_type == "response_end":
             flow = self._http_flows.get(flow_id)
             if flow is None:
+                if self._is_retired(flow_id):
+                    return  # already cancelled; drop the in-flight end
                 raise ProtocolError(f"response_end for unknown request: {flow_id}")
             flow.receive_end()
             self.retire_flow(flow)
@@ -488,6 +537,8 @@ class TunnelSession:
         if frame_type == "ws_ready":
             flow = self._ws_flows.get(flow_id)
             if flow is None or flow.finished:
+                if self._is_retired(flow_id):
+                    return  # cancelled during the dial; ignore the late answer
                 raise ProtocolError(f"ws_ready for unknown websocket: {flow_id}")
             status = header.get("status")
             if status != 101:
@@ -504,8 +555,8 @@ class TunnelSession:
             flow = self._ws_flows.get(flow_id)
             if flow is None or flow.finished or not flow.handshake_done:
                 # Both ends close the same flow around the same time, so a
-                # late duplicate ws_close for a retired id is normal and
-                # ignored; anything else would tear down the whole tunnel.
+                # late ws_close for a retired id is normal and ignored;
+                # anything else would tear down the whole tunnel.
                 logger.debug("ignoring ws_close for retired websocket: %s", flow_id)
                 return
             code = header.get("code", 1000)
@@ -544,12 +595,16 @@ class TunnelSession:
                 # client socket so it does not hang.
                 ws_flow._close_client(1011, "the service reported an error")
             return
+        if self._is_retired(flow_id):
+            return  # the flow was cancelled while the error was in flight
         raise ProtocolError(f"error frame for unknown request: {flow_id}")
 
     async def _dispatch_ws_data(self, flow_id: str, header: dict[str, Any], data: bytes) -> None:
         """Write one whole podium message to the client (one in flight per direction)."""
         flow = self._ws_flows.get(flow_id)
         if flow is None or flow.finished or not flow.handshake_done:
+            if self._is_retired(flow_id):
+                return  # cancelled; drop the in-flight message
             raise ProtocolError(f"ws_data for unknown websocket: {flow_id}")
         if header.get("direction") != "to_client":
             raise ProtocolError("the conductor only sends to_podium ws_data")

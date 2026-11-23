@@ -121,6 +121,32 @@ async def test_service_root_redirects_to_web(client: TestClient) -> None:
         await env.aclose()
 
 
+async def test_service_root_applies_the_same_service_rules(client: TestClient) -> None:
+    """The /p/{id} entry point answers 401/404 like the proxied routes (§4)."""
+    env = await ProxyEnv.create(client)
+    try:
+        # No credentials at all: 401.
+        response = await client.get(f"/p/{env.service_id}", allow_redirects=False)
+        assert response.status == 401
+        # An unknown id is indistinguishable from a foreign one: 404.
+        response = await client.get(
+            "/p/00000000-0000-0000-0000-000000000000",
+            headers=cookie_headers(env.cookie),
+            allow_redirects=False,
+        )
+        assert response.status == 404
+        # Another account's service: 404 as well.
+        _status, _body, other_cookie = await register_user(client, email="other@example.com")
+        response = await client.get(
+            f"/p/{env.service_id}",
+            headers=cookie_headers(other_cookie or ""),
+            allow_redirects=False,
+        )
+        assert response.status == 404
+    finally:
+        await env.aclose()
+
+
 async def test_malformed_paths_answer_400(client: TestClient) -> None:
     """Encoded slash, backslash, empty and dot segments answer 400 (§4)."""
     env = await ProxyEnv.create(client)
@@ -521,6 +547,27 @@ async def test_location_rewrite_prefixed_relative_and_absolute(client: TestClien
         await env.aclose()
 
 
+async def test_location_rewrite_is_case_insensitive(client: TestClient) -> None:
+    """A lowercase `location` header follows the same rewrite rules (§7.2)."""
+    env = await ProxyEnv.create(client)
+    try:
+        env.podium.set_response("/api/redirect", 302, {"location": "/api/other"}, b"")
+        response = await client.get(
+            env.url("/api/redirect"), headers=env.cookie_headers(), allow_redirects=False
+        )
+        assert response.status == 302
+        assert response.headers["Location"] == f"/p/{env.service_id}/api/other"
+
+        env.podium.set_response("/api/redirect", 302, {"location": "https://evil.example/x"}, b"")
+        response = await client.get(
+            env.url("/api/redirect"), headers=env.cookie_headers(), allow_redirects=False
+        )
+        assert response.status == 502
+        assert (await response.json())["error"]["code"] == "upstream_error"
+    finally:
+        await env.aclose()
+
+
 async def test_location_to_foreign_host_is_refused(client: TestClient) -> None:
     """An absolute Location that survived the connector points elsewhere: 502 (§7.2)."""
     env = await ProxyEnv.create(client)
@@ -532,6 +579,39 @@ async def test_location_to_foreign_host_is_refused(client: TestClient) -> None:
             )
             assert response.status == 502, upstream
             assert (await response.json())["error"]["code"] == "upstream_error", upstream
+    finally:
+        await env.aclose()
+
+
+async def test_head_response_consumes_the_end_and_keeps_the_tunnel_usable(
+    client: TestClient,
+) -> None:
+    """A HEAD answer waits for the podium's response_end; the tunnel survives (§7.2)."""
+    env = await ProxyEnv.create(client)
+    try:
+        response = await client.head(env.url("/api/echo"), headers=env.cookie_headers())
+        assert response.status == 200
+        assert await response.read() == b""
+        # The tunnel must still work after the HEAD exchange.
+        followup = await client.get(env.url("/api/echo"), headers=env.cookie_headers())
+        assert followup.status == 200
+    finally:
+        await env.aclose()
+
+
+async def test_empty_body_status_consumes_the_end_and_keeps_the_tunnel_usable(
+    client: TestClient,
+) -> None:
+    """A 304 round trip consumes the podium's response_end cleanly (§7.2)."""
+    env = await ProxyEnv.create(client)
+    try:
+        env.podium.set_response("/web/app.js", 304, {"ETag": '"same"'}, b"")
+        headers = env.cookie_headers()
+        headers["If-None-Match"] = '"same"'
+        response = await client.get(env.url("/web/app.js"), headers=headers)
+        assert response.status == 304
+        followup = await client.get(env.url("/api/echo"), headers=env.cookie_headers())
+        assert followup.status == 200
     finally:
         await env.aclose()
 
@@ -630,6 +710,60 @@ async def test_token_query_parameter_is_stripped(client: TestClient) -> None:
         )
         assert response.status == 200
         assert env.podium.requests[-1]["query"] == "keep=1"
+    finally:
+        await env.aclose()
+
+
+async def test_query_string_with_path_like_values_is_forwarded(client: TestClient) -> None:
+    """§4 restricts path segments; query values keep their raw spelling (§7.2)."""
+    env = await ProxyEnv.create(client)
+    try:
+        response = await client.get(
+            env.url("/api/echo") + "?redirect=//evil.example&u=%2Fb&q=a%5Cb",
+            headers=env.cookie_headers(),
+        )
+        assert response.status == 200
+        recorded = env.podium.requests[-1]["query"]
+        # The local stack decodes percent-escapes; what matters is that the
+        # query travelled intact in order instead of answering 400.
+        assert "redirect=//evil.example" in recorded
+        assert recorded.endswith("u=/b&q=a\\b")
+    finally:
+        await env.aclose()
+
+
+async def test_stalled_download_does_not_block_the_tunnel_after_disconnect(
+    client: TestClient,
+) -> None:
+    """A disconnected slow download must not freeze the other requests (§7.2).
+
+    The saturated flow pauses the tunnel read at the 8 MiB watermark; the
+    disconnect cancels the flow, which wakes the suspended read loop, and
+    the next request goes through.
+    """
+    env = await ProxyEnv.create(client)
+    try:
+
+        async def endless(request: aiohttp.web.Request) -> aiohttp.web.StreamResponse:
+            response = aiohttp.web.StreamResponse(status=200)
+            await response.prepare(request)
+            chunk = bytes((i % 251) for i in range(1024 * 1024))
+            for _ in range(64):  # 64 MiB; the client never reads it all
+                await response.write(chunk)
+            await response.write_eof()
+            return response
+
+        env.podium.register_handler("/api/big", endless)
+        session = aiohttp.ClientSession(base_url=str(client.server.make_url("")))
+        slow = await session.get(env.url("/api/big"), headers=env.cookie_headers())
+        assert slow.status == 200
+        await asyncio.sleep(1.5)  # let the flow saturate its 8 MiB buffer
+        slow.close()  # the client gives up on the download
+        fast = await asyncio.wait_for(
+            session.get(env.url("/api/echo"), headers=env.cookie_headers()), 5
+        )
+        assert fast.status == 200
+        await session.close()
     finally:
         await env.aclose()
 
