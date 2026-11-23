@@ -14,11 +14,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sqlite3
 import sys
 
 from conductor_service import __version__
 from conductor_service.config import load_config
+from conductor_service.db import SchemaTooNewError
 from conductor_service.server import serve
+from conductor_service.upgrade import UpgradeVerificationError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,5 +66,19 @@ def main(argv: list[str] | None = None) -> int:
         pass
     except OSError as exc:  # common cases: port already in use / address not bindable
         print(f"conductor-service: failed to start: {exc}", file=sys.stderr)
+        return 1
+    except SchemaTooNewError as exc:
+        # The database was written by a newer program (design doc §9).
+        print(f"conductor-service: {exc}", file=sys.stderr)
+        return 1
+    except UpgradeVerificationError as exc:
+        # The pre-upgrade database backup is already restored at this point;
+        # the previous program version can run against the file again.
+        print(f"conductor-service: {exc}", file=sys.stderr)
+        return 1
+    except sqlite3.Error as exc:
+        # A failed migration leaves the database at its old version inside the
+        # rolled-back transaction; this program does not start (design doc §9).
+        print(f"conductor-service: database error: {exc}", file=sys.stderr)
         return 1
     return 0

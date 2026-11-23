@@ -16,6 +16,10 @@ write — executes inside exactly one BEGIN IMMEDIATE..COMMIT, so a mid-way
 failure or process interruption rolls back completely and the next startup
 can migrate again. Future versions register their statements in
 ``_MIGRATIONS``; each entry upgrades the previous version to its key.
+A startup that actually upgrades (the recorded version sits below the
+program's) first writes a consistent single-file backup of the database
+(``backup_database``), kept as the rollback point for ``restore_database_backup``
+when the post-upgrade checks fail.
 
 Usage examples:
     db = Database(path)
@@ -27,11 +31,16 @@ Usage examples:
 
 from __future__ import annotations
 
+import shutil
+import sqlite3
 from pathlib import Path
 
 import aiosqlite
 
 SCHEMA_VERSION = 1
+
+# The pre-upgrade backup file sits next to the database: <db>.pre-upgrade.
+PRE_UPGRADE_BACKUP_SUFFIX = ".pre-upgrade"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -139,6 +148,50 @@ class SchemaTooNewError(RuntimeError):
     """The database file was written by a newer program and cannot be opened here (design doc §9)."""
 
 
+def pre_upgrade_backup_path(db_path: Path) -> Path:
+    """Where the pre-upgrade backup of this database file lives (design doc §9)."""
+    return db_path.with_name(db_path.name + PRE_UPGRADE_BACKUP_SUFFIX)
+
+
+async def backup_database(db_path: Path, backup_path: Path) -> None:
+    """Write a consistent single-file copy of the database (design doc §9).
+
+    Uses the SQLite online backup API, which reads the database through the
+    WAL: the copy holds every committed transaction even when -wal sidecar
+    files still hold them. A previous backup file is replaced first, so the
+    file always holds the state right before the most recent upgrade attempt.
+    """
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+    if backup_path.exists():
+        backup_path.unlink()
+    target = sqlite3.connect(backup_path)
+    try:
+        async with aiosqlite.connect(db_path) as source:
+            await source.backup(target)
+    finally:
+        target.close()
+
+
+def restore_database_backup(db_path: Path, backup_path: Path) -> None:
+    """Replace the live database files with the pre-upgrade backup (design doc §9).
+
+    Called after the post-upgrade verification failed and the new process
+    stopped: the previous program version cannot read a newer schema, so the
+    file must go back to its pre-upgrade state for it to run again. The WAL
+    sidecar files are removed with the main file because they belong to the
+    discarded database, not to the restored copy.
+    """
+    if not backup_path.is_file():
+        raise FileNotFoundError(
+            f"the pre-upgrade backup {backup_path} is missing; the database cannot be restored"
+        )
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(str(db_path) + suffix)
+        if candidate.exists():
+            candidate.unlink()
+    shutil.copyfile(backup_path, db_path)
+
+
 class Database:
     """A thin wrapper over the aiosqlite connections: connect -> init_schema -> use -> close.
 
@@ -185,11 +238,15 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         self._txn_conn.row_factory = aiosqlite.Row
 
-    async def init_schema(self) -> None:
+    async def init_schema(self) -> int | None:
         """Create v1 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9).
 
-        Everything — schema statements, migration statements and the
-        ``schema_version`` write — happens inside exactly one
+        Returns the schema version found before the run (None on a fresh file).
+        An upgrade (that version sits below this program's) backs the file up
+        first, so a failed post-upgrade verification can put it back.
+
+        Everything — the backup, schema statements, migration statements and
+        the ``schema_version`` write — happens before or inside exactly one
         BEGIN IMMEDIATE..COMMIT: a statement failure or a process interruption
         rolls back completely, the database stays at its old version and the
         next startup can migrate again.
@@ -200,6 +257,10 @@ class Database:
                 f"database schema version {version} is newer than the supported"
                 f" version {SCHEMA_VERSION}; upgrade this program first"
             )
+        if version is not None and version > 0 and version < SCHEMA_VERSION:
+            # Upgrade run: capture the pre-upgrade state before anything changes,
+            # so the old program version can be brought back after a failure.
+            await backup_database(self._path, pre_upgrade_backup_path(self._path))
         statements: list[str] = []
         if version is None:
             # Fresh database: the complete shape (all IF NOT EXISTS, harmless
@@ -229,6 +290,7 @@ class Database:
             await conn.execute("ROLLBACK")
             raise
         await conn.execute("COMMIT")
+        return version
 
     async def _read_version(self) -> int | None:
         """Read the schema_version in the meta table (None when nothing is recorded yet)."""
