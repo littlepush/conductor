@@ -471,7 +471,7 @@ async def _consume_response(
                 await response.write(chunk)
             except (ConnectionError, RuntimeError):
                 return response  # client went away; the caller's finally cancels
-            flow.progress()
+            flow.progress(len(chunk))
         elif kind == "end":
             break
         elif kind == "overflow":

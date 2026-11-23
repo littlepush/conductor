@@ -773,6 +773,51 @@ async def test_stalled_download_does_not_block_other_requests(client: TestClient
         await env.aclose()
 
 
+async def test_download_over_the_pending_bound_streams_completely(
+    client: TestClient,
+) -> None:
+    """The 8 MiB bound limits queued data, not the total body size (§7.2).
+
+    A client that keeps reading drains the pending queue as the consumer
+    writes, so a download larger than the bound streams through byte-exact.
+    """
+    env = await ProxyEnv.create(client)
+    try:
+        total = 12 * 1024 * 1024  # over the 8 MiB pending bound
+        chunk = bytes((i % 251) for i in range(256 * 1024))
+
+        async def big(request: aiohttp.web.Request) -> aiohttp.web.StreamResponse:
+            response = aiohttp.web.StreamResponse(status=200)
+            await response.prepare(request)
+            for _ in range(total // len(chunk)):
+                await response.write(chunk)
+            await response.write_eof()
+            return response
+
+        env.podium.register_handler("/api/big", big)
+        session = aiohttp.ClientSession(base_url=str(client.server.make_url("")))
+        response = await asyncio.wait_for(
+            session.get(env.url("/api/big"), headers=env.cookie_headers()), 30
+        )
+        assert response.status == 200
+        digest = hashlib.sha256()
+        received = 0
+        while True:
+            part = await response.content.read(256 * 1024)
+            if not part:
+                break
+            digest.update(part)
+            received += len(part)
+        assert received == total
+        expected = hashlib.sha256()
+        for _ in range(total // len(chunk)):
+            expected.update(chunk)
+        assert digest.hexdigest() == expected.hexdigest()
+        await session.close()
+    finally:
+        await env.aclose()
+
+
 async def test_location_header_array_is_rewritten(client: TestClient) -> None:
     """Repeated Location headers (§7.2 string arrays) rewrite every element."""
     env = await ProxyEnv.create(client, with_bridge=False)

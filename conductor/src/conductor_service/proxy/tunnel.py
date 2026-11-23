@@ -144,10 +144,13 @@ class HttpFlow:
         """Queue one response body chunk for the client (§7.2 bound: 8 MiB).
 
         This runs on the tunnel read loop, so it must never wait on the
-        flow's client: when the client stops consuming and the pending data
-        reaches the bound, the flow is abandoned — the client response is
-        cut, the podium is told to stop, and later chunks are discarded —
-        while the read loop goes on serving the other requests.
+        flow's client: when the data queued but not yet written to the
+        client reaches the bound (a client that stopped consuming), the flow
+        is abandoned — the client response is cut, the podium is told to
+        stop, and later chunks are discarded — while the read loop goes on
+        serving the other requests. A client that keeps reading frees
+        pending space as the consumer writes, so downloads of any total
+        size stream through.
         """
         if self.finished or not self.response_started:
             raise ProtocolError(f"unexpected response_data for request {self.flow_id}")
@@ -200,8 +203,13 @@ class HttpFlow:
         self.finished = True
         self._events.put_nowait((EVENT_DEAD,))
 
-    def progress(self) -> None:
-        """Re-arm the response-stage deadline after a completed client write."""
+    def progress(self, written: int = 0) -> None:
+        """Account for one chunk written to the client and re-arm the stage timer.
+
+        The written bytes free pending space: the §7.2 8 MiB bound limits the
+        data queued but not yet written, never the total body size.
+        """
+        self._pending_bytes = max(0, self._pending_bytes - written)
         if not self.finished:
             self.deadline = _now() + STAGE_TIMEOUT_SECONDS
 
