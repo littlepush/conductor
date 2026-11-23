@@ -14,11 +14,9 @@ from conductor_service.db import Database
 from conductor_service.presence import ServicePresence
 from conductor_service.ratelimit import RateLimiter
 from conductor_service.store import Store
-from conductor_service.upgrade import UpgradeInfo
 
 KEY_CONFIG = web.AppKey("config", Config)
 KEY_STORE = web.AppKey("store", Store)
 KEY_RATE_LIMITER = web.AppKey("rate_limiter", RateLimiter)
 KEY_PRESENCE = web.AppKey("presence", ServicePresence)
 KEY_DB = web.AppKey("database", Database)
-KEY_UPGRADE = web.AppKey("upgrade", UpgradeInfo)

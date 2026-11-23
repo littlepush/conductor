@@ -48,7 +48,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse flags, merge configuration, run the service. Returns the process exit code."""
+    """Parse flags, merge configuration, run the service. Returns the process exit code.
+
+    Exit codes: 0 normal stop; 1 startup failure (port, database, migration —
+    a failed migration leaves the database unchanged); 2 configuration error;
+    3 the post-upgrade verification failed — the service has already restored
+    the pre-upgrade database backup, and the upgrade procedure must restore
+    the previous program files before starting it again (design doc §9).
+    """
     args = build_parser().parse_args(argv)
     try:
         config = load_config(
@@ -73,9 +80,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except UpgradeVerificationError as exc:
         # The pre-upgrade database backup is already restored at this point;
-        # the previous program version can run against the file again.
+        # exit code 3 tells the upgrade procedure to restore the previous
+        # program files, after which the old version runs against the file.
         print(f"conductor-service: {exc}", file=sys.stderr)
-        return 1
+        return 3
     except sqlite3.Error as exc:
         # A failed migration leaves the database at its old version inside the
         # rolled-back transaction; this program does not start (design doc §9).

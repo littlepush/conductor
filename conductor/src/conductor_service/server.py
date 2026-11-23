@@ -34,7 +34,6 @@ from conductor_service.keys import (
     KEY_PRESENCE,
     KEY_RATE_LIMITER,
     KEY_STORE,
-    KEY_UPGRADE,
 )
 from conductor_service.presence import ServicePresence
 from conductor_service.proxy import register_proxy_routes
@@ -46,6 +45,11 @@ from conductor_service.store import Store
 from conductor_service.upgrade import UpgradeInfo, UpgradeVerificationError, verify_upgraded_service
 
 logger = logging.getLogger(__name__)
+
+# The upgrade key lives here instead of keys.py: its value type sits in
+# upgrade.py, which imports the proxy protocol, which reaches back through
+# api.common to keys.py — an import cycle the shared keys module must avoid.
+KEY_UPGRADE = web.AppKey("upgrade", UpgradeInfo)
 
 _API_SCOPE = "/api/conductor/"
 _SERVICE_PREFIX = "/p/"
@@ -209,18 +213,28 @@ async def serve(
                 "schema upgraded from version %s; running the post-upgrade checks",
                 upgrade.previous_version,
             )
-            await verify_upgraded_service(config.db_path, app[KEY_DB], base_url)
+            await verify_upgraded_service(config.db_path, app[KEY_DB], base_url, config.public_url)
             logger.info("post-upgrade checks passed")
-    except UpgradeVerificationError:
-        # Stop serving and close the database before touching the files.
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        # Any failed or crashed check counts as a failed upgrade (design doc
+        # §9): stop serving, close the database, put the pre-upgrade file
+        # back, and exit non-zero so the previous program version can run.
         await runner.cleanup()
         assert upgrade.backup_path is not None
         restore_database_backup(config.db_path, upgrade.backup_path)
-        logger.error(
-            "the upgrade verification failed; the pre-upgrade database backup was"
-            " restored and the service stopped"
+        detail = (
+            exc.failures
+            if isinstance(exc, UpgradeVerificationError)
+            else [f"the post-upgrade checks crashed: {exc}"]
         )
-        raise
+        logger.error(
+            "the upgrade verification did not pass (%s); the pre-upgrade database"
+            " backup was restored and the service stopped",
+            "; ".join(detail),
+        )
+        raise UpgradeVerificationError(detail) from exc
     if ready is not None:
         ready.set()
     try:

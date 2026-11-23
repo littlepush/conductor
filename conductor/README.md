@@ -54,28 +54,42 @@ At startup the service reads the `schema_version` recorded in the database's
 |---|---|
 | none (fresh file) | The schema is created at the current version; nothing is backed up. |
 | current version | The service starts as it is. |
-| older version | The file is first copied to `conductor-service.db.pre-upgrade` in the same directory, then the pending migrations run inside one transaction. |
+| older version | The file is first copied to `conductor-service.db.pre-upgrade` in the same directory, then the pending migrations run inside one transaction. Every version between the recorded one and this program's must be registered in `_MIGRATIONS` (an empty tuple when its changes are pure additions); a claimed-but-unregistered version stops the startup before anything is written. |
 | newer version | The service refuses to start (exit code 1); a newer database must not be opened by an older program. |
 
 A migration failure rolls the whole startup step back: the file keeps its
 old version, no service starts, and the process exits with code 1.
 
 After a real upgrade the service binds its port and runs automatic checks
-before settling in: the recorded version, the stored digest shapes that the
-account login and the device handshake paths read, the account / device /
-service references, and the live request paths (site page, account APIs,
-a proxied service path, and a `/connect/v1` handshake with an invalid token
-being rejected). The checks use only GET requests and no credentials, so
-they leave no rate-limit traces. When any check fails, the process stops,
-the pre-upgrade backup is restored over the database, and the exit code is
-1 — the previous program version can run against that file again, and
-podium devices reconnect with their persisted tokens. On success the backup
-file stays in place as the rollback point for a downgrade.
+before settling in, covering the §9 list:
 
-The service never rolls back its own program files; that belongs to the
-installation tooling, which is outside this design. An upgrade never
-regenerates device tokens or sessions, so no one signs in again and every
-service keeps its id.
+- the recorded database version matches this program;
+- the stored digest shapes that the account login and the device handshake
+  paths read, and the account / device / service references (including that
+  each service belongs to the same account as its device);
+- the documented unauthenticated answers of the site page, the account
+  APIs, a proxied service path, and a rejected `/connect/v1` handshake;
+- a full account journey through the real public APIs: the checks register
+  a short-lived account, sign in with it, authorize a device, open the
+  tunnel with the fresh device token, answer one proxied HTTP request and
+  one proxied WebSocket exchange from their own end of the tunnel, and then
+  remove everything they created. As a normal client they are subject to
+  the request limits (design doc §6) — an exhausted limit fails the check
+  honestly.
+
+When any check fails or crashes, the process stops and the service itself
+restores the pre-upgrade database backup over the file (staged copy plus
+one atomic rename, so an interrupted restore never leaves a half-written
+database). It then exits with code 3. That exit code is the handover point
+of the upgrade procedure: the surrounding upgrade tooling must restore the
+previous program files (the install layout belongs to that tooling and is
+outside this design), after which the old version runs against the restored
+database and podium devices reconnect with their persisted tokens. On
+success the backup file stays in place as the rollback point for a
+downgrade.
+
+An upgrade never regenerates device tokens or sessions, so no one signs in
+again and every service keeps its id.
 
 ## Run locally
 

@@ -38,6 +38,7 @@ from conductor_service.upgrade import (
 )
 from conftest import (
     PASSWORD,
+    PUBLIC_URL,
     bearer_headers,
     cookie_headers,
     register_user,
@@ -225,12 +226,28 @@ async def test_upgrade_preserves_sessions_tokens_and_service_identity(
 
 @pytest.mark.asyncio
 async def test_verification_passes_on_a_healthy_service(client: TestClient) -> None:
-    """Every automatic check passes on a real service with an account and a registered podium."""
+    """Every automatic check passes, the accounted journey included, on a real service.
+
+    The accounted checks walk a short-lived account through register, sign
+    in, device authorization, a valid tunnel handshake, one proxied HTTP
+    request and one proxied WebSocket exchange (design doc §9), and remove
+    everything they created afterwards.
+    """
     status, _body, cookie = await register_user(client)
     assert status == 201 and cookie
     await run_device_authorization(client, cookie, "Study MacBook")
+    db_path = client.app[KEY_CONFIG].db_path
     base_url = str(client.make_url("/")).rstrip("/")
-    await verify_upgraded_service(client.app[KEY_CONFIG].db_path, client.app[KEY_DB], base_url)
+    await verify_upgraded_service(db_path, client.app[KEY_DB], base_url, PUBLIC_URL)
+    # Only the fixture account's rows are left: the checks cleaned up after
+    # themselves.
+    async with (
+        aiosqlite.connect(db_path) as conn,
+        conn.execute("SELECT COUNT(*) FROM users") as users_cursor,
+        conn.execute("SELECT COUNT(*) FROM services") as services_cursor,
+    ):
+        assert (await users_cursor.fetchone())[0] == 1
+        assert (await services_cursor.fetchone())[0] == 1
 
 
 @pytest.mark.asyncio
@@ -265,6 +282,22 @@ async def test_verification_collects_every_failure(client: TestClient) -> None:
             "INSERT INTO app_tokens(token_hash, user_id, created_at, expires_at)"
             " VALUES (x'00', 'u-bad', '2026-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z')"
         )
+        # A service whose account exists but differs from its device's
+        # account: the reference checks alone would pass this.
+        await conn.execute(
+            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+            " VALUES ('u2', 'second@example.com', ?, ?, '2026-01-01T00:00:00.000Z')",
+            (bytes(16), bytes(32)),
+        )
+        await conn.execute(
+            "INSERT INTO devices(id, user_id, token_hash, name, created_at)"
+            " VALUES ('d2', 'u2', ?, 'misowned', '2026-01-01T00:00:00.000Z')",
+            (bytes(32),),
+        )
+        await conn.execute(
+            "INSERT INTO services(id, device_id, user_id, name, created_at, last_seen_at)"
+            " VALUES ('s2', 'd2', 'u-bad', 'misowned', '2026-01-01T00:00:00.000Z', NULL)"
+        )
         await conn.commit()
 
     db = Database(db_path)
@@ -272,7 +305,7 @@ async def test_verification_collects_every_failure(client: TestClient) -> None:
     try:
         with pytest.raises(UpgradeVerificationError) as info:
             base_url = str(client.make_url("/")).rstrip("/")
-            await verify_upgraded_service(db_path, db, base_url)
+            await verify_upgraded_service(db_path, db, base_url, PUBLIC_URL)
     finally:
         await db.close()
     messages = "; ".join(info.value.failures)
@@ -282,6 +315,26 @@ async def test_verification_collects_every_failure(client: TestClient) -> None:
     assert "device d-bad stores a token digest of the wrong size" in messages
     assert "a browser session stores a digest of the wrong size" in messages
     assert "an app token stores a digest of the wrong size" in messages
+    assert "service s2 belongs to a different account than its device" in messages
+
+
+@pytest.mark.asyncio
+async def test_verification_reports_a_failed_accounted_step(client: TestClient) -> None:
+    """A failing step of the accounted journey fails the verification with a clear message.
+
+    The per-IP registration window (design doc §6: 5 per hour) is exhausted
+    first, so the checks' own account registration answers 429 like any
+    other client's would.
+    """
+    for number in range(5):
+        status, _body, _cookie = await register_user(client, email=f"filler-{number}@example.com")
+        assert status == 201
+    db_path = client.app[KEY_CONFIG].db_path
+    base_url = str(client.make_url("/")).rstrip("/")
+    with pytest.raises(UpgradeVerificationError) as info:
+        await verify_upgraded_service(db_path, client.app[KEY_DB], base_url, PUBLIC_URL)
+    messages = "; ".join(info.value.failures)
+    assert "registering the verification account answered 429" in messages
 
 
 @pytest.mark.asyncio
@@ -319,7 +372,9 @@ async def test_serve_verification_failure_restores_the_backup(service_config, mo
     monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
     monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
 
-    async def failing_verification(db_path: Path, db: Database, base_url: str) -> None:
+    async def failing_verification(
+        db_path: Path, db: Database, base_url: str, public_url: str
+    ) -> None:
         raise UpgradeVerificationError(["the checks are broken"])
 
     monkeypatch.setattr("conductor_service.server.verify_upgraded_service", failing_verification)
@@ -335,8 +390,10 @@ async def test_serve_verification_failure_restores_the_backup(service_config, mo
             assert (await cursor.fetchone())[0] == "restore@example.com"
         with pytest.raises(sqlite3.OperationalError):
             await conn.execute("SELECT COUNT(*) FROM upgrade_probe")
-    # The backup file stays in place as the rollback point.
+    # The backup file stays in place as the rollback point, and the atomic
+    # swap left no staging file behind.
     assert pre_upgrade_backup_path(service_config.db_path).is_file()
+    assert not Path(str(service_config.db_path) + ".restore-staging").exists()
 
 
 @pytest.mark.asyncio
@@ -363,6 +420,81 @@ async def test_serve_migration_failure_stops_without_serving(service_config, mon
         conn.execute("SELECT email FROM users") as cursor,
     ):
         assert (await cursor.fetchone())[0] == "failed@example.com"
+
+
+@pytest.mark.asyncio
+async def test_unregistered_migration_version_stops_the_startup(
+    service_config, monkeypatch
+) -> None:
+    """A claimed version without registered statements stops before anything is written.
+
+    An unmigrated database can never be marked as upgraded: the registration
+    check runs before the backup and the migration transaction, so a program
+    bug that bumps the version without registering its statements cannot
+    touch the file at all.
+    """
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        await db.connection.execute(
+            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+            " VALUES ('u1', 'unregistered@example.com', x'00', x'01', '2026-01-01T00:00:00.000Z')"
+        )
+    finally:
+        await db.close()
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", {})  # version 2 claimed, never registered
+
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        with pytest.raises(RuntimeError, match="no registered migration"):
+            await db.init_schema()
+    finally:
+        await db.close()
+    # The old version and its data survive, and not even the backup file
+    # was created.
+    assert await read_schema_version(service_config.db_path) == 1
+    assert not pre_upgrade_backup_path(service_config.db_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_restore_copy_failure_leaves_the_live_files(service_config, monkeypatch) -> None:
+    """An interrupted restore cannot half-write the database: the copy is staged and swapped."""
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        await db.connection.execute(
+            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+            " VALUES ('u1', 'atomic@example.com', x'00', x'01', '2026-01-01T00:00:00.000Z')"
+        )
+    finally:
+        await db.close()
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    db = Database(service_config.db_path)
+    await db.connect()
+    try:
+        await db.init_schema()  # upgrade to version 2, so a restore has something to undo
+    finally:
+        await db.close()
+
+    class FailingShutil:
+        """A copy step that fails, standing in for a disk error mid-restore."""
+
+        @staticmethod
+        def copyfile(source: object, target: object) -> None:
+            raise OSError("simulated copy failure")
+
+    monkeypatch.setattr(db_module, "shutil", FailingShutil())
+    backup = pre_upgrade_backup_path(service_config.db_path)
+    with pytest.raises(OSError, match="simulated copy failure"):
+        restore_database_backup(service_config.db_path, backup)
+    # The live file is untouched and still readable at the migrated version.
+    assert await read_schema_version(service_config.db_path) == 2
+    assert not Path(str(service_config.db_path) + ".restore-staging").exists()
 
 
 def test_restore_without_a_backup_file_raises(service_config) -> None:

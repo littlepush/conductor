@@ -15,7 +15,10 @@ migration statements, the idempotent full-schema top-up and the version
 write — executes inside exactly one BEGIN IMMEDIATE..COMMIT, so a mid-way
 failure or process interruption rolls back completely and the next startup
 can migrate again. Future versions register their statements in
-``_MIGRATIONS``; each entry upgrades the previous version to its key.
+``_MIGRATIONS``; each entry upgrades the previous version to its key, and
+every intermediate version must be registered (an empty tuple when its
+changes are pure additions) — a claimed-but-unregistered version stops the
+startup before anything is written.
 A startup that actually upgrades (the recorded version sits below the
 program's) first writes a consistent single-file backup of the database
 (``backup_database``), kept as the rollback point for ``restore_database_backup``
@@ -31,6 +34,7 @@ Usage examples:
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -41,6 +45,10 @@ SCHEMA_VERSION = 1
 
 # The pre-upgrade backup file sits next to the database: <db>.pre-upgrade.
 PRE_UPGRADE_BACKUP_SUFFIX = ".pre-upgrade"
+
+# During a restore the backup is staged under this suffix first and then
+# swapped onto the database file with one atomic rename.
+RESTORE_STAGING_SUFFIX = ".restore-staging"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -177,19 +185,25 @@ def restore_database_backup(db_path: Path, backup_path: Path) -> None:
 
     Called after the post-upgrade verification failed and the new process
     stopped: the previous program version cannot read a newer schema, so the
-    file must go back to its pre-upgrade state for it to run again. The WAL
-    sidecar files are removed with the main file because they belong to the
-    discarded database, not to the restored copy.
+    file must go back to its pre-upgrade state for it to run again.
+
+    The copy is staged next to the database and swapped in with one atomic
+    rename, so an interrupted restore can only leave the live files untouched
+    or fully replaced — never half-written. The WAL sidecar files are removed
+    before the swap because they belong to the discarded database; a stale
+    WAL surviving into the restored file would corrupt it at the next open.
     """
     if not backup_path.is_file():
         raise FileNotFoundError(
             f"the pre-upgrade backup {backup_path} is missing; the database cannot be restored"
         )
-    for suffix in ("", "-wal", "-shm"):
+    staging = db_path.with_name(db_path.name + RESTORE_STAGING_SUFFIX)
+    shutil.copyfile(backup_path, staging)
+    for suffix in ("-wal", "-shm"):
         candidate = Path(str(db_path) + suffix)
         if candidate.exists():
             candidate.unlink()
-    shutil.copyfile(backup_path, db_path)
+    os.replace(staging, db_path)
 
 
 class Database:
@@ -257,10 +271,6 @@ class Database:
                 f"database schema version {version} is newer than the supported"
                 f" version {SCHEMA_VERSION}; upgrade this program first"
             )
-        if version is not None and version > 0 and version < SCHEMA_VERSION:
-            # Upgrade run: capture the pre-upgrade state before anything changes,
-            # so the old program version can be brought back after a failure.
-            await backup_database(self._path, pre_upgrade_backup_path(self._path))
         statements: list[str] = []
         if version is None:
             # Fresh database: the complete shape (all IF NOT EXISTS, harmless
@@ -269,13 +279,28 @@ class Database:
             statements.extend(_split_sql_statements(_SCHEMA_SQL))
         else:
             # Version steps first, in order; each entry upgrades the previous
-            # version to its key (design doc §9). Pure-addition steps need no
-            # explicit statements — the idempotent top-up below covers them.
+            # version to its key (design doc §9). Every intermediate version
+            # must be registered: a missing entry stops the startup before
+            # anything is written, so an unmigrated database can never be
+            # marked as upgraded. A version whose changes are pure additions
+            # registers an empty statement tuple.
             for target in range(version + 1, SCHEMA_VERSION + 1):
-                statements.extend(_MIGRATIONS.get(target, ()))
+                if target not in _MIGRATIONS:
+                    raise RuntimeError(
+                        f"schema version {target} has no registered migration"
+                        " statements; register them in _MIGRATIONS before"
+                        " claiming this version"
+                    )
+                statements.extend(_MIGRATIONS[target])
             # Idempotent top-up with the full schema: harmless on an
             # up-to-date database, and it materializes pure-addition steps.
             statements.extend(_split_sql_statements(_SCHEMA_SQL))
+        if version is not None and version > 0 and version < SCHEMA_VERSION:
+            # Upgrade run: capture the pre-upgrade state before anything
+            # changes, so the old program version can be brought back after a
+            # failure. This sits after the registration check above on
+            # purpose: a program bug stops the startup without writing a file.
+            await backup_database(self._path, pre_upgrade_backup_path(self._path))
         conn = self.connection
         await conn.execute("BEGIN IMMEDIATE")
         try:
