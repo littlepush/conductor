@@ -46,6 +46,18 @@ def _page_handler(filename: str):
     return handler
 
 
+# Media types of the site's own assets, served explicitly: the runtime's
+# mime registry varies across Python versions and OS images (an older
+# image answers application/octet-stream for .woff2 and .js), and a wrong
+# type stops the browser from loading the stylesheet, the page script or
+# the fonts. Anything outside this map falls back to the runtime's guess.
+ASSET_CONTENT_TYPES = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".woff2": "font/woff2",
+}
+
+
 async def _site_asset(request: web.Request) -> web.FileResponse:
     """One /site/ asset (css, js, fonts); aiohttp's static route does the rest of the work."""
     tail = request.match_info["tail"]
@@ -55,6 +67,8 @@ async def _site_asset(request: web.Request) -> web.FileResponse:
     if not target.is_file():
         raise web.HTTPNotFound()
     response = web.FileResponse(target)
+    if explicit := ASSET_CONTENT_TYPES.get(target.suffix.lower()):
+        response.content_type = explicit
     response.headers["Cache-Control"] = "no-cache"
     return response
 

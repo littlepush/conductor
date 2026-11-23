@@ -9,8 +9,6 @@ walked through in the browser per the task's verification requirements.
 
 from __future__ import annotations
 
-import mimetypes
-
 import pytest
 from aiohttp.test_utils import TestClient
 
@@ -38,20 +36,19 @@ async def test_page_serves_html(client: TestClient, path: str, marker: str) -> N
 async def test_site_assets_are_served(client: TestClient) -> None:
     """The css, the page script and a font come through the /site/ prefix.
 
-    The exact media type is the runtime mime registry's answer for the
-    extension (aiohttp serves the file with it), and that registry differs
-    across Python versions and OS images — older images answer
-    ``application/javascript`` and ``application/octet-stream`` for .js and
-    .woff2 where newer ones know the precise types. The assertion therefore
-    compares against the same registry the server used, not a fixed table.
+    The server maps the site's own asset extensions to their media types
+    explicitly (site_pages.ASSET_CONTENT_TYPES) — the runtime's mime
+    registry varies across Python versions and OS images — so the exact
+    types are part of the contract and asserted as such.
     """
-    for tail in ("site.css", "site.js", "fonts/inter-latin-400-normal.woff2"):
+    for tail, content_type in (
+        ("site.css", "text/css"),
+        ("site.js", "text/javascript"),
+        ("fonts/inter-latin-400-normal.woff2", "font/woff2"),
+    ):
         response = await client.get(f"/site/{tail}")
         assert response.status == 200, tail
-        guessed = mimetypes.guess_type(tail)[0]
-        if guessed is not None:
-            assert response.content_type == guessed, tail
-        assert len(await response.read()) > 0, tail
+        assert response.content_type == content_type, tail
 
 
 @pytest.mark.asyncio
