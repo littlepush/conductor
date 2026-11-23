@@ -1,11 +1,13 @@
-"""Keep the conductor SKILL guides in sync with the authoritative API manual.
+"""Keep the conductor SKILL guides in sync with the authoritative manuals.
 
 `musical/frontend/public/conductor-api/SKILL.md` (sessions) and
 `musical/frontend/public/conductor-template/SKILL.md` (templates) are usage
 guides served under `/web/` that paraphrase `podium/docs/api.md` (the single
-authoritative API source). The maintenance rule: when the API shape changes,
-update `podium/docs/api.md` first, then sync-check the SKILLs' fields and
-examples in the same change. These tests are that sync-check:
+authoritative API source) and, for template protocol rules,
+`podium/docs/templates.md` (the field and validation authority). The
+maintenance rule: when the API shape or the template protocol changes, update
+the authoritative docs first, then sync-check the SKILLs' fields and examples
+in the same change. These tests are that sync-check:
 
 - Both guides exist at their documented source paths with pinned front matter.
 - Every endpoint either SKILL states — inline references AND curl examples —
@@ -45,6 +47,11 @@ examples in the same change. These tests are that sync-check:
 - The template skill's ```json example bodies must pass podium's real write
   validator (`validate_template`) — the tests never re-implement template
   validation rules.
+- The protocol facts the template skill paraphrases from
+  `podium/docs/templates.md` (template-level fields, agent step fields,
+  routing rule fields) are checked against the owning templates.md section
+  on both sides, so a rule change in the spec fails until the skill is
+  synced in the same change.
 - The task skill references the template skill on demand; the injected
   environment hint must keep naming ONLY the task skill URL.
 - The authoritative environment-hint form recorded in §10.5 must equal the
@@ -78,6 +85,10 @@ _TEMPLATE_SKILL_MD = _TEMPLATE_SKILL_PATH.read_text(encoding="utf-8")
 _TEMPLATE_SKILL_LINES = _TEMPLATE_SKILL_MD.splitlines()
 _API_LINES = (_REPO_ROOT / "podium" / "docs" / "api.md").read_text(encoding="utf-8").splitlines()
 _API_MD = "\n".join(_API_LINES)
+_TEMPLATES_LINES = (
+    (_REPO_ROOT / "podium" / "docs" / "templates.md").read_text(encoding="utf-8").splitlines()
+)
+_TEMPLATES_MD = "\n".join(_TEMPLATES_LINES)
 
 _TASK_SKILL_URL = "/web/conductor-api/SKILL.md"
 _TEMPLATE_SKILL_URL = "/web/conductor-template/SKILL.md"
@@ -265,20 +276,30 @@ def _skill_endpoint_pairs(skill_md: str) -> list[tuple[str, str]]:
     return sorted(pairs)
 
 
-def _api_section(heading_prefix: str) -> str:
-    """Text of one api.md section, from its heading line to the next heading."""
+def _md_section(lines: list[str], heading_prefix: str, doc_name: str) -> str:
+    """Text of one doc section, from its heading line to the next heading."""
     start = None
-    for i, line in enumerate(_API_LINES):
+    for i, line in enumerate(lines):
         if line.startswith(heading_prefix):
             start = i + 1
             break
-    assert start is not None, f"api.md is missing a {heading_prefix!r} heading"
-    end = len(_API_LINES)
-    for j in range(start, len(_API_LINES)):
-        if _API_LINES[j].startswith("## ") or _API_LINES[j].startswith("### "):
+    assert start is not None, f"{doc_name} is missing a {heading_prefix!r} heading"
+    end = len(lines)
+    for j in range(start, len(lines)):
+        if lines[j].startswith("## ") or lines[j].startswith("### "):
             end = j
             break
-    return "\n".join(_API_LINES[start:end])
+    return "\n".join(lines[start:end])
+
+
+def _api_section(heading_prefix: str) -> str:
+    """Text of one api.md section, from its heading line to the next heading."""
+    return _md_section(_API_LINES, heading_prefix, "api.md")
+
+
+def _templates_md_section(heading_prefix: str) -> str:
+    """Text of one templates.md section, from its heading line to the next heading."""
+    return _md_section(_TEMPLATES_LINES, heading_prefix, "templates.md")
 
 
 def _skill_section(lines: list[str], heading_prefix: str) -> str:
@@ -905,6 +926,45 @@ _TEMPLATE_OBJECT_CASES: list[tuple[str, str, str, list[frozenset[str]]]] = [
     ),
 ]
 
+# Protocol facts the template skill paraphrases → the templates.md section
+# owning each fact (templates.md is the field and validation authority, and
+# api.md §11 defers to it for the protocol). Each token must survive in code
+# form on BOTH sides, so a rule change in templates.md fails until the skill
+# is synced in the same change, and dropping the paraphrase from the skill
+# fails while the manual still documents the fact.
+_TEMPLATE_PROTOCOL_SECTIONS: list[tuple[str, str, list[str]]] = [
+    (
+        "2.1 template-level fields",
+        "### 2.1",
+        ["__", "final_response", '{"artifact": "<key>"}', "timeout_seconds"],
+    ),
+    (
+        "2.2 step fields",
+        "### 2.2",
+        [
+            "type",
+            "provider",
+            "providers",
+            "thought_level",
+            "config",
+            "extra_inputs",
+            "routing",
+            "step_response",
+        ],
+    ),
+    (
+        "4.1 routing rule fields",
+        "### 4.1",
+        ["when", "to", "end"],
+    ),
+]
+
+_TEMPLATE_PROTOCOL_CASES = [
+    (section_name, heading, token)
+    for section_name, heading, tokens in _TEMPLATE_PROTOCOL_SECTIONS
+    for token in tokens
+]
+
 
 def test_template_skill_file_exists_with_front_matter() -> None:
     """The template guide exists at the documented source path with its pinned identity."""
@@ -1131,6 +1191,47 @@ def test_template_skill_examples_stay_in_sync(
         f"the template skill section {skill_heading!r} no longer teaches the {case_name} "
         f"example while api.md section {api_heading!r} still documents it; "
         "sync the SKILL in the same change"
+    )
+
+
+@pytest.mark.parametrize(
+    "section_name,heading,token",
+    _TEMPLATE_PROTOCOL_CASES,
+    ids=[f"{heading}-{token}" for _, heading, token in _TEMPLATE_PROTOCOL_CASES],
+)
+def test_template_skill_protocol_fact_stays_in_sync(
+    section_name: str, heading: str, token: str
+) -> None:
+    """A protocol fact the skill paraphrases must survive on both sides, in code form.
+
+    The templates.md side is scoped to the owning section, so the fact
+    surviving elsewhere in the spec does not satisfy the check; the skill
+    side requires code form so the guide cannot silently stop teaching it.
+    """
+    section = _templates_md_section(heading)
+    assert _token_in_code_form(section, token), (
+        f"templates.md section {heading!r} no longer documents {token!r} in code form; "
+        "update templates.md first, then sync-check the template skill"
+    )
+    assert _token_in_code_form(_TEMPLATE_SKILL_MD, token), (
+        f"the template skill no longer teaches {token!r} "
+        f"(templates.md section {heading!r} still does); sync the SKILL in the same change"
+    )
+
+
+def test_documented_maintenance_rule_stays_in_place() -> None:
+    """Both authoritative docs must keep stating the doc-evolution rule.
+
+    The rule: an interface or protocol change updates api.md / templates.md
+    first, then sync-checks the two SKILLs and this test file in the same
+    change. Losing the note on either side would leave future editors without
+    the in-file pointer to that duty.
+    """
+    assert "test_documented_api_skill.py" in _API_MD, (
+        "api.md must keep naming the doc-check test in its §11 maintenance note"
+    )
+    assert "test_documented_api_skill.py" in _TEMPLATES_MD, (
+        "templates.md must keep naming the doc-check test in its maintenance note"
     )
 
 

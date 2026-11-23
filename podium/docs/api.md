@@ -1097,7 +1097,8 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
 构建产物中的静态 Markdown（源文件
 `musical/frontend/public/conductor-template/SKILL.md`，见 musical/README.md），
 内容是对本节与 `docs/templates.md` 的转述；接口形态变化时先更新本手册与
-`docs/templates.md`，再同步核对该说明。
+`docs/templates.md`，再在同一变更内同步核对两份静态 SKILL 与文档检查测试
+（`podium/tests/test_documented_api_skill.py`）。
 
 创建 / 更新 / 读取模板的响应带 `warnings` 列表，提示不阻断保存。
 当前路由提示与 [模板协议](templates.md) 一致，由 `compute_warnings` 产生：

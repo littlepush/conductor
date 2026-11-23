@@ -11,6 +11,16 @@
 模板存于 podium 数据库（唯一权威来源），经 `/api/templates` 管理（api.md §11），
 每次覆盖更新版本自增；发布编排 turn 时对模板做完整快照保存到 turn 行（可复现、可排障，已交付）。
 
+无浏览器的 provider 使用的模板说明是 musical 构建产物中的静态 Markdown
+（源文件 `musical/frontend/public/conductor-template/SKILL.md`，按
+`/web/conductor-template/SKILL.md` 提供；由任务 SKILL 在确需查找、创建或
+更新模板时按需引用，见 api.md §10.5 / §11 与 musical/README.md）。该说明是
+本规范与 api.md §11 的转述，不复制协议细节。本规范或模板 HTTP 接口变化时，
+先更新 api.md §11 与本规范，再在同一变更内同步核对两份静态 SKILL 与文档
+检查测试 `podium/tests/test_documented_api_skill.py`（该测试对两份 SKILL 与
+两份文档做双向逐项核对，模板 SKILL 的示例正文另用真实写入校验函数检查
+可保存性）。
+
 ---
 
 ## 1. 一个最小模板
