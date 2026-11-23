@@ -1063,7 +1063,11 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
   SKILL 是 musical 构建产物中的静态 Markdown（源文件
   `musical/frontend/public/conductor-api/SKILL.md`，见 musical/README.md），
   说明现有会话写入 API 的无浏览器用法（创建子任务会话、追加输入、查询
-  turn、提交人工回答），不包含凭证，也不涉及 `/ws/baton` 等内部端点；静态
+  turn、提交人工回答）。注入提示词给出的静态 SKILL 地址仍只有这一个：
+  模板管理使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
+  （源文件 `musical/frontend/public/conductor-template/SKILL.md`）不进注入块，
+  由任务 SKILL 在任务确需查找、创建或更新模板时按需引用，模板协议以 §11
+  为准。SKILL 不包含凭证，也不涉及 `/ws/baton` 等内部端点；静态
   资源不做鉴权（§12.2），能读到 SKILL 不代表写入 API 已授权——部署配置了
   访问凭证（§1.1）时 SKILL 文件本身仍可读，但其说明的 `/api/` 调用得到
   401，提示词文案已含自洽说明。该 URL 仅在 musical 构建产物作为 webroot
@@ -1086,6 +1090,14 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
 创建 / 更新时做全量静态校验，违例返回 `400 template_invalid`（message 为全部
 违例说明，以「；」分隔）。不做版本切换 / 历史变更记录，模板对象不含 `version`
 （2026-11-09 删除，musical Issue #82）。
+
+无浏览器的 provider 不直接拿到本节协议：注入提示词只给任务 SKILL 地址
+（§10.5），模板使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
+由任务 SKILL 在任务确需查找、创建或更新模板时按需引用。该说明是 musical
+构建产物中的静态 Markdown（源文件
+`musical/frontend/public/conductor-template/SKILL.md`，见 musical/README.md），
+内容是对本节与 `docs/templates.md` 的转述；接口形态变化时先更新本手册与
+`docs/templates.md`，再同步核对该说明。
 
 创建 / 更新 / 读取模板的响应带 `warnings` 列表，提示不阻断保存。
 当前路由提示与 [模板协议](templates.md) 一致，由 `compute_warnings` 产生：
