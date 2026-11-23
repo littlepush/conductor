@@ -123,7 +123,8 @@ final class WebPageStoreTests: XCTestCase {
         store.open(url: aURL)
         let id = store.pages[0].id
 
-        store.handleEvent(.started(url: aURL), pageID: id)
+        store.handleEvent(.attempted(url: aURL), pageID: id)
+        store.handleEvent(.started, pageID: id)
         XCTAssertTrue(store.pages[0].isLoading)
 
         store.handleEvent(.committed(url: bURL, title: "Example"), pageID: id)
@@ -147,22 +148,37 @@ final class WebPageStoreTests: XCTestCase {
         // The user follows a link; the navigation fails before the first
         // commit (offline, bad certificate) — the committed event never
         // arrives.
-        store.handleEvent(.started(url: bURL), pageID: id)
+        // Real callback order: the main-frame navigation action carries
+        // the attempted address, then the provisional navigation starts,
+        // then the load fails before the first commit.
+        store.handleEvent(.attempted(url: bURL), pageID: id)
+        store.handleEvent(.started, pageID: id)
         store.handleEvent(.failed(message: "A certificate error occurred"), pageID: id)
-        XCTAssertEqual(store.pages[0].url, bURL, "the attempted address is recorded at start")
+        XCTAssertEqual(store.pages[0].url, bURL, "the attempted address is recorded at policy time")
 
         store.retryActive()
         let request = store.reloadRequestIfDue(pageID: id)
         XCTAssertEqual(request?.url, bURL, "retry must reload the address that just failed, not the old page")
     }
 
-    func testStartedWithoutAURLKeepsTheCurrentAddress() {
+    func testAttemptedWithoutAURLKeepsTheCurrentAddress() {
         let store = WebPageStore()
         store.open(url: aURL)
         let id = store.pages[0].id
 
-        store.handleEvent(.started(url: nil), pageID: id)
+        store.handleEvent(.attempted(url: nil), pageID: id)
         XCTAssertEqual(store.pages[0].url, aURL)
+    }
+
+    func testAttemptedAloneDoesNotStartTheLoadingState() {
+        // Anchor jumps and back-forward entries pass the policy callback
+        // without a provisional navigation; the spinner must stay off.
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+
+        store.handleEvent(.attempted(url: bURL), pageID: id)
+        XCTAssertFalse(store.pages[0].isLoading)
     }
 
     func testRetryClearsTheErrorAndBumpsTheToken() {
@@ -184,7 +200,8 @@ final class WebPageStoreTests: XCTestCase {
         store.close(id: id)
 
         // Must not crash or resurrect state for the closed page.
-        store.handleEvent(.started(url: bURL), pageID: id)
+        store.handleEvent(.attempted(url: bURL), pageID: id)
+        store.handleEvent(.started, pageID: id)
         store.handleEvent(.failed(message: "late failure"), pageID: id)
         XCTAssertTrue(store.pages.isEmpty)
     }
@@ -229,6 +246,38 @@ final class WebPageStoreTests: XCTestCase {
         let toLeft = abs(reclamped.x - (landscape.minX + FloatingButtonLayout.side / 2))
         let toRight = abs(reclamped.x - (landscape.maxX - FloatingButtonLayout.side / 2))
         XCTAssertLessThanOrEqual(min(toLeft, toRight), FloatingButtonLayout.side)
+    }
+
+    func testMeasuredPinnedStackRaisesTheBottomBand() {
+        let store = WebPageStore()
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        XCTAssertEqual(store.effectiveBottomKeepClear, FloatingButtonLayout.bottomKeepClear)
+
+        // The console reports a pinned stack taller than the default
+        // band (queue bar + human-request banner + composer).
+        store.reportPinnedBottomControlsHeight(240)
+        XCTAssertEqual(store.effectiveBottomKeepClear, 240)
+
+        // An existing resting spot inside the taller band re-clamps
+        // above it.
+        store.floatingButtonPoint = CGPoint(x: 370, y: 600)
+        store.reclampFloatingButton(in: bounds)
+        let bandCeiling = bounds.maxY - FloatingButtonLayout.side / 2 - 240
+        XCTAssertLessThanOrEqual(store.floatingButtonPoint!.y, bandCeiling)
+
+        // A smaller measurement never shrinks the band below the default.
+        store.reportPinnedBottomControlsHeight(100)
+        XCTAssertEqual(store.effectiveBottomKeepClear, FloatingButtonLayout.bottomKeepClear)
+    }
+
+    func testSnapUsesTheMeasuredBand() {
+        let store = WebPageStore()
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
+        store.reportPinnedBottomControlsHeight(300)
+
+        store.snapFloatingButton(point: CGPoint(x: 370, y: bounds.maxY - 60), in: bounds)
+        let bandCeiling = bounds.maxY - FloatingButtonLayout.side / 2 - 300
+        XCTAssertLessThanOrEqual(store.floatingButtonPoint!.y, bandCeiling)
     }
 
     // MARK: - Active page helper
@@ -277,8 +326,8 @@ final class FloatingButtonLayoutTests: XCTestCase {
     func testRestPositionKeepsClearOfTheBottomControlBand() {
         // A drag parked over the composer area (the console pins the
         // input stack at the bottom, plus the human-request banner above
-        // it) must settle above that band (design §4.4: 不遮挡发送、人工
-        // 应答).
+        // it) must settle above that band — the resting button must not
+        // cover sending or human answering (design §4.4).
         let parked = FloatingButtonLayout.snapped(
             point: CGPoint(x: 370, y: bounds.maxY - 60), in: bounds
         )
@@ -289,12 +338,25 @@ final class FloatingButtonLayoutTests: XCTestCase {
     func testRestPositionKeepsClearOfTheTopBarBand() {
         // A drag parked over the underlying app's bar row (back, files,
         // terminal — 44 pt under the safe top) must settle below that
-        // band (design §4.4: 不遮挡系统导航).
+        // band — the resting button must not cover the app navigation
+        // (design §4.4).
         let parked = FloatingButtonLayout.snapped(
             point: CGPoint(x: 370, y: bounds.minY + 30), in: bounds
         )
         let bandFloor = bounds.minY + FloatingButtonLayout.side / 2 + FloatingButtonLayout.topKeepClear
         XCTAssertGreaterThanOrEqual(parked.y, bandFloor)
+    }
+
+    func testRaisedBottomBandKeepsThePointAboveIt() {
+        // When the pinned stack grows past the default, the raised band
+        // — not the constant — bounds the resting spot.
+        let parked = FloatingButtonLayout.snapped(
+            point: CGPoint(x: 370, y: bounds.maxY - 60),
+            in: bounds,
+            bottomKeepClear: 300
+        )
+        let bandCeiling = bounds.maxY - FloatingButtonLayout.side / 2 - 300
+        XCTAssertLessThanOrEqual(parked.y, bandCeiling)
     }
 
     func testSnapGoesToTheNearestVerticalEdge() {

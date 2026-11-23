@@ -61,6 +61,11 @@ struct WebOverlayView: View {
             .onChange(of: geo.safeAreaInsets) { _ in
                 store.placeFloatingButtonIfNeeded(in: bounds)
             }
+            .onChange(of: store.pinnedBottomControlsHeight) { _ in
+                // The console's pinned stack grew or shrank; the resting
+                // spot must stay above the new band.
+                store.reclampFloatingButton(in: bounds)
+            }
         }
         .ignoresSafeArea()
     }
@@ -295,9 +300,9 @@ private struct FloatingWebButton: View {
                     x: point.x + value.translation.width,
                     y: point.y + value.translation.height
                 )
-                store.floatingButtonPoint = FloatingButtonLayout.snapped(
-                    point: dragged, in: bounds
-                )
+                // The store snaps against the keep-clear bands, including
+                // the console's measured pinned-stack height.
+                store.snapFloatingButton(point: dragged, in: bounds)
                 dragOffset = .zero
             }
     }

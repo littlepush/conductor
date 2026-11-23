@@ -43,9 +43,10 @@ struct WebPageState: Identifiable, Equatable {
 /// Pure geometry for the collapsed page's floating button (design §4.4):
 /// the button drags anywhere inside the safe area and always settles on
 /// the nearest vertical edge — and it never rests over the app's top bar
-/// row or over the console's pinned bottom controls, because the safe
-/// area alone does not exclude those in-app controls (design §4.4: 不遮
-/// 挡发送、人工应答或系统导航).
+/// row or over the console's pinned bottom controls. The safe area alone
+/// does not exclude those in-app controls, so the resting spots clamp
+/// against keep-clear bands instead (design §4.4: the button must not
+/// cover sending, human answering or the system navigation).
 enum FloatingButtonLayout {
     /// The button's side; round, so width and height match. Meets the 44 pt
     /// minimum touch target.
@@ -56,16 +57,22 @@ enum FloatingButtonLayout {
     /// underlying app's bar row (back, files, terminal) is 44 pt tall
     /// right under the safe top, plus a margin.
     static let topKeepClear: CGFloat = 56
-    /// The band above the safe-area bottom that stays button-free: the
-    /// console pins the composer there (attachment row, selector row,
-    /// skill menu and the 44 pt text row stack well past 120 pt) and the
-    /// human-request banner sits right above it when a step waits.
+    /// The default band above the safe-area bottom that stays button-free.
+    /// The console reports its real pinned-stack height at runtime and the
+    /// store raises the band to cover it — a fixed constant alone cannot
+    /// guarantee clearance when the queue bar, the human-request banner
+    /// and the composer stack taller than the default.
     static let bottomKeepClear: CGFloat = 160
 
     /// Brings a center point back inside the safe area — minus the two
     /// keep-clear bands — after rotation, Split View resizes or a drag
-    /// that overshoots the edges.
-    static func clamp(point: CGPoint, in bounds: CGRect) -> CGPoint {
+    /// that overshoots the edges. `bottomKeepClear` lets the caller raise
+    /// the bottom band to the console's measured pinned-stack height.
+    static func clamp(
+        point: CGPoint,
+        in bounds: CGRect,
+        bottomKeepClear: CGFloat = FloatingButtonLayout.bottomKeepClear
+    ) -> CGPoint {
         let radius = side / 2
         let minX = bounds.minX + radius
         let maxX = bounds.maxX - radius
@@ -81,13 +88,17 @@ enum FloatingButtonLayout {
         return CGPoint(x: x, y: y)
     }
 
-    /// The resting spot on the nearest vertical edge, keeping the dragged
-    /// vertical position (design §4.4: 贴边 — the button hugs an edge).
-    /// A container too narrow to hug an edge keeps the button centered
+    /// The resting spot on the nearest vertical edge — the button hugs an
+    /// edge (design §4.4) — keeping the dragged vertical position. A
+    /// container too narrow to hug an edge keeps the button centered
     /// horizontally instead.
-    static func snapped(point: CGPoint, in bounds: CGRect) -> CGPoint {
+    static func snapped(
+        point: CGPoint,
+        in bounds: CGRect,
+        bottomKeepClear: CGFloat = FloatingButtonLayout.bottomKeepClear
+    ) -> CGPoint {
         let radius = side / 2
-        let clamped = clamp(point: point, in: bounds)
+        let clamped = clamp(point: point, in: bounds, bottomKeepClear: bottomKeepClear)
         let leftX = bounds.minX + radius + edgePadding
         let rightX = bounds.maxX - radius - edgePadding
         let x: CGFloat
@@ -102,17 +113,25 @@ enum FloatingButtonLayout {
     /// The default spot when the first page collapses and the user has not
     /// dragged the button yet: right edge, about a third down — clear of
     /// the top bar and of the composer area that sits at the bottom.
-    static func defaultPoint(in bounds: CGRect) -> CGPoint {
+    static func defaultPoint(
+        in bounds: CGRect,
+        bottomKeepClear: CGFloat = FloatingButtonLayout.bottomKeepClear
+    ) -> CGPoint {
         snapped(
             point: CGPoint(x: bounds.maxX, y: bounds.midY / 1.5),
-            in: bounds
+            in: bounds,
+            bottomKeepClear: bottomKeepClear
         )
     }
 
     /// Re-clamps an existing position against new container bounds —
     /// rotation and Split View changes keep the point near where it was
-    /// (design §4.4: 横竖屏和分屏变化时重新限制其位置).
-    static func reclamped(point: CGPoint, in bounds: CGRect) -> CGPoint {
-        snapped(point: point, in: bounds)
+    /// (design §4.4: re-clamp on rotation and Split View changes).
+    static func reclamped(
+        point: CGPoint,
+        in bounds: CGRect,
+        bottomKeepClear: CGFloat = FloatingButtonLayout.bottomKeepClear
+    ) -> CGPoint {
+        snapped(point: point, in: bounds, bottomKeepClear: bottomKeepClear)
     }
 }

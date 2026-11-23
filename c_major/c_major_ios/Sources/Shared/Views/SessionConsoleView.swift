@@ -200,23 +200,7 @@ struct ConsoleBodyView: View {
                     .padding(.horizontal)
                     .padding(.bottom, 4)
             }
-            queueArea
-            if let waiting = model.waiting {
-                HumanRequestBanner(
-                    turn: waiting.turn,
-                    request: waiting.request,
-                    busy: model.busyActions.contains(.answering),
-                    onVerdict: { option in
-                        Task {
-                            _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
-                        }
-                    },
-                    onOpenSheet: { showingHumanSheet = true }
-                )
-                .padding(.horizontal)
-                .padding(.bottom, 4)
-            }
-            composerArea
+            pinnedControls
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
@@ -406,6 +390,45 @@ struct ConsoleBodyView: View {
                 }
             }
         }
+    }
+
+    /// The controls pinned to the bottom of the console: the queue area,
+    /// the human-request banner and the composer (design §3.2). Their
+    /// measured height feeds the web floating button's keep-clear band —
+    /// a fixed band cannot guarantee the collapsed page's button stays
+    /// clear of sending and human answering when this stack grows taller
+    /// (design §4.4).
+    private var pinnedControls: some View {
+        VStack(spacing: 0) {
+            queueArea
+            if let waiting = model.waiting {
+                HumanRequestBanner(
+                    turn: waiting.turn,
+                    request: waiting.request,
+                    busy: model.busyActions.contains(.answering),
+                    onVerdict: { option in
+                        Task {
+                            _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
+                        }
+                    },
+                    onOpenSheet: { showingHumanSheet = true }
+                )
+                .padding(.horizontal)
+                .padding(.bottom, 4)
+            }
+            composerArea
+        }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear {
+                        services.webPages.reportPinnedBottomControlsHeight(geo.size.height)
+                    }
+                    .onChange(of: geo.size.height) { height in
+                        services.webPages.reportPinnedBottomControlsHeight(height)
+                    }
+            }
+        )
     }
 
     /// The iPad's queue sheet (design plate 13): the same cards in a modal

@@ -7,10 +7,15 @@ import WebKit
 /// about; certificate problems arrive here as ordinary failures because
 /// the app never overrides the default server-trust decision.
 enum WebPageEvent {
-    /// A navigation attempt began. The URL is the address being attempted
-    /// — recorded immediately, so a failure before the first commit
-    /// (offline, bad certificate) still retries the right address.
-    case started(url: URL?)
+    /// A main-frame navigation is being considered. The URL comes from
+    /// `navigationAction.request` — the exact address being attempted,
+    /// recorded before the load starts, so a failure before the first
+    /// commit (offline, bad certificate) still retries the right address.
+    /// (`webView.url` is the currently shown page and cannot identify the
+    /// attempt.)
+    case attempted(url: URL?)
+    /// The provisional navigation began; loading state starts here.
+    case started
     case committed(url: URL?, title: String?)
     case finished(title: String?)
     case failed(message: String)
@@ -44,8 +49,23 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
         self.store = store
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        // Main-frame navigations define what this page is about to show.
+        // The action's request is the only reliable source for the
+        // attempted address — record it before the load starts, then let
+        // every navigation proceed.
+        if navigationAction.targetFrame?.isMainFrame ?? true {
+            store?.handleEvent(.attempted(url: navigationAction.request.url), pageID: pageID)
+        }
+        decisionHandler(.allow)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        store?.handleEvent(.started(url: webView.url), pageID: pageID)
+        store?.handleEvent(.started, pageID: pageID)
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -170,14 +190,14 @@ final class WebPageStore: ObservableObject {
     // MARK: - Collapse and restore
 
     /// Hides the container, keeping the active page's instance for the
-    /// floating button to restore (design §4.4: 收起).
+    /// floating button to restore (design §4.4: collapse).
     func collapse() {
         guard activePageID != nil else { return }
         isCollapsed = true
     }
 
     /// Restores the collapsed container with the same page instance —
-    /// no reload (design §4.4: 恢复同一个网页实例).
+    /// no reload (design §4.4: restore the same web page instance).
     func expand() {
         guard activePageID != nil else { return }
         isCollapsed = false
@@ -194,20 +214,59 @@ final class WebPageStore: ObservableObject {
 
     // MARK: - Floating button placement
 
+    /// The console's measured pinned bottom stack (queue bar,
+    /// human-request banner, composer), reported by the console while it
+    /// is on screen. The floating button's bottom band grows to cover it:
+    /// a fixed band cannot guarantee clearance when those controls stack
+    /// taller than the default (design §4.4).
+    @Published var pinnedBottomControlsHeight: CGFloat = 0
+
+    /// Stores the console's pinned-stack measurement; equal values drop
+    /// out so layout passes do not churn publications.
+    func reportPinnedBottomControlsHeight(_ height: CGFloat) {
+        guard pinnedBottomControlsHeight != height else { return }
+        pinnedBottomControlsHeight = height
+    }
+
+    /// The bottom band the resting button must stay above: the console's
+    /// measured pinned stack when known, never below the layout default.
+    var effectiveBottomKeepClear: CGFloat {
+        max(FloatingButtonLayout.bottomKeepClear, pinnedBottomControlsHeight)
+    }
+
     /// Places the button on its default spot the first time; afterwards
-    /// keeps the user's position, only re-clamped into the safe area.
+    /// keeps the user's position, only re-clamped into the safe area and
+    /// the keep-clear bands.
     func placeFloatingButtonIfNeeded(in bounds: CGRect) {
         guard floatingButtonPoint == nil else {
             reclampFloatingButton(in: bounds)
             return
         }
-        floatingButtonPoint = FloatingButtonLayout.defaultPoint(in: bounds)
+        floatingButtonPoint = FloatingButtonLayout.defaultPoint(
+            in: bounds,
+            bottomKeepClear: effectiveBottomKeepClear
+        )
     }
 
-    /// Re-clamps after rotation or Split View resizes (design §4.4).
+    /// Re-clamps after rotation, Split View resizes or a keep-clear band
+    /// change (design §4.4).
     func reclampFloatingButton(in bounds: CGRect) {
         guard let point = floatingButtonPoint else { return }
-        floatingButtonPoint = FloatingButtonLayout.reclamped(point: point, in: bounds)
+        floatingButtonPoint = FloatingButtonLayout.reclamped(
+            point: point,
+            in: bounds,
+            bottomKeepClear: effectiveBottomKeepClear
+        )
+    }
+
+    /// The drag-release resting spot: nearest vertical edge, clamped into
+    /// the safe area and the current keep-clear bands.
+    func snapFloatingButton(point: CGPoint, in bounds: CGRect) {
+        floatingButtonPoint = FloatingButtonLayout.snapped(
+            point: point,
+            in: bounds,
+            bottomKeepClear: effectiveBottomKeepClear
+        )
     }
 
     // MARK: - Web view pool
@@ -255,13 +314,17 @@ final class WebPageStore: ObservableObject {
     func handleEvent(_ event: WebPageEvent, pageID: UUID) {
         guard let index = pages.firstIndex(where: { $0.id == pageID }) else { return }
         switch event {
-        case .started(let url):
+        case .attempted(let url):
+            // Record the exact request address while the navigation is
+            // being considered: a navigation that fails before the first
+            // commit never reaches `committed`, and the retry button must
+            // reload what the user just asked for. Loading state starts
+            // only at `started`, so anchor jumps that never go provisional
+            // do not flash a spinner.
+            if let url { pages[index].url = url }
+        case .started:
             pages[index].isLoading = true
             pages[index].errorMessage = nil
-            // Record the attempted address now: a navigation that fails
-            // before the first commit never reaches `committed`, and the
-            // retry button must reload what the user just asked for.
-            if let url { pages[index].url = url }
         case .committed(let url, let title):
             pages[index].isLoading = false
             pages[index].errorMessage = nil
