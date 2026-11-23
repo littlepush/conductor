@@ -92,4 +92,31 @@ final class HumanRequestAnswerTests: XCTestCase {
         XCTAssertEqual(entries[1]["choice"] as? [String], ["a"])
         XCTAssertEqual(entries[2]["text"] as? String, "because of x")
     }
+
+    func testQuestionSynthesisAndInitialEntriesStayAligned() {
+        // A request without a questions array answers as one synthesized
+        // question built from the request's own fields.
+        let request = WaitingRequest(
+            kind: "question", title: "Proceed?", description: "pick one",
+            options: ["Yes", "No"], questions: nil, inputs: nil, phase: nil, requestID: nil
+        )
+        let synthesized = HumanRequestAnswer.questions(of: request)
+        XCTAssertEqual(synthesized.count, 1)
+        XCTAssertEqual(synthesized[0].question, "pick one")
+        XCTAssertEqual(synthesized[0].options, ["Yes", "No"])
+        // A carried questions array passes through in order.
+        let carried = WaitingRequest(
+            kind: "question", title: "t", description: "",
+            options: [], questions: [question(options: ["a"]), question(options: ["b"])],
+            inputs: nil, phase: nil, requestID: nil
+        )
+        XCTAssertEqual(HumanRequestAnswer.questions(of: carried).count, 2)
+        // The sheet's initial entries line up per question from the start —
+        // the Submit state and the rows index by question before onAppear.
+        let entries = HumanRequestAnswer.initialEntries(for: HumanRequestAnswer.questions(of: carried))
+        XCTAssertEqual(entries.selections.count, 2)
+        XCTAssertEqual(entries.texts.count, 2)
+        XCTAssertTrue(entries.selections.allSatisfy(\.isEmpty))
+        XCTAssertTrue(entries.texts.allSatisfy(\.isEmpty))
+    }
 }

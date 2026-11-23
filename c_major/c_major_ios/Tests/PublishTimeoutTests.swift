@@ -74,14 +74,25 @@ final class PublishTimeoutTests: XCTestCase {
         }
     }
 
-    private func turnJSON(id: String, status: String, waitingRequest: String? = nil) -> String {
+    /// JSON string literal for one value (`"hello"`), built through
+    /// JSONSerialization so the multiline template needs no escape tricks.
+    private func jsonString(_ value: String) -> String {
+        let data = try! JSONSerialization.data(withJSONObject: [value])
+        let arrayLiteral = String(data: data, encoding: .utf8)!
+        return String(arrayLiteral.dropFirst().dropLast())
+    }
+
+    private func turnJSON(
+        id: String, status: String, waitingRequest: String? = nil, promptSummary: String? = nil
+    ) -> String {
         """
         {"turn_id": "\(id)", "session_id": "cs_1", "provider": "opencode", "agent": null,
          "thought_level": null, "model": null, "workdir": "/tmp", "status": "\(status)",
          "stop_reason": null, "error_code": null, "error_message": null,
          "created_at": "2026-11-23T10:00:00.000Z", "started_at": null, "finished_at": null,
-         "usage": null, "response": null, "resumed_from": null, "wait_kind": \(waitingRequest == nil ? "null" : "\"declared\""),
-         "waiting_request": \(waitingRequest ?? "null"), "steps_total": 1, "template_name": null}
+         "usage": null, "response": null, "resumed_from": null, "wait_kind": \(waitingRequest == nil ? "null" : jsonString("declared")),
+         "waiting_request": \(waitingRequest ?? "null"), "steps_total": 1, "template_name": null,
+         "prompt_summary": \(promptSummary.map { jsonString($0) } ?? "null")}
         """
     }
 
@@ -149,11 +160,15 @@ final class PublishTimeoutTests: XCTestCase {
 
     func testTimedOutSendCountsAsAcceptedWhenTheTurnAppears() async throws {
         // History call 1: empty. After the send times out, the turns page
-        // (call 2) shows a new turn — the server accepted the request.
+        // (call 2) shows a new turn whose prompt_summary matches the sent
+        // text — the server accepted the request.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_new"] = [
+            turnJSON(id: "tn_new", status: "running", promptSummary: "hello")
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
@@ -162,6 +177,44 @@ final class PublishTimeoutTests: XCTestCase {
         XCTAssertTrue(accepted, "the turn that appeared is the accepted send")
         XCTAssertEqual(console.state.turns["tn_new"]?.turn.turnID, "tn_new", "the timeline shows the accepted turn")
         XCTAssertNotNil(console.actionError)
+    }
+
+    func testTimedOutSendIgnoresATurnAnotherClientCreated() async throws {
+        // A new turn exists, but its prompt_summary names other content:
+        // it is not proof that this request was accepted — the draft stays.
+        var bodies = historyBodies()
+        bodies["/api/sessions/\(sessionID)/turns"] = [
+            turnsPage([]),
+            turnsPage([turnJSON(id: "tn_other", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_other"] = [
+            turnJSON(id: "tn_other", status: "running", promptSummary: "someone else's input")
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted, "an unrelated new turn does not count as acceptance")
+        XCTAssertTrue(console.actionError?.contains("draft is kept") ?? false)
+    }
+
+    func testTimedOutSendWithUnattributableTurnsKeepsTheFailure() async throws {
+        // The new turn carries no prompt summary at all (an attachments-only
+        // publish elsewhere): the client cannot attribute it, so the send
+        // stays a failure.
+        var bodies = historyBodies()
+        bodies["/api/sessions/\(sessionID)/turns"] = [
+            turnsPage([]),
+            turnsPage([turnJSON(id: "tn_anon", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_anon"] = [
+            turnJSON(id: "tn_anon", status: "running")
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted)
     }
 
     func testTimedOutSendCountsAsAcceptedWhenTheQueueEntryAppears() async throws {
@@ -215,6 +268,9 @@ final class PublishTimeoutTests: XCTestCase {
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_new"] = [
+            turnJSON(id: "tn_new", status: "running", promptSummary: "hello")
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()

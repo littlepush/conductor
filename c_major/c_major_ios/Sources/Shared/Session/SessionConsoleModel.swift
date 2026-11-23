@@ -455,9 +455,12 @@ final class SessionConsoleModel: ObservableObject {
 
     /// The timeout resolution for a send (design §5): the newest turns and
     /// the queue are re-read and merged into the timeline either way, then
-    /// the server's state decides — a new turn or a matching queue entry
-    /// means accepted, anything else keeps the draft with an explained
-    /// unknown-result message (the user retries knowingly, never twice).
+    /// the server's state decides. A queue entry with this request's exact
+    /// content means accepted; a turn that appeared only counts when its
+    /// `prompt_summary` matches this request's text — a turn another client
+    /// created meanwhile is not proof of acceptance. Anything else keeps
+    /// the draft with an explained unknown-result message (the user retries
+    /// knowingly, never twice).
     private func resolveTimedOutPublish(
         body: PublishModels.TurnPublishBody,
         knownTurnIDs: Set<String>?,
@@ -475,9 +478,19 @@ final class SessionConsoleModel: ObservableObject {
             !knownQueueIDs.contains($0.queueID)
                 && PublishBodyBuilder.queueSignature(forItem: $0) == sent
         }
-        let turnAccepted = knownTurnIDs.map { known in
-            turns.contains { !known.contains($0.turnID) }
-        } ?? false
+        var turnAccepted = false
+        if let knownTurnIDs, let expectedSummary = PublishBodyBuilder.promptSummary(forBody: body) {
+            for turn in turns where !knownTurnIDs.contains(turn.turnID) {
+                // The list items carry no prompt data; the detail's
+                // prompt_summary decides whether this turn is ours.
+                guard
+                    let detail = try? await repository.turnDetail(sessionID: sessionID, turnID: turn.turnID),
+                    detail.promptSummary == expectedSummary
+                else { continue }
+                turnAccepted = true
+                break
+            }
+        }
         if turnAccepted || queueAccepted {
             actionError = "The request timed out, but the server shows it accepted — the entry is in the timeline."
             return true

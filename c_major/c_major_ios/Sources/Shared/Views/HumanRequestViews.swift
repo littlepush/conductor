@@ -90,14 +90,33 @@ struct HumanRequestSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     /// Selected options per question index (single questions hold one).
-    @State private var selections: [Set<String>] = []
+    @State private var selections: [Set<String>]
     /// Free-text per question (and the single-question answer text).
-    @State private var texts: [String] = []
+    @State private var texts: [String]
     /// True while a submit or decline request is in flight; the buttons
     /// lock so one tap sends one request.
     @State private var isSubmitting = false
     /// Failure reason from the last submission, shown inline.
     @State private var submitError: String?
+
+    init(
+        turn: Turn,
+        request: WaitingRequest,
+        onSubmit: @escaping (PublishModels.HumanInputBody) async -> Bool,
+        onDecline: @escaping () async -> Bool
+    ) {
+        self.turn = turn
+        self.request = request
+        self.onSubmit = onSubmit
+        self.onDecline = onDecline
+        // The per-question arrays start filled: the first body evaluation
+        // (the Submit button's state, the question rows) can run before
+        // onAppear ever fires, and indexing into empty arrays would crash.
+        let questions = HumanRequestAnswer.questions(of: request)
+        let entries = HumanRequestAnswer.initialEntries(for: questions)
+        _selections = State(initialValue: entries.selections)
+        _texts = State(initialValue: entries.texts)
+    }
 
     var body: some View {
         NavigationStack {
@@ -154,12 +173,6 @@ struct HumanRequestSheet: View {
                     .disabled(isSubmitting || !isComplete)
                 }
             }
-            .onAppear {
-                if selections.isEmpty {
-                    selections = questions.map { _ in [] }
-                    texts = questions.map { _ in "" }
-                }
-            }
         }
     }
 
@@ -190,22 +203,21 @@ struct HumanRequestSheet: View {
     }
 
     private var questions: [RequestQuestion] {
-        request.questions ?? [RequestQuestion(
-            header: request.title,
-            question: request.description,
-            options: request.options,
-            multiSelect: nil,
-            optionDetails: nil
-        )]
+        HumanRequestAnswer.questions(of: request)
     }
 
     private var singleQuestion: RequestQuestion {
         questions[0]
     }
 
-    /// Every question needs a choice or a text entry before submit.
+    /// Every question needs a choice or a text entry before submit. The
+    /// count check guards the rendering order — the arrays are initialized
+    /// filled, but this stays safe if a question list ever changed in place.
     private var isComplete: Bool {
-        questions.enumerated().allSatisfy { index, question in
+        guard selections.count == questions.count, texts.count == questions.count else {
+            return false
+        }
+        return questions.enumerated().allSatisfy { index, question in
             !selections[index].isEmpty || !texts[index].trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
@@ -270,6 +282,27 @@ struct HumanRequestSheet: View {
 /// with an optional supplement, or free text for option-less questions —
 /// and the multi-question `answers` array in question order.
 enum HumanRequestAnswer {
+    /// The request's questions: the `questions` array when present, or the
+    /// single question synthesized from the request's own fields (older
+    /// servers and plain asks carry no questions array).
+    static func questions(of request: WaitingRequest) -> [RequestQuestion] {
+        request.questions ?? [RequestQuestion(
+            header: request.title,
+            question: request.description,
+            options: request.options,
+            multiSelect: nil,
+            optionDetails: nil
+        )]
+    }
+
+    /// The empty per-question entries, one per question. The sheet starts
+    /// with these so its first rendering can index by question safely.
+    static func initialEntries(
+        for questions: [RequestQuestion]
+    ) -> (selections: [Set<String>], texts: [String]) {
+        (questions.map { _ in [] }, questions.map { _ in "" })
+    }
+
     /// `selections` holds one entry per question (the picked option, if
     /// any); `texts` holds the per-question free text. A historical
     /// `multiSelect = true` question submits `.multiple` with the single

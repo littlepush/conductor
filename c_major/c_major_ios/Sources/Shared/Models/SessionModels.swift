@@ -213,6 +213,11 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
     let stepsTotal: Int?
     /// The orchestrated turn's template snapshot name; null for plain turns.
     let templateName: String?
+    /// The prompt's single-line summary (api.md §4.2b). Only the turn
+    /// detail carries it; the list items omit the field, which decodes as
+    /// nil here. The publish-timeout resolution compares it against what
+    /// the timed-out request carried.
+    let promptSummary: String?
 
     enum CodingKeys: String, CodingKey {
         case turnID = "turn_id"
@@ -232,6 +237,7 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
         case waitingRequest = "waiting_request"
         case stepsTotal = "steps_total"
         case templateName = "template_name"
+        case promptSummary = "prompt_summary"
     }
 
     var id: String { turnID }

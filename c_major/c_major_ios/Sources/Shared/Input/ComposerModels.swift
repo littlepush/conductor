@@ -185,8 +185,11 @@ enum PublishBodyBuilder {
     }
 
     private static func build(draft: Draft, isNewSession: Bool) throws -> PublishModels.TurnPublishBody {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.isEmpty == false || draft.hasSendableContent else {
+        // The sendable check trims, the content does not: the text rides on
+        // the request verbatim (design §6.2 — a picked `/name ` command
+        // keeps its trailing space on send and queue alike).
+        let sendableText = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sendableText.isEmpty == false || draft.hasSendableContent else {
             throw BuildError.emptyContent
         }
         guard !draft.isUploading else {
@@ -207,8 +210,8 @@ enum PublishBodyBuilder {
             guard let uri = attachment.uploadedURI else { return nil }
             return .resourceLink(uri: uri, name: attachment.name)
         }
-        if !text.isEmpty {
-            blocks.append(.text(text))
+        if !sendableText.isEmpty {
+            blocks.append(.text(draft.text))
         }
         var body = PublishModels.TurnPublishBody()
         body.prompt = blocks
@@ -280,6 +283,35 @@ enum PublishBodyBuilder {
     /// The same signature for a queue item's stored prompt.
     static func queueSignature(forItem item: QueueItem) -> String {
         item.prompt.map { signaturePart(of: $0) }.joined(separator: "\n")
+    }
+
+    /// The single-line summary podium stores on the turn row: the first
+    /// non-empty text block's first line, cut at 60 characters with an
+    /// ellipsis (podium `textutil.prompt_summary`; api.md §4.2b
+    /// `prompt_summary`). The publish-timeout resolution compares a new
+    /// turn's summary with what its request carried, so a turn another
+    /// client created never counts as this request's acceptance.
+    static func promptSummary(forBody body: PublishModels.TurnPublishBody) -> String? {
+        let firstText: String?
+        if let prompt = body.prompt, !prompt.isEmpty {
+            firstText = prompt.compactMap { block in
+                if case .text(let value) = block { return value }
+                return nil
+            }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        } else if let text = body.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            firstText = text
+        } else {
+            firstText = nil
+        }
+        guard let text = firstText else { return nil }
+        let firstLine = text
+            .components(separatedBy: .newlines)
+            .first?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        guard !firstLine.isEmpty else { return nil }
+        guard firstLine.count > 60 else { return firstLine }
+        return firstLine.prefix(59) + "…"
     }
 
     private static func signaturePart(of block: PromptBlock) -> String {

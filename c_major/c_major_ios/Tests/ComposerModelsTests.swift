@@ -109,9 +109,43 @@ final class ComposerModelsTests: XCTestCase {
         guard case .text(let text)? = blocks.last else {
             return XCTFail("text block comes last")
         }
-        XCTAssertEqual(text, "hello", "text is trimmed")
+        XCTAssertEqual(text, "  hello  ", "the text rides on the request verbatim (design §6.2)")
         XCTAssertEqual(body.provider, "opencode")
         XCTAssertNil(body.workdir, "existing sessions never resend the workdir")
+    }
+
+    func testPickedSkillCommandKeepsItsTrailingSpaceOnSend() throws {
+        // A picked `/name ` candidate must reach the server with its
+        // trailing space intact — trimming only decides sendability.
+        var draft = Draft()
+        draft.text = "/how-to-coding "
+        draft.provider = "opencode"
+        let body = try PublishBodyBuilder.buildForExistingSession(draft)
+        guard case .text(let text)? = body.prompt?.first else {
+            return XCTFail("expected the text block")
+        }
+        XCTAssertEqual(text, "/how-to-coding ")
+        // Whitespace-only text is not sendable content on its own.
+        var blank = Draft()
+        blank.text = "   "
+        XCTAssertThrowsError(try PublishBodyBuilder.buildForExistingSession(blank))
+    }
+
+    func testPromptSummaryMatchesPodiumRules() {
+        // podium stores the first non-empty text block's first line, cut at
+        // 60 characters with an ellipsis (podium textutil.prompt_summary).
+        var body = PublishModels.TurnPublishBody(text: "hello\nsecond line")
+        XCTAssertEqual(PublishBodyBuilder.promptSummary(forBody: body), "hello")
+        body = PublishModels.TurnPublishBody(text: String(repeating: "x", count: 61))
+        XCTAssertEqual(PublishBodyBuilder.promptSummary(forBody: body), String(repeating: "x", count: 59) + "…")
+        body = PublishModels.TurnPublishBody(text: String(repeating: "x", count: 60))
+        XCTAssertEqual(PublishBodyBuilder.promptSummary(forBody: body), String(repeating: "x", count: 60), "exactly 60 stays whole")
+        // Attachments only: no text, no summary.
+        body = PublishModels.TurnPublishBody(prompt: [.resourceLink(uri: "file:///uploads/x", name: "x.png")])
+        XCTAssertNil(PublishBodyBuilder.promptSummary(forBody: body))
+        // A text-only body without prompt blocks still summarizes.
+        body = PublishModels.TurnPublishBody(text: "plain")
+        XCTAssertEqual(PublishBodyBuilder.promptSummary(forBody: body), "plain")
     }
 
     func testTemplateModeOmitsProviderAgentThoughtAndModel() throws {
