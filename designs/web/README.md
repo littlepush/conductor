@@ -268,11 +268,12 @@ JetBrains Mono。页面规格见 [design-spec.md](design-spec.md)「S4 conductor
 
 - 网站固定使用 terminal 皮肤的 16 个颜色变量，不提供换肤入口；字体、圆角、间距全部
   取自 `design-tokens.md`，不新增值。
-- 已知画板偏差：S4 系列导出图为本地生成的定稿 SVG（Penpot MCP 配对中断期间按
-  design-spec 定义直接产出，尺寸、配色、文案与规格一致）；顶栏与空状态的 logo
-  mark 为简化矢量 chip（accent 底 + 深色指挥棒简形）。Penpot 恢复后按同一 SVG
-  重建画板即可 1:1 对齐；实现按 design-spec 的口径取 accent 色标准 `C / Logo
-  Mark` 资源。
+- 已知画板偏差：S4 系列导出图为本地生成的定稿 SVG（penpot.impush.cc 服务端故障
+  期间按 design-spec 定义直接产出，尺寸、配色、文案与规格一致——`get-profile`
+  接口对所有会话 30 秒超时后 500，登录页与插件页均无法加载，MCP 配对无法建立）；
+  顶栏与空状态的 logo mark 为简化矢量 chip（accent 底 + 深色指挥棒简形）。Penpot
+  恢复后按同一 SVG 重建画板即可 1:1 对齐；实现按 design-spec 的口径取 accent 色
+  标准 `C / Logo Mark` 资源。
 - 首页只做用途介绍与登录 / 注册两个入口；服务列表显示名称、在线状态、上次连接时间、
   打开 Web 与删除服务；离线服务不可打开但可删除；无服务时显示空状态画板。
 - 删除服务复用 Confirm Modal 形态，动作是 `DELETE /api/conductor/devices/{device_id}`；

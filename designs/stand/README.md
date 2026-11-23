@@ -48,7 +48,8 @@ Disconnected。设计文档 §8 的三态枚举（Not signed in / Connected / Di
 
 **导出图说明**：本节五态定稿已按设计定义生成 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
 （1940×400，五个菜单并排）。Penpot 画板（Conductor — iPhone 文件，07 · Stand menu 页）当前
-仍为三态旧版，五态同步因 MCP 配对未恢复暂未落库；恢复后按导出图 1:1 重建画板即可。
+仍为三态旧版，五态同步因 penpot.impush.cc 服务端故障（`get-profile` 接口 500、登录页无法加载，
+MCP 配对无法建立）暂未落库；服务恢复后按导出图 1:1 重建画板即可。
 
 行为口径（与设计文档 §6 / §8 一致）：
 
