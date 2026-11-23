@@ -17,9 +17,9 @@ Conductor 生态由六部分组成：
 | **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin）。支持桌面与移动端 Web 页面、八套内置皮肤及自定义皮肤；密度为固定值。当前设计与尚未同步的图稿见 [designs/web](designs/web/README.md) | [`musical/`](musical/README.md) |
 | **stand** | macOS 菜单栏应用（谱架）：常驻菜单栏托管 podium（开机自启、登录环境解析、崩溃重启），一键打开 Web 控制台，查看统计与在途任务；macOS 发布形态为 DMG（Conductor.app，拖入应用程序即装） | [`stand/`](stand/README.md) |
 | **c_major** | 原生 iPhone / iPad 客户端：一个 Universal iOS 工程（单 Xcode 工程、单应用 target，无独立库），iPhone 原生逐页导航、iPad 沿用 Web 三栏布局；首次启动手动输入服务器地址与认证方式，或登录 conductor 账号后从服务列表添加远程服务（API 与 WebSocket 走 `/p/{service_id}` 前缀，令牌存钥匙串）。工程说明见 [`c_major/c_major_ios/README.md`](c_major/c_major_ios/README.md) | [`c_major/`](c_major/c_major_ios/README.md) |
-| **conductor service** | 总代理服务（建设中）：提供用户账号（注册/登录、网站会话）、iOS 账号令牌、podium 设备授权与个人服务登记；podium 出站连接与外网代理在后续任务接入。设计标准见仓库外 `$HOME/.agents/plans/conductor-service-design.md` | [`conductor/`](conductor/README.md) |
+| **conductor service** | 总代理服务：提供用户账号（注册/登录、网站会话）、iOS 账号令牌、podium 设备授权与个人服务登记；自带网站页面（首页 / 登录 / 注册 / 服务列表 / 设备授权确认），并通过出站隧道 `WS /connect/v1` 接收 podium 连接，把网站会话或 iOS 令牌认证过的请求代理到对应 podium（musical 页面与 API/WebSocket 走 `/p/{service_id}` 前缀）。协议权威源见 [`conductor/docs/api.md`](conductor/docs/api.md) | [`conductor/`](conductor/README.md) |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`、`conductor/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`；c_major 是 Xcode 工程，同样不参与 uv workspace）。baton 与 podium 各自以 PyInstaller 打包为 onedir 目录（可执行文件与运行依赖一起分发）（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）；conductor service 是 hatchling Python 包（`conductor-service` 命令行入口，出站代理能力在后续任务交付）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`、`conductor/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`；c_major 是 Xcode 工程，同样不参与 uv workspace）。baton 与 podium 各自以 PyInstaller 打包为 onedir 目录（可执行文件与运行依赖一起分发）（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）；conductor service 是 hatchling Python 包（`conductor-service` 命令行入口）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源），conductor service 的协议文档见 [conductor/docs/api.md](conductor/docs/api.md)。
 
 ## 功能
 
@@ -193,6 +193,34 @@ podium serve
 # 查看帮助
 podium --help
 ```
+
+## 远程访问（可选，默认关闭）
+
+远程访问由 conductor 总代理服务承载：一个 conductor 实例持有用户账号，
+podium 自愿接入后，同一账号可以在外网通过 conductor 网站 / iOS 客户端使用
+自己的 podium。**不注册账号、不开启远程连接时，podium 行为与纯本地模式
+完全一致**——本地 API、musical 界面（`/web/`）、stand 菜单都不需要账号。
+
+使用路径：
+
+1. **podium 侧登录**：在 stand 菜单点 `Sign in…`（无 stand 的平台用
+   `podium account login`），podium 显示 8 位确认码并打开 conductor 的
+   授权确认页；在已登录 conductor 账号的浏览器里确认后，podium 自动取得
+   设备授权并按服务登记（一台 podium 对应个人列表里的一个服务）。
+2. **启用远程连接**：登录成功不会自动启用。macOS 在 stand 设置窗口的
+   「Conductor Remote Access」区块打开开关并填 conductor 地址；命令行用
+   `PUT /api/conductor/remote`（见 [podium/docs/api.md §22](podium/docs/api.md)）。
+   启用后 podium 主动向 conductor 发起出站连接，本机不开任何新入站端口。
+3. **远程使用**：登录同一账号后，conductor 网站 `/services` 列出自己的
+   服务，「Open Web」以 `/p/{service_id}/web/` 前缀打开同一份 musical 界面；
+   iOS 客户端登录 conductor 账号后从服务列表添加远程服务（API 与 WebSocket
+   走 `/p/{service_id}` 前缀，令牌存钥匙串）。其他账号的服务不可见，
+   内部执行接口不经代理开放。
+
+账号状态、登录 / 退出与协议细节：
+conductor 侧见 [conductor/docs/api.md](conductor/docs/api.md)，podium 本机
+管理接口见 [podium/docs/api.md §22](podium/docs/api.md)，连接器行为见
+[podium/docs/architecture.md §11](podium/docs/architecture.md)。
 
 ## 开发
 

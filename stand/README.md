@@ -7,7 +7,7 @@ conductor 的 macOS 菜单栏应用，对外名称 **Conductor（Conductor.app�
 ## 与其他子项目的关系
 
 - 独立 Swift Package，**不参与 uv workspace**，构建走自身的 `scripts/build-app.sh`；
-- 通过 podium 现有 HTTP API 交互，podium / baton 源码零改动；
+- 通过 podium 的 HTTP API 交互（conductor 账号与远程开关使用 podium 新增的本机管理接口，见 [podium/docs/api.md §22](../podium/docs/api.md)）；
 - macOS 的正式发布形态是 **DMG 镜像**（`Conductor-<版本>-macos-<架构>.dmg`），由 `installer/make-release.sh` 在 macOS 构建机上产出；Linux / Windows 发布流程不受影响；
 - 本目录只放源码与构建脚本，打包产物（.app / DMG）输出到 `dist/`（已被 `.gitignore` 忽略）。
 
@@ -108,12 +108,18 @@ cd stand && swift test
 ## 工作原理（当前已实现）
 
 - 应用启动后按 `stand.json` 配置（`~/.conductor/podium/stand.json`，首次启动自动生成，权限 0600）托管 podium 子进程；
-- **菜单**：点开菜单栏图标是系统原生下拉菜单（8 项固定结构）：头行（剪影 logo + Conductor + 版本）→ 状态行（Running — 127.0.0.1:4099 等，六种状态各有文案）→ Turns in 7 days → Tokens in 7 days → Open Web Console → Operator（运行中 = Stop + Restart；已停止 / 错误 = Start + Restart 禁用；只观察模式不出现）→ Settings… → Quit Conductor。取不到统计时显示「—」；
+- **菜单**：点开菜单栏图标是系统原生下拉菜单（固定结构）：头行（剪影 logo + Conductor + 版本）→ 状态行（Running — 127.0.0.1:4099 等，六种状态各有文案）→ Turns in 7 days → Tokens in 7 days → Conductor 账号状态行（Not signed in / Connected / Disconnected 三态，见下）→ Open Web Console → Operator（运行中 = Stop + Restart；已停止 / 错误 = Start + Restart 禁用；只观察模式不出现）→ Sign in… / Sign out（按登录状态二选一显隐）→ Settings… → Quit Conductor。取不到统计时显示「—」；
 - **登录环境解析**：每次启动 podium 前执行一次登录 shell（`$SHELL -il -c printenv`，5 秒超时）拿到用户终端的完整环境（PATH、API Key 等）注入子进程。用户新装 agent 命令行程序后，重启 podium 即生效；
 - **端口身份判定**：启动前探测 `/api/health`——已有 podium 在跑则进入只观察模式（不重复启动、不做托管操作）；端口被外来进程占用则进入错误状态，绝不去动那个进程；
 - **崩溃自动重启**：子进程意外退出按 1 → 2 → 5 → 10 秒间隔逐次加长重启，稳定运行满 60 秒计数清零；运行中每 5 秒健康轮询，连续 3 次失败判定卡死并按崩溃处理；
 - **退出清理链**：菜单「Quit Conductor」、Cmd+Q、直接对应用发 `kill -TERM` / `kill -INT` 都走同一条链——先向 podium 发 SIGTERM（最多等 10 秒，仍在则 SIGKILL），再退出应用，不留孤儿进程；
 - **统计与实时**：轮询 `/api/stats`（30 秒）与 `/api/sessions?limit=1000`（15 秒）驱动菜单两行统计与「等待人工输入」系统通知，点击通知直达对应会话页；实时状态的出口是菜单栏图标角标（等待人工 / 错误）与系统通知，详情在 Web 控制台查看；
+- **Conductor 账号与远程访问**（work item 288；远程连接默认关闭，启用是设置里的独立项）：
+  - 菜单账号状态行三态——`Conductor: Not signed in`（podium 未登录，或取不到快照）、`Conductor: Connected`（出站隧道就绪）、`Conductor: Disconnected`（已登录但隧道未接通，含未启用远程）；数据来自与本机统计同节奏（30 秒）的 `GET /api/conductor/account` 轮询，设置窗口打开时立即补查一次；
+  - `Sign in…`：调 podium 本机接口 `POST /api/conductor/account/login`（设备名取 Mac 本机名称），podium 发起浏览器设备授权（8 位确认码），stand 打开返回的 `verification_url`，用户在已登录 conductor 账号的浏览器确认后登录完成；**登录成功不自动启用远程连接**；
+  - `Sign out`：调 `DELETE /api/conductor/account`，podium 先由 conductor 删除设备与服务，再清除本机授权；
+  - 设置窗口「Conductor Remote Access」区块：`Conductor URL (https)` 文本框 + `Connect to Conductor (remote access)` 开关，保存走 `PUT /api/conductor/remote`（填了地址才有意义，启用后 podium 主动向 conductor 发起出站连接）；
+  - 无 stand 的平台由 podium CLI 承担同一流程：`podium account login / status / logout`（见 podium/docs/api.md §22）；
 - **设置窗口**（菜单「Settings…」）：可视化编辑 stand.json 全部字段（监听地址 / 端口、Basic 与 API Token 凭证、行为开关、Session Title LLM 三字段），行内校验（阻断性的只剩端口范围、Basic 用户名与密码成对、LLM 的 URL 与模型配齐及 http(s) 形态三类）；host 填非回环地址且未配置任一凭证时，Service 分组下方显示一条**不阻断**的提示行（Will listen on <host> without credentials — everyone on the network can access this podium, including the terminal channel，将来时——表单未保存时 podium 还在听旧地址），「应用」照常可用，配置任一凭证后提示行消失（§3.10 修订：移除了原先的「非回环地址必须已配凭证」阻断校验，与 podium 行为对齐——podium 无凭证启动也从不阻断、只在启动日志打警告），「应用」保存后按运行状态分别处理——只改行为开关不重启；托管运行中先查在途任务、有在途任务先弹中断确认；已停止只保存；只观察 / 错误状态对新地址重新判定端口；崩溃退避等待中取消排队立即重启。密码与 token 用安全输入框，不回显明文；
 - **Session Title LLM 区块**（2026-11-06 新增）：Endpoint URL / API Key / Model 三个字段，配置 podium 给每个**新建会话**用自建 LLM 端点生成简短标题（请求为 OpenAI 兼容 `/chat/completions` 形态；三字段全空 = 关闭，标题保持首条消息截断的 50 个字符；api_key 可留空 = 免鉴权网关）。应用时同步写入数据目录的 `llm.json`（podium 每次创建会话时重新读取，**保存即对下一个新会话生效，不需要重启 podium**；三字段全空则删除文件关闭生成）；这些字段不触发任何重启，与行为开关同属「只保存」层；文件权限 0600（api_key 在里面）。配置语义与生成失败时的行为见 podium/README「会话标题 LLM 生成」一节；
 - **打开 Web 控制台**：按凭证状态构建 URL——无凭证 / 仅 Basic 直接开 `/web/`（Basic 由浏览器原生密码框处理）；配置了 api_token 时拼 `?token=` 放在 `#` 之前（musical 启动引导消费并清除地址栏，见 musical/README「启动时 `?token=` 引导」）；
@@ -141,11 +147,13 @@ stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（�
 - [x] M-4 自包含打包与构建编排：Supervisor 拉起 podium 前注入 `PODIUM_WEBROOT=<app>/Contents/Resources/musical`（显式配置优先级最高，数据目录残留的旧 share/web 被绕开，根因消除）+ `Resources/musical/index.html` 完整性守卫（缺失进错误状态 `app bundle incomplete (missing musical)`，不静默降级）；build-app.sh 全链编排（baton → podium → musical → 组装 → 临时签名 → DMG，`--podium-dir` / `--baton-dir` / `--musical-dir` 复用跳过，撤掉 PODIUM_WEBROOT 保证 podium onedir 无内嵌 musical + 组装时双份校验，Node 缺失清晰报错，`.musical-version` 写入 Resources/musical）；make-release.sh macOS 分支简化（去掉 dist 预检，直接全链调 build-app.sh）；`STAND_MUSICAL_DIR` 开发覆盖；新增测试 4 例（webroot 缺失 / 无 index.html 进错误状态不拉起子进程、PODIUM_WEBROOT 注入落盘断言、环境组装覆盖旧 webroot 残留）；进程级冒烟：bundle 内 podium 按 Supervisor 同款环境拉起，`/web/` 与 Resources/musical 逐字节一致、改标记文件即反映、旧 share/web 残留场景仍出 Resources 版本（对照组证实无显式 webroot 时残留确实会被命中）、干净树一条 make-release.sh 出 DMG
 - [x] 设置窗口表单空白修复（P4 潜伏 bug）：macOS 上 `Form` 是贪婪容器，窗口初始高 0 时表单接受 0 高被布局锁死（窗口稳态 460×80，只剩 Revert / Apply 按钮）；修复 = 表单 `.fixedSize(horizontal: false, vertical: true)`（按内容真实高度撑开）+ `show()` 创建窗口后显式 `setContentSize` / `contentMinSize` 兜底（不依赖 AppKit fitting size 二次撑开时序）；`SettingsWindowTests` 补渲染回归断言 2 例（窗口内容高 > 300 且 Form 滚动区可见高 > 100；人为制造校验错误时窗口自适应增高、按钮不被挤出可视区、表单不被压出滚动条）；排查报告 `.opencode/bugs/2026-10-31-settings-window-blank-form.md`
 - [x] 设置窗口超高修复（2026-11-06 回归）：新增 Session Title LLM 区块后表单比屏幕高，窗口高度又完全跟随内容撑开、没有上限，底部「应用 / 还原」按钮被顶出屏幕外点不到；修复 = 窗口高度按屏幕可用高度收敛（`SettingsWindowMetrics`：上限 = `NSScreen.visibleFrame.height - 80`，上下限写入 `contentMinSize` / `contentMaxSize`）+ 表单包进 ScrollView（内容超出窗口在表单区内部滚动，校验文案与按钮行在滚动区外始终可见可点；屏幕装得下时窗口仍按内容真实高度撑开、无滚动条）；窗口不再跟随内容自动增高（内容增多改为多滚动，语义见 `testValidationErrorKeepsWindowWithinScreenAndButtonsVisible`）；`SettingsWindowMetricsTests` 4 例断言收敛规则
+- [x] Conductor 账号接入（work item 288，任务 C 配套）：菜单新增 Conductor 账号状态行（`MenuLine.conductor` 三态：Not signed in / Connected / Disconnected）与 `Sign in…` / `Sign out`（按登录状态显隐，登录成功不自动启用远程连接）；设置窗口新增「Conductor Remote Access」区块（URL + 远程开关，`PUT /api/conductor/remote`）；`PodiumClient` 新增账号状态 / 发起登录 / 退出登录 / 远程设置四个本机端点调用（配置了本地凭证照常透传）；账号快照随统计 30 秒轮询、打开设置窗口立即补查；`MenuContentTests` 状态行与显隐断言、`ConductorAccountClientTests` 快照解码断言
 
 ## 遗留项（最终验收前需人工走查）
 
 - **菜单六状态走查**：代码层已由 `MenuContentTests` 断言（状态行六态文案、Operator 四规则、统计行缩写与「—」），实际渲染需人工点开菜单核对——系统原生下拉（正常宽度、原生高亮、无自定义面板痕迹）、头行 logo 灰化、六种状态的状态行与图标角标、Operator 子菜单显隐与禁用、错误状态 `Error — port 4099 already in use` 类文案；
 - **设置窗口英文化走查（M-3）**：代码层已由 `SettingsWindowTests` 断言（窗口标题 "Conductor Settings"、重开复用同一窗口、重开重新回读 stand.json），`SettingsValidationTests` 断言英文校验文案与保存分流消息；需人工打开核对：菜单点 Settings… → 窗口立即出现并获得焦点、字段占位（Host / Port / Basic Auth Username / Basic Auth Password / API Token）、分组标题（Service / Credentials / Behavior）、按钮（Apply / Revert）、行内校验提示、应用结果回显、在途任务中断确认（"N active turn(s) will be interrupted. Apply anyway?"，Apply / Cancel）、单实例提示（"Conductor is already running."）与两类系统通知文案；
+- **Conductor 账号与远程开关走查（work item 288）**：代码层已由 `MenuLine.conductor` 三态断言、`Sign in…` / `Sign out` 显隐断言与 `ConductorAccountClientTests` 快照解码断言覆盖；需人工核对：podium 未登录时菜单显示 `Conductor: Not signed in`、点 `Sign in…` 后浏览器打开 conductor 授权确认页（8 位确认码一致）且批准后菜单随轮询变化、启用远程后状态行到 `Conductor: Connected`、`Sign out` 后回到 Not signed in、设置窗口「Conductor Remote Access」区块的保存 / 回显与 URL 校验提示、明暗两种外观下的菜单与设置窗口渲染；
 - **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 双击打开）需人工执行；
 - **正式签名 DMG 的 Gatekeeper 走查（T3 登记）**：给下载的 DMG 保留隔离属性（从浏览器下载即有；本机已有文件可用 `xattr -w com.apple.quarantine "0081;6700000000;Safari;" <DMG路径>` 补上），然后双击挂载 → 拖入「应用程序」→ 双击 Conductor.app，应只弹一次常规「已从互联网下载」确认框，点「打开」直接运行（无需右键放行）；同一包再确认：菜单栏图标与面板、podium 托管（面板状态行 Running）、设置窗口可打开、开机自启注册（「系统设置 → 通用 → 登录项」出现 Conductor）全部正常。签名与装订状态已由 T3 自动化验证（`spctl` accepted / `stapler validate` 通过），此项只需人工确认交互路径。
 - 设置窗口的视觉确认（UI-3 走查清单，本开发环境无录屏权限、无法截图比对，均已在代码层核对、观感项需人工确认）——已代码核对：设置窗口与菜单共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色）；需人工打开核对：设置窗口（P4）窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗、明 / 暗两种外观；

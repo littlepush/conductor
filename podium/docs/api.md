@@ -2120,7 +2120,8 @@ skills 同名遮蔽提示：各家专属 skills 目录（kimi `~/.kimi-code/skil
 podium 可选接入 conductor 总代理服务（账号、远程 Web / iOS 访问）。本节是
 **podium 本机侧**的管理接口：stand 菜单与 `podium account` CLI 通过它们
 驱动登录 / 状态 / 退出；conductor 出站连接、代理转发协议见
-`architecture.md` 的「远程访问连接器」一节。
+`architecture.md` 的「远程访问连接器」一节，conductor 侧的权威协议
+（账号 API、数据库、隧道与帧格式）见 `conductor/docs/api.md`。
 
 **安全模型**：这四个端点只接受**本机回环连接**——回环来源检查在通用
 `/api/*` 凭证认证**之前**执行（来自外网的请求即使携带正确的本地
@@ -2128,6 +2129,20 @@ Basic / API Token 也得到 403）；配置了本地凭证时，凭证认证照�
 路径 `/api/conductor/*` 永远不会被 conductor 代理转发回本机（代理侧
 排除 + 连接器路径校验双重排除）。错误响应沿用统一形态
 `{"error": {"code", "message"}}`。
+
+**经代理可达的本机路径**（conductor 在 `/p/{service_id}` 前缀下只放行
+下表允许的目标，连接器对本机路径做同规则的第二道检查；路径含反斜杠、
+空段 `//`、`.` / `..` 段一律拒绝）：
+
+| 本机路径 | 允许的方法 | 说明 |
+|---|---|---|
+| `/web`、`/web/{tail}` | GET / HEAD | musical 静态资源 |
+| `/api/{tail}` | GET / HEAD / POST / PUT / PATCH / DELETE | 公共 API；`/api/internal/*`（内部执行接口）与本节的本机管理 `/api/conductor/*` **永不转发** |
+| `/ws/client`、`/ws/terminal` | GET（升级） | 两条客户端 WebSocket；`/ws/baton` 与其余 `/ws/*` 拒绝 |
+
+其余任意路径不在代理范围内；代理不提供任意目标 URL 转发。远程请求头按
+固定白名单过滤（`Cookie` / `Authorization` / 转发头不进本机；查询串中的
+`token` 参数删除），本机凭证只由连接器附加。
 
 ### 22.1 状态查询
 

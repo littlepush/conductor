@@ -523,7 +523,10 @@ Linux linger 开启方法等细节见 `installer/README.md`。
 
 podium 可以选择接入 conductor 总代理服务：同一账号在 conductor 网站 /
 iOS 登录后，经 conductor 转发访问这台 podium。**默认完全关闭**——不启用
-时 podium 与原先行为完全一致，不需要任何账号。
+时 podium 与原先行为完全一致，不需要任何账号。conductor 侧的权威协议
+（账号 API、数据库、隧道与帧格式、错误与安全规则）见
+[`conductor/docs/api.md`](../../conductor/docs/api.md)；本机管理接口的
+接口定义见 api.md §22。
 
 ### 11.1 模块与职责
 
@@ -571,8 +574,11 @@ iOS 登录后，经 conductor 转发访问这台 podium。**默认完全关闭**
   本机响应保持原样转发：客户端不自动解压响应体（原始字节与
   `Content-Encoding` 头一起走），也不跟随 3xx 重定向（状态与 `Location`
   原样进入 `response_start`）。
-- HTTP 请求 / 响应体分块传输（单帧 ≤ 1 MiB），每请求每方向排队上限
-  8 MiB、回落 4 MiB 恢复；WebSocket 整消息逐条转发（每帧恰一条客户端
+- HTTP 请求 / 响应体分块传输（单帧 ≤ 1 MiB）。连接器本机侧每个请求每
+  方向排队上限 8 MiB（到顶先暂停读本机，回落到 4 MiB 以下恢复）——这是
+  连接器自身的内存保护；远程客户端停止消费时由 conductor 放弃该请求流并
+  以 `cancel` 通知连接器停止发送（conductor 不暂停隧道读取），持续读取的
+  下载不受响应体总量限制。WebSocket 整消息逐条转发（每帧恰一条客户端
   消息，方向内严格保序，写完才读下一条）。
 - 请求级失败以 `error` 帧上报（`upstream_error` / `protocol_error` /
   `upstream_timeout`），conductor 映射为对应 HTTP 状态；帧协议违约关闭

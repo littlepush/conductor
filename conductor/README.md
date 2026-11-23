@@ -4,7 +4,7 @@ The conductor service holds the user accounts, the registered podium services
 and the browser authorization flow that let a podium be reached from outside
 the local network (the plan and design standard: `$HOME/.agents/plans/conductor-service-design.md`).
 
-## What it does today (workspace task B)
+## What it does
 
 - Account registration and login with scrypt-hashed passwords; the browser
   session cookie (`conductor_session`, HttpOnly / Secure / SameSite=Lax).
@@ -13,17 +13,24 @@ the local network (the plan and design standard: `$HOME/.agents/plans/conductor-
   one-time polling that creates the device and its single service.
 - Service listing per account (online status from live connections) and
   device removal with immediate connection teardown.
+- The outbound podium connection endpoint (`/connect/v1`, device-token
+  authenticated) and the HTTP / WebSocket service proxy under
+  `/p/{service_id}/...`, serving the same musical build as podium's local
+  `/web/`.
+- Its own website (home, login, register, services list, device
+  authorization confirmation) served straight from the package.
 - Fixed-window rate limits per IP / email / code / account (design doc §6).
 - SQLite storage with a monotonic `schema_version` and single-transaction
   migrations (design doc §9); unattended upgrades back the file up, verify
   the upgraded service, and restore the backup when the checks fail (see
   "Unattended upgrade behavior" below).
 
-The outbound podium connection endpoint (`/connect/v1`) and the HTTP /
-WebSocket proxying are task D of the same plan; the site pages below are
-task E.
+The authoritative protocol for every endpoint, the database shape and the
+proxy/tunnel wire contract is [docs/api.md](docs/api.md); the podium-side
+management API and connector live in the podium package
+(`podium/docs/api.md` §22, `podium/docs/architecture.md` §11).
 
-## Site pages (workspace task E)
+## Site pages
 
 The service serves its own website straight from the package
 (`src/conductor_service/site/`, plain HTML / CSS / JS, no build step).
@@ -109,7 +116,7 @@ again and every service keeps its id.
 
 ```bash
 uv run conductor-service --help
-uv run conductor-service --port 8420 --home /tmp/conductor-service-dev
+uv run conductor-service --port 8420 --home "$HOME/.agents/tmp/conductor-service-dev"
 ```
 
 Configuration comes from flags and environment variables (flags win):
@@ -133,14 +140,18 @@ public URL for any other host. Plain HTTP is allowed for loopback hosts
 uv run pytest conductor/tests
 ```
 
-## API surface (task B scope)
+## API surface
 
-The authoritative contract is the design document §4–§6. The endpoints
-implemented here live under `/api/conductor/*`:
+The authoritative contract is [docs/api.md](docs/api.md) (the design
+document §4–§7). The endpoint groups in brief:
 
-- `POST /register`, `POST /login`, `POST /logout`, `GET /me`
-- `GET /services`
-- `POST /app-tokens`, `DELETE /app-tokens/current`
-- `POST /device-codes`, `GET /device-codes/{user_code}`,
-  `POST /device-codes/approve`, `POST /device-codes/poll`
-- `DELETE /devices/{device_id}`
+- site pages `/`, `/login`, `/register`, `/services`, `/activate?code=...`
+  and their `/site/{asset}` files;
+- account APIs under `/api/conductor/*`: `POST /register`, `POST /login`,
+  `POST /logout`, `GET /me`, `GET /services`, `POST /app-tokens`,
+  `DELETE /app-tokens/current`, `POST /device-codes`,
+  `GET /device-codes/{user_code}`, `POST /device-codes/approve`,
+  `POST /device-codes/poll`, `DELETE /devices/{device_id}`;
+- the proxied service paths `/p/{service_id}/web/`, `/p/{service_id}/api/...`,
+  `/p/{service_id}/ws/client`, `/p/{service_id}/ws/terminal`;
+- the podium outbound tunnel `WS /connect/v1`.
