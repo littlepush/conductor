@@ -97,7 +97,7 @@ extension AttachmentUploaderTests {
         MockURLProtocol.reset()
         let serviceID = "5ef50000-0000-4000-8000-000000000001"
         let server = ServerConnection(
-            id: UUID(), name: "Studio",
+            id: UUID(), kind: .conductor, name: "Studio",
             baseURL: "https://conductor.example.com/p/\(serviceID)",
             authKind: .token, username: "", createdAt: Date(),
             remoteServiceID: serviceID

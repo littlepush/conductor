@@ -94,15 +94,18 @@ final class ConnectionManager: ObservableObject {
 
     /// Adds a conductor service as a connection record and selects it
     /// (N3 "Add" → the service becomes the active server). The record
-    /// keeps the service's `app_base_url` and its id; the account token
-    /// travels from the account store at request time, so no secret is
-    /// written here.
+    /// keeps the service's `app_base_url` and its id, and carries the
+    /// conductor kind — the kind-aware address rule then keeps the relay
+    /// prefix (`/p/{service_id}`) instead of rejecting it as a path. The
+    /// account token travels from the account store at request time, so no
+    /// secret is written here.
     /// - Throws: `ConnectionStoreError` when the store rejects the record.
     @discardableResult
     func addRemoteService(_ service: ConductorService) throws -> ServerConnection {
         try store.add(
             ServerConnection(
                 id: UUID(),
+                kind: .conductor,
                 name: service.name,
                 baseURL: service.appBaseURL,
                 authKind: .token,

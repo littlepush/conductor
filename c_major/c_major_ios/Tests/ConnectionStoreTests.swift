@@ -276,6 +276,7 @@ extension ConnectionStoreTests {
     ) -> ServerConnection {
         ServerConnection(
             id: UUID(),
+            kind: .conductor,
             name: name,
             baseURL: baseURL,
             authKind: .token,

@@ -306,6 +306,7 @@ extension ConnectionManagerTests {
         // travel there.
         let stale = ServerConnection(
             id: UUID(),
+            kind: .conductor,
             name: "Old",
             baseURL: "https://old.example.com/p/5ef50000-0000-4000-8000-000000000009",
             authKind: .token,
@@ -522,6 +523,7 @@ extension ConnectionManagerTests {
         // way an unwritable directory would.
         let brokenRecord = ServerConnection(
             id: UUID(),
+            kind: .conductor,
             name: "Broken",
             baseURL: "https://conductor.example.com",
             authKind: .token,

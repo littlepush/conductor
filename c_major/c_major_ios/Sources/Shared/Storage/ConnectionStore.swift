@@ -166,8 +166,8 @@ final class ConnectionStore: ObservableObject {
     /// ISO 8601 file holds, so a record compares equal after being
     /// reloaded from disk). A record with a `remoteServiceID` is a
     /// conductor service added from the account's service list; the id is
-    /// kept as the record's identity while the address rule itself follows
-    /// the record's `kind`.
+    /// kept as the record's identity, and its base must point at that very
+    /// service's `/p/{service_id}` path.
     private func validated(_ record: ServerConnection) throws -> ServerConnection {
         // An empty marker behaves like no marker, so a half-written record
         // can never switch rule sets on reload.
@@ -179,6 +179,19 @@ final class ConnectionStore: ObservableObject {
             normalizedBase = try BaseURLNormalizer.normalize(record.baseURL, kind: record.kind)
         } catch {
             throw ConnectionStoreError.invalidRecord(error.localizedDescription)
+        }
+        if let remoteServiceID {
+            // The base of a conductor record must point at its own service:
+            // the path is exactly `/p/{serviceID}` (case-insensitive on the
+            // id), the shape of conductor's `app_base_url`. The kind-aware
+            // rule above accepts any well-formed prefix; this check ties the
+            // prefix to the record's identity.
+            let path = URL(string: normalizedBase)?.path.lowercased() ?? ""
+            guard path == "/p/\(remoteServiceID.lowercased())" else {
+                throw ConnectionStoreError.invalidRecord(
+                    "The service address must point at the /p/\(remoteServiceID) path."
+                )
+            }
         }
         guard let host = URL(string: normalizedBase)?.host, !host.isEmpty else {
             throw ConnectionStoreError.invalidRecord("The saved address has no host.")
