@@ -29,29 +29,24 @@ enum BaseURLNormalizer {
     }
 
     /// Normalizes a conductor server origin with the transport rule from
-    /// the design (§3: every remote entry uses HTTPS/WSS): the origin rules
-    /// of `normalize` apply, and plain `http://` is accepted only for
-    /// loopback hosts — the sign-in posts the account password, which must
-    /// never travel unencrypted beyond the local machine.
+    /// the design (§3, unconditional: every remote entry uses HTTPS/WSS):
+    /// the origin rules of `normalize` apply, and the scheme must be
+    /// `https` — the sign-in posts the account password, which must never
+    /// travel unencrypted.
     static func normalizeRemoteOrigin(_ raw: String) throws -> String {
         let origin = try normalize(raw)
         guard
             let components = URLComponents(string: origin),
-            let scheme = components.scheme,
-            let host = components.percentEncodedHost, !host.isEmpty
+            let scheme = components.scheme?.lowercased()
         else {
             throw InvalidAddressError(reason: "This is not a usable address. Enter it as https://host.")
         }
-        if scheme == "https" {
-            return origin
+        guard scheme == "https" else {
+            throw InvalidAddressError(
+                reason: "The conductor address must use https:// — signing in sends the account password."
+            )
         }
-        let loopback = ["localhost", "127.0.0.1", "::1"]
-        if loopback.contains(host) || loopback.contains(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) {
-            return origin
-        }
-        throw InvalidAddressError(
-            reason: "The conductor address must use https:// — signing in sends the account password. Only loopback addresses may use http://."
-        )
+        return origin
     }
 
     /// Normalizes a conductor service base address (design §4, §8): the

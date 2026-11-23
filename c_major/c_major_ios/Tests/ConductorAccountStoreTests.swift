@@ -318,13 +318,64 @@ extension ConductorAccountStoreTests {
         XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty, "no request goes out for an insecure address")
     }
 
-    func testSignInAllowsPlainHTTPOnLoopback() async throws {
-        MockURLProtocol.handler = { request in
-            let body = #"{"token": "loopback-token", "expires_at": "2030-01-01T00:00:00.000Z", "user": {"id": "u1", "email": "ada@example.com"}}"#
-            return try Self.response(for: request, status: 201, body: body)
-        }
+    func testSignInRejectsPlainHTTPOnLoopbackToo() async throws {
+        // Design §3 is unconditional: every remote entry uses HTTPS/WSS.
         let store = makeStore()
-        try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "http://127.0.0.1:8443")
-        XCTAssertEqual(store.account?.serverBaseURL, "http://127.0.0.1:8443", "loopback development servers keep http")
+        do {
+            try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "http://127.0.0.1:8443")
+            XCTFail("loopback does not exempt the password exchange from HTTPS")
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            XCTAssertTrue(error.reason.lowercased().contains("https"), error.reason)
+        }
+        XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty, "no request goes out for an insecure address")
+        XCTAssertNil(store.account)
+    }
+
+    func testExchangeWritesNothingUntilCommit() async throws {
+        stubTokenExchange(status: 201, body: tokenResponse())
+        let store = makeStore()
+        let grant = try await store.exchangeCredentials(
+            email: "ada@example.com", password: "password-12", serverBaseURL: "https://conductor.example.com"
+        )
+        XCTAssertEqual(grant.account.email, "ada@example.com")
+        XCTAssertEqual(grant.account.serverBaseURL, "https://conductor.example.com")
+        XCTAssertEqual(grant.token, "issued-token")
+        // Nothing was stored: the old state stays fully intact for a
+        // retry until the caller commits.
+        XCTAssertNil(store.account)
+        XCTAssertNil(store.token)
+        let accountFile = directory.appendingPathComponent("conductor-account.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: accountFile.path))
+
+        try store.commitSignIn(grant)
+        XCTAssertEqual(store.account, grant.account)
+        XCTAssertEqual(store.token, "issued-token")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: accountFile.path))
+    }
+
+    func testDropDecisionComparesGrantAgainstPreviousAccount() {
+        let previous = ConductorAccount(
+            userID: "u1",
+            email: "ada@example.com",
+            serverBaseURL: "https://conductor.example.com",
+            tokenExpiresAt: ConductorDate.parse("2030-01-01T00:00:00.000Z")!
+        )
+        let sameAccount = previous
+        let sameUserOtherServer = ConductorAccount(
+            userID: "u1",
+            email: "ada@example.com",
+            serverBaseURL: "https://other.example.com",
+            tokenExpiresAt: previous.tokenExpiresAt
+        )
+        let otherUser = ConductorAccount(
+            userID: "u2",
+            email: "bob@example.com",
+            serverBaseURL: "https://conductor.example.com",
+            tokenExpiresAt: previous.tokenExpiresAt
+        )
+        XCTAssertFalse(ConductorAccountStore.dropsRecords(previous: nil, next: previous), "a first sign-in replaces nothing")
+        XCTAssertFalse(ConductorAccountStore.dropsRecords(previous: previous, next: sameAccount), "re-sign-in keeps records")
+        XCTAssertTrue(ConductorAccountStore.dropsRecords(previous: previous, next: sameUserOtherServer), "records on the old server go")
+        XCTAssertTrue(ConductorAccountStore.dropsRecords(previous: previous, next: otherUser), "the previous account's records go")
     }
 }

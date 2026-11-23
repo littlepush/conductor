@@ -143,21 +143,41 @@ final class ConductorAccountStore: ObservableObject {
     /// previous account must then be removed: they point at the old
     /// server, and the new token must never be sent there. The same
     /// account signing in again (an expired token, N3.2) keeps its
-    /// records.
-    func dropsRecords(from previous: ConductorAccount?) -> Bool {
-        guard let previous, let current = account else { return false }
-        return previous.userID != current.userID || previous.serverBaseURL != current.serverBaseURL
+    /// records. Decided on the two grants alone, so the sign-in flow can
+    /// clean up before the new account is committed.
+    static func dropsRecords(previous: ConductorAccount?, next: ConductorAccount) -> Bool {
+        guard let previous else { return false }
+        return previous.userID != next.userID || previous.serverBaseURL != next.serverBaseURL
     }
 
-    /// Exchanges email and password for an app token and stores the pair
-    /// (record file + Keychain). Replaces any previous account. The server
-    /// address must be a plain conductor origin and use HTTPS beyond the
-    /// local machine (`BaseURLNormalizer.normalizeRemoteOrigin` — the
-    /// exchange posts the account password, design §3); the register link
-    /// is built from the same origin.
+    /// The same rule against the currently stored account.
+    func dropsRecords(from previous: ConductorAccount?) -> Bool {
+        guard let current = account else { return false }
+        return Self.dropsRecords(previous: previous, next: current)
+    }
+
+    /// One successful credential exchange, held in memory only. The
+    /// sign-in flow commits it in a separate step, so the previous
+    /// account's records can be cleaned up in between — any failure before
+    /// the commit leaves the old account and its records fully intact.
+    struct ConductorTokenGrant: Sendable {
+        let token: String
+        let account: ConductorAccount
+    }
+
+    /// Exchanges email and password for an app token without writing
+    /// anything on this device. The server address must be a plain
+    /// conductor origin using HTTPS (`BaseURLNormalizer
+    /// .normalizeRemoteOrigin` — the exchange posts the account password,
+    /// design §3); the register link is built from the same origin.
     /// - Throws: the address error, `PodiumAPIError` for request failures,
-    ///   or `ConductorAccountError` cases for rejected credentials.
-    func signIn(email: String, password: String, serverBaseURL: String) async throws {
+    ///   or `ConductorAccountError.invalidCredentials` for rejected
+    ///   credentials.
+    func exchangeCredentials(
+        email: String,
+        password: String,
+        serverBaseURL: String
+    ) async throws -> ConductorTokenGrant {
         let origin = try BaseURLNormalizer.normalizeRemoteOrigin(serverBaseURL)
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let client = PodiumClient(
@@ -178,26 +198,48 @@ final class ConductorAccountStore: ObservableObject {
         guard let expiresAt = ConductorDate.parse(response.expiresAt) else {
             throw PodiumAPIError.decoding("The conductor answer carries no readable token expiry.")
         }
-        let stored = ConductorAccount(
-            userID: response.user.id,
-            email: response.user.email,
-            serverBaseURL: origin,
-            tokenExpiresAt: expiresAt
+        return ConductorTokenGrant(
+            token: response.token,
+            account: ConductorAccount(
+                userID: response.user.id,
+                email: response.user.email,
+                serverBaseURL: origin,
+                tokenExpiresAt: expiresAt
+            )
         )
-        try credentials.save(response.token, account: Self.tokenKey)
+    }
+
+    /// Stores an exchange result as the device's account (record file +
+    /// Keychain) and makes it the active account, replacing any previous
+    /// one. Only called once the sign-in flow's cleanup steps succeeded.
+    /// - Throws: a persistence failure; the Keychain write is rolled back,
+    ///   leaving the previous state untouched.
+    func commitSignIn(_ grant: ConductorTokenGrant) throws {
+        try credentials.save(grant.token, account: Self.tokenKey)
         do {
-            try persist(account: stored)
+            try persist(account: grant.account)
         } catch {
             // The token alone is useless without its record: roll the
             // Keychain write back so no secret survives without an account.
             try? credentials.delete(account: Self.tokenKey)
             throw error
         }
-        account = stored
+        account = grant.account
         // A fresh token makes the previous failure state stale.
         sessionExpired = false
         loadError = nil
         services = []
+    }
+
+    /// The one-step sign-in: exchange and commit. The sign-in page uses
+    /// the two steps individually so the previous account's records are
+    /// removed in between (see `dropsRecords`); this composition exists
+    /// for callers that have no records to clean up.
+    /// - Throws: the same errors as `exchangeCredentials` and
+    ///   `commitSignIn`.
+    func signIn(email: String, password: String, serverBaseURL: String) async throws {
+        let grant = try await exchangeCredentials(email: email, password: password, serverBaseURL: serverBaseURL)
+        try commitSignIn(grant)
     }
 
     private struct TokenRequest: Encodable {

@@ -212,10 +212,15 @@ final class RemoteOriginNormalizerTests: XCTestCase {
         assertAccepted("https://conductor.example.com:8443/", "https://conductor.example.com:8443")
     }
 
-    func testAcceptsPlainHTTPOnLoopbackOnly() {
-        assertAccepted("http://localhost", "http://localhost")
-        assertAccepted("http://127.0.0.1:8443", "http://127.0.0.1:8443")
-        assertAccepted("http://[::1]:8443", "http://[::1]:8443")
+    func testRejectsPlainHTTPEverywhere() {
+        // Design §3 is unconditional — every remote entry uses HTTPS/WSS,
+        // loopback hosts included.
+        assertRejected("http://conductor.example.com", containing: "https")
+        assertRejected("http://conductor.example.com:8443", containing: "https")
+        assertRejected("http://192.168.1.5:4099", containing: "https")
+        assertRejected("http://localhost", containing: "https")
+        assertRejected("http://127.0.0.1:8443", containing: "https")
+        assertRejected("http://[::1]:8443", containing: "https")
     }
 
     func testRejectsPlainHTTPOnRemoteHosts() {
