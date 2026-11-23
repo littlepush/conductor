@@ -123,4 +123,22 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertFalse(url.path.contains(".."), "the stored name stays a single safe segment")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
+
+    func testCursorSurvivesSaveReloadAndSendClearing() throws {
+        // Switching sessions or restarting the app restores the draft
+        // including the caret position (design §6.1 draft fields).
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "resume /how"
+        draft.cursor = 11
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        let reloaded = DraftStore(directory: directory)
+        XCTAssertEqual(reloaded.draft(serverID: serverID, sessionKey: "cs_1").cursor, 11)
+        // A send clears the caret with the text — a restored draft must not
+        // point into content that is gone.
+        reloaded.clearAfterSend(serverID: serverID, sessionKey: "cs_1", sentAttachments: [], wasBlankDraft: false)
+        let cleared = reloaded.draft(serverID: serverID, sessionKey: "cs_1")
+        XCTAssertEqual(cleared.text, "")
+        XCTAssertNil(cleared.cursor)
+    }
 }

@@ -444,6 +444,16 @@ struct TemplateSummary: Codable, Equatable, Identifiable, Sendable {
     var id: String { name }
 }
 
+/// One skill in a provider's metadata `skills` list (api.md §6). The input
+/// box's `/` candidates are built from these entries — never from the
+/// settings-managed `GET /api/skills` registry (design §6.2).
+struct ProviderSkill: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let source: String
+}
+
 /// Provider metadata entry — the subset the composer pickers consume
 /// (api.md §6). Failed providers carry `ok = false` and no option lists.
 struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
@@ -482,9 +492,10 @@ struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
     let agents: [AgentEntry]?
     let thoughtLevels: [ThoughtLevelEntry]?
     let models: [ModelEntry]?
+    let skills: [ProviderSkill]?
 
     enum CodingKeys: String, CodingKey {
-        case provider, ok, agents, models
+        case provider, ok, agents, models, skills
         case thoughtLevels = "thought_levels"
     }
 

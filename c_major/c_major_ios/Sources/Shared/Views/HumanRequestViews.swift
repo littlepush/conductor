@@ -156,9 +156,7 @@ struct HumanRequestSheet: View {
             }
             .onAppear {
                 if selections.isEmpty {
-                    selections = questions.map { question in
-                        question.multiSelect == true ? [] : []
-                    }
+                    selections = questions.map { _ in [] }
                     texts = questions.map { _ in "" }
                 }
             }
@@ -217,24 +215,17 @@ struct HumanRequestSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(question.question)
                 .font(.subheadline)
-            if question.multiSelect == true {
-                ForEach(question.options, id: \.self) { option in
-                    Button {
-                        toggle(selections: &selections[index], option: option)
-                    } label: {
-                        optionLabel(question: question, option: option, selected: selections[index].contains(option))
-                    }
-                    .buttonStyle(.plain)
+            // Single choice only (design §4.2: the client draws no
+            // multi-select controls — a historical `multiSelect = true`
+            // question keeps its array wire shape with the one picked
+            // option, nothing more).
+            ForEach(question.options, id: \.self) { option in
+                Button {
+                    selections[index] = [option]
+                } label: {
+                    optionLabel(question: question, option: option, selected: selections[index].contains(option))
                 }
-            } else {
-                ForEach(question.options, id: \.self) { option in
-                    Button {
-                        selections[index] = [option]
-                    } label: {
-                        optionLabel(question: question, option: option, selected: selections[index].contains(option))
-                    }
-                    .buttonStyle(.plain)
-                }
+                .buttonStyle(.plain)
             }
             // Free text: for option-less questions the answer itself, for
             // option questions an optional supplement.
@@ -250,9 +241,7 @@ struct HumanRequestSheet: View {
 
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: question.multiSelect == true
-                ? (selected ? "checkmark.square.fill" : "square")
-                : (selected ? "largecircle.fill.circle" : "circle"))
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(option)
@@ -268,43 +257,51 @@ struct HumanRequestSheet: View {
         .padding(.vertical, 2)
     }
 
-    private func toggle(selections: inout Set<String>, option: String) {
-        if selections.contains(option) {
-            selections.remove(option)
-        } else {
-            selections.insert(option)
-        }
-    }
-
-    /// Builds the submit body per the waiting matrix (api.md §4.2d/§4.2f):
-    /// declared verdicts go through the banner, so this sheet submits
-    /// agent answers only — single choice (+ optional text), free text, or
-    /// per-question answers.
     private func buildBody() -> PublishModels.HumanInputBody {
-        if request.isMultiQuestion {
+        HumanRequestAnswer.buildBody(
+            questions: questions, selections: selections, texts: texts
+        )
+    }
+}
+
+/// The wire body for an agent answer (api.md §4.2f), built from the sheet's
+/// per-question entries. Declared verdicts never reach here (the banner
+/// submits them directly): this covers the single-question forms — choice
+/// with an optional supplement, or free text for option-less questions —
+/// and the multi-question `answers` array in question order.
+enum HumanRequestAnswer {
+    /// `selections` holds one entry per question (the picked option, if
+    /// any); `texts` holds the per-question free text. A historical
+    /// `multiSelect = true` question submits `.multiple` with the single
+    /// picked option — the protocol shape for that question kind, without
+    /// re-introducing multi-select UI.
+    static func buildBody(
+        questions: [RequestQuestion],
+        selections: [Set<String>],
+        texts: [String]
+    ) -> PublishModels.HumanInputBody {
+        func choiceValue(for question: RequestQuestion, _ picked: Set<String>) -> PublishModels.HumanInputBody.AgentChoiceValue? {
+            guard let option = picked.first else { return nil }
+            return question.multiSelect == true
+                ? .multiple([option])
+                : .single(option)
+        }
+        if questions.count >= 2 {
             let answers: [PublishModels.HumanInputBody.AgentAnswer] = questions.enumerated().map { index, question in
-                let choice: PublishModels.HumanInputBody.AgentChoiceValue?
-                if selections[index].isEmpty {
-                    choice = nil
-                } else if question.multiSelect == true {
-                    choice = .multiple(Array(selections[index]))
-                } else {
-                    choice = .single(selections[index].first ?? "")
-                }
+                let choice = choiceValue(for: question, selections[index])
                 let text = texts[index].trimmingCharacters(in: .whitespaces)
                 return PublishModels.HumanInputBody.AgentAnswer(
-                    choice: choice, text: text.isEmpty && choice != nil ? nil : text
+                    choice: choice,
+                    text: text.isEmpty && choice != nil ? nil : text
                 )
             }
             return .agentAnswers(answers)
         }
-        let question = singleQuestion
+        let question = questions[0]
         let text = texts[0].trimmingCharacters(in: .whitespaces)
-        if selections[0].isEmpty {
+        guard let choice = choiceValue(for: question, selections[0]) else {
             return .agentText(text)
         }
-        let choice: PublishModels.HumanInputBody.AgentChoiceValue =
-            question.multiSelect == true ? .multiple(Array(selections[0])) : .single(selections[0].first ?? "")
         return .agentChoice(choice: choice, text: text.isEmpty ? nil : text)
     }
 }

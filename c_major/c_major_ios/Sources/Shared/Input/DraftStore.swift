@@ -118,6 +118,7 @@ final class DraftStore: ObservableObject {
         draft.text = ""
         draft.attachments.removeAll { sentIDs.contains($0.id) }
         draft.autoChooseEnabled = false
+        draft.cursor = nil
         try? save(serverID: serverID, sessionKey: sessionKey, draft)
         for attachment in sentAttachments {
             removeAttachmentFile(serverID: serverID, sessionKey: sessionKey, attachment)

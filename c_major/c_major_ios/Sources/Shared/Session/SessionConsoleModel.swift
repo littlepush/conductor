@@ -426,20 +426,71 @@ final class SessionConsoleModel: ObservableObject {
 
     /// Publishes a turn (or queues it when the session is busy). Returns
     /// false when the request failed; the composer keeps its draft then.
+    ///
+    /// A timeout is not a final failure (design §5: never blind-retry a
+    /// timed-out send — the server may have accepted it). Before failing,
+    /// the newest turns and the queue are re-read: a turn that appeared, or
+    /// a queue entry with this request's content, means the request went
+    /// through and the send counts as accepted.
     @discardableResult
     func publish(_ body: PublishModels.TurnPublishBody) async -> Bool {
+        actionError = nil
+        // What the server showed before the request. Nil when the history
+        // has not loaded yet — the turn check would accept anything then,
+        // so only the queue's content match decides in that case.
+        let knownTurnIDs: Set<String>? = historyLoaded ? Set(state.order) : nil
+        let knownQueueIDs = Set(state.queue.map(\.queueID))
         do {
-            actionError = nil
             _ = try await repository.appendTurn(sessionID: sessionID, body)
             return true
+        } catch let error as PodiumAPIError where error.isTimeout {
+            return await resolveTimedOutPublish(
+                body: body, knownTurnIDs: knownTurnIDs, knownQueueIDs: knownQueueIDs
+            )
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Sending failed."
             return false
         }
     }
 
+    /// The timeout resolution for a send (design §5): the newest turns and
+    /// the queue are re-read and merged into the timeline either way, then
+    /// the server's state decides — a new turn or a matching queue entry
+    /// means accepted, anything else keeps the draft with an explained
+    /// unknown-result message (the user retries knowingly, never twice).
+    private func resolveTimedOutPublish(
+        body: PublishModels.TurnPublishBody,
+        knownTurnIDs: Set<String>?,
+        knownQueueIDs: Set<String>
+    ) async -> Bool {
+        let turns = (try? await repository.turnPage(
+            sessionID: sessionID, limit: SessionRepository.historyPageSize, offset: 0
+        ))?.items ?? []
+        TimelineReducer.loadTurns(&state, turns)
+        let queue = (try? await repository.queue(sessionID: sessionID)) ?? []
+        TimelineReducer.loadQueue(&state, queue)
+        objectWillChange.send()
+        let sent = PublishBodyBuilder.queueSignature(forBody: body)
+        let queueAccepted = queue.contains {
+            !knownQueueIDs.contains($0.queueID)
+                && PublishBodyBuilder.queueSignature(forItem: $0) == sent
+        }
+        let turnAccepted = knownTurnIDs.map { known in
+            turns.contains { !known.contains($0.turnID) }
+        } ?? false
+        if turnAccepted || queueAccepted {
+            actionError = "The request timed out, but the server shows it accepted — the entry is in the timeline."
+            return true
+        }
+        actionError = "The request timed out and the server shows no new entry. The draft is kept — check the timeline, then send again if the entry is missing."
+        return false
+    }
+
     /// Cancels the active turn. Locked while the request is in flight; a
     /// 409 (turn already finished) is not an error — the state converges.
+    /// A timeout is resolved against the turn list: a turn that already
+    /// reached a terminal state needs no retry, anything else keeps STOP
+    /// available with an explained message.
     func stopTurn() async {
         guard let turn = activeTurn, !busyActions.contains(.stopping) else { return }
         busyActions.insert(.stopping)
@@ -449,6 +500,11 @@ final class SessionConsoleModel: ObservableObject {
             _ = try await repository.cancelTurn(sessionID: sessionID, turnID: turn.turnID)
             // The `turn` frame with the terminal status confirms the cancel;
             // no local mutation (design: wait for the server's word).
+        } catch let error as PodiumAPIError where error.isTimeout {
+            if await timedOutTurnIsTerminal(turnID: turn.turnID) {
+                return
+            }
+            actionError = "The cancel timed out and the turn may still run. Check the timeline before cancelling again."
         } catch let error as PodiumAPIError {
             if case .api(let code, let message) = error {
                 // Already finished (or never cancellable): the state frame
@@ -465,8 +521,21 @@ final class SessionConsoleModel: ObservableObject {
         }
     }
 
+    /// Re-reads one turn after a timeout and merges the page into the
+    /// timeline; true when that turn has reached a terminal state.
+    private func timedOutTurnIsTerminal(turnID: String) async -> Bool {
+        guard let page = try? await repository.turnPage(
+            sessionID: sessionID, limit: SessionRepository.historyPageSize, offset: 0
+        ) else { return false }
+        TimelineReducer.loadTurns(&state, page.items)
+        objectWillChange.send()
+        return page.items.first { $0.turnID == turnID }?.isTerminal ?? false
+    }
+
     /// Submits a human answer for the waiting turn. The caller freezes the
-    /// composer while `busyActions` contains `.answering`.
+    /// composer while `busyActions` contains `.answering`. A timeout is
+    /// resolved against the turn list: when the turn no longer waits, the
+    /// answer landed (409 on a blind retry would say the same).
     func submitHumanAnswer(_ body: PublishModels.HumanInputBody, turnID: String) async -> Bool {
         guard !busyActions.contains(.answering) else { return false }
         busyActions.insert(.answering)
@@ -475,10 +544,31 @@ final class SessionConsoleModel: ObservableObject {
             actionError = nil
             _ = try await repository.submitHumanInput(sessionID: sessionID, turnID: turnID, body: body)
             return true
+        } catch let error as PodiumAPIError where error.isTimeout {
+            if await timedOutTurnStopsWaiting(turnID: turnID) {
+                return true
+            }
+            actionError = "The answer timed out and the step still waits. Your entries are kept — check the timeline, then try again."
+            return false
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Submitting the answer failed."
             return false
         }
+    }
+
+    /// Re-reads one turn after an answer timeout; true when the turn was
+    /// found and no longer carries a waiting request.
+    private func timedOutTurnStopsWaiting(turnID: String) async -> Bool {
+        guard let page = try? await repository.turnPage(
+            sessionID: sessionID, limit: SessionRepository.historyPageSize, offset: 0
+        ) else { return false }
+        TimelineReducer.loadTurns(&state, page.items)
+        objectWillChange.send()
+        guard let turn = page.items.first(where: { $0.turnID == turnID }) else {
+            // Not found: the answer cannot be confirmed either way.
+            return false
+        }
+        return turn.waitingRequest == nil
     }
 
     /// Runs a queued item now (api.md §4.2h preemption).

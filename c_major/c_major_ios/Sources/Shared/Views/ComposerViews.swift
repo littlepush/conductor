@@ -10,7 +10,7 @@ struct PhoneComposerView: View {
     @ObservedObject var model: ComposerModel
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
-    @FocusState private var editorFocused: Bool
+    @State private var editorFocused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -25,19 +25,25 @@ struct PhoneComposerView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
-                ComposerTextEditor(
+                ComposerTextView(
                     text: model.isTakeOver
                         ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
                     prompt: model.isTakeOver
                         ? "Answer the waiting step"
                         : "Message",
-                    focused: $editorFocused
+                    focused: $editorFocused,
+                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                    onCursorChanged: { offset, composing in
+                        model.textCursorChanged(offset, composing: composing)
+                    }
                 )
+                .frame(minHeight: 44)
                 ComposerActionButtons(model: model)
             }
         }
@@ -137,7 +143,7 @@ struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
-    @FocusState private var editorFocused: Bool
+    @State private var editorFocused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -152,17 +158,23 @@ struct PadComposerView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+            ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
-                ComposerTextEditor(
+                ComposerTextView(
                     text: model.isTakeOver
                         ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
                     prompt: model.isTakeOver ? "Answer the waiting step" : "Message",
-                    focused: $editorFocused
+                    focused: $editorFocused,
+                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                    onCursorChanged: { offset, composing in
+                        model.textCursorChanged(offset, composing: composing)
+                    }
                 )
+                .frame(minHeight: 44)
                 ComposerActionButtons(model: model)
             }
         }

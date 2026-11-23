@@ -22,7 +22,8 @@ struct DraftAttachment: Codable, Equatable, Identifiable, Sendable {
 /// Per-draft state: text, the five selectors and unsent attachments
 /// (design §4.1 `draft[serverID, sessionID]`). Blank drafts (a new session
 /// not yet created) use the fixed key `DraftStore.blankKey` and also carry
-/// the workdir.
+/// the workdir. `cursor` is the text cursor as a UTF-16 offset — saved so
+/// switching sessions or restarting the app restores the caret position.
 struct Draft: Codable, Equatable, Sendable {
     var text: String = ""
     var workdir: String = ""
@@ -33,6 +34,7 @@ struct Draft: Codable, Equatable, Sendable {
     var model: String?
     var autoChooseEnabled: Bool = false
     var attachments: [DraftAttachment] = []
+    var cursor: Int?
 
     var hasText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -255,5 +257,37 @@ enum PublishBodyBuilder {
         draft.thoughtLevel = item.thoughtLevel
         draft.model = item.model
         return draft
+    }
+
+    // MARK: - Timeout resolution helpers
+
+    /// The comparable content signature of what a publish carries: the
+    /// prompt blocks in order (text plus the attachments' uploaded uris).
+    /// The timeout resolution uses it to recognize the request it sent when
+    /// the queue holds it (design §5 — the send was accepted, not lost).
+    static func queueSignature(forBody body: PublishModels.TurnPublishBody) -> String {
+        var parts: [String] = []
+        if let prompt = body.prompt {
+            for block in prompt {
+                parts.append(signaturePart(of: block))
+            }
+        } else if let text = body.text, !text.isEmpty {
+            parts.append("t:\(text)")
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// The same signature for a queue item's stored prompt.
+    static func queueSignature(forItem item: QueueItem) -> String {
+        item.prompt.map { signaturePart(of: $0) }.joined(separator: "\n")
+    }
+
+    private static func signaturePart(of block: PromptBlock) -> String {
+        switch block {
+        case .text(let text):
+            return "t:\(text)"
+        case .resourceLink(let uri, _):
+            return "u:\(uri)"
+        }
     }
 }

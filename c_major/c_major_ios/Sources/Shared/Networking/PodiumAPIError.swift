@@ -82,6 +82,15 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// True for the per-request time limit. The timeout path is special for
+    /// writes (design §5): the request may still have gone through, so the
+    /// caller queries the server whether it was accepted instead of
+    /// letting the user blind-retry into a double send.
+    var isTimeout: Bool {
+        if case .timeout = self { return true }
+        return false
+    }
+
     /// Maps a transport error to the closest explained case, following the
     /// design's failure categories.
     static func map(_ error: Error) -> PodiumAPIError {
