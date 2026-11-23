@@ -1,44 +1,58 @@
-"""Keep the conductor-api SKILL in sync with the authoritative API manual.
+"""Keep the conductor SKILL guides in sync with the authoritative API manual.
 
-`musical/frontend/public/conductor-api/SKILL.md` is a usage guide served under
-`/web/` that paraphrases the session API documented in `podium/docs/api.md`
-(the single authoritative API source). The maintenance rule: when the API shape
-changes, update `podium/docs/api.md` first, then sync-check the SKILL's fields
-and examples in the same change. These tests are that sync-check:
+`musical/frontend/public/conductor-api/SKILL.md` (sessions) and
+`musical/frontend/public/conductor-template/SKILL.md` (templates) are usage
+guides served under `/web/` that paraphrase `podium/docs/api.md` (the single
+authoritative API source). The maintenance rule: when the API shape changes,
+update `podium/docs/api.md` first, then sync-check the SKILLs' fields and
+examples in the same change. These tests are that sync-check:
 
-- Every endpoint the SKILL states — inline references AND curl examples — is
-  extracted as a (method, path) pair and must be attested inside its owning
+- Both guides exist at their documented source paths with pinned front matter.
+- Every endpoint either SKILL states — inline references AND curl examples —
+  is extracted as a (method, path) pair and must be attested inside its owning
   api.md section, by method+path adjacency or by a curl line. A method change
   on either side fails, even when the path string still exists.
-- Every field the SKILL paraphrases is checked in BOTH directions: it must
+- Every field a SKILL paraphrases is checked in BOTH directions: it must
   still appear in the SKILL (as code: backticked, fenced, or a quoted value)
   and inside the api.md section that owns its interface. Dropping the field
   from either side fails, and a word surviving elsewhere in the manual does
   not satisfy the check.
-- The request bodies and 202 response shapes the SKILL teaches must exist as
-  JSON objects in BOTH documents with the pinned key sets and pinned values:
-  the create-session request body (provider / workdir / text), the verdict /
-  text / choice / answers / decline submission bodies, and the pending /
-  queued / waiting_input / running / completed responses. Keys and value
-  literals must co-occur within one extracted object, so dropping a key from
-  the target example while it survives in other examples fails, and a value
-  change such as decline: false fails.
+- The request bodies and 202 response shapes the session SKILL teaches must
+  exist as JSON objects in BOTH documents with the pinned key sets and pinned
+  values: the create-session request body (provider / workdir / text), the
+  verdict / text / choice / answers / decline submission bodies, and the
+  pending / queued / waiting_input / running / completed responses. Keys and
+  value literals must co-occur within one extracted object, so dropping a key
+  from the target example while it survives in other examples fails, and a
+  value change such as decline: false fails.
 - On the SKILL side each object must come from the section owning its
   operation, so a same-shaped object from another operation (for example the
   template human step's {"text": ...}) cannot satisfy the agent question's
   free-text example. The multi-question answers example is checked down to
   its per-question inner objects, so a renamed inner key fails even when the
   outer {"answers": ...} survives.
+- The template skill's save workflow is pinned the same way: the wrapper
+  request object (request_id / original_name / original / body / canvas), the
+  create shape (null originals, 201) versus the update shape (verbatim
+  snapshot, 200), the save response fields, the error codes of §11.1/§11.4,
+  and the legacy endpoints stated only as removed (410). Deletion stays out
+  of scope for the template skill, so it must not teach the delete endpoint.
+- The template skill's ```json example bodies must pass podium's real write
+  validator (`validate_template`) — the tests never re-implement template
+  validation rules.
+- The task skill references the template skill on demand; the injected
+  environment hint must keep naming ONLY the task skill URL.
 - The authoritative environment-hint form recorded in §10.5 must equal the
   rendered hint, placeholder expansion included.
 
 What stays outside these checks: prose-level behavioral rules (retry
 etiquette, mutual-exclusion wording). Those are wording, not shape; a review
-should still read both documents on a wording change.
+should still read the documents on a wording change.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -46,13 +60,22 @@ import pytest
 
 from podium import __version__ as CONDUCTOR_VERSION
 from podium.conductor.renderer import environment_hint_block
+from podium.conductor.templates import validate_template
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SKILL_PATH = _REPO_ROOT / "musical" / "frontend" / "public" / "conductor-api" / "SKILL.md"
 _SKILL_MD = _SKILL_PATH.read_text(encoding="utf-8")
 _SKILL_LINES = _SKILL_MD.splitlines()
+_TEMPLATE_SKILL_PATH = (
+    _REPO_ROOT / "musical" / "frontend" / "public" / "conductor-template" / "SKILL.md"
+)
+_TEMPLATE_SKILL_MD = _TEMPLATE_SKILL_PATH.read_text(encoding="utf-8")
+_TEMPLATE_SKILL_LINES = _TEMPLATE_SKILL_MD.splitlines()
 _API_LINES = (_REPO_ROOT / "podium" / "docs" / "api.md").read_text(encoding="utf-8").splitlines()
 _API_MD = "\n".join(_API_LINES)
+
+_TASK_SKILL_URL = "/web/conductor-api/SKILL.md"
+_TEMPLATE_SKILL_URL = "/web/conductor-template/SKILL.md"
 
 _INLINE_ENDPOINT_RE = re.compile(r"\b([A-Z]+) \$BASE(/api/[^\s`]+)")
 _CURL_PATH_RE = re.compile(r"\$BASE(/api/[^\s\"']+)")
@@ -66,6 +89,9 @@ def _normalize_segment(segment: str) -> str:
     if segment.startswith("{") and segment.endswith("}"):
         return "{}"
     if segment.startswith(("cs_", "tn_")) or segment.startswith("$"):
+        return "{}"
+    if segment == "example-plan":
+        # The template skill's pinned example template name in its curl walkthrough.
         return "{}"
     return segment
 
@@ -210,10 +236,15 @@ def _object_keys(snippet: str) -> frozenset[str] | None:
     return frozenset(keys) if keys else None
 
 
-def _skill_endpoint_pairs() -> list[tuple[str, str]]:
-    """(method, path) pairs as stated by the SKILL, inline references and curl examples."""
+def _normalized_text(text: str) -> str:
+    """Flatten doc text for substring checks: placeholders become {} and whitespace collapses."""
+    return re.sub(r"\s+", " ", _normalize_line(text))
+
+
+def _skill_endpoint_pairs(skill_md: str) -> list[tuple[str, str]]:
+    """(method, path) pairs as stated by one SKILL, inline references and curl examples."""
     pairs: list[tuple[str, str]] = []
-    for line in _SKILL_MD.splitlines():
+    for line in skill_md.splitlines():
         for match in _INLINE_ENDPOINT_RE.finditer(line):
             pair = (match[1], _normalize_path(match[2]))
             if pair not in pairs:
@@ -245,20 +276,20 @@ def _api_section(heading_prefix: str) -> str:
     return "\n".join(_API_LINES[start:end])
 
 
-def _skill_section(heading_prefix: str) -> str:
+def _skill_section(lines: list[str], heading_prefix: str) -> str:
     """Text of one SKILL operation section, from its heading to the next heading."""
     start = None
-    for i, line in enumerate(_SKILL_LINES):
+    for i, line in enumerate(lines):
         if line.startswith(heading_prefix):
             start = i + 1
             break
     assert start is not None, f"the SKILL is missing a {heading_prefix!r} heading"
-    end = len(_SKILL_LINES)
-    for j in range(start, len(_SKILL_LINES)):
-        if _SKILL_LINES[j].startswith("## "):
+    end = len(lines)
+    for j in range(start, len(lines)):
+        if lines[j].startswith("## "):
             end = j
             break
-    return "\n".join(_SKILL_LINES[start:end])
+    return "\n".join(lines[start:end])
 
 
 def _array_element_objects(snippet: str, key: str) -> list[str]:
@@ -327,11 +358,11 @@ def _section_attests(section: str, method: str, path: str) -> bool:
     """The owning section states this endpoint with this method.
 
     Either a `METHOD path` adjacency inside the section (the api.md endpoint
-    tables) or a curl line in the section that names both the method (`-X
-    METHOD`, or no `-X` for curl's GET default) and the path.
+    tables, whitespace tolerated) or a curl line in the section that names both
+    the method (`-X METHOD`, or no `-X` for curl's GET default) and the path.
     """
     for line in section.splitlines():
-        normalized = _normalize_line(line)
+        normalized = _normalized_text(line)
         if f"{method} {path}" in normalized:
             return True
         if "curl" not in line:
@@ -566,7 +597,25 @@ _ENDPOINT_OWNERS: dict[str, str] = {
     "/api/sessions/{}/turns/{}/human-input": "## 5.",
 }
 
-_ENDPOINT_PAIRS = _skill_endpoint_pairs()
+_ENDPOINT_PAIRS = _skill_endpoint_pairs(_SKILL_MD)
+
+# The template skill's endpoints → the api.md §11 section that owns each one.
+_TEMPLATE_ENDPOINT_OWNERS: dict[str, str] = {
+    "/api/templates": "### 11.2",
+    "/api/templates/{}": "### 11.3",
+    "/api/templates/save": "### 11.1",
+    "/api/templates/validate": "### 11.4",
+}
+
+_TEMPLATE_ENDPOINT_PAIRS = _skill_endpoint_pairs(_TEMPLATE_SKILL_MD)
+
+# Legacy write endpoints: both documents may only state them as removed (410).
+_REMOVED_TEMPLATE_ENDPOINTS: list[tuple[str, str]] = [
+    ("POST", "/api/templates"),
+    ("PUT", "/api/templates/{}"),
+    ("DELETE", "/api/templates/{}"),
+    ("PUT", "/api/templates/{}/canvas"),
+]
 
 # The authoritative environment hint block lives in the §10.5 fenced example.
 _AUTHORITATIVE_HINT_RE = re.compile(
@@ -677,7 +726,7 @@ def test_request_and_response_examples_stay_in_sync(
         return None
 
     api_section = _api_section(api_heading)
-    skill_section = _skill_section(skill_heading)
+    skill_section = _skill_section(_SKILL_LINES, skill_heading)
     assert finds_case(api_section), (
         f"api.md section {api_heading!r} no longer shows the {case_name} example; "
         "update api.md first, then sync-check the SKILL's examples"
@@ -739,3 +788,348 @@ def test_api_md_authoritative_hint_matches_renderer() -> None:
         previous_job_step_id="task",
     )
     assert documented.rstrip("\n") == rendered["text"].rstrip("\n")
+
+
+# ---- the template skill (conductor-template/SKILL.md), checked against api.md §11 ----
+
+# Fields the template skill paraphrases → the api.md section owning each field.
+# Both sides must carry the field in code form (backticked, fenced, or quoted),
+# so dropping it from either the manual section or the guide fails.
+_TEMPLATE_FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
+    (
+        "11.1 atomic save",
+        "### 11.1",
+        [
+            "request_id",
+            "original_name",
+            "original",
+            "body",
+            "canvas",
+            "name",
+            "created_at",
+            "updated_at",
+            "affected_parents",
+            "replayed",
+            "committed",
+            "current",
+            "warnings",
+            "issues",
+            "template_invalid",
+            "canvas_invalid",
+            "template_not_found",
+            "template_changed",
+            "template_exists",
+            "request_id_conflict",
+        ],
+    ),
+    (
+        "11.2 template list",
+        "### 11.2",
+        ["items", "total", "limit", "offset"],
+    ),
+    (
+        "11.3 read or delete",
+        "### 11.3",
+        ["not_found"],
+    ),
+    (
+        "11.4 validate",
+        "### 11.4",
+        [
+            "errors",
+            "severity",
+            "code",
+            "message",
+            "path",
+            "step_id",
+            "field",
+            "rule_index",
+            "bad_request",
+        ],
+    ),
+    (
+        "1.1 credentials",
+        "### 1.1",
+        ["unauthorized"],
+    ),
+]
+
+_TEMPLATE_FIELD_CASES = [
+    (section_name, heading, field)
+    for section_name, heading, fields in _TEMPLATE_FIELD_SECTIONS
+    for field in fields
+]
+
+# Objects the template skill teaches, per operation: attested in BOTH documents
+# by one extracted JSON object from the owning section (api.md §11 section,
+# template skill operation section) whose top-level key set is pinned. The save
+# wrapper must keep all five keys together, so a wrapper field dropped from
+# either side fails.
+_TEMPLATE_OBJECT_CASES: list[tuple[str, str, str, list[frozenset[str]]]] = [
+    (
+        "template list response",
+        "### 11.2",
+        "## Find existing templates",
+        [frozenset({"items", "total"})],
+    ),
+    (
+        "validate response",
+        "### 11.4",
+        "## End-to-end example",
+        [frozenset({"errors", "warnings", "issues"})],
+    ),
+    (
+        "save wrapper request",
+        "### 11.1",
+        "## End-to-end example",
+        [frozenset({"request_id", "original_name", "original", "body", "canvas"})],
+    ),
+]
+
+
+def test_template_skill_file_exists_with_front_matter() -> None:
+    """The template guide exists at the documented source path with its pinned identity."""
+    assert _TEMPLATE_SKILL_PATH.exists()
+    assert _TEMPLATE_SKILL_MD.startswith("---\nname: conductor-template\n")
+    assert (
+        "description: Use Conductor's local HTTP API to find, create, and update "
+        "orchestration templates." in _TEMPLATE_SKILL_MD
+    )
+    # The SKILL must name the authoritative manuals, keeping api.md/templates.md authoritative.
+    assert "podium/docs/api.md" in _TEMPLATE_SKILL_MD
+    assert "podium/docs/templates.md" in _TEMPLATE_SKILL_MD
+
+
+def test_skill_urls_cross_reference_consistently() -> None:
+    """Source locations, served URLs, both SKILLs, api.md, README and the renderer agree.
+
+    The injected environment hint names only the task skill; the template skill
+    is reached through the task skill's on-demand reference, so the hint must
+    not name the template URL directly.
+    """
+    assert _SKILL_PATH.parent.name == "conductor-api"
+    assert _TEMPLATE_SKILL_PATH.parent.name == "conductor-template"
+    readme = (_REPO_ROOT / "musical" / "README.md").read_text(encoding="utf-8")
+    for url in (_TASK_SKILL_URL, _TEMPLATE_SKILL_URL):
+        assert url in _API_MD, f"api.md no longer documents the served URL {url}"
+        assert url in readme, f"musical/README.md no longer lists the served URL {url}"
+    # The task skill progressively references the template skill ($BASE form);
+    # the template skill points back at the session guide for the session flow.
+    assert _token_in_code_form(_SKILL_MD, f"$BASE{_TEMPLATE_SKILL_URL}"), (
+        "the task skill must keep its on-demand reference to the template skill"
+    )
+    assert _token_in_code_form(_TEMPLATE_SKILL_MD, _TASK_SKILL_URL), (
+        "the template skill must point back at the session guide"
+    )
+    rendered = environment_hint_block(
+        session_id="cs_x",
+        turn_id="tn_x",
+        provider="opencode",
+        server_base_url="http://127.0.0.1:4099",
+    )
+    assert f"http://127.0.0.1:4099{_TASK_SKILL_URL}" in rendered["text"]
+    assert _TEMPLATE_SKILL_URL not in rendered["text"], (
+        "the injected hint must keep naming only the task skill; "
+        "the template skill is referenced on demand by the task skill"
+    )
+
+
+def test_template_skill_extraction_still_sees_the_expected_endpoints() -> None:
+    """Guard the extraction itself so the parametrized check cannot silently run on nothing."""
+    extracted = {path for _, path in _TEMPLATE_ENDPOINT_PAIRS}
+    assert set(_TEMPLATE_ENDPOINT_OWNERS) <= extracted
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    _TEMPLATE_ENDPOINT_PAIRS,
+    ids=[f"{method} {path}".replace("/", "_") for method, path in _TEMPLATE_ENDPOINT_PAIRS],
+)
+def test_template_skill_endpoint_is_documented_in_its_owning_section(
+    method: str, path: str
+) -> None:
+    """The owning api.md §11 section must state this endpoint with this method."""
+    assert path in _TEMPLATE_ENDPOINT_OWNERS, f"assign an owning api.md section for {path}"
+    section = _api_section(_TEMPLATE_ENDPOINT_OWNERS[path])
+    assert _section_attests(section, method, path), (
+        f"api.md section {_TEMPLATE_ENDPOINT_OWNERS[path]!r} no longer documents "
+        f"{method} {path}; update api.md first, then sync-check the template skill"
+    )
+
+
+@pytest.mark.parametrize(
+    "section_name,heading,field",
+    _TEMPLATE_FIELD_CASES,
+    ids=[f"{heading}-{field}" for _, heading, field in _TEMPLATE_FIELD_CASES],
+)
+def test_template_skill_field_stays_in_sync(section_name: str, heading: str, field: str) -> None:
+    """A paraphrased field or error code must survive on both sides, in code form.
+
+    The api.md side is scoped to the owning section, so the word surviving
+    elsewhere in the manual does not satisfy the check; the SKILL side requires
+    code form so the guide cannot silently stop teaching the field.
+    """
+    section = _api_section(heading)
+    assert _token_in_code_form(section, field), (
+        f"api.md section {heading!r} no longer documents {field!r} in code form; "
+        "update api.md first, then sync-check the template skill"
+    )
+    assert _token_in_code_form(_TEMPLATE_SKILL_MD, field), (
+        f"the template skill no longer teaches {field!r} "
+        f"(its api.md section {heading!r} still does); sync the SKILL in the same change"
+    )
+
+
+@pytest.mark.parametrize(
+    "case_name,api_heading,skill_heading,allowed_key_sets",
+    _TEMPLATE_OBJECT_CASES,
+    ids=[case_name for case_name, *_ in _TEMPLATE_OBJECT_CASES],
+)
+def test_template_skill_examples_stay_in_sync(
+    case_name: str,
+    api_heading: str,
+    skill_heading: str,
+    allowed_key_sets: list[frozenset[str]],
+) -> None:
+    """A taught object must exist as one JSON object on both sides, keys pinned.
+
+    The example is matched at object level inside the section owning the
+    operation: one extracted object must carry the pinned top-level key set.
+    A wrapper field dropped from the target example but surviving in other
+    examples fails.
+    """
+
+    def finds_case(text: str) -> str | None:
+        for snippet in _code_objects(text):
+            keys = _object_keys(snippet)
+            if keys is not None and keys in allowed_key_sets:
+                return snippet
+        return None
+
+    api_section = _api_section(api_heading)
+    skill_section = _skill_section(_TEMPLATE_SKILL_LINES, skill_heading)
+    assert finds_case(api_section), (
+        f"api.md section {api_heading!r} no longer shows the {case_name} example; "
+        "update api.md first, then sync-check the template skill"
+    )
+    assert finds_case(skill_section), (
+        f"the template skill section {skill_heading!r} no longer teaches the {case_name} "
+        f"example while api.md section {api_heading!r} still documents it; "
+        "sync the SKILL in the same change"
+    )
+
+
+def test_template_skill_save_shapes_match_api_contract() -> None:
+    """Create sends null originals and expects 201; update sends the verbatim snapshot and 200.
+
+    Pins the create-vs-update difference the skill teaches in its two field
+    tables against the api.md §11.1 contract, including the pinned example
+    fragments of the end-to-end walkthrough.
+    """
+    create = _skill_section(_TEMPLATE_SKILL_LINES, "## Create a template")
+    update = _skill_section(_TEMPLATE_SKILL_LINES, "## Update an existing template")
+    api = _api_section("### 11.1")
+    # Create: both original fields are null; 201 means created.
+    assert re.search(r"\|\s*`original_name`\s*\|\s*null\s*\|", create), (
+        "the create table must send original_name: null"
+    )
+    assert re.search(r"\|\s*`original`\s*\|\s*null\s*\|", create), (
+        "the create table must send original: null"
+    )
+    assert "201" in create
+    assert "`original_name` 与 `original` 都为 null" in api, (
+        "api.md §11.1 must keep stating the null-originals create contract"
+    )
+    # Update: original_name is the read name; original is the verbatim {"body", "canvas"}
+    # snapshot; 200 means updated.
+    assert re.search(r"\|\s*`original_name`\s*\|\s*string\s*\|", update), (
+        "the update table must send the name as read"
+    )
+    assert re.search(r"\|\s*`original`\s*\|\s*object\s*\|", update), (
+        "the update table must send the verbatim snapshot object"
+    )
+    assert "200" in update
+    assert "201 / 200" in api, "api.md §11.1 must keep stating the 201/200 save statuses"
+    assert "更新和改名时必须发送编辑器打开时" in api, (
+        "api.md §11.1 must keep requiring the full content opened by the editor"
+    )
+    snapshot_objects = [
+        snippet
+        for snippet in _code_objects(update)
+        if _object_keys(snippet) == frozenset({"body", "canvas"})
+    ]
+    assert snapshot_objects, 'the update table must show original as {"body", "canvas"}'
+    # The end-to-end walkthrough must keep both concrete wrapper examples distinct:
+    # create with null originals, update with the read name. The bash example
+    # escapes its quotes (\"), so strip backslashes before matching the JSON shape.
+    squashed = _squash(_skill_section(_TEMPLATE_SKILL_LINES, "## End-to-end example")).replace(
+        "\\", ""
+    )
+    assert '"original_name":null,"original":null' in squashed, (
+        "the create walkthrough must send original_name: null and original: null"
+    )
+    assert '"original_name":"example-plan"' in squashed, (
+        "the update walkthrough must send the name as read"
+    )
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    _REMOVED_TEMPLATE_ENDPOINTS,
+    ids=[f"{method} {path}".replace("/", "_") for method, path in _REMOVED_TEMPLATE_ENDPOINTS],
+)
+def test_removed_template_write_endpoints_agree(method: str, path: str) -> None:
+    """Both documents state the legacy write endpoints only as removed (410)."""
+    api = _normalized_text(_api_section("### 11.1"))
+    assert f"{method} {path}" in api, (
+        f"api.md §11.1 no longer lists the removed endpoint {method} {path}"
+    )
+    assert "410 `template_write_api_removed`" in api
+    removed_lines = [line for line in _TEMPLATE_SKILL_LINES if "return `410`" in line]
+    assert removed_lines, "the template skill must keep a line stating the legacy 410 endpoints"
+    normalized = _normalized_text(" ".join(removed_lines))
+    assert f"{method} {path}" in normalized, (
+        f"the template skill's 410 line no longer names {method} {path}"
+    )
+
+
+def test_template_skill_keeps_deletion_out_of_scope() -> None:
+    """The template skill must not teach the delete endpoint; it redirects to api.md §11.3."""
+    assert "/api/templates/delete" not in _TEMPLATE_SKILL_MD, (
+        "deletion is out of scope for the template skill; "
+        "do not teach the delete endpoint in the guide"
+    )
+    assert "11.3" in _TEMPLATE_SKILL_MD, (
+        "the template skill must point at api.md §11.3 for the out-of-scope deletion"
+    )
+
+
+def _template_skill_json_bodies() -> list[tuple[str, dict]]:
+    """Complete template bodies from the skill's ```json fences, keyed by line."""
+    bodies: list[tuple[str, dict]] = []
+    for match in re.finditer(r"```json\n(.*?)\n```", _TEMPLATE_SKILL_MD, re.DOTALL):
+        value = json.loads(match[1])
+        if isinstance(value, dict) and "steps" in value and "entry" in value:
+            line = _TEMPLATE_SKILL_MD[: match.start()].count("\n") + 1
+            bodies.append((f"SKILL.md:{line}", value))
+    return bodies
+
+
+_TEMPLATE_BODIES = _template_skill_json_bodies()
+
+
+def test_template_skill_examples_exist() -> None:
+    """Guard the extraction itself: the minimal and the two-step body must both be found."""
+    assert len(_TEMPLATE_BODIES) >= 2
+
+
+@pytest.mark.parametrize(
+    "location,body", _TEMPLATE_BODIES, ids=[name for name, _ in _TEMPLATE_BODIES]
+)
+def test_template_skill_example_passes_write_validation(location: str, body: dict) -> None:
+    """The skill's runnable examples must pass podium's real write validator.
+
+    Uses the same semantic validator as template creation and update; the
+    tests never re-implement template validation rules.
+    """
+    validate_template(body)

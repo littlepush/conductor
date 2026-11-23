@@ -103,7 +103,7 @@ musical/
 - 静态 SKILL（无浏览器交互使用说明，共两份）：
     - **任务 SKILL**：源文件 `frontend/public/conductor-api/SKILL.md`，vite 构建时原样拷贝到产物 `src/conductor/musical/conductor-api/SKILL.md`，podium 按 `/web/conductor-api/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；下发提示词的环境信息块（api.md §10.5）把这个读取地址写给 agent，agent 需要创建子任务会话时按需读取该地址，即可无浏览器使用 Conductor 的会话 API（创建会话、查询结果、回答人工请求）。注入提示词的静态 SKILL 地址仍只有这一个。
     - **模板 SKILL**：源文件 `frontend/public/conductor-template/SKILL.md`，同样原样拷贝到产物 `src/conductor/musical/conductor-template/SKILL.md`，podium 按 `/web/conductor-template/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；说明模板 HTTP 工作流——查看现有模板、校验模板正文、创建与更新模板（api.md §11）。该地址不进注入提示词，由任务 SKILL 在任务确需查找、创建或更新模板时按需引用（api.md §10.5）。
-    - 两份共同：自定义 webroot 无对应文件时该地址返回 404；接口形态变化时先更新 `podium/docs/api.md`，并在同一变更中同步核对 SKILL 的字段与示例。`podium/tests/test_documented_api_skill.py` 的双向逐项核对（端点与方法、提交体与响应用法、字段，漏改任何一侧测试即失败）目前只读任务 SKILL，不检查模板 SKILL；模板 SKILL 的接口转述改动后需按 api.md §11 人工核对。
+    - 两份共同：自定义 webroot 无对应文件时该地址返回 404；接口形态变化时先更新 `podium/docs/api.md`，并在同一变更中同步核对 SKILL 的字段与示例。`podium/tests/test_documented_api_skill.py` 对两份 SKILL 做双向逐项核对（端点与方法、提交体与响应用法、字段与错误码，漏改任何一侧测试即失败）；模板 SKILL 的示例正文另用 podium 的模板校验函数直接检查可保存性。
 
 ## 路由表
 

@@ -1157,8 +1157,11 @@ Content-Type: application/json
 比较，数组顺序与 JSON 值类型参与比较。内容先修改后恢复成打开时的完整内容仍可
 保存；系统不记录中间修改，也没有模板版本号、修订号、历史或替代标识。
 
-- 201 / 200 → 保存后的模板、`affected_parents`、`replayed`、`warnings` 与 `issues`；
+- 201 / 200 → 保存后的模板（`name` / `body` / `canvas` / `created_at` /
+  `updated_at`）、`affected_parents`、`replayed`、`warnings` 与 `issues`；
 - 400 `template_invalid` / `canvas_invalid` → 写入校验失败；
+- 404 `template_not_found` → 更新或改名时 `original_name` 指向的模板在保存时
+  已不存在（读取后被删除）；
 - 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
 - 409 `template_exists` → 新建或改名后的名称已存在；
 - 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
