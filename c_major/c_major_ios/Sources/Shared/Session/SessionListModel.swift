@@ -242,19 +242,35 @@ final class SessionListModel: ObservableObject {
 
     /// Loads the next page for the "load more" control at the list bottom.
     func loadMore() async {
-        guard !isLoading, !loadedAll else { return }
+        guard !isLoading, canLoadMore else { return }
         await refreshSessions(append: true)
     }
 
-    private var loadedAll: Bool {
-        loadedFromPages >= total
+    /// Whether the paged query still has pages to fetch. The "load more"
+    /// control keys off this paging progress, never off the row count:
+    /// rows also carry the opened sessions pulled outside the pages
+    /// (api.md §4.6), which do not count toward `total` — comparing row
+    /// counts would hide the control while unopened pages remain.
+    var canLoadMore: Bool {
+        loadedFromPages < total
     }
 
     /// Pulls the detail of every opened session the loaded pages do not
-    /// carry. Runs after either list read; the per-item fetch is one small
-    /// request each and runs sequentially. A failed detail read silently
-    /// drops that row until a later read picks it up again.
+    /// carry (api.md §4.6: without a search the home shows the whole
+    /// opened list). Runs after either list read; the per-item fetch is
+    /// one small request each and runs sequentially. A failed detail read
+    /// silently drops that row until a later read picks it up again.
+    ///
+    /// While a search is active the home shows exactly what the server
+    /// matched for the query (§4.3): an opened session outside the pages
+    /// did not match it, so none are pulled here and previously pulled
+    /// rows are dropped — otherwise searching would list sessions whose
+    /// title matches nothing.
     private func syncOpenedExtras() async {
+        guard effectiveQuery() == nil else {
+            extraSessions = []
+            return
+        }
         let knownIDs = Set(pagedSessions.map { $0.sessionID })
         var extras: [SessionItem] = []
         for sessionID in openedOrder where !knownIDs.contains(sessionID) {

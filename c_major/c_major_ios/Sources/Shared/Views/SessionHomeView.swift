@@ -116,7 +116,11 @@ struct SessionHomeView: View {
                 ForEach(rest) { row in
                     rowView(row)
                 }
-                if !listModel.rows.isEmpty && listModel.rows.count < listModel.total {
+                // Keyed off the paging progress, not the row count: rows
+                // also carry the opened sessions pulled outside the pages,
+                // which do not count toward `total` — comparing counts
+                // would hide the button while unopened pages remain.
+                if listModel.canLoadMore {
                     Button("Load more") {
                         Task { await listModel.loadMore() }
                     }
