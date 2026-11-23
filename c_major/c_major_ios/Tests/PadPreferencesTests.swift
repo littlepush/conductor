@@ -19,12 +19,12 @@ final class PadPreferencesTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func testDefaultsAreExpandedTerminal() {
+    func testDefaultsAreGraphiteWithBarsExpanded() {
         let store = PadPreferencesStore(directory: directory)
         XCTAssertFalse(store.leftBarCollapsed)
         XCTAssertFalse(store.rightBarCollapsed)
         let serverID = UUID()
-        XCTAssertEqual(store.appearance(for: serverID), .terminal)
+        XCTAssertEqual(store.appearance(for: serverID), .graphite)
         XCTAssertNil(store.skinID(for: serverID))
     }
 
@@ -47,7 +47,7 @@ final class PadPreferencesTests: XCTestCase {
 
         XCTAssertEqual(store.appearance(for: first), .dusk)
         XCTAssertEqual(store.appearance(for: second), .paper)
-        XCTAssertEqual(store.appearance(for: UUID()), .terminal, "unknown servers use the terminal default")
+        XCTAssertEqual(store.appearance(for: UUID()), .graphite, "unknown servers use the graphite default")
 
         let reloaded = PadPreferencesStore(directory: directory)
         XCTAssertEqual(reloaded.appearance(for: first), .dusk)
@@ -72,11 +72,11 @@ final class PadPreferencesTests: XCTestCase {
         try store.setAppearance(.custom, skinID: "skin_gone", for: serverID)
 
         try store.revertSelectedSkinIfNeeded(for: serverID)
-        XCTAssertEqual(store.appearance(for: serverID), .terminal)
+        XCTAssertEqual(store.appearance(for: serverID), .graphite)
         XCTAssertNil(store.skinID(for: serverID))
 
         let reloaded = PadPreferencesStore(directory: directory)
-        XCTAssertEqual(reloaded.appearance(for: serverID), .terminal)
+        XCTAssertEqual(reloaded.appearance(for: serverID), .graphite)
     }
 
     func testRevertOnlyTouchesCustomServers() throws {
@@ -94,7 +94,7 @@ final class PadPreferencesTests: XCTestCase {
         try store.setLeftBarCollapsed(true)
 
         try store.removeAll(for: serverID)
-        XCTAssertEqual(store.appearance(for: serverID), .terminal)
+        XCTAssertEqual(store.appearance(for: serverID), .graphite)
         XCTAssertNil(store.skinID(for: serverID))
         XCTAssertTrue(store.leftBarCollapsed, "bar flags are device-wide, not per server")
     }
@@ -138,5 +138,56 @@ final class PadShellMetricsTests: XCTestCase {
 
     func testBarAnimationDurationIs180ms() {
         XCTAssertEqual(PadShellMetrics.barAnimationDuration, 0.18, accuracy: 0.0001)
+    }
+
+}
+
+// MARK: - Palette resolution (design §4.1)
+
+/// The palette resolver on the store (design §4.1): the stored base choice,
+/// the Graphite default without a server, and custom skins resolved against
+/// the server's list.
+@MainActor
+final class PadPaletteResolutionTests: XCTestCase {
+    func testPaletteForNilServerIsTheGraphiteDefault() {
+        let store = PadPreferencesStore(directory: scratch("palette"))
+        let palette = store.palette(for: nil)
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
+        XCTAssertFalse(palette.baseIsLight)
+    }
+
+    func testPaletteFollowsTheStoredBaseAppearance() {
+        let store = PadPreferencesStore(directory: scratch("palette"))
+        let serverID = UUID()
+        try? store.setAppearance(.silver, for: serverID)
+        let palette = store.palette(for: serverID)
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.silver).colors[.bgBase])
+        XCTAssertTrue(palette.baseIsLight)
+    }
+
+    func testPaletteResolvesACustomSkinAgainstTheServerList() {
+        let store = PadPreferencesStore(directory: scratch("palette"))
+        let serverID = UUID()
+        let skin = CustomSkin(
+            id: "skin_1", name: "Mine", baseSkin: nil,
+            colors: ["bg-base": "#F5F5F2", "accent": "#123456"],
+            createdAt: "t", updatedAt: "t"
+        )
+        try? store.setAppearance(.custom, skinID: skin.id, for: serverID)
+        let palette = store.palette(for: serverID, customSkins: [skin])
+        XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#123456"))
+        XCTAssertTrue(palette.baseIsLight, "the skin's own light bg-base decides the scheme")
+
+        // The skin list not loaded (or the skin gone): the base appearance
+        // renders instead of an empty palette.
+        let fallback = store.palette(for: serverID, customSkins: [])
+        XCTAssertEqual(fallback.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
+    }
+
+    private func scratch(_ prefix: String) -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 }

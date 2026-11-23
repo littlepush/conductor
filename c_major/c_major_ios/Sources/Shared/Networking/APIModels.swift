@@ -42,7 +42,8 @@ struct OpenedSessionsResponse: Codable, Equatable, Sendable {
 }
 
 /// Podium's documented error body (api.md §1.2):
-/// `{"error": {"code": "…", "message": "…"}}`.
+/// `{"error": {"code": "…", "message": "…"}}`; some errors add a
+/// structured `details` key (e.g. template_in_use references, §11.3).
 struct PodiumErrorBody: Decodable, Sendable {
     struct Detail: Decodable, Sendable {
         let code: String
@@ -50,4 +51,15 @@ struct PodiumErrorBody: Decodable, Sendable {
     }
 
     let error: Detail
+    let details: JSONValue?
+
+    enum CodingKeys: String, CodingKey {
+        case error, details
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        error = try container.decode(Detail.self, forKey: .error)
+        details = try? container.decodeIfPresent(JSONValue.self, forKey: .details)
+    }
 }

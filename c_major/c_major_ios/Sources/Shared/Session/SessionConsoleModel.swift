@@ -552,7 +552,7 @@ final class SessionConsoleModel: ObservableObject {
             }
             actionError = "The cancel timed out and the turn may still run. Check the timeline before cancelling again."
         } catch let error as PodiumAPIError {
-            if case .api(let code, let message) = error {
+            if case .api(let code, let message, _) = error {
                 // Already finished (or never cancellable): the state frame
                 // settles it; not an error to the user.
                 if code == "turn_not_cancellable" {

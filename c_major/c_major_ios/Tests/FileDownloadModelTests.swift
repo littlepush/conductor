@@ -96,7 +96,7 @@ final class FileDownloadModelTests: XCTestCase {
         ) { error in
             XCTAssertEqual(
                 error as? PodiumAPIError,
-                .api(code: "not_found", message: "no such file")
+                .api(code: "not_found", message: "no such file", details: nil)
             )
         }
         // The error body must not survive as a shareable file.

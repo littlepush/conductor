@@ -32,13 +32,27 @@ final class TemplateEditorModel: ObservableObject {
     @Published private(set) var validationRunning = false
     /// Save or delete failure text; cleared by the next successful action.
     @Published private(set) var saveFailure: String?
-    /// Set on HTTP 409 `template_changed` (api.md §11.1): the template
-    /// changed on the server while this editor held it.
+    /// Set on HTTP 409 `template_changed` (api.md §11.1/§11.3): the template
+    /// changed on the server while this editor held it. The document keeps
+    /// every local edit; `reloadFromServer()` is the way out.
     @Published private(set) var changedExternally = false
+    /// The reference locations when a delete was refused with 409
+    /// `template_in_use` (api.md §11.3 `details.references`), each formatted
+    /// as "parent template · step id".
+    @Published private(set) var inUseReferences: [String] = []
     @Published private(set) var saveRunning = false
+    /// True after a delete succeeded; the page pops back to the list.
+    @Published private(set) var deleteSucceeded = false
 
     /// The body the dirty flag compares against; refreshed on save success.
     private var initialBody: JSONValue
+
+    /// The last save/delete request that may or may not have reached the
+    /// server. While the edited content stays unchanged, a retry reuses the
+    /// same request id and body (design §4.3); the first edit after a failed
+    /// attempt generates a new request id.
+    private var pendingSave: TemplateSaveRequest?
+    private var pendingDelete: TemplateDeleteRequest?
 
     private let manager: ConnectionManager
     /// Injectable so tests route requests through a mock protocol.
@@ -99,16 +113,26 @@ final class TemplateEditorModel: ObservableObject {
         !isPersisted || body != initialBody || draftName != originalName
     }
 
-    /// The save request built from the current state. A new template sends
-    /// no `original_name` and no `original` (api.md §11.1: both are null on
-    /// create); renaming or updating sends the snapshot the editor opened
-    /// with.
+    /// The save request built from the current state. A failed attempt that
+    /// the content did not move since (a timeout where the server may or
+    /// may not have processed the write) is retried verbatim — same
+    /// `request_id`, same body (design §4.3). Any edit in between builds a
+    /// fresh request with a new id. A new template sends no `original_name`
+    /// and no `original` (api.md §11.1: both are null on create); renaming
+    /// or updating sends the snapshot the editor opened with.
     private func saveRequest() -> TemplateSaveRequest {
-        TemplateSaveRequest(
+        let renamed = renamedBody()
+        if let pending = pendingSave,
+           pending.body == renamed,
+           pending.originalName == (isPersisted ? originalName : nil),
+           pending.original == (isPersisted ? original : nil) {
+            return pending
+        }
+        return TemplateSaveRequest(
             requestID: UUID().uuidString,
             originalName: isPersisted ? originalName : nil,
             original: isPersisted ? original : nil,
-            body: renamedBody(),
+            body: renamed,
             canvas: originalCanvas
         )
     }
@@ -142,16 +166,21 @@ final class TemplateEditorModel: ObservableObject {
 
     /// `POST /api/templates/save`. On any failure the document and every
     /// field keep their values; only `saveFailure` / `changedExternally`
-    /// change. Returns true on success.
+    /// change. An unchanged retry after a timeout reuses the request id.
+    /// Returns true on success.
     @discardableResult
     func save() async -> Bool {
         guard let repository = repository() else { return false }
         saveRunning = true
         saveFailure = nil
-        changedExternally = false
         defer { saveRunning = false }
+        let request = saveRequest()
+        // Remember the outgoing request: an unchanged retry after a timeout
+        // must go out with the same id and body (design §4.3).
+        pendingSave = request
         do {
-            let response = try await repository.saveTemplate(saveRequest())
+            let response = try await repository.saveTemplate(request)
+            pendingSave = nil
             if response.committed == false {
                 saveFailure = "The server did not commit this save."
                 return false
@@ -168,18 +197,35 @@ final class TemplateEditorModel: ObservableObject {
             saveFailure = nil
             return true
         } catch let error as PodiumAPIError {
-            if case .api(let code, let message) = error {
-                if code == "template_changed" {
+            switch error {
+            case .api(let code, let message, _):
+                switch code {
+                case "template_changed":
+                    // The write was processed and refused: the pending id is
+                    // dead, the local edits stay, and only the explicit
+                    // reload moves forward (design §4.3).
+                    pendingSave = nil
                     changedExternally = true
                     saveFailure = message
-                    return false
-                }
-                if code == "template_exists" {
+                case "template_exists":
+                    // Keep the form so the user can pick another name.
+                    pendingSave = nil
                     saveFailure = "\(message) (template_exists)"
-                    return false
+                case "request_id_conflict":
+                    // Show the failure and wait; the next user-initiated
+                    // attempt builds a fresh request id.
+                    pendingSave = nil
+                    saveFailure = message.isEmpty
+                        ? "The request id was already used with different content. Start the save again."
+                        : message
+                default:
+                    // Timeout and transport failures keep the pending
+                    // request: an unchanged retry goes out verbatim.
+                    saveFailure = error.requestMessage
                 }
+            default:
+                saveFailure = error.requestMessage
             }
-            saveFailure = error.requestMessage
             return false
         } catch {
             saveFailure = error.requestMessage
@@ -188,21 +234,98 @@ final class TemplateEditorModel: ObservableObject {
     }
 
     /// `POST /api/templates/delete` for the opened template (the page owns
-    /// the confirm dialog).
+    /// the confirm dialog). A refused delete keeps the template and the
+    /// editor state; `template_in_use` fills `inUseReferences`.
     @discardableResult
     func deleteTemplate() async -> Bool {
-        guard let repository = repository(), let original else { return false }
+        guard let repository = repository(), let original, let name = originalName else {
+            return false
+        }
         saveRunning = true
         saveFailure = nil
+        inUseReferences = []
         defer { saveRunning = false }
+        let request: TemplateDeleteRequest
+        if let pending = pendingDelete,
+           pending.name == name, pending.original == original {
+            request = pending
+        } else {
+            request = TemplateDeleteRequest(name: name, requestID: UUID().uuidString, original: original)
+        }
+        pendingDelete = request
         do {
-            try await repository.deleteTemplate(
-                TemplateDeleteRequest(name: originalName ?? "", requestID: UUID().uuidString, original: original)
-            )
+            try await repository.deleteTemplate(request)
+            pendingDelete = nil
+            deleteSucceeded = true
             return true
+        } catch let error as PodiumAPIError {
+            if case .api(let code, let message, let details) = error {
+                switch code {
+                case "template_changed":
+                    pendingDelete = nil
+                    changedExternally = true
+                    saveFailure = message
+                case "template_in_use":
+                    // The template stays; the references name where it is
+                    // still wired in (api.md §11.3).
+                    pendingDelete = nil
+                    inUseReferences = Self.referenceLines(from: details)
+                    saveFailure = message.isEmpty ? "The template is still referenced by other templates." : message
+                case "request_id_conflict":
+                    pendingDelete = nil
+                    saveFailure = message.isEmpty
+                        ? "The request id was already used with different content. Start the delete again."
+                        : message
+                default:
+                    saveFailure = error.requestMessage
+                }
+            } else {
+                saveFailure = error.requestMessage
+            }
+            return false
         } catch {
             saveFailure = error.requestMessage
             return false
+        }
+    }
+
+    /// Formats `details.references` (`[{template, step_id, path}]`) into
+    /// display lines; unknown shapes fall back to the raw JSON so nothing
+    /// the server sent is silently dropped.
+    private static func referenceLines(from details: JSONValue?) -> [String] {
+        guard let references = details?.objectValue?["references"]?.arrayValue else {
+            return []
+        }
+        return references.map { reference in
+            let template = reference.objectValue?["template"]?.stringValue ?? "?"
+            let step = reference.objectValue?["step_id"]?.stringValue ?? "?"
+            return "\(template) · step \(step)"
+        }
+    }
+
+    /// Re-reads the template after a 409 `template_changed`. This is the
+    /// user's explicit action — it replaces the local document (and its
+    /// snapshot) with the server's current content, which is exactly what
+    /// the reload affordance promises. A template that was deleted on the
+    /// server in the meantime reports through `saveFailure`.
+    func reloadFromServer() async {
+        guard let repository = repository(), let name = originalName else { return }
+        do {
+            let record = try await repository.template(name: name)
+            body = record.body
+            draftName = record.name
+            originalName = record.name
+            originalCanvas = record.canvas
+            original = TemplateOriginal(body: record.body, canvas: record.canvas ?? .null)
+            initialBody = record.body
+            isPersisted = true
+            changedExternally = false
+            pendingSave = nil
+            pendingDelete = nil
+            saveFailure = nil
+            inUseReferences = []
+        } catch {
+            saveFailure = error.requestMessage
         }
     }
 

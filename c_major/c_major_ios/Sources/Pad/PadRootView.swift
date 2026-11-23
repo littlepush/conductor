@@ -11,7 +11,6 @@ struct PadRootView: View {
     @EnvironmentObject private var services: AppServices
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var manager: ConnectionManager
-    @StateObject private var appearanceModel: AppearanceModel
 
     /// The console session to show in the shell's center column; kept here
     /// so a narrow window that returns to regular width restores the same
@@ -30,10 +29,6 @@ struct PadRootView: View {
 
     init(services: AppServices) {
         _manager = ObservedObject(wrappedValue: services.manager)
-        _appearanceModel = StateObject(wrappedValue: AppearanceModel(
-            manager: services.manager,
-            preferences: services.padPreferences
-        ))
     }
 
     var body: some View {
@@ -49,7 +44,7 @@ struct PadRootView: View {
                 } else if useShell(width: width) {
                     PadShellView(
                         manager: manager,
-                        appearanceModel: appearanceModel,
+                        appearanceModel: services.appearanceModel,
                         preferences: services.padPreferences,
                         consoleHolder: consoleHolder,
                         shellWidth: width,
@@ -76,6 +71,13 @@ struct PadRootView: View {
                 }
             }
         }
+        // First launch (no server yet) has no stored appearance, so the
+        // default palette themes the connection form; the shell and the
+        // narrow-window container override it with the active server's
+        // palette for everything else.
+        .environment(\.skinPalette, services.padPreferences.palette(for: nil))
+        .preferredColorScheme(SkinPalette(AppearanceChoice.defaultValue).preferredColorScheme)
+        .tint(SkinPalette(AppearanceChoice.defaultValue).color(.accent))
         .environmentObject(services)
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }

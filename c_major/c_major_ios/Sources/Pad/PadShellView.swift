@@ -104,13 +104,17 @@ struct PadShellView: View {
         .background(palette.color(.bgBase))
         // The skin governs the whole Pad surface: chrome paints with the
         // palette, and the matching scheme keeps system-adaptive content
-        // readable on it (design §3.3 — the eight built-ins cover the iPad
-        // pages, not only the bars). Overlay content (the file drawer) and
+        // readable on it (design §3.3 — the built-ins cover the iPad
+        // pages, not only the bars). The palette also travels through the
+        // environment, so the shared console, composer and list views
+        // render the same Graphite/Silver chrome without each view
+        // resolving the store. Overlay content (the file drawer) and
         // the terminal panel receive the palette explicitly — an
         // `.overlay` attached after this point would not inherit a
         // `.environment` value set here.
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
+        .environment(\.skinPalette, palette)
         .overlay {
             if let target = activeDrawerTarget, let server = manager.activeServer {
                 PadFileDrawer(
@@ -647,15 +651,7 @@ struct PadShellView: View {
     // MARK: - Appearance
 
     private var palette: SkinPalette {
-        guard let server = manager.activeServer else {
-            return SkinPalette(.terminal)
-        }
-        let choice = preferences.appearance(for: server.id)
-        if choice == .custom, let skinID = preferences.skinID(for: server.id),
-           let skin = appearanceModel.skins.first(where: { $0.id == skinID }) {
-            return SkinPalette(colors: skin.colors)
-        }
-        return SkinPalette(choice)
+        preferences.palette(for: manager.activeServer?.id, customSkins: appearanceModel.skins)
     }
 
     private var listModel: SessionListModel? { listModelHolder.model }

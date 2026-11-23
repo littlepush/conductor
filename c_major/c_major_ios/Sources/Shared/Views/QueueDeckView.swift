@@ -40,6 +40,8 @@ struct QueueDeckBar: View {
     let onExpand: () -> Void
     let onRetry: () -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         Button {
             onExpand()
@@ -49,12 +51,12 @@ struct QueueDeckBar: View {
                 Spacer(minLength: 8)
                 Image(systemName: chevronDown ? "chevron.down" : "chevron.up")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -80,11 +82,11 @@ struct QueueDeckBar: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.orange)
+                    .background(palette.color(.warn).opacity(0.18), in: Capsule())
+                    .foregroundStyle(palette.color(.warn))
                 Text(Self.preview(of: editingPrompt))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -98,7 +100,7 @@ struct QueueDeckBar: View {
                         Text("Retry \(label)")
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Retry \(label)")
@@ -106,10 +108,10 @@ struct QueueDeckBar: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.18), in: Capsule())
+                    .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
                 Text(firstPreview)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             }
         } else if case .starting = runStatus {
@@ -122,10 +124,10 @@ struct QueueDeckBar: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.18), in: Capsule())
+                    .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
                 Text(firstPreview)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             }
         } else {
@@ -138,10 +140,10 @@ struct QueueDeckBar: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.18), in: Capsule())
+                    .background(palette.color(.textSecondary).opacity(0.18), in: Capsule())
                 Text(firstPreview)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
@@ -187,20 +189,22 @@ struct QueueDeckBar: View {
 struct QueueRunStatusLine: View {
     let status: SessionConsoleModel.QueueRunStatus
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         switch status {
         case .starting:
             Text("Starting queued instruction…")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
         case .started:
             Text("Queued instruction started")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
         case .failed(let label, _):
             Text("Could not run \(label). Retry.")
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(palette.color(.err))
         case .idle:
             EmptyView()
         }
@@ -232,6 +236,8 @@ struct QueueDeckPanel: View {
     /// finger and only snaps (animated) when the gesture ends.
     @State private var dragTranslation: CGFloat = 0
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         GeometryReader { geometry in
             let height = currentHeight(available: geometry.size.height)
@@ -240,10 +246,10 @@ struct QueueDeckPanel: View {
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color(uiColor: .systemBackground))
+                        .fill(palette.color(.bgBase))
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                                .stroke(palette.color(.borderStrong), lineWidth: 1)
                         )
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -280,11 +286,11 @@ struct QueueDeckPanel: View {
         HStack(spacing: 8) {
             Spacer()
             Capsule()
-                .fill(Color.secondary.opacity(0.45))
+                .fill(palette.color(.textSecondary).opacity(0.45))
                 .frame(width: 40, height: 5)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
         .padding(.vertical, 8)
@@ -315,7 +321,7 @@ struct QueueDeckPanel: View {
             Spacer()
             Text("\(items.count) messages")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
@@ -369,6 +375,8 @@ struct QueueCardView: View {
     let onEdit: () -> Void
     let onRemove: () -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     private var attachments: [String] {
         item.prompt.compactMap { block -> String? in
             guard case .resourceLink(let uri, let name) = block else { return nil }
@@ -381,7 +389,7 @@ struct QueueCardView: View {
             HStack(spacing: 8) {
                 Text(String(format: "%02d", position))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Spacer()
                 statusChip
             }
@@ -391,12 +399,12 @@ struct QueueCardView: View {
             if !attachments.isEmpty {
                 Text(attachments.joined(separator: " · "))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             } else if !item.preferred {
                 Text("runs after the current turn")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             HStack(spacing: 4) {
                 Spacer()
@@ -406,7 +414,7 @@ struct QueueCardView: View {
             }
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
         .opacity(busy ? 0.6 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Queued item \(position): \(item.promptText)")
@@ -419,15 +427,15 @@ struct QueueCardView: View {
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
-                .background(Color.orange.opacity(0.18), in: Capsule())
-                .foregroundStyle(.orange)
+                .background(palette.color(.warn).opacity(0.18), in: Capsule())
+                .foregroundStyle(palette.color(.warn))
         } else {
             Text("Waiting")
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
-                .background(Color.secondary.opacity(0.15), in: Capsule())
-                .foregroundStyle(.secondary)
+                .background(palette.color(.textSecondary).opacity(0.15), in: Capsule())
+                .foregroundStyle(palette.color(.textSecondary))
         }
     }
 
@@ -441,7 +449,7 @@ struct QueueCardView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(destructive ? Color.red : Color.primary)
+        .foregroundStyle(destructive ? palette.color(.err) : palette.color(.textPrimary))
         .disabled(busy)
         .accessibilityLabel(label)
     }
@@ -452,10 +460,12 @@ struct QueueCardView: View {
 struct QueueWithdrawnToast: View {
     let prompt: String
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         Text(prompt.isEmpty ? "(attachments only)" : prompt)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(palette.color(.textSecondary))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)

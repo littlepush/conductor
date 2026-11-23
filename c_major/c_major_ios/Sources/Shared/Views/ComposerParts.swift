@@ -14,6 +14,8 @@ struct ComposerSelectorMenu: View {
     let disabled: Bool
     let onSelect: (String?) -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         Menu {
             Button("None") { onSelect(nil) }
@@ -32,14 +34,17 @@ struct ComposerSelectorMenu: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(value ?? placeholder)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.secondary.opacity(disabled ? 0.04 : 0.10), in: RoundedRectangle(cornerRadius: 8))
+            // Disabled selectors read as recessed (bgInset), enabled ones as
+            // raised (bgElevated) — the old translucent gray washes had the
+            // same intent.
+            .background(palette.color(disabled ? .bgInset : .bgElevated), in: RoundedRectangle(cornerRadius: 8))
             .opacity(disabled ? 0.5 : 1)
         }
         .disabled(disabled)
@@ -119,12 +124,14 @@ struct ComposerSelectorRow: View {
 struct ComposerAttachmentRow: View {
     @ObservedObject var model: ComposerModel
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         ForEach(model.draft.attachments) { attachment in
             HStack(spacing: 6) {
                 Image(systemName: "paperclip")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(attachment.name)
                     .font(.caption)
                     .lineLimit(1)
@@ -133,7 +140,7 @@ struct ComposerAttachmentRow: View {
                         .frame(width: 50)
                     Text("\(Int(fraction * 100))%")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                     Button {
                         model.cancelAttachment(attachment)
                     } label: {
@@ -142,14 +149,14 @@ struct ComposerAttachmentRow: View {
                     .accessibilityLabel("Cancel uploading \(attachment.name)")
                 } else if attachment.isUploaded {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(palette.color(.ok))
                 } else {
                     // Failed or never started: retry keeps the same item.
                     Button {
                         model.startUpload(attachment)
                     } label: {
                         Image(systemName: "arrow.clockwise.circle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.color(.warn))
                     }
                     .accessibilityLabel("Retry uploading \(attachment.name)")
                 }
@@ -157,7 +164,7 @@ struct ComposerAttachmentRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 }
@@ -273,7 +280,7 @@ struct ComposerTextView: UIViewRepresentable {
         placeholder.text = prompt
         placeholder.font = .preferredFont(forTextStyle: .body)
         placeholder.adjustsFontForContentSizeCategory = true
-        placeholder.textColor = .tertiaryLabel
+        placeholder.textColor = UIColor(context.environment.skinPalette.color(.textDim))
         placeholder.tag = ComposerTextView.placeholderTag
         placeholder.isUserInteractionEnabled = false
         placeholder.translatesAutoresizingMaskIntoConstraints = false
@@ -301,6 +308,10 @@ struct ComposerTextView: UIViewRepresentable {
             DispatchQueue.main.async { context.coordinator.suppressDelegateReports = false }
         }
         view.placeholder(tag: ComposerTextView.placeholderTag)?.isHidden = !text.isEmpty
+        // Keep the placeholder on the active skin's dim text color across
+        // appearance switches.
+        view.placeholder(tag: ComposerTextView.placeholderTag)?.textColor =
+            UIColor(context.environment.skinPalette.color(.textDim))
         let grows = view.contentSize.height > Self.maxHeight
         if view.isScrollEnabled != grows {
             view.isScrollEnabled = grows
@@ -368,6 +379,8 @@ private extension UITextView {
 struct ComposerSkillMenu: View {
     @ObservedObject var model: ComposerModel
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         if model.showsSkillMenu {
             ScrollView(.vertical, showsIndicators: false) {
@@ -375,7 +388,7 @@ struct ComposerSkillMenu: View {
                     if model.visibleSkillItems.isEmpty {
                         Text("No matching skills — the text stays as typed")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
@@ -386,19 +399,19 @@ struct ComposerSkillMenu: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("/\(candidate.name)")
                                         .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(palette.color(.textPrimary))
                                         .multilineTextAlignment(.leading)
                                     if !candidate.description.isEmpty {
                                         Text(candidate.description)
                                             .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(palette.color(.textSecondary))
                                             .lineLimit(1)
                                     }
                                     Text(model.draft.provider == nil
                                         ? "\(candidate.provider) · \(candidate.source)"
                                         : candidate.source)
                                         .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(palette.color(.textDim))
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10)
@@ -411,7 +424,7 @@ struct ComposerSkillMenu: View {
                 }
             }
             .frame(maxHeight: 190)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 10))
             .padding(.bottom, 2)
         }
     }

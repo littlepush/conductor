@@ -12,6 +12,8 @@ struct PhoneComposerView: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var editorFocused = false
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if model.isTakeOver {
@@ -23,7 +25,7 @@ struct PhoneComposerView: View {
             if let error = model.uploadError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
@@ -50,7 +52,7 @@ struct PhoneComposerView: View {
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -73,10 +75,10 @@ struct PhoneComposerView: View {
     private var takeoverHeader: some View {
         HStack(spacing: 6) {
             Image(systemName: "text.bubble")
-                .foregroundStyle(.orange)
+                .foregroundStyle(palette.color(.warn))
             Text("This step waits for your text — the draft is kept and attachments are hidden")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
     }
@@ -145,6 +147,8 @@ struct PadComposerView: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var editorFocused = false
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if model.isTakeOver {
@@ -156,7 +160,7 @@ struct PadComposerView: View {
             if let error = model.uploadError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
@@ -180,7 +184,7 @@ struct PadComposerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -203,10 +207,10 @@ struct PadComposerView: View {
     private var takeoverHeader: some View {
         HStack(spacing: 6) {
             Image(systemName: "text.bubble")
-                .foregroundStyle(.orange)
+                .foregroundStyle(palette.color(.warn))
             Text("This step waits for your text — the draft is kept and attachments are hidden")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
     }

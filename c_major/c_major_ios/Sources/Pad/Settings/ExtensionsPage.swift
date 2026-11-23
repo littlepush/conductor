@@ -1,11 +1,21 @@
 import SwiftUI
 
-/// The Extensions section (web S3.7), four blocks top-down: sync status
-/// with SYNC NOW, the AGENTS.md sections (global + per provider), the MCP
-/// servers, and the skills.
+/// The Extensions section (settings/17 of the 2026-11 boards): the hub with
+/// four rows — sync, AGENTS.md, MCP servers, skills — each opening its
+/// management sub-page in place of the hub.
 struct ExtensionsPage: View {
     @ObservedObject var manager: ConnectionManager
     @StateObject private var model: ExtensionsModel
+
+    /// The expanded sub-page; nil shows the hub.
+    enum Area: Equatable {
+        case sync
+        case agentsMD
+        case mcp
+        case skills
+    }
+
+    @State private var area: Area?
 
     init(manager: ConnectionManager) {
         self.manager = manager
@@ -14,34 +24,140 @@ struct ExtensionsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("EXTENSIONS")
-                .font(.system(size: 15, weight: .bold))
-                .kerning(2)
             if manager.activeServer == nil {
                 Text("Connect a server to manage its extensions.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .padding(.top, 8)
+            } else if let area {
+                subPage(area)
             } else {
-                SyncStatusBlock(model: model)
-                AgentsMDBlock(model: model)
-                MCPBlock(model: model)
-                SkillsBlock(model: model)
-                if let failureText = model.failureText {
-                    Label(failureText, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                }
+                hub
+            }
+            if let failureText = model.failureText {
+                GlassErrorBanner(title: failureText)
             }
         }
         .task {
             await model.reload()
         }
     }
+
+    @Environment(\.skinPalette) private var palette
+
+    // MARK: Hub (settings/17)
+
+    private var hub: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            hubRow(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Sync",
+                subtitle: "Publish extension changes to the configured providers.",
+                action: .pill(title: model.syncBusy ? "Syncing…" : "Sync now", systemImage: "arrow.triangle.2.circlepath") {
+                    Task { await model.triggerSync() }
+                },
+                onTap: { area = .sync }
+            )
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+            hubRow(
+                icon: "doc.text",
+                title: "AGENTS.md",
+                subtitle: "Global instructions and provider-specific sections.",
+                action: .icon("square.and-pencil"),
+                onTap: { area = .agentsMD }
+            )
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+            hubRow(
+                icon: "rectangle.stack",
+                title: "MCP servers",
+                subtitle: "Shared server definitions and provider overrides.",
+                action: .pill(title: "Manage", systemImage: "square.and.pencil") {},
+                onTap: { area = .mcp }
+            )
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+            hubRow(
+                icon: "square.stack.3d.up",
+                title: "Skills",
+                subtitle: "Single-file skills and their SKILL.md content.",
+                action: .pill(title: "Manage", systemImage: "square.and.pencil") {},
+                onTap: { area = .skills }
+            )
+        }
+        .padding(.top, 8)
+    }
+
+    private enum HubAction {
+        case pill(title: String, systemImage: String, action: () -> Void)
+        case icon(String)
+    }
+
+    private func hubRow(
+        icon: String,
+        title: String,
+        subtitle: String,
+        action: HubAction,
+        onTap: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 15))
+                .foregroundStyle(palette.color(.textSecondary))
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(palette.color(.textPrimary))
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+            }
+            Spacer()
+            switch action {
+            case .pill(let title, let systemImage, let pillAction):
+                GlassPillButton(title: title, systemImage: systemImage) {
+                    pillAction()
+                }
+            case .icon(let systemImage):
+                GlassIconButton(systemImage: systemImage, accessibilityLabel: "Edit \(title)") {
+                    onTap()
+                }
+            }
+        }
+        .padding(.vertical, 16)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    // MARK: Sub-pages
+
+    @ViewBuilder
+    private func subPage(_ area: Area) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            GlassPillButton(title: "Extensions", systemImage: "chevron.left") {
+                self.area = nil
+            }
+            switch area {
+            case .sync:
+                SyncStatusBlock(model: model)
+            case .agentsMD:
+                AgentsMDBlock(model: model)
+            case .mcp:
+                MCPBlock(model: model)
+            case .skills:
+                SkillsBlock(model: model)
+            }
+        }
+        .padding(.top, 8)
+    }
 }
 
 // MARK: - Sync
 
 private struct SyncStatusBlock: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
 
     var body: some View {
@@ -50,7 +166,7 @@ private struct SyncStatusBlock: View {
                 Text("SYNC")
                     .font(.system(size: 9.5, weight: .bold))
                     .kerning(1.2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Spacer()
                 Button {
                     Task { await model.triggerSync() }
@@ -73,22 +189,22 @@ private struct SyncStatusBlock: View {
                         statusBadge(last.status)
                         Text("Last run \(short(last.startedAt))")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                     } else {
                         Text("Never run.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
             } else {
                 Text("Loading sync status…")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func statusBadge(_ status: String) -> some View {
@@ -102,10 +218,10 @@ private struct SyncStatusBlock: View {
 
     private func badgeColor(_ status: String) -> Color {
         switch status {
-        case "success", "completed": return .green
-        case "partial": return .orange
-        case "failed": return .red
-        default: return .secondary
+        case "success", "completed": return palette.color(.ok)
+        case "partial": return palette.color(.warn)
+        case "failed": return palette.color(.err)
+        default: return palette.color(.textSecondary)
         }
     }
 
@@ -118,6 +234,8 @@ private struct SyncStatusBlock: View {
 // MARK: - AGENTS.md
 
 private struct AgentsMDBlock: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     /// "global" or a provider name; `nil` means global internally.
     @State private var selectedTab: String = "global"
@@ -130,7 +248,7 @@ private struct AgentsMDBlock: View {
             Text("AGENTS.MD")
                 .font(.system(size: 9.5, weight: .bold))
                 .kerning(1.2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             if let agentsMD = model.agentsMD {
                 Picker("Section", selection: $selectedTab) {
                     Text("global").tag("global")
@@ -145,7 +263,7 @@ private struct AgentsMDBlock: View {
                     .frame(minHeight: 180)
                     .scrollContentBackground(.hidden)
                     .padding(8)
-                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 8))
                 HStack {
                     Button {
                         Task { await save() }
@@ -167,18 +285,18 @@ private struct AgentsMDBlock: View {
                     if saveFailed {
                         Text("Saving failed — the text stays as typed.")
                             .font(.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
             } else {
                 Text(model.isLoading ? "Loading…" : "No AGENTS.md sections on this server yet.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
         .onChange(of: selectedTab) { newTab in
             loadTab(newTab)
         }
@@ -220,6 +338,8 @@ private struct AgentsMDBlock: View {
 // MARK: - MCP servers
 
 private struct MCPBlock: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     @State private var showingEditor: MCPEditorMode?
 
@@ -229,7 +349,7 @@ private struct MCPBlock: View {
                 Text("MCP SERVERS")
                     .font(.system(size: 9.5, weight: .bold))
                     .kerning(1.2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text("· \(model.mcpServers.count)")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
@@ -247,7 +367,7 @@ private struct MCPBlock: View {
             if model.mcpServers.isEmpty {
                 Text("No MCP servers. Add one to attach MCP tools to the providers.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             } else {
                 ForEach(model.mcpServers) { server in
                     mcpRow(server)
@@ -256,7 +376,7 @@ private struct MCPBlock: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
         .sheet(item: $showingEditor) { mode in
             MCPEditorSheet(model: model, mode: mode)
         }
@@ -286,20 +406,20 @@ private struct MCPBlock: View {
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 4))
                     }
                     ForEach(server.overrides.keys.sorted(), id: \.self) { provider in
                         Text(provider)
                             .font(.caption2)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                            .foregroundStyle(.secondary)
+                            .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
                 Text(server.base?.summary ?? server.overrides.values.first?.summary ?? "")
                     .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             }
             Spacer()
@@ -338,6 +458,8 @@ enum MCPEditorMode: Identifiable {
 /// One editable MCP value: the http or stdio shape (api.md §18). Fields the
 /// shape forbids are hidden, so an http entry can never carry a command.
 struct MCPValueForm: View {
+    @Environment(\.skinPalette) private var palette
+
     @Binding var value: MCPEntryValue
 
     var body: some View {
@@ -416,6 +538,8 @@ struct MCPValueForm: View {
 
 /// One "type a key, press Add" row for the header/env maps.
 private struct AddKeyRow: View {
+    @Environment(\.skinPalette) private var palette
+
     let values: Binding<[String: String]>
     @State private var typedKey = ""
 
@@ -440,6 +564,8 @@ private struct AddKeyRow: View {
 /// Create or edit one MCP server: name, the shared base value and the
 /// per-provider overrides.
 struct MCPEditorSheet: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     let mode: MCPEditorMode
     @Environment(\.dismiss) private var dismiss
@@ -475,7 +601,7 @@ struct MCPEditorSheet: View {
                 Section("Provider overrides") {
                     Text("Each override replaces the value for one provider (opencode, kimi, zcode). The value must use the same type as the base.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                     ForEach(["opencode", "kimi", "zcode"], id: \.self) { provider in
                         DisclosureGroup {
                             MCPValueForm(value: Binding(
@@ -492,7 +618,7 @@ struct MCPEditorSheet: View {
                     Section {
                         Label(failureText, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
             }
@@ -553,6 +679,8 @@ struct MCPEditorSheet: View {
 // MARK: - Skills
 
 private struct SkillsBlock: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     @State private var showingCreate = false
     @State private var editingSkill: SkillSummary?
@@ -563,7 +691,7 @@ private struct SkillsBlock: View {
                 Text("SKILLS")
                     .font(.system(size: 9.5, weight: .bold))
                     .kerning(1.2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text("· \(model.skills.count)")
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
@@ -581,7 +709,7 @@ private struct SkillsBlock: View {
             if model.skills.isEmpty {
                 Text("No skills yet. Create a single-file skill to start.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             } else {
                 ForEach(model.skills) { skill in
                     skillRow(skill)
@@ -590,7 +718,7 @@ private struct SkillsBlock: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
         .sheet(isPresented: $showingCreate) {
             SkillCreateSheet(model: model)
         }
@@ -602,21 +730,21 @@ private struct SkillsBlock: View {
     private func skillRow(_ skill: SkillSummary) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(skill.name)
                     .font(.subheadline.weight(.medium))
                 if !skill.description.isEmpty {
                     Text(skill.description)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                         .lineLimit(2)
                 }
             }
             Spacer()
             Text("\(skill.fileCount) file\(skill.fileCount == 1 ? "" : "s")")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Button {
                 editingSkill = skill
             } label: {
@@ -638,6 +766,8 @@ private struct SkillsBlock: View {
 
 /// New single-file skill: name plus SKILL.md content.
 private struct SkillCreateSheet: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     @Environment(\.dismiss) private var dismiss
 
@@ -660,7 +790,7 @@ private struct SkillCreateSheet: View {
                     Section {
                         Label(failureText, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
             }
@@ -693,6 +823,8 @@ private struct SkillCreateSheet: View {
 
 /// Edit a skill's SKILL.md.
 private struct SkillEditorSheet: View {
+    @Environment(\.skinPalette) private var palette
+
     @ObservedObject var model: ExtensionsModel
     let skill: SkillSummary
     @Environment(\.dismiss) private var dismiss
@@ -717,7 +849,7 @@ private struct SkillEditorSheet: View {
                     Section {
                         Label(failureText, systemImage: "exclamationmark.triangle")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
             }

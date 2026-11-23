@@ -38,6 +38,8 @@ struct FileContentView: View {
     @State private var showingTree = false
     @State private var showingShare = false
 
+    @Environment(\.skinPalette) private var palette
+
     private let client: PodiumClient
 
     init(
@@ -142,7 +144,7 @@ struct FileContentView: View {
                 ProgressView()
                 Text("Loading the file")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
@@ -170,7 +172,7 @@ struct FileContentView: View {
                 } else {
                     Text("This file cannot be shown as a picture.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if case .attachment = model.request.source {
@@ -191,7 +193,7 @@ struct FileContentView: View {
         VStack(spacing: 12) {
             Image(systemName: "paperclip")
                 .font(.largeTitle)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Text(model.request.displayName)
                 .font(.subheadline.weight(.medium))
                 .multilineTextAlignment(.center)
@@ -224,10 +226,10 @@ struct FileContentView: View {
                     VStack(spacing: 12) {
                         Image(systemName: "doc")
                             .font(.largeTitle)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                         Text("Binary file — no text preview. Download to open it elsewhere.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -242,7 +244,7 @@ struct FileContentView: View {
                     if content.truncated {
                         Label("The file is longer than the preview limit (2 MiB). Download for the full content.", systemImage: "scissors")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.color(.warn))
                             .padding(.horizontal)
                             .padding(.bottom, 6)
                     }
@@ -250,7 +252,7 @@ struct FileContentView: View {
             } else {
                 Text("This file has no readable text.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -277,7 +279,7 @@ struct FileContentView: View {
         VStack(spacing: 10) {
             Label(message, systemImage: "exclamationmark.triangle")
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(palette.color(.err))
                 .multilineTextAlignment(.center)
             Button("Retry") {
                 Task { await model.load() }
@@ -299,7 +301,7 @@ struct FileContentView: View {
         .pickerStyle(.segmented)
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
     }
 
     /// The download controls: progress while running, cancel while running,
@@ -311,7 +313,7 @@ struct FileContentView: View {
             if case .failed(let message) = download.phase {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                     .lineLimit(2)
             }
             HStack(spacing: 12) {

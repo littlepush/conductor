@@ -98,7 +98,7 @@ final class PodiumClientTests: XCTestCase {
             let _: OpenedSessionsResponse = try await client.get("/api/opened-sessions")
             XCTFail("expected an api error")
         } catch let error as PodiumAPIError {
-            XCTAssertEqual(error, .api(code: "server_shutting_down", message: "try again soon"))
+            XCTAssertEqual(error, .api(code: "server_shutting_down", message: "try again soon", details: nil))
         }
     }
 

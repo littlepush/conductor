@@ -164,6 +164,10 @@ final class DraftStore: ObservableObject {
     /// size and clears it; no other screen needs it.
     var attachmentsRootDirectory: URL { attachmentsRoot }
 
+    /// The store's file, read-only for the Storage page's size line
+    /// (design §6.2 — local usage comes from the local stores).
+    var fileLocation: URL { fileURL }
+
     /// Deletes every draft and every attachment file (Storage page's
     /// "clear all drafts" action). Connection records and credentials are
     /// untouched — they belong to the connection store.

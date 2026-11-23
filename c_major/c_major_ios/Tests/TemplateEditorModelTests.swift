@@ -270,4 +270,121 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertEqual(body?["name"] as? String, "demo")
         XCTAssertNotNil(body?["original"])
     }
+
+    // MARK: - Conflict semantics (design §4.3)
+
+    /// A timeout leaves the outcome unknown: an unchanged retry reuses the
+    /// same request id and body, so the server treats it as the same write.
+    func testTimeoutRetryReusesTheSameRequestID() async throws {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { _ in
+            throw URLError(.timedOut)
+        }
+        let first = await model.save()
+        XCTAssertFalse(first)
+        let second = await model.save()
+        XCTAssertFalse(second)
+
+        let requests = MockURLProtocol.recordedRequests
+        XCTAssertEqual(requests.count, 2)
+        let firstBody = try recordedBody(requests[0])
+        let secondBody = try recordedBody(requests[1])
+        XCTAssertEqual(
+            firstBody["request_id"] as? String, secondBody["request_id"] as? String,
+            "an unchanged retry carries the same request id"
+        )
+        // The bodies are untyped dictionaries, so equality goes through a
+        // canonical serialization: identical content, identical bytes.
+        let firstData = try JSONSerialization.data(withJSONObject: firstBody["body"] ?? [:], options: [.sortedKeys])
+        let secondData = try JSONSerialization.data(withJSONObject: secondBody["body"] ?? [:], options: [.sortedKeys])
+        XCTAssertEqual(firstData, secondData, "an unchanged retry carries the same body")
+    }
+
+    /// An edit between the failed attempt and the retry generates a new
+    /// request id: the retried id is only safe for identical content.
+    func testEditAfterFailureGeneratesANewRequestID() async throws {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { _ in
+            throw URLError(.timedOut)
+        }
+        _ = await model.save()
+        model.setTemplateField("timeout_seconds", to: .number(60))
+        _ = await model.save()
+
+        let requests = MockURLProtocol.recordedRequests
+        XCTAssertEqual(requests.count, 2)
+        let firstBody = try recordedBody(requests[0])
+        let secondBody = try recordedBody(requests[1])
+        XCTAssertNotEqual(
+            firstBody["request_id"] as? String, secondBody["request_id"] as? String,
+            "edited content must not reuse the failed request's id"
+        )
+    }
+
+    func testRequestIDConflictShowsFailureAndWaits() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, Data(#"{"error": {"code": "request_id_conflict", "message": "id used with other content"}}"#.utf8))
+        }
+        let saved = await model.save()
+        XCTAssertFalse(saved)
+        XCTAssertNotNil(model.saveFailure)
+        XCTAssertFalse(model.changedExternally, "a request id conflict is not an external content change")
+    }
+
+    func testTemplateInUseSurfacesTheReferences() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            let body = #"{"error": {"code": "template_in_use", "message": "template is referenced"}, "details": {"references": [{"template": "parent", "step_id": "call", "path": "steps.call.template_ref"}]}}"#
+            return (response, Data(body.utf8))
+        }
+        let deleted = await model.deleteTemplate()
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(model.inUseReferences, ["parent · step call"])
+        XCTAssertFalse(model.deleteSucceeded)
+    }
+
+    func testDeleteTemplateChangedFlagsExternalChange() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, Data(#"{"error": {"code": "template_changed", "message": "moved on the server"}}"#.utf8))
+        }
+        let deleted = await model.deleteTemplate()
+        XCTAssertFalse(deleted)
+        XCTAssertTrue(model.changedExternally)
+    }
+
+    /// The explicit reload replaces the local document with the server's
+    /// current content and clears the conflict state (design §4.3: the
+    /// reload is the user's action, nothing overwrites input before it).
+    func testReloadFromServerReplacesTheDocument() async throws {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/templates/save" {
+                let response = HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                return (response, Data(#"{"error": {"code": "template_changed", "message": "changed elsewhere"}}"#.utf8))
+            }
+            if request.url?.path == "/api/templates/demo" {
+                let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                let body = #"{"name": "demo", "body": {"name": "demo", "entry": "prepare", "steps": {"prepare": {"type": "agent", "provider": "codex", "config": "Server content.", "routing": [{"when": true, "to": "end"}]}}}, "created_at": "t1", "updated_at": "t9", "warnings": [], "canvas": {"version": 3}}"#
+                return (response, Data(body.utf8))
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+            return (response, Data(#"{"error": {"code": "not_found", "message": "missing"}}"#.utf8))
+        }
+        let saved = await model.save()
+        XCTAssertFalse(saved)
+        XCTAssertTrue(model.changedExternally)
+        await model.reloadFromServer()
+        XCTAssertFalse(model.changedExternally)
+        XCTAssertEqual(
+            model.stepField("prepare", "config"),
+            "Server content.",
+            "the reload shows the server's current body"
+        )
+        XCTAssertFalse(model.isDirty, "the reloaded document is the new baseline")
+    }
 }

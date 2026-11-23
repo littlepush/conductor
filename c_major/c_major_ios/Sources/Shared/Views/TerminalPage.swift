@@ -16,6 +16,8 @@ struct TerminalPage: View {
     @State private var sending = false
     @FocusState private var inputFocused: Bool
 
+    @Environment(\.skinPalette) private var palette
+
     init(server: ServerConnection, credential: PodiumCredential) {
         self.server = server
         self.credential = credential
@@ -31,7 +33,7 @@ struct TerminalPage: View {
                     ProgressView()
                     Text("Connecting to \(server.displayName)")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed, .ended, .live:
@@ -82,7 +84,7 @@ struct TerminalPage: View {
             if case .failed(let message) = model.phase {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
@@ -116,13 +118,13 @@ struct TerminalPage: View {
             if case .live(let pid) = model.phase, let pid {
                 Text("PTY \(pid)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             Spacer()
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.08))
+        .background(palette.color(.bgPanel))
     }
 
     /// The input line: text field plus send; return sends, so multi-line
@@ -135,7 +137,7 @@ struct TerminalPage: View {
             if let error = model.sendError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -161,7 +163,7 @@ struct TerminalPage: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
     }
 
     private func submit() {
@@ -215,7 +217,7 @@ struct TerminalOutputView: UIViewRepresentable {
         let view = UITextView()
         view.isEditable = false
         view.isSelectable = true
-        view.backgroundColor = UIColor(white: 0.07, alpha: 1)
+        view.backgroundColor = UIColor(context.environment.skinPalette.color(.bgInset))
         view.textContainerInset = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .interactive
@@ -224,6 +226,8 @@ struct TerminalOutputView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        // Follow the active skin's inset fill across appearance switches.
+        view.backgroundColor = UIColor(context.environment.skinPalette.color(.bgInset))
         let truncationDelta = truncationOffset - context.coordinator.lastTruncationOffset
         context.coordinator.lastTruncationOffset = truncationOffset
         context.coordinator.syncOutput(

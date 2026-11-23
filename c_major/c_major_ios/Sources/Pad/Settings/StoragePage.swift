@@ -1,131 +1,226 @@
 import SwiftUI
 
-/// The Storage section (web S3.5's local counterpart): this device's local
-/// data with per-item clear actions and a full clear. Server data is never
-/// touched — every row only deletes things stored on this device.
+/// The Storage section (settings/25–26 of the 2026-11 boards): this
+/// device's local data with per-item clear actions and a full clear. The
+/// usage numbers are computed from the local stores (design §6.1/§6.2);
+/// server data is never touched and is labeled as the Statistics section's
+/// subject, not here.
 struct StoragePage: View {
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
     @ObservedObject var manager: ConnectionManager
 
-    @State private var attachmentsSize: Int = 0
+    /// nil shows the data list; `.everything` shows the full-clear
+    /// confirmation sub-page (settings/26).
+    enum SubPage: Equatable {
+        case list
+        case everything
+    }
+
+    @State private var subPage: SubPage = .list
     @State private var failureText: String?
-    @State private var confirmFullClear = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("STORAGE")
-                .font(.system(size: 15, weight: .bold))
-                .kerning(2)
-            VStack(alignment: .leading, spacing: 0) {
-                row(
-                    title: "Drafts and unsent attachments",
-                    detail: "\(services.draftStore.drafts.count) draft\(services.draftStore.drafts.count == 1 ? "" : "s"), \(byteText(attachmentsSize)) of attachment files"
-                ) {
-                    services.draftStore.clearAll()
-                    refreshAttachmentSize()
-                }
-                Divider()
-                row(
-                    title: "Appearance and bar layout",
-                    detail: "Per-server appearance choices and the bar collapse states on this device"
-                ) {
-                    for server in manager.servers {
-                        try? preferences.removeAll(for: server.id)
-                    }
-                    try? preferences.setLeftBarCollapsed(false)
-                    try? preferences.setRightBarCollapsed(false)
-                }
-                Divider()
-                row(
-                    title: "All local data",
-                    detail: "Connection records, credentials, drafts, attachments and appearance states"
-                ) {
-                    confirmFullClear = true
-                }
-            }
-            .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-            if let failureText {
-                Label(failureText, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
-            Text("Sessions, messages, templates and statistics live on the server and are never changed from this page.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .onAppear {
-            refreshAttachmentSize()
-        }
-        .confirmationDialog(
-            "Delete all local data?",
-            isPresented: $confirmFullClear,
-            titleVisibility: .visible
-        ) {
-            Button("Delete everything local", role: .destructive) {
-                clearEverything()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This removes every connection record and credential on this device. After it finishes the app returns to the first-launch connection form. Server data is untouched.")
+        switch subPage {
+        case .list:
+            listPage
+        case .everything:
+            ClearLocalDataPage(
+                services: services,
+                preferences: preferences,
+                manager: manager,
+                onDone: { subPage = .list }
+            )
         }
     }
+
+    @Environment(\.skinPalette) private var palette
+
+    private var listPage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                GlassSectionHeader(title: "On this iPad")
+                Text("Manage the data kept on this device.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+            }
+            .padding(.top, 8)
+
+            row(
+                title: "Drafts",
+                subtitle: "Unsent messages, selected options and local attachment references.",
+                detail: draftsDetail,
+                clearLabel: "Clear",
+                systemImage: "trash"
+            ) {
+                services.draftStore.clearAll()
+            }
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+
+            row(
+                title: "Appearance",
+                subtitle: "Local skin choices and saved sidebar positions.",
+                detail: appearanceDetail,
+                clearLabel: "Clear",
+                systemImage: "trash"
+            ) {
+                clearAppearance()
+            }
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+
+            row(
+                title: "Connections",
+                subtitle: "Server addresses and Keychain credentials.",
+                detail: connectionsDetail,
+                clearLabel: "Clear",
+                systemImage: "trash"
+            ) {
+                clearConnections()
+            }
+
+            GlassPillButton(title: "Delete everything local", systemImage: "trash") {
+                subPage = .everything
+            }
+            .padding(.top, 16)
+
+            if let failureText {
+                GlassErrorBanner(title: failureText)
+            }
+            Spacer()
+        }
+    }
+
+    // MARK: - Computed local usage (design §6.2)
+
+    private var draftsDetail: String {
+        let count = services.draftStore.drafts.count
+        let bytes = LocalStorageMeter.fileSize(at: services.draftStore.fileLocation)
+            + LocalStorageMeter.directorySize(at: services.draftStore.attachmentsRootDirectory)
+        return "\(count) draft\(count == 1 ? "" : "s") · \(LocalStorageMeter.formatted(bytes: bytes))"
+    }
+
+    private var appearanceDetail: String {
+        "\(LocalStorageMeter.formatted(bytes: LocalStorageMeter.fileSize(at: preferences.fileLocation)))"
+    }
+
+    private var connectionsDetail: String {
+        let bytes = LocalStorageMeter.fileSize(at: manager.store.fileLocation)
+        return "\(manager.servers.count) record\(manager.servers.count == 1 ? "" : "s") · \(LocalStorageMeter.formatted(bytes: bytes)) + Keychain"
+    }
+
+    // MARK: - Clear actions
 
     private func row(
         title: String,
+        subtitle: String,
         detail: String,
+        clearLabel: String,
+        systemImage: String,
         onClear: @escaping () -> Void
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(palette.color(.textPrimary))
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(palette.color(.textDim))
             }
             Spacer()
-            Button("Clear", action: onClear)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            GlassPillButton(title: clearLabel, systemImage: systemImage, action: onClear)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
     }
 
-    private func refreshAttachmentSize() {
-        attachmentsSize = Self.directorySize(services.draftStore.attachmentsRootDirectory)
+    private func clearAppearance() {
+        do {
+            for server in manager.servers {
+                try preferences.removeAll(for: server.id)
+            }
+            try preferences.setLeftBarCollapsed(false)
+            try preferences.setRightBarCollapsed(false)
+            failureText = nil
+        } catch {
+            // The write refused; the previous state stays visible.
+            failureText = error.requestMessage
+        }
     }
 
-    private func clearEverything() {
-        services.draftStore.clearAll()
-        for server in manager.servers {
-            try? preferences.removeAll(for: server.id)
-        }
-        try? preferences.setLeftBarCollapsed(false)
-        try? preferences.setRightBarCollapsed(false)
+    private func clearConnections() {
         for server in manager.servers {
             try? manager.deleteConnection(id: server.id)
         }
-        refreshAttachmentSize()
     }
+}
 
-    private func byteText(_ size: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-    }
+/// The full-clear confirmation (settings/26): the question, the consequence
+/// and the close/delete actions. After the deletion the app returns to the
+/// first-launch connection form.
+private struct ClearLocalDataPage: View {
+    let services: AppServices
+    @ObservedObject var preferences: PadPreferencesStore
+    @ObservedObject var manager: ConnectionManager
+    let onDone: () -> Void
 
-    private static func directorySize(_ url: URL) -> Int {
-        guard let enumerator = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: [.fileSizeKey]
-        ) else {
-            return 0
-        }
-        var total = 0
-        for case let fileURL as URL in enumerator {
-            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                total += size
+    @State private var failureText: String?
+    @State private var isDeleting = false
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Delete all local data?")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(palette.color(.textPrimary))
+                .padding(.top, 8)
+            Text("This removes every connection record and credential on this device, together with drafts and appearance choices. After it finishes the app returns to the first-launch connection form. Sessions, messages, templates and statistics live on the server and are never changed from this page.")
+                .font(.system(size: 14))
+                .foregroundStyle(palette.color(.textSecondary))
+            if let failureText {
+                GlassErrorBanner(title: failureText)
             }
+            HStack {
+                Spacer()
+                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Cancel") {
+                    onDone()
+                }
+                GlassPillButton(
+                    title: "Delete everything local",
+                    systemImage: "trash",
+                    role: .destructive,
+                    isLoading: isDeleting
+                ) {
+                    deleteEverything()
+                }
+            }
+            .padding(.top, 16)
+            Spacer()
         }
-        return total
+    }
+
+    private func deleteEverything() {
+        isDeleting = true
+        defer { isDeleting = false }
+        // Each store is the only writer of its own file; a failed
+        // appearance write reports instead of continuing blindly.
+        services.draftStore.clearAll()
+        do {
+            for server in manager.servers {
+                try preferences.removeAll(for: server.id)
+            }
+            try preferences.setLeftBarCollapsed(false)
+            try preferences.setRightBarCollapsed(false)
+        } catch {
+            failureText = error.requestMessage
+            return
+        }
+        for server in manager.servers {
+            try? manager.deleteConnection(id: server.id)
+        }
+        onDone()
     }
 }

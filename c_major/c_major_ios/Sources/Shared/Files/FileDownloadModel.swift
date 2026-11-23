@@ -135,7 +135,7 @@ final class FileDownloadModel: ObservableObject {
         let body = (try? Data(contentsOf: location)) ?? Data()
         try? FileManager.default.removeItem(at: location)
         if let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: body) {
-            throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
+            throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message, details: decoded.details)
         }
         throw PodiumAPIError.transport(
             "The server answered the download with HTTP \(http.statusCode)."

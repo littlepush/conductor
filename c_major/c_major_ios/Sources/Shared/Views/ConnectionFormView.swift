@@ -11,6 +11,8 @@ struct ConnectionFormView: View {
     /// The connection being edited, when in edit mode.
     private let editingExisting: ServerConnection?
 
+    @Environment(\.skinPalette) private var palette
+
     init(mode: ConnectionFormMode, manager: ConnectionManager, onSaved: @escaping () -> Void = {}) {
         _model = StateObject(wrappedValue: ConnectionFormViewModel(mode: mode, manager: manager, onSaved: onSaved))
         if case .edit(let existing) = mode {
@@ -34,7 +36,7 @@ struct ConnectionFormView: View {
                 Section {
                     Text("Enter the address of your podium server and how it authenticates. All three checks must pass before the connection is saved.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
 
@@ -77,7 +79,7 @@ struct ConnectionFormView: View {
                 if model.isEditingStoredCredential {
                     Text("Leave the credential blank to keep the stored one.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
 
@@ -89,7 +91,7 @@ struct ConnectionFormView: View {
                         Image(systemName: "lock.open")
                     }
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 }
             }
 
@@ -123,7 +125,7 @@ struct ConnectionFormView: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                 }
             } else if case .running(let step) = model.progress {
                 Section {
@@ -132,7 +134,7 @@ struct ConnectionFormView: View {
                     } icon: {
                         Image(systemName: "dot.radiowaves.left.and.right")
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 }
             }
         }

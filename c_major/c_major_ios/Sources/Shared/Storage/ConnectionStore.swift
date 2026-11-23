@@ -109,6 +109,10 @@ final class ConnectionStore: ObservableObject {
         return servers.first { $0.id == id }
     }
 
+    /// The store's file, read-only for the Storage page's size line
+    /// (design §6.2 — local usage comes from the local stores).
+    var fileLocation: URL { fileURL }
+
     /// Look up one connection by id.
     func server(id: UUID) -> ServerConnection? {
         servers.first { $0.id == id }

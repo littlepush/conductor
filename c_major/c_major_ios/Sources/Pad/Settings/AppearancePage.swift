@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The Appearance section (web S3.1): the eight built-in skin cards, the
-/// server-stored custom skins with create/edit/delete, and the per-server
-/// selection. The selected skin lives on this device only; when the server
-/// deletes it, the model falls back to terminal.
+/// The Appearance section (settings/01–02 of the 2026-11 boards): the two
+/// base appearance preview cards (Graphite, Silver), the built-in skin
+/// swatches, the server-stored custom skins with create/edit/delete, and
+/// the per-server selection. The selected skin lives on this device only;
+/// when the server deletes it, the model falls back to the base appearance.
 struct AppearancePage: View {
     @ObservedObject var manager: ConnectionManager
     @ObservedObject var preferences: PadPreferencesStore
@@ -14,48 +15,23 @@ struct AppearancePage: View {
     @State private var deleteCandidate: CustomSkin?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            titleRow
-            if let server = manager.activeServer {
-                let selectedID = preferences.skinID(for: server.id)
-                let choice = preferences.appearance(for: server.id)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHGrid(rows: [GridItem(.fixed(150)), GridItem(.fixed(150))], spacing: 12) {
-                        ForEach(AppearanceChoice.allCases.filter { $0 != .custom }) { builtIn in
-                            skinCard(
-                                title: builtIn.displayName,
-                                palette: SkinPalette(builtIn),
-                                selected: choice == builtIn
-                            ) {
-                                model.selectBuiltIn(builtIn)
-                            }
-                        }
-                        ForEach(model.skins) { skin in
-                            skinCard(
-                                title: skin.name,
-                                palette: SkinPalette(colors: skin.colors),
-                                selected: choice == .custom && selectedID == skin.id,
-                                onEdit: { editingSkin = skin },
-                                onDelete: { deleteCandidate = skin }
-                            ) {
-                                model.selectSkin(skin)
-                            }
-                        }
-                        newSkinCard
-                    }
-                    .padding(.vertical, 4)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if let server = manager.activeServer {
+                    baseCards(serverID: server.id)
+                    builtInSkins(serverID: server.id)
+                    customSkins(serverID: server.id)
+                } else {
+                    Text("No connection selected. Connect a server to choose its appearance.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .padding(.top, 8)
                 }
-                .frame(height: 320)
-            } else {
-                Text("No connection selected. Connect a server to choose its appearance.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if let error = model.error {
+                    GlassErrorBanner(title: error)
+                }
             }
-            if let error = model.error {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-            }
+            .padding(.top, 8)
         }
         .sheet(isPresented: $creatingSkin) {
             SkinEditorSheet(model: model, existing: nil)
@@ -81,185 +57,326 @@ struct AppearancePage: View {
                 deleteCandidate = nil
             }
         } message: {
-            Text("If this device currently uses the skin, the appearance falls back to Terminal.")
+            Text("If this device currently uses the skin, the appearance falls back to the base appearance.")
         }
     }
 
-    private var titleRow: some View {
-        HStack {
-            HStack(spacing: 6) {
-                Text("APPEARANCE")
-                    .font(.system(size: 15, weight: .bold))
-                    .kerning(2)
-                if !model.skins.isEmpty {
-                    Text("· \(model.skins.count) custom")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.accentColor)
+    @Environment(\.skinPalette) private var palette
+
+    // MARK: - Base appearance cards (settings/01 top)
+
+    private func baseCards(serverID: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            GlassSectionHeader(title: "Appearance")
+            Text("Choose the appearance for this server.")
+                .font(.system(size: 13))
+                .foregroundStyle(palette.color(.textSecondary))
+            HStack(spacing: 16) {
+                ForEach(AppearanceChoice.baseChoices) { choice in
+                    BaseAppearanceCard(
+                        choice: choice,
+                        selected: preferences.appearance(for: serverID) == choice,
+                        onSelect: { model.selectBuiltIn(choice) }
+                    )
                 }
             }
-            Spacer()
-            Button {
-                creatingSkin = true
-            } label: {
-                Label("NEW SKIN", systemImage: "plus")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Built-in skins (settings/01 middle)
+
+    private func builtInSkins(serverID: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GlassSectionHeader(title: "Built-in skins")
+            let choice = preferences.appearance(for: serverID)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], alignment: .leading, spacing: 14) {
+                ForEach(AppearanceChoice.skinChoices) { skin in
+                    SkinSwatchRow(
+                        choice: skin,
+                        selected: choice == skin,
+                        onSelect: { model.selectBuiltIn(skin) }
+                    )
+                }
             }
-            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    // MARK: - Custom skins (settings/01 bottom)
+
+    private func customSkins(serverID: UUID) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GlassSectionHeader(title: "Custom skins")
+            let choice = preferences.appearance(for: serverID)
+            let selectedSkinID = preferences.skinID(for: serverID)
+            ForEach(model.skins) { skin in
+                customSkinRow(
+                    skin,
+                    selected: choice == .custom && selectedSkinID == skin.id
+                )
+            }
+            if model.skins.isEmpty && !model.isLoading {
+                Text("No custom skins on this server.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textDim))
+            }
+            GlassPillButton(
+                title: "Add custom skin",
+                systemImage: "plus",
+                isLoading: model.isSaving
+            ) {
+                creatingSkin = true
+            }
             .disabled(manager.activeServer == nil)
         }
     }
 
-    private func skinCard(
-        title: String,
-        palette: SkinPalette,
-        selected: Bool,
-        onEdit: (() -> Void)? = nil,
-        onDelete: (() -> Void)? = nil,
-        onSelect: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // The palette strip: four of the skin's colors, same shape for
-            // every card so the row reads as one family.
-            HStack(spacing: 0) {
-                palette.color(.bgPanel).frame(width: 34)
-                palette.color(.bgBase).frame(width: 34)
-                palette.color(.bgInset).frame(width: 34)
-                palette.color(.accent).frame(width: 34)
-            }
-            .frame(height: 74)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(palette.color(.borderStrong), lineWidth: 1)
-            )
-            HStack {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                Spacer()
-                if let onEdit {
-                    Button(action: onEdit) {
-                        Image(systemName: "pencil")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Edit \(title)")
-                }
-                if let onDelete {
-                    Button(action: onDelete) {
-                        Image(systemName: "trash")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Delete \(title)")
-                }
-            }
-            if selected {
-                Label("In use", systemImage: "checkmark.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(Color.accentColor)
-            }
-        }
-        .frame(width: 136, alignment: .leading)
-        .padding(10)
-        .background(
-            selected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 2)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel("Appearance \(title)")
-        .accessibilityHint(selected ? "In use" : "Double tap to use")
-    }
-
-    private var newSkinCard: some View {
+    private func customSkinRow(_ skin: CustomSkin, selected: Bool) -> some View {
         Button {
-            creatingSkin = true
+            model.selectSkin(skin)
         } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "plus.square.dashed")
-                    .font(.title2)
-                Text("New custom skin")
-                    .font(.caption)
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.color(.textSecondary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(skin.name)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(palette.color(.textPrimary))
+                    Text("\(skin.colors.count) color values")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.color(.textSecondary))
+                }
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.color(.accent))
+                        .accessibilityLabel("In use")
+                }
+                Button {
+                    editingSkin = skin
+                } label: {
+                    Text("Edit")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(palette.color(.textPrimary))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(GlassPillBackground(palette: palette))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit \(skin.name)")
             }
-            .frame(width: 136, height: 130)
-            .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                    .foregroundStyle(Color.secondary)
-            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(manager.activeServer == nil)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Custom skin \(skin.name)")
     }
 }
 
-/// Create / edit one custom skin: name, an optional base skin to start the
-/// 16 colors from, and the color fields. The server validates the same
-/// rules again at write time; failures keep every field filled.
+/// One base appearance preview card (settings/01): the mini session card in
+/// the appearance's own colors and the name below; the selected card shows
+/// the copper check. The card paints itself with the palette it advertises,
+/// not with the page palette.
+private struct BaseAppearanceCard: View {
+    let choice: AppearanceChoice
+    let selected: Bool
+    let onSelect: () -> Void
+
+    private let preview: SkinPalette
+
+    init(choice: AppearanceChoice, selected: Bool, onSelect: @escaping () -> Void) {
+        self.choice = choice
+        self.selected = selected
+        self.onSelect = onSelect
+        self.preview = SkinPalette(choice)
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 0) {
+                miniPreview
+                    .padding(12)
+                HStack {
+                    Text(choice.displayName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(preview.color(.textPrimary))
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(preview.color(.accent))
+                            .accessibilityLabel("Selected")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .frame(width: 240, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(preview.color(.bgBase))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(
+                        selected ? preview.color(.borderStrong) : preview.color(.borderSubtle),
+                        lineWidth: selected ? 1.5 : 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel("Appearance \(choice.displayName)")
+    }
+
+    /// The mini session card inside the preview: server name, session name
+    /// and a copper pill — the same shape on both cards (settings/01).
+    private var miniPreview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("dev-pipeline")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(preview.color(.textSecondary))
+                Spacer()
+            }
+            HStack {
+                Text("clara_review")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(preview.color(.textPrimary))
+                Spacer()
+                Capsule()
+                    .fill(preview.color(.accent))
+                    .frame(width: 30, height: 14)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(preview.color(.bgPanel))
+        )
+    }
+}
+
+/// One built-in skin row (settings/01 middle grid): the color swatch and
+/// the name. The swatch paints the skin's base with its accent and text
+/// lines, same shape for every skin so the grid reads as one family.
+private struct SkinSwatchRow: View {
+    let choice: AppearanceChoice
+    let selected: Bool
+    let onSelect: () -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    private let swatch: SkinPalette
+
+    init(choice: AppearanceChoice, selected: Bool, onSelect: @escaping () -> Void) {
+        self.choice = choice
+        self.selected = selected
+        self.onSelect = onSelect
+        self.swatch = SkinPalette(choice)
+    }
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 10) {
+                swatchShape
+                Text(choice.displayName)
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(palette.color(.textPrimary))
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.color(.accent))
+                        .accessibilityLabel("Selected")
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel("Skin \(choice.displayName)")
+    }
+
+    private var swatchShape: some View {
+        RoundedRectangle(cornerRadius: 6)
+            .fill(swatch.color(.bgBase))
+            .frame(width: 44, height: 30)
+            .overlay(
+                VStack(spacing: 3) {
+                    Capsule().fill(swatch.color(.accent)).frame(width: 26, height: 3)
+                    Capsule().fill(swatch.color(.textSecondary)).frame(width: 20, height: 2)
+                    Capsule().fill(swatch.color(.accentSoft)).frame(width: 14, height: 2)
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(swatch.color(.borderStrong), lineWidth: 1)
+            )
+    }
+}
+
+/// Create / edit one custom skin (settings/02): the name field, the 16
+/// color swatches with their hex values, and the footer actions. The
+/// server validates the same rules again at write time; failures keep
+/// every field filled.
 struct SkinEditorSheet: View {
     @ObservedObject var model: AppearanceModel
     let existing: CustomSkin?
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String = ""
-    @State private var baseSkin: AppearanceChoice = .terminal
+    @State private var baseSkin: AppearanceChoice = .graphite
     @State private var colors: [String: String] = [:]
     @State private var failureText: String?
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Name") {
-                    TextField("Skin name", text: $name)
-                }
-                if existing == nil {
-                    Section("Base skin") {
-                        Picker("Start from", selection: $baseSkin) {
-                            ForEach(AppearanceChoice.allCases.filter { $0 != .custom }) {
-                                Text($0.displayName).tag($0)
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        GlassTextField(title: "Name", text: $name, prompt: "Skin name")
+                        if existing == nil {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Start from")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(palette.color(.textSecondary))
+                                Picker("Start from", selection: $baseSkin) {
+                                    ForEach(AppearanceChoice.baseChoices + AppearanceChoice.skinChoices) { choice in
+                                        Text(choice.displayName).tag(choice)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .onChange(of: baseSkin) { newValue in
+                                    // Re-seeding wipes typed colors only when the
+                                    // user explicitly picks another base.
+                                    colors = SkinPalette.baseColorsHex(for: newValue)
+                                }
                             }
                         }
-                        .onChange(of: baseSkin) { newValue in
-                            // Re-seeding wipes typed colors only when the
-                            // user explicitly picks another base.
-                            colors = SkinPalette.baseColorsHex(for: newValue)
+                        colorGrid
+                        if let failureText {
+                            GlassErrorBanner(title: failureText)
                         }
                     }
+                    .padding(20)
                 }
-                Section("Colors (16 keys)") {
-                    ForEach(SkinColorKey.allCases, id: \.rawValue) { key in
-                        colorField(key)
-                    }
-                }
-                if let failureText {
-                    Section {
-                        Label(failureText, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                }
+                footer
             }
+            .background(palette.color(.bgBase))
             .navigationTitle(existing?.name ?? "New custom skin")
             .navigationBarTitleDisplayModeOnPhone(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(existing == nil ? "Create" : "Save") {
-                        Task { await save() }
-                    }
-                    .disabled(model.isSaving || trimmedName.isEmpty)
+                    Button("Close") { dismiss() }
                 }
             }
             .onAppear {
@@ -273,26 +390,87 @@ struct SkinEditorSheet: View {
         }
     }
 
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var colorGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)],
+                alignment: .leading,
+                spacing: 14
+            ) {
+                ForEach(SkinColorKey.allCases, id: \.rawValue) { key in
+                    colorCell(key)
+                }
+            }
+        }
     }
 
-    private func colorField(_ key: SkinColorKey) -> some View {
-        HStack(spacing: 10) {
-            Circle()
+    private func colorCell(_ key: SkinColorKey) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 5)
                 .fill(SkinPalette(colors: colors).color(key))
-                .frame(width: 22, height: 22)
-                .overlay(Circle().stroke(Color.secondary, lineWidth: 0.5))
-            Text(key.rawValue)
-                .font(.system(.footnote, design: .monospaced))
-            TextField("#0A0E0A", text: Binding(
-                get: { colors[key.rawValue] ?? "" },
-                set: { colors[key.rawValue] = $0 }
-            ))
-            .font(.system(.footnote, design: .monospaced))
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+                .frame(width: 30, height: 30)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(key.rawValue)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(palette.color(.textPrimary))
+                TextField("#000000", text: Binding(
+                    get: { colors[key.rawValue] ?? "" },
+                    set: { colors[key.rawValue] = $0 }
+                ))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(palette.color(.textSecondary))
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Color \(key.rawValue)")
+    }
+
+    private var footer: some View {
+        HStack {
+            if existing != nil {
+                GlassPillButton(
+                    title: "Delete skin",
+                    systemImage: "trash",
+                    role: .destructive
+                ) {
+                    Task {
+                        if await model.deleteSkin(skinID: existing!.id) {
+                            dismiss()
+                        } else {
+                            failureText = model.error ?? "Deleting the skin failed."
+                        }
+                    }
+                }
+            }
+            Spacer()
+            HStack(spacing: 10) {
+                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close") {
+                    dismiss()
+                }
+                GlassPillButton(
+                    title: "Save skin",
+                    systemImage: "square.and.arrow.down",
+                    isLoading: model.isSaving
+                ) {
+                    Task { await save() }
+                }
+                .disabled(trimmedName.isEmpty)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(palette.color(.bgPanel))
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func save() async {

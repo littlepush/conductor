@@ -50,8 +50,10 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
     case certificate
     /// 401 from the server.
     case unauthorized
-    /// A documented podium error body with its code and message.
-    case api(code: String, message: String)
+    /// A documented podium error body with its code and message. `details`
+    /// carries the optional structured extra payload (for example
+    /// `template_in_use`'s `references`, api.md §11.3).
+    case api(code: String, message: String, details: JSONValue?)
     /// 2xx but the body does not match the podium response shape.
     case decoding(String)
     /// Any other transport-level failure.
@@ -71,7 +73,7 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
             return "The server certificate could not be verified. Connect over https:// with a valid certificate; certificate errors are not bypassed."
         case .unauthorized:
             return "The server rejected the credentials (401). Check the token or the username and password."
-        case .api(let code, let message):
+        case .api(let code, let message, _):
             return "\(message) (\(code))"
         case .decoding:
             return "The server response could not be read. Is this address a podium server?"

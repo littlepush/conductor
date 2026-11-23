@@ -11,11 +11,13 @@ struct HumanRequestBanner: View {
     let onVerdict: (String) -> Void
     let onOpenSheet: () -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.bubble.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
@@ -23,7 +25,7 @@ struct HumanRequestBanner: View {
             if !request.description.isEmpty {
                 Text(request.description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             // Inputs snapshot of a declared wait: shown right here so the
             // user can answer without scrolling through the timeline.
@@ -37,7 +39,7 @@ struct HumanRequestBanner: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
             }
             if request.kind == "verdict" && request.isVerdictPhase {
                 // Declared verdict wait: one button per option. Declared
@@ -67,10 +69,12 @@ struct HumanRequestBanner: View {
             }
         }
         .padding(12)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        // The palette has no soft warn token, so the wash and its border
+        // keep their original opacity over the warn color.
+        .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
         )
     }
 }
@@ -98,6 +102,8 @@ struct HumanRequestSheet: View {
     @State private var isSubmitting = false
     /// Failure reason from the last submission, shown inline.
     @State private var submitError: String?
+
+    @Environment(\.skinPalette) private var palette
 
     init(
         turn: Turn,
@@ -144,7 +150,7 @@ struct HumanRequestSheet: View {
                     Section {
                         Label(submitError, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
                 if request.kind == "question" {
@@ -254,13 +260,13 @@ struct HumanRequestSheet: View {
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(selected ? palette.color(.accent) : palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(option)
                 if let detail = question.detail(for: option) {
                     Text(detail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
             Spacer()

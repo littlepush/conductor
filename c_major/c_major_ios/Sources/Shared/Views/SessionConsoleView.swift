@@ -77,6 +77,8 @@ struct ConsoleBodyView: View {
     /// §4.4).
     @EnvironmentObject private var services: AppServices
 
+    @Environment(\.skinPalette) private var palette
+
     /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
     var overlayRouting: ConsoleOverlayRouting?
     /// The position to restore on the first fill (iPad window switch).
@@ -558,12 +560,12 @@ struct ConsoleBodyView: View {
                 .frame(width: 8, height: 8)
             Text(phaseText)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
             if let error = model.actionError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                     .lineLimit(2)
                     .frame(maxWidth: 280, alignment: .trailing)
             }
@@ -574,9 +576,9 @@ struct ConsoleBodyView: View {
 
     private var phaseColor: Color {
         switch model.phase {
-        case .live: return .green
-        case .connecting, .loading: return .orange
-        case .offline: return .red
+        case .live: return palette.color(.ok)
+        case .connecting, .loading: return palette.color(.warn)
+        case .offline: return palette.color(.err)
         }
     }
 
@@ -593,13 +595,13 @@ struct ConsoleBodyView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(error, systemImage: "exclamationmark.triangle")
                 .font(.footnote)
-                .foregroundStyle(.red)
+                .foregroundStyle(palette.color(.err))
             Button("Retry") {
                 model.retryLoad()
             }
             .buttonStyle(.bordered)
         }
         .padding(10)
-        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.color(.errSoft), in: RoundedRectangle(cornerRadius: 10))
     }
 }

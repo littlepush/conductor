@@ -13,12 +13,14 @@ struct ArtifactsPage: View {
     let artifacts: [ArtifactItem]
     let jobStatus: (String) -> String?
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         List {
             if artifacts.isEmpty {
                 Text("This turn has no artifacts yet. Template steps publish their named results here.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             } else {
                 Section {
                     ForEach(artifacts) { artifact in
@@ -38,20 +40,20 @@ struct ArtifactsPage: View {
     private func row(_ artifact: ArtifactItem) -> some View {
         HStack(spacing: 12) {
             Image(systemName: "cylinder")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(artifact.name)
                     .font(.subheadline.weight(.semibold))
                 HStack(spacing: 6) {
                     Text(artifact.jobID)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if jobStatus(artifact.jobID) == "running" || artifact.previewText == nil {
                         Text("Pending")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.color(.warn))
                     }
                 }
             }
@@ -67,7 +69,7 @@ struct ArtifactsPage: View {
             } label: {
                 Image(systemName: "eye")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             .accessibilityLabel("Preview \(artifact.name)")
         }
@@ -95,6 +97,8 @@ struct ArtifactPreviewPage: View {
 
     @State private var phase: LoadPhase = .loading
     @State private var artifact: ArtifactItem?
+
+    @Environment(\.skinPalette) private var palette
 
     private enum LoadPhase: Equatable {
         case loading
@@ -128,7 +132,7 @@ struct ArtifactPreviewPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 Label("Artifact", systemImage: "cylinder")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 Text(name)
                     .font(.title2.monospaced().weight(.semibold))
                     .textSelection(.enabled)
@@ -151,7 +155,7 @@ struct ArtifactPreviewPage: View {
                 ProgressView()
                 Text("Loading the artifact")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             .padding(.top, 40)
             .frame(maxWidth: .infinity)
@@ -159,19 +163,19 @@ struct ArtifactPreviewPage: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Pending", systemImage: "cylinder")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 Text("The step has not written a value yet.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                 Button("Retry") {
                     Task { await load() }
                 }
@@ -195,7 +199,7 @@ struct ArtifactPreviewPage: View {
                 } else {
                     Text("This artifact has no readable value.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
         }
@@ -208,7 +212,7 @@ struct ArtifactPreviewPage: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Update mode")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(artifact.updateMode)
                     .font(.caption.monospaced().weight(.semibold))
             }
@@ -216,14 +220,14 @@ struct ArtifactPreviewPage: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Consume")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(artifact.consume)
                     .font(.caption.monospaced().weight(.semibold))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func load() async {
@@ -235,7 +239,7 @@ struct ArtifactPreviewPage: View {
             artifact = loaded
             phase = loaded.previewText == nil ? .pending : .loaded
         } catch let error as PodiumAPIError {
-            if case .api(let code, _) = error, code == "not_found" {
+            if case .api(let code, _, _) = error, code == "not_found" {
                 // The step has not written the artifact (yet) — the pending
                 // card, not a failure (design plate 58).
                 phase = .pending

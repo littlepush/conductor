@@ -99,7 +99,7 @@ struct PodiumClient: Sendable {
             throw PodiumAPIError.unauthorized
         default:
             if let body = data, let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: body) {
-                throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
+                throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message, details: decoded.details)
             }
             throw PodiumAPIError.transport("The server answered with HTTP \(http.statusCode).")
         }

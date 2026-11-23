@@ -19,6 +19,8 @@ struct SessionHomeView: View {
     /// window: the shell follows the session so widening reopens it).
     var onOpenSession: ((String) -> Void)? = nil
 
+    @Environment(\.skinPalette) private var palette
+
     private var listModel: SessionListModel? { listModelHolder.model }
 
     var body: some View {
@@ -28,7 +30,7 @@ struct SessionHomeView: View {
             } else {
                 Text("No connection selected. Open Servers to pick one.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .navigationDestination(item: $consoleSessionID) { sessionID in
@@ -95,7 +97,7 @@ struct SessionHomeView: View {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                 }
             }
             let opened = listModel.rows.filter { $0.openedAt != nil }
@@ -111,7 +113,7 @@ struct SessionHomeView: View {
                 if listModel.rows.isEmpty && !listModel.isLoading {
                     Text(searchIsEmpty ? "No sessions match the search." : "No sessions yet. Create the first one.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 ForEach(rest) { row in
                     rowView(row)
@@ -169,14 +171,14 @@ struct SessionHomeView: View {
     private func serverSummary(_ server: ServerConnection, listModel: SessionListModel) -> some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(listModel.connected ? Color.green : Color.orange)
+                .fill(listModel.connected ? palette.color(.ok) : palette.color(.warn))
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.name)
                     .font(.footnote.weight(.medium))
                 Text(server.baseURL)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .textSelection(.enabled)
             }
             Spacer()
@@ -193,6 +195,8 @@ struct SessionHomeView: View {
 /// One session row: title, status badge and the last-input time.
 struct SessionRowView: View {
     let row: SessionListModel.Row
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         HStack(spacing: 10) {
@@ -213,13 +217,13 @@ struct SessionRowView: View {
                     Text(lastInputText)
                 }
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             }
             Spacer()
             if row.openedAt != nil {
                 Image(systemName: "pin.fill")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .accessibilityLabel("Opened")
             }
         }
@@ -242,11 +246,11 @@ struct SessionRowView: View {
 
     private func color(of status: SessionRowStatus) -> Color {
         switch status {
-        case .waitingHuman: return .orange
-        case .running: return .blue
-        case .failed: return .red
-        case .idle: return .green
-        case .noTurns: return .secondary
+        case .waitingHuman: return palette.color(.warn)
+        case .running: return palette.color(.info)
+        case .failed: return palette.color(.err)
+        case .idle: return palette.color(.ok)
+        case .noTurns: return palette.color(.textSecondary)
         }
     }
 
