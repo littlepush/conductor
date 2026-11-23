@@ -23,7 +23,6 @@ from conductor_service.api.common import current_web_user, peer_ip
 from conductor_service.errors import (
     bad_request,
     conflict,
-    ensure_no_request_fields,
     not_found,
     parse_json_body,
     too_many_requests,
@@ -86,9 +85,6 @@ async def handle_device_code_info(request: web.Request) -> web.Response:
     allowed, retry_after = await limiter.check("device_info_ip", peer_ip(request))
     if not allowed:
         return too_many_requests(retry_after)
-    reject = await ensure_no_request_fields(request)
-    if reject is not None:
-        return reject
     user = await current_web_user(request)
     if user is None:
         return unauthorized()

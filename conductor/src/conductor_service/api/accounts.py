@@ -127,9 +127,6 @@ async def handle_logout(request: web.Request) -> web.Response:
 
 async def handle_me(request: web.Request) -> web.Response:
     """GET /api/conductor/me: the authenticated account (session cookie or iOS bearer)."""
-    reject = await ensure_no_request_fields(request)
-    if reject is not None:
-        return reject
     user = await current_web_or_bearer_user(request)
     if user is None:
         return unauthorized()

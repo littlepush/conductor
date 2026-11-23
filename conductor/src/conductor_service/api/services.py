@@ -29,9 +29,6 @@ from conductor_service.keys import KEY_CONFIG, KEY_PRESENCE, KEY_STORE
 
 async def handle_list_services(request: web.Request) -> web.Response:
     """GET /api/conductor/services: the account's services with their live status."""
-    reject = await ensure_no_request_fields(request)
-    if reject is not None:
-        return reject
     user = await current_web_or_bearer_user(request)
     if user is None:
         return unauthorized()
