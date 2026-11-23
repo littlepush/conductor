@@ -54,6 +54,17 @@ final class TemplateEditorModel: ObservableObject {
     private var pendingSave: TemplateSaveRequest?
     private var pendingDelete: TemplateDeleteRequest?
 
+    /// Unapplied text of the JSON editors, keyed by editor identity
+    /// ("rule-<step>-<index>", "outputs-<step>", "raw-<step>"): the text
+    /// survives tab and step switches, valid text reaches the document
+    /// through the rule's live commit or the flush before a save, and text
+    /// that cannot be written blocks Save and Close while it exists
+    /// (review: typed input must never silently disappear).
+    @Published private(set) var pendingEditorTexts: [String: String] = [:]
+    /// The pending editor and field keys whose current text cannot be
+    /// written to the document (JSON editors and the numeric fields).
+    @Published private(set) var invalidPendingEditors: Set<String> = []
+
     private let manager: ConnectionManager
     /// Injectable so tests route requests through a mock protocol.
     private let networkSession: URLSession
@@ -164,13 +175,21 @@ final class TemplateEditorModel: ObservableObject {
         }
     }
 
-    /// `POST /api/templates/save`. On any failure the document and every
-    /// field keep their values; only `saveFailure` / `changedExternally`
-    /// change. An unchanged retry after a timeout reuses the request id.
-    /// Returns true on success.
+    /// `POST /api/templates/save`. Unapplied but valid editor text is
+    /// flushed into the document first, so the server receives what the
+    /// user typed; text that cannot be written keeps the save blocked (the
+    /// button is already disabled — the guard is belt and suspenders). On
+    /// any failure the document and every field keep their values; only
+    /// `saveFailure` / `changedExternally` change. An unchanged retry after
+    /// a timeout reuses the request id. Returns true on success.
     @discardableResult
     func save() async -> Bool {
         guard let repository = repository() else { return false }
+        flushPendingEditors()
+        guard invalidPendingEditors.isEmpty else {
+            saveFailure = "An editor holds text that is not valid JSON. Fix or clear it before saving."
+            return false
+        }
         saveRunning = true
         saveFailure = nil
         defer { saveRunning = false }
@@ -197,7 +216,7 @@ final class TemplateEditorModel: ObservableObject {
             let savedName: String
             let savedBody: JSONValue
             let savedCanvas: JSONValue?
-            if let responseBody = response.body {
+            if let responseBody = response.body, case .object = responseBody {
                 savedName = response.name ?? draftName
                 savedBody = responseBody
                 savedCanvas = response.canvas ?? originalCanvas
@@ -212,6 +231,10 @@ final class TemplateEditorModel: ObservableObject {
             initialBody = savedBody
             originalCanvas = savedCanvas
             original = TemplateOriginal(body: savedBody, canvas: savedCanvas ?? .null)
+            // The saved content is the new baseline; the editors' drafts
+            // were flushed into it (or are stale against it).
+            pendingEditorTexts = [:]
+            invalidPendingEditors = []
             saveFailure = nil
             return true
         } catch let error as PodiumAPIError {
@@ -340,6 +363,10 @@ final class TemplateEditorModel: ObservableObject {
             changedExternally = false
             pendingSave = nil
             pendingDelete = nil
+            // The server's content replaced the document; every editor
+            // draft was written against the old one.
+            pendingEditorTexts = [:]
+            invalidPendingEditors = []
             saveFailure = nil
             inUseReferences = []
         } catch {
@@ -352,6 +379,209 @@ final class TemplateEditorModel: ObservableObject {
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let credential = manager.credential(for: server)
         return SettingsRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 15, session: networkSession))
+    }
+
+    // MARK: - Pending editor text (design §4.3: 失败保留草稿)
+
+    func pendingEditorText(for key: String) -> String? {
+        pendingEditorTexts[key]
+    }
+
+    /// Stores one editor's current text. Rule conditions commit as they
+    /// are typed; the outputs and whole-step shapes commit on flush so the
+    /// text field is never rewritten under the typing cursor.
+    func setPendingEditorText(_ key: String, _ text: String) {
+        pendingEditorTexts[key] = text
+        if key.hasPrefix("rule-"), commitRuleCondition(key: key, text: text) {
+            pendingEditorTexts[key] = nil
+        }
+        refreshInvalidPendingEditors()
+    }
+
+    /// Registers or clears a numeric field's pending-validity flag: the
+    /// field reports invalid while its text cannot be parsed, and clears
+    /// when the text is fixed or the field goes away.
+    func setFieldValidity(_ key: String, _ invalid: Bool) {
+        if invalid {
+            invalidPendingEditors.insert(key)
+        } else {
+            invalidPendingEditors.remove(key)
+        }
+    }
+
+    /// Whether one stored editor text can currently be written to the
+    /// document. A rule key whose rule no longer exists drops its draft.
+    private func pendingEditorCommittable(key: String, text: String) -> Bool {
+        if key.hasPrefix("rule-") {
+            guard ruleIndex(of: key) != nil else { return false }
+            return Self.conditionIsCommittable(text)
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = TemplateEditorModel.parseJSON(trimmed) else { return false }
+        if key.hasPrefix("outputs-") {
+            if case .array = parsed { return true }
+            return false
+        }
+        if key.hasPrefix("raw-") {
+            if case .object = parsed { return true }
+            return false
+        }
+        return false
+    }
+
+    private func refreshInvalidPendingEditors() {
+        var invalid: Set<String> = []
+        for (key, text) in pendingEditorTexts {
+            if key.hasPrefix("rule-"), ruleIndex(of: key) == nil {
+                // The rule is gone; its unapplied draft has no target.
+                pendingEditorTexts[key] = nil
+                continue
+            }
+            if !pendingEditorCommittable(key: key, text: text) {
+                invalid.insert(key)
+            }
+        }
+        invalidPendingEditors = invalid
+    }
+
+    /// Commits one stored editor text if its shape can take it. Returns
+    /// whether the text was written (and the draft cleared).
+    @discardableResult
+    func flushPendingEditor(_ key: String) -> Bool {
+        guard let text = pendingEditorTexts[key] else { return true }
+        var committed = false
+        if key.hasPrefix("rule-") {
+            committed = commitRuleCondition(key: key, text: text)
+        } else if key.hasPrefix("outputs-") {
+            let stepID = String(key.dropFirst("outputs-".count))
+            if let parsed = TemplateEditorModel.parseJSON(text),
+               case .array = parsed, step(stepID) != nil {
+                setStepField(stepID, "outputs", to: parsed)
+                committed = true
+            }
+        } else if key.hasPrefix("raw-") {
+            let stepID = String(key.dropFirst("raw-".count))
+            if let parsed = TemplateEditorModel.parseJSON(text),
+               case .object(let map) = parsed,
+               var stepsMap = body.objectValue?["steps"]?.objectValue,
+               stepsMap[stepID] != nil {
+                stepsMap[stepID] = .object(map)
+                setTemplateField("steps", to: .object(stepsMap))
+                committed = true
+            }
+        }
+        if committed {
+            pendingEditorTexts[key] = nil
+        }
+        refreshInvalidPendingEditors()
+        return committed
+    }
+
+    /// Commits every stored editor text its shape can take, so a save
+    /// sends what the user typed. Text that cannot be written stays stored
+    /// and keeps the Save guard on.
+    func flushPendingEditors() {
+        for key in pendingEditorTexts.keys.sorted() {
+            flushPendingEditor(key)
+        }
+    }
+
+    /// Writes one rule condition. Returns false when the rule is gone or
+    /// the text cannot be written — the text then stays pending.
+    private func commitRuleCondition(key: String, text: String) -> Bool {
+        guard let index = ruleIndex(of: key) else { return false }
+        let stepID = ruleStepID(of: key)
+        var rules = routingRules(stepID)
+        guard index < rules.count else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var map = rules[index].objectValue ?? [:]
+        if trimmed.isEmpty {
+            // Empty clears an explicit condition ("otherwise" semantics).
+            map.removeValue(forKey: "when")
+        } else if trimmed == "otherwise" || trimmed == "true" || trimmed == "false" {
+            map["when"] = trimmed == "otherwise"
+                ? .string("otherwise")
+                : .bool(trimmed == "true")
+        } else if let parsed = TemplateEditorModel.parseJSON(trimmed) {
+            map["when"] = parsed
+        } else {
+            return false
+        }
+        rules[index] = .object(map)
+        setRoutingRules(stepID, rules: rules)
+        return true
+    }
+
+    /// A rule condition is writable when it is empty (clears the
+    /// condition), a bare keyword, or valid JSON.
+    static func conditionIsCommittable(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "otherwise" || trimmed == "true" || trimmed == "false" {
+            return true
+        }
+        return parseJSON(trimmed) != nil
+    }
+
+    /// The rule index encoded in a pending editor key ("rule-<step>-<n>",
+    /// where the step id itself may carry dashes — only the trailing number
+    /// is the index). nil when the index does not point at a live rule.
+    private func ruleIndex(of key: String) -> Int? {
+        guard key.hasPrefix("rule-") else { return nil }
+        let remainder = key.dropFirst("rule-".count)
+        guard let lastDash = remainder.lastIndex(of: "-"),
+              let index = Int(remainder[remainder.index(after: lastDash)...]) else {
+            return nil
+        }
+        let stepID = String(remainder[..<lastDash])
+        return routingRules(stepID).count > index ? index : nil
+    }
+
+    /// The step id encoded in a pending editor key.
+    private func ruleStepID(of key: String) -> String {
+        let remainder = key.dropFirst("rule-".count)
+        guard let lastDash = remainder.lastIndex(of: "-") else {
+            return String(remainder)
+        }
+        return String(remainder[..<lastDash])
+    }
+
+    /// Deletes one routing rule and moves the step's pending condition
+    /// texts with their rules, so a draft follows its rule instead of
+    /// landing on a shifted neighbor.
+    func deleteRoutingRule(stepID: String, index: Int) {
+        var rules = routingRules(stepID)
+        guard index < rules.count else { return }
+        rules.remove(at: index)
+        setRoutingRules(stepID, rules: rules)
+        let prefix = "rule-\(stepID)-"
+        var shifted: [String: String] = [:]
+        for (key, text) in pendingEditorTexts where key.hasPrefix(prefix) {
+            guard let number = Int(key.dropFirst(prefix.count)) else { continue }
+            if number == index {
+                continue // the deleted rule's draft goes with it
+            }
+            let target = number > index ? number - 1 : number
+            if target < rules.count {
+                shifted["\(prefix)\(target)"] = text
+            }
+        }
+        for key in pendingEditorTexts.keys where key.hasPrefix(prefix) {
+            pendingEditorTexts[key] = nil
+        }
+        for (key, text) in shifted {
+            pendingEditorTexts[key] = text
+        }
+        refreshInvalidPendingEditors()
+    }
+
+    /// Drops the pending editor drafts of one step (its editors are gone).
+    private func dropPendingEditors(ofStep stepID: String) {
+        pendingEditorTexts["raw-\(stepID)"] = nil
+        pendingEditorTexts["outputs-\(stepID)"] = nil
+        for key in pendingEditorTexts.keys where key.hasPrefix("rule-\(stepID)-") {
+            pendingEditorTexts[key] = nil
+        }
+        refreshInvalidPendingEditors()
     }
 }
 
@@ -461,11 +691,13 @@ extension TemplateEditorModel {
 
     /// Deletes a step. References (entry, routing targets, extra inputs)
     /// are left for the server validation to report — the client repeats no
-    /// validation rule (design §二.4).
+    /// validation rule (design §二.4). The step's pending editor drafts go
+    /// with it.
     func removeStep(_ stepID: String) {
         guard var stepsMap = body.objectValue?["steps"]?.objectValue else { return }
         stepsMap.removeValue(forKey: stepID)
         setTemplateField("steps", to: .object(stepsMap))
+        dropPendingEditors(ofStep: stepID)
     }
 
     /// The routing rules of one step, in declared order.

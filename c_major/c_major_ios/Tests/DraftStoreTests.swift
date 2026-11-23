@@ -48,6 +48,40 @@ final class DraftStoreTests: XCTestCase {
         )
     }
 
+    /// A blocked attachment removal makes clearAll throw after the drafts
+    /// cleared: the leftover files are reported instead of reading as
+    /// success (review round 3 — the try? swallowed the failure).
+    func testClearAllThrowsWhenAttachmentRemovalFails() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "has attachment"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        // Seed one attachment file so the attachments root exists.
+        let root = store.attachmentsRootDirectory
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let attachmentFile = root.appendingPathComponent("leftover.bin")
+        try Data("bytes".utf8).write(to: attachmentFile)
+
+        // Take the attachments root's write permission away: removing the
+        // tree fails while everything else stays reachable.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        }
+
+        XCTAssertThrowsError(try store.clearAll()) { error in
+            guard case DraftStore.DraftStoreError.attachmentRemovalFailed = error else {
+                XCTFail("expected attachmentRemovalFailed, got \(error)")
+                return
+            }
+        }
+        XCTAssertTrue(store.drafts.isEmpty, "the drafts cleared before the attachment removal failed")
+        XCTAssertTrue(
+            (try? attachmentFile.checkResourceIsReachable()) == true,
+            "the leftover attachment file stays on this device and is reported"
+        )
+    }
+
     func testSaveAndReloadAcrossInstances() throws {
         let serverID = UUID()
         var draft = Draft()

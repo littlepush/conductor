@@ -433,6 +433,120 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertFalse(RuleRow.continueEnabled(nil))
     }
 
+    // MARK: - Pending editor text (review round 3)
+
+    /// A save flushes valid-but-unapplied editor text into the document,
+    /// so the server receives what the user typed even without Apply.
+    func testSaveFlushesUnappliedValidEditorText() async throws {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "current": true, "warnings": []}"#
+        )
+        // Note: the response carries no template content, so the save
+        // keeps the local write as the baseline; the sent body is what
+        // this test pins.
+        model.setPendingEditorText(
+            "outputs-prepare",
+            #"[{"name": "out", "format": {"type": "string"}, "consume": "once"}]"#
+        )
+        XCTAssertNil(model.step("prepare")?.objectValue?["outputs"], "outputs commits on flush, not while typing")
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(
+            model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 1,
+            "the flush reached the document before the save"
+        )
+        XCTAssertNil(model.pendingEditorText(for: "outputs-prepare"), "committed text leaves the store")
+        let sent = try recordedBody(MockURLProtocol.recordedRequests.first)
+        let sentBody = sent["body"] as? [String: Any]
+        let steps = sentBody?["steps"] as? [String: Any]
+        let prepare = steps?["prepare"] as? [String: Any]
+        XCTAssertNotNil(prepare?["outputs"], "the sent body carries the flushed outputs")
+    }
+
+    /// Unwritable editor text blocks the save, keeps its guard and stays
+    /// stored — switching tabs or steps never silently drops it.
+    func testInvalidPendingTextBlocksSaveAndSurvives() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { _ in
+            XCTFail("the save must be refused before any request")
+            let response = HTTPURLResponse(url: URL(string: "http://x")!, statusCode: 500, httpVersion: nil, headerFields: [:])!
+            return (response, Data())
+        }
+        model.setPendingEditorText("raw-prepare", "{not json")
+        XCTAssertTrue(model.invalidPendingEditors.contains("raw-prepare"))
+        let saved = await model.save()
+        XCTAssertFalse(saved)
+        XCTAssertNotNil(model.saveFailure)
+        XCTAssertEqual(model.pendingEditorText(for: "raw-prepare"), "{not json", "the draft survives the refused save")
+        XCTAssertTrue(model.invalidPendingEditors.contains("raw-prepare"))
+    }
+
+    /// A rule condition commits as it is typed through the same store.
+    func testRuleConditionLiveCommitThroughTheStore() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText("rule-prepare-0", #"["review_verdict = revise"]"#)
+        XCTAssertEqual(
+            model.routingRules("prepare").first?.objectValue?["when"]?.arrayValue?.count, 1,
+            "a writable condition reaches the rule immediately"
+        )
+        XCTAssertNil(model.pendingEditorText(for: "rule-prepare-0"))
+        XCTAssertTrue(model.invalidPendingEditors.isEmpty)
+
+        // An unwritable condition stays stored and flagged.
+        model.setPendingEditorText("rule-prepare-0", "{oops")
+        XCTAssertEqual(model.pendingEditorText(for: "rule-prepare-0"), "{oops")
+        XCTAssertTrue(model.invalidPendingEditors.contains("rule-prepare-0"))
+    }
+
+    /// Deleting a rule moves its neighbors' pending drafts with them, so a
+    /// draft never lands on a shifted rule.
+    func testDeleteRoutingRuleShiftsPendingDrafts() {
+        let model = makeModel(record: makeRecord())
+        var rules = model.routingRules("prepare")
+        rules.append(.object(["when": .bool(true), "to": .string("end")]))
+        model.setRoutingRules("prepare", rules: rules)
+        model.setPendingEditorText("rule-prepare-1", "{draft for rule 2")
+
+        model.deleteRoutingRule(stepID: "prepare", index: 0)
+        XCTAssertEqual(model.routingRules("prepare").count, 1)
+        XCTAssertNil(model.pendingEditorText(for: "rule-prepare-1"))
+        XCTAssertEqual(
+            model.pendingEditorText(for: "rule-prepare-0"), "{draft for rule 2",
+            "the draft follows its rule to the shifted index"
+        )
+    }
+
+    /// A numeric field's unparsable text blocks the save and the close
+    /// guard until cleared (review: invalid numbers must not be silently
+    /// ignored).
+    func testInvalidNumberFieldBlocksSave() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = { _ in
+            XCTFail("the save must be refused before any request")
+            let response = HTTPURLResponse(url: URL(string: "http://x")!, statusCode: 500, httpVersion: nil, headerFields: [:])!
+            return (response, Data())
+        }
+        model.setFieldValidity("num-template-timeout_seconds", true)
+        let saved = await model.save()
+        XCTAssertFalse(saved)
+        XCTAssertNotNil(model.saveFailure)
+
+        // Fixing the field releases the guard and the save goes through.
+        model.setFieldValidity("num-template-timeout_seconds", false)
+        XCTAssertFalse(model.invalidPendingEditors.contains("num-template-timeout_seconds"))
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "current": true, "warnings": []}"#
+        )
+        let savedAgain = await model.save()
+        XCTAssertTrue(savedAgain)
+        XCTAssertNil(model.saveFailure)
+    }
+
     /// The explicit reload replaces the local document with the server's
     /// current content and clears the conflict state (design §4.3: the
     /// reload is the user's action, nothing overwrites input before it).

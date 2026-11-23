@@ -16,11 +16,14 @@ import Foundation
 final class DraftStore: ObservableObject {
     enum DraftStoreError: LocalizedError {
         case persistenceFailed(String)
+        case attachmentRemovalFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .persistenceFailed(let reason):
                 return "Saving the draft on this device failed: \(reason)"
+            case .attachmentRemovalFailed(let reason):
+                return "The attachment files could not be removed from this device: \(reason)"
             }
         }
     }
@@ -169,16 +172,21 @@ final class DraftStore: ObservableObject {
     var fileLocation: URL { fileURL }
 
     /// Deletes every draft and every attachment file (Storage page's
-    /// "clear all drafts" action). Throws when the persisted file cannot be
-    /// rewritten: the drafts stay visible, nothing is deleted, and the
-    /// caller reports the failure instead of a cleared state. Connection
-    /// records and credentials are untouched — they belong to the
-    /// connection store.
+    /// "clear all drafts" action). Throws when either step fails so the
+    /// caller reports it instead of a cleared state: a failed file write
+    /// leaves the drafts visible, and a failed attachment removal leaves
+    /// the files on this device (review: leftovers never read as success).
+    /// Connection records and credentials are untouched — they belong to
+    /// the connection store.
     func clearAll() throws {
         let updated: [String: Draft] = [:]
         try persist(updated)
         drafts = updated
-        try? FileManager.default.removeItem(at: attachmentsRoot)
+        do {
+            try FileManager.default.removeItem(at: attachmentsRoot)
+        } catch {
+            throw DraftStoreError.attachmentRemovalFailed(error.localizedDescription)
+        }
     }
 
     private func attachmentDirectory(serverID: UUID, sessionKey: String) -> URL {

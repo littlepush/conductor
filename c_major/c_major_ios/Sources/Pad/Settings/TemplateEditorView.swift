@@ -24,11 +24,6 @@ struct TemplateEditorView: View {
     /// Raised from Close when the template has unsaved edits (design: a
     /// close with unsaved input asks first).
     @State private var confirmingDiscard = false
-    /// The JSON editors (rule conditions, outputs, whole-step JSON) report
-    /// here while their text cannot be written to the document. While any
-    /// entry exists, Save is blocked with the reason shown and Close asks
-    /// for confirmation — typed input can never be silently lost.
-    @State private var invalidPendingEditors: Set<String> = []
 
     init(
         manager: ConnectionManager,
@@ -61,7 +56,7 @@ struct TemplateEditorView: View {
         // the template is dirty — or an editor still holds unwritable
         // text — the sheet's swipe-down dismissal is off, so the gesture
         // cannot skip the discard confirmation.
-        .interactiveDismissDisabled(model.isDirty || !invalidPendingEditors.isEmpty || showingDeleteConfirmation)
+        .interactiveDismissDisabled(model.isDirty || !model.invalidPendingEditors.isEmpty || showingDeleteConfirmation)
         .confirmationDialog(
             "Discard changes to “\(model.draftName)”?",
             isPresented: $confirmingDiscard,
@@ -72,7 +67,7 @@ struct TemplateEditorView: View {
             }
             Button("Keep editing", role: .cancel) {}
         } message: {
-            Text(invalidPendingEditors.isEmpty
+            Text(model.invalidPendingEditors.isEmpty
                 ? "The template has not been saved. Closing now loses the edits."
                 : "The template has unsaved edits and an editor holds text that is not valid JSON. Closing now loses both.")
         }
@@ -103,7 +98,7 @@ struct TemplateEditorView: View {
     /// holding unwritable text — ask for confirmation first; a clean editor
     /// (or a saved one) closes directly.
     private func closeEditor() {
-        if model.isDirty || !invalidPendingEditors.isEmpty {
+        if model.isDirty || !model.invalidPendingEditors.isEmpty {
             confirmingDiscard = true
         } else {
             onDone()
@@ -211,17 +206,7 @@ struct TemplateEditorView: View {
                     TemplateInspector(model: model)
                 case .step(let stepID):
                     if model.step(stepID) != nil {
-                        StepInspector(
-                            model: model,
-                            stepID: stepID,
-                            onPendingValidityChange: { key, invalid in
-                                if invalid {
-                                    invalidPendingEditors.insert(key)
-                                } else {
-                                    invalidPendingEditors.remove(key)
-                                }
-                            }
-                        )
+                        StepInspector(model: model, stepID: stepID)
                     } else {
                         Text("This step was removed.")
                             .font(.system(size: 13))
@@ -239,7 +224,7 @@ struct TemplateEditorView: View {
     @ViewBuilder
     private var banners: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !invalidPendingEditors.isEmpty {
+            if !model.invalidPendingEditors.isEmpty {
                 GlassErrorBanner(
                     title: "An editor holds text that is not valid JSON.",
                     detail: "Fix or clear the highlighted editor before saving. Your text is kept until then."
@@ -330,7 +315,7 @@ struct TemplateEditorView: View {
                         }
                     }
                 }
-                .disabled(model.saveRunning || !invalidPendingEditors.isEmpty)
+                .disabled(model.saveRunning || !model.invalidPendingEditors.isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
@@ -442,12 +427,16 @@ struct TemplateInspector: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-timeout_seconds",
                     title: "Timeout seconds",
                     text: model.templateNumber("timeout_seconds").map { String(format: "%g", $0) } ?? ""
                 ) {
                     model.setTemplateNumber("timeout_seconds", fromText: $0)
                 }
                 GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-max_parallel",
                     title: "Max parallel jobs",
                     text: model.templateNumber("max_parallel").map { String(format: "%g", $0) } ?? ""
                 ) {
@@ -456,6 +445,8 @@ struct TemplateInspector: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-max_resume_depth",
                     title: "Max resume depth",
                     text: model.templateNumber("max_resume_depth").map { String(format: "%g", $0) } ?? ""
                 ) {
@@ -550,17 +541,35 @@ private struct AddDeclaredInput: View {
 
 /// A numeric field in the Glass container. Every change writes through to
 /// the model (the setters keep the previous value for non-numeric text),
-/// so a save or a close can never lose a number the user typed without
-/// pressing return.
+/// and text that cannot be parsed is reported as pending-invalid so it
+/// blocks Save and Close instead of being silently ignored.
 struct GlassNumberField: View {
+    @ObservedObject var model: TemplateEditorModel
+    /// This field's identity in the model's pending-invalid registry.
+    let validityKey: String
     let title: String
     @State var text: String
     let onCommit: (String) -> Void
 
-    init(title: String, text: String, onCommit: @escaping (String) -> Void) {
+    init(
+        model: TemplateEditorModel,
+        validityKey: String,
+        title: String,
+        text: String,
+        onCommit: @escaping (String) -> Void
+    ) {
+        self.model = model
+        self.validityKey = validityKey
         self.title = title
         _text = State(initialValue: text)
         self.onCommit = onCommit
+    }
+
+    /// Whether the current text is writable: empty clears the field, so it
+    /// counts as writable too.
+    private var textIsWritable: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty || Double(trimmed) != nil
     }
 
     var body: some View {
@@ -569,7 +578,15 @@ struct GlassNumberField: View {
                 .font(.system(size: 14, design: .monospaced))
                 .textFieldStyle(.plain)
                 .onSubmit { onCommit(text) }
-                .onChange(of: text) { onCommit($0) }
+                .onChange(of: text) { newValue in
+                    onCommit(newValue)
+                    model.setFieldValidity(validityKey, !textIsWritable)
+                }
+        }
+        .onDisappear {
+            // The field is gone: its draft cannot survive anywhere, so it
+            // must not keep blocking.
+            model.setFieldValidity(validityKey, false)
         }
     }
 }
@@ -580,8 +597,6 @@ struct GlassNumberField: View {
 struct StepInspector: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
-    /// Forwards the JSON editors' pending-validity reports to the shell.
-    let onPendingValidityChange: (_ key: String, _ invalid: Bool) -> Void
 
     enum Tab: String, CaseIterable, Identifiable {
         case basic = "Basic"
@@ -679,6 +694,8 @@ struct StepInspector: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 GlassNumberField(
+                    model: model,
+                    validityKey: "num-step-\(stepID)-timeout_seconds",
                     title: "Timeout seconds",
                     text: model.stepNumber(stepID, "timeout_seconds").map { String(format: "%g", $0) } ?? ""
                 ) {
@@ -761,7 +778,7 @@ struct StepInspector: View {
                 }
                 .labelsHidden()
             }
-            OutputsEditor(model: model, stepID: stepID, onPendingValidityChange: onPendingValidityChange)
+            OutputsEditor(model: model, stepID: stepID)
         }
     }
 
@@ -782,8 +799,7 @@ struct StepInspector: View {
                     model: model,
                     stepID: stepID,
                     index: index,
-                    targets: targets,
-                    onPendingValidityChange: onPendingValidityChange
+                    targets: targets
                 )
             }
             GlassPillButton(title: "Add rule", systemImage: "plus") {
@@ -802,7 +818,7 @@ struct StepInspector: View {
     // MARK: Advanced (settings/12)
 
     private var advanced: some View {
-        RawJSONStepEditor(model: model, stepID: stepID, onPendingValidityChange: onPendingValidityChange)
+        RawJSONStepEditor(model: model, stepID: stepID)
     }
 }
 
@@ -814,16 +830,12 @@ struct RuleRow: View {
     let stepID: String
     let index: Int
     let targets: [String]
-    /// Reports this row's pending-editor state to the editor shell: true
-    /// while the condition box holds text that cannot be written to the
-    /// rule (the shell then guards Save and Close), false once the text is
-    /// committed or gone.
-    let onPendingValidityChange: (_ key: String, _ invalid: Bool) -> Void
 
     @State private var whenText: String = ""
     @State private var parseFailed = false
 
-    /// The identity this row reports its pending state under.
+    /// The identity of this row's condition text in the model's pending
+    /// store — the text survives tab and step switches there.
     private var validityKey: String { "rule-\(stepID)-\(index)" }
 
     /// The rule's `continue` flag. The wire shape is a boolean
@@ -876,10 +888,7 @@ struct RuleRow: View {
                 .toggleStyle(.switch)
                 .font(.system(size: 12.5))
                 Button {
-                    var rules = model.routingRules(stepID)
-                    guard index < rules.count else { return }
-                    rules.remove(at: index)
-                    model.setRoutingRules(stepID, rules: rules)
+                    model.deleteRoutingRule(stepID: stepID, index: index)
                 } label: {
                     Image(systemName: "trash")
                         .foregroundStyle(palette.color(.err))
@@ -890,7 +899,7 @@ struct RuleRow: View {
             GlassField(title: "Condition", monospaced: true) {
                 TextField("true | otherwise | [condition, …] (JSON)", text: $whenText)
                     .textFieldStyle(.plain)
-                    .onSubmit { applyWhen(silent: false) }
+                    .onSubmit { storeCondition(showInlineError: true) }
             }
             if parseFailed {
                 Text("This is not valid JSON — the rule keeps its previous value.")
@@ -908,67 +917,32 @@ struct RuleRow: View {
         }
         .onChange(of: whenText) { _ in
             // Live commit: a valid condition reaches the rule as it is
-            // typed, so saving or leaving the editor never drops it. An
-            // invalid draft stays in the box and is reported to the shell.
-            applyWhen(silent: true)
-        }
-        .onDisappear {
-            // The row is gone (step switch, rule removal): its pending
-            // state no longer exists.
-            onPendingValidityChange(validityKey, false)
+            // typed; an invalid draft stays in the box, is stored on the
+            // model and keeps the Save guard on.
+            storeCondition(showInlineError: false)
         }
     }
 
     private func loadRule() {
         let rule = model.routingRules(stepID)[safe: index]
         let when = rule?.objectValue?["when"]
-        whenText = when == nil ? "" : TemplateEditorModel.prettyText(when!)
+        // The pending draft (if any) belongs to this row's text.
+        whenText = model.pendingEditorText(for: validityKey)
+            ?? (when == nil ? "" : TemplateEditorModel.prettyText(when!))
         parseFailed = false
-        onPendingValidityChange(validityKey, false)
     }
 
-    /// Writes the condition box into the rule. `silent` runs from live
-    /// typing: a failure only reports the pending state upward, without
+    /// Hands the condition text to the model. A writable text commits into
+    /// the rule immediately (the model clears the stored draft); an
+    /// unwritable text stays stored. `showInlineError` runs from the
+    /// explicit submit — live typing only feeds the shell's guard, without
     /// flashing the error line at every keystroke.
-    private func applyWhen(silent: Bool) {
-        let trimmed = whenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            // "otherwise" semantics: empty text clears an explicit when.
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map.removeValue(forKey: "when")
-                return .object(map)
-            }
+    private func storeCondition(showInlineError: Bool) {
+        model.setPendingEditorText(validityKey, whenText)
+        if showInlineError {
+            parseFailed = model.invalidPendingEditors.contains(validityKey)
+        } else if !model.invalidPendingEditors.contains(validityKey) {
             parseFailed = false
-            onPendingValidityChange(validityKey, false)
-            return
-        }
-        // Bare keywords pass through; anything else must parse as JSON.
-        if trimmed == "otherwise" || trimmed == "true" || trimmed == "false" {
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map["when"] = trimmed == "otherwise"
-                    ? .string("otherwise")
-                    : .bool(trimmed == "true")
-                return .object(map)
-            }
-            parseFailed = false
-            onPendingValidityChange(validityKey, false)
-            return
-        }
-        if let parsed = TemplateEditorModel.parseJSON(trimmed) {
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map["when"] = parsed
-                return .object(map)
-            }
-            parseFailed = false
-            onPendingValidityChange(validityKey, false)
-        } else {
-            if !silent {
-                parseFailed = true
-            }
-            onPendingValidityChange(validityKey, true)
         }
     }
 
@@ -1022,24 +996,19 @@ struct AddExtraInput: View {
 
 /// The outputs list as a raw JSON editor with Apply — the entry shape
 /// (name / format / update_mode / consume) is the server's DSL, so the
-/// client edits the JSON and the server validates it. Unapplied but valid
-/// text commits when the editor goes away; invalid text is reported to the
-/// shell, which guards Save and Close while it exists.
+/// client edits the JSON and the server validates it. The text lives in
+/// the model's pending store (it survives tab and step switches); a save
+/// flushes it into the document, and text that cannot be written keeps
+/// the Save guard on.
 struct OutputsEditor: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
-    let onPendingValidityChange: (_ key: String, _ invalid: Bool) -> Void
 
     private let validityKey: String
 
-    init(
-        model: TemplateEditorModel,
-        stepID: String,
-        onPendingValidityChange: @escaping (_ key: String, _ invalid: Bool) -> Void
-    ) {
+    init(model: TemplateEditorModel, stepID: String) {
         self.model = model
         self.stepID = stepID
-        self.onPendingValidityChange = onPendingValidityChange
         self.validityKey = "outputs-\(stepID)"
     }
 
@@ -1089,59 +1058,29 @@ struct OutputsEditor: View {
             load()
         }
         .onChange(of: text) { _ in
-            reportValidity()
-        }
-        .onDisappear {
-            // Commit whatever is commitable before this editor goes away
-            // (tab switch, step switch) so unapplied but valid JSON is not
-            // dropped; then the pending state no longer exists.
-            commitIfValid()
-            onPendingValidityChange(validityKey, false)
+            // The text lands in the model's pending store: it survives
+            // tab switches, a save flushes it, and an unwritable text
+            // keeps the Save guard on.
+            model.setPendingEditorText(validityKey, text)
         }
     }
 
     private func load() {
         let outputs = model.step(stepID)?.objectValue?["outputs"] ?? .array([])
-        text = TemplateEditorModel.prettyText(outputs)
+        text = model.pendingEditorText(for: validityKey)
+            ?? TemplateEditorModel.prettyText(outputs)
         loaded = true
-        parseFailed = false
-        onPendingValidityChange(validityKey, false)
-    }
-
-    /// Whether the box currently holds text the model can take.
-    private var parseableAsList: Bool {
-        guard let parsed = TemplateEditorModel.parseJSON(text),
-              case .array = parsed else {
-            return false
-        }
-        return true
-    }
-
-    private func reportValidity() {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        onPendingValidityChange(validityKey, hasText && !parseableAsList)
-    }
-
-    private func commitIfValid() {
-        guard parseableAsList else { return }
-        if let parsed = TemplateEditorModel.parseJSON(text) {
-            model.setStepField(stepID, "outputs", to: parsed)
-        }
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
     }
 
     private func apply() {
-        guard let parsed = TemplateEditorModel.parseJSON(text) else {
-            parseFailed = true
-            onPendingValidityChange(validityKey, true)
-            return
-        }
-        if case .array = parsed {
-            model.setStepField(stepID, "outputs", to: parsed)
-            parseFailed = false
+        // The single-key flush: a writable text commits into the document,
+        // an unwritable one stays stored and shows the inline reason.
+        model.setPendingEditorText(validityKey, text)
+        model.flushPendingEditor(validityKey)
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
+        if !parseFailed {
             load()
-        } else {
-            parseFailed = true
-            onPendingValidityChange(validityKey, true)
         }
     }
 
@@ -1149,25 +1088,19 @@ struct OutputsEditor: View {
 }
 
 /// The whole-step raw JSON editor with the line-number gutter
-/// (settings/12): parse failures keep the text; a successful apply
-/// refreshes the structured tabs. Valid unapplied text commits when the
-/// editor goes away; invalid text is reported to the shell's Save/Close
-/// guard.
+/// (settings/12): parse failures keep the text. The text lives in the
+/// model's pending store (it survives tab and step switches); a save
+/// flushes it into the document, and text that cannot be written keeps
+/// the Save guard on.
 struct RawJSONStepEditor: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
-    let onPendingValidityChange: (_ key: String, _ invalid: Bool) -> Void
 
     private let validityKey: String
 
-    init(
-        model: TemplateEditorModel,
-        stepID: String,
-        onPendingValidityChange: @escaping (_ key: String, _ invalid: Bool) -> Void
-    ) {
+    init(model: TemplateEditorModel, stepID: String) {
         self.model = model
         self.stepID = stepID
-        self.onPendingValidityChange = onPendingValidityChange
         self.validityKey = "raw-\(stepID)"
     }
 
@@ -1221,58 +1154,30 @@ struct RawJSONStepEditor: View {
             load()
         }
         .onChange(of: text) { _ in
-            reportValidity()
-        }
-        .onDisappear {
-            commitIfValid()
-            onPendingValidityChange(validityKey, false)
+            // The text lands in the model's pending store: it survives
+            // tab switches, a save flushes it, and an unwritable text
+            // keeps the Save guard on.
+            model.setPendingEditorText(validityKey, text)
         }
     }
 
     private func load() {
         guard let step = model.step(stepID) else { return }
-        text = TemplateEditorModel.prettyText(step)
+        text = model.pendingEditorText(for: validityKey)
+            ?? TemplateEditorModel.prettyText(step)
         loaded = true
-        parseFailed = false
-        onPendingValidityChange(validityKey, false)
-    }
-
-    /// Whether the box currently holds an object the step can take.
-    private var parseableAsObject: Bool {
-        guard let parsed = TemplateEditorModel.parseJSON(text),
-              case .object = parsed else {
-            return false
-        }
-        return true
-    }
-
-    private func reportValidity() {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        onPendingValidityChange(validityKey, hasText && !parseableAsObject)
-    }
-
-    private func commitIfValid() {
-        guard parseableAsObject, let parsed = TemplateEditorModel.parseJSON(text),
-              case .object(let map) = parsed else {
-            return
-        }
-        guard var stepsMap = model.body.objectValue?["steps"]?.objectValue else { return }
-        stepsMap[stepID] = .object(map)
-        model.setTemplateField("steps", to: .object(stepsMap))
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
     }
 
     private func apply() {
-        guard let parsed = TemplateEditorModel.parseJSON(text),
-              case .object(let map) = parsed else {
-            parseFailed = true
-            onPendingValidityChange(validityKey, true)
-            return
+        // The single-key flush: a writable text commits into the document,
+        // an unwritable one stays stored and shows the inline reason.
+        model.setPendingEditorText(validityKey, text)
+        model.flushPendingEditor(validityKey)
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
+        if !parseFailed {
+            load()
         }
-        guard var stepsMap = model.body.objectValue?["steps"]?.objectValue else { return }
-        stepsMap[stepID] = .object(map)
-        model.setTemplateField("steps", to: .object(stepsMap))
-        parseFailed = false
-        load()
     }
 }
 
