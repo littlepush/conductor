@@ -35,6 +35,8 @@ KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 # 扩展配置统一管理（api.md §17–§21）：技能包 / staging 目录管理 + 同步编排
 KEY_EXTENSIONS: web.AppKey = web.AppKey("podium.extensions", object)
 KEY_PROVISIONING: web.AppKey = web.AppKey("podium.provisioning", object)
+# The optional conductor-service integration (remote access): manager + tunnel
+KEY_REMOTE: web.AppKey = web.AppKey("podium.remote", object)
 
 # The active WebSocket connection registries: shutdown walks them to close every
 # connection; each handler adds itself once ws.prepare() succeeds and removes itself

@@ -13,6 +13,8 @@ final class StatusPoller {
     @Published private(set) var stats: StatsSnapshot?
     /// 最新的在途任务列表
     @Published private(set) var tasks: [ActiveTask] = []
+    /// 最新的 conductor 账号状态（nil = 还没取到；菜单状态行与设置窗口远程区块消费这里）
+    @Published private(set) var account: ConductorAccountSnapshot?
 
     /// 等待人工输入出现上升沿（0 → 大于 0）时的回调，参数为当前等待中的任务
     var onWaitingHuman: (([ActiveTask]) -> Void)?
@@ -57,7 +59,10 @@ final class StatusPoller {
 
             let statsTimer = DispatchSource.makeTimerSource(queue: self.queue)
             statsTimer.schedule(deadline: .now() + 1.0, repeating: self.statsInterval)
-            statsTimer.setEventHandler { [weak self] in self?.pollStats() }
+            statsTimer.setEventHandler { [weak self] in
+                self?.pollStats()
+                self?.pollAccount()
+            }
             statsTimer.resume()
             self.statsTimer = statsTimer
         }
@@ -77,6 +82,13 @@ final class StatusPoller {
     func resetTracking() {
         queue.async { [weak self] in
             self?.tracker.reset()
+        }
+    }
+
+    /// 立即取一次账号状态（打开设置窗口时调用，远程区块不等下一个轮询周期）
+    func pollAccountNow() {
+        queue.async { [weak self] in
+            self?.pollAccount()
         }
     }
 
@@ -129,6 +141,18 @@ final class StatusPoller {
             }
         case .failure:
             break // 离线 / 形态不符 / 401：保留旧数据，统计行显示「—」
+        }
+    }
+
+    private func pollAccount() {
+        let settings = settingsProvider()
+        switch client.fetchAccount(host: settings.host, port: settings.port, settings: settings) {
+        case .success(let snapshot):
+            publishMain { [weak self] in
+                self?.account = snapshot
+            }
+        case .failure:
+            break // 离线 / 401：保留旧值；菜单已说明 podium 不在线的原因
         }
     }
 

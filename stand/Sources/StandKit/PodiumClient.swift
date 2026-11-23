@@ -174,6 +174,39 @@ public struct WaitingHumanTracker: Equatable {
     }
 }
 
+/// GET /api/conductor/account 应答（api.md 账号状态本机接口）：
+/// stand 菜单的 Conductor 状态行、Sign in / Sign out 与设置窗口的远程开关都从这里取。
+public struct ConductorAccountSnapshot: Decodable, Equatable {
+    public let remoteEnabled: Bool
+    public let conductorUrl: String?
+    public let accountEmail: String?
+    public let serviceId: String?
+    /// disabled / login_required / connected / disconnected
+    public let connectionStatus: String
+
+    enum CodingKeys: String, CodingKey {
+        case remoteEnabled = "remote_enabled"
+        case conductorUrl = "conductor_url"
+        case accountEmail = "account_email"
+        case serviceId = "service_id"
+        case connectionStatus = "connection_status"
+    }
+}
+
+/// POST /api/conductor/account/login 的 201 应答：stand 拿到 verification_url
+/// 后用浏览器打开授权页（登录状态不自动启用远程连接）。
+public struct LoginStart: Decodable, Equatable {
+    public let verificationUrl: String
+    public let userCode: String
+    public let expiresAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case verificationUrl = "verification_url"
+        case userCode = "user_code"
+        case expiresAt = "expires_at"
+    }
+}
+
 /// podium HTTP 客户端：/api/stats 与 /api/sessions 两个只读端点的轮询取数。
 /// 同步阻塞返回（信号量），调用方在后台队列使用；取数失败按错误类型区分，
 /// 401 单独上报——只观察模式下凭证不匹配要降级展示而不是报错弹窗。
@@ -187,12 +220,29 @@ public struct PodiumClient {
         case badResponse
     }
 
+    /// 变更类请求（PUT / POST / DELETE）的错误：除连接与鉴权外，把
+    /// podium 的 4xx 业务信息带出来给设置窗口回显。
+    public enum CommandError: Swift.Error, Equatable {
+        case unreachable
+        case unauthorized
+        /// podium 拒绝（400 / 404 / 409 / 503 等），message 为 uniform error shape 的说明
+        case denied(String)
+    }
+
     /// 一次 HTTP GET 的实现，测试时注入假实现避免真实网络；
     /// 返回 (状态码, 响应体)，网络失败返回 nil
     public var fetch: (URL, [String: String]) -> (status: Int, data: Data)?
 
-    public init(fetch: @escaping (URL, [String: String]) -> (status: Int, data: Data)? = PodiumClient.defaultFetch) {
+    /// 一次变更类 HTTP 请求（PUT / POST / DELETE）的实现，测试时注入假实现；
+    /// 返回 (状态码, 响应体)，网络失败返回 nil
+    public var send: (String, URL, [String: String], Data?) -> (status: Int, data: Data)?
+
+    public init(
+        fetch: @escaping (URL, [String: String]) -> (status: Int, data: Data)? = PodiumClient.defaultFetch,
+        send: @escaping (String, URL, [String: String], Data?) -> (status: Int, data: Data)? = PodiumClient.defaultSend
+    ) {
         self.fetch = fetch
+        self.send = send
     }
 
     /// 按凭证构造 Authorization 头：Basic 与 API Token 任一配置即携带
@@ -257,6 +307,113 @@ public struct PodiumClient {
         }
     }
 
+    // MARK: - conductor 账号（api.md 账号状态本机接口；仅回环连接可用）
+
+    /// GET /api/conductor/account：菜单 Conductor 状态行与设置窗口远程区块的数据源
+    public func fetchAccount(
+        host: String,
+        port: Int,
+        settings: StandSettings
+    ) -> Result<ConductorAccountSnapshot, PodiumClient.Error> {
+        guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/account") else {
+            return .failure(.unreachable)
+        }
+        return Self.decoded(from: get(url, settings: settings)) { data in
+            try JSONDecoder().decode(ConductorAccountSnapshot.self, from: data)
+        }
+    }
+
+    /// PUT /api/conductor/remote：保存远程开关与 conductor 地址（podium 侧校验，
+    /// 非 2xx 时把 uniform error 的 message 带回给设置窗口回显）
+    public func applyRemoteSettings(
+        host: String,
+        port: Int,
+        settings: StandSettings,
+        remoteEnabled: Bool,
+        conductorUrl: String
+    ) -> Result<ConductorAccountSnapshot, PodiumClient.CommandError> {
+        guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/remote") else {
+            return .failure(.unreachable)
+        }
+        let payload: [String: Any] = ["remote_enabled": remoteEnabled, "conductor_url": conductorUrl]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+            return .failure(.unreachable)
+        }
+        return Self.decodedCommand(from: mutate("PUT", url, settings: settings, body: body)) { data in
+            try JSONDecoder().decode(ConductorAccountSnapshot.self, from: data)
+        }
+    }
+
+    /// POST /api/conductor/account/login：发起设备授权；成功后调用方用浏览器打开 verificationUrl
+    public func startLogin(
+        host: String,
+        port: Int,
+        settings: StandSettings,
+        deviceName: String
+    ) -> Result<LoginStart, PodiumClient.CommandError> {
+        guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/account/login") else {
+            return .failure(.unreachable)
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["device_name": deviceName]) else {
+            return .failure(.unreachable)
+        }
+        return Self.decodedCommand(from: mutate("POST", url, settings: settings, body: body)) { data in
+            try JSONDecoder().decode(LoginStart.self, from: data)
+        }
+    }
+
+    /// DELETE /api/conductor/account：退出登录（conductor 确认删除后 podium 清除本机授权）
+    public func signOut(
+        host: String,
+        port: Int,
+        settings: StandSettings
+    ) -> Result<Void, PodiumClient.CommandError> {
+        guard let url = Self.apiURL(host: host, port: port, path: "/api/conductor/account") else {
+            return .failure(.unreachable)
+        }
+        switch mutate("DELETE", url, settings: settings, body: nil) {
+        case nil:
+            return .failure(.unreachable)
+        case (let status, let data)?:
+            switch status {
+            case 204:
+                return .success(())
+            case 401:
+                return .failure(.unauthorized)
+            default:
+                return .failure(.denied(Self.message(from: data, status: status)))
+            }
+        }
+    }
+
+    /// 从 uniform error shape（{"error": {"message": ...}}）里取回显文案
+    static func message(from data: Data?, status: Int) -> String {
+        if let data,
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let error = object["error"] as? [String: Any],
+           let message = error["message"] as? String, !message.isEmpty {
+            return message
+        }
+        return "podium answered \(status)"
+    }
+
+    /// 变更类请求：带凭证头发给 podium，返回 (状态码, 响应体)，网络失败 nil
+    private func mutate(
+        _ method: String,
+        _ url: URL,
+        settings: StandSettings,
+        body: Data?
+    ) -> (status: Int, data: Data)? {
+        var headers: [String: String] = [:]
+        if let authorization = Self.authorizationHeader(settings: settings) {
+            headers["Authorization"] = authorization
+        }
+        if body != nil {
+            headers["Content-Type"] = "application/json"
+        }
+        return send(method, url, headers, body)
+    }
+
     // MARK: - 内部
 
     /// {items, total} 分页信封（api.md §1.3）
@@ -297,6 +454,27 @@ public struct PodiumClient {
         }
     }
 
+    /// 变更类请求的结果分类：2xx 解码成功；401 单独；其余把 error.message 带回
+    private static func decodedCommand<T>(
+        from response: (status: Int, data: Data)?,
+        _ decode: (Data) throws -> T
+    ) -> Result<T, PodiumClient.CommandError> {
+        guard let (status, data) = response else {
+            return .failure(.unreachable)
+        }
+        switch status {
+        case 200...299:
+            guard let value = try? decode(data) else {
+                return .failure(.denied("podium answered \(status) with an unreadable body"))
+            }
+            return .success(value)
+        case 401:
+            return .failure(.unauthorized)
+        default:
+            return .failure(.denied(message(from: data, status: status)))
+        }
+    }
+
     /// 拼 API URL：通配监听地址映射到回环地址，IPv6 加方括号，可带一个查询参数
     public static func apiURL(host: String, port: Int, path: String, query: String? = nil) -> URL? {
         var components = URLComponents()
@@ -324,6 +502,31 @@ public struct PodiumClient {
             outcome = (http.statusCode, data)
         }.resume()
         _ = done.wait(timeout: .now() + 6)
+        return outcome
+    }
+
+    /// 默认变更类实现：URLSession 同步等待，8 秒超时（登录发起要等 conductor 回包）
+    public static func defaultSend(
+        _ method: String,
+        _ url: URL,
+        _ headers: [String: String],
+        _ body: Data?
+    ) -> (status: Int, data: Data)? {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        request.httpMethod = method
+        request.httpBody = body
+        for (key, value) in headers {
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        let done = DispatchSemaphore(value: 0)
+        var outcome: (status: Int, data: Data)?
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            defer { done.signal() }
+            guard let http = response as? HTTPURLResponse else { return }
+            outcome = (http.statusCode, data ?? Data())
+        }.resume()
+        _ = done.wait(timeout: .now() + 9)
         return outcome
     }
 }

@@ -154,6 +154,42 @@ final class MenuContentTests: XCTestCase {
         XCTAssertEqual(MenuLine.abbreviated(1_500_000), "1.5M")
     }
 
+    // MARK: - conductor 账号状态行（§8：Not signed in / Connected / Disconnected）
+
+    func testConductorLineShowsNotSignedInWhenNoSnapshot() {
+        XCTAssertEqual(MenuLine.conductor(nil), "Conductor: Not signed in")
+    }
+
+    func testConductorLineShowsNotSignedInWhenNoAccount() throws {
+        let account = try makeAccount(email: nil, status: "login_required")
+        XCTAssertEqual(MenuLine.conductor(account), "Conductor: Not signed in")
+    }
+
+    func testConductorLineShowsConnected() throws {
+        let account = try makeAccount(email: "user@example.com", status: "connected")
+        XCTAssertEqual(MenuLine.conductor(account), "Conductor: Connected")
+    }
+
+    func testConductorLineShowsDisconnectedWhenTunnelDown() throws {
+        let disconnected = try makeAccount(email: "user@example.com", status: "disconnected")
+        XCTAssertEqual(MenuLine.conductor(disconnected), "Conductor: Disconnected")
+        // 授权保留但远程开关关闭（disabled）：连接不在运行，同样显示 Disconnected
+        let disabled = try makeAccount(email: "user@example.com", status: "disabled")
+        XCTAssertEqual(MenuLine.conductor(disabled), "Conductor: Disconnected")
+    }
+
+    /// 构造只带 Conductor 状态行关心字段的 /api/conductor/account 快照
+    private func makeAccount(email: String?, status: String) throws -> ConductorAccountSnapshot {
+        let json = """
+        {"remote_enabled": true,
+         "conductor_url": "https://conductor.example",
+         "account_email": \(email.map { "\"\($0)\"" } ?? "null"),
+         "service_id": "svc-1",
+         "connection_status": "\(status)"}
+        """
+        return try JSONDecoder().decode(ConductorAccountSnapshot.self, from: Data(json.utf8))
+    }
+
     /// 构造只带统计行关心字段的 /api/stats 应答快照
     private func makeStats(turns: Int, tokensTotal: Int, tokensAvailable: Bool) throws -> StatsSnapshot {
         let json = """

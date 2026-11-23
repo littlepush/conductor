@@ -7,6 +7,9 @@ Usage examples:
     podium serve --auth-user alice --auth-password *** --api-token tok123
     podium serve --webroot ./web-dist                 # serve the Web UI static assets
     podium serve --cors-origin http://localhost:5173  # allow a standalone dev frontend to call the API
+    podium account login               # start the conductor device authorization
+    podium account status              # show the account / remote connection state
+    podium account logout              # remove this podium from the conductor
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ import sys
 
 from podium import __version__
 from podium.config import DEFAULT_BATON_EXEC, DEFAULT_HOST, DEFAULT_PORT, load_config
+from podium.remote import cli as remote_cli
 from podium.server import serve
 
 
@@ -76,12 +80,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allowed CORS origin for development (e.g. http://localhost:5173; off by default; "
         "applies to /api/* only; environment variable PODIUM_CORS_ORIGIN)",
     )
+    remote_cli.build_account_parser(subparsers)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry: parse flags, merge config, run serve. Returns the process exit code."""
     args = build_parser().parse_args(argv)
+    if args.command == "account":
+        handlers = {
+            "login": remote_cli.run_account_login,
+            "status": remote_cli.run_account_status,
+            "logout": remote_cli.run_account_logout,
+        }
+        handler = handlers.get(args.account_command)
+        if handler is None:  # pragma: no cover — argparse required=True already rejects this
+            build_parser().error(f"unknown account command: {args.account_command}")
+        return handler(args)
     if args.command != "serve":  # pragma: no cover — argparse required=True already rejects this
         build_parser().error(f"unknown command: {args.command}")
     try:

@@ -83,6 +83,7 @@ from podium.appkeys import (
     KEY_METADATA_REFRESHER,
     KEY_PROVISIONING,
     KEY_QUEUE_MANAGER,
+    KEY_REMOTE,
     KEY_SPAWN_ENV,
     KEY_STORE,
     KEY_TERMINAL,
@@ -113,6 +114,8 @@ from podium.metadata_refresher import MetadataRefresher
 from podium.metadata_service import MetadataService
 from podium.provider_monitor import ProviderMonitor
 from podium.provisioning import ProvisioningService
+from podium.remote import api as remote_api
+from podium.remote.manager import RemoteManager
 from podium.store import Store
 from podium.turn_manager import TurnManager
 from podium.uploads import CLEANUP_INTERVAL_SECONDS, UploadStore
@@ -263,6 +266,15 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_STORE] = store
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
+    # Remote access (work item 288): settings + credentials load, tunnel start.
+    # A no-op unless remote_enabled is set in $home/remote.json; a corrupt
+    # settings file logs a warning and keeps the local-only behavior.
+    remote_manager = RemoteManager(config)
+    try:
+        await remote_manager.start()
+    except ValueError as exc:
+        _logger.warning("remote access disabled: the remote settings are unreadable (%s)", exc)
+    app[KEY_REMOTE] = remote_manager
     # metadata 后台增量调度（Issue #184）：workers 恒起（refresh=true 的排队通道），
     # 巡检循环受 config 开关控制（测试关闭，行为由 test_metadata_refresher 专测）
     metadata_refresher = MetadataRefresher(
@@ -323,6 +335,8 @@ async def _lifecycle(app: web.Application) -> None:
     if monitor is not None:
         await monitor.stop()
     await metadata_refresher.stop()
+    if KEY_REMOTE in app:
+        await app[KEY_REMOTE].stop()
     await turn_manager.shutdown_gracefully()
     await db.close()
 
@@ -340,7 +354,10 @@ def create_app(
     variables for spawned baton subprocesses (test isolation, e.g. HOME override).
     """
     app = web.Application(
-        middlewares=[cors_dev, access_control],
+        # local_only_guard runs before the credential middleware: the /api/conductor
+        # management endpoints accept loopback connections only (design doc §6),
+        # even when the caller presents a valid local Basic/API credential
+        middlewares=[remote_api.local_only_guard, cors_dev, access_control],
         # 50 MiB per-file upload limit: the aiohttp request body default of
         # 1 MiB would 413 at the transport layer; the extra 1 MiB leaves room
         # for multipart boundaries and form fields
@@ -371,6 +388,7 @@ def create_app(
     api_templates.register_routes(app)
     api_stats.register_routes(app)
     api_webroot.register_routes(app)
+    remote_api.register_routes(app)
     ws_client.register_routes(app)
     terminal.register_routes(app)
     baton_ws.register_routes(app)

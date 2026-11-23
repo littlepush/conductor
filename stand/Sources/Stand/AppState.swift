@@ -72,6 +72,9 @@ final class StandAppState: ObservableObject {
     /// 统计快照（nil = 还没取到或取数失败，如只观察模式凭证不匹配返回 401）；
     /// 取不到时菜单统计行显示「—」
     @Published private(set) var stats: StatsSnapshot?
+    /// conductor 账号状态快照（nil = 还没轮询到）；菜单 Conductor 状态行、
+    /// Sign in / Sign out 与设置窗口远程区块都从这里取
+    @Published private(set) var conductorAccount: ConductorAccountSnapshot?
 
     let settingsStore: SettingsStore
     /// podium 的 LLM 标题配置文件（设置窗口保存 LLM 字段时写入 llm.json；
@@ -118,6 +121,12 @@ final class StandAppState: ObservableObject {
                     self.waitingHumanActive = false
                 }
                 self.reapplyStatus()
+            }
+            .store(in: &cancellables)
+        poller.$account
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] account in
+                self?.conductorAccount = account
             }
             .store(in: &cancellables)
         poller.onWaitingHuman = { [weak self] waiting in
@@ -172,6 +181,95 @@ final class StandAppState: ObservableObject {
     /// 打开设置窗口（菜单「Settings…」入口）
     func openSettings() {
         settingsWindowController.show()
+        // 远程区块不等下一个轮询周期：打开窗口立即取一次账号状态
+        poller.pollAccountNow()
+    }
+
+    // MARK: - conductor 账号（api.md 账号状态本机接口）
+
+    /// 「Sign in…」可用：podium 在线（有账号快照才说明最近一次轮询成功）且未登录。
+    /// 快照为 nil 时无法区分「离线」和「未登录」，按钮置灰避免点击后无声失败。
+    var canSignInToConductor: Bool {
+        conductorAccount?.accountEmail == nil && conductorAccount != nil
+    }
+
+    /// 「Sign out」可用：已登录（有账号邮箱）
+    var canSignOutFromConductor: Bool {
+        conductorAccount?.accountEmail != nil
+    }
+
+    /// 菜单「Sign in…」：发起设备授权并用浏览器打开授权页。
+    /// 登录成功不自动启用远程连接（远程开关是设置里的独立项）。
+    func signInToConductor() {
+        let settings = supervisor.settingsProvider()
+        DispatchQueue.global().async {
+            let client = PodiumClient()
+            let result = client.startLogin(
+                host: DialHost.dial(settings.host),
+                port: settings.port,
+                settings: settings,
+                deviceName: Host.current().localizedName ?? "This Mac"
+            )
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let start):
+                    if let url = URL(string: start.verificationUrl) {
+                        NSWorkspace.shared.open(url)
+                    }
+                case .failure:
+                    break // 授权发起失败：下一个轮询周期刷新状态，按钮按新状态回置
+                }
+            }
+        }
+    }
+
+    /// 菜单「Sign out」：conductor 确认删除设备与服务后，podium 清除本机授权
+    func signOutFromConductor() {
+        let settings = supervisor.settingsProvider()
+        DispatchQueue.global().async { [weak self] in
+            let client = PodiumClient()
+            let result = client.signOut(host: DialHost.dial(settings.host), port: settings.port, settings: settings)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if case .success = result {
+                    // 退出后立即刷新一次账号状态，菜单状态行不等下一个周期
+                    self.poller.pollAccountNow()
+                }
+            }
+        }
+    }
+
+    /// 设置窗口「应用」时保存远程配置（podium 侧校验；结果经 completion 回调主线程回显）
+    func applyConductorRemoteSettings(
+        remoteEnabled: Bool,
+        conductorUrl: String,
+        completion: @escaping (String?) -> Void
+    ) {
+        let settings = supervisor.settingsProvider()
+        DispatchQueue.global().async { [weak self] in
+            let client = PodiumClient()
+            let result = client.applyRemoteSettings(
+                host: DialHost.dial(settings.host),
+                port: settings.port,
+                settings: settings,
+                remoteEnabled: remoteEnabled,
+                conductorUrl: conductorUrl
+            )
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    completion(nil)
+                    // 状态行 / 连接状态立即刷新
+                    self?.poller.pollAccountNow()
+                case .failure(.denied(let message)):
+                    completion(message)
+                case .failure(.unauthorized):
+                    completion("podium rejected the local credential; check the settings")
+                case .failure(.unreachable):
+                    completion("podium is not reachable; start it first")
+                }
+            }
+        }
     }
 
     /// 查询当前在途会话数（设置窗口应用前的中断确认用，§4.13）。

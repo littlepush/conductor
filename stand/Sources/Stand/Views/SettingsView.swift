@@ -14,6 +14,13 @@ final class SettingsFormModel: ObservableObject {
     @Published var llmBaseUrl: String = ""
     @Published var llmApiKey: String = ""
     @Published var llmModel: String = ""
+    /// conductor 远程配置（api.md 账号状态本机接口）：地址 + 启用开关。
+    /// 真实来源是 podium 本身（PUT /api/conductor/remote），stand 只做表单；
+    /// 基准值来自 GET /api/conductor/account，podium 不在线时保持禁用。
+    @Published var conductorUrl: String = ""
+    @Published var remoteEnabled: Bool = false
+    @Published private(set) var remoteAvailable: Bool = false
+    private(set) var remoteBaseline: (enabled: Bool, url: String) = (false, "")
 
     /// 窗口打开时从 stand.json 读入的基准值；hasChanges 拿当前表单与它比
     private(set) var baseline: StandSettings = .default
@@ -39,6 +46,34 @@ final class SettingsFormModel: ObservableObject {
         llmBaseUrl = settings.llmBaseUrl ?? ""
         llmApiKey = settings.llmApiKey ?? ""
         llmModel = settings.llmModel ?? ""
+        // 远程配置回到 podium 上报的基准值
+        conductorUrl = remoteBaseline.url
+        remoteEnabled = remoteBaseline.enabled
+    }
+
+    /// 用最新的账号快照刷新远程区块的基准值（podium 的值才是权威）。
+    /// 用户正在编辑时（有未应用的改动）不覆盖输入内容。
+    func reloadRemote(with account: ConductorAccountSnapshot) {
+        remoteAvailable = true
+        let url = account.conductorUrl ?? ""
+        let hadChanges = hasRemoteChanges
+        remoteBaseline = (enabled: account.remoteEnabled, url: url)
+        if !hadChanges {
+            conductorUrl = url
+            remoteEnabled = account.remoteEnabled
+        }
+    }
+
+    /// 远程配置相对 podium 基准是否有改动
+    var hasRemoteChanges: Bool {
+        remoteAvailable
+            && (remoteEnabled != remoteBaseline.enabled
+                || conductorUrl.trimmingCharacters(in: .whitespaces) != remoteBaseline.url)
+    }
+
+    /// 远程配置已写回 podium 后调用：基准值对齐到刚保存的内容
+    func markRemoteSaved(enabled: Bool, url: String) {
+        remoteBaseline = (enabled: enabled, url: url.trimmingCharacters(in: .whitespaces))
     }
 
     /// 当前表单内容（空串凭证归一为 nil）
@@ -155,9 +190,36 @@ struct SettingsView: View {
                 } header: {
                     sectionHeader("Behavior")
                 }
+                conductorSection
             }
             .formStyle(.grouped)
             .fixedSize(horizontal: false, vertical: true)
+        }
+        .onReceive(appState.$conductorAccount) { account in
+            if let account {
+                form.reloadRemote(with: account)
+            }
+        }
+    }
+
+    /// conductor 远程区块（§8）：启用远程连接是独立设置项，默认关闭；
+    /// 登录成功不自动启用。地址与开关经 PUT /api/conductor/remote 写回 podium，
+    /// podium 不在线时整个区块禁用并说明原因。
+    @ViewBuilder
+    private var conductorSection: some View {
+        Section {
+            TextField("Conductor URL (https)", text: $form.conductorUrl)
+                .disabled(!form.remoteAvailable)
+            Toggle("Connect to Conductor (remote access)", isOn: $form.remoteEnabled)
+                .disabled(!form.remoteAvailable)
+        } header: {
+            sectionHeader("Conductor Remote Access")
+        } footer: {
+            if !form.remoteAvailable {
+                Text("podium is not reachable; start it first to edit the remote settings.")
+            } else {
+                Text("Remote access lets the conductor site and the iOS app reach this podium with the same account. Signing in alone does not enable the connection.")
+            }
         }
     }
 
@@ -209,7 +271,7 @@ struct SettingsView: View {
                 awaitingReassess = false
                 awaitingRestart = false
             }
-            .disabled(!form.hasChanges)
+            .disabled(!form.hasChanges && !form.hasRemoteChanges)
             Spacer()
             Button("Apply") {
                 apply()
@@ -217,13 +279,14 @@ struct SettingsView: View {
             // 主按钮用 accent 强调色（Palette 令牌）
             .tint(Palette.accent)
             .keyboardShortcut(.defaultAction)
-            .disabled(!form.hasChanges || !form.isValid)
+            .disabled((!form.hasChanges && !form.hasRemoteChanges) || !form.isValid)
         }
     }
 
     // MARK: - 应用（§4.13 保存语义）
 
     /// 应用：写入 stand.json（保持 0600 权限）→ 按字段分层与运行状态决定后续动作。
+    /// 远程配置有改动时另走 PUT /api/conductor/remote（podium 侧校验、立即生效、不重启）。
     private func apply() {
         // 重新进入应用：清掉上一轮的结果跟踪，避免上一轮等待中的过期状态迁移覆盖结果区
         awaitingReassess = false
@@ -239,6 +302,20 @@ struct SettingsView: View {
         }
         // 保存成功：基准值对齐到当前表单，「应用」按钮随之失效
         form.markSaved()
+
+        // 远程配置：podium 校验 HTTPS 地址并立即接通 / 断开隧道；失败回显原因
+        if form.hasRemoteChanges {
+            let enabled = form.remoteEnabled
+            let url = form.conductorUrl.trimmingCharacters(in: .whitespaces)
+            form.markRemoteSaved(enabled: enabled, url: url)
+            appState.applyConductorRemoteSettings(remoteEnabled: enabled, conductorUrl: url) { error in
+                if let error {
+                    self.resultMessage = "Remote settings rejected: \(error)"
+                } else if self.resultMessage == nil || self.resultMessage?.isEmpty == true {
+                    self.resultMessage = "Remote settings saved"
+                }
+            }
+        }
 
         // LLM 标题配置：LLM 字段有变时同步重写 podium 的 llm.json（podium 每次
         // 创建会话时重新读取，保存即对下一个新会话生效，不重启；字段全空 = 删除

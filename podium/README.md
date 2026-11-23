@@ -134,6 +134,20 @@ curl -X PUT -H 'Content-Type: application/json' \
   http://127.0.0.1:4099/api/settings/webroot                       # 切到另一份产物
 ```
 
+### conductor 账号与远程访问（可选，work item 288）
+
+podium 可选择接入 conductor 总代理服务：同一账号在 conductor 网站 / iOS
+登录后，经 conductor 远程访问这台 podium。默认完全关闭，本地使用不需要
+任何账号。登录走浏览器设备授权，断开后自动按 1/2/4/8/16/30 秒重连，
+断线不影响本地功能。接口细节见 api.md §22，连接器架构见
+architecture.md §11：
+
+```bash
+podium account login                 # 发起浏览器授权并等待批准
+podium account status                # 账号与远程连接状态
+podium account logout                # 从 conductor 删除本机
+```
+
 `path` 必须是现存目录（`~` 可展开，相对路径按 podium 进程工作目录解释）；
 不满足返回 400 且当前值不变。桌面 Web UI 在 Settings → Debug 提供同样的
 查看、输入、保存与恢复操作。

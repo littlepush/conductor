@@ -50,6 +50,17 @@ enum MenuLine {
         return "Tokens in 7 days: \(abbreviated(stats.tokens.total))"
     }
 
+    /// conductor 账号状态行（§8：Not signed in / Connected / Disconnected 三态）：
+    /// 没有账号邮箱 = Not signed in；有邮箱时按 connection_status 显示，
+    /// connected 以外（disconnected / disabled——授权保留但隧道未运行）都是 Disconnected。
+    /// 取不到快照（podium 不在线 / 还没轮询到）也显示 Not signed in。
+    static func conductor(_ account: ConductorAccountSnapshot?) -> String {
+        guard let account, account.accountEmail != nil else {
+            return "Conductor: Not signed in"
+        }
+        return account.connectionStatus == "connected" ? "Conductor: Connected" : "Conductor: Disconnected"
+    }
+
     /// 大数缩写：1,420,000 → 1.4M、820,000 → 820k
     static func abbreviated(_ value: Int) -> String {
         func trim(_ text: String) -> String {
@@ -80,10 +91,22 @@ struct MenuContent: View {
         statusRow
         Text(MenuLine.turns(appState.stats)).disabled(true)
         Text(MenuLine.tokens(appState.stats)).disabled(true)
+        Text(MenuLine.conductor(appState.conductorAccount)).disabled(true)
         Divider()
         openConsoleItem
         if !appState.operatorEntries.isEmpty {
             operatorMenu
+        }
+        // conductor 账号（§8）：登录成功不自动启用远程连接，启用是设置里的独立项
+        if appState.canSignInToConductor {
+            Button("Sign in…") {
+                appState.signInToConductor()
+            }
+        }
+        if appState.canSignOutFromConductor {
+            Button("Sign out") {
+                appState.signOutFromConductor()
+            }
         }
         Divider()
         Button("Settings…") {

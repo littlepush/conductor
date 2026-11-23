@@ -2114,3 +2114,84 @@ ledgers 与删除语义（与 §17–§19 配套的完整行为表）：
 skills 同名遮蔽提示：各家专属 skills 目录（kimi `~/.kimi-code/skills/`、zcode
 `~/.zcode/skills/`）优先于共享目录 `~/.agents/skills/`——用户在专属目录手建
 同名 skill 会盖住共享目录的分发版本；同步不动清单外目录，该遮蔽由用户侧造成。
+
+## 22. conductor 账号本机接口（远程访问，work item 288）
+
+podium 可选接入 conductor 总代理服务（账号、远程 Web / iOS 访问）。本节是
+**podium 本机侧**的管理接口：stand 菜单与 `podium account` CLI 通过它们
+驱动登录 / 状态 / 退出；conductor 出站连接、代理转发协议见
+`architecture.md` 的「远程访问连接器」一节。
+
+**安全模型**：这四个端点只接受**本机回环连接**——回环来源检查在通用
+`/api/*` 凭证认证**之前**执行（来自外网的请求即使携带正确的本地
+Basic / API Token 也得到 403）；配置了本地凭证时，凭证认证照常生效。
+路径 `/api/conductor/*` 永远不会被 conductor 代理转发回本机（代理侧
+排除 + 连接器路径校验双重排除）。错误响应沿用统一形态
+`{"error": {"code", "message"}}`。
+
+### 22.1 状态查询
+
+`GET /api/conductor/account` → **200**：
+
+```json
+{
+  "remote_enabled": false,
+  "conductor_url": null,
+  "account_email": null,
+  "service_id": null,
+  "connection_status": "disabled"
+}
+```
+
+`connection_status` 取值：`disabled`（未启用远程连接；已存的授权保留）/
+`login_required`（已启用但还没有账号授权）/ `connected`（出站隧道就绪，
+可接收代理请求）/ `disconnected`（已授权但隧道未接通，podium 会按
+1/2/4/8/16/30 秒 + 随机抖动自动重连；断线不影响本地使用）。
+
+### 22.2 远程配置
+
+`PUT /api/conductor/remote`，body `{"remote_enabled": bool, "conductor_url": string|null}` → **200**（body 与 22.1 相同）。
+
+`conductor_url` 必须是 HTTPS 地址且不带路径、查询、片段与用户信息（单个
+结尾 `/` 会被去掉）；`remote_enabled=true` 时必填。关闭时断开隧道但保留
+授权；启用且已有授权时立即接通。若地址与已存授权的地址不同，本机授权
+与设备令牌会被清空（账号归属以 conductor 数据库为准，换实例必须重新
+登录）。配置持久化在 `<home>/remote.json`（不含令牌）；设备令牌存
+macOS Keychain（其他平台为 `<home>/remote-credentials.json`，0600）。
+
+### 22.3 发起登录（浏览器设备授权）
+
+`POST /api/conductor/account/login`，body `{"device_name": string}`（1–80 字符）→ **201**：
+
+```json
+{
+  "verification_url": "https://<conductor>/activate?code=AB12CD34",
+  "user_code": "AB12CD34",
+  "expires_at": "2026-11-23T10:00:00.000Z"
+}
+```
+
+podium 在内存保存授权请求并按 conductor 返回的 `interval_seconds` 轮询；
+用户在已登录 conductor 的浏览器里打开 `verification_url` 确认后，授权
+批准载荷（设备 id、服务 id、设备令牌、账号邮箱）自动写入持久化设置，已启用远程
+连接时立即接通隧道。失败：400（未设置 conductor_url 或 device_name
+非法）、409（已有账号授权——须先退出登录；或已有进行中的授权请求）、
+503（conductor 不可达）。设备码 5 分钟过期，过期后重新发起即可。
+
+### 22.4 退出登录
+
+`DELETE /api/conductor/account` → **204**。podium 先调用 conductor 的
+`DELETE /api/conductor/devices/{device_id}`（带设备令牌）删除设备与对应
+服务，确认后清除本机授权（设置字段 + 令牌）并断开隧道。conductor 返回
+401/404（设备已不存在）同样清除本机状态；conductor 不可达 → **503**
+`service_offline`，**保留授权**供稍后重试。未登录时 **409**。
+
+### 22.5 CLI
+
+    podium account login [--device-name NAME]   # 发起授权，打开浏览器并等待批准
+    podium account status                       # 打印 22.1 的状态
+    podium account logout                       # 22.4
+
+三条命令都作用于**正在运行的** podium（`--host`/`--port` 或
+`PODIUM_HOST`/`PODIUM_PORT`；通配监听地址按回环拨号），podium 未运行时
+报错退出。

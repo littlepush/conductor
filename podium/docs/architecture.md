@@ -61,6 +61,7 @@ podium/
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）；关停登记表与 close_all
 │   ├── ws_shutdown.py        # 关停主动断开的共用常量（关闭码 1001 / 原因 / 单连接 3 秒上限），ws_client / baton_ws / terminal 共用
 │   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）；关停 close_all（快照并发关闭 1001）
+│   ├── remote/               # conductor 总代理服务接入（work item 288，architecture.md §11）：settings / credentials / protocol / connector / manager / api
 │   ├── internal/
 │   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤与无模板轮次缺省都是 pause 等待，显式声明 terminate 时按终止收尾）；关停登记表与 close_all
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
@@ -517,3 +518,67 @@ Linux linger 开启方法等细节见 `installer/README.md`。
 - `uninstall.sh` / `uninstall.ps1`：对称清理（停止注销服务、删配置）；数据
   目录默认保留，`--purge` 二次确认后删除；
 - `make-release.sh`：从构建产物组装发布包（§10.1）。
+
+## 11. 远程访问连接器（work item 288）
+
+podium 可以选择接入 conductor 总代理服务：同一账号在 conductor 网站 /
+iOS 登录后，经 conductor 转发访问这台 podium。**默认完全关闭**——不启用
+时 podium 与原先行为完全一致，不需要任何账号。
+
+### 11.1 模块与职责
+
+代码位于 `src/podium/remote/`（路由装配见 server.py，应用键
+`KEY_REMOTE`）：
+
+| 模块 | 职责 |
+| --- | --- |
+| `settings.py` | 持久化 `<home>/remote.json`：`remote_enabled` / `conductor_url` / `device_id` / `service_id` / `account_email`；**不含令牌**；原子写、0600 |
+| `credentials.py` | 设备令牌存储：macOS 走登录 Keychain（`security` 命令），其他平台为 `<home>/remote-credentials.json`（0600）；以数据目录为键，多实例互不共享 |
+| `protocol.py` | `/connect/v1` 二进制帧编解码（4 字节大端头长 + JSON 头 + 数据区）、请求 / 响应头白名单、代理路径规则（见 §11.3） |
+| `connector.py` | 出站隧道会话与重连循环；HTTP / WebSocket 转发到本机 |
+| `manager.py` | 账号状态机：设备授权轮询、授权写入持久化设置、退出登录、隧道起停、`connection_status` 推导 |
+| `api.py` | 本机管理端点 `/api/conductor/*`（api.md §22）+ 回环守卫中间件 |
+
+### 11.2 连接与生命周期
+
+- 仅当 `remote_enabled=true` 且已持有设备授权时，podium **主动**向
+  `wss://{conductor}/connect/v1` 发起 WebSocket（`Authorization: Bearer
+  <设备令牌>`）；握手后发送 `hello`（携带本机 WebSocket 单消息上限），收到
+  `ready` 才开始接收代理请求。双方每 20 秒 ping；断线按
+  1/2/4/8/16/30 秒 + 随机抖动重连，**断线不影响本地 API**。
+- 登录走浏览器设备授权：本机接口发起 → 用户在已登录 conductor 的浏览器
+  确认 → podium 轮询拿批准载荷（设备 id / 服务 id / 设备令牌 / 账号邮箱）
+  写入持久化设置。授权载荷只消费一次；丢失响应时用户重新发起。
+- conductor 在握手时回答 401（设备被删除 / 令牌撤销）→ podium 清除本机
+  授权并回到 `login_required`。退出登录：先由 conductor 确认删除设备与
+  服务，再清除本机状态；conductor 不可达时保留授权（503）供重试。
+- 持久化设置跨重启恢复：升级重启后用原设备令牌重连，服务编号不变。
+
+### 11.3 转发规则（连接器侧执行的部分）
+
+- 只转发 `/api/*` 公共路径（排除 `/api/internal/*` 与本机
+  `/api/conductor/*`）、`/web/*` 静态文件（仅 GET/HEAD）、`/ws/client` 与
+  `/ws/terminal` 两条 WebSocket；路径含反斜杠、空段（`//`）、`.` / `..`
+  段一律拒绝；conductor 侧另有解码前（原始路径）的同名检查，两侧共同执行
+  设计文档 §4 的路径规则。
+- 本机目标固定为 `http://127.0.0.1:{port}`；请求头只带白名单头 + 连接器
+  设置的本地 Basic / API Token + 强制 `Accept-Encoding: identity`，远端
+  传来的 Host / Cookie / Authorization / 转发头一律丢弃；响应头按白名单
+  透传（`X-Podium-Cache` 等保留，`Set-Cookie` / 连接级头丢弃），`Location`
+  先把指向本机的绝对 URL 改写为本地相对路径（conductor 侧再加 `/p/{服务}` 前缀）。
+- HTTP 请求 / 响应体分块传输（单帧 ≤ 1 MiB），每请求每方向排队上限
+  8 MiB、回落 4 MiB 恢复；WebSocket 整消息逐条转发（每帧恰一条客户端
+  消息，方向内严格保序，写完才读下一条）。
+- 请求级失败以 `error` 帧上报（`upstream_error` / `protocol_error` /
+  `upstream_timeout`），conductor 映射为对应 HTTP 状态；帧协议违约关闭
+  整条会话并进入重连。空闲超时（每阶段 120 秒）由 conductor 执行，
+  以 `cancel` 通知连接器中止本机请求。
+
+### 11.4 与本地安全模型的关系
+
+远程身份在 conductor 校验（网站会话 / iOS 令牌），podium 保留原有本地
+认证策略；连接器对本机请求附加的只是 podium 自己的 Basic / API Token
+（未配置则不带）。本机管理端点在通用凭证认证**之前**做回环来源检查
+（中间件链第一位），来自外网的请求即使凭证正确也被拒绝；
+`/api/conductor/*` 永远不会经隧道转发回本机（代理排除 + 连接器路径
+校验双重排除）。
