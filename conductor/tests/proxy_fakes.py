@@ -39,7 +39,7 @@ from conductor_service.proxy.protocol import (
     decode_frame,
     encode_frame,
 )
-from conftest import register_user, run_device_authorization
+from helpers import register_user, run_device_authorization
 
 # Frame size one request_data / response_data frame carries at most (§7.2).
 BRIDGE_CHUNK_BYTES = 1024 * 1024

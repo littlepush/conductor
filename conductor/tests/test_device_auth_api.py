@@ -14,7 +14,7 @@ from aiohttp.test_utils import TestClient
 
 from conductor_service.keys import KEY_CONFIG, KEY_STORE
 from conductor_service.security import sha256_digest
-from conftest import (
+from helpers import (
     PUBLIC_URL,
     TIMESTAMP_RE,
     approve_device,

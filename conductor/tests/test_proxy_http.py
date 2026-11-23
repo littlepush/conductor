@@ -16,7 +16,7 @@ import pytest
 from aiohttp.test_utils import TestClient
 from yarl import URL
 
-from conftest import PUBLIC_URL, bearer_headers, cookie_headers, register_user
+from helpers import PUBLIC_URL, bearer_headers, cookie_headers, register_user
 from proxy_fakes import ProxyEnv
 
 pytestmark = pytest.mark.asyncio

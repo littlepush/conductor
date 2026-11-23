@@ -37,7 +37,7 @@ from conductor_service.upgrade import (
     UpgradeVerificationError,
     verify_upgraded_service,
 )
-from conftest import (
+from helpers import (
     PASSWORD,
     PUBLIC_URL,
     bearer_headers,

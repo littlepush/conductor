@@ -19,7 +19,7 @@ import pytest
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient
 
-from conftest import PUBLIC_URL, cookie_headers, register_user, run_device_authorization
+from helpers import PUBLIC_URL, cookie_headers, register_user, run_device_authorization
 from proxy_fakes import FakeLocalPodium, FakeTunnelClient, ProxyEnv
 
 pytestmark = pytest.mark.asyncio
@@ -217,7 +217,7 @@ async def test_silent_connection_is_closed_by_the_watchdog(
     monkeypatch.setattr("conductor_service.proxy.tunnel.PING_INTERVAL_SECONDS", 0.15)
     monkeypatch.setattr("conductor_service.proxy.tunnel.DEAD_CONNECTION_SECONDS", 0.6)
     monkeypatch.setattr("conductor_service.proxy.tunnel.WATCHDOG_INTERVAL_SECONDS", 0.1)
-    from conftest import register_user, run_device_authorization
+    from helpers import register_user, run_device_authorization
     from proxy_fakes import FakeLocalPodium, FakeTunnelClient
 
     _status, _body, cookie = await register_user(client)

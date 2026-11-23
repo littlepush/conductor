@@ -1,12 +1,12 @@
-"""conductor service test fixtures and account helpers.
+"""Shared account helpers for the conductor service tests.
 
-- service_config: an isolated Config on a temporary data directory with a
-  fixed public origin so Origin checks are deterministic;
-- client: an in-process aiohttp TestClient running the real app (real SQLite
-  database, real rate-limit transactions);
-- account helpers: register/login through the public API, extract the session
-  cookie, build Cookie/Bearer/Origin headers, and run the full device
-  authorization journey.
+Test modules import these from this module (not from ``conftest``) so the
+import never collides with another package's conftest: several packages in
+this workspace ship a top-level ``conftest.py``, and an explicit
+``from conftest import ...`` would resolve to whichever one Python cached
+first. Fixtures stay in ``conftest.py`` (pytest collects them by path);
+everything a test file names explicitly lives here under a unique module
+name.
 
 Usage examples:
     async def test_me(client):
@@ -17,35 +17,17 @@ Usage examples:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
 
 import aiohttp
-import pytest
-import pytest_asyncio
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient
 
-from conductor_service.config import Config
 from conductor_service.keys import KEY_CONFIG
-from conductor_service.server import create_app
 
 PUBLIC_URL = "https://conductor.example"
 PASSWORD = "correct-horse-battery"
 
 # Fixed storage format of design doc §5: YYYY-MM-DDTHH:MM:SS.sssZ.
 TIMESTAMP_RE = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"
-
-
-@pytest.fixture
-def service_config(tmp_path) -> Config:
-    """A config with a temporary data directory and a deterministic public origin."""
-    return Config(host="127.0.0.1", port=0, home=tmp_path, public_url=PUBLIC_URL)
-
-
-@pytest_asyncio.fixture
-async def client(service_config) -> AsyncIterator[TestClient]:
-    """The real app in one process: real SQLite file, real middlewares."""
-    async with TestClient(TestServer(create_app(service_config))) as test_client:
-        yield test_client
 
 
 async def register_user(

@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from aiohttp.test_utils import TestClient
 
-from conftest import (
+from helpers import (
     PUBLIC_URL,
     bearer_headers,
     cookie_headers,

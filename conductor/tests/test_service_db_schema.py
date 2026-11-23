@@ -10,7 +10,7 @@ import pytest
 from conductor_service.db import SCHEMA_VERSION, Database, SchemaTooNewError, read_schema_version
 from conductor_service.keys import KEY_CONFIG
 from conductor_service.security import sha256_digest
-from conftest import PASSWORD, register_user
+from helpers import PASSWORD, register_user
 
 EXPECTED_COLUMNS: dict[str, set[str]] = {
     "users": {"id", "email", "password_salt", "password_hash", "created_at"},

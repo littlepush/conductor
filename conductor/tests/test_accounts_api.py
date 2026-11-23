@@ -11,7 +11,7 @@ import pytest
 from aiohttp.test_utils import TestClient
 
 from conductor_service.keys import KEY_CONFIG
-from conftest import (
+from helpers import (
     PASSWORD,
     PUBLIC_URL,
     TIMESTAMP_RE,

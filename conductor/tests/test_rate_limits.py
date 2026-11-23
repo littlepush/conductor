@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestClient
 from conductor_service.ids import format_epoch, now_epoch, now_ts
 from conductor_service.keys import KEY_CONFIG, KEY_STORE
 from conductor_service.security import sha256_digest
-from conftest import (
+from helpers import (
     PASSWORD,
     PUBLIC_URL,
     approve_device,
