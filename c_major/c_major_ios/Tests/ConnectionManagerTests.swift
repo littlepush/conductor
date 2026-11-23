@@ -328,10 +328,15 @@ extension ConnectionManagerTests {
 extension ConnectionManagerTests {
     /// Like `makeWiredManager`, but the account store and the record
     /// store live in separate directories, so a test can make only the
-    /// account commit fail while record writes keep working.
+    /// account commit fail while record writes keep working. The scratch
+    /// directory lives under $HOME/.agents/tmp/ (the project's temp-file
+    /// rule); the caller removes it in a defer after restoring access.
     private func makeSplitWiredManager() throws -> (ConnectionManager, ConductorAccountStore, CredentialStore, URL) {
-        let accountDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cmajor-acct-\(UUID().uuidString)", isDirectory: true)
+        // The project temp area under the process home ($HOME/.agents/tmp;
+        // the simulator maps HOME to its own container).
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let accountDirectory = URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent(".agents/tmp/cmajor-acct-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true)
         let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
         let account = ConductorAccountStore(
@@ -414,7 +419,10 @@ extension ConnectionManagerTests {
 
     func testConductorSignInRollsBackRecordsWhenTheCommitFails() async throws {
         let (manager, account, credentials, accountDirectory) = try makeSplitWiredManager()
-        defer { try? setWritable(accountDirectory.path, true) }
+        defer {
+            try? setWritable(accountDirectory.path, true)
+            try? FileManager.default.removeItem(at: accountDirectory)
+        }
         try await signInForTest(account, server: "https://conductor.example.com")
         let local = makeRecord(authKind: .none)
         try manager.addConnection(local, credential: nil)
@@ -423,7 +431,7 @@ extension ConnectionManagerTests {
 
         // The account store's directory becomes unwritable: the removal
         // (record store) succeeds, the commit (account store) fails, and
-        // the flow must put the records back.
+        // the flow must put the records — and the selection — back.
         try setWritable(accountDirectory.path, false)
         stubSwitchExchange()
         do {
@@ -439,10 +447,58 @@ extension ConnectionManagerTests {
 
         XCTAssertEqual(manager.servers.map(\.id), [local.id, remote.id], "the removed records were rolled back")
         XCTAssertEqual(manager.servers.last, remote, "the rolled-back record matches the snapshot")
-        XCTAssertEqual(snapshot.map(\.id), [remote.id])
+        XCTAssertEqual(snapshot.records.map(\.id), [remote.id])
+        XCTAssertEqual(snapshot.activeServerID, remote.id)
         XCTAssertEqual(account.account?.email, "ada@example.com", "the previous account is still committed")
         XCTAssertEqual(credentials.read(account: ConductorAccountStore.tokenKey), "issued-token", "the commit restored the previous token")
-        XCTAssertEqual(manager.activeServer?.id, local.id, "the removal moved the selection to the remaining record")
+        XCTAssertEqual(manager.activeServer?.id, remote.id, "the selection the snapshot was taken with is restored")
+    }
+
+    /// The rollback wrapper is where the two failures combine: a rollback
+    /// that itself fails must not mask the commit error, and the combined
+    /// message must point at the recovery path.
+    func testRollbackFailureCombinesBothErrorsWithoutMaskingTheCommit() throws {
+        let manager = makeManager()
+        let commitError = PodiumAPIError.timeout
+
+        // A record the store rejects on write (its base does not point at
+        // the service's own /p path) makes the rollback write fail, the
+        // way an unwritable directory would.
+        let brokenRecord = ServerConnection(
+            id: UUID(),
+            name: "Broken",
+            baseURL: "https://conductor.example.com",
+            authKind: .token,
+            username: "",
+            createdAt: Date(),
+            remoteServiceID: "5ef50000-0000-4000-8000-000000000001"
+        )
+        let failingSnapshot = ConnectionManager.RemoteServicesSnapshot(
+            records: [brokenRecord],
+            activeServerID: brokenRecord.id
+        )
+        let thrownRollback = manager.rollbackAfterFailedCommit(failingSnapshot, commitError: commitError)
+        guard let thrownError = thrownRollback as? ConnectionManager.ConnectionManagerError,
+              case .signInRollbackFailed(let commit, let restore) = thrownError
+        else {
+            return XCTFail("expected signInRollbackFailed when the rollback write fails, got \(thrownRollback)")
+        }
+        XCTAssertEqual(commit, commitError.requestMessage, "the commit error stays the headline")
+        XCTAssertFalse(restore.isEmpty)
+        XCTAssertTrue(
+            ConnectionManager.ConnectionManagerError.signInRollbackFailed(commit: commit, restore: restore)
+                .errorDescription?.contains("still signed in") ?? false,
+            "the message points at the recovery path"
+        )
+
+        // A rollback that succeeds (an empty snapshot touches nothing)
+        // returns the commit error unchanged.
+        let emptySnapshot = ConnectionManager.RemoteServicesSnapshot(records: [], activeServerID: nil)
+        XCTAssertEqual(
+            manager.rollbackAfterFailedCommit(emptySnapshot, commitError: commitError) as? PodiumAPIError,
+            commitError,
+            "a working rollback does not mask or wrap the commit error"
+        )
     }
 
     func testConductorSignInWithoutAnAccountStoreThrows() async throws {

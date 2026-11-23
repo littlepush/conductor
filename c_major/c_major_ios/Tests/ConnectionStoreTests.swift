@@ -309,7 +309,13 @@ extension ConnectionStoreTests {
 
         try store.restoreRecords([remoteA, remoteB])
         XCTAssertEqual(store.servers, snapshot, "the rollback restores the exact records")
-        XCTAssertNotNil(store.activeServerID, "the non-empty list has an active record again")
+
+        // The next removal+restore round carries the snapshot's selection:
+        // the active service the snapshot was taken with comes back.
+        try store.deleteRecords(ids: [remoteA.id, remoteB.id])
+        try store.restoreRecords([remoteA, remoteB], previousActiveServerID: remoteB.id)
+        XCTAssertEqual(store.servers, snapshot)
+        XCTAssertEqual(store.activeServerID, remoteB.id, "the snapshot's active record is selected again")
     }
 
     func testDeleteRecordsIgnoresUnknownIds() throws {

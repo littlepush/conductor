@@ -15,6 +15,11 @@ final class ConnectionManager: ObservableObject {
     enum ConnectionManagerError: LocalizedError, Equatable {
         case missingCredential
         case conductorAccountMissing
+        /// The sign-in switch failed and its rollback failed too: the
+        /// previous account is still committed, but its remote records
+        /// could not be put back and must be re-added (or a later
+        /// successful sign-in retry cleans them up).
+        case signInRollbackFailed(commit: String, restore: String)
 
         var errorDescription: String? {
             switch self {
@@ -22,6 +27,8 @@ final class ConnectionManager: ObservableObject {
                 return "This authentication kind needs a credential, but none was provided."
             case .conductorAccountMissing:
                 return "Signing in to Conductor is unavailable: the account store is missing on this device."
+            case .signInRollbackFailed(let commit, let restore):
+                return "Signing in failed (\(commit)), and putting the previous services back failed too (\(restore)). The previous account is still signed in; its services can be added again from the services list."
             }
         }
     }
@@ -123,37 +130,51 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// A value snapshot of the current remote service records, taken by
-    /// the sign-in switch before it deletes them, so a later failure can
-    /// put them back (`restoreRemoteServices`).
-    func remoteServiceRecordsSnapshot() -> [ServerConnection] {
-        store.servers.filter { $0.remoteServiceID != nil }
+    /// A value snapshot of the remote service records and the active
+    /// selection, taken by the sign-in switch before it deletes them, so
+    /// a later failure can put the whole state back
+    /// (`restoreRemoteServices`).
+    struct RemoteServicesSnapshot: Equatable, Sendable {
+        let records: [ServerConnection]
+        let activeServerID: UUID?
     }
 
-    /// Puts snapshotted remote service records back (rollback of
-    /// `deleteRemoteServices`). One all-or-nothing store write.
+    /// Takes the snapshot for the sign-in switch rollback.
+    func remoteServiceRecordsSnapshot() -> RemoteServicesSnapshot {
+        RemoteServicesSnapshot(
+            records: store.servers.filter { $0.remoteServiceID != nil },
+            activeServerID: store.activeServerID
+        )
+    }
+
+    /// Puts a snapshotted remote service state back (rollback of
+    /// `deleteRemoteServices`): records and the previous selection in one
+    /// all-or-nothing store write.
     /// - Throws: the store failure; callers surface it — the records may
     ///   then be re-added from the account's service list.
-    func restoreRemoteServices(_ records: [ServerConnection]) throws {
-        guard !records.isEmpty else { return }
-        try store.restoreRecords(records)
+    func restoreRemoteServices(_ snapshot: RemoteServicesSnapshot) throws {
+        guard !snapshot.records.isEmpty else { return }
+        try store.restoreRecords(snapshot.records, previousActiveServerID: snapshot.activeServerID)
     }
 
     /// The conductor sign-in flow (design §6, N1): exchange the
     /// credentials — nothing is written yet — then, when the grant
     /// replaces a different account or server, remove that account's
-    /// remote records in one atomic write, and only then commit the new
-    /// account. Every failure path leaves the previous account and its
-    /// records intact:
+    /// remote records (and the selection moves on) in one atomic write,
+    /// and only then commit the new account. Failure paths:
     ///
     /// - exchange fails → nothing was written;
     /// - record removal fails → nothing was removed (atomic write), the
     ///   old account is still committed;
-    /// - commit fails → the removal is rolled back from the snapshot and
-    ///   the commit itself restored the previous token, so the old
-    ///   account keeps working with its records.
-    /// - Throws: the exchange, store, or commit error — the caller shows
-    ///   it and the user can retry.
+    /// - commit fails → the removal is rolled back from the snapshot
+    ///   (records and the previous selection) and the commit itself
+    ///   restored the previous token, so the old account keeps working
+    ///   with its records; if that rollback write also fails, the thrown
+    ///   `signInRollbackFailed` names both failures — the records are
+    ///   then missing until they are re-added or a later sign-in retry
+    ///   cleans them up, which is why it is reported, not swallowed.
+    /// - Throws: the exchange, store, commit, or rollback error — the
+    ///   caller shows it and the user can retry.
     func conductorSignIn(
         email: String,
         password: String,
@@ -167,17 +188,36 @@ final class ConnectionManager: ObservableObject {
             email: email, password: password, serverBaseURL: serverBaseURL
         )
         let switching = ConductorAccountStore.dropsRecords(previous: previous, next: grant.account)
-        let removed = switching ? remoteServiceRecordsSnapshot() : []
-        if switching {
+        let snapshot = switching ? remoteServiceRecordsSnapshot() : nil
+        if let snapshot {
             try deleteRemoteServices()
         }
         do {
             try account.commitSignIn(grant)
         } catch {
-            if switching {
-                try restoreRemoteServices(removed)
-            }
-            throw error
+            throw rollbackAfterFailedCommit(snapshot, commitError: error)
+        }
+    }
+
+    /// The failed-commit path of `conductorSignIn`: roll the removal back
+    /// best-effort and hand back the error to throw. A working rollback
+    /// returns the commit error unchanged; a rollback that also fails
+    /// returns `signInRollbackFailed` with both facts, so the commit
+    /// error stays the headline and the missing records are not silently
+    /// swallowed.
+    func rollbackAfterFailedCommit(
+        _ snapshot: RemoteServicesSnapshot?,
+        commitError: Error
+    ) -> Error {
+        guard let snapshot else { return commitError }
+        do {
+            try restoreRemoteServices(snapshot)
+            return commitError
+        } catch let restoreError {
+            return ConnectionManagerError.signInRollbackFailed(
+                commit: commitError.requestMessage,
+                restore: restoreError.requestMessage
+            )
         }
     }
 

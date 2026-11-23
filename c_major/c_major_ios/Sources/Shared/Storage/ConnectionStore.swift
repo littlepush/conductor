@@ -229,11 +229,15 @@ final class ConnectionStore: ObservableObject {
     /// The rollback partner of `deleteRecords`: re-inserts previously
     /// removed records in one file write. Every record passes the same
     /// write rules as `save`; a record whose id exists again replaces it
-    /// in place. When the store has no active selection afterwards, the
-    /// first record becomes active (the non-empty-list invariant).
+    /// in place. `previousActiveServerID` restores the selection the
+    /// snapshot was taken with; it applies when that record is present
+    /// after the insert (a selection pointing at a record that stayed was
+    /// never changed by `deleteRecords`, and `nil` keeps the current
+    /// selection). Otherwise the first record becomes active (the
+    /// non-empty-list invariant).
     /// - Throws: `ConnectionStoreError.invalidRecord`, or
     ///   `ConnectionStoreError.persistenceFailed` (memory state unchanged).
-    func restoreRecords(_ records: [ServerConnection]) throws {
+    func restoreRecords(_ records: [ServerConnection], previousActiveServerID: UUID? = nil) throws {
         guard !records.isEmpty else { return }
         var newServers = servers
         for record in records {
@@ -244,8 +248,11 @@ final class ConnectionStore: ObservableObject {
                 newServers.append(cleaned)
             }
         }
-        var newActiveServerID = activeServerID
-        if newActiveServerID == nil {
+        let requested = previousActiveServerID ?? activeServerID
+        let newActiveServerID: UUID?
+        if let requested, newServers.contains(where: { $0.id == requested }) {
+            newActiveServerID = requested
+        } else {
             newActiveServerID = newServers.first?.id
         }
         try persist(file: StoreFile(servers: newServers, activeServerID: newActiveServerID))
