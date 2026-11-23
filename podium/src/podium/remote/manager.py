@@ -242,10 +242,12 @@ class RemoteManager:
         """Poll until approved or expired; the first approval payload is consumed (§6).
 
         The deadline is compared against the wall clock (`expires_at` is an
-        absolute UTC timestamp): an expired code stops without polling once,
-        and a conductor that keeps answering errors cannot keep the pending
-        login alive past the expiry, which would block new login attempts
-        with 409.
+        absolute UTC timestamp), and every wait is bounded by it: the sleep
+        never runs past the expiry, the expiry is re-checked after waking (so
+        a code that expires during the sleep does not produce one more poll
+        round), and the in-flight poll request itself is cut off at the
+        deadline — a slow or silent conductor cannot keep the pending login
+        alive past the expiry, which would block new login attempts with 409.
         """
         expires_epoch = parse_expires_at(pending.expires_at)
         if expires_epoch is None:
@@ -255,13 +257,20 @@ class RemoteManager:
         else:
             deadline_epoch = expires_epoch
         try:
-            while time.time() < deadline_epoch and self._pending is pending:
-                await asyncio.sleep(pending.interval_seconds)
+            while self._pending is pending:
+                remaining = deadline_epoch - time.time()
+                if remaining <= 0:
+                    break  # expired: no further poll round
+                await asyncio.sleep(min(pending.interval_seconds, remaining))
+                remaining = deadline_epoch - time.time()
+                if self._pending is not pending or remaining <= 0:
+                    break  # superseded or expired while waiting
                 try:
                     body = await self._conductor_request(
                         "POST",
                         "/api/conductor/device-codes/poll",
                         json={"device_code": pending.device_code},
+                        timeout=min(CONDUCTOR_TIMEOUT_SECONDS, remaining),
                     )
                 except RemoteError as exc:
                     if exc.status == 404:
@@ -409,11 +418,15 @@ class RemoteManager:
         *,
         json: dict[str, Any] | None = None,
         bearer_token: str | None = None,
+        timeout: float = CONDUCTOR_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
         """One control-plane call; non-2xx answers raise RemoteError (§4 error shape).
 
         Transport problems raise `aiohttp.ClientError` so the poller can tell
-        "unreachable" (keep polling) from "rejected" (stop).
+        "unreachable" (keep polling) from "rejected" (stop); a request that
+        outlives `timeout` seconds raises the 503 RemoteError as well, so a
+        caller bounding the timeout by a deadline (the login poller) never
+        waits past it.
         """
         url = self._settings.conductor_url
         if not url:
@@ -423,24 +436,29 @@ class RemoteManager:
         headers = {"Accept": "application/json"}
         if bearer_token:
             headers["Authorization"] = f"Bearer {bearer_token}"
-        async with self._http.request(
-            method,
-            f"{url.rstrip('/')}{path}",
-            json=json,
-            headers=headers,
-            timeout=aiohttp.ClientTimeout(total=CONDUCTOR_TIMEOUT_SECONDS),
-        ) as response:
-            if response.status == 204:
-                return {}
-            try:
-                body = await response.json()
-            except (ValueError, aiohttp.ContentTypeError):
-                body = {}
-            if response.status >= 400:
-                error = body.get("error", {}) if isinstance(body, dict) else {}
-                raise RemoteError(
-                    response.status,
-                    error.get("code", "unknown_error"),
-                    error.get("message", f"the conductor answered {response.status}"),
-                )
-            return body if isinstance(body, dict) else {}
+        try:
+            async with self._http.request(
+                method,
+                f"{url.rstrip('/')}{path}",
+                json=json,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=timeout),
+            ) as response:
+                if response.status == 204:
+                    return {}
+                try:
+                    body = await response.json()
+                except (ValueError, aiohttp.ContentTypeError):
+                    body = {}
+                if response.status >= 400:
+                    error = body.get("error", {}) if isinstance(body, dict) else {}
+                    raise RemoteError(
+                        response.status,
+                        error.get("code", "unknown_error"),
+                        error.get("message", f"the conductor answered {response.status}"),
+                    )
+                return body if isinstance(body, dict) else {}
+        except TimeoutError as exc:
+            raise RemoteError(
+                503, "service_offline", "the conductor did not answer in time"
+            ) from exc

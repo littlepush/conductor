@@ -299,3 +299,57 @@ async def test_expired_code_stops_polling_and_allows_new_login(podium_config, tm
     finally:
         await manager.stop()
         await runner.cleanup()
+
+
+async def test_expiry_during_sleep_does_not_poll(podium_config, tmp_path) -> None:
+    """A code that expires while the poller sleeps produces no further poll
+    round (review round 2: the expiry is re-checked after waking)."""
+    from datetime import UTC, datetime, timedelta
+
+    soon = (datetime.now(UTC) + timedelta(seconds=0.15)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # The interval (1 s) is longer than the remaining window: the sleep is
+    # capped at the deadline and the loop must stop without polling.
+    fake = FakeConductor(poll_interval=1.0, code_expires_at=soon)
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    manager = RemoteManager(
+        replace(podium_config, home=home),
+        home=home,
+        credential_store=FileCredentialStore(home),
+    )
+    try:
+        manager._settings.remote_enabled = True
+        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
+        await manager.begin_login("Test Mac")
+        await _wait_for(lambda: manager.pending_login() is None)
+        assert fake.state["poll_attempts"] == 0
+    finally:
+        await manager.stop()
+        await runner.cleanup()
+
+
+async def test_inflight_poll_is_cut_at_expiry(podium_config, tmp_path) -> None:
+    """A poll request that hangs past the expiry is aborted at the deadline;
+    the pending login clears instead of blocking new logins (review round 2)."""
+    from datetime import UTC, datetime, timedelta
+
+    soon = (datetime.now(UTC) + timedelta(seconds=0.2)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # The conductor answers after 1 s; the client window closes at 0.2 s, so
+    # the in-flight request is cut there and no second round may start.
+    fake = FakeConductor(poll_interval=0.05, code_expires_at=soon, poll_delay=1.0)
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    manager = RemoteManager(
+        replace(podium_config, home=home),
+        home=home,
+        credential_store=FileCredentialStore(home),
+    )
+    try:
+        manager._settings.remote_enabled = True
+        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
+        await manager.begin_login("Test Mac")
+        await _wait_for(lambda: manager.pending_login() is None, timeout=5)
+        assert fake.state["poll_attempts"] == 1
+    finally:
+        await manager.stop()
+        await runner.cleanup()

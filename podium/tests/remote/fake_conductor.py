@@ -77,12 +77,14 @@ class FakeConductor:
         device_id: str = "dev-fake-1",
         poll_interval: float = 0.05,
         code_expires_at: str = "2030-01-01T00:00:00.000Z",
+        poll_delay: float = 0.0,
         on_tunnel: Callable[[TunnelSession], Any] | None = None,
     ) -> None:
         self.device_token = device_token
         self.device_id = device_id
         self.poll_interval = poll_interval
         self.code_expires_at = code_expires_at
+        self.poll_delay = poll_delay
         self.on_tunnel = on_tunnel
         self.app = web.Application()
         self.state: dict[str, Any] = {
@@ -122,6 +124,9 @@ class FakeConductor:
         body = await request.json()
         device_code = body.get("device_code", "")
         self.state["poll_attempts"] += 1
+        if self.poll_delay:
+            # Simulate a slow conductor answering after the client gave up.
+            await asyncio.sleep(self.poll_delay)
         if device_code not in self.state["codes"]:
             return web.json_response(
                 {"error": {"code": "not_found", "message": "device code expired or unknown"}},
