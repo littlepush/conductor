@@ -337,6 +337,31 @@ struct SessionRepository: Sendable {
     func attachmentData(sessionID: String, name: String) async throws -> Data {
         try await client.getRawData("/api/sessions/\(sessionID)/attachments/\(name)")
     }
+
+    // MARK: - Artifacts (api.md §4.2c)
+
+    /// `GET /api/sessions/{sid}/turns/{tid}/artifacts` — the turn's
+    /// artifacts, sorted by name. Preview only; artifacts have no download
+    /// or share path by design.
+    func artifacts(sessionID: String, turnID: String) async throws -> [ArtifactItem] {
+        struct Paged: Codable {
+            let items: [ArtifactItem]
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/artifacts"
+        ) as Paged
+        return page.items
+    }
+
+    /// `GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}` — one
+    /// artifact. A 404 means the step has not written the value yet. The
+    /// name travels raw; the client's URL composition percent-encodes it
+    /// exactly like every other path.
+    func artifact(sessionID: String, turnID: String, name: String) async throws -> ArtifactItem {
+        try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/artifacts/\(name)"
+        )
+    }
 }
 
 /// Multipart/form-data encoding for `POST /api/uploads` (api.md §15). The

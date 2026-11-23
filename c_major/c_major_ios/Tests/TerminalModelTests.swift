@@ -98,9 +98,14 @@ final class TerminalModelTests: XCTestCase {
     // MARK: - Output truncation counter
 
     private func outputFrame(_ text: String) -> String {
+        // JSON strings cannot carry raw control bytes: escape them the way
+        // a real encoder would (backslash first, then the control forms).
         let escaped = text
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\u{1B}", with: "\\u001b")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\n", with: "\\n")
         return #"{"frame":"output","data":"\#(escaped)"}"#
     }
 
@@ -117,13 +122,13 @@ final class TerminalModelTests: XCTestCase {
 
         // Wait for both chunks to land (the receive loop hops between tasks).
         for _ in 0..<50 {
-            if model.output.count >= 10 { break }
+            if model.attributedOutput.length >= 10 { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         // Only the tail half stays ("qrstuvwxyz" of the 26-char alphabet);
         // the front drop (16 UTF-16 units) is counted so the output view can
         // keep the reading position stable.
-        XCTAssertEqual(model.output, "qrstuvwxyz")
+        XCTAssertEqual(model.attributedOutput.string, "qrstuvwxyz")
         XCTAssertEqual(model.truncationOffset, 16)
         model.close()
     }
@@ -138,7 +143,69 @@ final class TerminalModelTests: XCTestCase {
         // counter restarts (the view pins to the tail like a first render).
         model.open()
         XCTAssertEqual(model.truncationOffset, 0)
-        XCTAssertEqual(model.output, "")
+        XCTAssertEqual(model.attributedOutput.string, "")
+        model.close()
+    }
+
+    // MARK: - ANSI styled output (design plate 27)
+
+    func testANSIOutputDropsEscapeSequencesAndKeepsText() async throws {
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("\u{1B}[31mred\u{1B}[0m plain"),
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if model.attributedOutput.length > 0 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // The visible text has no escape bytes left; the SGR range carries
+        // the red attribute instead.
+        XCTAssertEqual(model.attributedOutput.string, "red plain")
+        let red = NSRange(location: 0, length: 3)
+        let attribute = model.attributedOutput.attribute(
+            .foregroundColor, at: red.location, effectiveRange: nil
+        ) as? UIColor
+        XCTAssertEqual(attribute, ANSIAttributed.color(.standard(1)))
+        model.close()
+    }
+
+    func testCarriageReturnRewritesTheCurrentLine() async throws {
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("downloading 10%"),
+            outputFrame("\rdownloading 55%"),
+            outputFrame("\ndone\n"),
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if model.attributedOutput.string.contains("done") { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // Each \r rewrote the progress line; only the newest value stays.
+        XCTAssertEqual(model.attributedOutput.string, "downloading 55%\ndone\n")
+        model.close()
+    }
+
+    func testExitFrameAppendsTheInlineNotice() async throws {
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("work\n"),
+            #"{"frame":"exit","code":0}"#,
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if case .ended = model.phase { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        // The exit line is part of the kept output (design plate 28).
+        XCTAssertTrue(model.attributedOutput.string.contains("[process exited with code 0]"))
         model.close()
     }
 }

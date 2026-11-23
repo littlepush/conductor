@@ -41,6 +41,15 @@ struct MessageTimelineView: View {
     /// Opens a file target in the pushed content page (tool chips, message
     /// links, attachments).
     let onOpenFile: (FileOpenAction) -> Void
+    /// The loaded artifacts per turn (api.md §4.2c); the producing job's
+    /// group shows its chips (design plate 01).
+    var artifactsByTurn: [String: [ArtifactItem]] = [:]
+    /// Loads a turn's artifacts once per turn status (turn id, status).
+    var onLoadArtifacts: ((String, String) async -> Void)? = nil
+    /// Opens one artifact's preview (turn id, artifact name).
+    var onOpenArtifact: ((String, String) -> Void)? = nil
+    /// Opens a turn's artifact list page (turn id).
+    var onOpenArtifacts: ((String) -> Void)? = nil
     /// The position to restore on the first fill (iPad window switch).
     /// Nil or `atBottom` restores the normal bottom-follow behavior.
     var savedReadingPosition: TimelineReadingPosition? = nil
@@ -272,6 +281,7 @@ struct MessageTimelineView: View {
             measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "header")) {
                 TurnHeaderView(entry: entry)
             }
+            artifactsHeaderRow(entry)
             let groups = ConsoleRowBuilder.groups(for: entry)
             ForEach(groups) { group in
                 if group.isMain {
@@ -280,6 +290,7 @@ struct MessageTimelineView: View {
                             rowView(row, workdir: entry.turn.workdir)
                         }
                     }
+                    artifactChips(entry: entry, jobID: nil)
                 } else {
                     let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
                     VStack(alignment: .leading, spacing: 8) {
@@ -309,6 +320,7 @@ struct MessageTimelineView: View {
                                         rowView(row, workdir: entry.turn.workdir)
                                     }
                                 }
+                                artifactChips(entry: entry, jobID: group.jobID)
                             }
                             .padding(.leading, 14)
                         }
@@ -319,6 +331,54 @@ struct MessageTimelineView: View {
             }
         }
         .padding(.vertical, 4)
+        // The turn's artifacts load once per status change; the header row
+        // and the job chips read them (design plates 01/59).
+        .task(id: "artifacts-\(entry.turn.turnID)-\(entry.turn.status)") {
+            await onLoadArtifacts?(entry.turn.turnID, entry.turn.status)
+        }
+    }
+
+    /// The turn's "Artifacts" entry (design plate 59): shown once the turn
+    /// has loaded artifacts; opens the turn's artifact list page.
+    @ViewBuilder
+    private func artifactsHeaderRow(_ entry: TurnEntry) -> some View {
+        let artifacts = artifactsByTurn[entry.turn.turnID] ?? []
+        if !artifacts.isEmpty, let onOpenArtifacts {
+            Button {
+                onOpenArtifacts(entry.turn.turnID)
+            } label: {
+                Label("Artifacts (\(artifacts.count))", systemImage: "cylinder")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("This turn's artifacts")
+        }
+    }
+
+    /// The producing job's artifact chips (design plate 01: "plan v1").
+    /// Nil job id (the main agent's plain rows) never carries chips —
+    /// artifacts always belong to a job.
+    private func artifactChips(entry: TurnEntry, jobID: String?) -> some View {
+        let artifacts = jobID.map { id in
+            (artifactsByTurn[entry.turn.turnID] ?? []).filter { $0.jobID == id }
+        } ?? []
+        return Group {
+            if !artifacts.isEmpty {
+                FlowLayoutCompat(spacing: 6) {
+                    ForEach(artifacts) { artifact in
+                        Button {
+                            onOpenArtifact?(entry.turn.turnID, artifact.name)
+                        } label: {
+                            Label("\(artifact.name) v\(artifact.version)", systemImage: "cylinder")
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Preview artifact \(artifact.name)")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Rows

@@ -1,11 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// The full-screen terminal page (design §3.2, web M2.12): the server name
-/// sits right in the header, the output area keeps the last lines visible,
-/// and the input line sends on return. Leaving the page closes the
-/// connection — the server ends that shell — and the page offers a new
-/// terminal after an exit or a drop, never a silent reconnect.
+/// The full-screen terminal page (design §3.2, plates 27/28): the server
+/// name sits right in the header, the output area keeps the last lines
+/// visible with their ANSI colors, and the input line sends on return.
+/// Leaving the page closes the connection — the server ends that shell —
+/// and an exited or dropped session keeps its output on screen with the
+/// "Open new terminal" action, never a silent reconnect.
 struct TerminalPage: View {
     let server: ServerConnection
     let credential: PodiumCredential
@@ -40,22 +41,27 @@ struct TerminalPage: View {
                     systemImage: "exclamationmark.triangle",
                     color: .red
                 )
-            case .ended(let code):
-                terminalNotice(
-                    title: "The shell exited (code \(code))",
-                    detail: "Every connection is a new shell. Opening a new terminal starts a fresh one.",
-                    systemImage: "terminal",
-                    color: .orange
-                )
-            case .live:
+            case .ended, .live:
+                // The output stays on screen after the shell exits (design
+                // plate 28) — the exit line is part of the styled buffer.
                 TerminalOutputView(
-                    output: model.output,
+                    attributed: model.attributedOutput,
+                    revision: model.outputRevision,
                     truncationOffset: model.truncationOffset,
                     onGridChange: { cols, rows in
                         model.resize(cols: cols, rows: rows)
                     }
                 )
-                inputBar
+                .overlay(alignment: .bottomLeading) {
+                    if case .ended = model.phase {
+                        reopenButton
+                            .padding(.leading, 12)
+                            .padding(.bottom, 12)
+                    }
+                }
+                if case .live = model.phase {
+                    inputBar
+                }
             }
         }
         .navigationTitle("Terminal")
@@ -68,6 +74,21 @@ struct TerminalPage: View {
         }
     }
 
+    /// The exited shell's way back (design: every connection is a new
+    /// terminal — reopening starts a fresh one).
+    private var reopenButton: some View {
+        Button {
+            model.open()
+        } label: {
+            Label("Open new terminal", systemImage: "plus.square.on.square")
+                .font(.footnote.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(.thinMaterial, in: Capsule())
+        }
+        .accessibilityLabel("Open a new terminal")
+    }
+
     /// The server identity stays visible for the whole session — the design
     /// requires that terminal operations visibly act on the selected server.
     private var serverBar: some View {
@@ -78,7 +99,7 @@ struct TerminalPage: View {
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             if case .live(let pid) = model.phase, let pid {
-                Text("PID \(pid)")
+                Text("PTY \(pid)")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -179,13 +200,17 @@ enum TerminalInput {
     }
 }
 
-/// The output surface: a monospaced text view that grows with the output
-/// and keeps the reader pinned to the tail unless they scroll up — the same
-/// reading rules as the timeline. Also reports the character grid the view
-/// fits so the server-side PTY wraps its lines to match.
+/// The output surface: a dark monospaced text view showing the styled
+/// buffer (SGR attributes render as real colors) that grows with the
+/// output and keeps the reader pinned to the tail unless they scroll up —
+/// the same reading rules as the timeline. Also reports the character grid
+/// the view fits so the server-side PTY wraps its lines to match.
 struct TerminalOutputView: UIViewRepresentable {
-    let output: String
-    /// UTF-16 units ever dropped from the front of `output` (the model's
+    /// The styled output buffer (the model owns it).
+    let attributed: NSAttributedString
+    /// Bumped on every output change; the view re-renders on it.
+    let revision: Int
+    /// UTF-16 units ever dropped from the front of the buffer (the model's
     /// counter); drives the truncation-aware scroll correction.
     let truncationOffset: Int
     /// Called when the view's size-derived column/row count changes.
@@ -195,8 +220,7 @@ struct TerminalOutputView: UIViewRepresentable {
         let view = UITextView()
         view.isEditable = false
         view.isSelectable = true
-        view.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        view.backgroundColor = .clear
+        view.backgroundColor = UIColor(white: 0.07, alpha: 1)
         view.textContainerInset = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .interactive
@@ -207,7 +231,9 @@ struct TerminalOutputView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         let truncationDelta = truncationOffset - context.coordinator.lastTruncationOffset
         context.coordinator.lastTruncationOffset = truncationOffset
-        context.coordinator.syncOutput(view: view, output: output, truncationDelta: truncationDelta)
+        context.coordinator.syncOutput(
+            view: view, attributed: attributed, revision: revision, truncationDelta: truncationDelta
+        )
         let grid = TerminalGrid.grid(for: view.bounds.size, font: view.font)
         if let last = context.coordinator.lastGrid, last == grid { return }
         context.coordinator.lastGrid = grid
@@ -222,9 +248,10 @@ struct TerminalOutputView: UIViewRepresentable {
         /// True while the reader sits on the tail; scrolling up stops the
         /// pinning until they come back to the bottom.
         private var following = true
-        private var lastRenderedOutput: String?
+        /// The output revision this coordinator last rendered.
+        private var lastRevision = -1
         /// The truncation counter this coordinator last saw (UTF-16 units
-        /// ever dropped from the front of the output).
+        /// ever dropped from the front of the buffer).
         var lastTruncationOffset: Int = 0
         var lastGrid: (cols: Int, rows: Int)?
 
@@ -236,8 +263,8 @@ struct TerminalOutputView: UIViewRepresentable {
             following = scrollView.contentOffset.y >= maxOffset - 24
         }
 
-        /// Replaces the text only when it changed, and only in a way that
-        /// keeps the reading position stable:
+        /// Replaces the text only when the revision moved, and only in a
+        /// way that keeps the reading position stable:
         /// - at the tail: replace, then pin the visible range to the end;
         /// - reading above, plain append: capture the content offset,
         ///   replace, restore it (new output only appends, so earlier
@@ -248,22 +275,24 @@ struct TerminalOutputView: UIViewRepresentable {
         ///   truncation delta.
         /// A negative delta means the buffer was reset (fresh terminal):
         /// pin to the tail like a first render.
-        func syncOutput(view: UITextView, output: String, truncationDelta: Int) {
-            let hadPrevious = lastRenderedOutput != nil
-            guard output != lastRenderedOutput else { return }
-            lastRenderedOutput = output
+        func syncOutput(
+            view: UITextView, attributed: NSAttributedString, revision: Int, truncationDelta: Int
+        ) {
+            guard revision != lastRevision else { return }
+            let hadPrevious = lastRevision >= 0
+            lastRevision = revision
             if following || !hadPrevious || truncationDelta < 0 {
-                view.text = output
-                let tail = NSRange(location: max(0, (output as NSString).length - 1), length: 1)
+                view.attributedText = attributed
+                let tail = NSRange(location: max(0, attributed.length - 1), length: 1)
                 view.scrollRangeToVisible(tail)
             } else if truncationDelta > 0 {
                 let firstVisible = Self.firstVisibleCharacterOffset(in: view)
-                view.text = output
+                view.attributedText = attributed
                 let target = max(0, firstVisible - truncationDelta)
                 view.scrollRangeToVisible(NSRange(location: target, length: 1))
             } else {
                 let offset = view.contentOffset
-                view.text = output
+                view.attributedText = attributed
                 view.contentOffset = offset
             }
         }

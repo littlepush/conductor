@@ -28,6 +28,22 @@ struct PadShellView: View {
     @State private var showingNewSession = false
     @State private var showingServersSheet = false
     @State private var showingSettings = false
+    /// The artifact page the console routed to the shell (nil = none).
+    @State private var artifactSheet: ArtifactSheet?
+
+    /// The artifact previews the shell presents as sheets (the console's
+    /// overlay routing target — the console column has no NavigationStack).
+    enum ArtifactSheet: Identifiable {
+        case list(turnID: String)
+        case preview(turnID: String, name: String)
+
+        var id: String {
+            switch self {
+            case .list(let turnID): return "artifacts-\(turnID)"
+            case .preview(let turnID, let name): return "artifact-\(turnID)/\(name)"
+            }
+        }
+    }
     /// Detail overlays owned by the page container (see PadRootView): they
     /// survive the width switch instead of closing with the shell. Drawer
     /// targets are per session — switching sessions keeps each session's
@@ -121,6 +137,34 @@ struct PadShellView: View {
             NavigationStack {
                 ConnectionListView(manager: manager)
             }
+        }
+        .sheet(item: $artifactSheet) { sheet in
+            NavigationStack {
+                Group {
+                    switch sheet {
+                    case .list(let turnID):
+                        ArtifactsPage(
+                            server: activeServerOrCrash,
+                            credential: activeCredential,
+                            sessionID: selectedSessionID ?? "",
+                            turnID: turnID,
+                            artifacts: consoleHolder.model?.artifacts(forTurn: turnID) ?? [],
+                            jobStatus: { jobID in
+                                consoleHolder.model?.jobStatus(jobID: jobID, turnID: turnID)
+                            }
+                        )
+                    case .preview(let turnID, let name):
+                        ArtifactPreviewPage(
+                            server: activeServerOrCrash,
+                            credential: activeCredential,
+                            sessionID: selectedSessionID ?? "",
+                            turnID: turnID,
+                            name: name
+                        )
+                    }
+                }
+            }
+            .presentationDetents([.large, .medium])
         }
         .sheet(isPresented: $showingNewSession) {
             // The web's S1 open-session modal: NEW SESSION (creation) and
@@ -495,6 +539,7 @@ struct PadShellView: View {
     /// The console's overlay routing: file entries open the drawer, the
     /// FILES summary is the right column's tab, the terminal is the bottom
     /// panel. Files opened from FILES rows keep their session context.
+    /// Artifacts are preview pages — the shell shows them as sheets.
     private var routing: ConsoleOverlayRouting {
         ConsoleOverlayRouting(
             openFile: { request, diffText in
@@ -507,6 +552,12 @@ struct PadShellView: View {
             },
             openTerminal: {
                 showingTerminalPanel = true
+            },
+            openArtifact: { turnID, name in
+                artifactSheet = .preview(turnID: turnID, name: name)
+            },
+            openArtifacts: { turnID in
+                artifactSheet = .list(turnID: turnID)
             }
         )
     }

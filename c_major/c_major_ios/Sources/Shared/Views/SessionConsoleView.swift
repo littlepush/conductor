@@ -2,7 +2,8 @@ import SwiftUI
 
 /// How the console's drawer-equivalent entries open (design §3.2/§3.3):
 /// iPhone pushes them as pages; iPad routes them to the shell's overlays
-/// (720 pt file drawer, bottom terminal panel, FILES tab).
+/// (720 pt file drawer, bottom terminal panel, FILES tab). Artifacts are
+/// preview pages: the shell presents them as sheets next to the drawer.
 struct ConsoleOverlayRouting {
     /// Opens one file target; the diff text accompanies edit-tool entries.
     let openFile: (FileRequest, String?) -> Void
@@ -10,6 +11,10 @@ struct ConsoleOverlayRouting {
     let openFilesSummary: () -> Void
     /// Opens the server terminal.
     let openTerminal: () -> Void
+    /// Opens one artifact's preview page (turn id, artifact name).
+    let openArtifact: (String, String) -> Void
+    /// Opens a turn's artifact list (turn id).
+    let openArtifacts: (String) -> Void
 }
 
 /// The message console (design §3.2 "消息执行台"): session header, timeline,
@@ -96,17 +101,31 @@ struct ConsoleBodyView: View {
         self.onReadingPositionChanged = onReadingPositionChanged
     }
 
-    @State private var showingHumanSheet = false
-    /// The pushed file content page (iPhone). Nil = not showing.
-    @State private var openFile: OpenFile?
-    @State private var showingFiles = false
-    @State private var showingTerminal = false
-
     /// One file the console wants to open in the content page: the request
     /// plus the diff when the entry was an edit tool call (design §3.5).
     struct OpenFile: Equatable {
         let request: FileRequest
         let diffText: String?
+    }
+
+    @State private var showingHumanSheet = false
+    /// The pushed file content page (iPhone). Nil = not showing.
+    @State private var openFile: OpenFile?
+    @State private var showingFiles = false
+    @State private var showingTerminal = false
+    /// The queue deck's expansion stage (design plates 16–18, iPhone).
+    @State private var deckStage: QueueDeckStage = .collapsed
+    /// The iPad queue sheet (design plate 13: the modal "Queued messages").
+    @State private var showingQueueSheet = false
+    /// The pushed artifact pages (iPhone). Nil = not showing.
+    @State private var openArtifactTarget: ArtifactTarget?
+    @State private var artifactsTurnID: String?
+
+    /// One artifact the console wants to preview: the owning turn and the
+    /// artifact name (the page refetches the current value).
+    struct ArtifactTarget: Equatable {
+        let turnID: String
+        let name: String
     }
 
     var body: some View {
@@ -117,7 +136,9 @@ struct ConsoleBodyView: View {
             // input area (design §3.2: the waiting request belongs to the
             // input area, not to the reading flow) — nesting another
             // ScrollView here would make the timeline's bottom detection
-            // measure the wrong viewport.
+            // measure the wrong viewport. The expanded queue deck is the
+            // one intentional overlay over the timeline (design plates
+            // 16–18: the panel grows upward over the reading area).
             MessageTimelineView(
                 state: model.state,
                 collapsedGroups: model.collapsedGroups,
@@ -131,28 +152,45 @@ struct ConsoleBodyView: View {
                 onOpenFile: { action in
                     handleFileAction(action)
                 },
+                artifactsByTurn: model.artifactsByTurn,
+                onLoadArtifacts: { turnID, status in
+                    await model.loadArtifactsIfStale(turnID: turnID, turnStatus: status)
+                },
+                onOpenArtifact: { turnID, name in
+                    routeArtifactPreview(turnID: turnID, name: name)
+                },
+                onOpenArtifacts: { turnID in
+                    routeArtifactsList(turnID: turnID)
+                },
                 savedReadingPosition: savedReadingPosition,
                 onReadingPositionChanged: onReadingPositionChanged
             )
+            .overlay(alignment: .bottom) {
+                if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
+                    QueueDeckPanel(
+                        items: model.state.queue,
+                        busyQueueIDs: busyQueueIDs,
+                        stage: deckStage,
+                        onStageChange: { newStage in
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                deckStage = newStage
+                            }
+                        },
+                        onCollapse: collapseDeck,
+                        onRun: { item in Task { await model.runQueuedNow(item) } },
+                        onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
+                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
+                    )
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             if let error = model.loadError {
                 loadErrorView(error)
                     .padding(.horizontal)
                     .padding(.bottom, 4)
             }
-            if !model.state.queue.isEmpty {
-                QueueListView(
-                    items: model.state.queue,
-                    busyQueueIDs: Set(model.busyActions.compactMap { action in
-                        if case .queueAction(let id) = action { return id }
-                        return nil
-                    }),
-                    onRun: { item in Task { await model.runQueuedNow(item) } },
-                    onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
-                    onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
-                )
-                .padding(.horizontal)
-                .padding(.bottom, 4)
-            }
+            queueArea
             if let waiting = model.waiting {
                 HumanRequestBanner(
                     turn: waiting.turn,
@@ -172,6 +210,13 @@ struct ConsoleBodyView: View {
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        // The deck resets when its queue drains (the empty state hides the
+        // bar entirely — design plate 52).
+        .onChange(of: model.state.queue) { queue in
+            if queue.isEmpty, deckStage != .collapsed {
+                collapseDeck()
+            }
+        }
         // Drawer-equivalent entries become pushed pages on iPhone (design
         // §3.2/§3.5); iPad routes them through the shell overlays instead,
         // so the push destinations and the toolbar buttons only exist for
@@ -225,6 +270,35 @@ struct ConsoleBodyView: View {
         )) {
             TerminalPage(server: server, credential: credential)
         }
+        .navigationDestination(isPresented: Binding(
+            get: { overlayRouting == nil && artifactsTurnID != nil },
+            set: { if !$0 { artifactsTurnID = nil } }
+        )) {
+            if let turnID = artifactsTurnID {
+                ArtifactsPage(
+                    server: server,
+                    credential: credential,
+                    sessionID: sessionID,
+                    turnID: turnID,
+                    artifacts: model.artifacts(forTurn: turnID),
+                    jobStatus: { model.jobStatus(jobID: $0, turnID: turnID) }
+                )
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { overlayRouting == nil && openArtifactTarget != nil },
+            set: { if !$0 { openArtifactTarget = nil } }
+        )) {
+            if let target = openArtifactTarget {
+                ArtifactPreviewPage(
+                    server: server,
+                    credential: credential,
+                    sessionID: sessionID,
+                    turnID: target.turnID,
+                    name: target.name
+                )
+            }
+        }
         .task {
             model.start()
             composer.syncTakeOver(with: model)
@@ -254,6 +328,117 @@ struct ConsoleBodyView: View {
                 )
             }
         }
+        .sheet(isPresented: $showingQueueSheet) {
+            queueSheet
+        }
+    }
+
+    // MARK: - Queue deck area
+
+    private var busyQueueIDs: Set<String> {
+        Set(model.busyActions.compactMap { action in
+            if case .queueAction(let id) = action { return id }
+            return nil
+        })
+    }
+
+    private func collapseDeck() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            deckStage = .collapsed
+        }
+    }
+
+    /// The queue's flow section above the human-request banner: the run
+    /// status line, the withdrawn toast and the collapsed bar (plates
+    /// 48–53). When the panel is expanded the bar steps aside — the panel
+    /// replaces it visually.
+    @ViewBuilder
+    private var queueArea: some View {
+        if !model.state.queue.isEmpty {
+            VStack(spacing: 6) {
+                QueueRunStatusLine(status: model.queueRunStatus)
+                    .padding(.horizontal)
+                if let withdrawn = model.withdrawnPrompt {
+                    QueueWithdrawnToast(prompt: withdrawn)
+                        .padding(.horizontal)
+                }
+                if deckStage == .collapsed {
+                    QueueDeckBar(
+                        items: model.state.queue,
+                        busyQueueIDs: busyQueueIDs,
+                        runStatus: model.queueRunStatus,
+                        editingPrompt: model.editingQueuePrompt,
+                        chevronDown: isPad,
+                        onExpand: {
+                            if isPad {
+                                showingQueueSheet = true
+                            } else {
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                    deckStage = .open
+                                }
+                            }
+                        },
+                        onRetry: { Task { await model.retryFailedQueueRun() } }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+        }
+    }
+
+    /// The iPad's queue sheet (design plate 13): the same cards in a modal
+    /// with a close button, instead of the iPhone's expanding deck.
+    private var queueSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(model.state.queue.enumerated()), id: \.element.id) { index, item in
+                        QueueCardView(
+                            item: item,
+                            position: index + 1,
+                            busy: busyQueueIDs.contains(item.queueID),
+                            onRun: { Task { await model.runQueuedNow(item) } },
+                            onEdit: { Task { await model.withdrawQueued(item, refill: true) } },
+                            onRemove: { Task { await model.withdrawQueued(item, refill: false) } }
+                        )
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Queued messages")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingQueueSheet = false
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close the queue")
+                }
+            }
+        }
+        .presentationDetents([.large, .medium])
+    }
+
+    // MARK: - Artifact routing
+
+    private func routeArtifactPreview(turnID: String, name: String) {
+        if let routing = overlayRouting {
+            routing.openArtifact(turnID, name)
+        } else {
+            openArtifactTarget = ArtifactTarget(turnID: turnID, name: name)
+        }
+    }
+
+    private func routeArtifactsList(turnID: String) {
+        if let routing = overlayRouting {
+            routing.openArtifacts(turnID)
+        } else {
+            artifactsTurnID = turnID
+        }
     }
 
     /// The composer, device-selected. The Pad container hosts it in the
@@ -265,6 +450,10 @@ struct ConsoleBodyView: View {
         } else {
             PhoneComposerView(model: composer)
         }
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
     }
 
     // MARK: - File opening (tool chips, FILES rows, message links)

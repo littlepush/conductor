@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// One terminal connection (api.md §16): a PTY on the server over
 /// `WS /ws/terminal`, opened only while the user is on the terminal page.
@@ -6,6 +7,10 @@ import Foundation
 /// connection ends (exit frame, drop or leaving the page) the user explicitly
 /// opens a new terminal. The server name is shown prominently by the page so
 /// a terminal aimed at the wrong server cannot go unnoticed (design §3.2).
+///
+/// Output renders through the ANSI pipeline (design plate 27): SGR
+/// sequences become text attributes, other escape sequences are stripped,
+/// and carriage returns rewrite the current line the way a terminal does.
 @MainActor
 final class TerminalModel: ObservableObject {
     enum Phase: Equatable {
@@ -22,21 +27,27 @@ final class TerminalModel: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .connecting
-    /// The accumulated output tail. Bytes are capped so a runaway command
-    /// cannot grow memory without end; older output is dropped from the
-    /// front (the server drops the oldest side of its buffer the same way).
-    @Published private(set) var output: String = ""
-    /// Total characters ever dropped from the front of `output`, counted in
-    /// UTF-16 units to match `UITextView` offsets. The output view uses it to
-    /// keep the reading position stable across a truncation: the content the
-    /// reader was on shifts left by exactly this delta.
+    /// The accumulated output tail, styled (SGR attributes applied). Bytes
+    /// are capped so a runaway command cannot grow memory without end;
+    /// older output is dropped from the front.
+    @Published private(set) var attributedOutput = NSAttributedString()
+    /// Total characters ever dropped from the front of `attributedOutput`,
+    /// counted in UTF-16 units to match `UITextView` offsets. The output
+    /// view uses it to keep the reading position stable across a
+    /// truncation: the content the reader was on shifts left by exactly
+    /// this delta.
     @Published private(set) var truncationOffset: Int = 0
+    /// Bumped on every output change; the view re-renders on it (an
+    /// attributed-string equality check would be expensive per frame).
+    @Published private(set) var outputRevision = 0
     /// Why the last typed command was not delivered; the input stays in the
     /// field so the user can retry (design: failures keep the action).
     @Published private(set) var sendError: String?
 
     /// Cap on retained output characters.
     static let maxOutputCharacters = 400_000
+    /// The exit notice line's look (design plate 28): yellow, inline.
+    static let exitLineColor = UIColor.systemYellow
 
     private let server: ServerConnection
     private let credential: PodiumCredential
@@ -47,6 +58,9 @@ final class TerminalModel: ObservableObject {
     private var receiveTask: Task<Void, Never>?
     /// Test seam: lower in tests so truncation needs only a few characters.
     var outputLimit = maxOutputCharacters
+    /// The font the attributed runs carry (the text view renders it).
+    let outputFont = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private var parser = ANSIParser()
 
     init(
         server: ServerConnection,
@@ -77,7 +91,8 @@ final class TerminalModel: ObservableObject {
     /// server ends that shell; nothing carries over).
     func open() {
         close()
-        output = ""
+        attributedOutput = NSAttributedString()
+        parser = ANSIParser()
         // A fresh buffer is a reset, not a front-drop: the counter restarts
         // so the view treats the next output as a new terminal (pin to tail).
         truncationOffset = 0
@@ -157,6 +172,7 @@ final class TerminalModel: ObservableObject {
             case .output(let chunk):
                 appendOutput(chunk)
             case .exit(let code):
+                appendExitNotice(code: code)
                 transport.close()
                 phase = .ended(code: code)
                 return
@@ -169,15 +185,93 @@ final class TerminalModel: ObservableObject {
         }
     }
 
-    private func appendOutput(_ chunk: String) {
-        output += chunk
-        if output.count > outputLimit {
-            let kept = String(output.suffix(outputLimit / 2))
-            // Count what left the front in UTF-16 units — the same unit the
-            // output view's character offsets use, so it can map the reading
-            // position across the truncation.
-            truncationOffset += (output as NSString).length - (kept as NSString).length
-            output = kept
+    // MARK: - Output pipeline
+
+    /// Appends one output chunk: carriage returns rewrite the current line
+    /// (progress bars), `\r\n` collapses to one line break, SGR sequences
+    /// style the text, and every other escape sequence is stripped.
+    private func appendOutput(_ rawChunk: String) {
+        var segment = ""
+        var rewriteCurrentLine = false
+        for scalar in rawChunk.unicodeScalars {
+            switch scalar {
+            case "\r":
+                commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: false)
+                segment = ""
+                rewriteCurrentLine = true
+            case "\n":
+                commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: true)
+                segment = ""
+                rewriteCurrentLine = false
+            default:
+                segment.unicodeScalars.append(scalar)
+            }
         }
+        commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: false)
     }
+
+    /// Feeds one rewritten/ended segment into the parser and appends its
+    /// runs; a rewrite drops the current line's content first.
+    private func commitOutput(_ text: String, rewriteCurrentLine: Bool, newline: Bool) {
+        if rewriteCurrentLine {
+            deleteCurrentLine()
+        }
+        guard !text.isEmpty || newline else { return }
+        var chunk = text
+        if newline {
+            chunk.unicodeScalars.append("\n")
+        }
+        appendRuns(parser.feed(chunk))
+    }
+
+    private func appendRuns(_ runs: [ANSITextRun]) {
+        guard !runs.isEmpty else { return }
+        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
+        for run in runs {
+            mutable.append(ANSIAttributed.attributed(
+                run: run, font: outputFont, defaultColor: Self.defaultOutputColor
+            ))
+        }
+        attributedOutput = capOutput(mutable)
+        outputRevision += 1
+    }
+
+    /// The exit notice, inline and yellow (design plate 28).
+    private func appendExitNotice(code: Int) {
+        let notice = NSAttributedString(
+            string: "\n[process exited with code \(code)]\n",
+            attributes: [.font: outputFont, .foregroundColor: Self.exitLineColor]
+        )
+        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
+        mutable.append(notice)
+        attributedOutput = capOutput(mutable)
+        outputRevision += 1
+    }
+
+    /// Deletes the content after the last line break (the line being
+    /// rewritten). Front truncation is unaffected — the counter only tracks
+    /// what leaves the start of the buffer.
+    private func deleteCurrentLine() {
+        let text = attributedOutput.string as NSString
+        let lineStart = text.range(of: "\n", options: .backwards).location
+        let start = lineStart == NSNotFound ? 0 : lineStart + 1
+        let length = text.length - start
+        guard length > 0 else { return }
+        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
+        mutable.deleteCharacters(in: NSRange(location: start, length: length))
+        attributedOutput = mutable
+        outputRevision += 1
+    }
+
+    /// Drops the oldest half when the buffer exceeds the cap; the dropped
+    /// UTF-16 count moves the reading-position offset.
+    private func capOutput(_ input: NSMutableAttributedString) -> NSAttributedString {
+        guard input.length > outputLimit else { return input }
+        let drop = input.length - outputLimit / 2
+        input.deleteCharacters(in: NSRange(location: 0, length: drop))
+        truncationOffset += drop
+        return input
+    }
+
+    static let defaultOutputColor = UIColor(white: 0.82, alpha: 1)
 }

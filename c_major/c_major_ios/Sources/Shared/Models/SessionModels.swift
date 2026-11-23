@@ -418,6 +418,62 @@ struct SessionItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// One template artifact of a turn (api.md §4.2c). The list endpoint and
+/// the single-artifact endpoint return the same shape; `content` is the
+/// stored text (structured artifacts store their JSON serialization).
+struct ArtifactItem: Codable, Equatable, Identifiable, Sendable {
+    let turnID: String
+    let sessionID: String
+    let name: String
+    let jobID: String
+    /// True when the engine formatted the raw output into `format`.
+    let formatted: Bool
+    let format: JSONValue?
+    let updateMode: String
+    let consume: String
+    /// Bumped on every write of the same name.
+    let version: Int
+    let content: String?
+    let createdAt: String
+    /// Set on artifacts carried over from an earlier resumed turn.
+    let sourceTurnID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case turnID = "turn_id"
+        case sessionID = "session_id"
+        case name
+        case jobID = "job_id"
+        case formatted, format
+        case updateMode = "update_mode"
+        case consume, version, content
+        case createdAt = "created_at"
+        case sourceTurnID = "source_turn_id"
+    }
+
+    var id: String { "\(turnID)/\(name)" }
+
+    /// The preview text; nil when the artifact carries no readable value.
+    var previewText: String? {
+        guard let content, !content.isEmpty else { return nil }
+        return content
+    }
+
+    /// True when the artifact carries markdown the preview renders as rich
+    /// text (the format declaration or the formatter's default).
+    var rendersAsMarkdown: Bool {
+        if formatted { return true }
+        switch format {
+        case .string(let kind):
+            return kind == "markdown"
+        case .object(let object):
+            if case .string(let kind) = object["type"] { return kind == "markdown" }
+            return false
+        default:
+            return false
+        }
+    }
+}
+
 /// `GET /api/last-selected` (api.md §4.7). Every field is null when the
 /// server has never recorded a session creation.
 struct LastSelected: Codable, Equatable, Sendable {

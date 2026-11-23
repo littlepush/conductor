@@ -28,6 +28,18 @@ final class SessionConsoleModel: ObservableObject {
         case queueAction(String)
     }
 
+    /// The display result of the last queue-run action (design plates
+    /// 49/50/53): the dispatching line while the request is in flight, the
+    /// confirmation after a success, and the failed run's retry offer.
+    /// Queue labels ("q1") are the item's position at the time of the
+    /// action, so they stay readable even after the list shifts.
+    enum QueueRunStatus: Equatable {
+        case idle
+        case starting(label: String)
+        case started
+        case failed(label: String, queueID: String)
+    }
+
     let sessionID: String
     let server: ServerConnection
     private let repository: SessionRepository
@@ -46,6 +58,18 @@ final class SessionConsoleModel: ObservableObject {
     /// A queued item the user asked to edit; the composer consumes it once
     /// (withdraw + refill the input box) and clears it.
     @Published var refillCandidate: QueueItem?
+    /// The queue deck's run-action result line (dispatching / started /
+    /// failed with retry). Cleared by the next action or a success timer.
+    @Published private(set) var queueRunStatus: QueueRunStatus = .idle
+    /// The prompt preview of the queue item being edited (withdraw + refill
+    /// happened; the composer holds it). Cleared when a publish succeeds.
+    @Published private(set) var editingQueuePrompt: String?
+    /// The withdrawn item's prompt, shown briefly as the deck's fading
+    /// toast (design plate 51).
+    @Published private(set) var withdrawnPrompt: String?
+    /// The loaded artifacts per turn; the timeline renders the producing
+    /// job's chips from it and the Artifacts page reads its rows.
+    @Published private(set) var artifactsByTurn: [String: [ArtifactItem]] = [:]
 
     /// The session title, from the detail response and `session_title` frames.
     var title: String? { state.title }
@@ -57,6 +81,15 @@ final class SessionConsoleModel: ObservableObject {
     private var historyLoaded = false
     private var consumeTask: Task<Void, Never>?
     private var loadGeneration = 0
+    /// The scheduled clear of the "queued instruction started" line.
+    private var queueStatusClearTask: Task<Void, Never>?
+    private var withdrawnToastTask: Task<Void, Never>?
+    /// Turn ids with an artifact fetch in flight (one request per turn per
+    /// status change; the view re-invokes after the turn's status moves).
+    private var artifactFetchesInFlight: Set<String> = []
+    /// Which artifacts each turn was loaded for (turn id → turn status), so
+    /// a terminal transition refetches once and rerenders stay free.
+    private var artifactsLoadedFor: [String: String] = [:]
 
     /// Production wiring: REST client and WebSocket channel for one server.
     convenience init(server: ServerConnection, credential: PodiumCredential, sessionID: String) {
@@ -86,6 +119,8 @@ final class SessionConsoleModel: ObservableObject {
 
     deinit {
         consumeTask?.cancel()
+        queueStatusClearTask?.cancel()
+        withdrawnToastTask?.cancel()
         channel.stop()
     }
 
@@ -113,6 +148,8 @@ final class SessionConsoleModel: ObservableObject {
     func stop() {
         consumeTask?.cancel()
         consumeTask = nil
+        queueStatusClearTask?.cancel()
+        withdrawnToastTask?.cancel()
         channel.stop()
     }
 
@@ -441,6 +478,9 @@ final class SessionConsoleModel: ObservableObject {
         actionError = nil
         do {
             _ = try await repository.appendTurn(sessionID: sessionID, body)
+            // The edited queue item went out as a fresh publish; the deck's
+            // editing state ends here (the item itself was withdrawn).
+            editingQueuePrompt = nil
             return true
         } catch let error as PodiumAPIError where error.isTimeout {
             await refreshAfterTimedOutPublish()
@@ -567,12 +607,19 @@ final class SessionConsoleModel: ObservableObject {
         return turn.waitingRequest == nil
     }
 
-    /// Runs a queued item now (api.md §4.2h preemption).
+    /// Runs a queued item now (api.md §4.2h preemption). The deck shows the
+    /// dispatching line while the request runs, the started confirmation on
+    /// success, and the retry offer on failure — each action has one visible
+    /// result (design §3.4, plates 49/50/53).
     func runQueuedNow(_ item: QueueItem) async {
         let key = BusyAction.queueAction(item.queueID)
         guard !busyActions.contains(key) else { return }
         busyActions.insert(key)
         defer { busyActions.remove(key) }
+        // The label is the position at action time; a shifted list must not
+        // rename what the user tapped.
+        let label = queueLabel(for: item)
+        queueRunStatus = .starting(label: label)
         do {
             actionError = nil
             _ = try await repository.runQueued(sessionID: sessionID, queueID: item.queueID)
@@ -582,14 +629,24 @@ final class SessionConsoleModel: ObservableObject {
                 TimelineReducer.loadQueue(&state, queue)
                 objectWillChange.send()
             }
+            queueRunStatus = .started
+            scheduleQueueStatusClear()
         } catch {
-            actionError = (error as? LocalizedError)?.errorDescription ?? "Starting the queued item failed."
+            queueRunStatus = .failed(label: label, queueID: item.queueID)
         }
+    }
+
+    /// Re-runs the failed item from the deck's retry offer (plate 53).
+    func retryFailedQueueRun() async {
+        guard case .failed(_, let queueID) = queueRunStatus,
+              let item = state.queue.first(where: { $0.queueID == queueID }) else { return }
+        await runQueuedNow(item)
     }
 
     /// Withdraws a queued item. When `refill` is true the item's input is
     /// handed back to the composer for editing (the documented edit path:
-    /// withdraw → refill → edit → publish again).
+    /// withdraw → refill → edit → publish again); the deck shows the
+    /// editing state until the refilled text is published.
     func withdrawQueued(_ item: QueueItem, refill: Bool) async {
         let key = BusyAction.queueAction(item.queueID)
         guard !busyActions.contains(key) else { return }
@@ -600,6 +657,10 @@ final class SessionConsoleModel: ObservableObject {
             try await repository.withdrawQueued(sessionID: sessionID, queueID: item.queueID)
             if refill {
                 refillCandidate = item
+                editingQueuePrompt = item.promptText
+            } else {
+                withdrawnPrompt = item.promptText
+                scheduleWithdrawnToastClear()
             }
             if let queue = try? await repository.queue(sessionID: sessionID) {
                 TimelineReducer.loadQueue(&state, queue)
@@ -608,5 +669,63 @@ final class SessionConsoleModel: ObservableObject {
         } catch {
             actionError = (error as? LocalizedError)?.errorDescription ?? "Withdrawing the queued item failed."
         }
+    }
+
+    /// The queue item's display label ("q1", "q2", …): its position in the
+    /// current list. Unknown items (already dequeued) keep a plain label.
+    func queueLabel(for item: QueueItem) -> String {
+        let index = state.queue.firstIndex { $0.queueID == item.queueID } ?? 0
+        return "q\(index + 1)"
+    }
+
+    /// The "queued instruction started" line is a confirmation, not a
+    /// state — it yields after a moment (cancelable by the next action).
+    private func scheduleQueueStatusClear() {
+        queueStatusClearTask?.cancel()
+        queueStatusClearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            if case .started = self?.queueRunStatus ?? .idle {
+                self?.queueRunStatus = .idle
+            }
+        }
+    }
+
+    private func scheduleWithdrawnToastClear() {
+        withdrawnToastTask?.cancel()
+        withdrawnToastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.withdrawnPrompt = nil
+        }
+    }
+
+    // MARK: - Artifacts
+
+    /// Loads a turn's artifacts once per turn status (api.md §4.2c). The
+    /// timeline calls this while rendering a turn section; a failed read
+    /// leaves the previous value (usually none) and can retry on the next
+    /// status change. A write that lands while the turn still runs is
+    /// picked up by the terminal-status refetch.
+    func loadArtifactsIfStale(turnID: String, turnStatus: String) async {
+        guard artifactsLoadedFor[turnID] != turnStatus else { return }
+        guard !artifactFetchesInFlight.contains(turnID) else { return }
+        artifactFetchesInFlight.insert(turnID)
+        defer { artifactFetchesInFlight.remove(turnID) }
+        if let items = try? await repository.artifacts(sessionID: sessionID, turnID: turnID) {
+            artifactsByTurn[turnID] = items
+            artifactsLoadedFor[turnID] = turnStatus
+        }
+    }
+
+    /// The artifacts of one turn, ordered by name (the server's order).
+    func artifacts(forTurn turnID: String) -> [ArtifactItem] {
+        artifactsByTurn[turnID] ?? []
+    }
+
+    /// The producing job's status for an artifact chip row ("Pending" while
+    /// the job still runs — design plate 58's pending presentation).
+    func jobStatus(jobID: String, turnID: String) -> String? {
+        state.turns[turnID]?.jobs.first { $0.jobID == jobID }?.status
     }
 }

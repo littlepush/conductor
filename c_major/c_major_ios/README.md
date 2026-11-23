@@ -61,9 +61,30 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   锁、超时受理查询（turn / 队列匹配 / 等待清除）、失败保留草稿、草稿
   与光标跨会话跨重启恢复、answers 数组与 choice/text 互斥形态；真机
   验收仍未执行。
-- **待实施：阶段 4–8**——队列 / 文件 / 终端 → 应用内网页 → 两端视觉
-  与 iPad 设置 → #288 后续接入 → 整体验收；每阶段的范围与验收标准见
-  设计文档第 7 节。
+- **已完成：阶段 4（队列、文件和终端）**——队列改为定稿的堆叠卡片面板
+  （`iphone/16–20`、`48–53`）：收起态是输入区上方的「Queue · 条数 · 首条
+  预览」条，上滑或点按展开为覆盖时间线的滚动卡片列表（展开最高到顶部），
+  抓手拖动逐级收起；每张卡显示序号、Next / Waiting 徽标、原文与附件名，
+  操作为立即运行、编辑回填（撤销入队并把原文回填输入区，面板条显示
+  Editing 徽标，发送成功后清除）与移除（渐隐提示）；运行有明确结果——
+  派发中显示 Starting 行、成功显示 Queued instruction started、失败显示
+  Could not run qN 并在面板条上提供 Retry 重试同一项；iPad 按定稿用同一套
+  卡片弹「Queued messages」模态（`ipad/13–14`）。产物按
+  `iphone/57–59` 落地：turn 的产物清单页与单个产物预览页（名字、turn/job
+  来源、内容按 markdown 或原文渲染、Update mode / Consume 事实卡，运行中的
+  job 显示 Pending，读取 404 显示未写入态），时间线 job 分组内显示
+  「名字 v版本」产物芯片，产物只有预览、无下载无分享。文件树、文件 /
+  附件预览、图片缩放（UIScrollView 双击与捏合）与原始文件系统分享沿用
+  阶段 3 已落地的页面并保持行为。终端按 `iphone/27–28` 补齐 ANSI 渲染：
+  SGR 前景 / 背景 / 粗体 / 斜体 / 下划线 / 反显（含 256 色与 truecolor）
+  映射为属性文本，其余转义序列与控制字符剥离，`\r` 重写当前行（进度条
+  不再堆积），退出码以黄色行内 `[process exited with code N]` 呈现并保留
+  全部输出，配「Open new terminal」重新开壳；断线与退出仍按阶段 1 的
+  错误解释，重新打开建立全新 PTY。模拟器测试覆盖 ANSI 解析（SGR、扩展
+  色制、跨 chunk 状态、转义剥离）、`\r` 重写、退出行内提示、运行 /
+  编辑回填 / 移除的状态机、队列标签定位与产物端点解码；真机验收仍未执行。
+- **待实施：阶段 5–8**——应用内网页 → 两端视觉与 iPad 设置 → #288 后续
+  接入 → 整体验收；每阶段的范围与验收标准见设计文档第 7 节。
 
 ## 页面对应关系
 
@@ -181,6 +202,7 @@ snapshot（不设固定条数上限）；订阅期间的帧暂存，历史完成
 | 发布 | `POST /api/sessions/{sid}/turns`（§4.2） |
 | 时间线 | `.../turns`、`.../messages`、`.../turns/{tid}/jobs`、`.../turns/{tid}/events?after_seq`、`.../turns/{tid}/snapshot`（§4–§7） |
 | 人工与队列 | `POST .../human-input`、`POST .../cancel`、`GET .../queue`、`POST .../queue/{qid}/run`、`DELETE .../queue/{qid}`（§4.2、§5） |
+| 产物（只预览） | `GET /api/sessions/{sid}/turns/{tid}/artifacts`、`GET .../artifacts/{name}`（§4.2c） |
 | 文件与附件 | 会话级与服务器级 `fs` 端点（§13）、`POST /api/uploads`（§15）、`GET /api/sessions/{sid}/attachments/{name}`（§15.1） |
 | 终端 | `WS /ws/terminal`（§16），仅在用户打开终端时连接 |
 | 输入框候选 | `GET /api/providers/metadata`（§6） |
