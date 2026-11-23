@@ -124,6 +124,52 @@ async def test_deleting_user_cascades_sessions(service_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_failed_migration_rolls_back_completely(service_config, monkeypatch) -> None:
+    """A migration statement failing mid-way leaves the database at its old version (design doc §9).
+
+    The whole startup schema step — migration statements, schema top-up and
+    the version write — runs inside one transaction, so nothing of the
+    interrupted step survives: no probe table, no moved version marker.
+    """
+    import sqlite3
+
+    import conductor_service.db as db_module
+
+    db_path = service_config.db_path
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.init_schema()  # fresh v1 database
+        monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+        monkeypatch.setattr(
+            db_module,
+            "_MIGRATIONS",
+            {
+                2: (
+                    "CREATE TABLE migration_probe (id TEXT PRIMARY KEY)",
+                    "THIS IS NOT VALID SQL",
+                )
+            },
+        )
+        with pytest.raises(sqlite3.OperationalError):
+            await db.init_schema()
+        assert await read_schema_version(db_path) == 1
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("SELECT name FROM sqlite_master WHERE name = 'migration_probe'") as cursor,
+        ):
+            assert await cursor.fetchone() is None
+        # The database stays usable: with the real (empty) migration set the
+        # same call succeeds and leaves the version untouched.
+        monkeypatch.setattr(db_module, "SCHEMA_VERSION", 1)
+        monkeypatch.setattr(db_module, "_MIGRATIONS", {})
+        await db.init_schema()
+        assert await read_schema_version(db_path) == 1
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
 async def test_init_schema_is_repeatable(service_config) -> None:
     """Running init_schema twice keeps the database at the same version."""
     db_path = service_config.db_path

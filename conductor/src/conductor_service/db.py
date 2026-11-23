@@ -8,12 +8,14 @@ expired-row cleanup riding a write). Keeping the two apart means an ordinary
 write can never land inside another operation's open BEGIN..COMMIT window.
 
 The schema version is recorded in the meta table and only ever moves forward
-(design doc §9: monotonic ``schema_version``, one transaction per migration,
-a newer database refuses to start on an older program). Version 1 is the
-initial shape; a fresh database is created in one ``executescript``. Future
-versions register their statements in ``_MIGRATIONS``; each entry upgrades
-the previous version to its key inside one BEGIN IMMEDIATE..COMMIT, so a
-mid-way failure rolls back completely and the next startup can migrate again.
+(design doc §9: monotonic ``schema_version``, the whole startup schema step
+inside one transaction, a newer database refuses to start on an older
+program). Version 1 is the initial shape. Every init_schema run — creation,
+migration statements, the idempotent full-schema top-up and the version
+write — executes inside exactly one BEGIN IMMEDIATE..COMMIT, so a mid-way
+failure or process interruption rolls back completely and the next startup
+can migrate again. Future versions register their statements in
+``_MIGRATIONS``; each entry upgrades the previous version to its key.
 
 Usage examples:
     db = Database(path)
@@ -118,6 +120,21 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 _MIGRATIONS: dict[int, tuple[str, ...]] = {}
 
 
+def _split_sql_statements(script: str) -> list[str]:
+    """Split one SQL script into executable statements (execute() runs them inside a transaction).
+
+    executescript cannot be used inside BEGIN..COMMIT: it implicitly commits
+    first and auto-commits statement by statement, which is exactly what the
+    single-transaction rule of design doc §9 forbids. The schema scripts in
+    this module carry standalone ``--`` comment lines (some containing
+    semicolons), so comment lines are dropped before the split; the scripts
+    use no string literals containing ``;`` and no trailing comments, which
+    keeps the plain split exact. Blank remains of separators are dropped.
+    """
+    lines = [line for line in script.splitlines() if not line.strip().startswith("--")]
+    return [statement.strip() for statement in "\n".join(lines).split(";") if statement.strip()]
+
+
 class SchemaTooNewError(RuntimeError):
     """The database file was written by a newer program and cannot be opened here (design doc §9)."""
 
@@ -169,46 +186,45 @@ class Database:
         self._txn_conn.row_factory = aiosqlite.Row
 
     async def init_schema(self) -> None:
-        """Create v1 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9)."""
+        """Create v1 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9).
+
+        Everything — schema statements, migration statements and the
+        ``schema_version`` write — happens inside exactly one
+        BEGIN IMMEDIATE..COMMIT: a statement failure or a process interruption
+        rolls back completely, the database stays at its old version and the
+        next startup can migrate again.
+        """
         version = await self._read_version()
         if version is not None and version > SCHEMA_VERSION:
             raise SchemaTooNewError(
                 f"database schema version {version} is newer than the supported"
                 f" version {SCHEMA_VERSION}; upgrade this program first"
             )
-        conn = self.connection
+        statements: list[str] = []
         if version is None:
-            # Fresh database: the complete v1 shape in one go (all IF NOT
-            # EXISTS, harmless when a half-created file shows up again).
-            await conn.executescript(_SCHEMA_SQL)
+            # Fresh database: the complete shape (all IF NOT EXISTS, harmless
+            # when a half-created file from an interrupted run shows up again
+            # — that run's transaction rolled back, so this is just defensive).
+            statements.extend(_split_sql_statements(_SCHEMA_SQL))
         else:
+            # Version steps first, in order; each entry upgrades the previous
+            # version to its key (design doc §9). Pure-addition steps need no
+            # explicit statements — the idempotent top-up below covers them.
             for target in range(version + 1, SCHEMA_VERSION + 1):
-                statements = _MIGRATIONS.get(target, ())
-                if statements:
-                    await self._run_migration(statements)
-            # Idempotent top-up: pure-addition steps (new tables / indexes)
-            # need no explicit statements, the full schema covers them.
-            await conn.executescript(_SCHEMA_SQL)
-        await conn.execute(
-            "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (str(SCHEMA_VERSION),),
-        )
-        await conn.commit()
-
-    async def _run_migration(self, statements: tuple[str, ...]) -> None:
-        """Run one version step statement by statement inside BEGIN IMMEDIATE..COMMIT.
-
-        executescript is not usable here: it implicitly commits first and
-        auto-commits statement by statement, so a crash mid-way would leave a
-        half-migrated database that the version guard would never re-migrate.
-        One transaction guarantees a mid-way failure rolls back completely.
-        """
+                statements.extend(_MIGRATIONS.get(target, ()))
+            # Idempotent top-up with the full schema: harmless on an
+            # up-to-date database, and it materializes pure-addition steps.
+            statements.extend(_split_sql_statements(_SCHEMA_SQL))
         conn = self.connection
         await conn.execute("BEGIN IMMEDIATE")
         try:
             for statement in statements:
                 await conn.execute(statement)
+            await conn.execute(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(SCHEMA_VERSION),),
+            )
         except BaseException:
             await conn.execute("ROLLBACK")
             raise

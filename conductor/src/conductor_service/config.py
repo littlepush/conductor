@@ -1,12 +1,14 @@
-"""Service configuration: environment variables plus CLI flags (env wins nothing, flags win).
+"""Service configuration: environment variables plus CLI flags (flags win).
 
 Names follow the podium convention (``PODIUM_*``): everything the service
-reads comes from ``CONDUCTOR_SERVICE_*``. ``public_url`` is the HTTPS origin
-users reach the site on; it feeds verification URLs, the per-service
-``web_url`` / ``app_base_url`` values, and the Origin check for
-state-changing browser requests (design doc §4). Production URLs must be
-HTTPS; plain HTTP is accepted only for local development because localhost
-deployments terminate TLS elsewhere.
+reads comes from ``CONDUCTOR_SERVICE_*``. ``public_url`` is the origin users
+reach the site on; it feeds verification URLs, the per-service ``web_url`` /
+``app_base_url`` values, and the Origin check for state-changing browser
+requests (design doc §3, §4). Remote entry points must be HTTPS/WSS
+(design doc §3), so ``load_config`` rejects plain-HTTP addresses for any
+non-loopback host; HTTP stays available for local development on
+localhost / 127.x / ::1 only. The rule is enforced here, at the single
+write entry of the configuration.
 
 Usage examples:
     config = load_config(cli_port=8420)
@@ -50,6 +52,11 @@ class Config:
         return public_origin_of(self.public_url)
 
 
+def is_loopback_host(hostname: str) -> bool:
+    """The hosts plain HTTP is allowed for: localhost, 127.x.x.x and ::1."""
+    return hostname == "localhost" or hostname.startswith("127.") or hostname == "::1"
+
+
 def public_origin_of(url: str) -> str:
     """The origin part of a URL; raises ValueError when unusable as a site origin."""
     parts = urlsplit(url)
@@ -62,6 +69,22 @@ def public_origin_of(url: str) -> str:
     if port is None:
         return f"{parts.scheme}://{parts.hostname.lower()}"
     return f"{parts.scheme}://{parts.hostname.lower()}:{port}"
+
+
+def validate_public_url(public_url: str) -> None:
+    """The public URL shape and scheme rules (design doc §3, §4); raises ValueError.
+
+    HTTPS is required for every non-loopback host because the browser
+    session cookie, the device confirmation link and the app base URLs all
+    flow through this origin; loopback hosts may use plain HTTP for local
+    development.
+    """
+    parts = urlsplit(public_url)
+    if parts.scheme != "https" and not is_loopback_host(parts.hostname or ""):
+        raise ValueError(
+            f"the public URL must use HTTPS for non-loopback hosts (got {public_url});"
+            " plain HTTP is only allowed for localhost / 127.x / ::1 development"
+        )
 
 
 def load_config(
@@ -86,6 +109,7 @@ def load_config(
     if not public_url:
         public_url = f"http://{DEFAULT_PUBLIC_URL_HOST}:{port}"
     public_origin_of(public_url)  # fail fast on a malformed value
+    validate_public_url(public_url)
     url_parts = urlsplit(public_url)
     if url_parts.path not in ("", "/") or url_parts.query or url_parts.fragment:
         raise ValueError("the public URL must not contain a path, query or fragment")

@@ -56,8 +56,26 @@ async def error_shape_middleware(request: web.Request, handler) -> web.StreamRes
     except asyncio.CancelledError:
         raise
     except Exception:
-        logger.exception("unhandled error while serving %s %s", request.method, request.path_qs)
+        logger.exception(
+            "unhandled error while serving %s %s",
+            request.method,
+            redact_path_for_logs(request.path),
+        )
         return error_response(500, "internal_error", "internal server error")
+
+
+def redact_path_for_logs(path: str) -> str:
+    """A log-safe request path: query strings dropped, short codes redacted (design doc §6, §9).
+
+    Credentials must never enter logs. The device confirmation read carries
+    the user code as its last path segment, so that segment is replaced with
+    a placeholder; everything else in the path is structural and stays.
+    """
+    path = path.split("?", 1)[0]
+    prefix = f"{_API_SCOPE}device-codes/"
+    if path.startswith(prefix) and len(path) > len(prefix):
+        return f"{prefix}{{redacted}}"
+    return path
 
 
 @web.middleware

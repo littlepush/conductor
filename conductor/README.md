@@ -38,8 +38,10 @@ Configuration comes from flags and environment variables (flags win):
 | `--public-url` | `CONDUCTOR_SERVICE_PUBLIC_URL` | `http://127.0.0.1:<port>` |
 
 `public-url` must be the scheme/host(/port) origin only — no path, query or
-fragment. In production it is the HTTPS origin and TLS terminates in front of
-this process; plain HTTP is accepted for local development only.
+fragment. Remote entry points are HTTPS-only (design doc §3): non-loopback
+origins must use HTTPS, and the service refuses to start with a plain-HTTP
+public URL for any other host. Plain HTTP is allowed for loopback hosts
+(localhost / 127.x / ::1) where local development terminates TLS elsewhere.
 
 ## Test
 
