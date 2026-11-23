@@ -379,3 +379,44 @@ extension ConductorAccountStoreTests {
         XCTAssertTrue(ConductorAccountStore.dropsRecords(previous: previous, next: otherUser), "the previous account's records go")
     }
 }
+
+/// The commit step is rollback-safe: when the account file write fails
+/// after the Keychain was overwritten, the previous token goes back, so
+/// the still-active previous account keeps working.
+extension ConductorAccountStoreTests {
+    func testCommitSignInFailureKeepsThePreviousAccountUsable() async throws {
+        stubTokenExchange(status: 201, body: tokenResponse())
+        let store = makeStore()
+        try await store.signIn(email: "ada@example.com", password: "password-12", serverBaseURL: "https://conductor.example.com")
+        let first = try XCTUnwrap(store.account)
+
+        func setWritable(_ writable: Bool) throws {
+            try FileManager.default.setAttributes(
+                [.posixPermissions: writable ? 0o755 : 0o555],
+                ofItemAtPath: directory.path
+            )
+        }
+        try setWritable(false)
+        defer { try? setWritable(true) }
+
+        let secondGrant = ConductorAccountStore.ConductorTokenGrant(
+            token: "tok-B",
+            account: ConductorAccount(
+                userID: "u2",
+                email: "bob@example.com",
+                serverBaseURL: "https://conductor.example.com",
+                tokenExpiresAt: ConductorDate.parse("2031-01-01T00:00:00.000Z")!
+            )
+        )
+        XCTAssertThrowsError(try store.commitSignIn(secondGrant), "the unwritable directory fails the account file write")
+        try setWritable(true)
+
+        XCTAssertEqual(store.account, first, "the previous account record is unchanged")
+        XCTAssertEqual(store.token, "issued-token", "the previous token was restored, so the old account keeps working")
+
+        // After the disk recovers a retry commits cleanly.
+        try store.commitSignIn(secondGrant)
+        XCTAssertEqual(store.account?.email, "bob@example.com")
+        XCTAssertEqual(store.token, "tok-B")
+    }
+}

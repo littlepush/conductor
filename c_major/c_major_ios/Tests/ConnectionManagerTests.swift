@@ -321,3 +321,137 @@ extension ConnectionManagerTests {
         XCTAssertTrue(manager.servers.isEmpty, "a rejected service record leaves nothing behind")
     }
 }
+
+/// The conductor sign-in switch: atomic record removal, commit, and the
+/// rollback that keeps the previous account complete on every failure
+/// path.
+extension ConnectionManagerTests {
+    /// Like `makeWiredManager`, but the account store and the record
+    /// store live in separate directories, so a test can make only the
+    /// account commit fail while record writes keep working.
+    private func makeSplitWiredManager() throws -> (ConnectionManager, ConductorAccountStore, CredentialStore, URL) {
+        let accountDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmajor-acct-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true)
+        let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        let account = ConductorAccountStore(
+            directory: accountDirectory,
+            credentials: credentials,
+            session: MockURLProtocol.makeSession()
+        )
+        let manager = ConnectionManager(
+            store: ConnectionStore(directory: directory),
+            credentials: credentials,
+            conductorAccount: account
+        )
+        return (manager, account, credentials, accountDirectory)
+    }
+
+    private func setWritable(_ path: String, _ writable: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: writable ? 0o755 : 0o555],
+            ofItemAtPath: path
+        )
+    }
+
+    /// Stubs the exchange for a switch to a different account (u2/bob).
+    private func stubSwitchExchange() {
+        MockURLProtocol.handler = { request in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 201, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = #"{"token": "tok-B", "expires_at": "2031-01-01T00:00:00.000Z", "user": {"id": "u2", "email": "bob@example.com"}}"#
+            return (response, Data(body.utf8))
+        }
+    }
+
+    func testConductorSignInSwitchSucceedsAndRemovesTheOldRecords() async throws {
+        let (manager, account, credentials) = makeWiredManager()
+        try await signInForTest(account, server: "https://conductor.example.com")
+        let local = makeRecord(authKind: .none)
+        try manager.addConnection(local, credential: nil)
+        _ = try manager.addRemoteService(makeService())
+
+        stubSwitchExchange()
+        try await manager.conductorSignIn(
+            email: "bob@example.com", password: "another-pass-1", serverBaseURL: "https://conductor.example.com"
+        )
+        MockURLProtocol.reset()
+
+        XCTAssertEqual(account.account?.email, "bob@example.com", "the new account is committed")
+        XCTAssertEqual(credentials.read(account: ConductorAccountStore.tokenKey), "tok-B", "the new token is active")
+        XCTAssertEqual(manager.servers.map(\.id), [local.id], "the previous account's remote records are gone")
+        XCTAssertEqual(manager.activeServer?.id, local.id)
+    }
+
+    func testConductorSignInAbortsWhenTheRecordRemovalFails() async throws {
+        let (manager, account, credentials) = makeWiredManager()
+        try await signInForTest(account, server: "https://conductor.example.com")
+        let local = makeRecord(authKind: .none)
+        try manager.addConnection(local, credential: nil)
+        let remote = try manager.addRemoteService(makeService())
+
+        try setWritable(directory.path, false)
+        defer { try? setWritable(directory.path, true) }
+        stubSwitchExchange()
+        do {
+            try await manager.conductorSignIn(
+                email: "bob@example.com", password: "another-pass-1", serverBaseURL: "https://conductor.example.com"
+            )
+            XCTFail("the unwritable record store must fail the removal")
+        } catch {
+            // Expected: the flow aborts before anything changed.
+        }
+        try setWritable(directory.path, true)
+        MockURLProtocol.reset()
+
+        XCTAssertEqual(account.account?.email, "ada@example.com", "the previous account is still committed")
+        XCTAssertEqual(credentials.read(account: ConductorAccountStore.tokenKey), "issued-token", "the previous token is untouched")
+        XCTAssertEqual(manager.servers.map(\.id), [local.id, remote.id], "nothing was removed (atomic write)")
+        XCTAssertEqual(manager.activeServer?.id, remote.id, "the selection is unchanged")
+    }
+
+    func testConductorSignInRollsBackRecordsWhenTheCommitFails() async throws {
+        let (manager, account, credentials, accountDirectory) = try makeSplitWiredManager()
+        defer { try? setWritable(accountDirectory.path, true) }
+        try await signInForTest(account, server: "https://conductor.example.com")
+        let local = makeRecord(authKind: .none)
+        try manager.addConnection(local, credential: nil)
+        let remote = try manager.addRemoteService(makeService())
+        let snapshot = manager.remoteServiceRecordsSnapshot()
+
+        // The account store's directory becomes unwritable: the removal
+        // (record store) succeeds, the commit (account store) fails, and
+        // the flow must put the records back.
+        try setWritable(accountDirectory.path, false)
+        stubSwitchExchange()
+        do {
+            try await manager.conductorSignIn(
+                email: "bob@example.com", password: "another-pass-1", serverBaseURL: "https://conductor.example.com"
+            )
+            XCTFail("the unwritable account store must fail the commit")
+        } catch {
+            // Expected: the removal rolled back, the old account stays.
+        }
+        try setWritable(accountDirectory.path, true)
+        MockURLProtocol.reset()
+
+        XCTAssertEqual(manager.servers.map(\.id), [local.id, remote.id], "the removed records were rolled back")
+        XCTAssertEqual(manager.servers.last, remote, "the rolled-back record matches the snapshot")
+        XCTAssertEqual(snapshot.map(\.id), [remote.id])
+        XCTAssertEqual(account.account?.email, "ada@example.com", "the previous account is still committed")
+        XCTAssertEqual(credentials.read(account: ConductorAccountStore.tokenKey), "issued-token", "the commit restored the previous token")
+        XCTAssertEqual(manager.activeServer?.id, local.id, "the removal moved the selection to the remaining record")
+    }
+
+    func testConductorSignInWithoutAnAccountStoreThrows() async throws {
+        let manager = makeManager()
+        do {
+            try await manager.conductorSignIn(email: "a@b.c", password: "password-12", serverBaseURL: "https://conductor.example.com")
+            XCTFail("a manager without an account store cannot sign in")
+        } catch let error as ConnectionManager.ConnectionManagerError {
+            XCTAssertEqual(error, .conductorAccountMissing, "\(error)")
+        }
+    }
+}

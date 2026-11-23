@@ -12,13 +12,16 @@ import Foundation
 /// would leave the first-launch form on screen.
 @MainActor
 final class ConnectionManager: ObservableObject {
-    enum ConnectionManagerError: LocalizedError {
+    enum ConnectionManagerError: LocalizedError, Equatable {
         case missingCredential
+        case conductorAccountMissing
 
         var errorDescription: String? {
             switch self {
             case .missingCredential:
                 return "This authentication kind needs a credential, but none was provided."
+            case .conductorAccountMissing:
+                return "Signing in to Conductor is unavailable: the account store is missing on this device."
             }
         }
     }
@@ -104,13 +107,77 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Removes every connection record that came from the conductor
-    /// account (sign-out, design §6: "signing out removes this account's
-    /// saved remote services"). Local records stay untouched.
-    /// - Throws: the first store failure; records deleted before the
-    ///   failure stay deleted.
+    /// account (sign-out and the sign-in switch, design §6: "signing out
+    /// removes this account's saved remote services"). The removal is one
+    /// all-or-nothing store write — a failed write leaves every record in
+    /// place. Local records stay untouched.
+    /// - Throws: the store failure (nothing was deleted).
     func deleteRemoteServices() throws {
-        for record in store.servers where record.remoteServiceID != nil {
-            try deleteConnection(id: record.id)
+        let ids = store.servers.filter { $0.remoteServiceID != nil }.map(\.id)
+        guard !ids.isEmpty else { return }
+        try store.deleteRecords(ids: ids)
+        // Remote records carry no per-record secrets; clean up any
+        // residue defensively.
+        for id in ids {
+            try? credentials.delete(for: id)
+        }
+    }
+
+    /// A value snapshot of the current remote service records, taken by
+    /// the sign-in switch before it deletes them, so a later failure can
+    /// put them back (`restoreRemoteServices`).
+    func remoteServiceRecordsSnapshot() -> [ServerConnection] {
+        store.servers.filter { $0.remoteServiceID != nil }
+    }
+
+    /// Puts snapshotted remote service records back (rollback of
+    /// `deleteRemoteServices`). One all-or-nothing store write.
+    /// - Throws: the store failure; callers surface it — the records may
+    ///   then be re-added from the account's service list.
+    func restoreRemoteServices(_ records: [ServerConnection]) throws {
+        guard !records.isEmpty else { return }
+        try store.restoreRecords(records)
+    }
+
+    /// The conductor sign-in flow (design §6, N1): exchange the
+    /// credentials — nothing is written yet — then, when the grant
+    /// replaces a different account or server, remove that account's
+    /// remote records in one atomic write, and only then commit the new
+    /// account. Every failure path leaves the previous account and its
+    /// records intact:
+    ///
+    /// - exchange fails → nothing was written;
+    /// - record removal fails → nothing was removed (atomic write), the
+    ///   old account is still committed;
+    /// - commit fails → the removal is rolled back from the snapshot and
+    ///   the commit itself restored the previous token, so the old
+    ///   account keeps working with its records.
+    /// - Throws: the exchange, store, or commit error — the caller shows
+    ///   it and the user can retry.
+    func conductorSignIn(
+        email: String,
+        password: String,
+        serverBaseURL: String
+    ) async throws {
+        guard let account = conductorAccount else {
+            throw ConnectionManagerError.conductorAccountMissing
+        }
+        let previous = account.account
+        let grant = try await account.exchangeCredentials(
+            email: email, password: password, serverBaseURL: serverBaseURL
+        )
+        let switching = ConductorAccountStore.dropsRecords(previous: previous, next: grant.account)
+        let removed = switching ? remoteServiceRecordsSnapshot() : []
+        if switching {
+            try deleteRemoteServices()
+        }
+        do {
+            try account.commitSignIn(grant)
+        } catch {
+            if switching {
+                try restoreRemoteServices(removed)
+            }
+            throw error
         }
     }
 

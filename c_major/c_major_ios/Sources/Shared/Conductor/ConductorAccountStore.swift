@@ -212,16 +212,26 @@ final class ConductorAccountStore: ObservableObject {
     /// Stores an exchange result as the device's account (record file +
     /// Keychain) and makes it the active account, replacing any previous
     /// one. Only called once the sign-in flow's cleanup steps succeeded.
-    /// - Throws: a persistence failure; the Keychain write is rolled back,
-    ///   leaving the previous state untouched.
+    /// - Throws: a persistence failure; the Keychain write is rolled back
+    ///   to the previous token, so the still-active previous account
+    ///   keeps working (the account record is only replaced after the
+    ///   file write succeeded).
     func commitSignIn(_ grant: ConductorTokenGrant) throws {
+        let previousToken = credentials.read(account: Self.tokenKey)
         try credentials.save(grant.token, account: Self.tokenKey)
         do {
             try persist(account: grant.account)
         } catch {
-            // The token alone is useless without its record: roll the
-            // Keychain write back so no secret survives without an account.
-            try? credentials.delete(account: Self.tokenKey)
+            // The file write failed while the Keychain already holds the
+            // new token: put the previous token back so the unchanged
+            // previous account stays usable. With no previous token
+            // (first sign-in), remove the new one — no account record
+            // must survive without its secret.
+            if let previousToken {
+                try? credentials.save(previousToken, account: Self.tokenKey)
+            } else {
+                try? credentials.delete(account: Self.tokenKey)
+            }
             throw error
         }
         account = grant.account

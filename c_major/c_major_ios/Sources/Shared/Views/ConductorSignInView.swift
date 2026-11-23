@@ -108,24 +108,13 @@ struct ConductorSignInView: View {
         isBusy = true
         failureText = nil
         do {
-            // Exchange first — nothing is stored yet, so a wrong password
-            // or an unreachable conductor leaves the previous account and
-            // its records exactly as they were.
-            let previous = account.account
-            let grant = try await account.exchangeCredentials(
+            // The manager runs the switch (exchange → remove the previous
+            // account's records atomically → commit) with a rollback of
+            // the records when the commit fails; every failure leaves the
+            // previous account and its records intact for a retry.
+            try await manager.conductorSignIn(
                 email: email, password: password, serverBaseURL: server
             )
-            // Cleanup before the switch: a sign-in that replaces a
-            // different account (or server) removes that account's saved
-            // remote services — they point at the old server and must not
-            // be driven with the new token. A failed delete aborts here:
-            // the old account is still committed, so the whole flow can
-            // simply be retried.
-            if ConductorAccountStore.dropsRecords(previous: previous, next: grant.account) {
-                try manager.deleteRemoteServices()
-            }
-            // Only now does the new account take effect on this device.
-            try account.commitSignIn(grant)
             onSignedIn?()
         } catch {
             failureText = error.requestMessage

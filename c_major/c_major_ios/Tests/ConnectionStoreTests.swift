@@ -258,3 +258,64 @@ extension ConnectionStoreTests {
         XCTAssertEqual(saved.baseURL, "http://192.168.1.5:4099")
     }
 }
+
+/// The bulk write entries the conductor account flows use: removal is
+/// all-or-nothing, and the rollback partner puts the snapshot back.
+extension ConnectionStoreTests {
+    private func setDirectoryWritable(_ writable: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: writable ? 0o755 : 0o555],
+            ofItemAtPath: directory.path
+        )
+    }
+
+    func testDeleteRecordsIsAllOrNothing() throws {
+        let store = ConnectionStore(directory: directory)
+        let local = try store.save(makeRecord(name: "local"))
+        // `add` selects the added record (the real app flow), so the
+        // active record is one of the removed ones here.
+        let remoteA = try store.add(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001"
+        ))
+        let remoteB = try store.add(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000009",
+            serviceID: "5ef50000-0000-4000-8000-000000000009"
+        ))
+
+        try setDirectoryWritable(false)
+        defer { try? setDirectoryWritable(true) }
+        XCTAssertThrowsError(try store.deleteRecords(ids: [remoteA.id, remoteB.id]))
+        try setDirectoryWritable(true)
+
+        XCTAssertEqual(store.servers.map(\.id), [local.id, remoteA.id, remoteB.id], "a failed write leaves every record in place")
+        XCTAssertEqual(store.activeServerID, remoteB.id, "the selection is unchanged too")
+    }
+
+    func testRestoreRecordsPutsTheSnapshotBack() throws {
+        let store = ConnectionStore(directory: directory)
+        let local = try store.save(makeRecord(name: "local"))
+        let remoteA = try store.add(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001"
+        ))
+        let remoteB = try store.add(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000009",
+            serviceID: "5ef50000-0000-4000-8000-000000000009"
+        ))
+        let snapshot = store.servers
+
+        try store.deleteRecords(ids: [remoteA.id, remoteB.id])
+        XCTAssertEqual(store.servers.map(\.id), [local.id])
+        XCTAssertEqual(store.activeServerID, local.id, "removing the active record selects the first remaining one")
+
+        try store.restoreRecords([remoteA, remoteB])
+        XCTAssertEqual(store.servers, snapshot, "the rollback restores the exact records")
+        XCTAssertNotNil(store.activeServerID, "the non-empty list has an active record again")
+    }
+
+    func testDeleteRecordsIgnoresUnknownIds() throws {
+        let store = ConnectionStore(directory: directory)
+        let local = try store.save(makeRecord(name: "local"))
+        try store.deleteRecords(ids: [UUID()])
+        XCTAssertEqual(store.servers.map(\.id), [local.id], "unknown ids are skipped without error")
+    }
+}

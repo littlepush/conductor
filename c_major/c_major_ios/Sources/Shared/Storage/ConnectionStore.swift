@@ -206,6 +206,53 @@ final class ConnectionStore: ObservableObject {
         activeServerID = newActiveServerID
     }
 
+    /// The all-or-nothing bulk form of `delete(id:)`: removes every given
+    /// record in one file write, so a failed write leaves all records in
+    /// place. Unknown ids are ignored. Used by the conductor account flows
+    /// to clear the previous account's remote services — a half-deleted
+    /// set is exactly the state those flows must never produce.
+    /// - Throws: `ConnectionStoreError.persistenceFailed` (memory state
+    ///   unchanged).
+    func deleteRecords(ids: [UUID]) throws {
+        let removed = Set(ids)
+        let newServers = servers.filter { !removed.contains($0.id) }
+        guard newServers.count != servers.count else { return }
+        var newActiveServerID = activeServerID
+        if let active = newActiveServerID, removed.contains(active) {
+            newActiveServerID = newServers.first?.id
+        }
+        try persist(file: StoreFile(servers: newServers, activeServerID: newActiveServerID))
+        servers = newServers
+        activeServerID = newActiveServerID
+    }
+
+    /// The rollback partner of `deleteRecords`: re-inserts previously
+    /// removed records in one file write. Every record passes the same
+    /// write rules as `save`; a record whose id exists again replaces it
+    /// in place. When the store has no active selection afterwards, the
+    /// first record becomes active (the non-empty-list invariant).
+    /// - Throws: `ConnectionStoreError.invalidRecord`, or
+    ///   `ConnectionStoreError.persistenceFailed` (memory state unchanged).
+    func restoreRecords(_ records: [ServerConnection]) throws {
+        guard !records.isEmpty else { return }
+        var newServers = servers
+        for record in records {
+            let cleaned = try validated(record)
+            if let index = newServers.firstIndex(where: { $0.id == cleaned.id }) {
+                newServers[index] = cleaned
+            } else {
+                newServers.append(cleaned)
+            }
+        }
+        var newActiveServerID = activeServerID
+        if newActiveServerID == nil {
+            newActiveServerID = newServers.first?.id
+        }
+        try persist(file: StoreFile(servers: newServers, activeServerID: newActiveServerID))
+        servers = newServers
+        activeServerID = newActiveServerID
+    }
+
     /// Selects the active server. The id must point at an existing record.
     /// - Throws: `ConnectionStoreError.unknownServer`, or
     ///   `ConnectionStoreError.persistenceFailed` (memory state unchanged).
