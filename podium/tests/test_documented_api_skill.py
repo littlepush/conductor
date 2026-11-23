@@ -34,9 +34,12 @@ examples in the same change. These tests are that sync-check:
 - The template skill's save workflow is pinned the same way: the wrapper
   request object (request_id / original_name / original / body / canvas), the
   create shape (null originals, 201) versus the update shape (verbatim
-  snapshot, 200), the save response fields, the error codes of §11.1/§11.4,
-  and the legacy endpoints stated only as removed (410). Deletion stays out
-  of scope for the template skill, so it must not teach the delete endpoint.
+  snapshot, 200), the save response fields scoped to the "Read the save
+  response" section on both sides, each (status, code) pair co-occurring on
+  one line of both documents (a code under the wrong HTTP status fails), and
+  the legacy endpoints stated only as removed (410) with the status on the
+  same line. Deletion stays out of scope for the template skill, so it must
+  not teach the delete endpoint.
 - The template skill's ```json example bodies must pass podium's real write
   validator (`validate_template`) — the tests never re-implement template
   validation rules.
@@ -794,7 +797,10 @@ def test_api_md_authoritative_hint_matches_renderer() -> None:
 
 # Fields the template skill paraphrases → the api.md section owning each field.
 # Both sides must carry the field in code form (backticked, fenced, or quoted),
-# so dropping it from either the manual section or the guide fails.
+# so dropping it from either the manual section or the guide fails. Request
+# wrapper fields are listed here (they appear across several skill sections);
+# save-response fields have their own section-scoped check further below, and
+# error codes have the (status, code) pair check.
 _TEMPLATE_FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
     (
         "11.1 atomic save",
@@ -805,32 +811,12 @@ _TEMPLATE_FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
             "original",
             "body",
             "canvas",
-            "name",
-            "created_at",
-            "updated_at",
-            "affected_parents",
-            "replayed",
-            "committed",
-            "current",
-            "warnings",
-            "issues",
-            "template_invalid",
-            "canvas_invalid",
-            "template_not_found",
-            "template_changed",
-            "template_exists",
-            "request_id_conflict",
         ],
     ),
     (
         "11.2 template list",
         "### 11.2",
         ["items", "total", "limit", "offset"],
-    ),
-    (
-        "11.3 read or delete",
-        "### 11.3",
-        ["not_found"],
     ),
     (
         "11.4 validate",
@@ -844,13 +830,7 @@ _TEMPLATE_FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
             "step_id",
             "field",
             "rule_index",
-            "bad_request",
         ],
-    ),
-    (
-        "1.1 credentials",
-        "### 1.1",
-        ["unauthorized"],
     ),
 ]
 
@@ -858,6 +838,41 @@ _TEMPLATE_FIELD_CASES = [
     (section_name, heading, field)
     for section_name, heading, fields in _TEMPLATE_FIELD_SECTIONS
     for field in fields
+]
+
+# The save-response fields the template skill documents in "Read the save
+# response". Checked in code form against api.md §11.1 (which owns the save
+# response) and scoped on the SKILL side to that one section: dropping a field
+# from the response documentation fails even when the word survives in the
+# request tables or other sections.
+_TEMPLATE_SAVE_RESPONSE_FIELDS: list[str] = [
+    "name",
+    "body",
+    "canvas",
+    "created_at",
+    "updated_at",
+    "affected_parents",
+    "warnings",
+    "issues",
+    "replayed",
+    "committed",
+    "current",
+]
+
+# (status, code) pairs the template skill teaches, each with the api.md section
+# owning the pair and the skill section that states it. Each pair must co-occur
+# within ONE line on both sides, so documenting a code under the wrong HTTP
+# status (for example template_changed as 400) fails.
+_TEMPLATE_STATUS_CODE_CASES: list[tuple[str, str, str, str]] = [
+    ("400", "template_invalid", "### 11.1", "## Save errors"),
+    ("400", "canvas_invalid", "### 11.1", "## Save errors"),
+    ("404", "template_not_found", "### 11.1", "## Save errors"),
+    ("409", "template_changed", "### 11.1", "## Save errors"),
+    ("409", "template_exists", "### 11.1", "## Save errors"),
+    ("409", "request_id_conflict", "### 11.1", "## Save errors"),
+    ("404", "not_found", "### 11.3", "## Find existing templates"),
+    ("400", "bad_request", "### 11.4", "## Validate before saving"),
+    ("401", "unauthorized", "### 1.1", "## Save errors"),
 ]
 
 # Objects the template skill teaches, per operation: attested in BOTH documents
@@ -981,6 +996,79 @@ def test_template_skill_field_stays_in_sync(section_name: str, heading: str, fie
 
 
 @pytest.mark.parametrize(
+    "field",
+    _TEMPLATE_SAVE_RESPONSE_FIELDS,
+    ids=_TEMPLATE_SAVE_RESPONSE_FIELDS,
+)
+def test_template_skill_save_response_fields_stay_in_sync(field: str) -> None:
+    """Each save-response field must be documented in the response section on both sides.
+
+    The whole-file field check cannot tell the save-response table from the
+    request tables; this check scopes the SKILL side to the "Read the save
+    response" section (and the api.md side to §11.1, which owns the save
+    response), so dropping a field from the response documentation fails even
+    when the word survives elsewhere.
+    """
+    api = _api_section("### 11.1")
+    assert _token_in_code_form(api, field), (
+        f"api.md §11.1 no longer documents the save-response field {field!r} in code form; "
+        "update api.md first, then sync-check the template skill"
+    )
+    response_section = _skill_section(_TEMPLATE_SKILL_LINES, "## Read the save response")
+    assert _token_in_code_form(response_section, field), (
+        f'the template skill\'s "Read the save response" section no longer documents '
+        f"{field!r} (api.md §11.1 still does); sync the SKILL in the same change"
+    )
+
+
+def _plain_line(line: str) -> str:
+    """One doc line flattened for status+code co-occurrence: whitespace and code delimiters removed.
+
+    Unlike _normalize_text this keeps {...} spans intact, so codes documented
+    inside JSON examples (§1.1's unauthorized shape) stay visible.
+    """
+    return re.sub(r"\s+", " ", line).replace("`", "")
+
+
+@pytest.mark.parametrize(
+    "status,code,api_heading,skill_heading",
+    _TEMPLATE_STATUS_CODE_CASES,
+    ids=[f"{status} {code}" for status, code, _, _ in _TEMPLATE_STATUS_CODE_CASES],
+)
+def test_template_skill_status_code_pairs_stay_in_sync(
+    status: str, code: str, api_heading: str, skill_heading: str
+) -> None:
+    """A pinned (status, code) pair must co-occur on one line on both sides.
+
+    Text presence alone would not catch a wrong HTTP status (for example
+    template_changed documented as 400); each pair must appear within a single
+    line of the owning api.md section AND within a single line of the skill
+    section that teaches it.
+    """
+    status_pattern = rf"\b{re.escape(status)}\b"
+    code_pattern = rf"\b{re.escape(code)}\b"
+
+    def line_carries_pair(text: str) -> bool:
+        return any(
+            re.search(status_pattern, plain) and re.search(code_pattern, plain)
+            for line in text.splitlines()
+            for plain in [_plain_line(line)]
+        )
+
+    api = _api_section(api_heading)
+    assert line_carries_pair(api), (
+        f"no line of api.md section {api_heading!r} pairs {code!r} with HTTP {status}; "
+        "update api.md first, then sync-check the template skill"
+    )
+    skill_section = _skill_section(_TEMPLATE_SKILL_LINES, skill_heading)
+    assert line_carries_pair(skill_section), (
+        f"no line of the template skill section {skill_heading!r} pairs {code!r} "
+        f"with HTTP {status} (api.md section {api_heading!r} still does); "
+        "sync the SKILL in the same change"
+    )
+
+
+@pytest.mark.parametrize(
     "case_name,api_heading,skill_heading,allowed_key_sets",
     _TEMPLATE_OBJECT_CASES,
     ids=[case_name for case_name, *_ in _TEMPLATE_OBJECT_CASES],
@@ -1079,17 +1167,24 @@ def test_template_skill_save_shapes_match_api_contract() -> None:
     ids=[f"{method} {path}".replace("/", "_") for method, path in _REMOVED_TEMPLATE_ENDPOINTS],
 )
 def test_removed_template_write_endpoints_agree(method: str, path: str) -> None:
-    """Both documents state the legacy write endpoints only as removed (410)."""
+    """Both documents state the legacy write endpoints only as removed (410).
+
+    The skill side requires the endpoint and the 410 status on the SAME line,
+    so moving an endpoint to a sentence with another status fails.
+    """
     api = _normalized_text(_api_section("### 11.1"))
     assert f"{method} {path}" in api, (
         f"api.md §11.1 no longer lists the removed endpoint {method} {path}"
     )
     assert "410 `template_write_api_removed`" in api
-    removed_lines = [line for line in _TEMPLATE_SKILL_LINES if "return `410`" in line]
-    assert removed_lines, "the template skill must keep a line stating the legacy 410 endpoints"
-    normalized = _normalized_text(" ".join(removed_lines))
-    assert f"{method} {path}" in normalized, (
-        f"the template skill's 410 line no longer names {method} {path}"
+    carrying_lines = [
+        line
+        for line in _TEMPLATE_SKILL_LINES
+        if f"{method} {path}" in _normalized_text(line) and "410" in _normalized_text(line)
+    ]
+    assert carrying_lines, (
+        f"no line of the template skill pairs the removed endpoint {method} {path} "
+        "with the 410 status; state the legacy endpoints only as removed"
     )
 
 
