@@ -301,7 +301,7 @@ podium 侧生成，只带 `user_code`（`device_code` 不出本机）。页面�
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
-| 2026-11-23 | 审查返工（第二轮）：补 stand 五态口径（新增「远程开启 · 未登录」，账号行 `Conductor: Sign-in required`，对应本机接口 `login_required`）；iOS 账号页 Sign out 说明改为「撤销当前令牌并移除本机远程服务记录」（§6 口径）；新增「S4.4 设备授权确认」页面清单行、控件去向表与规格条目（设备名取数方式待设计方案确认）。**画板改稿与导出图重出待 Penpot 连接恢复**：S4.4 画板未建、stand 画板仍为三态、N2 说明文未改、网站 logo 尺寸未修，均已在上表与各 README 登记「待补」 | work item 288 任务 A 代码审查结论（两轮） |
+| 2026-11-23 | 审查返工（第二轮）：补 stand 五态口径（新增「远程开启 · 未登录」，账号行 `Conductor: Sign-in required`，对应本机接口 `login_required`）；iOS 账号页 Sign out 说明改为「撤销当前令牌并移除本机远程服务记录」（§6 口径）；新增「S4.4 设备授权确认」页面清单行、控件去向表与规格条目（设备名取数已定案：确认页专用只读查询 `GET /api/conductor/device-codes/{user_code}`，已写入设计方案 §6，见设计文档修订）。**画板改稿与导出图重出待 Penpot 配对恢复**：S4.4 画板未建、stand 画板仍为三态、N2 说明文未改、网站 logo 尺寸未修，均已在上表与各 README 登记「待补」 | work item 288 任务 A 代码审查结论（两轮） |
 | 2026-11-23 | 新增「S4 conductor 网站」四页（首页 / 登录 / 注册 / 服务列表）与空状态、删除确认两张状态图；页面清单、控件去向表与 Penpot 画板登记（Conductor — iPhone 文件，06 · Conductor site 页）同步；规格条目见 design-spec「S4 conductor 网站」，组件复用见 components.md「Conductor 网站组件」；定稿图导出为 SVG + Chromium 1x 栅格化 | conductor 总代理服务设计（work item 288 第 A 步） |
 | 2026-11-20 | 「S3.9 Debug」（work item #271）：Settings 左侧导航在 ABOUT 前新增 DEBUG（terminal 图标，路由 `#/settings/debug`），页面只含 WEB ROOT 一项——当前目录、目录输入（复用 S1 目录补全，点选候选只填不存）、SAVE / RESET（提交期间双双禁用）、只读启动目录与临时设置说明文；请求只发提供页面的本机 podium，移动端无入口。四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）定稿 S3.9.1。Penpot 新增 S3.9 / S3.9.1 画板并导出；受导航影响的 S3 系 11 张定稿图重绘 DEBUG 项后重导出（S3.6 同步移除超出范围的 Web UI 目录表单、恢复原布局） | work item #271 设计定稿 |
 | 2026-11-18 | 「模板逐选项提示与保存冲突」：human 步骤改为逐 enum 值编辑 `input_prompts`；SAVE 原子提交正文、画布和改名；已保存内容变化时显示 Template changed，并提供 Keep editing / Reload template。Penpot 画板 S3.3.12 已导出到 `screens/S3.3.12-human-follow-up-prompts.png` | 模板修复设计，GitLab Task #259 |

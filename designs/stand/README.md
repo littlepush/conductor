@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | ST1 / Stand menu states | `370e516b-7936-80c2-8008-fc7bacc34356` | [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png) |
 
-ST1 一张画板并排画出菜单的四种 Conductor 账号状态，菜单其余条目不变。菜单整体
+ST1 一张画板并排画出菜单的五种 Conductor 账号状态，菜单其余条目不变。菜单整体
 保持 macOS 原生 `.menu` 形态（行高、字体、高亮交给系统渲染；画板里用 Inter 近似
 系统字体，浅色系统外观），既有八项固定结构不变：头行（Conductor 版本）、podium
 状态行、Turns / Tokens in 7 days 两行统计、Open Web Console、Operator 子菜单、
@@ -47,8 +47,8 @@ Disconnected。设计文档 §8 的三态枚举（Not signed in / Connected / Di
 条目只剩 `Sign in…` 与开关本身。
 
 **导出图待补**：本节五态定稿已登记，但当前 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
-仍是三态旧版（缺状态 2 与状态 3），Penpot 画板的五态改稿因 MCP 连接中断暂未落库；
-连接恢复后改板并重出本图，实现前以本节文字口径为准。
+仍是三态旧版（缺「远程关闭 · 已登录」与「远程开启 · 未登录」两个状态），Penpot 画板的
+五态改稿因 MCP 配对未恢复暂未落库；连接恢复后改板并重出本图，实现前以本节文字口径为准。
 
 行为口径（与设计文档 §6 / §8 一致）：
 
