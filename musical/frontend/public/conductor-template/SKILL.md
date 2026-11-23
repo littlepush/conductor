@@ -193,7 +193,7 @@ The old write endpoints `POST /api/templates`, `PUT /api/templates/{name}`, `DEL
 
 ## Use the saved template in a session
 
-After a save with `committed: true`, take the returned `name` and pass it as the `conductor_template` field when creating the session, then follow the session guide (`/web/conductor-api/SKILL.md`) for polling and reading results. In a template session each step declares its own provider, so the session-level `provider` field may be omitted.
+After a save with `committed: true` and `current: true`, take the returned `name` and pass it as the `conductor_template` field when creating the session, then follow the session guide (`/web/conductor-api/SKILL.md`) for polling and reading results. A `committed: true` response with `current: false` describes a past commit whose result name has since been renamed or deleted: re-read the list and the template detail first, and create the session only with a name that a fresh detail read confirms. In a template session each step declares its own provider, so the session-level `provider` field may be omitted.
 
 ## End-to-end example
 
@@ -232,4 +232,4 @@ curl -sS -X POST "$BASE/api/templates/save" \
 # 409 template_changed -> re-read, compare, retry with a fresh snapshot.
 ```
 
-After a committed save, create the session with `"conductor_template": "<saved name>"` as described in the session guide.
+After a committed save with `current: true`, create the session with `"conductor_template": "<saved name>"` as described in the session guide. On `current: false`, re-read the list and the detail first: the replayed response's name may have been renamed or deleted since the original commit.
