@@ -106,7 +106,7 @@ struct ConnectionFormView: View {
                         Spacer()
                     }
                 }
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || model.flowInFlight)
                 if model.isBusy {
                     // The running test is cancellable; cancelling keeps
                     // every field and writes nothing (design §3).

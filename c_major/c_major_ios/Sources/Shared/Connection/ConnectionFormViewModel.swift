@@ -38,14 +38,24 @@ final class ConnectionFormViewModel: ObservableObject {
     private let tester: ConnectionTester
     /// The in-flight "test and save" flow, so it can be cancelled from the
     /// form or when the screen goes away (design §3: leaving a screen
-    /// cancels the requests it no longer needs).
-    private var runningTask: Task<Void, Never>?
+    /// cancels the requests it no longer needs). The slot stays taken until
+    /// the task has fully unwound, so no second flow can start while the
+    /// first one still has requests in flight.
+    @Published private var runningTask: Task<Void, Never>?
     /// Called once after the record was saved successfully.
     var onSaved: () -> Void
 
     var isBusy: Bool {
         if case .running = progress { return true }
         return false
+    }
+
+    /// Whether a test flow is running or still unwinding after a cancel.
+    /// The form keeps its submit button disabled through both: a tap can
+    /// neither double-submit nor start a flow that a finishing flow could
+    /// still write into.
+    var flowInFlight: Bool {
+        runningTask != nil
     }
 
     init(
@@ -73,9 +83,11 @@ final class ConnectionFormViewModel: ObservableObject {
     }
 
     /// Whether the edit form should show the "keep stored credential" hint.
+    /// The blank-means-keep rule only applies while the authentication kind
+    /// stays the one the stored credential belongs to.
     var isEditingStoredCredential: Bool {
         guard case .edit(let existing) = mode else { return false }
-        return existing.authKind.needsCredential
+        return existing.authKind.needsCredential && fields.authKind == existing.authKind
     }
 
     /// True when the typed address is http:// and the chosen authentication
@@ -91,22 +103,33 @@ final class ConnectionFormViewModel: ObservableObject {
 
     /// Starts the full "test and save" flow for the current field values as
     /// a cancellable task. The form button calls this; `cancel()` stops it.
+    /// Refused while a previous flow is running or still unwinding, so two
+    /// flows can never overlap and a finishing flow can never write into a
+    /// newer flow's progress or failure state.
     func startTestAndSave() {
-        guard !isBusy else { return }
-        runningTask = Task { await testAndSave() }
+        guard runningTask == nil, !isBusy else { return }
+        runningTask = Task {
+            await testAndSave()
+            finishFlow()
+        }
     }
 
     /// Cancels the running test. Every typed field stays untouched, no
     /// record or credential is written, and the cancellation is not shown
-    /// as a failure — the form simply returns to idle. Cancelling a finished
-    /// flow does nothing.
+    /// as a failure — the form returns to idle immediately while the
+    /// in-flight requests unwind. The flow slot stays taken during the
+    /// unwind, so the next start waits for it (`flowInFlight`).
     func cancel() {
-        guard let task = runningTask else { return }
-        task.cancel()
-        runningTask = nil
+        runningTask?.cancel()
         if case .running = progress {
             progress = .idle
         }
+    }
+
+    /// Frees the flow slot once its task has fully unwound, opening the
+    /// form for the next start.
+    private func finishFlow() {
+        runningTask = nil
     }
 
     /// Runs the full "test and save" flow for the current field values.
@@ -115,6 +138,11 @@ final class ConnectionFormViewModel: ObservableObject {
     /// `startTestAndSave()` to get the cancellable task.
     func testAndSave() async {
         guard !isBusy else { return }
+        // Cancelled before it began: touch nothing, not even the failure
+        // text of a previous run.
+        if Task.isCancelled {
+            return
+        }
         failureText = nil
 
         // Input checks first, so obviously broken input never touches the
@@ -128,10 +156,18 @@ final class ConnectionFormViewModel: ObservableObject {
             return
         }
         // On edit, a blank credential field means "keep the stored one" —
-        // it is never echoed back into the form, so blankness is valid
-        // input, and the test below must verify against the stored secret.
+        // but only when the authentication kind is unchanged: a stored
+        // secret belongs to the kind it was entered for, so a switched kind
+        // must be given its own credential (otherwise the record could end
+        // up needing a credential while none exists). The stored credential
+        // is never echoed back into the form, so blankness is valid input
+        // for an unchanged kind, and the test below verifies against the
+        // stored secret.
         let keepsStoredCredential: Bool
-        if case .edit = mode, fields.authKind.needsCredential, (fields.secret ?? "").isEmpty {
+        if case .edit(let existing) = mode,
+           fields.authKind == existing.authKind,
+           fields.authKind.needsCredential,
+           (fields.secret ?? "").isEmpty {
             keepsStoredCredential = true
         } else {
             keepsStoredCredential = false

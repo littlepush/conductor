@@ -106,6 +106,44 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(manager.credentials.read(for: record.id), "tok", "a blank credential field on edit keeps the stored token")
     }
 
+    /// The write entry refuses an update that would leave a
+    /// credential-needing record without a credential: switching from
+    /// `none` with a blank credential field is rejected before anything is
+    /// written (review round 2).
+    func testUpdateRefusesSwitchToCredentialKindWithoutExplicitCredential() throws {
+        let record = makeRecord(authKind: .none)
+        try manager.addConnection(record, credential: nil)
+
+        var switched = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        switched.authKind = .token
+        XCTAssertThrowsError(try manager.updateConnection(switched, credential: "")) { error in
+            guard error is ConnectionManager.ConnectionManagerError else {
+                return XCTFail("expected missingCredential, got \(error)")
+            }
+        }
+        XCTAssertEqual(try XCTUnwrap(manager.servers.first { $0.id == record.id }).authKind, .none)
+        XCTAssertNil(manager.credentials.read(for: record.id))
+    }
+
+    /// A stored secret belongs to its own kind: switching between two
+    /// credential kinds with a blank credential field is refused, and both
+    /// the record and the stored secret stay untouched.
+    func testUpdateRefusesSwitchBetweenCredentialKindsWithBlankCredential() throws {
+        let record = makeRecord(authKind: .token)
+        try manager.addConnection(record, credential: "tok")
+
+        var switched = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        switched.authKind = .basic
+        switched.username = "alice"
+        XCTAssertThrowsError(try manager.updateConnection(switched, credential: "")) { error in
+            guard error is ConnectionManager.ConnectionManagerError else {
+                return XCTFail("expected missingCredential, got \(error)")
+            }
+        }
+        XCTAssertEqual(try XCTUnwrap(manager.servers.first { $0.id == record.id }).authKind, .token)
+        XCTAssertEqual(manager.credentials.read(for: record.id), "tok")
+    }
+
     func testDeleteRemovesCredentialAndRecord() throws {
         let first = makeRecord(authKind: .token)
         try manager.addConnection(first, credential: "tok-1")

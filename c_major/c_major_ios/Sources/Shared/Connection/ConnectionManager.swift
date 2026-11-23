@@ -86,10 +86,24 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Replaces an edited record. A nil or blank `credential` means "keep
-    /// the stored credential"; when the kind no longer needs a secret, the
-    /// stored one is deleted.
+    /// the stored credential" — which is only valid when the authentication
+    /// kind stays the one the stored secret belongs to. When the kind
+    /// changes to one that needs a credential, or nothing is stored, the
+    /// update is refused before anything is written: a credential-needing
+    /// record can never be saved without a credential (design §6.1 — a
+    /// saved connection is complete). When the kind stops needing a secret,
+    /// the stored one is deleted.
     func updateConnection(_ record: ServerConnection, credential: String?) throws {
         let previous = store.server(id: record.id)
+        if record.authKind.needsCredential {
+            let hasGivenCredential = credential.map { !$0.isEmpty } ?? false
+            let kindChanged = previous?.authKind != record.authKind
+            let stored = credentials.read(for: record.id)
+            let hasStoredCredential = stored.map { !$0.isEmpty } ?? false
+            if !hasGivenCredential, kindChanged || !hasStoredCredential {
+                throw ConnectionManagerError.missingCredential
+            }
+        }
         do {
             _ = try store.save(record)
             switch record.authKind {
