@@ -28,6 +28,22 @@ struct PadShellView: View {
     @State private var showingNewSession = false
     @State private var showingServersSheet = false
     @State private var showingSettings = false
+    /// The artifact page the console routed to the shell (nil = none).
+    @State private var artifactSheet: ArtifactSheet?
+
+    /// The artifact previews the shell presents as sheets (the console's
+    /// overlay routing target — the console column has no NavigationStack).
+    enum ArtifactSheet: Identifiable {
+        case list(turnID: String)
+        case preview(turnID: String, name: String)
+
+        var id: String {
+            switch self {
+            case .list(let turnID): return "artifacts-\(turnID)"
+            case .preview(let turnID, let name): return "artifact-\(turnID)/\(name)"
+            }
+        }
+    }
     /// Detail overlays owned by the page container (see PadRootView): they
     /// survive the width switch instead of closing with the shell. Drawer
     /// targets are per session — switching sessions keeps each session's
@@ -88,13 +104,17 @@ struct PadShellView: View {
         .background(palette.color(.bgBase))
         // The skin governs the whole Pad surface: chrome paints with the
         // palette, and the matching scheme keeps system-adaptive content
-        // readable on it (design §3.3 — the eight built-ins cover the iPad
-        // pages, not only the bars). Overlay content (the file drawer) and
+        // readable on it (design §3.3 — the built-ins cover the iPad
+        // pages, not only the bars). The palette also travels through the
+        // environment, so the shared console, composer and list views
+        // render the same Graphite/Silver chrome without each view
+        // resolving the store. Overlay content (the file drawer) and
         // the terminal panel receive the palette explicitly — an
         // `.overlay` attached after this point would not inherit a
         // `.environment` value set here.
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
+        .environment(\.skinPalette, palette)
         .overlay {
             if let target = activeDrawerTarget, let server = manager.activeServer {
                 PadFileDrawer(
@@ -122,23 +142,53 @@ struct PadShellView: View {
                 ConnectionListView(manager: manager, conductor: services.conductor)
             }
         }
-        .sheet(isPresented: $showingNewSession) {
+        .sheet(item: $artifactSheet) { sheet in
             NavigationStack {
-                if let server = manager.activeServer {
-                    NewSessionView(
-                        server: server,
-                        credential: manager.credential(for: server),
-                        draftStore: services.draftStore,
-                        uploader: services.uploader
-                    )
+                Group {
+                    switch sheet {
+                    case .list(let turnID):
+                        ArtifactsPage(
+                            server: activeServerOrCrash,
+                            credential: activeCredential,
+                            sessionID: selectedSessionID ?? "",
+                            turnID: turnID,
+                            artifacts: consoleHolder.model?.artifacts(forTurn: turnID) ?? [],
+                            jobStatus: { jobID in
+                                consoleHolder.model?.jobStatus(jobID: jobID, turnID: turnID)
+                            }
+                        )
+                    case .preview(let turnID, let name):
+                        ArtifactPreviewPage(
+                            server: activeServerOrCrash,
+                            credential: activeCredential,
+                            sessionID: selectedSessionID ?? "",
+                            turnID: turnID,
+                            name: name
+                        )
+                    }
                 }
             }
+            .presentationDetents([.large, .medium])
+        }
+        .sheet(isPresented: $showingNewSession) {
+            // The web's S1 open-session modal: NEW SESSION (creation) and
+            // OPEN HISTORY (every server session — the sidebar lists only
+            // opened ones) side by side as tabs.
+            PadOpenSessionSheet(
+                manager: manager,
+                palette: palette,
+                onOpenSession: { sessionID in
+                    onSelectSession(sessionID)
+                }
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             onSelectSession(sessionID)
         }
         .onAppear {
+            // The holder starts and reloads the model it binds, and follows
+            // later server switches on its own.
             listModelHolder.bind(manager: manager)
             // Bind for a session the shell was created with (the narrow
             // window switch keeps the selection; a fresh shell instance
@@ -148,11 +198,6 @@ struct PadShellView: View {
                 sessionID: selectedSessionID,
                 services: services
             )
-        }
-        .task {
-            guard let listModel else { return }
-            listModel.start()
-            await listModel.reload()
         }
         .onChange(of: selectedSessionID) { sessionID in
             consoleHolder.bind(
@@ -169,9 +214,6 @@ struct PadShellView: View {
             consoleHolder.bind(server: manager.activeServer, sessionID: nil, services: services)
             fileDrawerTargets.removeAll()
             listModelHolder.bind(manager: manager)
-            Task { [listModel] in
-                await listModel?.reload()
-            }
         }
     }
 
@@ -179,14 +221,15 @@ struct PadShellView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Text("C")
-                .font(.system(size: 14, weight: .bold, design: .monospaced))
-                .frame(width: 24, height: 24)
-                .background(palette.color(.accent), in: RoundedRectangle(cornerRadius: 5))
-                .foregroundStyle(palette.color(.bgBase))
+            // The brand mark follows the web top bar (AppTopBar): the
+            // dedicated 17 px mark converted from LogoMark17, tinted with
+            // the skin accent like the web's currentColor — no letter badge.
+            BrandMark17(color: palette.color(.accent))
+                .accessibilityLabel("Conductor")
             Text("CONDUCTOR")
-                .font(.system(size: 14, weight: .bold))
-                .kerning(2.5)
+                .font(WebFont.mono(14, weight: .bold))
+                .tracking(2.5)
+                .foregroundStyle(palette.color(.textPrimary))
             if let server = manager.activeServer {
                 Text("/ \(server.name)")
                     .font(.system(size: 10, design: .monospaced))
@@ -281,29 +324,51 @@ struct PadShellView: View {
     @ViewBuilder
     private var leftColumn: some View {
         if preferences.leftBarCollapsed {
-            // Collapsed rail: the expand button plus the session count.
-            VStack(spacing: 10) {
+            // Collapsed rail (web `.rail`, 52 wide): the 48 head with the
+            // centered expand chevron over a border-subtle line, the 31
+            // NEW SESSION "+" strip over a border-strong line, then the
+            // group dot and open count.
+            VStack(spacing: 0) {
                 Button {
                     toggleLeftBar(false)
                 } label: {
                     Image(systemName: "chevron.right")
-                        .frame(width: 36, height: 36)
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.color(.textDim))
+                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 48)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expand the session list")
-                .padding(.top, 6)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+                }
                 Button {
-                    toggleLeftBar(false)
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "list.bullet")
-                        Text("\(listModel?.rows.count ?? 0)")
-                            .font(.caption2)
+                    if manager.activeServer != nil {
+                        showingNewSession = true
                     }
-                    .frame(width: 36, height: 36)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.color(.accent))
+                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 31)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Sessions")
+                .accessibilityLabel("New session")
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.color(.borderStrong)).frame(height: 1)
+                }
+                VStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(manager.activeServer != nil ? palette.color(.ok) : palette.color(.textDim))
+                            .frame(width: 8, height: 8)
+                        Text("\(listModel?.rows.count ?? 0)")
+                            .font(WebFont.mono(9.5))
+                            .foregroundStyle(palette.color(.textDim))
+                    }
+                }
+                .padding(.top, 12)
                 Spacer()
             }
             .frame(width: PadShellMetrics.leftBarCollapsed)
@@ -315,11 +380,14 @@ struct PadShellView: View {
             PadSessionSidebar(
                 manager: manager,
                 preferences: preferences,
+                appearanceModel: appearanceModel,
                 onSelect: { sessionID in
                     onSelectSession(sessionID)
                 },
                 onNewSession: { showingNewSession = true },
                 onOpenServers: { showingServersSheet = true },
+                onCollapse: { toggleLeftBar(true) },
+                selectedSessionID: selectedSessionID,
                 searchFocus: $searchFocused
             )
             .frame(width: PadShellMetrics.leftBarExpanded)
@@ -327,22 +395,7 @@ struct PadShellView: View {
             .overlay(alignment: .trailing) {
                 Divider()
             }
-            .overlay(alignment: .topTrailing) {
-                collapseLeftButton
-            }
         }
-    }
-
-    private var collapseLeftButton: some View {
-        Button {
-            toggleLeftBar(true)
-        } label: {
-            Image(systemName: "chevron.left")
-                .frame(width: 32, height: 32)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Collapse the session list")
-        .padding(.trailing, 6)
     }
 
     @ViewBuilder
@@ -490,6 +543,7 @@ struct PadShellView: View {
     /// The console's overlay routing: file entries open the drawer, the
     /// FILES summary is the right column's tab, the terminal is the bottom
     /// panel. Files opened from FILES rows keep their session context.
+    /// Artifacts are preview pages — the shell shows them as sheets.
     private var routing: ConsoleOverlayRouting {
         ConsoleOverlayRouting(
             openFile: { request, diffText in
@@ -502,6 +556,12 @@ struct PadShellView: View {
             },
             openTerminal: {
                 showingTerminalPanel = true
+            },
+            openArtifact: { turnID, name in
+                artifactSheet = .preview(turnID: turnID, name: name)
+            },
+            openArtifacts: { turnID in
+                artifactSheet = .list(turnID: turnID)
             }
         )
     }
@@ -591,15 +651,7 @@ struct PadShellView: View {
     // MARK: - Appearance
 
     private var palette: SkinPalette {
-        guard let server = manager.activeServer else {
-            return SkinPalette(.terminal)
-        }
-        let choice = preferences.appearance(for: server.id)
-        if choice == .custom, let skinID = preferences.skinID(for: server.id),
-           let skin = appearanceModel.skins.first(where: { $0.id == skinID }) {
-            return SkinPalette(colors: skin.colors)
-        }
-        return SkinPalette(choice)
+        preferences.palette(for: manager.activeServer?.id, customSkins: appearanceModel.skins)
     }
 
     private var listModel: SessionListModel? { listModelHolder.model }

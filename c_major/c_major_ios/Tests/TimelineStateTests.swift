@@ -186,7 +186,7 @@ final class TimelineStateTests: XCTestCase {
             frameTurnID: "tn_1", frameJobID: nil
         )
         let snapshot = Fixtures.snapshot("""
-        {"tool_calls": [{"tool_call_id": "t9", "turn_id": "tn_1", "job_id": null,
+        {"tool_calls": [{"tool_call_id": "t9", "job_id": "jb_1",
                          "subagent": null, "title": "Read", "name": "Read", "kind": null,
                          "action": "read", "targets": null, "status": "success",
                          "background": false, "content": null, "locations": null,
@@ -200,6 +200,9 @@ final class TimelineStateTests: XCTestCase {
         TimelineReducer.loadSnapshot(&state, turnID: "tn_1", snapshot: snapshot)
         let entry = state.turns["tn_1"]
         XCTAssertEqual(entry?.toolCalls.map { $0.toolCallID }, ["t9"], "snapshot is a full replacement")
+        // The snapshot's items carry no turn id (the real endpoint omits it);
+        // the loader fills it from the request's turn.
+        XCTAssertEqual(entry?.toolCalls.first?.turnID, "tn_1", "the owning turn fills in from the load call")
         XCTAssertEqual(entry?.humanRequests.first?.closedAt, "2026-11-01T10:07:00.000Z", "the live closing time beats the snapshot row")
         XCTAssertEqual(entry?.usage.first?.used, 1000)
     }

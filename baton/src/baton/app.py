@@ -99,6 +99,16 @@ EXIT_STARTUP_CHECK = 2
 # finish in seconds, so hitting this means the agent is genuinely stuck.
 ESTABLISH_TIMEOUT_SECONDS = 120.0
 
+# 建立时限超时的稳定标记（Issue #289）：这行文字随「agent session setup
+# failed: <原因>」打到 stdout，被 podium 采集进 error_message。podium 判定
+# 「恢复已存会话失败 → 一次新建会话备用尝试」时，超时形态还要求同一行带上
+# 恢复阶段标记（codex.session 的 RESUME_PHASE_STDOUT_MARKER）——120 秒护栏
+# 覆盖绑定查询 + 建立会话 + 等待 prompt 整段，光有超时证明不了恢复请求
+# 发起过；与 acp.rpc 的 RESPONSE_LINE_TOO_LARGE_MARKER（超长应答，本身就是
+# 恢复应答的问题）一起构成报告确认的两类可重试形态。podium 直接导入本
+# 常量，两侧不会各自硬编码后失配。
+STARTUP_TIMEOUT_STDOUT_MARKER = "no session_started within"
+
 
 class _PreRunCancelled(Exception):
     """A cancel (SIGTERM or the cancel_turn command) interrupted the pre-run phase."""
@@ -510,6 +520,7 @@ async def run_main(
     decline_mode_switch: bool = True,
     first_token_timeout_cli: float | None = None,
     event_gap_timeout_cli: float | None = None,
+    new_session: bool = False,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -521,6 +532,10 @@ async def run_main(
     conversation_cli 为对话槽位（--conversation，可选）：缺省 None 等价主槽
     main——binding 读写走既有冻结路径，行为与旧版完全一致；显式槽位走带槽位
     形态路径（设计 §4.7）。
+
+    new_session 对应 --new-session：忽略已存 binding 按 miss 打开会话（provider
+    走各自的新建路径），新 id 经 resumed=="new" 的既有路径写回并覆盖旧值。
+    供启动失败后的一次备用尝试使用；普通运行不带该参数，行为与旧版完全一致。
     """
     conversation = conversation_cli or "main"
 
@@ -630,6 +645,16 @@ async def run_main(
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
             with contextlib.suppress(BindingHttpError):
                 await client.get(session_id, provider_name, conversation)
+            agent_session_id = None
+        elif new_session:
+            # --new-session（Issue #289）：显式新建 native 会话，跳过 binding
+            # 查询、恒按 miss 打开会话（provider 走各自的新建路径，codex 即
+            # thread/start）；新 id 由下方 resumed=="new" 的既有路径写回并覆盖
+            # 旧值。普通运行不带该参数，仍按原样恢复原会话。
+            logging.getLogger("baton.app").info(
+                "establish: --new-session given, skipping the binding query "
+                "and starting a new agent session"
+            )
             agent_session_id = None
         else:
             try:
@@ -790,15 +815,20 @@ async def run_main(
         return EXIT_OK
     except _PreRunTimedOut:
         # 建立阶段超时：agent 进程活着但一直不应答（Issue #229 的现场形态）。
-        # stdout 那行会被 server 采集为 exit=4 的 error_message
+        # stdout 那行会被 server 采集为 exit=4 的 error_message。带上 provider
+        # 当前卡住的阶段名（Issue #289）：120 秒护栏覆盖绑定查询 + 建立会话 +
+        # 等待 prompt 整段，光有超时字样证明不了恢复请求发起过——podium 判定
+        # 恢复失败形态时按阶段名（session/resume）确认
+        phase = getattr(provider, "current_phase", None) or "unknown"
         logging.getLogger("baton.app").error(
             "pre-run phase (binding exchange + session setup + prompt wait) did not "
-            "complete within %.0fs, giving up",
+            "complete within %.0fs, giving up (phase: %s)",
             ESTABLISH_TIMEOUT_SECONDS,
+            phase,
         )
         out_print(
-            "agent session setup failed: no session_started within "
-            f"{ESTABLISH_TIMEOUT_SECONDS:.0f}s, giving up"
+            f"agent session setup failed: {STARTUP_TIMEOUT_STDOUT_MARKER} "
+            f"{ESTABLISH_TIMEOUT_SECONDS:.0f}s, giving up (phase: {phase})"
         )
         await runner.abort_startup_timeout(ESTABLISH_TIMEOUT_SECONDS)
         await _shutdown(runner, holder)
@@ -898,8 +928,9 @@ def _log_session_failure(provider: object, exc: Exception) -> None:
 
     stdout 上的那行"agent 会话建立失败"在 podium 侧现在会被采集进错误信息，
     但文件日志仍是最完整的排障记录（不受采集口径影响），两者互补。
-    阶段名取值固定为英文小写三种，便于日志过滤：
-    initialize / session/load / agent_mode（provider 未跟踪阶段时为"未知阶段"）。
+    阶段名取值为英文小写（便于日志过滤）：acp 家族 initialize / session/load /
+    agent_mode；codex initialize / session/start / session/resume（Issue #289，
+    供 podium 确认恢复请求发起过）；provider 未跟踪阶段时为"未知阶段"。
     """
     phase = getattr(provider, "current_phase", None) or "unknown phase"
     logging.getLogger("baton.app").error("agent session setup failed (phase: %s): %s", phase, exc)
@@ -951,6 +982,7 @@ def run_entry(args: argparse.Namespace) -> int:
             decline_mode_switch=getattr(args, "decline_mode_switch", True),
             first_token_timeout_cli=getattr(args, "first_token_timeout", None),
             event_gap_timeout_cli=getattr(args, "event_gap_timeout", None),
+            new_session=getattr(args, "new_session", False),
         )
     )
 

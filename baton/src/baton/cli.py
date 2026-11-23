@@ -188,6 +188,17 @@ def build_parser() -> argparse.ArgumentParser:
                 "providers ignore it)",
             )
             sub.add_argument(
+                "--new-session",
+                type=_bool_value,
+                default=False,
+                help="start a fresh native agent session instead of resuming "
+                "the stored binding; the new session id replaces the stored "
+                "binding through the normal write-back path (intended for the "
+                "one fallback attempt after a startup failure; Issue #289; "
+                "off by default, so normal runs still resume the stored "
+                "session)",
+            )
+            sub.add_argument(
                 "--first-token-timeout",
                 type=_timeout_seconds_value,
                 default=None,

@@ -9,6 +9,7 @@ struct ConnectionListView: View {
     /// section's label and its pushed flow.
     @ObservedObject var conductor: ConductorAccountStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.skinPalette) private var palette
 
     @State private var showingAddForm = false
     @State private var editingServer: ServerConnection?
@@ -141,17 +142,17 @@ struct ConnectionListView: View {
                         .font(.body)
                     Text(server.baseURL)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(server.authKind.label)
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(palette.color(.textDim))
                 }
                 Spacer()
                 if isActive {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(palette.color(.accent))
                         .accessibilityLabel("Active server")
                 }
             }
@@ -172,6 +173,7 @@ struct ConnectionListView: View {
                 }
                 .tint(.blue)
             }
+            .tint(palette.color(.info))
         }
     }
 }

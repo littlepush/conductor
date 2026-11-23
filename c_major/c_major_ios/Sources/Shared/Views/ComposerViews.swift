@@ -10,7 +10,9 @@ struct PhoneComposerView: View {
     @ObservedObject var model: ComposerModel
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
-    @FocusState private var editorFocused: Bool
+    @State private var editorFocused = false
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -23,28 +25,34 @@ struct PhoneComposerView: View {
             if let error = model.uploadError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
             }
+            ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
-                ComposerTextEditor(
+                ComposerTextView(
                     text: model.isTakeOver
                         ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
                     prompt: model.isTakeOver
                         ? "Answer the waiting step"
                         : "Message",
-                    focused: $editorFocused
+                    focused: $editorFocused,
+                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                    onCursorChanged: { offset, composing in
+                        model.textCursorChanged(offset, composing: composing)
+                    }
                 )
+                .frame(minHeight: 44)
                 ComposerActionButtons(model: model)
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -67,10 +75,10 @@ struct PhoneComposerView: View {
     private var takeoverHeader: some View {
         HStack(spacing: 6) {
             Image(systemName: "text.bubble")
-                .foregroundStyle(.orange)
+                .foregroundStyle(palette.color(.warn))
             Text("This step waits for your text — the draft is kept and attachments are hidden")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
     }
@@ -137,7 +145,9 @@ struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
-    @FocusState private var editorFocused: Bool
+    @State private var editorFocused = false
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -150,25 +160,31 @@ struct PadComposerView: View {
             if let error = model.uploadError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
             }
+            ComposerSkillMenu(model: model)
             HStack(alignment: .bottom, spacing: 8) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
-                ComposerTextEditor(
+                ComposerTextView(
                     text: model.isTakeOver
                         ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
                     prompt: model.isTakeOver ? "Answer the waiting step" : "Message",
-                    focused: $editorFocused
+                    focused: $editorFocused,
+                    restoreCursor: model.isTakeOver ? nil : model.textCursor,
+                    onCursorChanged: { offset, composing in
+                        model.textCursorChanged(offset, composing: composing)
+                    }
                 )
+                .frame(minHeight: 44)
                 ComposerActionButtons(model: model)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.bar)
+        .background(palette.color(.bgPanel))
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -191,10 +207,10 @@ struct PadComposerView: View {
     private var takeoverHeader: some View {
         HStack(spacing: 6) {
             Image(systemName: "text.bubble")
-                .foregroundStyle(.orange)
+                .foregroundStyle(palette.color(.warn))
             Text("This step waits for your text — the draft is kept and attachments are hidden")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
     }

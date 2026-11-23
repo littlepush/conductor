@@ -41,6 +41,21 @@ struct MessageTimelineView: View {
     /// Opens a file target in the pushed content page (tool chips, message
     /// links, attachments).
     let onOpenFile: (FileOpenAction) -> Void
+    /// Opens one `http`/`https` message link in the in-app web container
+    /// (design §4.4). Nil keeps the system behavior.
+    var onOpenWebLink: ((URL) -> Void)? = nil
+    /// The loaded artifacts per turn (api.md §4.2c); the producing job's
+    /// group shows its chips (design plate 01).
+    var artifactsByTurn: [String: [ArtifactItem]] = [:]
+    /// Builds a turn's artifact load key (turn status + finished job
+    /// count) — provided by the console model.
+    var artifactsLoadKey: ((TurnEntry) -> String)? = nil
+    /// Loads a turn's artifacts when its load key changes (turn id, key).
+    var onLoadArtifacts: ((String, String) async -> Void)? = nil
+    /// Opens one artifact's preview (turn id, artifact name).
+    var onOpenArtifact: ((String, String) -> Void)? = nil
+    /// Opens a turn's artifact list page (turn id).
+    var onOpenArtifacts: ((String) -> Void)? = nil
     /// The position to restore on the first fill (iPad window switch).
     /// Nil or `atBottom` restores the normal bottom-follow behavior.
     var savedReadingPosition: TimelineReadingPosition? = nil
@@ -65,6 +80,8 @@ struct MessageTimelineView: View {
     /// width switch keeps it in the holder above this view).
     @State private var firstFillSettled = false
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -72,7 +89,7 @@ struct MessageTimelineView: View {
                     if state.order.isEmpty {
                         Text("No messages yet. Send the first input below.")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 40)
                     }
@@ -272,6 +289,7 @@ struct MessageTimelineView: View {
             measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "header")) {
                 TurnHeaderView(entry: entry)
             }
+            artifactsHeaderRow(entry)
             let groups = ConsoleRowBuilder.groups(for: entry)
             ForEach(groups) { group in
                 if group.isMain {
@@ -280,6 +298,7 @@ struct MessageTimelineView: View {
                             rowView(row, workdir: entry.turn.workdir)
                         }
                     }
+                    artifactChips(entry: entry, jobID: nil)
                 } else {
                     let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
                     VStack(alignment: .leading, spacing: 8) {
@@ -294,13 +313,13 @@ struct MessageTimelineView: View {
                                         .font(.subheadline.weight(.semibold))
                                     Text("\(group.rows.count) items")
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(palette.color(.textSecondary))
                                     Spacer()
                                 }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(palette.color(.textPrimary))
                         }
                         if !collapsedGroups.contains(key) {
                             VStack(alignment: .leading, spacing: 8) {
@@ -309,6 +328,7 @@ struct MessageTimelineView: View {
                                         rowView(row, workdir: entry.turn.workdir)
                                     }
                                 }
+                                artifactChips(entry: entry, jobID: group.jobID)
                             }
                             .padding(.leading, 14)
                         }
@@ -319,6 +339,58 @@ struct MessageTimelineView: View {
             }
         }
         .padding(.vertical, 4)
+        // The turn's artifacts load once per load key change (status or
+        // finished-job count moves — mid-turn writes surface without
+        // waiting for the turn to end).
+        .task(id: "artifacts-\(entry.turn.turnID)-\(artifactsLoadKey?(entry) ?? entry.turn.status)") {
+            await onLoadArtifacts?(
+                entry.turn.turnID,
+                artifactsLoadKey?(entry) ?? entry.turn.status
+            )
+        }
+    }
+
+    /// The turn's "Artifacts" entry (design plate 59): shown once the turn
+    /// has loaded artifacts; opens the turn's artifact list page.
+    @ViewBuilder
+    private func artifactsHeaderRow(_ entry: TurnEntry) -> some View {
+        let artifacts = artifactsByTurn[entry.turn.turnID] ?? []
+        if !artifacts.isEmpty, let onOpenArtifacts {
+            Button {
+                onOpenArtifacts(entry.turn.turnID)
+            } label: {
+                Label("Artifacts (\(artifacts.count))", systemImage: "cylinder")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("This turn's artifacts")
+        }
+    }
+
+    /// The producing job's artifact chips (design plate 01: "plan v1").
+    /// Nil job id (the main agent's plain rows) never carries chips —
+    /// artifacts always belong to a job.
+    private func artifactChips(entry: TurnEntry, jobID: String?) -> some View {
+        let artifacts = jobID.map { id in
+            (artifactsByTurn[entry.turn.turnID] ?? []).filter { $0.jobID == id }
+        } ?? []
+        return Group {
+            if !artifacts.isEmpty {
+                FlowLayoutCompat(spacing: 6) {
+                    ForEach(artifacts) { artifact in
+                        Button {
+                            onOpenArtifact?(entry.turn.turnID, artifact.name)
+                        } label: {
+                            Label("\(artifact.name) v\(artifact.version)", systemImage: "cylinder")
+                                .font(.caption2)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Preview artifact \(artifact.name)")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Rows
@@ -327,7 +399,12 @@ struct MessageTimelineView: View {
     private func rowView(_ row: ConsoleRow, workdir: String?) -> some View {
         switch row {
         case .message(let message):
-            MessageRowView(message: message, workdir: workdir, onOpenFile: onOpenFile)
+            MessageRowView(
+                message: message,
+                workdir: workdir,
+                onOpenFile: onOpenFile,
+                onOpenWebLink: onOpenWebLink
+            )
         case .live(let live):
             LiveMessageRowView(live: live)
         case .tool(let tool):
@@ -373,6 +450,8 @@ private struct TimelineRowFrameKey: PreferenceKey {
 struct TurnHeaderView: View {
     let entry: TurnEntry
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
@@ -389,12 +468,12 @@ struct TurnHeaderView: View {
                 if let steps = entry.turn.stepsTotal, steps > 1 {
                     Text("Steps \(executedSteps)/\(steps)")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 Spacer()
                 Text(entry.turn.createdAt)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .lineLimit(1)
             }
             if entry.turn.status == "failed" || entry.turn.status == "incomplete" {
@@ -404,7 +483,7 @@ struct TurnHeaderView: View {
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill")
                 }
-                .foregroundStyle(.red)
+                .foregroundStyle(palette.color(.err))
             }
         }
     }
@@ -417,11 +496,11 @@ struct TurnHeaderView: View {
 
     private var statusColor: Color {
         switch entry.turn.status {
-        case "completed": return .green
-        case "failed", "incomplete": return .red
-        case "cancelled", "terminated": return .orange
-        case "pending", "running": return entry.turn.waitKind != nil ? .orange : .blue
-        default: return .secondary
+        case "completed": return palette.color(.ok)
+        case "failed", "incomplete": return palette.color(.err)
+        case "cancelled", "terminated": return palette.color(.warn)
+        case "pending", "running": return entry.turn.waitKind != nil ? palette.color(.warn) : palette.color(.info)
+        default: return palette.color(.textSecondary)
         }
     }
 }
@@ -434,6 +513,10 @@ struct MessageRowView: View {
     /// The owning turn's workdir, so message file links resolve against it.
     let workdir: String?
     let onOpenFile: (FileOpenAction) -> Void
+    /// One `http`/`https` link to open in the in-app web container.
+    var onOpenWebLink: ((URL) -> Void)? = nil
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         switch message.role {
@@ -442,7 +525,7 @@ struct MessageRowView: View {
                 if message.origin == "human" {
                     Label("Your answer", systemImage: "person.crop.circle")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 if !message.attachments.isEmpty {
                     attachmentChips
@@ -452,19 +535,24 @@ struct MessageRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
-            .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            .background(palette.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
         case "reasoning":
             VStack(alignment: .leading, spacing: 2) {
                 Label("Thinking", systemImage: "brain")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(message.text)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .textSelection(.enabled)
             }
         default:
-            MarkdownMessageText(text: message.text, workdir: workdir, onOpenFile: onOpenFile)
+            MarkdownMessageText(
+                text: message.text,
+                workdir: workdir,
+                onOpenFile: onOpenFile,
+                onOpenWebLink: onOpenWebLink
+            )
         }
     }
 
@@ -489,11 +577,13 @@ struct MessageRowView: View {
 
 /// Assistant text with its markdown interpreted. File-shaped links (`/abs`,
 /// `~/home`, `file://` — api.md §13.4) are intercepted and pushed as content
-/// pages; every other link keeps the system behavior.
+/// pages; `http`/`https` links open the in-app web container (design
+/// §4.4); every other link keeps the system behavior.
 struct MarkdownMessageText: View {
     let text: String
     let workdir: String?
     let onOpenFile: (FileOpenAction) -> Void
+    var onOpenWebLink: ((URL) -> Void)? = nil
 
     var body: some View {
         Group {
@@ -512,6 +602,10 @@ struct MarkdownMessageText: View {
         .environment(\.openURL, OpenURLAction { url in
             if let path = FileTargets.filePathFromHref(url.absoluteString) {
                 onOpenFile(.absolutePath(path, workdir: workdir))
+                return .handled
+            }
+            if WebLinkRouter.opensInApp(url), let onOpenWebLink {
+                onOpenWebLink(url)
                 return .handled
             }
             return .systemAction
@@ -539,12 +633,14 @@ struct FlowLayoutCompat<Content: View>: View {
 struct LiveMessageRowView: View {
     let live: LiveMessage
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if live.role == "reasoning" {
                 Text(live.text)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             } else {
                 Text(live.text.isEmpty ? " " : live.text)
                     .textSelection(.enabled)
@@ -554,7 +650,7 @@ struct LiveMessageRowView: View {
                     .controlSize(.small)
                 Text("Writing")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -568,6 +664,8 @@ struct ToolCallRowView: View {
     let tool: ToolCallRecord
     let onOpenFile: (FileOpenAction) -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     /// The plausible file targets of a file-changing tool call.
     private var fileTargets: [String] {
         guard FileSummary.fileActions.contains(tool.action) else { return [] }
@@ -580,7 +678,7 @@ struct ToolCallRowView: View {
             HStack(spacing: 8) {
                 Image(systemName: "wrench.and.screwdriver")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(tool.title ?? tool.name ?? tool.kind ?? "Tool call")
                     .font(.subheadline)
                     .lineLimit(1)
@@ -596,7 +694,7 @@ struct ToolCallRowView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .combine)
     }
 
@@ -621,10 +719,10 @@ struct ToolCallRowView: View {
 
     private var statusColor: Color {
         switch tool.status {
-        case "success": return .green
-        case "error", "timeout": return .red
-        case "cancelled", "aborted": return .orange
-        default: return .blue
+        case "success": return palette.color(.ok)
+        case "error", "timeout": return palette.color(.err)
+        case "cancelled", "aborted": return palette.color(.warn)
+        default: return palette.color(.info)
         }
     }
 }
@@ -635,18 +733,20 @@ struct HumanRequestRecordRowView: View {
     let request: HumanRequestRecord
     let answer: String?
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "questionmark.bubble")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 Text(request.title.isEmpty ? "Human request" : request.title)
                     .font(.subheadline.weight(.semibold))
             }
             if !request.description.isEmpty {
                 Text(request.description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             if let answer, !answer.isEmpty {
                 Label(answer, systemImage: "checkmark.circle")
@@ -655,11 +755,13 @@ struct HumanRequestRecordRowView: View {
             } else if request.closedAt != nil {
                 Label("The agent continued on its own", systemImage: "clock.arrow.circlepath")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .padding(10)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        // The palette has no soft warn token, so the wash keeps its original
+        // opacity over the warn color.
+        .background(palette.color(.warn).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -667,16 +769,20 @@ struct HumanRequestRecordRowView: View {
 struct FinalResponseRowView: View {
     let turn: Turn
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label("Result", systemImage: "checkmark.seal")
                 .font(.caption)
-                .foregroundStyle(.green)
+                .foregroundStyle(palette.color(.ok))
             Text(turn.response ?? "")
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        // The palette has no soft ok token, so the wash keeps its original
+        // opacity over the ok color.
+        .background(palette.color(.ok).opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 }

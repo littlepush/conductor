@@ -34,6 +34,11 @@ enum Fixtures {
         try! decoder.decode(StoredEvent.self, from: Data(json.utf8))
     }
 
+    /// A REST `/events` list item (the envelope rides under `payload`).
+    static func eventItem(_ json: String) -> StoredEventItem {
+        try! decoder.decode(StoredEventItem.self, from: Data(json.utf8))
+    }
+
     static func snapshot(_ json: String) -> TurnSnapshotResponse {
         try! decoder.decode(TurnSnapshotResponse.self, from: Data(json.utf8))
     }

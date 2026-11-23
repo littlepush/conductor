@@ -61,6 +61,10 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
     ACP（kimi / opencode 等）生效**，其余 provider（cursor 无人工请求能力，
     codex / exec 未实测到该请求）传入无效果（工具帧抑制在归一层实现，
     对全部 provider 的工具帧生效）。
+  - `--new-session`（可选，默认 `false`，Issue #289）：忽略已存 binding，
+    按 miss 新建 native 会话（codex 即 thread/start），新会话 id 经既有写回
+    路径覆盖旧 binding。供 podium 在启动失败（任务从未执行）后的一次备用
+    尝试使用；缺省 false，普通运行仍恢复已存会话。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）
@@ -77,7 +81,9 @@ baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [-
 baton providers list
 ```
 
-内部排障：查看内置 catalog 与本机安装状态。内置条目目前为 opencode / zcode / kimi / cursor / codex 五个；kimi 的二进制官方安装在 `~/.kimi-code/bin/kimi`，未加入 PATH 时用本地覆盖 command 指向该绝对路径。
+内部排障：查看内置 catalog 与本机安装状态。内置条目目前为 opencode /
+traex / zcode / kimi / cursor / codex 六个。traex 通过原生
+`traex acp serve` 接入，登录态由 `traex login status` 探测。
 
 ### doctor
 

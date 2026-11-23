@@ -67,6 +67,40 @@ final class AppearanceModelTests: XCTestCase {
         XCTAssertNil(model.error)
     }
 
+    func testFirstConnectionBindsTheSkinList() async throws {
+        // The exact first-launch flow: the model is created with no saved
+        // server, then the first connection is added. The manager's
+        // notifications fire before the store's properties land, so an
+        // immediate rebind still saw "no active server" and never fetched.
+        let emptyStore = ConnectionStore(directory: scratch("appearance-empty"))
+        let emptyManager = ConnectionManager(
+            store: emptyStore,
+            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        )
+        var fetchCount = 0
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/custom-skins" {
+                fetchCount += 1
+            }
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(#"{"items": [], "total": 0}"#.utf8))
+        }
+        let model = AppearanceModel(manager: emptyManager, preferences: preferences!, session: MockURLProtocol.makeSession())
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(fetchCount, 0, "no server yet — nothing to fetch")
+
+        try emptyManager.addConnection(server, credential: nil)
+        let start = Date()
+        while fetchCount == 0 && Date().timeIntervalSince(start) < 5 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertGreaterThan(fetchCount, 0, "the first saved connection binds the skin list and fetches it")
+        _ = model
+    }
+
     func testSelectionWritesThroughTheStore() async {
         MockURLProtocol.handler = makeSkinListHandler(ids: ["s1"])
         let model = AppearanceModel(manager: manager!, preferences: preferences!, session: MockURLProtocol.makeSession())
@@ -91,7 +125,7 @@ final class AppearanceModelTests: XCTestCase {
         let model = AppearanceModel(manager: manager!, preferences: preferences!, session: MockURLProtocol.makeSession())
         try? await Task.sleep(nanoseconds: 200_000_000)
 
-        XCTAssertEqual(preferences.appearance(for: server.id), .terminal, "the missing skin falls back to terminal")
+        XCTAssertEqual(preferences.appearance(for: server.id), .graphite, "the missing skin falls back to the base appearance")
         XCTAssertNil(preferences.skinID(for: server.id))
         XCTAssertEqual(model.skins.map { $0.id }, ["s1"])
     }
@@ -165,7 +199,7 @@ final class AppearanceModelTests: XCTestCase {
             select: true
         )
         XCTAssertFalse(created)
-        XCTAssertEqual(preferences.appearance(for: server.id), .terminal, "a failed create changes no selection")
+        XCTAssertEqual(preferences.appearance(for: server.id), .graphite, "a failed create changes no selection")
         XCTAssertNotNil(model.error)
     }
 }

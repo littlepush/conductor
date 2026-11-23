@@ -88,7 +88,7 @@ final class AttachmentUploader: ObservableObject {
             }
             if let http = completion.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 if let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: completion.data) {
-                    throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
+                    throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message, details: decoded.details)
                 }
                 throw PodiumAPIError.transport("The server answered the upload with HTTP \(http.statusCode).")
             }

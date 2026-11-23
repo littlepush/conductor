@@ -19,6 +19,8 @@ struct NewSessionView: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var createdSessionID: String?
 
+    @Environment(\.skinPalette) private var palette
+
     init(
         server: ServerConnection,
         credential: PodiumCredential,
@@ -54,13 +56,13 @@ struct NewSessionView: View {
                 } label: {
                     HStack {
                         Text(composer.draft.workdir.isEmpty ? "Pick a directory" : composer.draft.workdir)
-                            .foregroundStyle(composer.draft.workdir.isEmpty ? Color.secondary : Color.primary)
+                            .foregroundStyle(composer.draft.workdir.isEmpty ? palette.color(.textSecondary) : palette.color(.textPrimary))
                             .lineLimit(1)
                             .truncationMode(.head)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
                 .buttonStyle(.plain)
@@ -85,14 +87,14 @@ struct NewSessionView: View {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                 }
             }
             if let error = model.sendError {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                 }
             }
             Section {
@@ -276,6 +278,8 @@ struct WorkdirPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser: WorkdirBrowserModel
 
+    @Environment(\.skinPalette) private var palette
+
     init(server: ServerConnection, credential: PodiumCredential, onChoose: @escaping (String) -> Void) {
         self.server = server
         self.credential = credential
@@ -307,12 +311,12 @@ struct WorkdirPickerView: View {
                 if browser.entries.isEmpty && !browser.isLoading {
                     Text("No sub-directories here.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 if let error = browser.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                 }
             }
             .overlay {

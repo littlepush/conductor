@@ -82,7 +82,7 @@ final class AttachmentUploaderTests: XCTestCase {
             )
             XCTFail("expected an API error")
         } catch let error as PodiumAPIError {
-            guard case .api(let code, _) = error else {
+            guard case .api(let code, _, _) = error else {
                 return XCTFail("expected an api error, got \(error)")
             }
             XCTAssertEqual(code, "bad_request")

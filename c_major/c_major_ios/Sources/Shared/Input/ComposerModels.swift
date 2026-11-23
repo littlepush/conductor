@@ -22,7 +22,8 @@ struct DraftAttachment: Codable, Equatable, Identifiable, Sendable {
 /// Per-draft state: text, the five selectors and unsent attachments
 /// (design §4.1 `draft[serverID, sessionID]`). Blank drafts (a new session
 /// not yet created) use the fixed key `DraftStore.blankKey` and also carry
-/// the workdir.
+/// the workdir. `cursor` is the text cursor as a UTF-16 offset — saved so
+/// switching sessions or restarting the app restores the caret position.
 struct Draft: Codable, Equatable, Sendable {
     var text: String = ""
     var workdir: String = ""
@@ -33,6 +34,7 @@ struct Draft: Codable, Equatable, Sendable {
     var model: String?
     var autoChooseEnabled: Bool = false
     var attachments: [DraftAttachment] = []
+    var cursor: Int?
 
     var hasText: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -183,8 +185,11 @@ enum PublishBodyBuilder {
     }
 
     private static func build(draft: Draft, isNewSession: Bool) throws -> PublishModels.TurnPublishBody {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.isEmpty == false || draft.hasSendableContent else {
+        // The sendable check trims, the content does not: the text rides on
+        // the request verbatim (design §6.2 — a picked `/name ` command
+        // keeps its trailing space on send and queue alike).
+        let sendableText = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sendableText.isEmpty == false || draft.hasSendableContent else {
             throw BuildError.emptyContent
         }
         guard !draft.isUploading else {
@@ -205,8 +210,8 @@ enum PublishBodyBuilder {
             guard let uri = attachment.uploadedURI else { return nil }
             return .resourceLink(uri: uri, name: attachment.name)
         }
-        if !text.isEmpty {
-            blocks.append(.text(text))
+        if !sendableText.isEmpty {
+            blocks.append(.text(draft.text))
         }
         var body = PublishModels.TurnPublishBody()
         body.prompt = blocks

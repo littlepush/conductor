@@ -11,11 +11,13 @@ struct HumanRequestBanner: View {
     let onVerdict: (String) -> Void
     let onOpenSheet: () -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.bubble.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
                     .font(.subheadline.weight(.semibold))
                 Spacer()
@@ -23,7 +25,7 @@ struct HumanRequestBanner: View {
             if !request.description.isEmpty {
                 Text(request.description)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
             // Inputs snapshot of a declared wait: shown right here so the
             // user can answer without scrolling through the timeline.
@@ -37,7 +39,7 @@ struct HumanRequestBanner: View {
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
             }
             if request.kind == "verdict" && request.isVerdictPhase {
                 // Declared verdict wait: one button per option. Declared
@@ -67,10 +69,12 @@ struct HumanRequestBanner: View {
             }
         }
         .padding(12)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        // The palette has no soft warn token, so the wash and its border
+        // keep their original opacity over the warn color.
+        .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
         )
     }
 }
@@ -90,14 +94,35 @@ struct HumanRequestSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     /// Selected options per question index (single questions hold one).
-    @State private var selections: [Set<String>] = []
+    @State private var selections: [Set<String>]
     /// Free-text per question (and the single-question answer text).
-    @State private var texts: [String] = []
+    @State private var texts: [String]
     /// True while a submit or decline request is in flight; the buttons
     /// lock so one tap sends one request.
     @State private var isSubmitting = false
     /// Failure reason from the last submission, shown inline.
     @State private var submitError: String?
+
+    @Environment(\.skinPalette) private var palette
+
+    init(
+        turn: Turn,
+        request: WaitingRequest,
+        onSubmit: @escaping (PublishModels.HumanInputBody) async -> Bool,
+        onDecline: @escaping () async -> Bool
+    ) {
+        self.turn = turn
+        self.request = request
+        self.onSubmit = onSubmit
+        self.onDecline = onDecline
+        // The per-question arrays start filled: the first body evaluation
+        // (the Submit button's state, the question rows) can run before
+        // onAppear ever fires, and indexing into empty arrays would crash.
+        let questions = HumanRequestAnswer.questions(of: request)
+        let entries = HumanRequestAnswer.initialEntries(for: questions)
+        _selections = State(initialValue: entries.selections)
+        _texts = State(initialValue: entries.texts)
+    }
 
     var body: some View {
         NavigationStack {
@@ -125,7 +150,7 @@ struct HumanRequestSheet: View {
                     Section {
                         Label(submitError, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(palette.color(.err))
                     }
                 }
                 if request.kind == "question" {
@@ -152,14 +177,6 @@ struct HumanRequestSheet: View {
                         Task { await submit() }
                     }
                     .disabled(isSubmitting || !isComplete)
-                }
-            }
-            .onAppear {
-                if selections.isEmpty {
-                    selections = questions.map { question in
-                        question.multiSelect == true ? [] : []
-                    }
-                    texts = questions.map { _ in "" }
                 }
             }
         }
@@ -192,22 +209,21 @@ struct HumanRequestSheet: View {
     }
 
     private var questions: [RequestQuestion] {
-        request.questions ?? [RequestQuestion(
-            header: request.title,
-            question: request.description,
-            options: request.options,
-            multiSelect: nil,
-            optionDetails: nil
-        )]
+        HumanRequestAnswer.questions(of: request)
     }
 
     private var singleQuestion: RequestQuestion {
         questions[0]
     }
 
-    /// Every question needs a choice or a text entry before submit.
+    /// Every question needs a choice or a text entry before submit. The
+    /// count check guards the rendering order — the arrays are initialized
+    /// filled, but this stays safe if a question list ever changed in place.
     private var isComplete: Bool {
-        questions.enumerated().allSatisfy { index, question in
+        guard selections.count == questions.count, texts.count == questions.count else {
+            return false
+        }
+        return questions.enumerated().allSatisfy { index, question in
             !selections[index].isEmpty || !texts[index].trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
@@ -217,24 +233,17 @@ struct HumanRequestSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(question.question)
                 .font(.subheadline)
-            if question.multiSelect == true {
-                ForEach(question.options, id: \.self) { option in
-                    Button {
-                        toggle(selections: &selections[index], option: option)
-                    } label: {
-                        optionLabel(question: question, option: option, selected: selections[index].contains(option))
-                    }
-                    .buttonStyle(.plain)
+            // Single choice only (design §4.2: the client draws no
+            // multi-select controls — a historical `multiSelect = true`
+            // question keeps its array wire shape with the one picked
+            // option, nothing more).
+            ForEach(question.options, id: \.self) { option in
+                Button {
+                    selections[index] = [option]
+                } label: {
+                    optionLabel(question: question, option: option, selected: selections[index].contains(option))
                 }
-            } else {
-                ForEach(question.options, id: \.self) { option in
-                    Button {
-                        selections[index] = [option]
-                    } label: {
-                        optionLabel(question: question, option: option, selected: selections[index].contains(option))
-                    }
-                    .buttonStyle(.plain)
-                }
+                .buttonStyle(.plain)
             }
             // Free text: for option-less questions the answer itself, for
             // option questions an optional supplement.
@@ -250,16 +259,14 @@ struct HumanRequestSheet: View {
 
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: question.multiSelect == true
-                ? (selected ? "checkmark.square.fill" : "square")
-                : (selected ? "largecircle.fill.circle" : "circle"))
-                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(selected ? palette.color(.accent) : palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(option)
                 if let detail = question.detail(for: option) {
                     Text(detail)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
             Spacer()
@@ -268,43 +275,72 @@ struct HumanRequestSheet: View {
         .padding(.vertical, 2)
     }
 
-    private func toggle(selections: inout Set<String>, option: String) {
-        if selections.contains(option) {
-            selections.remove(option)
-        } else {
-            selections.insert(option)
-        }
+    private func buildBody() -> PublishModels.HumanInputBody {
+        HumanRequestAnswer.buildBody(
+            questions: questions, selections: selections, texts: texts
+        )
+    }
+}
+
+/// The wire body for an agent answer (api.md §4.2f), built from the sheet's
+/// per-question entries. Declared verdicts never reach here (the banner
+/// submits them directly): this covers the single-question forms — choice
+/// with an optional supplement, or free text for option-less questions —
+/// and the multi-question `answers` array in question order.
+enum HumanRequestAnswer {
+    /// The request's questions: the `questions` array when present, or the
+    /// single question synthesized from the request's own fields (older
+    /// servers and plain asks carry no questions array).
+    static func questions(of request: WaitingRequest) -> [RequestQuestion] {
+        request.questions ?? [RequestQuestion(
+            header: request.title,
+            question: request.description,
+            options: request.options,
+            multiSelect: nil,
+            optionDetails: nil
+        )]
     }
 
-    /// Builds the submit body per the waiting matrix (api.md §4.2d/§4.2f):
-    /// declared verdicts go through the banner, so this sheet submits
-    /// agent answers only — single choice (+ optional text), free text, or
-    /// per-question answers.
-    private func buildBody() -> PublishModels.HumanInputBody {
-        if request.isMultiQuestion {
+    /// The empty per-question entries, one per question. The sheet starts
+    /// with these so its first rendering can index by question safely.
+    static func initialEntries(
+        for questions: [RequestQuestion]
+    ) -> (selections: [Set<String>], texts: [String]) {
+        (questions.map { _ in [] }, questions.map { _ in "" })
+    }
+
+    /// `selections` holds one entry per question (the picked option, if
+    /// any); `texts` holds the per-question free text. A historical
+    /// `multiSelect = true` question submits `.multiple` with the single
+    /// picked option — the protocol shape for that question kind, without
+    /// re-introducing multi-select UI.
+    static func buildBody(
+        questions: [RequestQuestion],
+        selections: [Set<String>],
+        texts: [String]
+    ) -> PublishModels.HumanInputBody {
+        func choiceValue(for question: RequestQuestion, _ picked: Set<String>) -> PublishModels.HumanInputBody.AgentChoiceValue? {
+            guard let option = picked.first else { return nil }
+            return question.multiSelect == true
+                ? .multiple([option])
+                : .single(option)
+        }
+        if questions.count >= 2 {
             let answers: [PublishModels.HumanInputBody.AgentAnswer] = questions.enumerated().map { index, question in
-                let choice: PublishModels.HumanInputBody.AgentChoiceValue?
-                if selections[index].isEmpty {
-                    choice = nil
-                } else if question.multiSelect == true {
-                    choice = .multiple(Array(selections[index]))
-                } else {
-                    choice = .single(selections[index].first ?? "")
-                }
+                let choice = choiceValue(for: question, selections[index])
                 let text = texts[index].trimmingCharacters(in: .whitespaces)
                 return PublishModels.HumanInputBody.AgentAnswer(
-                    choice: choice, text: text.isEmpty && choice != nil ? nil : text
+                    choice: choice,
+                    text: text.isEmpty && choice != nil ? nil : text
                 )
             }
             return .agentAnswers(answers)
         }
-        let question = singleQuestion
+        let question = questions[0]
         let text = texts[0].trimmingCharacters(in: .whitespaces)
-        if selections[0].isEmpty {
+        guard let choice = choiceValue(for: question, selections[0]) else {
             return .agentText(text)
         }
-        let choice: PublishModels.HumanInputBody.AgentChoiceValue =
-            question.multiSelect == true ? .multiple(Array(selections[0])) : .single(selections[0].first ?? "")
         return .agentChoice(choice: choice, text: text.isEmpty ? nil : text)
     }
 }

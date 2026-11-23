@@ -7,6 +7,7 @@
 | 条目 | mode | command | args | compat_patch | fidelity |
 | --- | --- | --- | --- | --- | --- |
 | opencode | acp | `opencode` | `["acp"]` | auto | full |
+| traex | traex | `traex` | `["acp", "serve"]` | traex | full |
 | zcode | zcode | `zcode` | `["app-server", "--stdio"]`（展示值，真实 argv 由启动链路解析） | none | partial（缺 image_prompt） |
 | kimi | acp | `kimi` | `["acp"]` | auto | full |
 | cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", "--output-format", "stream-json", "--stream-partial-output"]`（run 通道 print 参数；`--resume` / `--mode` / `--model` 由会话层追加，prompt 经 stdin 下发） | none | full |
@@ -26,6 +27,15 @@ ACP 通道 + 磁盘技能通道）、`metadata_acp_args=("acp",)`（采集通道
 argv——条目 args 是 print 参数，采集必须走 `acp` 子命令）、
 `auth_probe=cursor`（macOS Keychain `cursor-access-token` 条目存在性）、
 `auth_method="cursor_login"`（采集通道建会话前的声明式 authenticate）。
+
+traex 条目的扩展字段：
+`metadata_collectors=("traex-acp", "traex-models")`（ACP 主通道采集当前
+models / agents / thought_levels / commands / skills，`traex debug models`
+补逐模型 variants）、`auth_probe=traex`（执行非交互的 `traex login status`）、
+`builtin_candidates=("~/.local/bin/traex",)`。run 仍使用 ACP transport /
+normalizer，但由独立 `TraexProvider` 在建会话后按 model → thought_level →
+agent 顺序应用设置；模型切换应答返回的新 `configOptions` 会替换会话能力快照，
+供后两个设置读取，通用 `AcpProvider` 的顺序不变。
 
 full access 说明（实测结论）：opencode 的 ACP 模式**无专用 full access flag**；
 实测（v2.0.18，全局配置无 permission 键）bash / write / edit 全部直接执行，
@@ -65,7 +75,7 @@ musical 输入框支持在消息的任意分词位置使用 `/技能名`（用�
 | provider | 处理 | 说明 |
 | --- | --- | --- |
 | zcode | `/name` → `$name` | `$` 前缀是 zcode 会话内既有技能语法（见 metadata/zcode_fs.py 模块头） |
-| opencode / kimi / codex / exec | 原样透传 | 暂无确认的会话内技能语法；codex 的 `skills/list` 有清单但会话内调用语法未确认（待补验，缺的条件是「真机确认 codex 会话内触发技能的输入形态」）；映射确认后在 `skill_token.TRANSLATIONS` 登记，前端与 podium 无需再动 |
+| opencode / kimi / traex / codex / exec | 原样透传 | 暂无需要改写的会话内技能语法；traex 的 ACP 命令通知用 input hint 标识已加载 skill；codex 的 `skills/list` 有清单但会话内调用语法未确认（待补验，缺的条件是「真机确认 codex 会话内触发技能的输入形态」）；映射确认后在 `skill_token.TRANSLATIONS` 登记，前端与 podium 无需再动 |
 
 非技能名（如 `/etc/hosts`）不命中校验，原样透传。翻译只影响发给 agent 的
 调用内容，**不回写事件与存储**——时间线 `user_input` 与 podium 数据库里
@@ -91,6 +101,7 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 | codex | `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`（系统级）、`~/Applications/ChatGPT.app/…`（用户级，同构路径）、`~/.codex/bin/codex` |
 | kimi | `~/.kimi-code/bin/kimi`（官方安装不进 PATH，实测记录见 kimi 章节） |
 | cursor | `~/.local/bin/cursor-agent`、`~/.local/bin/agent`（官方安装脚本的软链位置） |
+| traex | `~/.local/bin/traex` |
 | opencode | `~/.opencode/bin/opencode`（官方安装脚本）、`/opt/homebrew/bin/opencode`、`/usr/local/bin/opencode` |
 | zcode | —（走自己的启动链路解析，本身已含安装包内置候选，是这套机制的范本） |
 
@@ -122,6 +133,34 @@ print / app-server 私有方言条目（cursor / codex）；zcode 的可执行�
 - 四层映射优先级：补丁显式映射 → 内置 toolmap → ACP kind → other 兜底；
   action 非 other 即固定，targets 随新的完整 rawInput 快照重算（绝不回退）；
 - 新补丁在 `PATCHES` 注册表登记后即可被 `auto` 发现。
+
+## traex provider（0.216.0）
+
+TraeX 通过 `traex acp serve` 提供原生 ACP。`initialize` 的
+`agentInfo.name` 为 `traecli-acp`；兼容补丁把
+`sessionCapabilities.resume={}` 解释为支持 resume，并将已观测到的
+`update._meta.traex` 子 agent 标签（`subagent_control` /
+`subagent_child`，优先 `agent_name`、后备 `agent_id`）写入统一事件
+`subagent` 字段。未观测到稳定字段的 child session 与 background 不推断。
+
+会话设置不能沿用通用 ACP 的固定顺序：Seed-Code 等模型不提供 thought 选项，
+切换到 `gpt-6.1-sol` 后，`session/set_config_option` 的模型应答才返回
+`reasoning_effort` 词表。独立适配器因此先建纯 ACP 会话，再按 model →
+thought_level → agent 应用；模型和 thought 失败沿用既有 recoverable error，
+agent mode 非法仍是启动失败。
+
+metadata 使用两个专属通道。`traex-acp` 保留 ACP 的模型、mode 和 thought
+解析，并把 `available_commands_update` 中 input hint 为
+`Optional skill instructions` 的非内置项归为 skill；`traex-models` 执行
+只读的 `traex debug models`，以 `config_name` 作为 ACP 可选择 id，并从
+`supported_reasoning_levels[].effort` 补齐 `models[].variants`。
+`ultra` 在 0.216.0 的 debug catalog 中存在，但模型切换后的 ACP
+`reasoning_effort` 词表不接受该值，因此不作为 `--thought-level` variant 输出。
+
+登录态只调用 `traex login status`：退出码 0 为已登录，非 0 为未登录；
+baton 不主动启动交互登录，也不读取凭据内容。0.216.0 真机验证：
+`traex login status` 已登录输出 `Logged in using Trae`，隔离空
+`TRAE_HOME` 时退出码 1。
 
 ## 实测记录规范
 

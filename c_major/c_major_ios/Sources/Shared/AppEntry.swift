@@ -19,6 +19,12 @@ struct CMajorApp: App {
                 }
             }
             .environmentObject(services)
+            // The in-app web container overlays the window root, so both
+            // devices — and the iPad's narrow-window fallback — share one
+            // web page set (design §4.4).
+            .overlay {
+                WebOverlayView(store: services.webPages)
+            }
         }
     }
 }

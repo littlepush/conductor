@@ -109,6 +109,28 @@ final class SessionListModelTests: XCTestCase {
         XCTAssertNotNil(model.error, "the failure is reported")
     }
 
+    func testFailedOpenedListKeepsOpenedRowsAndReportsError() async {
+        installListHandler()
+        let model = makeModel()
+        await model.reload()
+        let rowsBefore = model.rows
+
+        // Only the opened-sessions endpoint fails now: the sidebar would
+        // otherwise lose every opened mark and read as an empty list with
+        // no reason shown.
+        let previous = MockURLProtocol.handler!
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/opened-sessions" {
+                throw URLError(.cannotConnectToHost)
+            }
+            return try previous(request)
+        }
+        await model.reload()
+
+        XCTAssertNotNil(model.error, "the opened-list failure is reported")
+        XCTAssertEqual(model.rows, rowsBefore, "a failed opened read keeps the previous rows with their marks")
+    }
+
     /// An opened session that sits outside the fetched page must still show
     /// on the home screen — pulled individually by id (api.md §4.6).
     func testOpenedSessionOutsidePageAppearsViaDetail() async {
@@ -194,6 +216,136 @@ final class SessionListModelTests: XCTestCase {
         await model.reload()
         await first.value
         XCTAssertEqual(model.rows.first?.session.title, "Fast fresh session", "the stale first load never applies over the newer one")
+    }
+
+    /// Review finding (design phase 2): with a search active, the home
+    /// shows exactly what the server matched for the query — an opened
+    /// session outside the matched pages must not be pulled by detail and
+    /// must not appear among the rows.
+    func testSearchShowsOnlyMatchedSessionsWithoutOpenedExtras() async throws {
+        let detailCount = RequestCounter()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            func sessionJSON(id: String, title: String) -> String {
+                """
+                {"session_id": "\(id)", "title": "\(title)", "default_provider": null,
+                 "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+                 "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+                 "last_turn_status": null, "last_turn_created_at": null}
+                """
+            }
+            if path == "/api/sessions" {
+                let searching = request.url?.query?.contains("q=gif") ?? false
+                let items = searching
+                    ? sessionJSON(id: "cs_match", title: "GIF exporter")
+                    : sessionJSON(id: "cs_1", title: "First")
+                return json(#"{"items": [\#(items)], "total": 1}"#)
+            }
+            if path == "/api/opened-sessions" {
+                if request.httpMethod == "POST" {
+                    return json(#"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#)
+                }
+                return json(#"{"items": [{"session_id": "cs_hidden", "opened_at": "2026-11-01T12:00:00.000Z"}], "total": 1}"#)
+            }
+            if path == "/api/sessions/cs_hidden" {
+                detailCount.increment()
+                return json(sessionJSON(id: "cs_hidden", title: "Hidden opened session"))
+            }
+            return json(#"{"error":{"code":"not_found","message":"no route"}}"#)
+        }
+        let model = makeModel()
+        // Without a search the whole opened list shows — cs_hidden is
+        // pulled by detail and leads the rows.
+        await model.reload()
+        XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_hidden", "cs_1"])
+        let detailCountBeforeSearch = detailCount.value
+
+        // With a search: only the matched session shows, no detail fetch
+        // for the opened session outside the matched set.
+        model.searchText = "gif"
+        await model.refreshSessions()
+        XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_match"], "the search result carries no non-matching opened rows")
+        XCTAssertEqual(detailCount.value, detailCountBeforeSearch, "no detail fetch for opened sessions outside the matched set")
+        XCTAssertFalse(model.canLoadMore)
+
+        // Clearing the search brings the pulled opened row back.
+        model.searchText = ""
+        await model.reload()
+        XCTAssertEqual(model.rows.map { $0.session.sessionID }, ["cs_hidden", "cs_1"])
+    }
+
+    /// Review finding (design phase 2): the load-more availability follows
+    /// the paging progress, not the row count — the pulled opened sessions
+    /// inflate the rows but never count toward `total`.
+    func testLoadMoreAvailabilityTracksPagingProgressNotRowCount() async throws {
+        let pageTotal = 100
+        let openedTotal = 60
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            func sessionJSON(id: String) -> String {
+                """
+                {"session_id": "\(id)", "title": "\(id)", "default_provider": null,
+                 "default_workdir": null, "created_at": "2026-11-01T10:00:00.000Z",
+                 "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null,
+                 "last_turn_status": null, "last_turn_created_at": null}
+                """
+            }
+            if path == "/api/sessions" {
+                let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let limit = items.first { $0.name == "limit" }.flatMap { Int($0.value ?? "") } ?? 50
+                let offset = items.first { $0.name == "offset" }.flatMap { Int($0.value ?? "") } ?? 0
+                let end = min(offset + limit, pageTotal)
+                let entries = (offset..<end).map { sessionJSON(id: "cs_page_\($0)") }.joined(separator: ",")
+                return json(#"{"items": [\#(entries)], "total": \#(pageTotal)}"#)
+            }
+            if path == "/api/opened-sessions" {
+                if request.httpMethod == "POST" {
+                    return json(#"{"session_id": "cs_page_0", "opened_at": "2026-11-01T10:00:00.000Z"}"#)
+                }
+                let entries = (0..<openedTotal).map { #"{"session_id": "cs_open_\#($0)", "opened_at": "2026-11-01T12:00:00.000Z"}"# }.joined(separator: ",")
+                return json(#"{"items": [\#(entries)], "total": \#(openedTotal)}"#)
+            }
+            if path.hasPrefix("/api/sessions/cs_open_") {
+                let sessionID = path.split(separator: "/").last.map(String.init) ?? ""
+                return json(sessionJSON(id: sessionID))
+            }
+            return json(#"{"error":{"code":"not_found","message":"no route"}}"#)
+        }
+        let model = makeModel()
+        await model.reload()
+        // 50 paged rows + 60 pulled opened rows — the row count exceeds
+        // total, yet half the pages remain unopened.
+        XCTAssertEqual(model.rows.count, 110)
+        XCTAssertTrue(model.canLoadMore, "50 of 100 paged sessions loaded — load more stays available")
+        await model.loadMore()
+        XCTAssertEqual(model.rows.count, 160)
+        XCTAssertFalse(model.canLoadMore, "all pages loaded — load more retires")
+    }
+}
+
+/// Thread-safe counter for request counts read inside mock handlers.
+private final class RequestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+    var value: Int {
+        lock.withLock { count }
     }
 }
 

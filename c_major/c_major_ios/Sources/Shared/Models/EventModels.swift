@@ -33,14 +33,62 @@ struct StoredEvent: Codable, Equatable, Sendable {
     }
 }
 
+/// One `/events` list item as the REST endpoint returns it (api.md §5): the
+/// baton envelope travels under `payload` (`{data, subagent, …}`), unlike
+/// WebSocket event frames whose envelope sits at the top level. The client
+/// reads the body from `payload`, not from a top-level `data` key.
+struct StoredEventItem: Codable, Equatable, Sendable {
+    let seq: Int?
+    let eventID: String
+    let turnID: String?
+    let sessionID: String?
+    let event: String
+    let ts: String
+    let jobID: String?
+    let stepID: String?
+    /// The stored baton envelope; its `data` is the event body.
+    let payload: StoredEvent?
+
+    enum CodingKeys: String, CodingKey {
+        case seq
+        case eventID = "event_id"
+        case turnID = "turn_id"
+        case sessionID = "session_id"
+        case event, ts
+        case jobID = "job_id"
+        case stepID = "step_id"
+        case payload
+    }
+
+    /// Flattens the REST item into the shared `StoredEvent` shape the
+    /// reducer consumes, lifting `data` and `subagent` out of the payload.
+    var storedEvent: StoredEvent {
+        StoredEvent(
+            seq: seq,
+            eventID: eventID,
+            turnID: turnID,
+            sessionID: sessionID,
+            event: event,
+            ts: ts,
+            jobID: jobID,
+            stepID: stepID,
+            subagent: payload?.subagent,
+            data: payload?.data
+        )
+    }
+}
+
 /// A tool call record. Live updates arrive as `tool_call` events whose
 /// `data` holds a full snapshot (api.md §5: events are atomic records —
 /// replaying replaces the record for the same `tool_call_id`); terminal
 /// turns read the same shape from the snapshot endpoint.
 struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
     let toolCallID: String
-    /// Envelope turn id when known (authoritative ownership).
-    let turnID: String
+    /// Envelope turn id when known (authoritative ownership). The snapshot
+    /// endpoint's items carry no `turn_id` — the owning turn is already in
+    /// the request path — so loaders fill it from that context; event
+    /// records always carry it.
+    let turnID: String?
     let jobID: String?
     let subagent: String?
     let title: String?
@@ -67,6 +115,17 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
 
     var id: String { toolCallID }
 
+    /// Copy with the owning turn id filled in (the snapshot's items omit
+    /// it; the request path knows the turn). An id already present wins.
+    func assigningTurnID(_ ownerID: String) -> ToolCallRecord {
+        ToolCallRecord(
+            toolCallID: toolCallID, turnID: turnID ?? ownerID, jobID: jobID,
+            subagent: subagent, title: title, name: name, kind: kind,
+            action: action, status: status, targets: targets,
+            content: content, startedAt: startedAt, endedAt: endedAt, raw: raw
+        )
+    }
+
     /// Terminal tool statuses (same set the web client treats as closed).
     var isTerminal: Bool {
         ["success", "error", "cancelled", "timeout", "aborted"].contains(status)
@@ -87,7 +146,7 @@ struct ToolCallRecord: Codable, Equatable, Identifiable, Sendable {
             toolCallID: toolCallID,
             // The event envelope's turn id is authoritative when podium
             // stored it; the frame wrapper is the fallback.
-            turnID: event.turnID ?? frameTurnID ?? "",
+            turnID: event.turnID ?? frameTurnID,
             jobID: frameJobID ?? data["job_id"]?.stringValue,
             subagent: event.subagent,
             title: data["title"]?.stringValue,

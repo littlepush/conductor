@@ -120,6 +120,11 @@ final class NewSessionModel: ObservableObject {
     /// (api.md §4.1). On success the blank draft is removed entirely
     /// ("首次发送成功后删除空白草稿记录") and the created session id is
     /// returned for navigation. Failure keeps the complete draft.
+    ///
+    /// A timeout cannot be correlated afterwards: the response carries the
+    /// created session id, and without it no lookup can identify the
+    /// session. The design therefore forbids an automatic retry — the user
+    /// checks the home list first and decides (design §5).
     @discardableResult
     func send() async -> String? {
         guard !isSending, let composer else { return nil }
@@ -136,6 +141,9 @@ final class NewSessionModel: ObservableObject {
             draftStore.clear(serverID: server.id, sessionKey: DraftStore.blankKey)
             sendError = nil
             return sessionID
+        } catch let error as PodiumAPIError where error.isTimeout {
+            sendError = "The server did not answer in time and the result is unknown — the session may still have been created. Check the home list before creating it again."
+            return nil
         } catch {
             sendError = (error as? LocalizedError)?.errorDescription ?? "Creating the session failed."
             return nil

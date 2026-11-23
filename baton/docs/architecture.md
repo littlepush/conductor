@@ -218,7 +218,12 @@ scope 两视角：缺省用
   `--event-gap-timeout`（可选，Issue #278，正的秒数：第一个活动之后相邻活动
   的最大间隔，超过按 agent_no_response 错误收尾；缺省不传 = 不启用；两个计时
   都由 server（podium）按步骤的 provider 候选情况算值下发，baton 只执行；
-  人工请求挂起期间计时暂停，决定送达即恢复）），prompt 内容经 WS 命令下发；
+  人工请求挂起期间计时暂停，决定送达即恢复）/
+  `--new-session`（可选，Issue #289，true/false 形态：跳过 binding 查询、恒按
+  miss 打开会话——provider 走各自的新建路径（codex 即 thread/start），新
+  native 会话 id 经 resumed=="new" 的既有路径写回并覆盖旧值。供 podium 在
+  启动失败（任务从未执行）后的一次备用尝试使用；缺省 false，普通运行仍恢复
+  已存会话）），prompt 内容经 WS 命令下发；
 - sync 命令参数（扩展配置同步，docs/provisioning.md §3）：`--manifest`（必传，
   podium 生成的同步材料）+ `--provider`（可多次，限定范围）+ `--dry-run`（算
   动作不写盘）+ `--json`（机器可读结果）+ `--home`（`~` 展开基准，测试与隔离

@@ -184,13 +184,15 @@ final class SessionConsoleModelTests: XCTestCase {
                         url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                         headerFields: ["Content-Type": "application/json"]
                     )!
-                    return (response, Data(#"{"items": [{"seq": 1, "event_id": "e1", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "pending", "action": "read"}}]}"#.utf8))
+                    // REST items wrap the baton envelope under `payload`; the
+                    // body rides in payload.data (api.md §5).
+                    return (response, Data(#"{"items": [{"seq": 1, "event_id": "e1", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "payload": {"event_id": "e1", "event": "tool_call", "ts": "t", "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "pending", "action": "read"}}}]}"#.utf8))
                 }
                 let response = HTTPURLResponse(
                     url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                     headerFields: ["Content-Type": "application/json"]
                 )!
-                return (response, Data(#"{"items": [{"seq": 2, "event_id": "e2", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "success", "action": "read"}}]}"#.utf8))
+                return (response, Data(#"{"items": [{"seq": 2, "event_id": "e2", "turn_id": "tn_run", "session_id": "cs_1", "event": "tool_call", "ts": "t", "job_id": "jb_1", "step_id": null, "payload": {"event_id": "e2", "event": "tool_call", "ts": "t", "subagent": null, "data": {"tool_call_id": "t1", "name": "Read", "status": "success", "action": "read"}}}]}"#.utf8))
             }
             // The turns list must include the running turn so the refill
             // loop sees it (merge keeps one copy).
@@ -372,6 +374,360 @@ final class SessionConsoleModelTests: XCTestCase {
         let newEntry = try XCTUnwrap(model.state.turns["tn_new"])
         XCTAssertEqual(newEntry.jobs.first?.jobID, "jb_new")
         XCTAssertEqual(newEntry.turn.waitKind, "declared", "the waiting state of the offline-created turn is present")
+        model.stop()
+    }
+
+    /// A turn created while offline AND already finished when the reconnect
+    /// lands: the snapshot endpoint carries no jobs, so the refill must
+    /// pull the new terminal turn's jobs (paged) as well — otherwise its
+    /// STEP headers never appear (design phase 2: records are not lost).
+    func testReconnectLoadsJobsForTurnsCreatedAndFinishedWhileOffline() async throws {
+        installHistoryHandler()
+        let offlineTurn = turnJSON(id: "tn_offline", createdAt: "2026-11-01T10:09:00.000Z")
+        var turnsCallCount = 0
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            if path == "/api/sessions/cs_1/turns" {
+                turnsCallCount += 1
+                // Second fetch happens on the reconnect: the offline turn
+                // is already terminal then.
+                let includesOffline = turnsCallCount >= 2
+                let first = self.turnJSON(id: "tn_done", createdAt: "2026-11-01T10:00:00.000Z")
+                let items = includesOffline ? "[\(first), \(offlineTurn)]" : "[\(first)]"
+                return json("{\"items\": \(items), \"total\": \(includesOffline ? 2 : 1)}")
+            }
+            if path == "/api/sessions/cs_1/turns/tn_offline/jobs" {
+                return json("""
+                {"items": [{"job_id": "jb_off", "turn_id": "tn_offline", "session_id": "cs_1", "kind": "step", \
+                "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null, "status": "completed", \
+                "error_code": null, "error_message": null, "created_at": "2026-11-01T10:09:00.000Z", \
+                "started_at": null, "finished_at": null, "wait_kind": null, "waiting_request": null, \
+                "step_type": "agent"}], "total": 1}
+                """)
+            }
+            if path == "/api/sessions/cs_1/turns/tn_offline/snapshot" {
+                return json(#"{"tool_calls": [], "usage": [], "human_requests": []}"#)
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [
+            [
+                #"{"frame":"hello","version":"p","protocol":1}"#,
+                #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+                "", // drop
+            ],
+            [
+                #"{"frame":"hello","version":"p","protocol":1}"#,
+                #"{"frame":"sub_ack","sub_id":"s2","scope":{"session_id":"cs_1"}}"#,
+            ],
+        ])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil { model.state.turns["tn_done"] != nil }
+        try await waitUntil(timeout: 15) { model.state.turns["tn_offline"] != nil }
+        try await waitUntil(timeout: 15) { model.state.turns["tn_offline"]?.jobs.isEmpty == false }
+        XCTAssertEqual(model.state.turns["tn_offline"]?.jobs.first?.jobID, "jb_off", "the offline terminal turn's STEP header is loaded")
+        model.stop()
+    }
+
+    func testWaitingKeyChangesForADeclaredWaitWithoutRequestID() async throws {
+        // Declared text waits carry no request_id, so the old observation
+        // key (the request id) never changed and the composer never
+        // re-synced. The key must fold the turn and the wait kind in.
+        installHistoryHandler()
+        let fallback = MockURLProtocol.handler
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/api/sessions/cs_1/turns" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [{"turn_id": "tn_new", "session_id": "cs_1", "provider": "opencode", "agent": null, "thought_level": null, "model": null, "workdir": "/tmp", "status": "running", "stop_reason": null, "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "usage": null, "response": null, "resumed_from": null, "wait_kind": null, "waiting_request": null, "steps_total": 1}], "total": 1}"#.utf8))
+            }
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_new/jobs" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": [{"job_id": "jb_new", "turn_id": "tn_new", "session_id": "cs_1", "kind": "step", "step_id": "s1", "seq": 1, "provider": "opencode", "agent": null, "status": "waiting_human", "error_code": null, "error_message": null, "created_at": "2026-11-01T10:08:00.000Z", "started_at": null, "finished_at": null, "wait_kind": "declared", "waiting_request": {"kind": "input", "title": "Notes?", "description": "", "options": []}, "step_type": "human"}], "total": 1}"#.utf8))
+            }
+            if request.url?.path == "/api/sessions/cs_1/turns/tn_new/events" {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(#"{"items": []}"#.utf8))
+            }
+            if let fallback {
+                return try fallback(request)
+            }
+            throw URLError(.unsupportedURL)
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        XCTAssertEqual(model.waitingKey, "", "no wait before the load — the key is empty")
+        try await waitUntil(timeout: 10) { model.state.turns["tn_new"]?.jobs.isEmpty == false }
+        XCTAssertEqual(model.waitingKey, "tn_new/declared//", "the declared wait without a request_id still changes the key")
+        model.stop()
+    }
+
+    // MARK: - History pagination (design phase 2)
+
+    /// Thread-safe record of one paged request's limit/offset.
+    private struct PageRequest {
+        let path: String
+        let limit: Int
+        let offset: Int
+    }
+
+    private final class PageRequestLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [PageRequest] = []
+        func append(_ entry: PageRequest) {
+            lock.lock()
+            defer { lock.unlock() }
+            entries.append(entry)
+        }
+        func forPath(_ path: String) -> [PageRequest] {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries.filter { $0.path == path }
+        }
+    }
+
+    /// Parses the limit/offset pair out of a request URL.
+    private func paging(of request: URLRequest) -> (limit: Int, offset: Int) {
+        let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let limit = items.first { $0.name == "limit" }.flatMap { Int($0.value ?? "") } ?? 50
+        let offset = items.first { $0.name == "offset" }.flatMap { Int($0.value ?? "") } ?? 0
+        return (limit, offset)
+    }
+
+    private func turnJSON(id: String, createdAt: String, status: String = "completed") -> String {
+        """
+        {"turn_id": "\(id)", "session_id": "cs_1", "provider": "opencode", "agent": null, \
+        "thought_level": null, "model": null, "workdir": "/tmp", "status": "\(status)", \
+        "stop_reason": null, "error_code": null, "error_message": null, \
+        "created_at": "\(createdAt)", "started_at": null, "finished_at": null, \
+        "usage": null, "response": null, "resumed_from": null, "wait_kind": null, \
+        "waiting_request": null, "steps_total": 1}
+        """
+    }
+
+    private func messageJSON(id: Int) -> String {
+        """
+        {"id": \(id), "turn_id": "tn_1", "session_id": "cs_1", "message_id": "m\(id)", \
+        "role": "assistant", "subagent": null, "origin": "agent", \
+        "content": [{"type": "text", "text": "body \(id)"}], "text": "body \(id)", \
+        "synthetic_message_id": false, "started_at": "2026-11-01T10:00:00.000Z", \
+        "ended_at": null, "job_id": null, "request_id": null}
+        """
+    }
+
+    private func jobJSON(id: Int) -> String {
+        """
+        {"job_id": "jb_\(id)", "turn_id": "tn_1", "session_id": "cs_1", "kind": "step", \
+        "step_id": "s\(id)", "seq": \(id), "provider": "opencode", "agent": null, \
+        "status": "completed", "error_code": null, "error_message": null, \
+        "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null, \
+        "wait_kind": null, "waiting_request": null, "step_type": null}
+        """
+    }
+
+    /// Builds a paged `{"items": […], "total": N}` body honoring the
+    /// request's limit and offset (the server's api.md §1.3 convention).
+    private func pagedBody(request: URLRequest, total: Int, item: (Int) -> String) -> Data {
+        let (limit, offset) = paging(of: request)
+        let end = min(offset + limit, total)
+        let items = (offset..<end).map { item($0 + 1) }.joined(separator: ",")
+        return Data(#"{"items": [\#(items)], "total": \#(total)}"#.utf8)
+    }
+
+    func testHistoryPagesMessagesBeyondTheOldCap() async throws {
+        // 2100 messages exceed the old fixed 2000 cap (design §2); the load
+        // must page to the end instead of silently stopping.
+        let messageTotal = 2100
+        let log = PageRequestLog()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ status: Int, _ body: Data) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, body)
+            }
+            switch path {
+            case "/api/sessions/cs_1/turns":
+                let (limit, offset) = self.paging(of: request)
+                log.append(PageRequest(path: path, limit: limit, offset: offset))
+                return json(200, self.pagedBody(request: request, total: 1) { _ in
+                    self.turnJSON(id: "tn_1", createdAt: "2026-11-01T10:00:00.000Z")
+                })
+            case "/api/sessions/cs_1/messages":
+                let (limit, offset) = self.paging(of: request)
+                log.append(PageRequest(path: path, limit: limit, offset: offset))
+                return json(200, self.pagedBody(request: request, total: messageTotal) {
+                    self.messageJSON(id: $0)
+                })
+            case "/api/sessions/cs_1/turns/tn_1/jobs":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1/turns/tn_1/snapshot":
+                return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
+            case "/api/sessions/cs_1/queue":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1":
+                return json(200, Data(#"{"session_id": "cs_1", "title": "Long session", "default_provider": "opencode", "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null, "last_turn_status": "completed", "last_turn_created_at": null, "queued_count": 0}"#.utf8))
+            case "/api/opened-sessions":
+                if request.httpMethod == "POST" {
+                    return json(200, Data(#"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#.utf8))
+                }
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            default:
+                return json(404, Data(#"{"error":{"code":"not_found","message":"no route"}}"#.utf8))
+            }
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil(timeout: 15) { model.phase == .live }
+        let entry = try XCTUnwrap(model.state.turns["tn_1"])
+        XCTAssertEqual(entry.messages.count, messageTotal, "every message of the long session is loaded, none dropped")
+        XCTAssertEqual(Set(entry.messages.map { $0.id }).count, messageTotal, "no duplicates across pages")
+
+        let messageRequests = log.forPath("/api/sessions/cs_1/messages")
+        XCTAssertEqual(messageRequests.map { $0.offset }, Array(stride(from: 0, to: messageTotal, by: 200)))
+        XCTAssertTrue(messageRequests.allSatisfy { $0.limit == 200 }, "pages carry the client's page size")
+        model.stop()
+    }
+
+    func testTurnHistoryPagesThroughAllTurns() async throws {
+        // 250 turns span two pages at the client's page size; the console
+        // must read both instead of stopping at the first page.
+        let turnTotal = 250
+        let log = PageRequestLog()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ status: Int, _ body: Data) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, body)
+            }
+            switch path {
+            case "/api/sessions/cs_1/turns":
+                let (limit, offset) = self.paging(of: request)
+                log.append(PageRequest(path: path, limit: limit, offset: offset))
+                return json(200, self.pagedBody(request: request, total: turnTotal) { index in
+                    self.turnJSON(id: "tn_\(index)", createdAt: "2026-11-01T10:00:00.000Z")
+                })
+            case let jobsPath where jobsPath.hasSuffix("/jobs"):
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case let snapshotPath where snapshotPath.hasSuffix("/snapshot"):
+                return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
+            case "/api/sessions/cs_1/messages":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1/queue":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1":
+                return json(200, Data(#"{"session_id": "cs_1", "title": "Many turns", "default_provider": "opencode", "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null, "last_turn_status": "completed", "last_turn_created_at": null, "queued_count": 0}"#.utf8))
+            case "/api/opened-sessions":
+                if request.httpMethod == "POST" {
+                    return json(200, Data(#"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#.utf8))
+                }
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            default:
+                return json(404, Data(#"{"error":{"code":"not_found","message":"no route"}}"#.utf8))
+            }
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil(timeout: 20) { model.phase == .live && model.state.turns.count == turnTotal }
+        XCTAssertEqual(model.state.turns.count, turnTotal, "turns are read past the first page")
+        XCTAssertEqual(model.state.order.count, turnTotal, "every turn is in the display order")
+
+        let turnRequests = log.forPath("/api/sessions/cs_1/turns")
+        XCTAssertEqual(turnRequests.map { $0.offset }, [0, 200], "two pages at the client's page size")
+        model.stop()
+    }
+
+    func testJobHistoryPagesThroughAllJobs() async throws {
+        // 450 jobs for one turn span three pages; all of them are loaded.
+        let jobTotal = 450
+        let log = PageRequestLog()
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            func json(_ status: Int, _ body: Data) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, body)
+            }
+            switch path {
+            case "/api/sessions/cs_1/turns":
+                return json(200, Data(self.pagedBody(request: request, total: 1) { _ in
+                    self.turnJSON(id: "tn_1", createdAt: "2026-11-01T10:00:00.000Z")
+                }))
+            case "/api/sessions/cs_1/turns/tn_1/jobs":
+                let (limit, offset) = self.paging(of: request)
+                log.append(PageRequest(path: path, limit: limit, offset: offset))
+                return json(200, self.pagedBody(request: request, total: jobTotal) {
+                    self.jobJSON(id: $0)
+                })
+            case "/api/sessions/cs_1/turns/tn_1/snapshot":
+                return json(200, Data(#"{"tool_calls": [], "usage": [], "human_requests": []}"#.utf8))
+            case "/api/sessions/cs_1/messages":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1/queue":
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            case "/api/sessions/cs_1":
+                return json(200, Data(#"{"session_id": "cs_1", "title": "Many jobs", "default_provider": "opencode", "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null, "last_turn_status": "completed", "last_turn_created_at": null, "queued_count": 0}"#.utf8))
+            case "/api/opened-sessions":
+                if request.httpMethod == "POST" {
+                    return json(200, Data(#"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#.utf8))
+                }
+                return json(200, Data(#"{"items": [], "total": 0}"#.utf8))
+            default:
+                return json(404, Data(#"{"error":{"code":"not_found","message":"no route"}}"#.utf8))
+            }
+        }
+        let transport = ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+        let model = makeModel(transport: transport)
+        model.start()
+        try await waitUntil(timeout: 15) { model.phase == .live }
+        let entry = try XCTUnwrap(model.state.turns["tn_1"])
+        XCTAssertEqual(entry.jobs.count, jobTotal, "jobs are read past the first page")
+        XCTAssertEqual(Set(entry.jobs.map { $0.jobID }).count, jobTotal, "no duplicate jobs across pages")
+
+        let jobRequests = log.forPath("/api/sessions/cs_1/turns/tn_1/jobs")
+        XCTAssertEqual(jobRequests.map { $0.offset }, [0, 200, 400], "three pages at the client's page size")
         model.stop()
     }
 }

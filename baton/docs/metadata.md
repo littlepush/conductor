@@ -168,6 +168,13 @@ kimi 双通道注记（Issue #64）：skills 无 ACP 来源（主通道结构性
 `<插件id>:` 前缀，对齐 kimi 会话内的限定名）；主通道 acp 照常产 models /
 agents / commands / thought_levels。
 
+traex 双通道注记（0.216.0）：主通道 `traex-acp` 复用 ACP
+initialize / session/new，但 TraeX 把已加载 skills 与内置命令一起放在
+`available_commands_update`；采集器按 input hint
+`Optional skill instructions` 分类，故该主通道可以同时产出 skills 与
+commands。补充通道 `traex-models` 执行只读的 `traex debug models`，
+用 `config_name` 对齐 ACP model id，并补齐每个模型的 reasoning variants。
+
 ## 5. scope 语义（全局 / 项目）
 
 - **不传 `--workdir`**：两个通道都以**中立目录**为 location——
@@ -216,6 +223,9 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 | `zcode-fs` | `metadata/zcode_fs.py` | 补充通道 | `"zcode-fs"`（skills/commands + 用户自配第三方 provider 模型） |
 | `kimi-fs` | `metadata/kimi_fs.py` | 补充通道 | `"kimi-fs"`（skills：用户级双目录 + 启用插件，磁盘发现） |
 | `cursor-fs` | `metadata/cursor_fs.py` | 补充通道 | `"cursor-fs"`（skills：CLI 内置技能目录 `~/.cursor/skills-cursor/`，磁盘发现；共享目录 `~/.agents/skills/` 不被 cursor 识别，不扫） |
+| `codex-rpc` | `metadata/codex_rpc.py` | 主通道 | `"codex-rpc"`（model/list + skills/list） |
+| `traex-acp` | `metadata/traex_acp.py` | 主通道 | `"traex-acp"`（ACP 设置 + commands / loaded skills 分类） |
+| `traex-models` | `metadata/traex_models.py` | 补充通道 | `"traex-models"`（debug models 补逐模型 variants） |
 
 未知 / 未实现的通道名在 `build_metadata_collectors` 报 StartupCheckError
 （退出码 2）。
@@ -230,6 +240,7 @@ CONFIG_LAYOUTS）的静态产出，在 app 层统一附加到每个条目上（�
 | --- | --- | --- |
 | ACP initialize | 10s | 超时 = 主通道失败（`agent_start_failed`） |
 | ACP session/new | 10s | 同上 |
+| TraeX debug models | 15s | 补充通道失败 → 降级 warning |
 | serve 首行 url 就绪 | 10s | 超时 = 补充通道失败 → 降级 warning |
 | `/api/model` 轮询 | 间隔 0.5s、总上限 5s | **非空即就绪**；到上限仍空 → **接受空列表**并降级 warning（「/api/model 轮询 Ns 仍为空，模型清单可能不完整」），不报错 |
 | 单次 HTTP 请求 | 10s | 超时 = 补充通道失败 → 降级 warning |

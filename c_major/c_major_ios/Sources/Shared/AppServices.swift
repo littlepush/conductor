@@ -2,10 +2,11 @@ import Foundation
 import SwiftUI
 
 /// The app-wide object graph handed to the screens: the connection manager,
-/// the conductor account store, the draft store, the attachment uploader
-/// and the Pad appearance store. One instance lives for the app's lifetime
-/// (AppEntry), so drafts survive navigation and the upload session is
-/// shared.
+/// the conductor account store, the draft store, the attachment uploader,
+/// the appearance store and its server-skin model, the Pad preferences, and
+/// the in-app web pages. One instance lives for the app's lifetime
+/// (AppEntry), so drafts survive navigation, the upload session is shared,
+/// and both devices resolve the same custom skins.
 @MainActor
 final class AppServices: ObservableObject {
     let manager: ConnectionManager
@@ -14,21 +15,32 @@ final class AppServices: ObservableObject {
     let conductor: ConductorAccountStore
     let draftStore: DraftStore
     let uploader: AttachmentUploader
-    /// Device-wide appearance and bar-collapse state for the iPad shell.
+    /// Device-wide appearance and bar-collapse state. Named for its origin
+    /// on the Pad shell; the phone container reads the same appearance
+    /// choice (design §4.1 — one Graphite/Silver chrome on both devices).
     let padPreferences: PadPreferencesStore
+    /// The custom-skin list of the active server, shared by the shell's
+    /// palette resolution and the Settings Appearance page.
+    let appearanceModel: AppearanceModel
+    /// The in-app web pages (design §4.4): one store for the app's
+    /// lifetime, shown by the window-root overlay on both devices.
+    let webPages: WebPageStore
 
     init(
         manager: ConnectionManager,
         conductor: ConductorAccountStore,
         draftStore: DraftStore,
         uploader: AttachmentUploader,
-        padPreferences: PadPreferencesStore
+        padPreferences: PadPreferencesStore,
+        webPages: WebPageStore
     ) {
         self.manager = manager
         self.conductor = conductor
         self.draftStore = draftStore
         self.uploader = uploader
         self.padPreferences = padPreferences
+        self.appearanceModel = AppearanceModel(manager: manager, preferences: padPreferences)
+        self.webPages = webPages
     }
 
     static func standard() -> AppServices {
@@ -38,7 +50,8 @@ final class AppServices: ObservableObject {
             conductor: conductor,
             draftStore: DraftStore(),
             uploader: AttachmentUploader(),
-            padPreferences: PadPreferencesStore()
+            padPreferences: PadPreferencesStore(),
+            webPages: WebPageStore()
         )
     }
 }

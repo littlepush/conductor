@@ -3,22 +3,28 @@ import UIKit
 import XCTest
 @testable import c_major_ios
 
-/// The eight built-in appearances and the palette rules (design §3.3, §4.1;
-/// values from `designs/web/design-tokens.md`): every built-in carries all
-/// 16 keys, terminal is the default, custom skins fall back for missing
-/// keys, and the hex parser accepts 6- and 8-digit values only.
+/// The built-in appearances and the palette rules (design §4.1; values from
+/// the finalized 2026-11 boards): Graphite and Silver are the base pair,
+/// the eight named skins stay available, every built-in carries all 16
+/// keys, graphite is the default, custom skins fall back for missing keys,
+/// and the hex parser accepts 6- and 8-digit values only.
 @MainActor
 final class SkinThemeTests: XCTestCase {
-    func testEightBuiltInsExist() {
+    func testBuiltInsExist() {
         let builtIns = AppearanceChoice.allCases.filter { $0 != .custom }
         XCTAssertEqual(
             builtIns.map { $0.rawValue },
+            ["graphite", "silver", "terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"]
+        )
+        XCTAssertEqual(AppearanceChoice.baseChoices, [.graphite, .silver])
+        XCTAssertEqual(
+            AppearanceChoice.skinChoices.map { $0.rawValue },
             ["terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"]
         )
     }
 
-    func testDefaultAppearanceIsTerminal() {
-        XCTAssertEqual(AppearanceChoice.defaultValue, .terminal)
+    func testDefaultAppearanceIsGraphite() {
+        XCTAssertEqual(AppearanceChoice.defaultValue, .graphite)
     }
 
     func testEveryBuiltInResolvesAllSixteenKeys() {
@@ -32,6 +38,27 @@ final class SkinThemeTests: XCTestCase {
                 )
             }
         }
+    }
+
+    func testGraphiteCarriesTheFinalizedBaseValues() {
+        // Values from the finalized custom-skin editor (settings/02), which
+        // prints the Graphite base palette.
+        let palette = SkinPalette(.graphite)
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#17191B"))
+        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#202224"))
+        XCTAssertEqual(palette.colors[.bgInset], SkinPalette.color(fromHex: "#101314"))
+        XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#ED956F"))
+        XCTAssertEqual(palette.colors[.textPrimary], SkinPalette.color(fromHex: "#EBEDEB"))
+        XCTAssertFalse(palette.baseIsLight)
+    }
+
+    func testSilverCarriesTheFinalizedLightValues() {
+        let palette = SkinPalette(.silver)
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#F0F1EF"))
+        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#E0E2DF"))
+        XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#B4613E"))
+        XCTAssertEqual(palette.colors[.textPrimary], SkinPalette.color(fromHex: "#202526"))
+        XCTAssertTrue(palette.baseIsLight)
     }
 
     func testTerminalSpotValues() {
@@ -60,11 +87,11 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#14141D"))
     }
 
-    func testCustomPaletteFallsBackToTerminalForMissingKeys() {
+    func testCustomPaletteFallsBackToTheBaseForMissingKeys() {
         let palette = SkinPalette(colors: ["accent": "#ABCDEF"])
         XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#ABCDEF"))
-        // Everything else inherits the terminal default.
-        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.terminal).colors[.bgBase])
+        // Everything else inherits the base appearance default.
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette(.graphite).colors[.bgBase])
     }
 
     func testBaseColorsHexCarriesAllSixteenKeys() {
@@ -107,10 +134,14 @@ final class SkinThemeTests: XCTestCase {
     }
 
     func testPreferredColorSchemeFollowsTheBaseLuminance() {
-        // Paper is the only light skin; every other built-in is dark.
+        // Silver and Paper are the light built-ins; every other built-in is
+        // dark.
+        XCTAssertEqual(SkinPalette(.silver).preferredColorScheme, .light)
         XCTAssertEqual(SkinPalette(.paper).preferredColorScheme, .light)
+        XCTAssertTrue(SkinPalette(.silver).baseIsLight)
         XCTAssertTrue(SkinPalette(.paper).baseIsLight)
-        for darkSkin in AppearanceChoice.allCases where darkSkin != .paper && darkSkin != .custom {
+        for darkSkin in AppearanceChoice.allCases
+        where darkSkin != .paper && darkSkin != .silver && darkSkin != .custom {
             XCTAssertEqual(
                 SkinPalette(darkSkin).preferredColorScheme, .dark,
                 "\(darkSkin.rawValue) should force the dark scheme"

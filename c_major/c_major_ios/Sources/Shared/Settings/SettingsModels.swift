@@ -133,17 +133,23 @@ struct TemplateSaveRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// The save endpoint's replay response (§11.1). `committed` and `replayed`
-/// default to true when absent (fresh saves omit them).
+/// The save endpoint's response (§11.1): the committed result flag pair
+/// plus the saved template content. `committed` and `replayed` default to
+/// true when absent (fresh saves omit them). `current` is false when the
+/// template was renamed or deleted on the server after this operation —
+/// the body and canvas then echo the request, and the client refreshes the
+/// list instead of treating the local view as current.
 struct TemplateSaveResponse: Codable, Sendable {
     let name: String?
+    let body: JSONValue?
+    let canvas: JSONValue?
     let committed: Bool?
     let replayed: Bool?
     let current: Bool?
     let warnings: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case name, committed, replayed, current, warnings
+        case name, body, canvas, committed, replayed, current, warnings
     }
 }
 

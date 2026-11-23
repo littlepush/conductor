@@ -30,6 +30,14 @@ final class ComposerModel: ObservableObject {
     @Published private(set) var frozenDraft: Draft?
     /// The answer text in takeover mode.
     @Published var answerText: String = ""
+    /// True while the keyboard's input method is composing (marked text, for
+    /// example a pinyin preview): the candidate panel stays closed so an
+    /// in-flight composition never opens it.
+    @Published private(set) var isComposing = false
+    /// The token start the candidate panel was explicitly dismissed for;
+    /// the panel stays closed for that token until the caret moves to a
+    /// different one or the token disappears.
+    @Published private(set) var dismissedTokenStart: Int?
     /// Attachment-local failure (upload error) shown under the row.
     @Published private(set) var uploadError: String?
     /// True while a send or a takeover submit is in flight — one request
@@ -48,19 +56,26 @@ final class ComposerModel: ObservableObject {
     @Published private(set) var providers: [ProviderMetadata] = []
     private var pickersLoaded = false
 
-    /// Loads the template list and the provider metadata once. Failures are
-    /// silent here: the menus stay as-is and the next open retries.
+    /// Loads the template list and the provider metadata once. A failed
+    /// load leaves the flag unset, so the next open retries both requests;
+    /// the menus keep whatever they had.
     func loadPickersIfNeeded() async {
         guard !pickersLoaded else { return }
-        pickersLoaded = true
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let repository = SessionRepository(client: PodiumClient(
             baseURL: base, auth: credential, timeout: 10, session: networkSession
         ))
-        async let templates = repository.templates()
-        async let providers = repository.providersMetadata().providers
-        self.templates = (try? await templates) ?? []
-        self.providers = (try? await providers) ?? []
+        async let templatesTask = repository.templates()
+        async let providersTask = repository.providersMetadata().providers
+        do {
+            let templates = try await templatesTask
+            let providers = try await providersTask
+            self.templates = templates
+            self.providers = providers
+            pickersLoaded = true
+        } catch {
+            // Nothing to mark: the next menu open tries again.
+        }
     }
 
     /// The provider entry for the currently selected provider.
@@ -69,9 +84,12 @@ final class ComposerModel: ObservableObject {
     }
 
     /// Selector disable rules (the web composer's): a selected template
-    /// locks everything below it; without a template the agent, thought and
-    /// model menus need a provider for their options.
+    /// locks the other four selectors, while the TEMPLATE menu itself stays
+    /// usable so the selection can change or clear to None; without a
+    /// template the agent, thought and model menus need a provider for
+    /// their options.
     func isSelectorDisabled(_ field: SelectorField) -> Bool {
+        if field == .template { return false }
         if draft.template != nil { return true }
         switch field {
         case .template, .provider:
@@ -223,6 +241,88 @@ final class ComposerModel: ObservableObject {
         uploadingIDs.contains(attachment.id) ? uploader.progress[attachment.id] ?? 0 : nil
     }
 
+    // MARK: - Slash skill candidates
+
+    /// The live text cursor (UTF-16 offset) — mirrored into the draft so it
+    /// persists across switches and restarts (design §6.1 draft fields).
+    var textCursor: Int? { draft.cursor }
+
+    /// The editor reports every caret move and composition change; the
+    /// draft cursor keeps in step (debounced persist), and an explicit
+    /// dismissal re-arms as soon as the caret reaches a different token.
+    func textCursorChanged(_ offset: Int?, composing: Bool) {
+        isComposing = composing
+        draft.cursor = offset
+        if let current = SkillCandidates.slashQuery(text: draft.text, cursor: offset ?? -1) {
+            if let dismissed = dismissedTokenStart, dismissed != current.tokenStart {
+                dismissedTokenStart = nil
+            }
+        } else {
+            dismissedTokenStart = nil
+        }
+    }
+
+    /// The slash token at the cursor, when candidates are allowed here:
+    /// never during a takeover answer, never while the input method is
+    /// composing, and the template mode suppresses candidates entirely
+    /// (design §6.2).
+    var slashQuery: SkillCandidates.Query? {
+        guard !isTakeOver, !isComposing, let cursor = draft.cursor else { return nil }
+        return SkillCandidates.slashQuery(text: draft.text, cursor: cursor)
+    }
+
+    /// Candidates for the current source (design §6.2): a selected provider
+    /// narrows the list to its skills; without one the usable providers'
+    /// skills are merged in metadata order.
+    var skillItems: [SkillCandidates.Candidate] {
+        SkillCandidates.build(providers: providers, selectedProvider: draft.provider)
+    }
+
+    /// The rows the panel shows: the candidates filtered by the typed part
+    /// of the token (name and description, case-insensitive), capped. The
+    /// template mode suppresses candidates entirely (design §6.2).
+    var visibleSkillItems: [SkillCandidates.Candidate] {
+        guard draft.template == nil else { return [] }
+        guard let query = slashQuery else { return [] }
+        return SkillCandidates.filter(skillItems, query: query.typed)
+    }
+
+    /// Whether the candidate panel belongs above the text field right now.
+    var showsSkillMenu: Bool {
+        guard draft.template == nil else { return false }
+        guard let query = slashQuery else { return false }
+        return dismissedTokenStart != query.tokenStart
+    }
+
+    /// Applies the picked candidate: the token at the cursor is rewritten
+    /// into `/name ` verbatim (trailing space included) and the caret moves
+    /// right after the space. The text stays plain — nothing else records
+    /// the skill, exactly as the design requires. The completed token stays
+    /// dismissed so the panel does not reopen over the just-picked command.
+    func pickSkill(_ candidate: SkillCandidates.Candidate) {
+        guard let cursor = draft.cursor,
+              let query = SkillCandidates.slashQuery(text: draft.text, cursor: cursor),
+              let result = SkillCandidates.insert(name: candidate.name, text: draft.text, cursor: cursor)
+        else { return }
+        draft.text = result.text
+        draft.cursor = result.cursor
+        dismissedTokenStart = query.tokenStart
+    }
+
+    /// Closes the panel without picking. With `removingToken` the
+    /// unconfirmed `/query` token is deleted as well (the Escape path);
+    /// otherwise it stays and the panel remains closed for this token.
+    func dismissSkillMenu(removingToken: Bool) {
+        if removingToken, let cursor = draft.cursor,
+           let removed = SkillCandidates.deleteToken(text: draft.text, cursor: cursor) {
+            draft.text = removed.text
+            draft.cursor = removed.cursor
+            dismissedTokenStart = nil
+        } else if let query = slashQuery {
+            dismissedTokenStart = query.tokenStart
+        }
+    }
+
     // MARK: - Send
 
     /// Sends the draft as a new turn (or queues it — the server decides).
@@ -262,6 +362,7 @@ final class ComposerModel: ObservableObject {
                 }
                 kept.attachments.removeAll { sentAttachmentIDs.contains($0.id) }
                 kept.autoChooseEnabled = false
+                kept.cursor = nil
                 draft = kept
                 try? draftStore.save(serverID: server.id, sessionKey: sessionKey, kept)
             }
@@ -286,6 +387,7 @@ final class ComposerModel: ObservableObject {
             // Leave takeover (answered, cancelled or closed by the agent):
             // restore the frozen draft, keep any typed answer out of it.
             draft = frozenDraft ?? draft
+            draft.cursor = nil
             frozenDraft = nil
             answerText = ""
         }
@@ -304,6 +406,7 @@ final class ComposerModel: ObservableObject {
         )
         if success {
             draft = frozenDraft ?? draft
+            draft.cursor = nil
             frozenDraft = nil
             answerText = ""
             persistNow()

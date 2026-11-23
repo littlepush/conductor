@@ -81,8 +81,9 @@ class AgentCompatibilityPatch(Protocol):
 # 补丁注册表：新补丁在此登记后即可被 compat_patch=auto 发现
 from baton.providers.acp.patches.kimi import KimiPatch  # noqa: E402
 from baton.providers.acp.patches.opencode import OpenCodePatch  # noqa: E402
+from baton.providers.acp.patches.traex import TraexPatch  # noqa: E402
 
-PATCHES: tuple[type, ...] = (OpenCodePatch, KimiPatch)
+PATCHES: tuple[type, ...] = (OpenCodePatch, KimiPatch, TraexPatch)
 
 
 def match_patch(

@@ -1,18 +1,19 @@
 import Foundation
 
-/// The single implementation of the server-address rules (design §3.1):
+/// The single implementation of the server-address rules (design §3.1, §6.1):
 ///
-/// - Accepts a full `https://host[:port]` or `http://host[:port]` address.
-///   The scheme must be included; the client never guesses it.
+/// - Accepts a full `http` or `https` address. The scheme must be included;
+///   the client never guesses it.
 /// - IPv6 hosts must be written in square brackets.
 /// - Query strings, fragments and user information embedded in the URL are
 ///   rejected, not silently stripped.
 /// - Leading/trailing whitespace and trailing slashes are trimmed.
+/// - The path rule follows the connection kind: a direct base is the server
+///   address alone (`http(s)://host[:port]`); a reserved `conductor` base
+///   keeps a path prefix such as the #288 `/p/{service_id}` form, and every
+///   request URL is then built after that prefix.
 ///
-/// Two entry points share the origin rules: `normalize` for a plain
-/// origin-only base (the manual connection form), and
-/// `normalizeServiceBase` for a conductor service base that points at the
-/// `/p/{service_id}` prefix (design §8).
+/// Returns the normalized base URL string without a trailing slash.
 enum BaseURLNormalizer {
     /// Why an address was rejected; the message goes straight to the form.
     struct InvalidAddressError: LocalizedError, Equatable {
@@ -20,66 +21,7 @@ enum BaseURLNormalizer {
         var errorDescription: String? { reason }
     }
 
-    static func normalize(_ raw: String) throws -> String {
-        let parsed = try Self.parse(raw)
-        if parsed.components.path.nilIfEmptyOrRoot != nil {
-            throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
-        }
-        return parsed.origin
-    }
-
-    /// Normalizes a conductor server origin with the transport rule from
-    /// the design (§3, unconditional: every remote entry uses HTTPS/WSS):
-    /// the origin rules of `normalize` apply, and the scheme must be
-    /// `https` — the sign-in posts the account password, which must never
-    /// travel unencrypted.
-    static func normalizeRemoteOrigin(_ raw: String) throws -> String {
-        let origin = try normalize(raw)
-        guard
-            let components = URLComponents(string: origin),
-            let scheme = components.scheme?.lowercased()
-        else {
-            throw InvalidAddressError(reason: "This is not a usable address. Enter it as https://host.")
-        }
-        guard scheme == "https" else {
-            throw InvalidAddressError(
-                reason: "The conductor address must use https:// — signing in sends the account password."
-            )
-        }
-        return origin
-    }
-
-    /// Normalizes a conductor service base address (design §4, §8): the
-    /// origin rules of `normalize` apply, and the path must be exactly
-    /// `/p/{serviceID}` — the shape of conductor's `app_base_url`. Returns
-    /// the canonical base string, so a record saved through this entry
-    /// always carries the lowercased `/p/{serviceID}` prefix.
-    static func normalizeServiceBase(_ raw: String, serviceID: String) throws -> String {
-        guard UUID(uuidString: serviceID) != nil else {
-            throw InvalidAddressError(
-                reason: "This conductor service has no usable service id, so its address cannot be saved."
-            )
-        }
-        let parsed = try Self.parse(raw)
-        guard parsed.components.path.lowercased() == "/p/\(serviceID.lowercased())" else {
-            throw InvalidAddressError(
-                reason: "The service address must point at the /p/\(serviceID) path of the conductor server."
-            )
-        }
-        return parsed.origin + "/p/\(serviceID.lowercased())"
-    }
-
-    /// One parsed address: the URLComponents of the trimmed candidate and
-    /// the canonical `scheme://host[:port]` origin rebuilt from them.
-    private struct ParsedAddress {
-        let components: URLComponents
-        let origin: String
-    }
-
-    /// The checks every address entry shares: trim, trailing-slash cleanup,
-    /// scheme, no user information, no query, no fragment, host present and
-    /// a valid port. The path shape is decided by the entry points.
-    private static func parse(_ raw: String) throws -> ParsedAddress {
+    static func normalize(_ raw: String, kind: ConnectionKind = .direct) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw InvalidAddressError(reason: "The server address is required.")
@@ -126,31 +68,96 @@ enum BaseURLNormalizer {
             throw InvalidAddressError(reason: "The address must not contain a fragment.")
         }
 
+        // Split the authority (host and port) from any path that follows,
+        // so the port scan below never reads a colon inside the path.
+        let remainder = candidate.droppingSchemePrefix(scheme + "://")
+        let authority: Substring
+        let pathPart: Substring
+        if let slash = remainder.firstIndex(of: "/") {
+            authority = remainder[..<slash]
+            pathPart = remainder[slash...]
+        } else {
+            authority = remainder[...]
+            pathPart = ""
+        }
+
+        // Host rules first, then the kind-specific path rule, then the port
+        // scan — the same order the messages present to the user.
         guard let host = components.percentEncodedHost, !host.isEmpty else {
             throw InvalidAddressError(
                 reason: "The address is missing a host. Enter it as http://host[:port] or https://host[:port]."
             )
         }
 
+        switch kind {
+        case .direct:
+            // A direct base is the server address alone; API paths are
+            // appended by the request layer.
+            if !pathPart.isEmpty {
+                throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
+            }
+        case .conductor:
+            // The relay base keeps its path prefix; validate its shape but
+            // keep it exactly as typed.
+            try Self.validatePrefixPath(pathPart)
+        }
+
         // Port rules, checked explicitly: URLComponents quietly reports an
-        // out-of-range port as nil instead of failing, so the port part of
-        // the typed address is scanned by hand. Only the authority is
-        // scanned — a service base carries a path after the host, and
-        // those characters are not port digits. The only colon allowed
+        // out-of-range port as nil instead of failing, so the authority part
+        // of the typed address is scanned by hand. The only colon allowed
         // outside square brackets separates the port, which must be a
         // number between 1 and 65535.
-        let authority = candidate
-            .droppingSchemePrefix(scheme + "://")
-            .prefix(while: { $0 != "/" })
         let port = try Self.scanPort(remainder: authority)
 
-        if let port {
-            return ParsedAddress(components: components, origin: "\(scheme)://\(host):\(port)")
-        }
-        return ParsedAddress(components: components, origin: "\(scheme)://\(host)")
+        let base = port.map { "\(scheme)://\(host):\($0)" } ?? "\(scheme)://\(host)"
+        return base + pathPart
     }
 
-    /// Reads the port off the `host[:port]` remainder. Returns nil when no
+    /// Normalizes a conductor server origin (the #288 sign-in address):
+    /// the origin rules of `normalize` apply, and the scheme must be
+    /// `https` — the sign-in posts the account password, which must never
+    /// travel unencrypted. The path rule stays the direct one (origin
+    /// only), because the relay prefix belongs to the service base a
+    /// remote record stores, not to the server the user signs in on.
+    static func normalizeRemoteOrigin(_ raw: String) throws -> String {
+        let origin = try normalize(raw)
+        guard
+            let components = URLComponents(string: origin),
+            let scheme = components.scheme?.lowercased()
+        else {
+            throw InvalidAddressError(reason: "This is not a usable address. Enter it as https://host.")
+        }
+        guard scheme == "https" else {
+            throw InvalidAddressError(
+                reason: "The conductor address must use https:// — signing in sends the account password."
+            )
+        }
+        return origin
+    }
+
+    /// Validates the path prefix of a relay base address (reserved
+    /// `kind=conductor`, the #288 `/p/{service_id}` form). The prefix is
+    /// optional (a bare host is fine); when present it must be plain path
+    /// segments: no empty segments (`//`) and no `.` or `..` segments that
+    /// would climb out of the prefix. Query and fragment markers are
+    /// already rejected before this runs.
+    private static func validatePrefixPath(_ path: Substring) throws {
+        guard !path.isEmpty else { return }
+        guard path.hasPrefix("/") else {
+            throw InvalidAddressError(reason: "The address path must start with a slash.")
+        }
+        let segments = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        for segment in segments {
+            if segment.isEmpty {
+                throw InvalidAddressError(reason: "The address path must not contain an empty segment (//).")
+            }
+            if segment == "." || segment == ".." {
+                throw InvalidAddressError(reason: "The address path must not contain . or .. segments.")
+            }
+        }
+    }
+
+    /// Reads the port off the `host[:port]` authority. Returns nil when no
     /// port colon is present.
     private static func scanPort(remainder: Substring) throws -> Int? {
         var inBrackets = false
@@ -169,17 +176,6 @@ enum BaseURLNormalizer {
             throw InvalidAddressError(reason: "The port must be a number between 1 and 65535.")
         }
         return port
-    }
-}
-
-private extension String {
-    /// The path check above only needs to know whether a non-root path is
-    /// present; this keeps that intent readable at the call site.
-    var nilIfEmptyOrRoot: String? {
-        switch self {
-        case "", "/": return nil
-        default: return self
-        }
     }
 }
 

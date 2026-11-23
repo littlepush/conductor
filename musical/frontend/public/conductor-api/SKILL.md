@@ -5,7 +5,7 @@ description: Use Conductor's local HTTP API to create a session for a subtask an
 
 # Conductor HTTP API for headless subtask sessions
 
-This guide explains how to talk to Conductor over its local HTTP API without the Web UI: create a session for a subtask, poll the turn until it finishes, read its result, page through messages, and answer human questions the child session may raise while running. It covers only the session API needed for this flow. Template management, cancellation, and other features are out of scope; the full API reference stays in `podium/docs/api.md` of the Conductor repository.
+This guide explains how to talk to Conductor over its local HTTP API without the Web UI: create a session for a subtask, poll the turn until it finishes, read its result, page through messages, and answer human questions the child session may raise while running. It covers only the session API needed for this flow. Template management, cancellation, and other features are out of scope here: template management has its own on-demand guide served at `/web/conductor-template/SKILL.md` on this same server (see the `conductor_template` field below), and the full API reference stays in `podium/docs/api.md` of the Conductor repository.
 
 Read this guide only when you actually need to create a session for a subtask or read its result. Do not fetch it speculatively.
 
@@ -32,6 +32,8 @@ Take the base URL from the `Server URL` line of the `Extra Execution Environment
 | `thought_level` | string | Optional | A reasoning effort value the provider supports. Omit to keep the default. |
 | `model` | string | Optional | The model for this first turn. Omit to use the provider default. |
 | `conductor_template` | string | Optional | The name of an orchestration template. When set, each template step declares its own provider, so `provider` may be omitted, and each step's model comes from the template. Do not create or modify templates through this guide. |
+
+If the task needs a multi-step orchestration template, first inspect existing templates. Read `$BASE/web/conductor-template/SKILL.md` for the template API workflow when you need to find, create, or update one. Use the template name in `conductor_template` when creating the session. For an ordinary subtask, follow this guide without fetching the template guide.
 
 Minimal example (normal session):
 

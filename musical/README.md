@@ -22,8 +22,8 @@ musical/
 │   ├── eslint.config.js          # ESLint（typescript-eslint + react-hooks 核心规则）
 │   ├── vite.config.ts            # base './'（相对资源路径，work item 288）；构建输出到 ../src/conductor/musical；vitest 配置
 │   ├── tsconfig.json
-│   ├── index.html                # Vite 入口（图标用相对路径 ./favicon.ico，随装载前缀解析）
-│   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png、conductor-api/SKILL.md）
+│   ├── index.html                # Vite 入口（图标用相对路径 ./favicon.ico，随装载前缀解析，work item 288）
+│   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png、conductor-api/SKILL.md、conductor-template/SKILL.md）
 │   ├── scripts/
 │   │   ├── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
 │   │   └── generate-favicon.mjs  # 生成 favicon.ico（16/32/48 三档）与 favicon-180.png（npm run favicon）
@@ -82,6 +82,7 @@ musical/
 │   ├── favicon.ico               # vite public 拷贝（16/32/48 三档 PNG）
 │   ├── favicon-180.png           # vite public 拷贝（苹果收藏 / 现代浏览器）
 │   ├── conductor-api/SKILL.md    # vite public 拷贝（无浏览器 HTTP 交互使用说明，读取地址由注入提示词给出，见 podium/docs/api.md §10.5）
+│   ├── conductor-template/SKILL.md # vite public 拷贝（模板 HTTP 使用说明，读取地址由任务 SKILL 按需引用，见 podium/docs/api.md §11）
 │   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
     └── test_web_assets.py        # 布局校验：__init__.py 恒校验；index.html、assets/、favicon.ico 三档在已构建时校验，未构建跳过
@@ -101,7 +102,10 @@ musical/
 - podium 的 webroot 查找顺序：显式 `--webroot` / `PODIUM_WEBROOT` → `$PODIUM_HOME/share/web` → 扫描 `sys.path` 找含 `index.html` 的 `conductor/musical`（musical 命中这里）→ 都找不到则静态路由照常注册、页面入口返回统一 404（运行期可经 Settings → Debug 指向有效目录后提供界面，见 api.md §12.2）；
 - 界面内部用 hash 路由（`#/session/...`、`#/settings/...`），不同页面有各自独立的完整 URL，可以直接打开；hash 部分不会发送到服务器。
 - 视觉验证口径：像素对比（「视觉对比」一节）始终以本地 `/web/` 入口为准——两个入口装载的是同一份构建产物与同一套 CSS，基线不随代理前缀翻倍；代理入口 `/p/{service_id}/web/` 的显示与交互（装载、刷新、hash 路由、下载、WebSocket）按设计文档 §8 以实际打开浏览器走查验收，不另设像素基线。
-- 静态 SKILL（无浏览器交互使用说明）：源文件 `frontend/public/conductor-api/SKILL.md`，vite 构建时原样拷贝到产物 `src/conductor/musical/conductor-api/SKILL.md`，podium 按 `/web/conductor-api/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；下发提示词的环境信息块（api.md §10.5）把这个读取地址写给 agent，agent 需要创建子任务会话时按需读取该地址，即可无浏览器使用 Conductor 的会话 API（创建会话、查询结果、回答人工请求）。自定义 webroot 无此文件时该地址返回 404。接口形态变化时先更新 `podium/docs/api.md`，并在同一变更中同步核对 SKILL 的字段与示例（`podium/tests/test_documented_api_skill.py` 对端点与方法、提交体与响应用法、字段做双向逐项核对，漏改任何一侧测试即失败）。
+- 静态 SKILL（无浏览器交互使用说明，共两份）：
+    - **任务 SKILL**：源文件 `frontend/public/conductor-api/SKILL.md`，vite 构建时原样拷贝到产物 `src/conductor/musical/conductor-api/SKILL.md`，podium 按 `/web/conductor-api/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；下发提示词的环境信息块（api.md §10.5）把这个读取地址写给 agent，agent 需要创建子任务会话时按需读取该地址，即可无浏览器使用 Conductor 的会话 API（创建会话、查询结果、回答人工请求）。注入提示词的静态 SKILL 地址仍只有这一个。
+    - **模板 SKILL**：源文件 `frontend/public/conductor-template/SKILL.md`，同样原样拷贝到产物 `src/conductor/musical/conductor-template/SKILL.md`，podium 按 `/web/conductor-template/SKILL.md` 提供（api.md §12.2 静态路由，不做鉴权）；说明模板 HTTP 工作流——查看现有模板、校验模板正文、创建与更新模板（api.md §11）。该地址不进注入提示词，由任务 SKILL 在任务确需查找、创建或更新模板时按需引用（api.md §10.5）。
+    - 两份共同：自定义 webroot 无对应文件时该地址返回 404；接口形态变化时先更新 `podium/docs/api.md`，并在同一变更中同步核对 SKILL 的字段与示例。`podium/tests/test_documented_api_skill.py` 对两份 SKILL 做双向逐项核对（端点与方法、提交体与响应用法、字段与错误码，漏改任何一侧测试即失败）；模板 SKILL 的示例正文另用 podium 的模板校验函数直接检查可保存性。
 
 ## 路由表
 

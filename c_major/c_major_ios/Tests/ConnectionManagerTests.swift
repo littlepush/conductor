@@ -57,6 +57,24 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(manager.credentials.read(for: record.id), "tok")
     }
 
+    /// The reserved `accountToken` kind (for the future `kind=conductor`
+    /// records) flows through the same manager: credential stored, dropped
+    /// when the kind changes away.
+    func testAccountTokenKindStoresAndDropsItsCredential() throws {
+        var record = makeRecord(authKind: .accountToken)
+        record.kind = .conductor
+        record.baseURL = "https://relay.example.com/p/abc123"
+        try manager.addConnection(record, credential: "acc")
+        XCTAssertEqual(manager.credentials.read(for: record.id), "acc")
+        let stored = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        let credential = manager.credential(for: stored)
+        XCTAssertEqual(credential.authorizationHeader, "Bearer acc")
+
+        record.authKind = .none
+        try manager.updateConnection(record, credential: nil)
+        XCTAssertNil(manager.credentials.read(for: record.id), "leaving the credential kinds drops the stored secret")
+    }
+
     func testAddWithoutRequiredCredentialFailsCleanly() throws {
         let record = makeRecord(authKind: .basic)
         XCTAssertThrowsError(try manager.addConnection(record, credential: nil)) { error in
@@ -86,6 +104,44 @@ final class ConnectionManagerTests: XCTestCase {
         edited.name = "Renamed"
         try manager.updateConnection(edited, credential: nil)
         XCTAssertEqual(manager.credentials.read(for: record.id), "tok", "a blank credential field on edit keeps the stored token")
+    }
+
+    /// The write entry refuses an update that would leave a
+    /// credential-needing record without a credential: switching from
+    /// `none` with a blank credential field is rejected before anything is
+    /// written (review round 2).
+    func testUpdateRefusesSwitchToCredentialKindWithoutExplicitCredential() throws {
+        let record = makeRecord(authKind: .none)
+        try manager.addConnection(record, credential: nil)
+
+        var switched = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        switched.authKind = .token
+        XCTAssertThrowsError(try manager.updateConnection(switched, credential: "")) { error in
+            guard error is ConnectionManager.ConnectionManagerError else {
+                return XCTFail("expected missingCredential, got \(error)")
+            }
+        }
+        XCTAssertEqual(try XCTUnwrap(manager.servers.first { $0.id == record.id }).authKind, .none)
+        XCTAssertNil(manager.credentials.read(for: record.id))
+    }
+
+    /// A stored secret belongs to its own kind: switching between two
+    /// credential kinds with a blank credential field is refused, and both
+    /// the record and the stored secret stay untouched.
+    func testUpdateRefusesSwitchBetweenCredentialKindsWithBlankCredential() throws {
+        let record = makeRecord(authKind: .token)
+        try manager.addConnection(record, credential: "tok")
+
+        var switched = try XCTUnwrap(manager.servers.first { $0.id == record.id })
+        switched.authKind = .basic
+        switched.username = "alice"
+        XCTAssertThrowsError(try manager.updateConnection(switched, credential: "")) { error in
+            guard error is ConnectionManager.ConnectionManagerError else {
+                return XCTFail("expected missingCredential, got \(error)")
+            }
+        }
+        XCTAssertEqual(try XCTUnwrap(manager.servers.first { $0.id == record.id }).authKind, .token)
+        XCTAssertEqual(manager.credentials.read(for: record.id), "tok")
     }
 
     func testDeleteRemovesCredentialAndRecord() throws {

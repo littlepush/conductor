@@ -146,11 +146,19 @@ class AcpMetadataCollector:
             channel=self.channel,
             models=models,
             agents=agents,
-            commands=_parse_commands(command_updates),
+            commands=self._parse_commands(command_updates),
             thought_levels=thought_levels,
             agent_name=agent_info.agent_name,
             agent_version=agent_info.agent_version,
         )
+
+    def _parse_commands(self, command_updates: list[dict]) -> list[CommandEntry]:
+        """Parse ACP command notifications.
+
+        Provider-specific ACP collectors may override this classification hook
+        without changing the generic ACP collection sequence.
+        """
+        return _parse_commands(command_updates)
 
 
 async def _close(rpc: RpcConnection, session_id: str | None) -> None:

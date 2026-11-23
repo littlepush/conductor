@@ -9,9 +9,10 @@ private struct EmptyBody: Codable {}
 /// `PodiumAPIError` cases from the shared request module.
 struct SessionRepository: Sendable {
     let client: PodiumClient
-    /// Cap on turns fetched on entry — the console loads recent history
-    /// first; older turns are out of scope for the message flow phase.
-    static let turnLimit = 100
+    /// Page size for the timeline history reads (turns, messages, jobs).
+    /// The server has no per-page cap (api.md §1.3); this size keeps every
+    /// request and its merge step small enough to stay interactive.
+    static let historyPageSize = 200
 
     // MARK: - Sessions
 
@@ -89,36 +90,46 @@ struct SessionRepository: Sendable {
 
     // MARK: - Timeline
 
-    /// `GET /api/sessions/{sid}/turns` — paged turns (creation desc on the
-    /// wire; the console sorts ascending for display).
-    func turns(sessionID: String) async throws -> [Turn] {
+    /// `GET /api/sessions/{sid}/turns` — one page of turns (creation desc on
+    /// the wire; the console sorts ascending for display).
+    func turnPage(sessionID: String, limit: Int, offset: Int) async throws -> (items: [Turn], total: Int) {
         struct Paged: Codable {
             let items: [Turn]
+            let total: Int
         }
         let page = try await client.get(
             "/api/sessions/\(sessionID)/turns",
-            query: ["limit": String(Self.turnLimit)]
+            query: ["limit": String(limit), "offset": String(offset)]
         ) as Paged
-        return page.items
+        return (page.items, page.total)
     }
 
-    /// `GET /api/sessions/{sid}/messages` — the session's full message
-    /// history across turns, ordered by message id.
-    func messages(sessionID: String) async throws -> [MessageItem] {
+    /// `GET /api/sessions/{sid}/messages` — one page of the session's
+    /// message history across turns, ordered by message id.
+    func messagePage(sessionID: String, limit: Int, offset: Int) async throws -> (items: [MessageItem], total: Int) {
         struct Paged: Codable {
             let items: [MessageItem]
+            let total: Int
         }
-        let page = try await client.get("/api/sessions/\(sessionID)/messages", query: ["limit": "2000"]) as Paged
-        return page.items
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/messages",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
     }
 
-    /// `GET /api/sessions/{sid}/turns/{tid}/jobs`.
-    func jobs(sessionID: String, turnID: String) async throws -> [Job] {
-        struct Paged: Codable {
+    /// `GET /api/sessions/{sid}/turns/{tid}/jobs` — one page of the turn's
+    /// step jobs.
+    func jobPage(sessionID: String, turnID: String, limit: Int, offset: Int) async throws -> (items: [Job], total: Int) {
+        struct Paged: Decodable {
             let items: [Job]
+            let total: Int
         }
-        let page = try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)/jobs") as Paged
-        return page.items
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/jobs",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
     }
 
     /// `GET /api/sessions/{sid}/turns/{tid}/snapshot` — structured final
@@ -127,11 +138,31 @@ struct SessionRepository: Sendable {
         try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)/snapshot")
     }
 
+    /// `GET /api/sessions/{sid}/turns/{tid}/messages` — one page of the
+    /// turn's own messages (api.md §4.2). After a timed-out send the
+    /// console reads the first page of every turn that appeared during the
+    /// timeout window, so the user can see its actual text and attachments
+    /// when deciding whether to send again.
+    func turnMessagesPage(
+        sessionID: String, turnID: String, limit: Int, offset: Int
+    ) async throws -> (items: [MessageItem], total: Int) {
+        struct Paged: Codable {
+            let items: [MessageItem]
+            let total: Int
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/messages",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
+    }
+
     /// One page of raw events after `afterSeq` (api.md §5). Returns the
-    /// items; the caller advances its cursor.
+    /// items; the caller advances its cursor. The REST items wrap the baton
+    /// envelope under `payload`, so they flatten into the shared shape here.
     func events(sessionID: String, turnID: String, afterSeq: Int, limit: Int = 500) async throws -> [StoredEvent] {
         struct Paged: Codable {
-            let items: [StoredEvent]
+            let items: [StoredEventItem]
         }
         let page = try await client.get(
             "/api/sessions/\(sessionID)/turns/\(turnID)/events",
@@ -140,7 +171,7 @@ struct SessionRepository: Sendable {
                 "limit": String(limit),
             ]
         ) as Paged
-        return page.items
+        return page.items.map { $0.storedEvent }
     }
 
     // MARK: - Publish and control
@@ -305,6 +336,31 @@ struct SessionRepository: Sendable {
     /// path segment — the request builder guarantees that by construction.
     func attachmentData(sessionID: String, name: String) async throws -> Data {
         try await client.getRawData("/api/sessions/\(sessionID)/attachments/\(name)")
+    }
+
+    // MARK: - Artifacts (api.md §4.2c)
+
+    /// `GET /api/sessions/{sid}/turns/{tid}/artifacts` — the turn's
+    /// artifacts, sorted by name. Preview only; artifacts have no download
+    /// or share path by design.
+    func artifacts(sessionID: String, turnID: String) async throws -> [ArtifactItem] {
+        struct Paged: Codable {
+            let items: [ArtifactItem]
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/artifacts"
+        ) as Paged
+        return page.items
+    }
+
+    /// `GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}` — one
+    /// artifact. A 404 means the step has not written the value yet. The
+    /// name travels raw; the client's URL composition percent-encodes it
+    /// exactly like every other path.
+    func artifact(sessionID: String, turnID: String, name: String) async throws -> ArtifactItem {
+        try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/artifacts/\(name)"
+        )
     }
 }
 

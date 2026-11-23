@@ -18,6 +18,8 @@ struct ConnectionFormView: View {
     /// The connection being edited, when in edit mode.
     private let editingExisting: ServerConnection?
 
+    @Environment(\.skinPalette) private var palette
+
     init(
         mode: ConnectionFormMode,
         manager: ConnectionManager,
@@ -47,7 +49,7 @@ struct ConnectionFormView: View {
                 Section {
                     Text("Enter the address of your podium server and how it authenticates. All three checks must pass before the connection is saved.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
 
@@ -63,14 +65,14 @@ struct ConnectionFormView: View {
 
             Section("Authentication") {
                 Picker("Authentication", selection: $model.fields.authKind) {
-                    ForEach(AuthKind.allCases) { kind in
+                    ForEach(AuthKind.directChoices) { kind in
                         Text(kind.label).tag(kind)
                     }
                 }
                 switch model.fields.authKind {
                 case .none:
                     EmptyView()
-                case .token:
+                case .token, .accountToken:
                     secretField(
                         prompt: "API token",
                         text: $model.fields.token,
@@ -90,7 +92,7 @@ struct ConnectionFormView: View {
                 if model.isEditingStoredCredential {
                     Text("Leave the credential blank to keep the stored one.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
             }
 
@@ -102,13 +104,13 @@ struct ConnectionFormView: View {
                         Image(systemName: "lock.open")
                     }
                     .font(.footnote)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.color(.warn))
                 }
             }
 
             Section {
                 Button {
-                    Task { await model.testAndSave() }
+                    model.startTestAndSave()
                 } label: {
                     HStack {
                         Spacer()
@@ -119,7 +121,14 @@ struct ConnectionFormView: View {
                         Spacer()
                     }
                 }
-                .disabled(model.isBusy)
+                .disabled(model.isBusy || model.flowInFlight)
+                if model.isBusy {
+                    // The running test is cancellable; cancelling keeps
+                    // every field and writes nothing (design §3).
+                    Button("Cancel", role: .cancel) {
+                        model.cancel()
+                    }
+                }
             }
 
             if let failure = model.failureText {
@@ -129,7 +138,7 @@ struct ConnectionFormView: View {
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                     }
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
                 }
             } else if case .running(let step) = model.progress {
                 Section {
@@ -138,7 +147,7 @@ struct ConnectionFormView: View {
                     } icon: {
                         Image(systemName: "dot.radiowaves.left.and.right")
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 }
             }
 
@@ -156,6 +165,11 @@ struct ConnectionFormView: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        // Leaving the form stops a still-running test: the requests are no
+        // longer needed and must not save a record in the background.
+        .onDisappear {
+            model.cancel()
+        }
         .sheet(isPresented: $showingConductor) {
             NavigationStack {
                 if let conductor {

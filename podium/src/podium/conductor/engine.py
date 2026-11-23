@@ -68,7 +68,7 @@ from podium.conductor.human_request import (
     question_reply,
 )
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
-from podium.conductor.jobs import ActiveTurn
+from podium.conductor.jobs import ActiveTurn, startup_failure_signature
 from podium.conductor.llm_extract import extract_via_tool_call
 from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
@@ -79,6 +79,7 @@ from podium.conductor.renderer import (
     render_bridge_sections,
     render_continuation_note,
     render_formatter_prompt,
+    render_fresh_session_note,
     render_step_prompt,
 )
 from podium.conductor.resume import OUTPUT_FORMAT_ERROR_CODE, ResumePlan
@@ -119,9 +120,15 @@ from podium.serializers import (
     turn_to_api,
 )
 from podium.store import Store, duration_ms
-from podium.textutil import attachment_hint_blocks
+from podium.textutil import attachment_hint_blocks, text_content
 
 logger = logging.getLogger("podium.engine")
+
+# The bounded excerpt of an earlier attempt's output carried by the
+# fresh-native-session fallback's Saved Progress section (Issue #289): enough
+# to show what was already produced, without re-copying whole histories into
+# the prompt (the history API stays the way to read the rest).
+FRESH_SESSION_PROGRESS_CHARS = 4000
 
 # Authoritative correction hints for the output-submit repair rerun ({reason} is the concrete failure)
 SUBMIT_MISSING_HINT = (
@@ -2275,22 +2282,77 @@ class Engine:
                     previous_job_id: str | None = None
                     previous_provider: str | None = None
                     previous_reason: str | None = None
-                    for attempt_no, candidate in enumerate(candidates, start=1):
+                    # The attempt plan starts as the declared candidates; the one
+                    # fresh-native-session fallback (Issue #289) is appended at
+                    # runtime after a startup failure, so it never appears in
+                    # template validation (duplicate providers stay rejected there).
+                    attempt_plan: list[dict] = list(candidates)
+                    fresh_fallback_used = False
+                    for attempt_no, candidate in enumerate(attempt_plan, start=1):
                         provider = candidate["provider"]
                         agent_value = candidate.get("agent")
                         thought_value = candidate.get("thought_level")
                         model_value = candidate.get("model")
-                        # Continuation note (a switched attempt only): an independent English
-                        # text block appended after the original task and the attachments,
-                        # before the generic execution rules and the environment hint — the
-                        # original task stays the first block (baton's skill-token
-                        # translation). It names the previous provider / job / failure
-                        # reason and the concrete read-only query addresses, so this
-                        # candidate inspects podium's records and the workdir before
-                        # continuing; podium does not copy the previous attempt's history
-                        # into the prompt.
+                        # Continuation note (a switched or fallback attempt only): an
+                        # independent English text block appended after the original
+                        # task and the attachments, before the generic execution rules
+                        # and the environment hint — the original task stays the first
+                        # block (baton's skill-token translation). A provider switch
+                        # gets the continuation note (inspect records, do not repeat
+                        # completed actions); the fresh-native-session fallback gets
+                        # its own note (nothing ran before — start from the
+                        # beginning). podium does not copy the previous attempt's
+                        # history into the prompt.
                         attempt_blocks = base_prompt_blocks
-                        if previous_job_id is not None:
+                        if previous_job_id is not None and candidate.get("new_session"):
+                            # Fresh-native-session fallback prompt (Issue #289): the
+                            # new thread inherits no native context, so the prompt must
+                            # deliver the task context, not point at query addresses
+                            # alone. Two additions on top of the base blocks:
+                            # - the original requirement (text + attachment section)
+                            #   when the step does not already declare it as an input;
+                            # - the entry's saved progress: the latest non-empty output
+                            #   of this step's earlier attempts (bounded excerpt), so
+                            #   the fresh session knows what was already produced.
+                            fresh_extra_blocks: list[dict] = []
+                            if not selected_original_requirement:
+                                _src_turn, requirement_blocks = await _original_requirement_input()
+                                if requirement_blocks:
+                                    fresh_extra_blocks.append(
+                                        {
+                                            "type": "text",
+                                            "text": render_additional_input(
+                                                name=ORIGINAL_REQUIREMENT_ARTIFACT,
+                                                content=text_content(requirement_blocks),
+                                                prompt_title="Original Requirement",
+                                            ),
+                                        }
+                                    )
+                                    fresh_extra_blocks.extend(
+                                        attachment_hint_blocks(requirement_blocks)
+                                    )
+                            progress_text = ""
+                            for earlier in reversed(jobs):
+                                earlier_text = (
+                                    await self._job_response_text(turn_id, earlier["job_id"])
+                                ) or ""
+                                if earlier_text.strip():
+                                    progress_text = earlier_text.strip()[
+                                        :FRESH_SESSION_PROGRESS_CHARS
+                                    ]
+                                    break
+                            attempt_blocks = [
+                                *base_prompt_blocks,
+                                *fresh_extra_blocks,
+                                render_fresh_session_note(
+                                    previous_job_id=previous_job_id,
+                                    session_id=session_id,
+                                    turn_id=turn_id,
+                                    server_base_url=getattr(self._runner, "server_base_url", ""),
+                                    progress_text=progress_text or None,
+                                ),
+                            ]
+                        elif previous_job_id is not None:
                             attempt_blocks = [
                                 *base_prompt_blocks,
                                 render_continuation_note(
@@ -2391,6 +2453,10 @@ class Engine:
                             job_id=job_id,
                             job_provider=provider,
                             conversation=conversation,
+                            # The fresh-native-session fallback attempt (Issue #289):
+                            # spawn argv carries --new-session=true so baton starts a
+                            # new native session instead of resuming the failed one
+                            new_session=bool(candidate.get("new_session")),
                             orchestration=handle,
                             # The dispatch record hides the injected server
                             # address (the environment hint / the continuation
@@ -2451,6 +2517,49 @@ class Engine:
                             break
                         if status not in ("failed", "error", "incomplete"):
                             break
+                        # ---- the one fresh-native-session fallback (Issue #289) ----
+                        # A failure to resume the stored native session (nothing
+                        # ever executed: session_started never arrived, the terminal
+                        # state is one of the two establishment-failure shapes, and
+                        # a stored binding existed for this step's conversation) gets
+                        # exactly one same-provider retry in a brand-new native
+                        # session, inserted as the next attempt of this entry. The
+                        # normal switch guards above have already ruled out a user
+                        # cancel, the turn/step deadline and a human-request
+                        # terminate; the step deadline carries over, so the retry
+                        # never resets the entry's time budget. Only the first such
+                        # failure in an entry qualifies — a fallback that fails again
+                        # ends the entry by the normal rules.
+                        if not fresh_fallback_used and startup_failure_signature(
+                            status=status,
+                            error_code=(job_row or {}).get("error_code"),
+                            exit_code=(job_row or {}).get("exit_code"),
+                            session_started=jctx.session_started.is_set(),
+                            resumed_native_session=(
+                                await self._store.get_binding(
+                                    session_id, provider, conversation or "main"
+                                )
+                                is not None
+                            ),
+                            # baton 采集的 stdout 失败原因：报告确认的两类恢复
+                            # 失败形态按稳定标记识别（quota / 登录等显式建立
+                            # 失败不带标记，不触发备用尝试）
+                            failure_message=(job_row or {}).get("error_message"),
+                        ):
+                            fresh_fallback_used = True
+                            # Inserted immediately after the failed attempt (not
+                            # appended): the flow agreed for Issue #289 is that a
+                            # startup failure of one provider is retried once in a
+                            # fresh session of the SAME provider before any other
+                            # candidate takes over.
+                            attempt_plan.insert(attempt_no, {**candidate, "new_session": True})
+                            logger.info(
+                                "step %s: startup failure on job %s, scheduling one "
+                                "fresh-native-session retry with provider %s",
+                                current_step,
+                                job_id,
+                                provider,
+                            )
                         reason_text = (
                             ((job_row or {}).get("error_message") or "").strip()[:200]
                             or (job_row or {}).get("error_code")

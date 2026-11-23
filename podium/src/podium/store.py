@@ -2230,6 +2230,43 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def get_previous_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
+        """The session's most recent turn other than the given one (Issue #289).
+
+        The fresh-native-session fallback of a simple turn reads the previous
+        turn's input and result as the task context: a continuation input like
+        "again" alone cannot drive a brand-new agent session. None when the
+        given turn is the session's first.
+        """
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? AND turn_id != ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id, turn_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def get_previous_turn_with_result(
+        self, session_id: str, turn_id: str
+    ) -> dict[str, Any] | None:
+        """The session's most recent earlier turn that produced a result (Issue #289).
+
+        "Produced a result" = a non-empty response_text. The fallback's saved
+        progress must come from the latest turn that actually completed: an
+        intermediate turn that itself died during startup has no result to
+        give (the confirmed failure episode: a finished turn, then a
+        startup-failed turn, then a continuation "again" — the fresh session
+        needs the finished turn's result, not the failed one's absence).
+        """
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? AND turn_id != ?"
+            " AND response_text IS NOT NULL AND TRIM(response_text) != ''"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id, turn_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
     async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
         """The turn's waiting_human job (the in-flight wait of a human confirmation node; None when absent)."""
         async with self._conn.execute(

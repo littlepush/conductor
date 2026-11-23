@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// The template editor (web S3.3 in native form): a full-screen page with
-/// its own top bar (back, name, VALIDATE, SAVE), the outline pane on the
-/// left (template level, steps, END/FAILED targets) and the inspector pane
-/// on the right. Selecting an object on the left edits it on the right —
-/// the same operational relationship as the web canvas and inspector.
+/// The template editor (settings/07–15 of the 2026-11 boards): the outline
+/// pane on the left (template level, then the steps), the inspector on the
+/// right, the footer bar with Delete / Validate / Save, and the conflict
+/// banners. Validate and save call the server's own endpoints — the client
+/// repeats no validation rule; a failed call keeps the whole document
+/// (design §4.3).
 struct TemplateEditorView: View {
     @ObservedObject var manager: ConnectionManager
     @StateObject private var model: TemplateEditorModel
@@ -17,7 +18,10 @@ struct TemplateEditorView: View {
     }
 
     @State private var selection: Selection = .template
-    /// Raised from Back when the template has unsaved edits (design: a
+    /// The in-editor delete confirmation page (settings/15); it replaces
+    /// the content until closed.
+    @State private var showingDeleteConfirmation = false
+    /// Raised from Close when the template has unsaved edits (design: a
     /// close with unsaved input asks first).
     @State private var confirmingDiscard = false
 
@@ -39,21 +43,20 @@ struct TemplateEditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            Divider()
-            HStack(spacing: 0) {
-                outline
-                Divider()
-                inspector
+        ZStack {
+            editorContent
+            if showingDeleteConfirmation {
+                deleteConfirmation
+                    .background(palette.color(.bgBase).ignoresSafeArea())
+                    .zIndex(2)
             }
-            statusBar
         }
-        .background(Color(.systemBackground))
+        .background(palette.color(.bgBase))
         // Unsaved edits must leave only through the confirmed paths: while
-        // the template is dirty the sheet's swipe-down dismissal is off, so
-        // the gesture cannot skip the discard confirmation.
-        .interactiveDismissDisabled(model.isDirty)
+        // the template is dirty — or an editor still holds unwritable
+        // text — the sheet's swipe-down dismissal is off, so the gesture
+        // cannot skip the discard confirmation.
+        .interactiveDismissDisabled(model.isDirty || !model.invalidPendingEditors.isEmpty || showingDeleteConfirmation)
         .confirmationDialog(
             "Discard changes to “\(model.draftName)”?",
             isPresented: $confirmingDiscard,
@@ -64,142 +67,137 @@ struct TemplateEditorView: View {
             }
             Button("Keep editing", role: .cancel) {}
         } message: {
-            Text("The template has not been saved. Closing now loses the edits.")
+            Text(model.invalidPendingEditors.isEmpty
+                ? "The template has not been saved. Closing now loses the edits."
+                : "The template has unsaved edits and an editor holds text that is not valid JSON. Closing now loses both.")
+        }
+        .onDisappear {
+            // The editor dismisses without deallocating instantly in some
+            // flows; cancel nothing here — all editor calls are short and
+            // idempotent by request id.
         }
     }
 
-    /// The editor's own close path: unsaved edits ask for confirmation
-    /// first; a clean editor (or a saved one) closes directly.
+    @Environment(\.skinPalette) private var palette
+
+    private var editorContent: some View {
+        VStack(spacing: 0) {
+            header
+            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+            HStack(spacing: 0) {
+                outline
+                Rectangle().fill(palette.color(.borderSubtle)).frame(width: 1)
+                inspector
+            }
+            banners
+            footer
+        }
+    }
+
+    /// The editor's close path: unsaved edits — including an editor still
+    /// holding unwritable text — ask for confirmation first; a clean editor
+    /// (or a saved one) closes directly.
     private func closeEditor() {
-        if model.isDirty {
+        if model.isDirty || !model.invalidPendingEditors.isEmpty {
             confirmingDiscard = true
         } else {
             onDone()
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button {
-                closeEditor()
-            } label: {
-                Label("Back", systemImage: "chevron.left")
-                    .font(.footnote)
-            }
-            .buttonStyle(.plain)
-            Text("TEMPLATES / \(model.draftName)")
-                .font(.system(size: 10.5, design: .monospaced))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
-                .lineLimit(1)
-            if model.isDirty {
-                Text("edited")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
+    // MARK: - Header (settings/07 top)
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings / Templates")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+                HStack(spacing: 8) {
+                    Text(model.draftName.isEmpty ? "(unnamed)" : model.draftName)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(palette.color(.textPrimary))
+                        .lineLimit(1)
+                    if model.isDirty {
+                        Circle()
+                            .fill(palette.color(.accent))
+                            .frame(width: 8, height: 8)
+                            .accessibilityLabel("Unsaved changes")
+                    }
+                }
             }
             Spacer()
-            Button {
-                Task { await model.validate() }
-            } label: {
-                Label(model.validationRunning ? "VALIDATING…" : "VALIDATE", systemImage: "checkmark.shield")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+            GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close editor") {
+                closeEditor()
             }
-            .buttonStyle(.bordered)
-            .disabled(model.validationRunning)
-            Button {
-                Task {
-                    let saved = await model.save()
-                    if saved {
-                        onDone()
-                    }
-                }
-            } label: {
-                Label(model.saveRunning ? "SAVING…" : "SAVE", systemImage: "square.and.arrow.down")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.saveRunning)
-            .keyboardShortcut(.return, modifiers: .command)
         }
-        .padding(.horizontal, 12)
-        .frame(height: PadShellMetrics.topBarHeight)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
     }
 
-    // MARK: - Outline (left pane)
+    // MARK: - Outline pane (left)
 
     private var outline: some View {
-        List {
-            Section("Template") {
-                outlineRow(.template) {
-                    Text(model.draftName.isEmpty ? "(unnamed)" : model.draftName)
-                        .font(.subheadline.weight(.medium))
-                    Text("entry: \(model.entryStep ?? "—")")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                ForEach(model.steps, id: \.id) { step in
-                    outlineRow(.step(step.id)) {
-                        Text(step.id)
-                            .font(.subheadline.weight(.medium))
-                        Text(stepSummary(step.value))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Outline")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(palette.color(.textPrimary))
+                        .padding(.horizontal, 14)
+                        .padding(.top, 14)
+                        .padding(.bottom, 8)
+                    outlineRow(.template, label: "Template")
+                    ForEach(model.steps, id: \.id) { step in
+                        outlineRow(.step(step.id), label: step.id)
                     }
                 }
-                Button {
-                    model.addStep()
-                } label: {
-                    Label("Add step", systemImage: "plus")
-                        .font(.footnote)
-                }
-                .buttonStyle(.plain)
-            } header: {
-                Text("Steps")
             }
+            GlassPillButton(title: "Add step", systemImage: "plus") {
+                model.addStep()
+            }
+            .frame(maxWidth: .infinity)
+            .padding(14)
         }
-        .listStyle(.sidebar)
-        .frame(width: 260)
+        .frame(width: 250)
+        .background(palette.color(.bgPanel))
     }
 
-    private func outlineRow(_ candidate: Selection, @ViewBuilder label: () -> some View) -> some View {
-        Button {
+    private func outlineRow(_ candidate: Selection, label: String) -> some View {
+        let selected = selection == candidate
+        return Button {
             selection = candidate
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    label()
-                }
+            HStack(spacing: 10) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .frame(width: 18)
+                Text(label)
+                    .font(.system(size: 13.5, weight: selected ? .semibold : .regular, design: .monospaced))
+                    .foregroundStyle(palette.color(.textPrimary))
+                    .lineLimit(1)
                 Spacer()
-                if selection == candidate {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(Color.accentColor)
-                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(palette.color(.textDim))
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(selected ? palette.color(.bgElevated) : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(candidate == .template ? "Template level" : "Step \(label)")
     }
 
-    private func stepSummary(_ step: JSONValue) -> String {
-        let type = step.objectValue?["type"]?.stringValue ?? "agent"
-        let provider = step.objectValue?["provider"]?.stringValue
-            ?? step.objectValue?["providers"]?.arrayValue?.compactMap { $0.objectValue?["provider"]?.stringValue }
-                .joined(separator: " → ")
-        let rules = step.objectValue?["routing"]?.arrayValue?.count ?? 0
-        return "\(type)\(provider.map { " · \($0)" } ?? "") · \(rules) rule\(rules == 1 ? "" : "s")"
-    }
+    // MARK: - Inspector (right)
 
-    // MARK: - Inspector (right pane)
-
-    @ViewBuilder
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -211,163 +209,279 @@ struct TemplateEditorView: View {
                         StepInspector(model: model, stepID: stepID)
                     } else {
                         Text("This step was removed.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
             }
-            .padding(20)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    // MARK: - Status bar
+    // MARK: - Banners (settings/14 + conflicts)
 
-    private var statusBar: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Divider()
-            if model.changedExternally {
-                Label(
-                    "The template changed on the server. Keep editing, or close and reopen it from the list.",
-                    systemImage: "exclamationmark.triangle"
+    @ViewBuilder
+    private var banners: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.invalidPendingEditors.isEmpty {
+                GlassErrorBanner(
+                    title: "An editor holds text that is not valid JSON.",
+                    detail: "Fix or clear the highlighted editor before saving. Your text is kept until then."
                 )
-                .font(.footnote)
-                .foregroundStyle(.orange)
+            }
+            if model.changedExternally {
+                VStack(alignment: .leading, spacing: 8) {
+                    GlassErrorBanner(
+                        title: "This template changed on the server while you were editing.",
+                        detail: "Your edits are kept. Reload to replace them with the server's current content, or close without saving."
+                    )
+                    HStack {
+                        GlassPillButton(title: "Reload from server", systemImage: "arrow.clockwise") {
+                            Task { await model.reloadFromServer() }
+                        }
+                        Spacer()
+                    }
+                }
             } else if let failure = model.saveFailure {
-                Label(failure, systemImage: "xmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                GlassErrorBanner(title: failure)
+            }
+            if !model.inUseReferences.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Referenced by")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.color(.textPrimary))
+                    ForEach(model.inUseReferences, id: \.self) { line in
+                        Text(line)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(palette.color(.textSecondary))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(GlassCardBackground(palette: palette))
             }
             if let validation = model.validation {
                 if !validation.errors.isEmpty {
-                    ForEach(validation.errors, id: \.self) { message in
-                        Label(message, systemImage: "xmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                    GlassErrorBanner(
+                        title: "Validation found \(validation.errors.count) problem\(validation.errors.count == 1 ? "" : "s")",
+                        detail: validation.errors.joined(separator: " · ")
+                    )
+                } else if !model.validationRunning {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.color(.ok))
+                        Text("Validation passed — the template can be saved.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
-                } else {
-                    Label("Validation passed — the body can be saved.", systemImage: "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.green)
                 }
                 ForEach(validation.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                    GlassErrorBanner(title: warning)
+                }
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - Footer bar (settings/07 bottom)
+
+    private var footer: some View {
+        HStack {
+            GlassPillButton(title: "Delete template", systemImage: "trash", role: .destructive) {
+                showingDeleteConfirmation = true
+            }
+            .disabled(!model.isPersisted)
+            Spacer()
+            HStack(spacing: 10) {
+                GlassPillButton(
+                    title: model.validationRunning ? "Validating…" : "Validate",
+                    systemImage: "checkmark",
+                    isLoading: model.validationRunning
+                ) {
+                    Task { await model.validate() }
+                }
+                GlassPillButton(
+                    title: "Save template",
+                    systemImage: "square.and.arrow.down",
+                    isLoading: model.saveRunning
+                ) {
+                    Task {
+                        let saved = await model.save()
+                        if saved {
+                            onDone()
+                        }
+                    }
+                }
+                .disabled(model.saveRunning || !model.invalidPendingEditors.isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(palette.color(.bgPanel))
+    }
+
+    // MARK: - Delete confirmation (settings/15)
+
+    private var deleteConfirmation: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings / Templates")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+                Text("Delete template")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(palette.color(.textPrimary))
+            }
+            Text("Delete \(model.draftName)?")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(palette.color(.textPrimary))
+                .padding(.top, 16)
+            Text("Deleting this template removes it from the server. Existing session history stays available.")
+                .font(.system(size: 14))
+                .foregroundStyle(palette.color(.textSecondary))
+            if model.changedExternally {
+                GlassErrorBanner(
+                    title: "The template changed on the server.",
+                    detail: "Reload from the editor before deleting, so the delete compares against the current content."
+                )
+            }
+            if let failure = model.saveFailure {
+                GlassErrorBanner(title: failure)
+            }
+            if !model.inUseReferences.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("The template is still referenced:")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.color(.textPrimary))
+                    ForEach(model.inUseReferences, id: \.self) { line in
+                        Text(line)
+                            .font(.system(size: 12.5, design: .monospaced))
+                            .foregroundStyle(palette.color(.textSecondary))
+                    }
                 }
             }
             HStack {
-                Text("\(model.steps.count) steps · \(ruleCount) rules")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
                 Spacer()
-                if let originalName = model.originalName {
-                    Text("editing \(originalName)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("new template")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Cancel delete") {
+                    showingDeleteConfirmation = false
+                }
+                GlassPillButton(
+                    title: "Delete template",
+                    systemImage: "trash",
+                    role: .destructive,
+                    isLoading: model.saveRunning
+                ) {
+                    Task {
+                        let deleted = await model.deleteTemplate()
+                        if deleted {
+                            onDone()
+                        }
+                    }
                 }
             }
+            .padding(.top, 8)
+            Spacer()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground))
-    }
-
-    private var ruleCount: Int {
-        model.steps.reduce(0) { count, step in
-            count + (step.value.objectValue?["routing"]?.arrayValue?.count ?? 0)
-        }
+        .padding(24)
     }
 }
 
-/// The template-level inspector: name, entry, the turn limits and the
-/// abnormal-exit policy (templates.md §2.1).
+/// The template-level inspector: name, entry step, restart policy and the
+/// remaining turn-level limits (templates.md §2.1). The boards' template
+/// form shows the name, entry and policy fields; the limit fields follow
+/// the protocol, which has no description or iteration field.
 struct TemplateInspector: View {
     @ObservedObject var model: TemplateEditorModel
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Template level")
-                .font(.subheadline.weight(.semibold))
-            LabeledField("Name") {
-                TextField("Template name", text: $model.draftName)
-                    .textFieldStyle(.roundedBorder)
-            }
-            LabeledField("Entry step") {
-                Picker("Entry", selection: Binding(
-                    get: { model.entryStep ?? "" },
-                    set: { model.setTemplateField("entry", to: .string($0)) }
-                )) {
-                    ForEach(model.steps, id: \.id) { step in
-                        Text(step.id).tag(step.id)
-                    }
-                }
-                .frame(width: 220, alignment: .leading)
-            }
-            LabeledField("Final reply artifact") {
-                TextField("artifact key (optional)", text: Binding(
-                    get: {
-                        model.body.objectValue?["final_response"]?.objectValue?["artifact"]?.stringValue ?? ""
-                    },
-                    set: { text in
-                        if text.isEmpty {
-                            model.setTemplateField("final_response", to: nil)
-                        } else {
-                            model.setTemplateField("final_response", to: .object(["artifact": .string(text)]))
+        VStack(alignment: .leading, spacing: 16) {
+            GlassTextField(title: "Template name", text: $model.draftName)
+            HStack(alignment: .top, spacing: 16) {
+                GlassField(title: "Entry step") {
+                    Picker("Entry", selection: Binding(
+                        get: { model.entryStep ?? "" },
+                        set: { model.setTemplateField("entry", to: .string($0)) }
+                    )) {
+                        ForEach(model.steps, id: \.id) { step in
+                            Text(step.id).tag(step.id)
                         }
                     }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 260)
-            }
-            LabeledField("Timeout seconds") {
-                NumberField(
-                    text: model.templateNumber("timeout_seconds").map { String(format: "%g", $0) } ?? "",
-                    onCommit: { model.setTemplateNumber("timeout_seconds", fromText: $0) }
-                )
-            }
-            LabeledField("Max parallel jobs") {
-                NumberField(
-                    text: model.templateNumber("max_parallel").map { String(format: "%g", $0) } ?? "",
-                    onCommit: { model.setTemplateNumber("max_parallel", fromText: $0) }
-                )
-            }
-            LabeledField("On abnormal exit") {
-                Picker("Policy", selection: Binding(
-                    get: { model.templateField("on_abnormal_exit") ?? "restart" },
-                    set: { model.setTemplateField("on_abnormal_exit", to: .string($0)) }
-                )) {
-                    Text("restart").tag("restart")
-                    Text("resume").tag("resume")
+                    .labelsHidden()
                 }
-                .frame(width: 220, alignment: .leading)
+                GlassField(title: "Restart policy") {
+                    Picker("Policy", selection: Binding(
+                        get: { model.templateField("on_abnormal_exit") ?? "restart" },
+                        set: { model.setTemplateField("on_abnormal_exit", to: .string($0)) }
+                    )) {
+                        Text("Restart").tag("restart")
+                        Text("Resume").tag("resume")
+                    }
+                    .labelsHidden()
+                }
             }
-            LabeledField("Max resume depth") {
-                NumberField(
-                    text: model.templateNumber("max_resume_depth").map { String(format: "%g", $0) } ?? "",
-                    onCommit: { model.setTemplateNumber("max_resume_depth", fromText: $0) }
+            HStack(alignment: .top, spacing: 16) {
+                GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-timeout_seconds",
+                    title: "Timeout seconds",
+                    text: model.templateNumber("timeout_seconds").map { String(format: "%g", $0) } ?? ""
                 )
+                GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-max_parallel",
+                    title: "Max parallel jobs",
+                    text: model.templateNumber("max_parallel").map { String(format: "%g", $0) } ?? ""
+                )
+            }
+            HStack(alignment: .top, spacing: 16) {
+                GlassNumberField(
+                    model: model,
+                    validityKey: "num-template-max_resume_depth",
+                    title: "Max resume depth",
+                    text: model.templateNumber("max_resume_depth").map { String(format: "%g", $0) } ?? ""
+                )
+                GlassField(title: "Final reply artifact") {
+                    TextField("artifact key (optional)", text: Binding(
+                        get: {
+                            model.body.objectValue?["final_response"]?.objectValue?["artifact"]?.stringValue ?? ""
+                        },
+                        set: { text in
+                            if text.isEmpty {
+                                model.setTemplateField("final_response", to: nil)
+                            } else {
+                                model.setTemplateField("final_response", to: .object(["artifact": .string(text)]))
+                            }
+                        }
+                    ))
+                    .textFieldStyle(.plain)
+                }
             }
             declaredInputs
         }
     }
 
-    /// Template-declared input names for sub_template callers.
+    /// Template-declared input names for sub_template callers
+    /// (templates.md §2.1 `inputs`).
     private var declaredInputs: some View {
         let names = model.body.objectValue?["inputs"]?.arrayValue?.compactMap { $0.stringValue } ?? []
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Declared inputs (for sub_template callers)")
-                .font(.caption.weight(.semibold))
+        return VStack(alignment: .leading, spacing: 10) {
+            GlassSectionHeader(title: "Declared inputs")
             ForEach(names, id: \.self) { name in
-                HStack {
-                    Text(name).font(.caption.monospaced())
+                HStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.textSecondary))
+                    Text(name)
+                        .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.color(.textPrimary))
                     Spacer()
-                    Button(role: .destructive) {
+                    Button {
                         model.setTemplateField(
                             "inputs",
                             to: names.filter { $0 != name }.isEmpty
@@ -376,12 +490,16 @@ struct TemplateInspector: View {
                         )
                     } label: {
                         Image(systemName: "minus.circle")
+                            .foregroundStyle(palette.color(.err))
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove input \(name)")
                 }
+                .padding(.vertical, 4)
             }
             AddDeclaredInput(model: model, existing: names)
         }
+        .padding(.top, 12)
     }
 }
 
@@ -391,94 +509,100 @@ private struct AddDeclaredInput: View {
     @State private var typed = ""
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             TextField("new input name", text: $typed)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced())
-                .frame(width: 180)
-            Button("Add") {
+                .font(.system(size: 13.5, design: .monospaced))
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.color(.bgInset))
+                )
+                .frame(width: 240)
+            GlassPillButton(title: "Add input", systemImage: "plus") {
                 let name = typed.trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { return }
                 model.setTemplateField("inputs", to: .array((existing + [name]).map { .string($0) }))
                 typed = ""
             }
-            .buttonStyle(.borderless)
             .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
+
+    @Environment(\.skinPalette) private var palette
 }
 
-/// One labeled inspector row: caption left, editor right.
-struct LabeledField<Content: View>: View {
+/// A numeric field in the Glass container. The text lives in the model's
+/// pending store under the field's key (it survives tab and step
+/// switches): writable text commits as it is typed, unparsable text
+/// blocks Save and Close until fixed.
+struct GlassNumberField: View {
+    @ObservedObject var model: TemplateEditorModel
+    /// This field's identity in the model's pending store.
+    let validityKey: String
     let title: String
-    @ViewBuilder let content: () -> Content
+    /// The value shown when no pending draft exists for the field.
+    let fallbackText: String
 
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) {
+    init(
+        model: TemplateEditorModel,
+        validityKey: String,
+        title: String,
+        text: String
+    ) {
+        self.model = model
+        self.validityKey = validityKey
         self.title = title
-        self.content = content
+        self.fallbackText = text
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .frame(width: 170, alignment: .leading)
-            content()
+        GlassField(title: title) {
+            TextField(
+                "—",
+                text: Binding(
+                    get: { model.pendingEditorText(for: validityKey) ?? fallbackText },
+                    set: { model.setPendingEditorText(validityKey, $0) }
+                )
+            )
+            .font(.system(size: 14, design: .monospaced))
+            .textFieldStyle(.plain)
         }
     }
 }
 
-/// A numeric field that commits on submit or focus loss; a non-numeric edit
-/// never changes the document (the model keeps the previous value).
-struct NumberField: View {
-    @State var text: String
-    let onCommit: (String) -> Void
-
-    var body: some View {
-        TextField("—", text: $text)
-            .textFieldStyle(.roundedBorder)
-            .frame(width: 120)
-            .font(.system(.footnote, design: .monospaced))
-            .onSubmit { onCommit(text) }
-    }
-}
-
-/// The step inspector: BASIC / I/O / TRANSITION / ADVANCED tabs (web's
-/// BASIC / I/O / ADVANCED plus the transition panel).
+/// The step inspector: Basic / I/O / Transition / Advanced tabs
+/// (settings/09–13). Every tab edits the same wire fields the protocol
+/// defines; the server owns all validation.
 struct StepInspector: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
 
-    enum Tab: String, CaseIterable {
-        case basic = "BASIC"
+    enum Tab: String, CaseIterable, Identifiable {
+        case basic = "Basic"
         case io = "I/O"
-        case transition = "TRANSITION"
-        case advanced = "ADVANCED"
+        case transition = "Transition"
+        case advanced = "Advanced"
+
+        var id: String { rawValue }
     }
 
     @State private var tab: Tab = .basic
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Text("Step “\(stepID)”")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button(role: .destructive) {
-                    model.removeStep(stepID)
-                } label: {
-                    Label("Delete step", systemImage: "trash")
-                        .font(.footnote)
-                }
-                .buttonStyle(.bordered)
-            }
-            Picker("Section", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { candidate in
-                    Text(candidate.rawValue).tag(candidate)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 480, alignment: .leading)
+        VStack(alignment: .leading, spacing: 16) {
+            Text(stepID)
+                .font(.system(size: 17, weight: .semibold, design: .monospaced))
+                .foregroundStyle(palette.color(.textPrimary))
+            GlassSegmentedControl(
+                options: Tab.allCases,
+                title: { $0.rawValue },
+                selection: $tab
+            )
+            .frame(maxWidth: 560)
             switch tab {
             case .basic: basic
             case .io: io
@@ -488,123 +612,134 @@ struct StepInspector: View {
         }
     }
 
-    // MARK: BASIC
+    // MARK: Basic (settings/09)
 
     private var basic: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            LabeledField("Type") {
-                Picker("Type", selection: Binding(
-                    get: { model.stepField(stepID, "type") ?? "agent" },
-                    set: { model.setStepField(stepID, "type", to: .string($0)) }
-                )) {
-                    ForEach(["agent", "human", "loop_count_detector", "for_each", "sub_template", "auto_reply"], id: \.self) {
-                        Text($0).tag($0)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 16) {
+                GlassField(title: "Step type") {
+                    Picker("Type", selection: Binding(
+                        get: { model.stepField(stepID, "type") ?? "agent" },
+                        set: { model.setStepField(stepID, "type", to: .string($0)) }
+                    )) {
+                        ForEach(["agent", "human", "loop_count_detector", "for_each", "sub_template", "auto_reply"], id: \.self) {
+                            Text($0).tag($0)
+                        }
                     }
+                    .labelsHidden()
                 }
-                .frame(width: 220, alignment: .leading)
+                GlassField(title: "Provider", monospaced: true) {
+                    TextField("provider", text: Binding(
+                        get: { model.stepField(stepID, "provider") ?? "" },
+                        set: { model.setStepField(stepID, "provider", to: $0.isEmpty ? nil : .string($0)) }
+                    ))
+                    .textFieldStyle(.plain)
+                }
             }
-            LabeledField("Instruction (config)") {
-                TextEditor(text: Binding(
+            HStack(alignment: .top, spacing: 16) {
+                GlassField(title: "Agent") {
+                    TextField("agent id (optional)", text: Binding(
+                        get: { model.stepField(stepID, "agent") ?? "" },
+                        set: { model.setStepField(stepID, "agent", to: $0.isEmpty ? nil : .string($0)) }
+                    ))
+                    .textFieldStyle(.plain)
+                }
+                GlassField(title: "Model") {
+                    TextField("Provider default", text: Binding(
+                        get: { model.stepField(stepID, "model") ?? "" },
+                        set: { model.setStepField(stepID, "model", to: $0.isEmpty ? nil : .string($0)) }
+                    ))
+                    .textFieldStyle(.plain)
+                }
+            }
+            HStack(alignment: .top, spacing: 16) {
+                GlassField(title: "Thought level") {
+                    Picker("Thought level", selection: Binding(
+                        get: { model.stepField(stepID, "thought_level") ?? "" },
+                        set: { model.setStepField(stepID, "thought_level", to: $0.isEmpty ? nil : .string($0)) }
+                    )) {
+                        Text("Default").tag("")
+                        Text("low").tag("low")
+                        Text("medium").tag("medium")
+                        Text("High").tag("high")
+                    }
+                    .labelsHidden()
+                }
+                GlassField(title: "Workdir", monospaced: true) {
+                    TextField("workdir (optional)", text: Binding(
+                        get: { model.stepField(stepID, "workdir") ?? "" },
+                        set: { model.setStepField(stepID, "workdir", to: $0.isEmpty ? nil : .string($0)) }
+                    ))
+                    .textFieldStyle(.plain)
+                }
+            }
+            HStack(alignment: .top, spacing: 16) {
+                GlassNumberField(
+                    model: model,
+                    validityKey: "num-step-\(stepID)-timeout_seconds",
+                    title: "Timeout seconds",
+                    text: model.stepNumber(stepID, "timeout_seconds").map { String(format: "%g", $0) } ?? ""
+                )
+                GlassField(title: "On human request") {
+                    Picker("Policy", selection: Binding(
+                        get: { model.stepField(stepID, "on_human_request") ?? "pause" },
+                        set: { model.setStepField(stepID, "on_human_request", to: .string($0)) }
+                    )) {
+                        Text("Pause").tag("pause")
+                        Text("Terminate").tag("terminate")
+                    }
+                    .labelsHidden()
+                }
+            }
+            GlassField(title: "Configuration") {
+                TextField("Step instruction", text: Binding(
                     get: { model.stepField(stepID, "config") ?? "" },
                     set: { model.setStepField(stepID, "config", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .font(.system(.footnote, design: .monospaced))
-                .frame(minHeight: 100)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                .frame(maxWidth: 520)
-            }
-            LabeledField("Provider") {
-                TextField("provider", text: Binding(
-                    get: { model.stepField(stepID, "provider") ?? "" },
-                    set: { model.setStepField(stepID, "provider", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-            }
-            LabeledField("Agent") {
-                TextField("agent id (optional)", text: Binding(
-                    get: { model.stepField(stepID, "agent") ?? "" },
-                    set: { model.setStepField(stepID, "agent", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-            }
-            LabeledField("Model") {
-                TextField("model (optional)", text: Binding(
-                    get: { model.stepField(stepID, "model") ?? "" },
-                    set: { model.setStepField(stepID, "model", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-            }
-            LabeledField("Thought level") {
-                TextField("thought level (optional)", text: Binding(
-                    get: { model.stepField(stepID, "thought_level") ?? "" },
-                    set: { model.setStepField(stepID, "thought_level", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
-            }
-            LabeledField("Workdir") {
-                TextField("workdir (optional)", text: Binding(
-                    get: { model.stepField(stepID, "workdir") ?? "" },
-                    set: { model.setStepField(stepID, "workdir", to: $0.isEmpty ? nil : .string($0)) }
-                ))
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 360)
-            }
-            LabeledField("Timeout seconds") {
-                NumberField(
-                    text: model.stepNumber(stepID, "timeout_seconds").map { String(format: "%g", $0) } ?? "",
-                    onCommit: { model.setStepNumber(stepID, "timeout_seconds", fromText: $0) }
-                )
-            }
-            LabeledField("On human request") {
-                Picker("Policy", selection: Binding(
-                    get: { model.stepField(stepID, "on_human_request") ?? "pause" },
-                    set: { model.setStepField(stepID, "on_human_request", to: .string($0)) }
-                )) {
-                    Text("pause").tag("pause")
-                    Text("terminate").tag("terminate")
-                }
-                .frame(width: 220, alignment: .leading)
+                ), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(3...8)
             }
         }
     }
 
-    // MARK: I/O
+    // MARK: I/O (settings/10)
 
     private var io: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Additional inputs (read artifacts in this order)")
-                .font(.caption.weight(.semibold))
-            let inputs = model.extraInputs(stepID)
-            ForEach(inputs, id: \.self) { key in
-                HStack(spacing: 10) {
-                    Text(key)
-                        .font(.caption.monospaced())
-                        .frame(width: 220, alignment: .leading)
-                    TextField("title (optional)", text: Binding(
-                        get: { model.extraInputTitle(stepID, key: key) },
-                        set: { model.setExtraInputTitle(stepID, key: key, title: $0) }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 240)
-                    Button {
-                        var updated = inputs
-                        updated.removeAll { $0 == key }
-                        model.setExtraInputs(stepID, inputs: updated)
-                    } label: {
-                        Image(systemName: "minus.circle")
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                GlassSectionHeader(title: "Additional inputs")
+                let inputs = model.extraInputs(stepID)
+                ForEach(inputs, id: \.self) { key in
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.text")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.color(.textSecondary))
+                        Text(key)
+                            .font(.system(size: 13.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.color(.textPrimary))
+                        TextField("title (optional)", text: Binding(
+                            get: { model.extraInputTitle(stepID, key: key) },
+                            set: { model.setExtraInputTitle(stepID, key: key, title: $0) }
+                        ))
+                        .font(.system(size: 13))
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(palette.color(.textSecondary))
+                        Button {
+                            var updated = inputs
+                            updated.removeAll { $0 == key }
+                            model.setExtraInputs(stepID, inputs: updated)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundStyle(palette.color(.err))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove input \(key)")
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove input \(key)")
+                    .padding(.vertical, 4)
                 }
+                AddExtraInput(model: model, stepID: stepID, existing: inputs)
             }
-            AddExtraInput(model: model, stepID: stepID, existing: inputs)
-            LabeledField("step_response consume") {
+            GlassField(title: "Consume") {
                 Picker("Consume", selection: Binding(
                     get: {
                         model.step(stepID)?.objectValue?["step_response"]?.objectValue?["consume"]?.stringValue ?? "always"
@@ -617,21 +752,25 @@ struct StepInspector: View {
                         }
                     }
                 )) {
-                    Text("always").tag("always")
-                    Text("once").tag("once")
+                    Text("Always").tag("always")
+                    Text("Once").tag("once")
                 }
-                .frame(width: 220, alignment: .leading)
+                .labelsHidden()
             }
             OutputsEditor(model: model, stepID: stepID)
         }
     }
 
-    // MARK: TRANSITION
+    // MARK: Transition (settings/11)
 
     private var transition: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Routing rules (evaluated top to bottom)")
-                .font(.caption.weight(.semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                GlassSectionHeader(title: "Routing rules")
+                Text("Rules are evaluated in order.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
+            }
             let rules = model.routingRules(stepID)
             let targets = model.steps.map { $0.id } + ["end", "failed"]
             ForEach(rules.indices, id: \.self) { index in
@@ -642,31 +781,29 @@ struct StepInspector: View {
                     targets: targets
                 )
             }
-            Button {
+            GlassPillButton(title: "Add rule", systemImage: "plus") {
                 var updated = rules
                 updated.append(.object(["when": .bool(true), "to": targets.first.map { .string($0) } ?? .string("end")]))
                 model.setRoutingRules(stepID, rules: updated)
-            } label: {
-                Label("Add rule", systemImage: "plus")
-                    .font(.footnote)
             }
-            .buttonStyle(.bordered)
             if rules.isEmpty {
-                Text("No routing table — this step is terminal (web: no outgoing edges).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("No routing table — this step is terminal.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
     }
 
-    // MARK: ADVANCED
+    // MARK: Advanced (settings/12)
 
     private var advanced: some View {
         RawJSONStepEditor(model: model, stepID: stepID)
     }
 }
 
-/// One routing rule row: TO picker, WHEN raw JSON, CONTINUE toggle, delete.
+/// One routing rule row (settings/11): the destination picker and the
+/// condition line, plus the continue flag and delete. A failed condition
+/// parse keeps the previous value.
 struct RuleRow: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
@@ -674,15 +811,29 @@ struct RuleRow: View {
     let targets: [String]
 
     @State private var whenText: String = ""
-    @State private var loadedIndex: Int?
     @State private var parseFailed = false
 
+    /// The identity of this row's condition text in the model's pending
+    /// store — the text survives tab and step switches there.
+    private var validityKey: String { "rule-\(stepID)-\(index)" }
+
+    /// The rule's `continue` flag. The wire shape is a boolean
+    /// (templates.md §4.1); a string "true" from an older editor reads as
+    /// set too, so a saved rule never displays as off.
+    static func continueEnabled(_ rule: JSONValue?) -> Bool {
+        guard let flag = rule?.objectValue?["continue"] else { return false }
+        if case .bool(let value) = flag {
+            return value
+        }
+        return flag.stringValue == "true"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("#\(index + 1)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text("Rule \(index + 1) · Destination")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(palette.color(.textSecondary))
                 Picker("To", selection: Binding(
                     get: { model.routingRules(stepID)[safe: index]?.objectValue?["to"]?.stringValue ?? "end" },
                     set: { newValue in
@@ -697,13 +848,9 @@ struct RuleRow: View {
                         Text(target).tag(target)
                     }
                 }
-                .frame(width: 160, alignment: .leading)
-                Toggle("continue", isOn: Binding(
-                    get: {
-                        model.routingRules(stepID)[safe: index]?.objectValue?["continue"]?.stringValue == nil
-                            ? false
-                            : (model.routingRules(stepID)[safe: index]?.objectValue?["continue"]?.stringValue == "true")
-                    },
+                Spacer()
+                Toggle("Continue", isOn: Binding(
+                    get: { Self.continueEnabled(model.routingRules(stepID)[safe: index]) },
                     set: { enabled in
                         updateRule { rule in
                             var map = rule.objectValue ?? [:]
@@ -718,92 +865,67 @@ struct RuleRow: View {
                     }
                 ))
                 .toggleStyle(.switch)
-                .font(.caption)
-                Spacer()
-                Button(role: .destructive) {
-                    var rules = model.routingRules(stepID)
-                    guard index < rules.count else { return }
-                    rules.remove(at: index)
-                    model.setRoutingRules(stepID, rules: rules)
+                .font(.system(size: 12.5))
+                Button {
+                    model.deleteRoutingRule(stepID: stepID, index: index)
                 } label: {
                     Image(systemName: "trash")
+                        .foregroundStyle(palette.color(.err))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Delete rule \(index + 1)")
             }
-            HStack(spacing: 8) {
-                Text("WHEN")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+            GlassField(title: "Condition", monospaced: true) {
                 TextField("true | otherwise | [condition, …] (JSON)", text: $whenText)
-                    .font(.system(.caption, design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { applyWhen() }
-                Button("Apply") {
-                    applyWhen()
-                }
-                .buttonStyle(.borderless)
-                .disabled(parseFailed && whenText.isEmpty == false)
+                    .textFieldStyle(.plain)
+                    .onSubmit { storeCondition(showInlineError: true) }
             }
             if parseFailed {
                 Text("This is not valid JSON — the rule keeps its previous value.")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.color(.err))
             }
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .padding(12)
+        .background(GlassCardBackground(palette: palette))
         .onAppear {
             loadRule()
         }
         .onChange(of: index) { _ in
             loadRule()
         }
+        .onChange(of: whenText) { _ in
+            // Live commit: a valid condition reaches the rule as it is
+            // typed; an invalid draft stays in the box, is stored on the
+            // model and keeps the Save guard on.
+            storeCondition(showInlineError: false)
+        }
     }
 
     private func loadRule() {
         let rule = model.routingRules(stepID)[safe: index]
         let when = rule?.objectValue?["when"]
-        whenText = when == nil ? "" : TemplateEditorModel.prettyText(when!)
-        loadedIndex = index
+        // The pending draft (if any) belongs to this row's text.
+        whenText = model.pendingEditorText(for: validityKey)
+            ?? (when == nil ? "" : TemplateEditorModel.prettyText(when!))
         parseFailed = false
     }
 
-    private func applyWhen() {
-        let trimmed = whenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            // "otherwise" semantics: empty text clears an explicit when.
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map.removeValue(forKey: "when")
-                return .object(map)
-            }
+    /// Hands the condition text to the model. A writable text commits into
+    /// the rule immediately (the model clears the stored draft); an
+    /// unwritable text stays stored. `showInlineError` runs from the
+    /// explicit submit — live typing only feeds the shell's guard, without
+    /// flashing the error line at every keystroke.
+    private func storeCondition(showInlineError: Bool) {
+        model.setPendingEditorText(validityKey, whenText)
+        if showInlineError {
+            parseFailed = model.invalidPendingEditors.contains(validityKey)
+        } else if !model.invalidPendingEditors.contains(validityKey) {
             parseFailed = false
-            return
-        }
-        // Bare keywords pass through; anything else must parse as JSON.
-        if trimmed == "otherwise" || trimmed == "true" || trimmed == "false" {
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map["when"] = trimmed == "otherwise"
-                    ? .string("otherwise")
-                    : .bool(trimmed == "true")
-                return .object(map)
-            }
-            parseFailed = false
-            return
-        }
-        if let parsed = TemplateEditorModel.parseJSON(trimmed) {
-            updateRule { rule in
-                var map = rule.objectValue ?? [:]
-                map["when"] = parsed
-                return .object(map)
-            }
-            parseFailed = false
-        } else {
-            parseFailed = true
         }
     }
+
+    @Environment(\.skinPalette) private var palette
 
     private func updateRule(_ transform: @escaping (JSONValue) -> JSONValue) {
         var rules = model.routingRules(stepID)
@@ -826,19 +948,26 @@ struct AddExtraInput: View {
     let existing: [String]
     @State private var typed = ""
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             TextField("artifact key (e.g. prepare.step_response)", text: $typed)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced())
-                .frame(width: 280)
-            Button("Add input") {
+                .font(.system(size: 13.5, design: .monospaced))
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.color(.bgInset))
+                )
+                .frame(width: 300)
+            GlassPillButton(title: "Add input", systemImage: "plus") {
                 let key = typed.trimmingCharacters(in: .whitespaces)
                 guard !key.isEmpty else { return }
                 model.setExtraInputs(stepID, inputs: existing + [key])
                 typed = ""
             }
-            .buttonStyle(.bordered)
             .disabled(typed.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
@@ -846,120 +975,192 @@ struct AddExtraInput: View {
 
 /// The outputs list as a raw JSON editor with Apply — the entry shape
 /// (name / format / update_mode / consume) is the server's DSL, so the
-/// client edits the JSON and the server validates it.
+/// client edits the JSON and the server validates it. The text lives in
+/// the model's pending store (it survives tab and step switches); a save
+/// flushes it into the document, and text that cannot be written keeps
+/// the Save guard on.
 struct OutputsEditor: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
+
+    private let validityKey: String
+
+    init(model: TemplateEditorModel, stepID: String) {
+        self.model = model
+        self.stepID = stepID
+        self.validityKey = "outputs-\(stepID)"
+    }
+
     @State private var text = ""
     @State private var loaded = false
     @State private var parseFailed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            LabeledField("Outputs (JSON list)") {
-                TextEditor(text: $text)
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(minHeight: 90)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-                    .frame(width: 420, alignment: .leading)
-            }
-            HStack {
-                Button("Apply outputs") {
+        VStack(alignment: .leading, spacing: 10) {
+            GlassSectionHeader(title: "Outputs")
+            TextEditor(text: $text)
+                .font(.system(size: 12.5, design: .monospaced))
+                .frame(minHeight: 90)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.color(.bgInset))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+                )
+            HStack(spacing: 10) {
+                GlassPillButton(title: "Add output", systemImage: "plus") {
+                    // The helper extends the pending draft when one exists,
+                    // so the new entry shows up here instead of being
+                    // overwritten by it at the next flush.
+                    model.appendGeneratedOutput(stepID: stepID)
+                    load()
+                }
+                GlassPillButton(title: "Apply", systemImage: "checkmark") {
                     apply()
                 }
-                .buttonStyle(.bordered)
                 .disabled(!loaded)
                 if parseFailed {
                     Text("Not a valid JSON list — the previous outputs stay.")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.err))
                 }
             }
         }
         .onAppear {
             load()
+        }
+        .onChange(of: text) { _ in
+            // The text lands in the model's pending store: it survives
+            // tab switches, a save flushes it, and an unwritable text
+            // keeps the Save guard on.
+            model.setPendingEditorText(validityKey, text)
         }
     }
 
     private func load() {
         let outputs = model.step(stepID)?.objectValue?["outputs"] ?? .array([])
-        text = TemplateEditorModel.prettyText(outputs)
+        text = model.pendingEditorText(for: validityKey)
+            ?? TemplateEditorModel.prettyText(outputs)
         loaded = true
-        parseFailed = false
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
     }
 
     private func apply() {
-        guard let parsed = TemplateEditorModel.parseJSON(text) else {
-            parseFailed = true
-            return
-        }
-        if case .array = parsed {
-            model.setStepField(stepID, "outputs", to: parsed)
-            parseFailed = false
+        // The single-key flush: a writable text commits into the document,
+        // an unwritable one stays stored and shows the inline reason.
+        model.setPendingEditorText(validityKey, text)
+        model.flushPendingEditor(validityKey)
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
+        if !parseFailed {
             load()
-        } else {
-            parseFailed = true
         }
     }
+
+    @Environment(\.skinPalette) private var palette
 }
 
-/// The whole-step raw JSON editor (web ADVANCED tab's full expressiveness):
-/// parse failures keep the text; a successful apply refreshes the
-/// structured tabs.
+/// The whole-step raw JSON editor with the line-number gutter
+/// (settings/12): parse failures keep the text. The text lives in the
+/// model's pending store (it survives tab and step switches); a save
+/// flushes it into the document, and text that cannot be written keeps
+/// the Save guard on.
 struct RawJSONStepEditor: View {
     @ObservedObject var model: TemplateEditorModel
     let stepID: String
+
+    private let validityKey: String
+
+    init(model: TemplateEditorModel, stepID: String) {
+        self.model = model
+        self.stepID = stepID
+        self.validityKey = "raw-\(stepID)"
+    }
+
     @State private var text = ""
     @State private var loaded = false
     @State private var parseFailed = false
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Whole step as JSON")
-                .font(.caption.weight(.semibold))
-            TextEditor(text: $text)
-                .font(.system(.caption, design: .monospaced))
-                .frame(minHeight: 240)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            HStack {
-                Button("Apply") {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 0) {
+                // The static gutter: one number per line of the text.
+                VStack(alignment: .trailing, spacing: 2) {
+                    ForEach(0..<max(1, text.lineCount), id: \.self) { line in
+                        Text(String(line + 1))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(palette.color(.textDim))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 10)
+                .padding(.horizontal, 10)
+                .frame(width: 40)
+                .background(palette.color(.bgInset))
+                TextEditor(text: $text)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .frame(minHeight: 240)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+            )
+            HStack(spacing: 10) {
+                GlassPillButton(title: "Apply", systemImage: "checkmark") {
                     apply()
                 }
-                .buttonStyle(.borderedProminent)
                 .disabled(!loaded)
                 if parseFailed {
                     Text("Not valid JSON — the step keeps its previous value.")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.err))
                 }
             }
         }
         .onAppear {
             load()
         }
+        .onChange(of: text) { _ in
+            // The text lands in the model's pending store: it survives
+            // tab switches, a save flushes it, and an unwritable text
+            // keeps the Save guard on.
+            model.setPendingEditorText(validityKey, text)
+        }
     }
 
     private func load() {
         guard let step = model.step(stepID) else { return }
-        text = TemplateEditorModel.prettyText(step)
+        text = model.pendingEditorText(for: validityKey)
+            ?? TemplateEditorModel.prettyText(step)
         loaded = true
-        parseFailed = false
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
     }
 
     private func apply() {
-        guard let parsed = TemplateEditorModel.parseJSON(text),
-              case .object(let map) = parsed else {
-            parseFailed = true
-            return
+        // The single-key flush: a writable text commits into the document,
+        // an unwritable one stays stored and shows the inline reason.
+        model.setPendingEditorText(validityKey, text)
+        model.flushPendingEditor(validityKey)
+        parseFailed = model.invalidPendingEditors.contains(validityKey)
+        if !parseFailed {
+            load()
         }
-        guard var stepsMap = model.body.objectValue?["steps"]?.objectValue else { return }
-        stepsMap[stepID] = .object(map)
-        model.setTemplateField("steps", to: .object(stepsMap))
-        parseFailed = false
-        load()
+    }
+}
+
+private extension String {
+    /// The number of lines for the gutter (a trailing newline still opens
+    /// one line).
+    var lineCount: Int {
+        components(separatedBy: "\n").count
     }
 }

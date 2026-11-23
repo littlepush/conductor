@@ -6,7 +6,7 @@ metadata_collectors 字段声明通道名（有序，第一个是主通道，其
 退出码；其余是补充通道，失败降级为 warning），路由函数按声明顺序构建
 收集器实例（与 registry.build_provider 同构）。
 
-通道实现现状（七个通道）：
+通道实现现状（九个通道）：
     "acp"              AcpMetadataCollector（主通道：spawn agent 走 ACP 协议；
                        条目声明 auth_method 时建会话前先 authenticate）
     "opencode-server"  OpencodeServerCollector（opencode 补充通道：HTTP API 补 skills/agents）
@@ -16,6 +16,10 @@ metadata_collectors 字段声明通道名（有序，第一个是主通道，其
     "cursor-fs"        CursorFsCollector（cursor 补充通道：磁盘发现 skills，CLI 内置技能目录）
     "codex-rpc"        CodexRpcCollector（codex 主通道：model/list + skills/list，
                        单通道即主通道，models / 档位 / skills 同源）
+    "traex-acp"        TraexAcpCollector（traex 主通道：ACP 设置与命令，并按
+                       input hint 区分命令和已加载 skill）
+    "traex-models"     TraexModelsCollector（traex 补充通道：debug models
+                       精确补齐逐模型推理档位）
 """
 
 from __future__ import annotations
@@ -105,6 +109,14 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
         from baton.metadata.codex_rpc import CodexRpcCollector
 
         return CodexRpcCollector(entry)
+    if channel == "traex-acp":
+        from baton.metadata.traex_acp import TraexAcpCollector
+
+        return TraexAcpCollector(entry)
+    if channel == "traex-models":
+        from baton.metadata.traex_models import TraexModelsCollector
+
+        return TraexModelsCollector(entry)
     raise StartupCheckError(
         f"provider {entry.name} declares an unknown or unimplemented metadata "
         f"collection channel: {channel}"

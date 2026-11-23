@@ -28,10 +28,17 @@ final class ConnectionStore: ObservableObject {
         }
     }
 
-    /// On-disk shape of the store file.
+    /// On-disk shape of the store file. The selection key is spelled
+    /// `activeConnectionID` on disk, matching the design's local field
+    /// table (§6.1).
     private struct StoreFile: Codable {
         var servers: [ServerConnection] = []
         var activeServerID: UUID?
+
+        enum CodingKeys: String, CodingKey {
+            case servers
+            case activeServerID = "activeConnectionID"
+        }
     }
 
     @Published private(set) var servers: [ServerConnection]
@@ -102,6 +109,10 @@ final class ConnectionStore: ObservableObject {
         return servers.first { $0.id == id }
     }
 
+    /// The store's file, read-only for the Storage page's size line
+    /// (design §6.2 — local usage comes from the local stores).
+    var fileLocation: URL { fileURL }
+
     /// Look up one connection by id.
     func server(id: UUID) -> ServerConnection? {
         servers.first { $0.id == id }
@@ -148,14 +159,15 @@ final class ConnectionStore: ObservableObject {
         return cleaned
     }
 
-    /// The record rules every write entry applies: address normalization,
-    /// display-name fallback, username only for Basic, and creation time at
-    /// whole-second precision (the same shape the ISO 8601 file holds, so a
-    /// record compares equal after being reloaded from disk). A record with
-    /// a `remoteServiceID` is a conductor service: its address must point
-    /// at that service's `/p/{service_id}` base (`BaseURLNormalizer
-    /// .normalizeServiceBase`); every other record keeps the origin-only
-    /// address rule.
+    /// The record rules every write entry applies: address normalization
+    /// (kind-aware — a direct base carries no path, a conductor base keeps
+    /// its relay prefix), display-name fallback, username only for Basic,
+    /// and creation time at whole-second precision (the same shape the
+    /// ISO 8601 file holds, so a record compares equal after being
+    /// reloaded from disk). A record with a `remoteServiceID` is a
+    /// conductor service added from the account's service list; the id is
+    /// kept as the record's identity while the address rule itself follows
+    /// the record's `kind`.
     private func validated(_ record: ServerConnection) throws -> ServerConnection {
         // An empty marker behaves like no marker, so a half-written record
         // can never switch rule sets on reload.
@@ -164,11 +176,7 @@ final class ConnectionStore: ObservableObject {
         }
         let normalizedBase: String
         do {
-            if let remoteServiceID {
-                normalizedBase = try BaseURLNormalizer.normalizeServiceBase(record.baseURL, serviceID: remoteServiceID)
-            } else {
-                normalizedBase = try BaseURLNormalizer.normalize(record.baseURL)
-            }
+            normalizedBase = try BaseURLNormalizer.normalize(record.baseURL, kind: record.kind)
         } catch {
             throw ConnectionStoreError.invalidRecord(error.localizedDescription)
         }

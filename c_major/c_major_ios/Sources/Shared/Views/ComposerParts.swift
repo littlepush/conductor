@@ -14,6 +14,8 @@ struct ComposerSelectorMenu: View {
     let disabled: Bool
     let onSelect: (String?) -> Void
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         Menu {
             Button("None") { onSelect(nil) }
@@ -32,14 +34,17 @@ struct ComposerSelectorMenu: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(value ?? placeholder)
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.secondary.opacity(disabled ? 0.04 : 0.10), in: RoundedRectangle(cornerRadius: 8))
+            // Disabled selectors read as recessed (bgInset), enabled ones as
+            // raised (bgElevated) — the old translucent gray washes had the
+            // same intent.
+            .background(palette.color(disabled ? .bgInset : .bgElevated), in: RoundedRectangle(cornerRadius: 8))
             .opacity(disabled ? 0.5 : 1)
         }
         .disabled(disabled)
@@ -119,12 +124,14 @@ struct ComposerSelectorRow: View {
 struct ComposerAttachmentRow: View {
     @ObservedObject var model: ComposerModel
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         ForEach(model.draft.attachments) { attachment in
             HStack(spacing: 6) {
                 Image(systemName: "paperclip")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 Text(attachment.name)
                     .font(.caption)
                     .lineLimit(1)
@@ -133,7 +140,7 @@ struct ComposerAttachmentRow: View {
                         .frame(width: 50)
                     Text("\(Int(fraction * 100))%")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                     Button {
                         model.cancelAttachment(attachment)
                     } label: {
@@ -142,14 +149,14 @@ struct ComposerAttachmentRow: View {
                     .accessibilityLabel("Cancel uploading \(attachment.name)")
                 } else if attachment.isUploaded {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(palette.color(.ok))
                 } else {
                     // Failed or never started: retry keeps the same item.
                     Button {
                         model.startUpload(attachment)
                     } label: {
                         Image(systemName: "arrow.clockwise.circle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.color(.warn))
                     }
                     .accessibilityLabel("Retry uploading \(attachment.name)")
                 }
@@ -157,7 +164,7 @@ struct ComposerAttachmentRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 }
@@ -241,23 +248,185 @@ struct ComposerActionButtons: View {
 }
 
 /// The text field area shared by both composers: grows with content up to
-/// a third of the screen, then scrolls internally; typed text and pastes
-/// survive everything (the draft is persisted on change).
-struct ComposerTextEditor: View {
+/// the height cap, then scrolls internally; typed text and pastes survive
+/// everything (the draft is persisted on change).
+///
+/// UITextView under the hood: SwiftUI's text fields on iOS 17 expose
+/// neither the caret position nor the input method's composing state, and
+/// both drive the `/` skill candidates. The editor reports the caret as a
+/// UTF-16 offset and the composing flag through `onCursorChanged`.
+struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     var prompt: String
-    @FocusState.Binding var focused: Bool
+    @Binding var focused: Bool
+    /// The caret position (UTF-16 offset) to apply after a programmatic
+    /// text change — the draft's saved cursor.
+    var restoreCursor: Int?
+    var onCursorChanged: (Int?, Bool) -> Void
+
+    /// Height where the editor stops growing and starts scrolling.
+    private static let maxHeight: CGFloat = 160
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.backgroundColor = .clear
+        view.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+        view.isScrollEnabled = false
+        view.delegate = context.coordinator
+        view.accessibilityLabel = prompt
+        let placeholder = UILabel()
+        placeholder.text = prompt
+        placeholder.font = .preferredFont(forTextStyle: .body)
+        placeholder.adjustsFontForContentSizeCategory = true
+        placeholder.textColor = UIColor(context.environment.skinPalette.color(.textDim))
+        placeholder.tag = ComposerTextView.placeholderTag
+        placeholder.isUserInteractionEnabled = false
+        placeholder.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(placeholder)
+        NSLayoutConstraint.activate([
+            placeholder.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            placeholder.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+        ])
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.text != text {
+            // Programmatic text changes (draft restore, queue refill, a
+            // picked skill, a cleared field): apply the text and move the
+            // caret to the saved position, or the end. The delegate
+            // callbacks fired by these changes are suppressed — they run
+            // inside this view update and must not write state.
+            let units = (text as NSString).length
+            let location = min(max(restoreCursor ?? units, 0), units)
+            context.coordinator.suppressDelegateReports = true
+            view.text = text
+            view.selectedRange = NSRange(location: location, length: 0)
+            DispatchQueue.main.async { context.coordinator.suppressDelegateReports = false }
+        }
+        view.placeholder(tag: ComposerTextView.placeholderTag)?.isHidden = !text.isEmpty
+        // Keep the placeholder on the active skin's dim text color across
+        // appearance switches.
+        view.placeholder(tag: ComposerTextView.placeholderTag)?.textColor =
+            UIColor(context.environment.skinPalette.color(.textDim))
+        let grows = view.contentSize.height > Self.maxHeight
+        if view.isScrollEnabled != grows {
+            view.isScrollEnabled = grows
+        }
+        if focused, !view.isFirstResponder {
+            view.becomeFirstResponder()
+        } else if !focused, view.isFirstResponder {
+            view.resignFirstResponder()
+        }
+    }
+
+    static let placeholderTag = 7_351
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ComposerTextView
+        /// True while the programmatic text change applies; delegate
+        /// reports are dropped so no state is written mid view update.
+        var suppressDelegateReports = false
+
+        init(_ parent: ComposerTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidChange(_ view: UITextView) {
+            guard !suppressDelegateReports else { return }
+            parent.text = view.text
+            reportCursor(view)
+            let grows = view.contentSize.height > ComposerTextView.maxHeight
+            if view.isScrollEnabled != grows {
+                view.isScrollEnabled = grows
+            }
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            guard !suppressDelegateReports else { return }
+            reportCursor(view)
+        }
+
+        func textViewDidEndEditing(_ view: UITextView) {
+            if parent.focused {
+                parent.focused = false
+            }
+        }
+
+        private func reportCursor(_ view: UITextView) {
+            parent.onCursorChanged(view.selectedRange.location, view.markedTextRange != nil)
+        }
+    }
+}
+
+private extension UITextView {
+    /// The placeholder label this editor installs, by tag.
+    func placeholder(tag: Int) -> UILabel? {
+        viewWithTag(tag) as? UILabel
+    }
+}
+
+/// The `/` skill candidate panel above the text field (design §6.2): the
+/// candidates filtered by the token at the cursor, a no-match state, and
+/// insertion on tap. Hidden in template mode and during IME composition.
+struct ComposerSkillMenu: View {
+    @ObservedObject var model: ComposerModel
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        TextField(prompt, text: $text, axis: .vertical)
-            .focused($focused)
-            .lineLimit(1...10)
-            .textFieldStyle(.plain)
-            .padding(10)
-            .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-            .submitLabel(.return)
-            .keyboardType(.default)
-            .autocorrectionDisabled(false)
+        if model.showsSkillMenu {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.visibleSkillItems.isEmpty {
+                        Text("No matching skills — the text stays as typed")
+                            .font(.footnote)
+                            .foregroundStyle(palette.color(.textSecondary))
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        ForEach(model.visibleSkillItems) { candidate in
+                            Button {
+                                model.pickSkill(candidate)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("/\(candidate.name)")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(palette.color(.textPrimary))
+                                        .multilineTextAlignment(.leading)
+                                    if !candidate.description.isEmpty {
+                                        Text(candidate.description)
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.color(.textSecondary))
+                                            .lineLimit(1)
+                                    }
+                                    Text(model.draft.provider == nil
+                                        ? "\(candidate.provider) · \(candidate.source)"
+                                        : candidate.source)
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.color(.textDim))
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 190)
+            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.bottom, 2)
+        }
     }
 }
 

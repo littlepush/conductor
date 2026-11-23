@@ -133,9 +133,55 @@ struct WaitingRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// Turn usage summary (api.md §4.2b): provider-specific token keys; null
-/// when the agent reported nothing.
-typealias TurnUsage = [String: Double]?
+/// Turn usage summary (api.md §4.2b): provider-specific numeric token keys
+/// plus the optional `cost` object. The cost arrives as
+/// `{amount, currency}` (report-protocol-v1 §5.2) — a plain number
+/// dictionary would fail the decode, which is why the shape is typed here.
+struct TurnUsage: Codable, Equatable, Sendable {
+    /// The `cost` object when the agent reported one; nil otherwise.
+    let cost: UsageCost?
+    /// The remaining numeric keys (input tokens, output tokens, …). Keys
+    /// with non-numeric values other than `cost` are skipped, so a newer
+    /// server can add fields without breaking the decode.
+    let values: [String: Double]
+
+    struct UsageCost: Codable, Equatable, Sendable {
+        let amount: Double
+        let currency: String
+    }
+
+    /// Dynamic keys: token key names are provider-specific, so the decoder
+    /// walks whatever the server sent.
+    private struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DynamicKey.self)
+        var values: [String: Double] = [:]
+        var cost: UsageCost?
+        for key in container.allKeys {
+            if key.stringValue == "cost" {
+                cost = try container.decodeIfPresent(UsageCost.self, forKey: key)
+            } else {
+                values[key.stringValue] = try? container.decodeIfPresent(Double.self, forKey: key) ?? nil
+            }
+        }
+        self.cost = cost
+        self.values = values
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: DynamicKey.self)
+        try container.encodeIfPresent(cost, forKey: DynamicKey(stringValue: "cost")!)
+        for (name, value) in values {
+            try container.encode(value, forKey: DynamicKey(stringValue: name)!)
+        }
+    }
+}
 
 /// A turn row, fully serialized (api.md §4.2b / §5). This shape is shared
 /// by the turns list, the turn detail and the WebSocket `turn` frames.
@@ -154,7 +200,8 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
     let createdAt: String
     let startedAt: String?
     let finishedAt: String?
-    let usage: TurnUsage
+    /// Null on the wire when the agent reported nothing.
+    let usage: TurnUsage?
     let response: String?
     let resumedFrom: String?
     /// `declared` or `agent_question` while a step waits for a human.
@@ -198,8 +245,9 @@ struct Turn: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// A job row (api.md §4.2c). The console uses jobs for step headers and to
-/// mirror the waiting request onto the turn.
-struct Job: Codable, Equatable, Identifiable, Sendable {
+/// mirror the waiting request onto the turn. Decodable only — the client
+/// never sends jobs back to the server.
+struct Job: Decodable, Equatable, Identifiable, Sendable {
     let jobID: String
     let turnID: String
     let sessionID: String
@@ -219,6 +267,11 @@ struct Job: Codable, Equatable, Identifiable, Sendable {
     /// Template step type (agent / human / …); null for legacy rows and
     /// formatter jobs.
     let stepType: String?
+    /// The job's largest persisted execution record index (api.md
+    /// §4.2c-1); 0 / null when the job has no records. Record writes push a
+    /// job frame with a larger value — the client's signal that the job
+    /// progressed (and may have written artifacts again).
+    let executionRevision: Int?
 
     enum CodingKeys: String, CodingKey {
         case jobID = "job_id"
@@ -235,6 +288,31 @@ struct Job: Codable, Equatable, Identifiable, Sendable {
         case waitKind = "wait_kind"
         case waitingRequest = "waiting_request"
         case stepType = "step_type"
+        case executionRevision = "execution_revision"
+    }
+
+    /// Custom decoding: old servers omit `execution_revision`; it reads as
+    /// nil instead of failing the whole job.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        jobID = try container.decode(String.self, forKey: .jobID)
+        turnID = try container.decode(String.self, forKey: .turnID)
+        sessionID = try container.decode(String.self, forKey: .sessionID)
+        kind = try container.decode(String.self, forKey: .kind)
+        stepID = try container.decodeIfPresent(String.self, forKey: .stepID)
+        seq = try container.decodeIfPresent(Int.self, forKey: .seq)
+        provider = try container.decodeIfPresent(String.self, forKey: .provider)
+        agent = try container.decodeIfPresent(String.self, forKey: .agent)
+        status = try container.decode(String.self, forKey: .status)
+        errorCode = try container.decodeIfPresent(String.self, forKey: .errorCode)
+        errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        startedAt = try container.decodeIfPresent(String.self, forKey: .startedAt)
+        finishedAt = try container.decodeIfPresent(String.self, forKey: .finishedAt)
+        waitKind = try container.decodeIfPresent(String.self, forKey: .waitKind)
+        waitingRequest = try container.decodeIfPresent(WaitingRequest.self, forKey: .waitingRequest)
+        stepType = try container.decodeIfPresent(String.self, forKey: .stepType)
+        executionRevision = try container.decodeIfPresent(Int.self, forKey: .executionRevision)
     }
 
     var id: String { jobID }
@@ -323,7 +401,10 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
 /// A session list item (api.md §4.3; the list carries no `queued_count`).
 struct SessionItem: Codable, Equatable, Identifiable, Sendable {
     let sessionID: String
-    let title: String
+    /// Mutable only for the in-place rename the list model applies from a
+    /// server-scope `session_title` frame (design §5) — the rename keeps
+    /// the row's position and never needs a list refetch.
+    var title: String
     let defaultProvider: String?
     let defaultWorkdir: String?
     let createdAt: String
@@ -368,6 +449,62 @@ struct SessionItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// One template artifact of a turn (api.md §4.2c). The list endpoint and
+/// the single-artifact endpoint return the same shape; `content` is the
+/// stored text (structured artifacts store their JSON serialization).
+struct ArtifactItem: Codable, Equatable, Identifiable, Sendable {
+    let turnID: String
+    let sessionID: String
+    let name: String
+    let jobID: String
+    /// True when the engine formatted the raw output into `format`.
+    let formatted: Bool
+    let format: JSONValue?
+    let updateMode: String
+    let consume: String
+    /// Bumped on every write of the same name.
+    let version: Int
+    let content: String?
+    let createdAt: String
+    /// Set on artifacts carried over from an earlier resumed turn.
+    let sourceTurnID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case turnID = "turn_id"
+        case sessionID = "session_id"
+        case name
+        case jobID = "job_id"
+        case formatted, format
+        case updateMode = "update_mode"
+        case consume, version, content
+        case createdAt = "created_at"
+        case sourceTurnID = "source_turn_id"
+    }
+
+    var id: String { "\(turnID)/\(name)" }
+
+    /// The preview text; nil when the artifact carries no readable value.
+    var previewText: String? {
+        guard let content, !content.isEmpty else { return nil }
+        return content
+    }
+
+    /// True when the artifact carries markdown the preview renders as rich
+    /// text (the format declaration or the formatter's default).
+    var rendersAsMarkdown: Bool {
+        if formatted { return true }
+        switch format {
+        case .string(let kind):
+            return kind == "markdown"
+        case .object(let object):
+            if case .string(let kind) = object["type"] { return kind == "markdown" }
+            return false
+        default:
+            return false
+        }
+    }
+}
+
 /// `GET /api/last-selected` (api.md §4.7). Every field is null when the
 /// server has never recorded a session creation.
 struct LastSelected: Codable, Equatable, Sendable {
@@ -392,6 +529,16 @@ struct TemplateSummary: Codable, Equatable, Identifiable, Sendable {
     let name: String
 
     var id: String { name }
+}
+
+/// One skill in a provider's metadata `skills` list (api.md §6). The input
+/// box's `/` candidates are built from these entries — never from the
+/// settings-managed `GET /api/skills` registry (design §6.2).
+struct ProviderSkill: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let description: String
+    let source: String
 }
 
 /// Provider metadata entry — the subset the composer pickers consume
@@ -432,9 +579,10 @@ struct ProviderMetadata: Codable, Equatable, Identifiable, Sendable {
     let agents: [AgentEntry]?
     let thoughtLevels: [ThoughtLevelEntry]?
     let models: [ModelEntry]?
+    let skills: [ProviderSkill]?
 
     enum CodingKeys: String, CodingKey {
-        case provider, ok, agents, models
+        case provider, ok, agents, models, skills
         case thoughtLevels = "thought_levels"
     }
 

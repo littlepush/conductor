@@ -1,0 +1,360 @@
+import XCTest
+@testable import c_major_ios
+
+/// The queue deck's action results (design §3.4, plates 48–53): run shows
+/// dispatching → started / failed-with-retry; edit withdraws and refills
+/// with the editing chip until the next publish; remove shows the fading
+/// toast; the artifacts per turn load once per turn status.
+@MainActor
+final class QueueDeckModelTests: XCTestCase {
+    private let sessionID = "cs_1"
+    private var server: ServerConnection!
+
+    override func setUpWithError() throws {
+        server = ServerConnection(
+            id: UUID(), name: "test", baseURL: "http://127.0.0.1:4099",
+            authKind: .none, username: "", createdAt: Date()
+        )
+        MockURLProtocol.reset()
+    }
+
+    override func tearDown() {
+        MockURLProtocol.reset()
+        super.tearDown()
+    }
+
+    /// The queue the mock server answers the queue GET with; tests mutate
+    /// it to simulate the server-side effect of run/withdraw.
+    private nonisolated(unsafe) static var mockQueue: [String] = []
+
+    private func queueJSON() -> String {
+        let items = Self.mockQueue.enumerated().map { index, queueID in
+            """
+            {"queue_id": "\(queueID)", "session_id": "cs_1",
+             "created_at": "2026-11-01T10:0\(index):00.000Z", "provider": null, "agent": null,
+             "thought_level": null, "model": null, "workdir": "/tmp",
+             "prompt": [{"type": "text", "text": "queued text \(index)"}],
+             "conductor_template": null, "preferred": \(index == 0)}
+            """
+        }.joined(separator: ",")
+        return #"{"items": [\#(items)], "total": \#(Self.mockQueue.count)}"#
+    }
+
+    /// REST handler: history (empty), the queue, run and withdraw routes.
+    /// `runSucceeds` decides the run route's status; failing withdraws use
+    /// their own handler inline in the tests.
+    private func installHandler(runSucceeds: Bool) {
+        let queueBody = queueJSON
+        MockURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            func json(_ status: Int, _ body: String) -> (HTTPURLResponse, Data) {
+                let response = HTTPURLResponse(
+                    url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            }
+            switch path {
+            case "/api/sessions/cs_1/queue":
+                if method == "GET" {
+                    return json(200, queueBody())
+                }
+                return json(404, #"{"error":{"code":"not_found","message":"no route"}}"#)
+            case "/api/sessions/cs_1/turns":
+                // One active turn, so the artifacts re-check chain sees a
+                // turn that can still write.
+                return json(200, """
+                {"items": [
+                  {"turn_id": "tn_a", "session_id": "cs_1", "provider": "opencode", "agent": null,
+                   "thought_level": null, "model": null, "workdir": "/tmp", "status": "running",
+                   "stop_reason": null, "error_code": null, "error_message": null,
+                   "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+                   "usage": null, "response": null, "resumed_from": null, "wait_kind": null,
+                   "waiting_request": null, "steps_total": 1}
+                ], "total": 1}
+                """)
+            case "/api/sessions/cs_1/messages":
+                return json(200, #"{"items": [], "total": 0}"#)
+            case "/api/sessions/cs_1/turns/tn_a/jobs":
+                return json(200, #"{"items": [], "total": 0}"#)
+            case "/api/sessions/cs_1/turns/tn_a/events":
+                return json(200, #"{"items": [], "total": 0}"#)
+            case "/api/sessions/cs_1":
+                return json(200, #"{"session_id": "cs_1", "title": "T", "default_provider": null, "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null, "last_turn_status": null, "last_turn_created_at": null, "queued_count": 0}"#)
+            case "/api/opened-sessions":
+                if method == "POST" {
+                    return json(200, #"{"session_id": "cs_1", "opened_at": "2026-11-01T10:00:00.000Z"}"#)
+                }
+                return json(200, #"{"items": [], "total": 0}"#)
+            default:
+                // The run route (POST …/queue/{id}/run).
+                if path.hasPrefix("/api/sessions/cs_1/queue/"), path.hasSuffix("/run") {
+                    if runSucceeds {
+                        Self.mockQueue.removeFirst(min(1, Self.mockQueue.count))
+                        return json(200, #"{"status": "running"}"#)
+                    }
+                    return json(409, #"{"error":{"code":"session_busy","message":"cannot preempt"}}"#)
+                }
+                // The withdraw route (DELETE …/queue/{id}).
+                if path.hasPrefix("/api/sessions/cs_1/queue/"), method == "DELETE" {
+                    Self.mockQueue.removeAll()
+                    return json(204, "")
+                }
+                // The artifacts route for the loader tests.
+                if path == "/api/sessions/cs_1/turns/tn_a/artifacts" {
+                    return json(200, """
+                    {"items": [
+                      {"turn_id": "tn_a", "session_id": "cs_1", "name": "plan", "job_id": "jb_1",
+                       "formatted": true, "format": null, "update_mode": "overwrite",
+                       "consume": "always", "version": 1, "content": "# Plan",
+                       "created_at": "2026-11-01T10:00:00.000Z", "source_turn_id": null}
+                    ], "total": 1}
+                    """)
+                }
+                return json(404, #"{"error":{"code":"not_found","message":"no route"}}"#)
+            }
+        }
+    }
+
+    private func makeModel(transport: ReplayingWebSocketTransport) -> SessionConsoleModel {
+        let client = PodiumClient(
+            baseURL: URL(string: server.baseURL)!, auth: PodiumCredential(authKind: .none),
+            session: MockURLProtocol.makeSession()
+        )
+        let channel = SessionChannel(
+            server: server, credential: PodiumCredential(authKind: .none), target: .session(sessionID),
+            transportFactory: { transport }
+        )
+        return SessionConsoleModel(
+            server: server, sessionID: sessionID,
+            repository: SessionRepository(client: client), channel: channel
+        )
+    }
+
+    private func makeTransport() -> ReplayingWebSocketTransport {
+        // Handshake only; the tests drive REST, the channel stays quiet
+        // (an exhausted script hangs like an idle live connection).
+        ReplayingWebSocketTransport(scripts: [[
+            #"{"frame":"hello","version":"p","protocol":1}"#,
+            #"{"frame":"sub_ack","sub_id":"s1","scope":{"session_id":"cs_1"}}"#,
+        ]])
+    }
+
+    private func waitUntil(
+        timeout: TimeInterval = 5,
+        _ condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let start = Date()
+        while !condition() {
+            if Date().timeIntervalSince(start) > timeout {
+                XCTFail("condition not met within \(timeout)s")
+                return
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    private func startedModel(queueCount: Int) async throws -> SessionConsoleModel {
+        installHandler(runSucceeds: true)
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live }
+        try await waitUntil { model.state.queue.count == queueCount }
+        return model
+    }
+
+    // MARK: - Run results
+
+    func testRunQueuedNowReportsStartedAndRefreshesTheList() async throws {
+        Self.mockQueue = ["q_1", "q_2"]
+        let model = try await startedModel(queueCount: 2)
+
+        let item = try XCTUnwrap(model.state.queue.first)
+        await model.runQueuedNow(item)
+
+        guard case .started = model.queueRunStatus else {
+            return XCTFail("expected started, got \(model.queueRunStatus)")
+        }
+        XCTAssertEqual(model.state.queue.count, 1)
+        model.stop()
+    }
+
+    func testFailedRunOffersRetryWithTheTappedLabel() async throws {
+        Self.mockQueue = ["q_1", "q_2"]
+        installHandler(runSucceeds: false)
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live }
+        try await waitUntil { model.state.queue.count == 2 }
+
+        let item = try XCTUnwrap(model.state.queue.last)
+        await model.runQueuedNow(item)
+
+        guard case .failed(let label, let queueID) = model.queueRunStatus else {
+            return XCTFail("expected failed, got \(model.queueRunStatus)")
+        }
+        // The label is the tapped item's position (q2 = the second entry).
+        XCTAssertEqual(label, "q2")
+        XCTAssertEqual(queueID, "q_2")
+        model.stop()
+    }
+
+    func testQueueLabelUsesTheCurrentPosition() async throws {
+        Self.mockQueue = ["q_1", "q_2"]
+        let model = try await startedModel(queueCount: 2)
+        let second = try XCTUnwrap(model.state.queue.last)
+        XCTAssertEqual(model.queueLabel(for: second), "q2")
+        model.stop()
+    }
+
+    // MARK: - Withdraw / edit backfill
+
+    func testWithdrawWithRefillSetsEditingStateAndCandidate() async throws {
+        Self.mockQueue = ["q_1"]
+        let model = try await startedModel(queueCount: 1)
+        let item = try XCTUnwrap(model.state.queue.first)
+
+        await model.withdrawQueued(item, refill: true)
+
+        XCTAssertEqual(model.refillCandidate?.queueID, "q_1")
+        XCTAssertEqual(model.editingQueuePrompt, "queued text 0")
+        XCTAssertEqual(model.state.queue.count, 0)
+        model.stop()
+    }
+
+    func testPublishSuccessClearsTheEditingState() async throws {
+        Self.mockQueue = ["q_1"]
+        let model = try await startedModel(queueCount: 1)
+        let item = try XCTUnwrap(model.state.queue.first)
+        await model.withdrawQueued(item, refill: true)
+        XCTAssertNotNil(model.editingQueuePrompt)
+
+        let body = PublishModels.TurnPublishBody(workdir: "/tmp", text: nil, prompt: [.text("edited text")])
+        _ = await model.publish(body)
+        XCTAssertNil(model.editingQueuePrompt)
+        model.stop()
+    }
+
+    func testWithdrawWithoutRefillShowsTheToast() async throws {
+        Self.mockQueue = ["q_1"]
+        let model = try await startedModel(queueCount: 1)
+        let item = try XCTUnwrap(model.state.queue.first)
+
+        await model.withdrawQueued(item, refill: false)
+
+        XCTAssertEqual(model.withdrawnPrompt, "queued text 0")
+        XCTAssertNil(model.refillCandidate)
+        model.stop()
+    }
+
+    // MARK: - Artifacts per turn
+
+    func testArtifactsLoadOncePerLoadKey() async throws {
+        Self.mockQueue = []
+        installHandler(runSucceeds: true)
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live }
+
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0")
+        XCTAssertEqual(model.artifacts(forTurn: "tn_a").count, 1)
+        XCTAssertEqual(model.artifacts(forTurn: "tn_a")[0].name, "plan")
+
+        // The same key again: no second fetch (the recorded request count
+        // stays put).
+        let recordedAfterFirst = MockURLProtocol.recordedRequests.count
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0")
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, recordedAfterFirst)
+
+        // A key change refetches once — including a finished-job count that
+        // moves while the turn stays `running` (review finding: mid-turn
+        // artifact writes previously never surfaced).
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|1")
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.count, recordedAfterFirst + 1,
+            "a finished-job count change should refetch the artifacts once"
+        )
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "completed|2|0")
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, recordedAfterFirst + 2)
+        model.stop()
+    }
+
+    func testTrailingCheckRepeatsWhileTheTurnIsActive() async throws {
+        // podium publishes some step outputs' job frame before processing
+        // and persisting the artifact — the follow-up work can take longer
+        // than any fixed delay, so a single re-check cannot guarantee it.
+        // The chain reads once per interval while the turn stays active
+        // (review finding) and stopping the session cancels it.
+        Self.mockQueue = []
+        installHandler(runSucceeds: true)
+        let model = makeModel(transport: makeTransport())
+        model.artifactsTrailingCheckDelay = 0.1
+        model.start()
+        try await waitUntil { model.phase == .live }
+
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0|0")
+        let afterLoad = MockURLProtocol.recordedRequests.count
+        try await Task.sleep(nanoseconds: 450_000_000)
+        let readCount = MockURLProtocol.recordedRequests.count - afterLoad
+        XCTAssertGreaterThanOrEqual(
+            readCount, 3,
+            "the chain re-reads once per interval while the turn is active (got \(readCount))"
+        )
+        model.stop()
+        let afterStop = MockURLProtocol.recordedRequests.count
+        try await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.count, afterStop,
+            "stopping the session cancels the chain"
+        )
+    }
+
+    func testLoadKeyCountsFinishedJobsAndRevisions() throws {
+        let turnJSON = """
+        {"turn_id": "tn_k", "session_id": "cs_1", "provider": null, "agent": null,
+         "thought_level": null, "model": null, "workdir": "/tmp", "status": "running",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+         "usage": null, "response": null, "resumed_from": null, "wait_kind": null,
+         "waiting_request": null, "steps_total": 2}
+        """
+        func jobJSON(_ jobID: String, _ status: String, revision: Int?) -> String {
+            let revisionJSON = revision.map { ", \"execution_revision\": \($0)" } ?? ""
+            return """
+            {"job_id": "\(jobID)", "turn_id": "tn_k", "session_id": "cs_1", "kind": "step",
+             "step_id": "s1", "seq": 1, "provider": null, "agent": null, "status": "\(status)",
+             "error_code": null, "error_message": null,
+             "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+             "wait_kind": null, "waiting_request": null, "step_type": "agent",
+             "iteration": 1\(revisionJSON)}
+            """
+        }
+        func entry(_ jobs: [(String, String, Int?)]) -> TurnEntry {
+            var turnEntry = TurnEntry(turn: Fixtures.turn(turnJSON))
+            turnEntry.jobs = jobs.map { Fixtures.job(jobJSON($0.0, $0.1, revision: $0.2)) }
+            return turnEntry
+        }
+
+        let model = makeModel(transport: makeTransport())
+        let fresh = entry([("jb_1", "running", nil), ("jb_2", "pending", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: fresh), "running|0|0")
+        // A waiting job is not finished; the key stays put.
+        let waiting = entry([("jb_1", "waiting_human", 3), ("jb_2", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: waiting), "running|0|3")
+        // Finished jobs move the key without a status change.
+        let one = entry([("jb_1", "completed", 4), ("jb_2", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: one), "running|1|4")
+        let two = entry([("jb_1", "completed", 4), ("jb_2", "failed", 6)])
+        XCTAssertEqual(model.artifactsLoadKey(for: two), "running|2|10")
+        // A running job that progressed (record writes push job frames with
+        // a larger revision) moves the key too — same-job artifact rewrites
+        // surface (review finding).
+        let progressed = entry([("jb_1", "running", 4), ("jb_2", "pending", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: progressed), "running|0|4")
+        // Old servers omit the field entirely.
+        let legacy = entry([("jb_1", "running", nil)])
+        XCTAssertEqual(model.artifactsLoadKey(for: legacy), "running|0|0")
+        model.stop()
+    }
+}

@@ -229,6 +229,106 @@ def render_continuation_note(
     return {"type": "text", "text": text}
 
 
+# The heading of the fresh-session note (a separate text block of the one
+# fresh-native-session fallback attempt's prompt; Issue #289)
+HEADING_FRESH_SESSION_NOTE = "# Fresh Session Note"
+
+
+def render_fresh_session_note(
+    *,
+    previous_job_id: str,
+    session_id: str,
+    turn_id: str,
+    server_base_url: str,
+    progress_text: str | None = None,
+) -> dict[str, str]:
+    """The note of the fresh-native-session fallback attempt (Issue #289).
+
+    Appended by the caller after the original task and the attachment section,
+    like the provider-switch continuation note, but for the different situation:
+    the previous attempt with the SAME provider never got an agent session (the
+    startup failed), so nothing executed and there are no partial actions to
+    reconcile. The attempt runs in a brand-new native session; the note says
+    exactly that, delivers the entry's saved progress verbatim (an earlier
+    attempt of the same step may have produced output before its own failure —
+    the new session must not depend on querying records to learn what was
+    already done), points at the failed attempt's read-only records, and keeps
+    the original task (the first block) as the thing to execute from the
+    beginning. Counted within the caller's 1 MiB prompt-size check.
+    """
+    base = server_base_url.rstrip("/")
+    sections = [
+        HEADING_FRESH_SESSION_NOTE,
+        (
+            f"The previous attempt (job {previous_job_id}) failed while starting the"
+            " agent session, before anything executed: there is no output from it."
+            " This attempt runs in a brand-new agent session of the same provider."
+        ),
+        (
+            "The complete original task and its declared inputs are at the top of"
+            " this prompt: start the task from the beginning."
+        ),
+    ]
+    if progress_text:
+        sections.append(
+            "Saved progress from an earlier attempt of this step (excerpt when long;"
+            " treat it as already-produced work and do not redo it blindly; the full"
+            " output stays readable via the history endpoints below):\n\n"
+            "## Saved Progress So Far\n\n"
+            f"{progress_text}"
+        )
+    sections.append(
+        "For read-only context you"
+        f" can inspect GET {base}/api/sessions/{session_id}/turns/{turn_id}"
+        f" and GET {base}/api/sessions/{session_id}/turns/{turn_id}/jobs/{previous_job_id},"
+        f" and read GET {base}/api/sessions/{session_id}/turns/{turn_id}/messages"
+        " for earlier messages of this conversation."
+    )
+    return {"type": "text", "text": "\n".join(sections)}
+
+
+def render_fresh_session_context(
+    *,
+    prev_input: str,
+    saved_result: str | None,
+    saved_result_turn_id: str | None = None,
+) -> str:
+    """The context block of a simple turn's fresh-native-session fallback (Issue #289).
+
+    A simple continuation turn can carry as little as the word "again" — a
+    fresh session receiving only that cannot continue the task. The caller
+    composes the fallback prompt as: the current task input first (verbatim
+    user blocks), then this context block, then the previous turn's
+    attachment section. The two pieces can come from different turns: the
+    task input is the nearest earlier turn's input, while the saved result is
+    the most recent earlier turn that actually produced one — an
+    intermediate turn that itself died during startup has no result to give
+    (report §6.3: deliver the most recent successful result and the saved
+    progress, not only query addresses). Plain, honestly framed: the earlier
+    turns are context for continuity, not necessarily the same task.
+    """
+    source = f" (from turn {saved_result_turn_id})" if saved_result_turn_id else ""
+    result_section = (
+        f"## Most Recent Saved Result{source}\n{saved_result}"
+        if saved_result
+        else "## Most Recent Saved Result\n(none of the earlier turns produced a result)"
+    )
+    return "\n".join(
+        [
+            "# Context From The Previous Turns",
+            (
+                "The previous attempt failed before its agent session could start, so"
+                " this fresh session has no memory of earlier turns. The conversation's"
+                " recent context is below for continuity; the current task input is at"
+                " the top of this prompt."
+            ),
+            "## Task Input From The Previous Turn",
+            prev_input,
+            result_section,
+        ]
+    )
+
+
 def render_sugared_single_prompt(
     *, user_input: str, prev_response: str | None, history_url: str
 ) -> str:

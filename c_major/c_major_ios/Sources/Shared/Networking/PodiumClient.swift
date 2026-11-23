@@ -24,7 +24,10 @@ enum PodiumURLJoin {
 /// The unified REST request module shared by every screen (design §5
 /// `PodiumClient`). Builds podium URLs from the normalized base, attaches
 /// the shared authentication header, applies the per-request time limit and
-/// translates failures into the explained `PodiumAPIError` cases.
+/// translates failures into the explained `PodiumAPIError` cases. The base
+/// may carry a relay path prefix (the reserved `kind=conductor`
+/// `/p/{service_id}` form); every request path is appended after it, never
+/// replacing it (design §3).
 struct PodiumClient: Sendable {
     let baseURL: URL
     let auth: PodiumCredential
@@ -117,7 +120,7 @@ struct PodiumClient: Sendable {
             throw PodiumAPIError.unauthorized
         default:
             if let body = data, let decoded = try? JSONDecoder().decode(PodiumErrorBody.self, from: body) {
-                throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message)
+                throw PodiumAPIError.api(code: decoded.error.code, message: decoded.error.message, details: decoded.details)
             }
             throw PodiumAPIError.transport("The server answered with HTTP \(http.statusCode).")
         }

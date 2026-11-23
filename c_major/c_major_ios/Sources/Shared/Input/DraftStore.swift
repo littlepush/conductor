@@ -16,11 +16,14 @@ import Foundation
 final class DraftStore: ObservableObject {
     enum DraftStoreError: LocalizedError {
         case persistenceFailed(String)
+        case attachmentRemovalFailed(String)
 
         var errorDescription: String? {
             switch self {
             case .persistenceFailed(let reason):
                 return "Saving the draft on this device failed: \(reason)"
+            case .attachmentRemovalFailed(let reason):
+                return "The attachment files could not be removed from this device: \(reason)"
             }
         }
     }
@@ -118,6 +121,7 @@ final class DraftStore: ObservableObject {
         draft.text = ""
         draft.attachments.removeAll { sentIDs.contains($0.id) }
         draft.autoChooseEnabled = false
+        draft.cursor = nil
         try? save(serverID: serverID, sessionKey: sessionKey, draft)
         for attachment in sentAttachments {
             removeAttachmentFile(serverID: serverID, sessionKey: sessionKey, attachment)
@@ -163,19 +167,31 @@ final class DraftStore: ObservableObject {
     /// size and clears it; no other screen needs it.
     var attachmentsRootDirectory: URL { attachmentsRoot }
 
+    /// The store's file, read-only for the Storage page's size line
+    /// (design §6.2 — local usage comes from the local stores).
+    var fileLocation: URL { fileURL }
+
     /// Deletes every draft and every attachment file (Storage page's
-    /// "clear all drafts" action). Connection records and credentials are
-    /// untouched — they belong to the connection store.
-    func clearAll() {
+    /// "clear all drafts" action). Throws when either step fails so the
+    /// caller reports it instead of a cleared state: a failed file write
+    /// leaves the drafts visible, and a failed attachment removal leaves
+    /// the files on this device (review: leftovers never read as success).
+    /// A missing attachments directory is not a failure — a device that
+    /// never added attachments (or cleared them before) clears cleanly.
+    /// Connection records and credentials are untouched — they belong to
+    /// the connection store.
+    func clearAll() throws {
         let updated: [String: Draft] = [:]
-        do {
-            try persist(updated)
-        } catch {
-            // A failed write keeps the drafts visible; nothing is deleted.
+        try persist(updated)
+        drafts = updated
+        guard FileManager.default.fileExists(atPath: attachmentsRoot.path) else {
             return
         }
-        drafts = updated
-        try? FileManager.default.removeItem(at: attachmentsRoot)
+        do {
+            try FileManager.default.removeItem(at: attachmentsRoot)
+        } catch {
+            throw DraftStoreError.attachmentRemovalFailed(error.localizedDescription)
+        }
     }
 
     private func attachmentDirectory(serverID: UUID, sessionKey: String) -> URL {

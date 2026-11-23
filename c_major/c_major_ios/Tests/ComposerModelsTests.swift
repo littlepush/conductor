@@ -109,9 +109,26 @@ final class ComposerModelsTests: XCTestCase {
         guard case .text(let text)? = blocks.last else {
             return XCTFail("text block comes last")
         }
-        XCTAssertEqual(text, "hello", "text is trimmed")
+        XCTAssertEqual(text, "  hello  ", "the text rides on the request verbatim (design §6.2)")
         XCTAssertEqual(body.provider, "opencode")
         XCTAssertNil(body.workdir, "existing sessions never resend the workdir")
+    }
+
+    func testPickedSkillCommandKeepsItsTrailingSpaceOnSend() throws {
+        // A picked `/name ` candidate must reach the server with its
+        // trailing space intact — trimming only decides sendability.
+        var draft = Draft()
+        draft.text = "/how-to-coding "
+        draft.provider = "opencode"
+        let body = try PublishBodyBuilder.buildForExistingSession(draft)
+        guard case .text(let text)? = body.prompt?.first else {
+            return XCTFail("expected the text block")
+        }
+        XCTAssertEqual(text, "/how-to-coding ")
+        // Whitespace-only text is not sendable content on its own.
+        var blank = Draft()
+        blank.text = "   "
+        XCTAssertThrowsError(try PublishBodyBuilder.buildForExistingSession(blank))
     }
 
     func testTemplateModeOmitsProviderAgentThoughtAndModel() throws {

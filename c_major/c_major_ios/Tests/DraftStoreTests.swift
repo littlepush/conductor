@@ -18,6 +18,83 @@ final class DraftStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// A blocked write makes clearAll throw: the drafts stay visible,
+    /// nothing is deleted, and the Storage page can show the failure
+    /// instead of a cleared state (review: a silent failure read as
+    /// success).
+    func testClearAllThrowsWhenTheWriteFails() throws {
+        // Seed a real store file with one draft, then take away the
+        // directory's write permission: the store still reads (r-x), but
+        // the atomic rewrite of its file cannot create the temporary in
+        // the read-only directory, so persist fails.
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "kept"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        }
+
+        let blockedStore = DraftStore(directory: directory)
+        XCTAssertEqual(
+            blockedStore.draft(serverID: serverID, sessionKey: "cs_1").text, "kept",
+            "the blocked store still reads the draft"
+        )
+        XCTAssertThrowsError(try blockedStore.clearAll())
+        XCTAssertEqual(
+            blockedStore.draft(serverID: serverID, sessionKey: "cs_1").text, "kept",
+            "a failed clear leaves the drafts visible"
+        )
+    }
+
+    /// A blocked attachment removal makes clearAll throw after the drafts
+    /// cleared: the leftover files are reported instead of reading as
+    /// success (review round 3 — the try? swallowed the failure).
+    func testClearAllThrowsWhenAttachmentRemovalFails() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "has attachment"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        // Seed one attachment file so the attachments root exists.
+        let root = store.attachmentsRootDirectory
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let attachmentFile = root.appendingPathComponent("leftover.bin")
+        try Data("bytes".utf8).write(to: attachmentFile)
+
+        // Take the attachments root's write permission away: removing the
+        // tree fails while everything else stays reachable.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        }
+
+        XCTAssertThrowsError(try store.clearAll()) { error in
+            guard case DraftStore.DraftStoreError.attachmentRemovalFailed = error else {
+                XCTFail("expected attachmentRemovalFailed, got \(error)")
+                return
+            }
+        }
+        XCTAssertTrue(store.drafts.isEmpty, "the drafts cleared before the attachment removal failed")
+        XCTAssertTrue(
+            (try? attachmentFile.checkResourceIsReachable()) == true,
+            "the leftover attachment file stays on this device and is reported"
+        )
+    }
+
+    /// A device that never added attachments (or cleared them before) has
+    /// no attachments directory: clearing the drafts succeeds instead of
+    /// reporting a removal failure (review round 4).
+    func testClearAllSucceedsWithoutAttachmentsDirectory() throws {
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "no attachments here"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.attachmentsRootDirectory.path))
+        XCTAssertNoThrow(try store.clearAll())
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
     func testSaveAndReloadAcrossInstances() throws {
         let serverID = UUID()
         var draft = Draft()
@@ -122,5 +199,23 @@ final class DraftStoreTests: XCTestCase {
         let url = try XCTUnwrap(store.attachmentURL(serverID: serverID, sessionKey: "cs_1", attachment))
         XCTAssertFalse(url.path.contains(".."), "the stored name stays a single safe segment")
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testCursorSurvivesSaveReloadAndSendClearing() throws {
+        // Switching sessions or restarting the app restores the draft
+        // including the caret position (design §6.1 draft fields).
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "resume /how"
+        draft.cursor = 11
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        let reloaded = DraftStore(directory: directory)
+        XCTAssertEqual(reloaded.draft(serverID: serverID, sessionKey: "cs_1").cursor, 11)
+        // A send clears the caret with the text — a restored draft must not
+        // point into content that is gone.
+        reloaded.clearAfterSend(serverID: serverID, sessionKey: "cs_1", sentAttachments: [], wasBlankDraft: false)
+        let cleared = reloaded.draft(serverID: serverID, sessionKey: "cs_1")
+        XCTAssertEqual(cleared.text, "")
+        XCTAssertNil(cleared.cursor)
     }
 }

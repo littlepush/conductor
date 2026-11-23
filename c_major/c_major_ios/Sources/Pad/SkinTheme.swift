@@ -22,9 +22,13 @@ enum SkinColorKey: String, CaseIterable, Sendable {
     case info
 }
 
-/// One appearance by name. The eight built-in names match the web
-/// appearance page; `custom` stands for a server-stored skin.
+/// One appearance by name. Graphite and Silver are the two base appearances
+/// of the 2026-11 Glass design (dark and light chrome); the eight named
+/// skins are the built-in palettes the Appearance page lists below them;
+/// `custom` stands for a server-stored skin.
 enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
+    case graphite
+    case silver
     case terminal
     case phantom
     case paper
@@ -40,6 +44,8 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
     /// The display name shown on the appearance card.
     var displayName: String {
         switch self {
+        case .graphite: return "Graphite"
+        case .silver: return "Silver"
         case .terminal: return "Terminal"
         case .phantom: return "Phantom"
         case .paper: return "Paper"
@@ -52,8 +58,17 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// First use is terminal (design §4.1).
-    static let defaultValue: AppearanceChoice = .terminal
+    /// The two base appearances the Appearance page shows as the preview
+    /// cards; the remaining built-ins are the "skins" section.
+    static let baseChoices: [AppearanceChoice] = [.graphite, .silver]
+
+    /// The eight built-in skins shown below the base cards.
+    static let skinChoices: [AppearanceChoice] = [
+        .terminal, .phantom, .paper, .ember, .orchid, .glacier, .dusk, .slate,
+    ]
+
+    /// First use is Graphite (design §4.1 — the dark Glass base).
+    static let defaultValue: AppearanceChoice = .graphite
 }
 
 /// The 16 resolved colors of one appearance. Built-ins carry the exact
@@ -64,7 +79,7 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
 /// controls) readable on top of them.
 struct SkinPalette: Equatable, Sendable {
     let colors: [SkinColorKey: Color]
-    /// True when the skin's base background is light (only Paper today);
+    /// True when the skin's base background is light (Silver and Paper);
     /// decides the forced color scheme.
     let baseIsLight: Bool
 
@@ -76,7 +91,15 @@ struct SkinPalette: Equatable, Sendable {
     /// Values in design-tokens.md order: bg-base, bg-panel, bg-elevated,
     /// bg-inset, border-subtle, border-strong, text-primary, text-secondary,
     /// text-dim, accent, accent-soft, ok, warn, err, err-soft, info.
+    ///
+    /// Graphite and Silver are the 2026-11 Glass base appearances. Graphite
+    /// carries the palette the finalized custom-skin editor prints for the
+    /// Graphite base (settings/02); Silver carries the light chrome of
+    /// settings/01, the Silver control components and the Silver iPhone
+    /// boards.
     private static let hexTables: [AppearanceChoice: [String]] = [
+        .graphite: ["#17191B", "#202224", "#26292B", "#101314", "#1E2123", "#34383A", "#EBEDEB", "#C0C4C4", "#9FA6A6", "#ED956F", "#322A26", "#A4B9A5", "#EFBB79", "#F0A5A5", "#38292A", "#C0C4C4"],
+        .silver: ["#F0F1EF", "#E0E2DF", "#E8EBE8", "#E3E6E1", "#D8DBD6", "#C2C6C1", "#202526", "#586361", "#7C8280", "#B4613E", "#F2E0D6", "#4A7A50", "#9A6A1E", "#A63A3A", "#F2E0E0", "#586361"],
         .terminal: ["#0A0E0A", "#0E140E", "#141C14", "#070A07", "#1D281D", "#2E4030", "#D8E6D8", "#8DA68D", "#54684F", "#4AFF8A", "#16301F", "#4AFF8A", "#FFB84A", "#FF5F5F", "#FF5F571F", "#4AC8FF"],
         .phantom: ["#0B0B14", "#10101C", "#171728", "#080812", "#24243E", "#38385C", "#E4E4F6", "#9595BA", "#5D5D82", "#5AE0FF", "#12303C", "#5AFFC8", "#FFB84A", "#FF6A8A", "#FF6B8A1F", "#8A7AFF"],
         .paper: ["#F2F0E9", "#FAF8F2", "#FFFFFF", "#E9E6DC", "#DCD8CC", "#C2BDAE", "#242720", "#5D6152", "#9A9E8B", "#0E7A3D", "#DDEEDD", "#1D8A4C", "#B06900", "#C23A3A", "#C6282814", "#2266CC"],
@@ -107,9 +130,10 @@ struct SkinPalette: Equatable, Sendable {
     }
 
     /// The palette for a custom skin's stored colors map. Missing keys fall
-    /// back to the terminal default so an incomplete skin still renders.
+    /// back to the base appearance default so an incomplete skin still
+    /// renders.
     init(colors customColors: [String: String]) {
-        var map: [SkinColorKey: Color] = SkinPalette(.terminal).colors
+        var map: [SkinColorKey: Color] = SkinPalette(AppearanceChoice.defaultValue).colors
         for key in SkinColorKey.allCases {
             if let hex = customColors[key.rawValue] {
                 map[key] = Self.color(fromHex: hex)
@@ -248,9 +272,10 @@ final class PadPreferencesStore: ObservableObject {
     }
 
     /// The appearance chosen for one server; servers without a record use
-    /// the terminal default.
+    /// the base appearance default.
     func appearance(for serverID: UUID) -> AppearanceChoice {
-        AppearanceChoice(rawValue: appearanceChoice[serverID.uuidString] ?? "") ?? .terminal
+        AppearanceChoice(rawValue: appearanceChoice[serverID.uuidString] ?? "")
+            ?? AppearanceChoice.defaultValue
     }
 
     /// The selected custom skin id for one server; only meaningful when the
@@ -290,20 +315,19 @@ final class PadPreferencesStore: ObservableObject {
         selectedSkinID = file.selectedSkinID
     }
 
-    /// The server deleted the selected skin: fall back to terminal and clear
-    /// the id (design §4.1). A no-op when another skin is selected.
+    /// The server deleted the selected skin: fall back to the base
+    /// appearance (design §4.1). A no-op when another skin is selected.
     func revertSelectedSkinIfNeeded(for serverID: UUID) throws {
         guard appearance(for: serverID) == .custom,
-              let id = skinID(for: serverID) else {
+              skinID(for: serverID) != nil else {
             return
         }
         var file = currentFile()
-        file.appearanceChoice[serverID.uuidString] = AppearanceChoice.terminal.rawValue
+        file.appearanceChoice[serverID.uuidString] = AppearanceChoice.defaultValue.rawValue
         file.selectedSkinID[serverID.uuidString] = nil
         try persist(file)
         appearanceChoice = file.appearanceChoice
         selectedSkinID = file.selectedSkinID
-        _ = id
     }
 
     /// Removes the per-server appearance records when the connection is
@@ -326,6 +350,10 @@ final class PadPreferencesStore: ObservableObject {
         return file
     }
 
+    /// The store's file, read-only for the Storage page's size line
+    /// (design §6.2 — local usage comes from the local stores).
+    var fileLocation: URL { fileURL }
+
     private func persist(_ file: File) throws {
         do {
             let directory = fileURL.deletingLastPathComponent()
@@ -335,5 +363,39 @@ final class PadPreferencesStore: ObservableObject {
         } catch {
             throw PadPreferencesError.persistenceFailed(error.localizedDescription)
         }
+    }
+
+    /// The palette for one server: the stored choice, or the Graphite
+    /// default when the server has no record. A `custom` choice resolves
+    /// against the passed custom skins; when the skin list is unavailable
+    /// (the list lives on the server and has not loaded) the base appearance
+    /// is used so the shell always renders something coherent.
+    func palette(for serverID: UUID?, customSkins: [CustomSkin] = []) -> SkinPalette {
+        guard let serverID else { return SkinPalette(AppearanceChoice.defaultValue) }
+        let choice = appearance(for: serverID)
+        if choice == .custom, let skinID = skinID(for: serverID),
+           let skin = customSkins.first(where: { $0.id == skinID }) {
+            return SkinPalette(colors: skin.colors)
+        }
+        if choice == .custom {
+            return SkinPalette(AppearanceChoice.defaultValue)
+        }
+        return SkinPalette(choice)
+    }
+}
+
+/// The environment key every themed view reads. The roots (phone container,
+/// pad shell, settings overlay) inject the active server's palette, so the
+/// shared views render the same Graphite/Silver chrome on both devices
+/// without each view resolving the store itself.
+private struct SkinPaletteEnvironmentKey: EnvironmentKey {
+    static let defaultValue: SkinPalette = SkinPalette(.graphite)
+}
+
+extension EnvironmentValues {
+    /// The active appearance palette (design §4.1 — Graphite/Silver chrome).
+    var skinPalette: SkinPalette {
+        get { self[SkinPaletteEnvironmentKey.self] }
+        set { self[SkinPaletteEnvironmentKey.self] = newValue }
     }
 }

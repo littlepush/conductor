@@ -13,12 +13,14 @@ struct FileSummaryPage: View {
 
     @State private var rows: [FileSummary.Row] = []
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         List {
             if rows.isEmpty {
                 Text("No file changes yet. Files the agent writes, edits or moves show up here.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             } else {
                 Section {
                     ForEach(rows) { row in
@@ -44,14 +46,14 @@ struct FileSummaryPage: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: FSImages.isImageFile(row.path) ? "photo" : "doc.text")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(FileTargets.basename(row.display))
                         .font(.subheadline)
                         .lineLimit(1)
                     Text(row.outsideRoot ? row.path : row.display)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(row.outsideRoot ? .orange : .secondary)
+                        .foregroundStyle(row.outsideRoot ? palette.color(.warn) : palette.color(.textSecondary))
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
@@ -68,12 +70,12 @@ struct FileSummaryPage: View {
             if let added = row.added {
                 Text("+\(added)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.green)
+                    .foregroundStyle(palette.color(.ok))
             }
             if let removed = row.removed {
                 Text("-\(removed)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.color(.err))
             }
         }
     }
@@ -91,13 +93,15 @@ struct FileSummaryPage: View {
 struct DiffTextView: View {
     let diffText: String
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         let lines = FileSummary.parseUnifiedDiff(FileSummary.coerceDiffText(diffText))
         ScrollView {
             if lines.isEmpty {
                 Text("This edit carries no diff.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .padding()
             } else {
                 VStack(alignment: .leading, spacing: 0) {
@@ -120,19 +124,21 @@ struct DiffTextView: View {
 
     private func background(for kind: FileSummary.DiffLineKind) -> Color {
         switch kind {
-        case .add: return Color.green.opacity(0.12)
-        case .remove: return Color.red.opacity(0.12)
-        case .header: return Color.secondary.opacity(0.08)
+        // The palette has no soft ok/err tokens, so the washes keep their
+        // original opacity over the palette colors.
+        case .add: return palette.color(.ok).opacity(0.12)
+        case .remove: return palette.color(.err).opacity(0.12)
+        case .header: return palette.color(.bgInset)
         case .context: return .clear
         }
     }
 
     private func foreground(for kind: FileSummary.DiffLineKind) -> Color {
         switch kind {
-        case .add: return .green
-        case .remove: return .red
-        case .header: return .secondary
-        case .context: return .primary
+        case .add: return palette.color(.ok)
+        case .remove: return palette.color(.err)
+        case .header: return palette.color(.textSecondary)
+        case .context: return palette.color(.textPrimary)
         }
     }
 }

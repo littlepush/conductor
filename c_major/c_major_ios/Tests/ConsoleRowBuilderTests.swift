@@ -65,4 +65,45 @@ final class ConsoleRowBuilderTests: XCTestCase {
         let closed = message(messageID: "msg_8", role: "assistant", subagent: "reviewer", jobID: "jb_1")
         XCTAssertEqual(ConsoleRow.live(live).id, ConsoleRow.message(closed).id)
     }
+
+    func testEqualTimestampsKeepTheBusinessOrder() {
+        // User message, assistant reply and the final response sharing one
+        // timestamp (aggregated writes can land on the same second) must
+        // stay in that order. Sorting ties by the row id instead put the
+        // final response first (its id starts with "final-") and reversed
+        // the two messages by their message ids.
+        func stamped(_ id: Int, messageID: String, role: String, origin: String) -> MessageItem {
+            Fixtures.message("""
+            {"id": \(id), "turn_id": "tn_1", "session_id": "cs_1",
+             "message_id": "\(messageID)", "role": "\(role)",
+             "subagent": null, "origin": "\(origin)", "content": [],
+             "text": "row", "started_at": "2026-11-01T10:00:00.000Z",
+             "ended_at": null, "job_id": null, "request_id": null}
+            """)
+        }
+        let user = stamped(1, messageID: "zz", role: "user", origin: "podium")
+        let assistant = stamped(2, messageID: "aa", role: "assistant", origin: "agent")
+        // The completed turn's finishedAt matches the messages' timestamp.
+        let turn = Fixtures.turn("""
+        {"turn_id": "tn_1", "session_id": "cs_1", "provider": null, "agent": null,
+         "thought_level": null, "model": null, "workdir": "/tmp", "status": "completed",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null,
+         "finished_at": "2026-11-01T10:00:00.000Z", "usage": null, "response": "done",
+         "resumed_from": null, "wait_kind": null, "waiting_request": null, "steps_total": 1}
+        """)
+        var entry = TurnEntry(turn: turn)
+        entry.messages = [user, assistant]
+
+        let rows = ConsoleRowBuilder.rows(for: entry)
+        XCTAssertEqual(
+            rows.map { $0.id },
+            [
+                ConsoleRow.message(user).id,
+                ConsoleRow.message(assistant).id,
+                ConsoleRow.finalResponse(entry.turn).id,
+            ],
+            "equal timestamps keep the user, assistant, final order"
+        )
+    }
 }

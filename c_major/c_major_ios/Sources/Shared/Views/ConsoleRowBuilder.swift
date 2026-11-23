@@ -121,15 +121,20 @@ enum ConsoleRowBuilder {
         if let response = entry.turn.response, entry.turn.status == "completed" {
             all.append(.finalResponse(entry.turn))
         }
-        // Stable sort by time; ties keep insertion order (messages first,
-        // then live, tools, requests) which reads naturally.
-        all.sort { a, b in
-            let ta = a.sortTime
-            let tb = b.sortTime
+        // Stable sort by time: equal timestamps keep the builder's
+        // insertion order (messages in server id order, then live, tools,
+        // requests, and the final response last). Ties broken by the row
+        // id instead would scramble the business sequence — a user
+        // message, its assistant reply and the final response sharing one
+        // timestamp must stay in that order, not sort alphabetically.
+        let indexed = all.enumerated().map { ($0.offset, $0.element) }
+        let sorted = indexed.sorted { a, b in
+            let ta = a.1.sortTime
+            let tb = b.1.sortTime
             if ta != tb { return ta < tb }
-            return a.id < b.id
+            return a.0 < b.0
         }
-        return all
+        return sorted.map { $0.1 }
     }
 
     /// Groups rows by (sub-agent, job), preserving row order inside each

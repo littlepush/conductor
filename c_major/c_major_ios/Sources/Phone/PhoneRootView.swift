@@ -14,6 +14,11 @@ import SwiftUI
 struct PhoneRootView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
+    /// The custom-skin list: shared with the shell and the Appearance
+    /// settings page so the phone resolves a custom skin selected on the
+    /// iPad for the same server.
+    @ObservedObject private var appearanceModel: AppearanceModel
+    @ObservedObject private var preferences: PadPreferencesStore
     @State private var consoleSessionID: String?
     private let onConsoleSessionChange: ((String?) -> Void)?
 
@@ -23,8 +28,17 @@ struct PhoneRootView: View {
         onConsoleSessionChange: ((String?) -> Void)? = nil
     ) {
         _manager = ObservedObject(wrappedValue: services.manager)
+        _appearanceModel = ObservedObject(wrappedValue: services.appearanceModel)
+        _preferences = ObservedObject(wrappedValue: services.padPreferences)
         _consoleSessionID = State(initialValue: initialSessionID)
         self.onConsoleSessionChange = onConsoleSessionChange
+    }
+
+    /// The active server's palette. The finalized design themes the whole
+    /// phone chrome with the same Graphite/Silver appearance the iPad uses
+    /// (design §4.1) — one choice per server, stored on this device.
+    private var palette: SkinPalette {
+        preferences.palette(for: manager.activeServer?.id, customSkins: appearanceModel.skins)
     }
 
     var body: some View {
@@ -50,6 +64,12 @@ struct PhoneRootView: View {
                 }
             }
         }
+        // The palette governs the whole phone surface (design §4.1): the
+        // shared views read it from the environment, and the matching
+        // scheme keeps system-adaptive content readable on it.
+        .environment(\.skinPalette, palette)
+        .preferredColorScheme(palette.preferredColorScheme)
+        .tint(palette.color(.accent))
         .onChange(of: consoleSessionID) { sessionID in
             onConsoleSessionChange?(sessionID)
         }

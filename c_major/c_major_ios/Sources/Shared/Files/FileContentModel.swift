@@ -28,10 +28,10 @@ final class FileContentModel: ObservableObject {
     @Published private(set) var textContent: FSContentResponse?
     @Published private(set) var image: UIImage?
     /// The unified diff from the edit tool the page was opened from.
-    let diffText: String?
+    private(set) var diffText: String?
     @Published var mode: Mode = .source
 
-    let request: FileRequest
+    private(set) var request: FileRequest
     private let repository: SessionRepository
 
     init(request: FileRequest, diffText: String?, repository: SessionRepository) {
@@ -79,8 +79,31 @@ final class FileContentModel: ObservableObject {
         return .source
     }
 
+    /// The load generation. The page reuses one model instance, so two
+    /// reads can overlap when the user switches files quickly: a slow
+    /// response for file A must never land under file B. Every load and
+    /// every reconfigure bumps the counter, and a finished read applies
+    /// only when it is still the newest one.
+    private var loadGeneration = 0
+
+    /// Points the model at a new target: resets the loaded state and sets
+    /// the new file's default mode. Every `@Published` write here tells
+    /// the page to re-render, and the bump invalidates any read still in
+    /// flight for the previous file.
+    func reconfigure(to newRequest: FileRequest, newDiffText: String?) {
+        loadGeneration += 1
+        request = newRequest
+        diffText = newDiffText
+        mode = Self.initialMode(request: newRequest)
+        textContent = nil
+        image = nil
+        phase = .loading
+    }
+
     /// Loads the target. Called again by the page's retry button.
     func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         phase = .loading
         do {
             if isDirectoryTarget {
@@ -95,6 +118,7 @@ final class FileContentModel: ObservableObject {
                 case .attachment(let sessionID, let name):
                     data = try await repository.attachmentData(sessionID: sessionID, name: name)
                 }
+                guard generation == loadGeneration else { return }
                 guard let image = UIImage(data: data) else {
                     throw PodiumAPIError.decoding("The picture data could not be decoded.")
                 }
@@ -104,15 +128,19 @@ final class FileContentModel: ObservableObject {
             }
             switch request.source {
             case .workdir:
-                textContent = try await repository.fileContent(request)
+                let content = try await repository.fileContent(request)
+                guard generation == loadGeneration else { return }
+                textContent = content
                 phase = .loaded
             case .attachment:
                 // Attachments have no text preview endpoint; the page shows
                 // the download card. A missing file is the only failure.
+                guard generation == loadGeneration else { return }
                 textContent = nil
                 phase = .loaded
             }
         } catch {
+            guard generation == loadGeneration else { return }
             phase = .failed(
                 (error as? LocalizedError)?.errorDescription ?? "Loading the file failed."
             )

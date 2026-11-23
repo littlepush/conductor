@@ -52,6 +52,8 @@ struct FileTreeListView: View {
     @State private var loadError: String?
     @State private var loading = false
 
+    @Environment(\.skinPalette) private var palette
+
     var body: some View {
         List {
             if !currentPath.isEmpty {
@@ -61,7 +63,7 @@ struct FileTreeListView: View {
                 if listing.entries.isEmpty {
                     Text("This directory is empty.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 ForEach(listing.entries) { entry in
                     row(entry)
@@ -69,7 +71,7 @@ struct FileTreeListView: View {
                 if listing.truncated {
                     Label("This directory has more entries than the server lists (2000 limit).", systemImage: "tray.full")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(palette.color(.warn))
                 }
             } else if let loadError {
                 // The load stays failed until the user retries — the retry
@@ -78,7 +80,7 @@ struct FileTreeListView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(loadError, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                     Button("Retry") {
                         Task { await load() }
                     }
@@ -110,7 +112,7 @@ struct FileTreeListView: View {
                     .font(.caption2.monospaced())
                     .lineLimit(1)
                     .truncationMode(.head)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.thinMaterial, in: Capsule())
@@ -143,7 +145,7 @@ struct FileTreeListView: View {
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: icon(for: entry.name))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                         .font(.subheadline)
                     Text(entry.name)
                         .font(.subheadline)
@@ -151,7 +153,7 @@ struct FileTreeListView: View {
                     if let size = entry.size {
                         Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
             }

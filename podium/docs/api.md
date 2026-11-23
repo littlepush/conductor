@@ -1063,7 +1063,11 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
   SKILL 是 musical 构建产物中的静态 Markdown（源文件
   `musical/frontend/public/conductor-api/SKILL.md`，见 musical/README.md），
   说明现有会话写入 API 的无浏览器用法（创建子任务会话、追加输入、查询
-  turn、提交人工回答），不包含凭证，也不涉及 `/ws/baton` 等内部端点；静态
+  turn、提交人工回答）。注入提示词给出的静态 SKILL 地址仍只有这一个：
+  模板管理使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
+  （源文件 `musical/frontend/public/conductor-template/SKILL.md`）不进注入块，
+  由任务 SKILL 在任务确需查找、创建或更新模板时按需引用，模板协议以 §11
+  为准。SKILL 不包含凭证，也不涉及 `/ws/baton` 等内部端点；静态
   资源不做鉴权（§12.2），能读到 SKILL 不代表写入 API 已授权——部署配置了
   访问凭证（§1.1）时 SKILL 文件本身仍可读，但其说明的 `/api/` 调用得到
   401，提示词文案已含自洽说明。该 URL 仅在 musical 构建产物作为 webroot
@@ -1086,6 +1090,15 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
 创建 / 更新时做全量静态校验，违例返回 `400 template_invalid`（message 为全部
 违例说明，以「；」分隔）。不做版本切换 / 历史变更记录，模板对象不含 `version`
 （2026-11-09 删除，musical Issue #82）。
+
+无浏览器的 provider 不直接拿到本节协议：注入提示词只给任务 SKILL 地址
+（§10.5），模板使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
+由任务 SKILL 在任务确需查找、创建或更新模板时按需引用。该说明是 musical
+构建产物中的静态 Markdown（源文件
+`musical/frontend/public/conductor-template/SKILL.md`，见 musical/README.md），
+内容是对本节与 `docs/templates.md` 的转述；接口形态变化时先更新本手册与
+`docs/templates.md`，再在同一变更内同步核对两份静态 SKILL 与文档检查测试
+（`podium/tests/test_documented_api_skill.py`）。
 
 创建 / 更新 / 读取模板的响应带 `warnings` 列表，提示不阻断保存。
 当前路由提示与 [模板协议](templates.md) 一致，由 `compute_warnings` 产生：
@@ -1145,8 +1158,12 @@ Content-Type: application/json
 比较，数组顺序与 JSON 值类型参与比较。内容先修改后恢复成打开时的完整内容仍可
 保存；系统不记录中间修改，也没有模板版本号、修订号、历史或替代标识。
 
-- 201 / 200 → 保存后的模板、`affected_parents`、`replayed`、`warnings` 与 `issues`；
-- 400 `template_invalid` / `canvas_invalid` → 写入校验失败；
+- 201 / 200 → 保存后的模板（`name` / `body` / `canvas` / `created_at` /
+  `updated_at`）、`affected_parents`、`replayed`、`warnings` 与 `issues`；
+- 400 `template_invalid` → 模板正文写入校验失败；
+- 400 `canvas_invalid` → 画布写入校验失败；
+- 404 `template_not_found` → 更新或改名时 `original_name` 指向的模板在保存时
+  已不存在（读取后被删除）；
 - 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
 - 409 `template_exists` → 新建或改名后的名称已存在；
 - 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
@@ -1273,7 +1290,7 @@ Content-Type: application/json
   `["steps", "<step_id>", "extra_input_titles", "<artifact_key>"]`，`field` 为
   `extra_input_titles`；标题必须是非空单行字符串，映射 key 必须同时出现在该步骤的
   `extra_inputs` 中。
-- 400 → `bad_request`（请求体不是 JSON 对象；该校验接口唯一的 HTTP 错误形态）。
+- 400 `bad_request` → 请求体不是 JSON 对象（该校验接口唯一的 HTTP 错误形态）。
 
 边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，
 缺失记入 errors。读取、发布、发送、查询与调度不重复校验已保存模板。

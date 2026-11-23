@@ -15,13 +15,14 @@ struct PodiumCredential: Equatable, Sendable {
     }
 
     /// The `Authorization` header value, or nil when the kind sends none.
-    /// `none` → no header; `token` → `Bearer <token>`; `basic` →
-    /// `Basic base64(UTF-8(username:password))` (api.md §1.1).
+    /// `none` → no header; `token` and the reserved `accountToken` →
+    /// `Bearer <token>`; `basic` → `Basic base64(UTF-8(username:password))`
+    /// (api.md §1.1).
     var authorizationHeader: String? {
         switch authKind {
         case .none:
             return nil
-        case .token:
+        case .token, .accountToken:
             guard let token = credential, !token.isEmpty else { return nil }
             return "Bearer \(token)"
         case .basic:
@@ -49,8 +50,10 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
     case certificate
     /// 401 from the server.
     case unauthorized
-    /// A documented podium error body with its code and message.
-    case api(code: String, message: String)
+    /// A documented podium error body with its code and message. `details`
+    /// carries the optional structured extra payload (for example
+    /// `template_in_use`'s `references`, api.md §11.3).
+    case api(code: String, message: String, details: JSONValue?)
     /// 2xx but the body does not match the podium response shape.
     case decoding(String)
     /// Any other transport-level failure.
@@ -70,7 +73,7 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
             return "The server certificate could not be verified. Connect over https:// with a valid certificate; certificate errors are not bypassed."
         case .unauthorized:
             return "The server rejected the credentials (401). Check the token or the username and password."
-        case .api(let code, let message):
+        case .api(let code, let message, _):
             return "\(message) (\(code))"
         case .decoding:
             return "The server response could not be read. Is this address a podium server?"
@@ -79,6 +82,15 @@ enum PodiumAPIError: Error, LocalizedError, Equatable {
         case .cancelled:
             return "The request was cancelled."
         }
+    }
+
+    /// True for the per-request time limit. The timeout path is special for
+    /// writes (design §5): the request may still have gone through, so the
+    /// caller queries the server whether it was accepted instead of
+    /// letting the user blind-retry into a double send.
+    var isTimeout: Bool {
+        if case .timeout = self { return true }
+        return false
     }
 
     /// Maps a transport error to the closest explained case, following the

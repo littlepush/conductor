@@ -42,6 +42,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from baton.app import STARTUP_TIMEOUT_STDOUT_MARKER
+from baton.providers.acp.rpc import RESPONSE_LINE_TOO_LARGE_MARKER
+from baton.providers.codex.session import RESUME_PHASE_STDOUT_MARKER
 from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
 from podium.bus import Bus
 from podium.ids import now_ts
@@ -126,6 +129,12 @@ class ActiveTurn:
     conversation: str | None = None
     # Format-repair rerun count (a same-job rerun adds no row; the rerun trigger decision is in JobRunner)
     format_retry_count: int = 0
+    # Fresh-native-session execution (Issue #289): True -> the spawn argv carries
+    # --new-session=true, so baton ignores the stored binding and starts a new
+    # native agent session (codex thread/start) instead of resuming the old one;
+    # the new session id replaces the stored binding through baton's normal
+    # write-back. Off by default: normal runs still resume the stored session.
+    new_session: bool = False
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
@@ -210,6 +219,66 @@ def reconcile_exit(
         return "error", None, (message or EXIT4_NO_CAPTURE_MESSAGE)
     # 130 (killed by a signal) / other abnormal exits: the result is unknown, pending manual adjudication
     return "incomplete", None, None
+
+
+def startup_failure_signature(
+    *,
+    status: str,
+    error_code: str | None,
+    exit_code: int | None,
+    session_started: bool,
+    resumed_native_session: bool,
+    failure_message: str | None = None,
+) -> bool:
+    """Whether a finished execution failed while resuming the stored native session (Issue #289).
+
+    This is the "startup failed, the task never executed" discriminator that
+    gates the one fresh-native-session fallback. All of the following must
+    hold:
+
+    - session_started was never ingested for this execution (the prompt was
+      never delivered, nothing ran);
+    - a stored binding existed for this (session, provider, conversation);
+      whether a first-ever start should also retry is not confirmed yet, so
+      it stays outside this signature;
+    - and baton itself reported a failure the report confirmed as the
+      resume-failure problem: it exited by itself with status == "error",
+      no error_code and exit code 4, and the captured stdout reason carries
+      one of the two stable markers baton prints for these shapes — the
+      dropped over-long response line (RESPONSE_LINE_TOO_LARGE_MARKER; at
+      establish time the only plausibly oversized response is the resume
+      replay, the report's confirmed cause), or the establish-deadline lapse
+      with the printed phase naming the resume step ("(phase:
+      session/resume)"; the 120s window covers binding query + establishment
+      + prompt wait, so the bare timeout text alone cannot prove a resume
+      was attempted — the codex session sets its phase right before each
+      RPC). A turn-level error always arrives with the turn_finished event
+      first, which would have set stop_reason and required a started
+      session, so the exit-4 shape can only be the establishment phase.
+
+    Podium's own startup guard outcome (error_code == "startup_timeout") is
+    deliberately NOT accepted: when the guard terminates a live-but-silent
+    baton there is no printed reason, so the failing establish step cannot
+    be confirmed — the resume could have happened, or baton could have been
+    stuck at binding query or initialize (report §6.1 requires confirming
+    the resume request failed first). Such a turn stays terminal-failed.
+
+    The caller supplies session_started from the execution context (unset =
+    nothing ran), reads the binding existence from the store, and passes the
+    job row's error_message (baton's captured stdout reason) as
+    failure_message.
+    """
+    if session_started or not resumed_native_session:
+        return False
+    if status == "error" and error_code is None and exit_code == 4:
+        message = failure_message or ""
+        if RESPONSE_LINE_TOO_LARGE_MARKER in message:
+            return True
+        # The deadline shape counts only when the printed phase names the
+        # resume step: initialize / session/start / binding-query / prompt
+        # wait failures read differently and are not the confirmed problem.
+        return STARTUP_TIMEOUT_STDOUT_MARKER in message and RESUME_PHASE_STDOUT_MARKER in message
+    return False
 
 
 async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:
@@ -311,6 +380,10 @@ class JobRunner:
         # byte-identical to the old baton / the old argv)
         if getattr(ctx, "conversation", None):
             argv += ["--conversation", ctx.conversation]
+        # Fresh-native-session execution (Issue #289): equals form like --model,
+        # so the value can never be read as a flag (injection-safe reading)
+        if getattr(ctx, "new_session", False):
+            argv.append("--new-session=true")
         argv += ["--server-url", self.server_base_url]
         return argv
 

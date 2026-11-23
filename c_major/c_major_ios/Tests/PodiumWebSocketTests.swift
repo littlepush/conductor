@@ -217,6 +217,20 @@ final class TerminalWebSocketRequestTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/ws/client")
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
+
+    /// The reserved relay base (`kind=conductor`, #288 `app_base_url`) keeps
+    /// its `/p/{service_id}` prefix on the WebSocket request too: the
+    /// endpoint path is appended after the prefix, and the account token
+    /// rides the handshake header (design §3, §6.1, §6.3).
+    func testRelayPrefixIsKeptOnTheWebSocketRequest() {
+        let base = URL(string: "https://relay.example.com/p/abc123")!
+        let auth = PodiumCredential(authKind: .accountToken, credential: "acc")
+        let request = PodiumWebSocketRequest.make(baseURL: base, auth: auth, timeout: 10)
+        XCTAssertEqual(request.url?.scheme, "wss")
+        XCTAssertEqual(request.url?.path, "/p/abc123/ws/client")
+        XCTAssertNil(request.url?.query)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer acc")
+    }
 }
 
 /// A conductor service base carries the `/p/{service_id}` prefix; the

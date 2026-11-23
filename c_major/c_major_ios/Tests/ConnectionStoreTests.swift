@@ -200,6 +200,69 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertTrue(store.servers.isEmpty)
         XCTAssertNil(store.activeServerID, "no selection is left behind either")
     }
+
+    /// The reserved `kind=conductor` record keeps its relay path prefix and
+    /// the kind itself across the write entry and a reload (design §6.1).
+    /// A direct record still rejects a path in the same store.
+    func testConductorRecordKeepsKindAndPrefixAcrossReopen() throws {
+        let store = ConnectionStore(directory: directory)
+        var record = makeRecord(name: "Relay", baseURL: "https://relay.example.com/p/abc123/")
+        record.kind = .conductor
+        record.authKind = .accountToken
+        let saved = try store.save(record)
+        XCTAssertEqual(saved.kind, .conductor)
+        XCTAssertEqual(saved.baseURL, "https://relay.example.com/p/abc123", "the relay prefix survives normalization")
+
+        let reopened = ConnectionStore(directory: directory)
+        let loaded = try XCTUnwrap(reopened.servers.first)
+        XCTAssertEqual(loaded.kind, .conductor)
+        XCTAssertEqual(loaded.baseURL, "https://relay.example.com/p/abc123")
+
+        var misdirect = makeRecord(name: "Bad", baseURL: "http://host:4099/api")
+        misdirect.kind = .direct
+        XCTAssertThrowsError(try store.save(misdirect), "a direct record never carries a path")
+    }
+
+    /// The store file spells the selection field `activeConnectionID` and
+    /// every record carries `kind`, matching the design's local field table
+    /// (§6.1); a file written in that shape loads back unchanged.
+    func testStoreFileUsesTheDesignFieldNames() throws {
+        let store = ConnectionStore(directory: directory)
+        // `add` writes the record together with the active selection, so
+        // the selection key is present (a nil selection is omitted).
+        let saved = try store.add(makeRecord(name: "Lab"))
+
+        let fileURL = directory.appendingPathComponent("connections.json")
+        let raw = try XCTUnwrap(String(data: Data(contentsOf: fileURL), encoding: .utf8))
+        XCTAssertTrue(raw.contains(#""activeConnectionID""#), "the selection key follows the design field table")
+        XCTAssertTrue(raw.contains(#""servers""#))
+        XCTAssertTrue(raw.contains(#""kind""#), "each record names its connection kind")
+
+        // A hand-written file in the same shape loads without repair.
+        let handcrafted = """
+        {
+          "servers" : [
+            {
+              "authKind" : "account_token",
+              "baseURL" : "https://relay.example.com/p/abc123",
+              "createdAt" : "2026-11-23T00:00:00Z",
+              "id" : "\(saved.id)",
+              "kind" : "conductor",
+              "name" : "Relay",
+              "username" : ""
+            }
+          ],
+          "activeConnectionID" : "\(saved.id)"
+        }
+        """
+        try Data(handcrafted.utf8).write(to: fileURL)
+        let reopened = ConnectionStore(directory: directory)
+        let loaded = try XCTUnwrap(reopened.servers.first)
+        XCTAssertEqual(loaded.kind, .conductor)
+        XCTAssertEqual(loaded.authKind, .accountToken)
+        XCTAssertEqual(loaded.baseURL, "https://relay.example.com/p/abc123")
+        XCTAssertEqual(reopened.activeServerID, saved.id)
+    }
 }
 
 /// Conductor service records (`remoteServiceID != nil`) keep the

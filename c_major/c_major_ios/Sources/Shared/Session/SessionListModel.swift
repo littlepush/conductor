@@ -3,11 +3,21 @@ import Foundation
 
 /// The session home's data: the opened-session list (server-side, api.md
 /// §4.6), the paged session list with the server-side search (§4.3), and
-/// the server-scope subscription that refreshes both when another client
-/// changes sessions (`sessions_changed` / `opened_sessions_changed`, §7).
+/// the server-scope subscription (§7) that keeps both lists in step with
+/// other clients.
 ///
-/// Reads go through the repository only; frames never mutate list content —
-/// they trigger a refetch (the notification frames carry no snapshot).
+/// Notification frames carry no snapshot — the design (§5) fixes what each
+/// one triggers:
+/// - `sessions_changed` re-reads `GET /api/sessions` under the current
+///   search;
+/// - `opened_sessions_changed` re-reads `GET /api/opened-sessions`;
+/// - a server-scope `session_title` updates the matching row's title in
+///   place (a rename needs no list refetch);
+/// - the subscription confirming after entry or a reconnect re-reads both
+///   lists (frames are not replayed across a disconnect).
+///
+/// Reads go through the repository only; frames never mutate list content
+/// except the title update above.
 @MainActor
 final class SessionListModel: ObservableObject {
     static let pageSize = 50
@@ -34,18 +44,61 @@ final class SessionListModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var connected = false
 
+    /// Each read owns its failure reason; `error` publishes the one that
+    /// matters to the home screen. The reads interleave, so a success of
+    /// one must never wipe the other's fresh failure message.
+    private var sessionsError: String?
+    private var openedError: String?
+
     private let server: ServerConnection
     private let credential: PodiumCredential
     private let repository: SessionRepository
+    private let channelFactory: @Sendable () -> SessionChannel
     private var channel: SessionChannel?
     private var consumeTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
 
-    init(server: ServerConnection, credential: PodiumCredential, session: URLSession = .shared) {
+    /// Sessions read from the list pages for the current search (§4.3).
+    private var pagedSessions: [SessionItem] = []
+    /// Opened sessions the current pages do not carry, pulled individually
+    /// by id (§4.6: the home shows the whole opened list).
+    private var extraSessions: [SessionItem] = []
+    /// The opened list's marks from the last successful read; a failed read
+    /// keeps them (dropping the marks would demote opened rows and empty an
+    /// opened-only view).
+    private var openedAtByID: [String: String] = [:]
+    private var openedOrder: [String] = []
+    /// Sessions loaded through pagination only (opened-session extras that
+    /// arrived via detail fetches do not count toward it).
+    private var loadedFromPages = 0
+    /// The sessions read and the opened read interleave (a notification for
+    /// one lands while the other is in flight), so each resource applies
+    /// only when it is still the newest read of its own kind.
+    private var sessionsGeneration = 0
+    private var openedGeneration = 0
+    /// In-flight refresh count; `isLoading` stays true while either read is
+    /// running.
+    private var pendingRefreshes = 0
+
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        session: URLSession = .shared,
+        transportFactory: (@Sendable () -> any WebSocketTransport)? = nil
+    ) {
         self.server = server
         self.credential = credential
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         self.repository = SessionRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 10, session: session))
+        if let transportFactory {
+            self.channelFactory = {
+                SessionChannel(server: server, credential: credential, target: .server, transportFactory: transportFactory)
+            }
+        } else {
+            self.channelFactory = {
+                SessionChannel(server: server, credential: credential, target: .server)
+            }
+        }
     }
 
     deinit {
@@ -57,7 +110,7 @@ final class SessionListModel: ObservableObject {
     /// Starts the server-scope subscription and loads the lists.
     func start() {
         guard channel == nil else { return }
-        let channel = SessionChannel(server: server, credential: credential, target: .server)
+        let channel = channelFactory()
         self.channel = channel
         consumeTask = Task { [weak self] in
             let stream = channel.events()
@@ -79,12 +132,17 @@ final class SessionListModel: ObservableObject {
         switch event {
         case .subscribed:
             connected = true
+            // Entry and every reconnect: both lists re-read once the
+            // subscription is confirmed (design §5).
             await reload()
         case .frame(let frame):
             switch frame {
-            case .sessionsChanged, .openedSessionsChanged:
-                // List notifications carry no snapshot — refetch (§7).
-                await reload()
+            case .sessionsChanged:
+                await refreshSessions()
+            case .openedSessionsChanged:
+                await refreshOpened()
+            case .sessionTitle(let sessionID, let title, _):
+                applyTitle(sessionID: sessionID, title: title)
             default:
                 break
             }
@@ -93,87 +151,134 @@ final class SessionListModel: ObservableObject {
         }
     }
 
-    /// Pull-to-refresh and notification-driven reload: page one plus the
-    /// opened list.
-    /// Monotonic version for list loads. The search debounce, the
-    /// notification-triggered refetch and pull-to-refresh can overlap; only
-    /// the newest-started load may apply its result — an older response
-    /// finishing late must never overwrite fresher rows.
-    private var loadGeneration = 0
-    /// Sessions loaded through pagination only (opened-session extras that
-    /// arrived via detail fetches do not count toward it).
-    private var loadedFromPages = 0
-
+    /// Entry, reconnect, search change and pull-to-refresh: both lists are
+    /// re-read. The reads interleave on the network; each applies under its
+    /// own generation guard.
     func reload() async {
-        loadGeneration += 1
-        let generation = loadGeneration
-        isLoading = true
-        defer { isLoading = false }
+        async let sessions: Void = refreshSessions()
+        async let opened: Void = refreshOpened()
+        _ = await (sessions, opened)
+    }
+
+    /// Re-reads the session list for the current search (§4.3).
+    /// `append: true` continues the loaded pages (load more); the default
+    /// replaces them (entry, notifications, search, pull-to-refresh).
+    func refreshSessions(append: Bool = false) async {
+        sessionsGeneration += 1
+        let generation = sessionsGeneration
+        beginRefresh()
+        defer { endRefresh() }
         do {
-            let sessions = try await repository.listSessions(
-                limit: Self.pageSize, offset: 0, query: effectiveQuery()
+            let page = try await repository.listSessions(
+                limit: Self.pageSize,
+                offset: append ? loadedFromPages : 0,
+                query: effectiveQuery()
             )
-            let opened = try? await repository.openedSessions()
-            // Opened sessions are authoritative server state (api.md §4.6)
-            // and the home shows every one of them; sessions outside the
-            // fetched page are pulled individually by id.
-            let extras = await detailsForOpenedNotInPage(
-                opened: opened, loadedIDs: Set(sessions.items.map { $0.sessionID })
-            )
-            guard generation == loadGeneration else { return }
-            apply(sessions: sessions.items + extras, opened: opened, append: false)
-            total = sessions.total
-            loadedFromPages = sessions.items.count
-            error = nil
+            guard generation == sessionsGeneration else { return }
+            if append {
+                var merged = pagedSessions
+                let known = Set(merged.map { $0.sessionID })
+                merged += page.items.filter { !known.contains($0.sessionID) }
+                pagedSessions = merged
+                loadedFromPages += page.items.count
+            } else {
+                pagedSessions = page.items
+                loadedFromPages = page.items.count
+            }
+            total = page.total
+            await syncOpenedExtras()
+            guard generation == sessionsGeneration else { return }
+            rebuildRows()
+            sessionsError = nil
+            publishError()
         } catch {
-            guard generation == loadGeneration else { return }
+            guard generation == sessionsGeneration else { return }
             // Keep the displayed list; show the reason (design: errors do
             // not clear content).
-            self.error = (error as? LocalizedError)?.errorDescription ?? "Loading the sessions failed."
+            sessionsError = (error as? LocalizedError)?.errorDescription ?? "Loading the sessions failed."
+            publishError()
         }
+    }
+
+    /// Re-reads the opened-sessions list (§4.6) and refreshes the opened
+    /// marks; the session rows themselves keep whatever the pages carry.
+    func refreshOpened() async {
+        openedGeneration += 1
+        let generation = openedGeneration
+        beginRefresh()
+        defer { endRefresh() }
+        do {
+            let opened = try await repository.openedSessions()
+            guard generation == openedGeneration else { return }
+            var byID = [String: String]()
+            var order = [String]()
+            // The server returns the list newest-open first (api.md §4.6);
+            // keep that order for the opened section.
+            for item in opened.items {
+                if byID[item.sessionID] == nil {
+                    order.append(item.sessionID)
+                }
+                byID[item.sessionID] = item.openedAt
+            }
+            openedAtByID = byID
+            openedOrder = order
+            await syncOpenedExtras()
+            guard generation == openedGeneration else { return }
+            rebuildRows()
+            openedError = nil
+            publishError()
+        } catch {
+            guard generation == openedGeneration else { return }
+            openedError = (error as? LocalizedError)?.errorDescription ?? "Loading the opened sessions failed."
+            publishError()
+        }
+    }
+
+    /// The sessions read is the home's primary read; its reason wins, and
+    /// the opened read's reason shows while the sessions read is fine.
+    private func publishError() {
+        error = sessionsError ?? openedError
     }
 
     /// Loads the next page for the "load more" control at the list bottom.
     func loadMore() async {
-        guard !isLoading, !loadedAll else { return }
-        loadGeneration += 1
-        let generation = loadGeneration
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            let sessions = try await repository.listSessions(
-                limit: Self.pageSize, offset: loadedFromPages, query: effectiveQuery()
-            )
-            guard generation == loadGeneration else { return }
-            apply(sessions: sessions.items, opened: nil, append: true)
-            total = sessions.total
-            loadedFromPages += sessions.items.count
-            error = nil
-        } catch {
-            guard generation == loadGeneration else { return }
-            self.error = (error as? LocalizedError)?.errorDescription ?? "Loading more sessions failed."
+        guard !isLoading, canLoadMore else { return }
+        await refreshSessions(append: true)
+    }
+
+    /// Whether the paged query still has pages to fetch. The "load more"
+    /// control keys off this paging progress, never off the row count:
+    /// rows also carry the opened sessions pulled outside the pages
+    /// (api.md §4.6), which do not count toward `total` — comparing row
+    /// counts would hide the control while unopened pages remain.
+    var canLoadMore: Bool {
+        loadedFromPages < total
+    }
+
+    /// Pulls the detail of every opened session the loaded pages do not
+    /// carry (api.md §4.6: without a search the home shows the whole
+    /// opened list). Runs after either list read; the per-item fetch is
+    /// one small request each and runs sequentially. A failed detail read
+    /// silently drops that row until a later read picks it up again.
+    ///
+    /// While a search is active the home shows exactly what the server
+    /// matched for the query (§4.3): an opened session outside the pages
+    /// did not match it, so none are pulled here and previously pulled
+    /// rows are dropped — otherwise searching would list sessions whose
+    /// title matches nothing.
+    private func syncOpenedExtras() async {
+        guard effectiveQuery() == nil else {
+            extraSessions = []
+            return
         }
-    }
-
-    private var loadedAll: Bool {
-        loadedFromPages >= total
-    }
-
-    /// Fetches the detail of every opened session the current page does not
-    /// carry. The server's opened list has no size limit (api.md §4.6) and
-    /// the home must show all of it, so there is no cap here either; the
-    /// per-item fetch is one small request each and runs sequentially.
-    private func detailsForOpenedNotInPage(
-        opened: OpenedSessionsResponse?, loadedIDs: Set<String>
-    ) async -> [SessionItem] {
-        guard let opened, !opened.items.isEmpty else { return [] }
-        var details: [SessionItem] = []
-        for item in opened.items where !loadedIDs.contains(item.sessionID) {
-            if let detail = try? await repository.sessionDetail(sessionID: item.sessionID) {
-                details.append(detail)
+        let knownIDs = Set(pagedSessions.map { $0.sessionID })
+        var extras: [SessionItem] = []
+        for sessionID in openedOrder where !knownIDs.contains(sessionID) {
+            if let detail = try? await repository.sessionDetail(sessionID: sessionID) {
+                extras.append(detail)
             }
         }
-        return details
+        extraSessions = extras
     }
 
     private func effectiveQuery() -> String? {
@@ -181,46 +286,18 @@ final class SessionListModel: ObservableObject {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func apply(
-        sessions: [SessionItem], opened: OpenedSessionsResponse?, append: Bool
-    ) {
-        var openedAtByID = [String: String]()
-        var openedOrder = [String]()
-        if let opened {
-            // The server returns the list newest-open first (api.md §4.6);
-            // keep that order for the opened section.
-            for item in opened.items {
-                openedAtByID[item.sessionID] = item.openedAt
-                if !openedOrder.contains(item.sessionID) {
-                    openedOrder.append(item.sessionID)
-                }
-            }
-        }
+    /// Rebuilds the rows from the loaded sessions and the opened marks:
+    /// opened sessions first (server order), then the rest (insertion
+    /// order, newest session first as the server returns them).
+    private func rebuildRows() {
         var byID = [String: SessionItem]()
         var order = [String]()
-        if append {
-            for row in rows {
-                byID[row.session.sessionID] = row.session
-                order.append(row.session.sessionID)
-                // Carry the previous opened marks over: loadMore refetches
-                // no opened list, and dropping the marks would demote
-                // opened rows into the plain section.
-                if row.openedAt != nil, openedAtByID[row.session.sessionID] == nil {
-                    openedAtByID[row.session.sessionID] = row.openedAt
-                    if !openedOrder.contains(row.session.sessionID) {
-                        openedOrder.append(row.session.sessionID)
-                    }
-                }
-            }
-        }
-        for session in sessions {
+        for session in pagedSessions + extraSessions {
             if byID[session.sessionID] == nil {
                 order.append(session.sessionID)
             }
             byID[session.sessionID] = session
         }
-        // Opened sessions first (server order), then the rest (insertion
-        // order, newest session first as the server returns them).
         var newRows = [Row]()
         var seen = Set<String>()
         for sessionID in openedOrder {
@@ -235,11 +312,47 @@ final class SessionListModel: ObservableObject {
         rows = newRows
     }
 
+    /// A server-scope `session_title` frame: the rename lands in place —
+    /// the row keeps its position and no list is refetched (design §5).
+    /// A session outside the loaded pages has no row to update; the next
+    /// list read brings its title.
+    private func applyTitle(sessionID: String, title: String) {
+        guard !title.isEmpty else { return }
+        var changed = false
+        func renamed(_ session: SessionItem) -> SessionItem {
+            guard session.sessionID == sessionID, session.title != title else {
+                return session
+            }
+            changed = true
+            var updated = session
+            updated.title = title
+            return updated
+        }
+        pagedSessions = pagedSessions.map(renamed)
+        extraSessions = extraSessions.map(renamed)
+        if changed {
+            rebuildRows()
+        }
+    }
+
     /// Removes one entry from the opened list (api.md §4.6: the session
     /// itself is untouched) and refreshes.
     func removeFromOpened(_ sessionID: String) async {
         try? await repository.removeOpened(sessionID: sessionID)
         await reload()
+    }
+
+    private func beginRefresh() {
+        pendingRefreshes += 1
+        isLoading = true
+    }
+
+    private func endRefresh() {
+        pendingRefreshes -= 1
+        if pendingRefreshes <= 0 {
+            pendingRefreshes = 0
+            isLoading = false
+        }
     }
 
     private func scheduleSearchReload() {

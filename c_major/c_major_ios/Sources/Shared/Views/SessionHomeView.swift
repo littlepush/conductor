@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The session home (design §3.2 "会话首页", mobile M2.14): opened sessions
@@ -18,6 +19,8 @@ struct SessionHomeView: View {
     /// window: the shell follows the session so widening reopens it).
     var onOpenSession: ((String) -> Void)? = nil
 
+    @Environment(\.skinPalette) private var palette
+
     private var listModel: SessionListModel? { listModelHolder.model }
 
     var body: some View {
@@ -27,7 +30,7 @@ struct SessionHomeView: View {
             } else {
                 Text("No connection selected. Open Servers to pick one.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
             }
         }
         .navigationDestination(item: $consoleSessionID) { sessionID in
@@ -94,7 +97,7 @@ struct SessionHomeView: View {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(palette.color(.err))
                 }
             }
             let opened = listModel.rows.filter { $0.openedAt != nil }
@@ -110,12 +113,16 @@ struct SessionHomeView: View {
                 if listModel.rows.isEmpty && !listModel.isLoading {
                     Text(searchIsEmpty ? "No sessions match the search." : "No sessions yet. Create the first one.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.color(.textSecondary))
                 }
                 ForEach(rest) { row in
                     rowView(row)
                 }
-                if !listModel.rows.isEmpty && listModel.rows.count < listModel.total {
+                // Keyed off the paging progress, not the row count: rows
+                // also carry the opened sessions pulled outside the pages,
+                // which do not count toward `total` — comparing counts
+                // would hide the button while unopened pages remain.
+                if listModel.canLoadMore {
                     Button("Load more") {
                         Task { await listModel.loadMore() }
                     }
@@ -126,10 +133,6 @@ struct SessionHomeView: View {
             }
         }
         .refreshable {
-            await listModel.reload()
-        }
-        .task {
-            listModel.start()
             await listModel.reload()
         }
         .onDisappear {
@@ -168,14 +171,14 @@ struct SessionHomeView: View {
     private func serverSummary(_ server: ServerConnection, listModel: SessionListModel) -> some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(listModel.connected ? Color.green : Color.orange)
+                .fill(listModel.connected ? palette.color(.ok) : palette.color(.warn))
                 .frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.name)
                     .font(.footnote.weight(.medium))
                 Text(server.baseURL)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .textSelection(.enabled)
             }
             Spacer()
@@ -192,6 +195,8 @@ struct SessionHomeView: View {
 /// One session row: title, status badge and the last-input time.
 struct SessionRowView: View {
     let row: SessionListModel.Row
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         HStack(spacing: 10) {
@@ -212,13 +217,13 @@ struct SessionRowView: View {
                     Text(lastInputText)
                 }
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.color(.textSecondary))
             }
             Spacer()
             if row.openedAt != nil {
                 Image(systemName: "pin.fill")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.color(.textSecondary))
                     .accessibilityLabel("Opened")
             }
         }
@@ -241,11 +246,11 @@ struct SessionRowView: View {
 
     private func color(of status: SessionRowStatus) -> Color {
         switch status {
-        case .waitingHuman: return .orange
-        case .running: return .blue
-        case .failed: return .red
-        case .idle: return .green
-        case .noTurns: return .secondary
+        case .waitingHuman: return palette.color(.warn)
+        case .running: return palette.color(.info)
+        case .failed: return palette.color(.err)
+        case .idle: return palette.color(.ok)
+        case .noTurns: return palette.color(.textSecondary)
         }
     }
 
@@ -267,13 +272,29 @@ struct SessionRowView: View {
 }
 
 /// Holds the `SessionListModel` for the home screen across renders, bound
-/// to the active server. A struct wrapper keeps `@StateObject` semantics
+/// to the active server. A class wrapper keeps `@StateObject` semantics
 /// while the server can change.
+///
+/// The holder owns the binding lifecycle: it follows the manager's own
+/// change notifications (so a server switch rebinds even when no view
+/// re-enters `onAppear`), forwards the list model's change notifications
+/// (so the views see row and error updates), starts plus reloads every
+/// freshly bound model (so a rebound model connects without waiting for a
+/// view-level `.task` that only runs once), and restarts a model the page
+/// stopped on disappearing when the user comes back.
 @MainActor
 final class SessionListModelHolder: ObservableObject {
-    var model: SessionListModel?
+    @Published private(set) var model: SessionListModel?
     @Published var search = ""
     private var boundServerID: UUID?
+    private var managerSubscription: AnyCancellable?
+    private var modelSubscription: AnyCancellable?
+    /// Injectable so tests route requests through a mock protocol.
+    private let session: URLSession
+
+    init(session: URLSession = .shared) {
+        self.session = session
+    }
 
     /// The search field binding: writes flow into the list model, which
     /// debounces and reloads with the server-side `q` filter.
@@ -288,11 +309,44 @@ final class SessionListModelHolder: ObservableObject {
     }
 
     func bind(manager: ConnectionManager) {
+        if managerSubscription == nil {
+            // `objectWillChange` fires before the manager's properties land,
+            // so the callback still reads the previous active server; the
+            // rebind therefore runs on the next tick, after the write.
+            managerSubscription = manager.objectWillChange.sink { [weak self, weak manager] _ in
+                guard let self, let manager else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.bind(manager: manager)
+                }
+            }
+        }
+        rebindIfNeeded(manager: manager)
+    }
+
+    private func rebindIfNeeded(manager: ConnectionManager) {
         guard let server = manager.activeServer else { return }
         if model == nil || boundServerID != server.id {
             model?.stop()
-            model = SessionListModel(server: server, credential: manager.credential(for: server))
+            let newModel = SessionListModel(
+                server: server, credential: manager.credential(for: server), session: session
+            )
+            model = newModel
             boundServerID = server.id
+            // Row, error and status updates reach the views through this
+            // forwarding — the model is nested, so SwiftUI alone never sees it.
+            modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            newModel.start()
+            Task { await newModel.reload() }
+            return
         }
+        // Same server as before: make sure the model is live again. The
+        // home page stops its model on disappear, and returning must
+        // restart the subscription — otherwise list changes that happened
+        // while away never show up. `start()` is a no-op when the
+        // subscription is already running; the reload refreshes the rows.
+        model?.start()
+        Task { await model?.reload() }
     }
 }
