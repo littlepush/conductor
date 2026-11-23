@@ -25,9 +25,21 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   路径前缀（`/p/{service_id}` 形态）；错误按超时、不可达、证书、401 与
   服务端错误解释；测试进行中可取消，离开表单自动取消，取消保留表单且
   不保存任何记录。模拟器测试覆盖以上行为；真机验收仍未执行。
-- **待实施：阶段 2–8**——列表与实时消息 → 输入与人工请求 → 队列 / 文件 /
-  终端 → 应用内网页 → 两端视觉与 iPad 设置 → #288 后续接入 → 整体验收；
-  每阶段的范围与验收标准见设计文档第 7 节。
+- **已完成：阶段 2（列表、历史和实时消息）**——会话首页订阅服务器范围：
+  `sessions_changed` 重读当前搜索下的会话清单，`opened_sessions_changed`
+  重读已打开清单，服务器范围的 `session_title` 原地改名（不重拉清单），
+  订阅确认（进入与每次重连）后两份清单都重读；进入执行台先订阅、等
+  `sub_ack` 后分页读取 turn / 消息 / job（不设固定条数上限，长会话分页
+  读完），终态 turn 取 snapshot 对齐，运行中 turn 从 0 回放事件；订阅期间
+  的帧暂存，历史完成后按 `event_id`、`seq` 与记录编号合并；断线重连后按
+  `after_seq` 游标补读并重建队列；每页到达即合并，长会话渐进显示，不在
+  主线程做一次性大全量归并；时间线按 (子代理, job) 分组、底部跟随与
+  「新消息」提示、按行记忆阅读位置。模拟器测试覆盖通知触发的清单重取、
+  分页读取（超过原 2000 条的消息、多页 turn 与 job）、重复帧合并、断线
+  重订阅补读；真机验收仍未执行。
+- **待实施：阶段 3–8**——输入与人工请求 → 队列 / 文件 / 终端 → 应用内
+  网页 → 两端视觉与 iPad 设置 → #288 后续接入 → 整体验收；每阶段的范围
+  与验收标准见设计文档第 7 节。
 
 ## 页面对应关系
 
@@ -182,7 +194,7 @@ cd c_major/c_major_ios
 xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' test
 xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
-  -destination 'platform=iPad Pro 13-inch (M5),OS=26.5' test
+  -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.5' test
 ```
 
 - `DEVELOPMENT_TEAM` 留空；真机安装时在 Xcode 里选择自己的开发团队签名后

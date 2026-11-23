@@ -370,7 +370,10 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
 /// A session list item (api.md §4.3; the list carries no `queued_count`).
 struct SessionItem: Codable, Equatable, Identifiable, Sendable {
     let sessionID: String
-    let title: String
+    /// Mutable only for the in-place rename the list model applies from a
+    /// server-scope `session_title` frame (design §5) — the rename keeps
+    /// the row's position and never needs a list refetch.
+    var title: String
     let defaultProvider: String?
     let defaultWorkdir: String?
     let createdAt: String

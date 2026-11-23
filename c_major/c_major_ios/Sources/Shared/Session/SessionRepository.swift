@@ -9,9 +9,10 @@ private struct EmptyBody: Codable {}
 /// `PodiumAPIError` cases from the shared request module.
 struct SessionRepository: Sendable {
     let client: PodiumClient
-    /// Cap on turns fetched on entry — the console loads recent history
-    /// first; older turns are out of scope for the message flow phase.
-    static let turnLimit = 100
+    /// Page size for the timeline history reads (turns, messages, jobs).
+    /// The server has no per-page cap (api.md §1.3); this size keeps every
+    /// request and its merge step small enough to stay interactive.
+    static let historyPageSize = 200
 
     // MARK: - Sessions
 
@@ -89,36 +90,46 @@ struct SessionRepository: Sendable {
 
     // MARK: - Timeline
 
-    /// `GET /api/sessions/{sid}/turns` — paged turns (creation desc on the
-    /// wire; the console sorts ascending for display).
-    func turns(sessionID: String) async throws -> [Turn] {
+    /// `GET /api/sessions/{sid}/turns` — one page of turns (creation desc on
+    /// the wire; the console sorts ascending for display).
+    func turnPage(sessionID: String, limit: Int, offset: Int) async throws -> (items: [Turn], total: Int) {
         struct Paged: Codable {
             let items: [Turn]
+            let total: Int
         }
         let page = try await client.get(
             "/api/sessions/\(sessionID)/turns",
-            query: ["limit": String(Self.turnLimit)]
+            query: ["limit": String(limit), "offset": String(offset)]
         ) as Paged
-        return page.items
+        return (page.items, page.total)
     }
 
-    /// `GET /api/sessions/{sid}/messages` — the session's full message
-    /// history across turns, ordered by message id.
-    func messages(sessionID: String) async throws -> [MessageItem] {
+    /// `GET /api/sessions/{sid}/messages` — one page of the session's
+    /// message history across turns, ordered by message id.
+    func messagePage(sessionID: String, limit: Int, offset: Int) async throws -> (items: [MessageItem], total: Int) {
         struct Paged: Codable {
             let items: [MessageItem]
+            let total: Int
         }
-        let page = try await client.get("/api/sessions/\(sessionID)/messages", query: ["limit": "2000"]) as Paged
-        return page.items
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/messages",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
     }
 
-    /// `GET /api/sessions/{sid}/turns/{tid}/jobs`.
-    func jobs(sessionID: String, turnID: String) async throws -> [Job] {
+    /// `GET /api/sessions/{sid}/turns/{tid}/jobs` — one page of the turn's
+    /// step jobs.
+    func jobPage(sessionID: String, turnID: String, limit: Int, offset: Int) async throws -> (items: [Job], total: Int) {
         struct Paged: Codable {
             let items: [Job]
+            let total: Int
         }
-        let page = try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)/jobs") as Paged
-        return page.items
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/jobs",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
     }
 
     /// `GET /api/sessions/{sid}/turns/{tid}/snapshot` — structured final

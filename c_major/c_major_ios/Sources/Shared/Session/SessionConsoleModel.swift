@@ -164,30 +164,71 @@ final class SessionConsoleModel: ObservableObject {
 
     // MARK: - History load (subscribe → load → merge)
 
+    /// Offset paging loop for one history list (api.md §1.3). Every page is
+    /// applied as soon as it lands, so a long session shows content
+    /// progressively and no single merge pass holds the whole resource on
+    /// the main thread. The loop stops on an empty or short page, when the
+    /// fetched count reaches the total, or when a newer load took over
+    /// (`generation` no longer current) — silently, never as an error.
+    private func readAllPages<T: Sendable>(
+        pageSize: Int,
+        generation: Int,
+        fetch: (Int) async throws -> (items: [T], total: Int),
+        apply: ([T]) -> Void
+    ) async throws {
+        var offset = 0
+        while !Task.isCancelled, generation == loadGeneration {
+            let (items, total) = try await fetch(offset)
+            guard !items.isEmpty, generation == loadGeneration else { return }
+            apply(items)
+            offset += items.count
+            if items.count < pageSize || offset >= total {
+                return
+            }
+        }
+    }
+
     private func loadHistory() async {
         loadGeneration += 1
         let generation = loadGeneration
+        let pageSize = SessionRepository.historyPageSize
         do {
-            // 1. Turns first so later data has its owners.
-            let turns = try await repository.turns(sessionID: sessionID)
-                .sorted { $0.createdAt < $1.createdAt }
-            TimelineReducer.loadTurns(&state, turns)
-            // 2. Session-level message history (one request, keyed into the
-            // turns by the reducer).
-            let messages = try await repository.messages(sessionID: sessionID)
-            var byTurn = [String: [MessageItem]]()
-            for message in messages {
-                byTurn[message.turnID, default: []].append(message)
+            // 1. Turns first so later data has its owners; every page merges
+            // as it lands.
+            var turnsByID = [String: Turn]()
+            try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                try await repository.turnPage(sessionID: sessionID, limit: pageSize, offset: offset)
+            } apply: { page in
+                TimelineReducer.loadTurns(&state, page)
+                for turn in page {
+                    turnsByID[turn.turnID] = turn
+                }
             }
-            for (turnID, items) in byTurn {
-                TimelineReducer.loadMessages(&state, turnID: turnID, items)
+            // 2. Session-level message history, paged to the end; every page
+            // is keyed into its turns by the reducer.
+            try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                try await repository.messagePage(sessionID: sessionID, limit: pageSize, offset: offset)
+            } apply: { page in
+                var byTurn = [String: [MessageItem]]()
+                for message in page {
+                    byTurn[message.turnID, default: []].append(message)
+                }
+                for (turnID, items) in byTurn {
+                    TimelineReducer.loadMessages(&state, turnID: turnID, items)
+                }
             }
-            // 3. Jobs per turn; terminal turns also load the final snapshot,
-            // running turns replay their events from the start (which also
-            // establishes the gap-refill cursor).
+            // 3. Jobs per turn, also paged; terminal turns additionally load
+            // the final snapshot, running turns replay their events from the
+            // start (which also establishes the gap-refill cursor).
+            let turns = turnsByID.values.sorted { $0.createdAt < $1.createdAt }
             for turn in turns {
-                let jobs = try await repository.jobs(sessionID: sessionID, turnID: turn.turnID)
-                TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs)
+                try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                    try await repository.jobPage(
+                        sessionID: sessionID, turnID: turn.turnID, limit: pageSize, offset: offset
+                    )
+                } apply: { page in
+                    TimelineReducer.loadJobs(&state, turnID: turn.turnID, page)
+                }
                 if turn.isTerminal {
                     if let snapshot = try? await repository.snapshot(sessionID: sessionID, turnID: turn.turnID) {
                         TimelineReducer.loadSnapshot(&state, turnID: turn.turnID, snapshot: snapshot)
@@ -257,23 +298,44 @@ final class SessionConsoleModel: ObservableObject {
 
     // MARK: - Reconnect refill
 
-    /// After a reconnect: refresh turns and the queue, refill running
-    /// turns' events from each cursor, and snapshot turns that finished
-    /// while offline. Displayed content is never cleared.
+    /// After a reconnect: refresh turns and the queue (each paged to the
+    /// end), refill running turns' events from each cursor, and snapshot
+    /// turns that finished while offline. Displayed content is never
+    /// cleared.
     private func refillAfterReconnect() async {
         loadGeneration += 1
         let generation = loadGeneration
+        let pageSize = SessionRepository.historyPageSize
+        // Which turns this console already knew, captured before the fresh
+        // pages land — merging each page inserts every turn into the state,
+        // so a check against the state afterwards would never find a "new"
+        // turn and its jobs would stay unloaded.
+        let knownTurnIDs = Set(state.turns.keys)
         do {
-            let turns = try await repository.turns(sessionID: sessionID)
-                .sorted { $0.createdAt < $1.createdAt }
-            // Which turns this console already knew, captured before the
-            // fresh list lands — loadTurns below inserts every turn into
-            // the state, so a check against the state afterwards would
-            // never find a "new" turn and its jobs would stay unloaded.
-            let knownTurnIDs = Set(state.turns.keys)
-            TimelineReducer.loadTurns(&state, turns)
-            for turn in turns {
+            var turnsByID = [String: Turn]()
+            try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                try await repository.turnPage(sessionID: sessionID, limit: pageSize, offset: offset)
+            } apply: { page in
+                TimelineReducer.loadTurns(&state, page)
+                for turn in page {
+                    turnsByID[turn.turnID] = turn
+                }
+            }
+            for turn in turnsByID.values.sorted(by: { $0.createdAt < $1.createdAt }) {
                 if turn.isTerminal {
+                    // A turn created while offline and already finished: its
+                    // STEP headers live in the jobs endpoint (the snapshot
+                    // carries tool calls and requests, never jobs) — pull
+                    // them paged before the snapshot aligns the records.
+                    if !knownTurnIDs.contains(turn.turnID) {
+                        try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                            try await repository.jobPage(
+                                sessionID: sessionID, turnID: turn.turnID, limit: pageSize, offset: offset
+                            )
+                        } apply: { page in
+                            TimelineReducer.loadJobs(&state, turnID: turn.turnID, page)
+                        }
+                    }
                     // Snapshot replaces the records for turns whose end we
                     // may have missed; cheap and authoritative.
                     if let snapshot = try? await repository.snapshot(sessionID: sessionID, turnID: turn.turnID) {
@@ -282,21 +344,29 @@ final class SessionConsoleModel: ObservableObject {
                 } else if knownTurnIDs.contains(turn.turnID) {
                     await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: seqCursors[turn.turnID] ?? 0, generation: generation)
                 } else {
-                    // A turn created while offline: pull its jobs and a
-                    // running replay from zero (its messages arrive with the
-                    // session-wide messages reload below).
-                    let jobs = try await repository.jobs(sessionID: sessionID, turnID: turn.turnID)
-                    TimelineReducer.loadJobs(&state, turnID: turn.turnID, jobs)
+                    // A turn created while offline: pull its jobs (paged)
+                    // and a running replay from zero (its messages arrive
+                    // with the session-wide messages reload below).
+                    try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                        try await repository.jobPage(
+                            sessionID: sessionID, turnID: turn.turnID, limit: pageSize, offset: offset
+                        )
+                    } apply: { page in
+                        TimelineReducer.loadJobs(&state, turnID: turn.turnID, page)
+                    }
                     await replayEvents(sessionID: sessionID, turnID: turn.turnID, fromSeq: 0, generation: generation)
                 }
             }
-            let messages = try await repository.messages(sessionID: sessionID)
-            var byTurn = [String: [MessageItem]]()
-            for message in messages {
-                byTurn[message.turnID, default: []].append(message)
-            }
-            for (turnID, items) in byTurn {
-                TimelineReducer.loadMessages(&state, turnID: turnID, items)
+            try await readAllPages(pageSize: pageSize, generation: generation) { offset in
+                try await repository.messagePage(sessionID: sessionID, limit: pageSize, offset: offset)
+            } apply: { page in
+                var byTurn = [String: [MessageItem]]()
+                for message in page {
+                    byTurn[message.turnID, default: []].append(message)
+                }
+                for (turnID, items) in byTurn {
+                    TimelineReducer.loadMessages(&state, turnID: turnID, items)
+                }
             }
             let queue = try await repository.queue(sessionID: sessionID)
             TimelineReducer.loadQueue(&state, queue)
