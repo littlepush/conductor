@@ -1114,7 +1114,10 @@ async def test_v28_migration_adds_input_storage_and_preserves_artifacts(tmp_path
     input_source      TEXT,
     -- schema v28: the turn whose startup blocks are the task's unchanged
     -- original requirement. NULL on old and non-orchestration rows.
-    original_requirement_turn_id TEXT
+    original_requirement_turn_id TEXT,
+    -- schema v30: the live timing state and the completed timing summary.
+    timing_state_json  TEXT,
+    timing_json        TEXT
 """,
             "    auto_choose_enabled INTEGER NOT NULL DEFAULT 0\n",
         ),
@@ -1282,13 +1285,80 @@ async def test_v29_migration_adds_output_failed(tmp_path: Path) -> None:
     await migrated.connect()
     try:
         await migrated.init_schema()
-        assert await read_schema_version(path) == SCHEMA_VERSION == 29
+        assert await read_schema_version(path) == SCHEMA_VERSION == 30
         assert "output_failed" in await _columns(migrated.connection, "jobs")
         async with migrated.connection.execute(
             "SELECT status, output_failed FROM jobs WHERE job_id = 'jb_old'"
         ) as cursor:
             assert tuple(await cursor.fetchone()) == ("completed", 0)
         # A second startup changes nothing (idempotent)
+        await migrated.init_schema()
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.asyncio
+async def test_v30_migration_adds_timing_columns_and_archive_identity(tmp_path: Path) -> None:
+    """v29 -> v30 adds five nullable columns and the partial unique index."""
+    path = tmp_path / "v29.db"
+    schema_v29 = _SCHEMA_SQL
+    schema_v29 = schema_v29.replace(
+        "    original_requirement_turn_id TEXT,\n"
+        "    -- schema v30: the live timing state and the completed timing summary.\n"
+        "    timing_state_json  TEXT,\n"
+        "    timing_json        TEXT\n",
+        "    original_requirement_turn_id TEXT\n",
+        1,
+    )
+    schema_v29 = schema_v29.replace(
+        "    usage_json           TEXT,\n"
+        "    turn_id              TEXT,\n"
+        "    timing_json          TEXT,\n"
+        "    provider_usage_json  TEXT\n",
+        "    usage_json TEXT\n",
+        1,
+    )
+
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(schema_v29)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '29')")
+        await conn.execute(
+            "INSERT INTO turns(turn_id, session_id, workdir, prompt_json, status, created_at)"
+            " VALUES ('tn_old', 'cs_old', '/work', '[]', 'completed', 'now')"
+        )
+        await conn.execute(
+            "INSERT INTO stats_turns_archive(created_at, status, provider, usage_json)"
+            " VALUES ('one', 'completed', 'fake', NULL),"
+            " ('two', 'completed', 'fake', NULL)"
+        )
+        await conn.commit()
+
+    migrated = Database(path)
+    await migrated.connect()
+    try:
+        await migrated.init_schema()
+        assert await read_schema_version(path) == SCHEMA_VERSION == 30
+        assert {"timing_state_json", "timing_json"} <= set(
+            await _columns(migrated.connection, "turns")
+        )
+        assert {"turn_id", "timing_json", "provider_usage_json"} <= set(
+            await _columns(migrated.connection, "stats_turns_archive")
+        )
+        async with migrated.connection.execute(
+            "SELECT timing_state_json, timing_json FROM turns WHERE turn_id = 'tn_old'"
+        ) as cursor:
+            assert tuple(await cursor.fetchone()) == (None, None)
+        async with migrated.connection.execute(
+            "SELECT COUNT(*) FROM stats_turns_archive WHERE turn_id IS NULL"
+        ) as cursor:
+            assert (await cursor.fetchone())[0] == 2
+        await migrated.connection.execute(
+            "INSERT INTO stats_turns_archive(created_at, turn_id) VALUES ('three', 'tn_x')"
+        )
+        with pytest.raises(aiosqlite.IntegrityError):
+            await migrated.connection.execute(
+                "INSERT INTO stats_turns_archive(created_at, turn_id) VALUES ('four', 'tn_x')"
+            )
         await migrated.init_schema()
     finally:
         await migrated.close()

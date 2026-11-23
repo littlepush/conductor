@@ -71,7 +71,7 @@ podium/
 │       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / PATCH 重命名 / DELETE 级联（W11：连带移除会话上传目录）
 │       ├── uploads.py        # W11：POST /api/uploads（multipart 多文件 → 暂存区，50 MiB 上限，文件名清洗与重名后缀）
 │       ├── fs.py             # workdir 文件接口（W6，只读）：列目录 / 读内容、路径包含校验、截断与二进制检测
-│       ├── stats.py          # 用量统计（W7）：GET /api/stats 七组指标只读聚合（Python 侧聚合，口径见 api.md §14）
+│       ├── stats.py          # 用量与任务耗时统计（W7）：GET /api/stats 只读聚合（定义见 api.md §14）
 │       ├── turns.py          # 追加（忙时入队，双形态 202）/ 列表 / 详情 / 取消（历史查询在 history）
 │       ├── queue.py          # 排队队列：GET 列表 / POST run（抢占）/ DELETE 撤销
 │       ├── opened_sessions.py # 已打开会话清单：GET 全量 / POST 登记（INSERT OR IGNORE，首开时间与位置不变）/ DELETE 移除；删除会话随级联清理
@@ -300,16 +300,10 @@ parallel 模板同样可声明）：用户在会话内再次输入时，podium �
 
 ## 5. 数据模型与写入时机
 
-21 张表（20 张业务表 + meta 元信息表；`meta.schema_version=14`）：`meta` /
-`sessions` / `bindings` / `turns` / `messages` / `events` / `metadata_snapshots` /
-`templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4
-表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）/
-`stats_turns_archive` / `stats_jobs_archive`（统计归档，v10）/
-`opened_sessions`（已打开会话清单，v11）/ `mcp_servers` / `agents_md_sections` /
-`skills` / `provision_ledger` / `sync_runs`（扩展配置统一管理，v12 六表起、
-v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表述停留在 v8
-（14 张表、含早已删除的 tool_calls 表），2026-11-06 随 v12 迁移一并修正为
-以代码为准的现状。
+当前共有29张表（28张业务表和 `meta` 元信息表），数据库版本为
+`meta.schema_version=30`。完整定义以 `podium/src/podium/db.py` 为准。本节说明
+任务执行、耗时统计和删除会话时使用的主要字段；其他表的接口语义见
+api.md 与 templates.md。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -349,6 +343,38 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 > - 13 → 14（2026-11-07，Issue #65）：删除 `custom_agents` 表（自定义 agent
 >   功能整体移除），并清掉 `provision_ledger` 里 `kind='agents'` 的行。
 >   已分发到 `~/.config/opencode/agents/` 的文件不清理，由用户自行处理。
+> - 29 → 30（2026-11-24，Task #292）：`turns` 增加可空 TEXT 字段
+>   `timing_state_json` 与 `timing_json`；`stats_turns_archive` 增加可空 TEXT
+>   字段 `turn_id`、`timing_json` 与 `provider_usage_json`。旧行保持 NULL，
+>   不根据历史事件重新计算耗时。迁移在新增列之后创建条件唯一索引
+>   `idx_stats_turns_archive_turn_id`，仅限制非 NULL 的 `turn_id`。
+
+### 5.1 执行编号与任务耗时
+
+- `JobRunner._execute_once` 每次启动进程时生成一个 UUID `launch_id`。进程成功
+  启动后，`Store.start_job_execution` 在同一事务中更新 turn、job 和
+  `timing_state_json`。同一 job 的首个执行编号为1，其他 job 也各自从1开始；
+  新的 `launch_id` 使用该 job 当前最大编号加1。进程未成功启动时不保存实例，
+  也不占用执行编号。相同 `launch_id` 的重复写入沿用原编号。
+- `timing_state_json.instances` 使用 `job_id:execution_index` 作为键，并保存
+  `launch_id`、`baton_instance`、活动状态、工具调用和人工请求。WebSocket 先于
+  runner 写入时也使用当前上下文的同一 `launch_id`，因此两条路径不会分配两个
+  编号。首次 attach 将 `baton_instance` 绑定到已有实例；同一进程的 WebSocket
+  重连保留原 `launch_id`、`execution_index` 和 `baton_instance`，不登记新执行。
+  格式修复启动新进程时才生成新的 `launch_id` 和下一个执行编号。
+- 工具事件、人工等待和执行结束都携带已分配的 `execution_index`，并与对应业务
+  写入在同一数据库事务中更新计时状态。启动恢复把活动实例标为
+  `interrupted`，不计算进程停止期间无法观察的时间。恢复后启动新进程时，从已
+  保存的最大编号继续分配；旧连接的重复或迟到事件不能重新激活旧实例，也不能
+  改记到新实例。任务进入终态时生成 `timing_json`并清除
+  `timing_state_json`；缺少开始边界或事件配对时保存 `incomplete`摘要。
+- 删除会话时，turn摘要、按 provider 汇总的用量和 job数量先写入统计表，再删除
+  详细记录，全部操作使用同一事务。`stats_turns_archive.turn_id`保存原 turn ID，
+  仅用于防止同一任务被重复写入统计归档；它不是外键，不恢复会话关系，也不作为
+  业务查询标识。重复归档使用
+  `ON CONFLICT(turn_id) WHERE turn_id IS NOT NULL DO NOTHING`；只有本次新增了
+  turn归档记录的任务才新增对应的 `stats_jobs_archive`行，因此任务数和 job数
+  不会因相同 `turn_id`重复增加。旧归档记录的 `turn_id`可以为 NULL。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
@@ -358,7 +384,8 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因；同键（message_id + role + subagent + job_id）二次闭合不报错，改为合并追加内容块（zcode 交错输出下的重放防御，Issue #51） |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
-| turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
+| turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request）；同一次终态写入保存 `timing_json`并清除 `timing_state_json` |
+| stats_turns_archive / stats_jobs_archive | 删除空闲会话时，在删除详细记录之前写入 | 保留任务用量、provider用量、最终耗时和 job数量；按非 NULL `turn_id`避免同一任务重复统计 |
 | turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |
 | metadata_snapshots | 单 provider 采集成功后（逐条目行 + baton 版本行 `__version__`；旧全量行已退役，启动清理） | 软 TTL 3600s（stale-while-revalidate：过期仍可读，后台调度器保鲜，Issue #184）；refresh=true 异步强刷 |
 | queued_tasks | 发布请求在会话忙（或队列非空）时写入（锁内同步，202 返回前完成）；出队与撤销都是删行 | 排队行的存在性即等待状态（行在 = 在等）：存已解析的发布参数 + 用户原始输入的 prompt 块 + 入队时冻结的模板快照；会话级联删除时一并清掉 |
@@ -417,7 +444,7 @@ v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表�
 | P0 / W3 | **附件路径拼接（G3）与 step job prompt_json 形态变更** | 下发侧把 `file://` 附件路径拼成附加说明文本块追加在初始块列表之后（`textutil.append_attachment_hint`，简单 / 编排 / 排队出队共用发布内核，纠正提示与 formatter 不附加；长度保护覆盖 prompt + 附加段合计）；**偏差**：编排 step job 的 `prompt_json` 由提示词纯文本改为下发块列表 JSON（`kind='step'` 统一记加工后的初始块列表，与简单 turn 的隐式 `_main` job 同口径——job 行 = 下发全文；`formatter` 与人工确认节点仍为纯文本，db.py 列注释已写明）；变更理由：job 行须能复现实际下发内容（api.md §10.4 口径），job 全文不进 API 帧、无既有消费方受影响 |
 | W4 | **Web 静态托管与开发跨域（G4）** | `--webroot` / `PODIUM_WEBROOT`：推导顺序为显式配置 → `$home/web`（存在）→ 打包内置 web（`podium.spec` 构建时经同名环境变量把前端产物打进二进制，运行时经 `sys._MEIPASS` 自动发现）；都不存在则不挂载 + 启动日志说明（既有部署零影响）；静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由之后，handler 再显式排除 `/api`、`/ws` 前缀（双保险）；静态资源不鉴权（auth 中间件对 `/api`、`/ws` 之外的路径直接放行）；`--cors-origin` / `PODIUM_CORS_ORIGIN` 缺省关闭，只作用于 `/api/*`（响应含错误形态统一加头，预检 204 在鉴权中间件之前应答）；打包二进制（含打进的前端产物）本地安装验证通过。**更新（2026-10-31，M-5）**：「打包内置 web」一路已移除——`podium.spec` 的 `PODIUM_WEBROOT` 内嵌机制删除，musical 成为与 podium 独立发布、独立安装的产物；PyInstaller 发布形态的界面走 `$PODIUM_HOME/share/web`（安装脚本从包内 `musical/` 目录复制）或显式 `--webroot`，详见 api.md §12.3 |
 | W6 | **workdir 文件接口（G6，只读）** | 新增 `api/fs.py`：`GET …/fs`（列目录，含隐藏文件、目录在前同类型按名称排序、单层 2000 条截断标注）与 `GET …/fs/content`（2 MiB 截断 + truncated 标记、前 8 KiB NUL 嗅探二进制、UTF-8 优先解码失败按 latin-1 备用并标注）；路径包含校验统一在 `_resolve_in_root`：根与请求路径都 resolve（跟随符号链接），越界 400 `path_outside_workdir`；不存在 / 类型不符 404、PermissionError 403；鉴权走既有对外中间件（Basic / Token / `?token=`）；workdir 外目标路径（tool_call 场景）服务端一律拒绝，前端置灰另行验证 |
-| W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用查询（turn 只取四列 / job 只取两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
+| W7 | **用量与任务耗时统计（G7）** | `api/stats.py` 提供 `GET /api/stats` 只读聚合。`daily_days=7|30` 作用于所有按日期统计的字段；sessions 是请求时的当前状态。token 只累计 complete v2 任务，并分别报告 complete、partial、unavailable、unverified 数量；provider 数值按 job 的实际 provider 汇总。耗时返回完整任务的累计值、每日值、nearest-rank P50/P95 和固定区间分布，同时报告 incomplete、interrupted、unreported 与进行中数量。store 读取任务用量、provider 用量、最终计时摘要和已删除会话的统计记录；窗口筛选在 SQL 中完成，分组与求和在 Python 中完成，不依赖 SQLite JSON 函数。完整字段与等式见 api.md §14。 |
 | W8 | **转移记录查询（G8）** | 新增 `GET /api/sessions/{sid}/turns/{tid}/transitions`（只读，`job_transitions` 审计表；条目 `{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`，`detail_json` 解析为对象，matched 为首个命中规则下标、无命中 null）；store 加 `list_job_transitions_page`（id 升序分页 + total），既有全量版 `list_job_transitions_by_turn` 保留给引擎接续用；归属校验同既有嵌套端点（tid 不属于该会话 → 404） |
 | W11 | **附件上传与存储生命周期（G11）** | 新增顶层 `uploads.py`（设计树写在 api/uploads.py）：归属重写挂在 turn_manager 的两个发布内核（core 层），放 api 层会造成 core → api 依赖倒挂（与 S3 textutil.py 同因）——存储生命周期与纯函数收在 core 层 `uploads.py`，HTTP 端点在 `api/uploads.py`；`UploadStore.claim` 在查在途之后、插行之前执行（会话忙不搬运文件；暂存缺失不写入任何行，API 层转 400 指名文件）；排队出队复用无锁内核自动获得归属重写（入队记录原始块）；`aiohttp client_max_size` 由默认 1 MiB 提到 50 MiB + 1 MiB（应用级上限，对全部端点生效——常规请求体远小于此，行为不变；api.md §15 已注明）；暂存清理为进程内 asyncio 任务（启动一次 + 每 24 小时），按 upload_id 目录 mtime 判定，无数据库登记；DELETE 会话在 store 级联之外连带移除 `uploads/sessions/<sid>/`（api 层经 config.home 推导，store 保持只碰 SQL） |
 | W12 | **musical 接入（/ 前缀改 /web、webroot 查找顺序重构）** | Web 界面由 workspace 成员 musical 提供（React + Vite 构建，产物随 musical 包安装到 `conductor/musical`，经 sys.path 扫描探测发现）；静态通配路由由 `/{tail:.*}` 改为 `/web/{tail:.*}`，`GET /` 由返回 index.html 改为 302 跳 `/web/`，`GET /web`（无尾斜杠）显式注册 302 归一（aiohttp 通配模式要求字面斜杠）；webroot 推导顺序改为 显式 > `$home/share/web`（存在）> musical 探测（第一个含 index.html 的 `conductor/musical`，覆盖可编辑安装 / wheel / PyInstaller 三种形态，删除原 `sys._MEIPASS/web` 特例——`_MEIPASS` 本身在 sys.path 上被探测统一命中）；`podium.spec` datas 目标 `web` → `conductor/musical`（构建时 `PODIUM_WEBROOT` 指向 `musical/src/conductor/musical`）；路由表末尾新增统一 404 兜底通配（静态只挂 /web/ 前缀后根层级未知路径不再落 aiohttp 默认纯文本 404，「统一错误形态」语义保持）；前端 hash 路由（`#/session/:sid`、`#/settings/...`），服务端无需路径回退；api.md §12 已重写。**更新（2026-10-31，M-5）**：musical 探测现仅覆盖可编辑安装与 wheel 安装两种形态（PyInstaller 内嵌已随 `podium.spec` 的 `PODIUM_WEBROOT` 机制一并移除，不再有 `_MEIPASS` 命中），发布安装走 `$PODIUM_HOME/share/web` 或显式 webroot |

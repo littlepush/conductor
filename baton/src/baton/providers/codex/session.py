@@ -67,7 +67,7 @@ from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
-from baton.providers.base import Binding, TurnContext, build_turn_usage
+from baton.providers.base import Binding, TurnContext
 from baton.providers.codex.events import CodexEventTranslator, TurnOutcome
 from baton.providers.codex.patch import CodexPatch
 from baton.providers.human_request import (
@@ -90,6 +90,15 @@ from baton.providers.no_response import (
     NoResponsePolicy,
     NoResponseTimeout,
     NoResponseWatch,
+)
+from baton.usage import (
+    TOKEN_KEYS,
+    USAGE_ERROR_MISSING,
+    USAGE_STATUS_COMPLETE,
+    USAGE_STATUS_PARTIAL,
+    USAGE_STATUS_UNAVAILABLE,
+    build_usage_v2,
+    with_usage_metadata,
 )
 
 logger = logging.getLogger("baton.codex.session")
@@ -518,7 +527,10 @@ class CodexSession:
             agent_session_id=self.agent_session_id,
         )
 
-        translator = CodexEventTranslator()
+        translator = CodexEventTranslator(
+            thread_id=self.agent_session_id,
+            resumed=self.resumed == "resume",
+        )
         started = time.monotonic()
         stop_reason: str | None = None
         failure: Exception | None = None
@@ -635,13 +647,15 @@ class CodexSession:
             )
             stop_reason = "error"
 
+        if merged_usage is None:
+            merged_usage = build_usage_v2(
+                None,
+                status=USAGE_STATUS_UNAVAILABLE,
+                error=USAGE_ERROR_MISSING,
+            )
         data = {
             "stop_reason": stop_reason or "error",
-            # 协议键形：五分类取 tokenUsage.last 的 turn 内累计（codex 0.167.x
-            # 实测 inputTokens 不含缓存读取，直接映射不做减法）；异步接续时
-            # 各轮原生用量逐键相加（used / size 仍取末轮 usage_update）；
-            # used / size 取会话期间最后一条 usage_update；cost 无数据不出键
-            "usage": build_turn_usage(merged_usage, normalizer.last_usage_update()),
+            "usage": with_usage_metadata(merged_usage, normalizer.last_usage_update()),
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }
@@ -975,21 +989,38 @@ class CodexSession:
 
 
 def _merge_round_usage(total: dict | None, add: dict | None) -> dict | None:
-    """异步接续轮的原生用量并进累计值（Issue #194）。
+    """Merge native Codex rounds without summing schema or status fields."""
 
-    codex 轮终态的 usage 是 TokenUsageBreakdown 原生键形的轮内增量，
-    全部键都是可加的 token 计数，逐键相加即可；used / size / cost 不在这
-    层——build_turn_usage 在末尾从最后一条 usage_update 取（会话累计值
-    取末轮，与协议 §7.1.7 的合并口径一致）。
-    """
     if total is None:
-        return add
+        return dict(add) if add is not None else None
     if add is None:
-        return total
-    merged = dict(total)
-    for key, value in add.items():
-        merged[key] = merged.get(key, 0) + value
-    return merged
+        return dict(total)
+
+    tokens: dict[str, int] = {}
+    for key in TOKEN_KEYS:
+        values = [usage.get(key) for usage in (total, add) if isinstance(usage.get(key), int)]
+        if values:
+            tokens[key] = sum(values)
+
+    statuses = {total.get("usage_status"), add.get("usage_status")}
+    error = total.get("usage_error") or add.get("usage_error") or USAGE_ERROR_MISSING
+    if statuses == {USAGE_STATUS_COMPLETE}:
+        return build_usage_v2(
+            tokens,
+            status=USAGE_STATUS_COMPLETE,
+            error=None,
+        )
+    if tokens:
+        return build_usage_v2(
+            tokens,
+            status=USAGE_STATUS_PARTIAL,
+            error=str(error),
+        )
+    return build_usage_v2(
+        None,
+        status=USAGE_STATUS_UNAVAILABLE,
+        error=str(error),
+    )
 
 
 def _continuation_text(request: HumanRequest, decision: HumanRequestDecision) -> str:

@@ -83,6 +83,62 @@ S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage /
 - **字体混排（2026-11-11 原则推广到 S3 全页面，源自 Issue #83）**：mono 只留给代码与数据值——服务器名、URL、版本号、延迟、计数数值、时间戳、模板名、provider 名、百分比等；表格列头与数据列同宽对齐，保持 mono；按钮文字是控件的一部分，保持 mono；状态徽章保持 mono。叙述性文字一律 body 字体：页面标题、页面标题行计数、区块级区头及区头计数。
 - 设计稿字体说明：Penpot 内 body 字体以 Inter Tight 呈现（Penpot 字体库可用的同族展示变体），实现取 `--font-body`（Inter），视觉一致。
 
+### S3.7 Statistics 图表几何与响应式
+
+S3.7 的完整定稿图为 `S3.7-settings-statistics.png`（1440 × 1100），
+`S3.7.1-statistics-states.png` 包含 30 天、数据表、空数据、覆盖不足、刷新失败、
+provider 展开和窄屏状态。1440 × 900 的首屏必须完整显示四张摘要卡和第一行主图。
+页面继续使用 Settings 内容区的 `ScrollViewport`；图表、provider 列表和数据表不增加
+内部纵向滚动容器。
+
+#### 页面与图表几何
+
+- 内容区沿用 S3 的上内边距 22、左右内边距 28。常用间距只使用
+  `space-md` 和 `space-lg`：卡片与网格列间距为 `space-md`，主要区块之间为
+  `space-lg`。面板内边距为 `space-md`。
+- 四张摘要卡等宽且固定高 96，使用 `bg-panel` 与 `radius-page`，不加普通描边。
+  卡片值使用 20px `font-mono`；标签使用现有 9.5px 字号和 `font-body`。
+- 两行主图使用相同的三份网格：左图占两份，右图占一份。Token trend 和
+  Task time trend 在左列，Time breakdown 和 Duration distribution 在右列。
+  每个主图面板固定高 256，绘图区高 168；标题、筛选控件和 Data table 操作位于
+  同一行。图例和说明文字使用现有 11.5px 及更小字号，不新增字号。
+- Token trend 与 Task time trend 共用线性纵轴规则，零值位于绘图区底部；柱段按
+  原始比例绘制。Task time trend 的 P95 虚线使用同一纵轴。Duration distribution
+  使用等宽柱位，第一柱单独表示零耗时任务，其余柱对应服务端返回的固定区间。
+- Time breakdown 的单条水平堆叠条与三行明细放在同一个 256 高面板内。
+  Provider usage 和 Activity 位于两行主图之后并占满内容宽度；provider 展开时随页面
+  增高，不限制为内部滚动区域。
+- Data table 展开时，该图表面板占满整行并按内容增高；图形保留在表格上方。
+  30 天图和数据表都必须在内容宽度内排版，不能增加横向页面滚动条。
+
+#### 内容宽度规则
+
+响应式判断使用 Statistics 内容容器宽度，不使用整个浏览器窗口宽度。
+
+| 内容宽度 | 摘要卡 | 主图 | Provider usage 与 Activity |
+| --- | --- | --- | --- |
+| `>= 960` | 四张同一行 | 两列 2:1，两行保持相同列宽 | 通栏；provider 名、堆叠条和总量同一行 |
+| `640–959` | 每行两张 | 四个面板改为单列，顺序保持 Token trend、Time breakdown、Task time trend、Duration distribution | 通栏；图例可换行，展开内容仍随页面增高 |
+| `< 640` | 每行两张，卡内次要值可换到下一行 | 单列；标题、图例和类型按钮允许换行，柱间距缩小但不改变数据比例 | provider 展开明细改为键值列表；Activity 改为多行，不横向压缩文字 |
+
+窄屏左右内边距改为 `space-md`，其余颜色、字体、圆角和常用间距保持不变。
+最小走查宽度为 390px。7 天和 30 天趋势都使用可用宽度；30 天状态减少横轴日期文字，
+但保留首日、末日和均匀间隔的日期，不隐藏任何数据柱。
+
+#### 现有设计变量对应
+
+- 面板和轨道分别使用 `bg-panel`、`bg-inset`；分隔线使用 `border-subtle`；键盘焦点
+  使用 `border-strong`。不使用渐变背景或装饰阴影。
+- Token 顺序和颜色固定为 Input / `accent`、Cache read / `info`、Cache write /
+  `text-secondary`、Output / `ok`、Reasoning / `warn`。如果一个皮肤的 `accent` 与
+  `ok` 难以区分，使用实心和斜线纹理补充区分，不新增颜色。
+- 时间顺序和颜色固定为 Agent execution / `accent`、Tool calls / `info`、Wait for
+  human / `warn`；Duration distribution 的 Total 使用 `text-secondary`。
+- 叙述文字使用 `font-body`，数字、日期、单位和数据表使用 `font-mono`。卡片和图表面板
+  使用 `radius-page`，短轨道使用 `radius-row`，按钮和提示使用 `radius-panel`。
+- 八套内置皮肤和自定义皮肤都复用上述变量。本页不增加或修改 `design-tokens.md` 中的
+  颜色、字体、圆角、间距和皮肤变量。
+
 ### 设置类表单行
 
 设置类面板（S3.3 步骤检查面板、模板设置抽屉、转移规则面板等）的字段行统一用堆叠布局：标签在上、控件在下。For each 的 Items 使用同一 Select 和 Field 规格；Agent 的 Conversation 使用既有 Segmented 规格，标签与控件间距沿用本页规定。

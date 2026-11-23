@@ -121,6 +121,7 @@ from podium.serializers import (
 )
 from podium.store import Store, duration_ms
 from podium.textutil import attachment_hint_blocks, text_content
+from podium.usage import aggregate_job_usage, usage_json
 
 logger = logging.getLogger("podium.engine")
 
@@ -350,23 +351,6 @@ def prompt_text_block(prompt_json: str) -> str | None:
         return None
     text = block.get("text")
     return text if isinstance(text, str) else None
-
-
-def merge_usage(*usages: dict | None) -> dict | None:
-    """Usage merging (§4.8: token counts / costs accumulate over numeric keys; non-numeric keys are overwritten by the later value)."""
-    result: dict | None = None
-    for usage in usages:
-        if not usage:
-            continue
-        if result is None:
-            result = dict(usage)
-            continue
-        for key, value in usage.items():
-            if isinstance(value, (int, float)) and isinstance(result.get(key), (int, float)):
-                result[key] = result[key] + value
-            else:
-                result[key] = value
-    return result
 
 
 class Engine:
@@ -4178,13 +4162,12 @@ class Engine:
             fields["error_code"] = None
         if error_message:
             fields["error_message"] = error_message[:4096]
-        # usage / duration aggregation (§4.8): accumulated over the jobs
-        usage = None
+        # Usage aggregation includes only jobs that execute a model. Duration
+        # keeps its existing behavior until the timing work is implemented.
+        persisted_jobs = await self._store.list_jobs_by_turn(turn_id)
+        usage = aggregate_job_usage(persisted_jobs).total
         duration = 0
         for job_row in jobs:
-            usage = merge_usage(
-                usage, json.loads(job_row["usage_json"]) if job_row["usage_json"] else None
-            )
             if job_row.get("duration_ms"):
                 duration += job_row["duration_ms"]
         # Sub-template call jobs are engine-owned (no runner process reconciles
@@ -4214,7 +4197,7 @@ class Engine:
                 error_message=f"the sub-template call ended with the turn ({status})",
                 finished_at=fields["finished_at"],
             )
-        fields["usage_json"] = json.dumps(usage, ensure_ascii=False) if usage else None
+        fields["usage_json"] = usage_json(usage)
         if duration:
             fields["duration_ms"] = duration
         else:

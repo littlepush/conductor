@@ -38,6 +38,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -136,6 +137,11 @@ class ActiveTurn:
     # write-back. Off by default: normal runs still resume the stored session.
     new_session: bool = False
     baton_instance: str | None = None
+    # The identity of the current successful process launch. launch_id is
+    # generated before spawn and persisted only after spawn succeeds;
+    # execution_index is allocated by the timing write transaction.
+    launch_id: str | None = None
+    execution_index: int | None = None
     process: asyncio.subprocess.Process | None = None
     stop_requested: bool = False
     stop_cause: str | None = None
@@ -145,6 +151,9 @@ class ActiveTurn:
     # user decision. Orchestration turns carry the same flag on their handle.
     shutdown_requested: bool = False
     stop_reason: str | None = None  # the turn_finished event sets the state first
+    # One process execution contributes usage once. A distinct event ID may
+    # still repeat turn_finished, so event deduplication alone is insufficient.
+    turn_finished_received: bool = False
     task: asyncio.Task | None = field(default=None, repr=False)
     # The active WS connection (hung by baton_ws after a /ws/baton attach)
     connection: CommandChannel | None = None
@@ -474,6 +483,9 @@ class JobRunner:
         """
         if getattr(ctx, "stop_requested", False):
             return await self._finish_unstarted_cancel(ctx)
+        ctx.launch_id = str(uuid.uuid4())
+        ctx.execution_index = None
+        ctx.turn_finished_received = False
         # Fresh startup guard per execution: a same-job format-repair rerun must
         # be guarded again (the previous round's session_started stays set otherwise).
         # Tolerant access: minimal test doubles may omit the flag — the guard is
@@ -522,14 +534,20 @@ class JobRunner:
         stderr_task: asyncio.Task,
     ) -> JobOutcome:
         """等待进程退出 -> 等事件流排空 -> 收尾巴 -> 对账落库（_execute_once 的后半段）。"""
-        await self._store.update_turn(ctx.turn_id, status="running")
         if ctx.job_id is not None:
-            # started_at takes the first start time (attributed to the job's whole lifecycle): a rerun does not overwrite it
-            fields: dict[str, object] = {"status": "running"}
-            if ctx.format_retry_count == 0:
-                fields["started_at"] = now_ts()
-            await self._store.update_job(ctx.job_id, **fields)
+            started_at = now_ts()
+            launch_id = ctx.launch_id
+            if launch_id is None:
+                raise RuntimeError("the job execution has no launch identifier")
+            ctx.execution_index = await self._store.start_job_execution(
+                turn_id=ctx.turn_id,
+                job_id=ctx.job_id,
+                launch_id=launch_id,
+                started_at=started_at,
+            )
             await self._publish_job_frame(ctx)
+        else:
+            await self._store.update_turn(ctx.turn_id, status="running")
         # The turn frame: running (spawn succeeded)
         await self._publish_turn_frame(ctx)
         # Startup guard (Issue #229): bound the wait for session_started —
@@ -580,16 +598,18 @@ class JobRunner:
             ctx.stop_reason,
         )
         if ctx.job_id is not None:
-            await self._store.update_job(
-                ctx.job_id,
+            execution_index = ctx.execution_index
+            if execution_index is None:
+                raise RuntimeError("the finished job has no execution index")
+            await self._store.finish_job_execution(
+                turn_id=ctx.turn_id,
+                job_id=ctx.job_id,
+                execution_index=execution_index,
                 status=status,
                 exit_code=exit_code,
                 error_code=error_code,
                 error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
                 finished_at=now_ts(),
-                # The wait information is only meaningful in the waiting_human state: cleared as soon as the job reaches a terminal state
-                wait_kind=None,
-                waiting_request_json=None,
             )
             await self._publish_job_frame(ctx)
         return JobOutcome(

@@ -1,32 +1,50 @@
-"""The usage stats endpoint (W7 / T8): the read-only aggregation of GET /api/stats.
+"""Read-only token and task timing aggregation for GET /api/stats.
 
-The data source of the metric groups of the Storage page of design S3.5.
-Readings (api.md §14):
+Definitions are in api.md §14:
 
 - All time windows are computed in UTC; a turn / job belongs to a window by created_at;
 - ``daily_days`` governs every windowed metric that follows the page's
   7d / 30d switch: turns, jobs, daily_turns, tokens, provider_share and
-  outcomes. It defaults to 7 and only accepts 7 / 30, any other value -> 400;
+  outcomes, including task timing. It defaults to 7 and only accepts 7 / 30,
+  any other value -> 400;
 - sessions is the state at the current moment (no window);
-- The data volume of a single-machine personal deployment is small: the store
-  fetches only the few columns the stats need, and the grouping and summing
-  are done in Python in this module, without relying on the SQLite JSON
-  functions.
+- The store fetches the saved usage and timing fields needed by statistics;
+  grouping and summing happen in Python without SQLite JSON functions.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 from aiohttp import web
 
+from baton.usage import (
+    TOKEN_KEYS,
+    USAGE_SCHEMA_VERSION,
+    USAGE_STATUS_COMPLETE,
+    USAGE_STATUS_UNAVAILABLE,
+)
 from podium.api.errors import bad_request
 from podium.appkeys import KEY_STORE
+from podium.store import NONTERMINAL_STATUSES
 
 # The only two values daily_days accepts (the 7d / 30d switch of the design)
 DAILY_DAYS_DEFAULT = 7
 DAILY_DAYS_CHOICES = (7, 30)
+TOKEN_RESPONSE_KEYS = ("input", "output", "cache_read", "cache_write", "reasoning_output")
+TIMING_METRICS = ("wall", "tool", "human", "agent")
+HISTOGRAM_BOUNDS = (
+    (1, 1_000),
+    (1_000, 10_000),
+    (10_000, 60_000),
+    (60_000, 300_000),
+    (300_000, 900_000),
+    (900_000, 3_600_000),
+    (3_600_000, None),
+)
 
 
 def _parse_daily_days(request: web.Request) -> int | web.Response:
@@ -82,55 +100,95 @@ def _round_pct_series(counts: list[int]) -> list[int]:
     return floors
 
 
-def _usage_tokens(usage_json: str | None) -> tuple[float, float, float, float, float, bool]:
-    """The usage_json of a turn row -> (input, output, cache_read, cache_write, reasoning_output, whether token data is present).
+def _load_json_object(value: str | None) -> dict[str, Any] | None:
+    """Load a saved JSON object, returning None for a missing value."""
+    if value is None:
+        return None
+    return cast(dict[str, Any], json.loads(value))
 
-    The five token categories are mutually exclusive (the same contract as the
-    local snapshot v1 of kimi-builders/usage): input excludes cache reads and
-    cache writes, output excludes reasoning output. A row without token data
-    (usage null, or only context occupation keys such as used / size / cost)
-    returns (0, 0, 0, 0, 0, False).
-    """
-    if not usage_json:
-        return 0, 0, 0, 0, 0, False
-    try:
-        usage = json.loads(usage_json)
-    except (json.JSONDecodeError, TypeError):
-        return 0, 0, 0, 0, 0, False
-    if not isinstance(usage, dict):
-        return 0, 0, 0, 0, 0, False
 
-    def _number(key: str) -> float:
-        value = usage.get(key)
-        return value if isinstance(value, (int, float)) else 0
+def _usage_category(usage: dict[str, Any] | None) -> str:
+    """Classify saved task usage for coverage reporting."""
+    if usage is None:
+        return USAGE_STATUS_UNAVAILABLE
+    if usage.get("usage_schema_version") != USAGE_SCHEMA_VERSION:
+        return "unverified"
+    return str(usage["usage_status"])
 
-    input_tokens = usage.get("input_tokens")
-    output_tokens = usage.get("output_tokens")
-    cache_read_tokens = usage.get("cache_read_tokens")
-    cache_write_tokens = usage.get("cache_write_tokens")
-    reasoning_output_tokens = usage.get("reasoning_output_tokens")
-    has_tokens = any(
-        isinstance(value, (int, float))
-        for value in (
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_output_tokens,
-        )
-    )
+
+def _complete_tokens(usage: dict[str, Any]) -> tuple[int, int, int, int, int]:
+    """Return the five mutually exclusive token values from complete v2 usage."""
     return (
-        _number("input_tokens"),
-        _number("output_tokens"),
-        _number("cache_read_tokens"),
-        _number("cache_write_tokens"),
-        _number("reasoning_output_tokens"),
-        has_tokens,
+        int(usage[TOKEN_KEYS[0]]),
+        int(usage[TOKEN_KEYS[1]]),
+        int(usage[TOKEN_KEYS[2]]),
+        int(usage[TOKEN_KEYS[3]]),
+        int(usage[TOKEN_KEYS[4]]),
     )
+
+
+def _empty_tokens() -> dict[str, int]:
+    """Create an empty token group used by daily and provider totals."""
+    return {**{key: 0 for key in TOKEN_RESPONSE_KEYS}, "total": 0, "reported_turns": 0}
+
+
+def _add_tokens(target: dict[str, int], values: tuple[int, int, int, int, int]) -> None:
+    """Add one complete task or provider usage object to a token group."""
+    for key, value in zip(TOKEN_RESPONSE_KEYS, values, strict=True):
+        target[key] += value
+        target["total"] += value
+    target["reported_turns"] += 1
+
+
+def _nearest_rank(values: list[int], percentile: float) -> int | None:
+    """Return a nearest-rank percentile from integer samples."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[math.ceil(percentile * len(ordered)) - 1]
+
+
+def _duration_summary(samples: list[dict[str, int]]) -> dict[str, int | float | None]:
+    """Summarize complete task timing samples."""
+    wall_values = [sample["wall_ms"] for sample in samples]
+    count = len(samples)
+    wall_ms = sum(wall_values)
+    return {
+        "count": count,
+        "wall_ms": wall_ms,
+        "tool_ms": sum(sample["tool_ms"] for sample in samples),
+        "human_ms": sum(sample["human_ms"] for sample in samples),
+        "agent_ms": sum(sample["agent_ms"] for sample in samples),
+        "mean_wall_ms": wall_ms / count if count else None,
+        "p50_wall_ms": _nearest_rank(wall_values, 0.5),
+        "p95_wall_ms": _nearest_rank(wall_values, 0.95),
+    }
+
+
+def _duration_histogram(metric: str, samples: list[dict[str, int]]) -> dict[str, Any]:
+    """Build the fixed timing distribution for one metric."""
+    values = [sample[f"{metric}_ms"] for sample in samples]
+    bins = [{"lower_ms": lower, "upper_ms": upper, "count": 0} for lower, upper in HISTOGRAM_BOUNDS]
+    for value in values:
+        if value == 0:
+            continue
+        for item in bins:
+            upper = item["upper_ms"]
+            if value >= item["lower_ms"] and (upper is None or value < upper):
+                item["count"] += 1
+                break
+    return {
+        "metric": metric,
+        "count": len(values),
+        "zero_count": sum(value == 0 for value in values),
+        "p50_ms": _nearest_rank(values, 0.5),
+        "p95_ms": _nearest_rank(values, 0.95),
+        "bins": bins,
+    }
 
 
 async def get_stats(request: web.Request) -> web.Response:
-    """GET /api/stats: the read-only aggregation of the metric groups (the response structure is api.md §14)."""
+    """Return the token, task timing, activity, and coverage statistics in api.md §14."""
     daily_days = _parse_daily_days(request)
     if isinstance(daily_days, web.Response):
         return daily_days
@@ -155,74 +213,98 @@ async def get_stats(request: web.Request) -> web.Response:
 
     cur_turns = 0
     prev_turns = 0
-    tokens_input: float = 0
-    tokens_output: float = 0
-    tokens_cache_read: float = 0
-    tokens_cache_write: float = 0
-    tokens_reasoning_output: float = 0
-    tokens_available = False
-    provider_tokens: dict[str, float] = {}
+    token_totals = _empty_tokens()
+    provider_totals: dict[str, int] = {}
     outcome_counts: dict[str, int] = {}
     daily_counts = {day: 0 for day in days}
-    token_keys = ("input", "output", "cache_read", "cache_write", "reasoning_output")
-
-    def empty_tokens() -> dict[str, float | int]:
-        return {**{key: 0 for key in token_keys}, "total": 0, "reported_turns": 0}
-
-    provider_breakdown: dict[str, dict[str, float | int]] = {}
-    daily_breakdown = {day: empty_tokens() for day in days}
-    history_breakdown = {day: empty_tokens() for day in history_days}
-    daily_providers: dict[str, dict[str, dict[str, float | int]]] = {day: {} for day in days}
-    reported_turns = 0
+    provider_breakdown: dict[str, dict[str, int]] = {}
+    daily_breakdown = {day: _empty_tokens() for day in days}
+    history_breakdown = {day: _empty_tokens() for day in history_days}
+    daily_providers: dict[str, dict[str, dict[str, int]]] = {day: {} for day in days}
+    usage_coverage = {
+        "reported_turns": 0,
+        "partial_turns": 0,
+        "unavailable_turns": 0,
+        "unverified_turns": 0,
+    }
+    timing_coverage = {
+        "ended_turns": 0,
+        "samples": 0,
+        "incomplete_turns": 0,
+        "interrupted_turns": 0,
+        "unreported_turns": 0,
+        "in_progress_turns": 0,
+    }
+    timing_samples: list[dict[str, int]] = []
+    daily_timing = {
+        day: {
+            "ended_turns": 0,
+            "unreported_turns": 0,
+            "incomplete_turns": 0,
+            "interrupted_turns": 0,
+            "samples": [],
+        }
+        for day in days
+    }
     for row in turn_rows:
         ts = _parse_ts(row["created_at"])
         day = ts.date().isoformat()
         if day in daily_counts and cur_start <= ts < next_start:
             daily_counts[day] += 1
         if history_start <= ts < cur_start and day in history_breakdown:
-            values = _usage_tokens(row["usage_json"])
-            if values[-1]:
-                target = history_breakdown[day]
-                for key, value in zip(token_keys, values[:5], strict=True):
-                    target[key] += value
-                    target["total"] += value
-                target["reported_turns"] += 1
+            usage = _load_json_object(row["usage_json"])
+            if _usage_category(usage) == USAGE_STATUS_COMPLETE:
+                _add_tokens(history_breakdown[day], _complete_tokens(usage))
         if cur_start <= ts < next_start:
             cur_turns += 1
-            (
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_write_tokens,
-                reasoning_output_tokens,
-                has_tokens,
-            ) = _usage_tokens(row["usage_json"])
-            if has_tokens:
-                tokens_available = True
-                reported_turns += 1
-                tokens_input += input_tokens
-                tokens_output += output_tokens
-                tokens_cache_read += cache_read_tokens
-                tokens_cache_write += cache_write_tokens
-                tokens_reasoning_output += reasoning_output_tokens
-                provider = row["provider"] or "unknown"
-                values = (
-                    input_tokens,
-                    output_tokens,
-                    cache_read_tokens,
-                    cache_write_tokens,
-                    reasoning_output_tokens,
-                )
-                for target in (
-                    provider_breakdown.setdefault(provider, empty_tokens()),
-                    daily_breakdown[day],
-                    daily_providers[day].setdefault(provider, empty_tokens()),
-                ):
-                    for key, value in zip(token_keys, values, strict=True):
-                        target[key] += value
-                        target["total"] += value
-                    target["reported_turns"] += 1
-                provider_tokens[provider] = provider_tokens.get(provider, 0) + sum(values)
+            usage = _load_json_object(row["usage_json"])
+            usage_category = _usage_category(usage)
+            coverage_key = (
+                "reported_turns"
+                if usage_category == USAGE_STATUS_COMPLETE
+                else f"{usage_category}_turns"
+            )
+            usage_coverage[coverage_key] += 1
+            if usage_category == USAGE_STATUS_COMPLETE:
+                values = _complete_tokens(usage)
+                _add_tokens(token_totals, values)
+                _add_tokens(daily_breakdown[day], values)
+                provider_usage = json.loads(row["provider_usage_json"] or "[]")
+                for entry in provider_usage:
+                    provider = entry["provider"]
+                    provider_values = _complete_tokens(entry["usage"])
+                    _add_tokens(
+                        provider_breakdown.setdefault(provider, _empty_tokens()), provider_values
+                    )
+                    _add_tokens(
+                        daily_providers[day].setdefault(provider, _empty_tokens()),
+                        provider_values,
+                    )
+                    provider_totals[provider] = provider_totals.get(provider, 0) + sum(
+                        provider_values
+                    )
+
+            if row["status"] not in NONTERMINAL_STATUSES:
+                timing_coverage["ended_turns"] += 1
+                daily_timing[day]["ended_turns"] += 1
+                timing = _load_json_object(row["timing_json"])
+                if timing is None:
+                    timing_coverage["unreported_turns"] += 1
+                    daily_timing[day]["unreported_turns"] += 1
+                elif timing["status"] == "complete":
+                    sample = {
+                        key: int(timing[key])
+                        for key in ("wall_ms", "tool_ms", "human_ms", "agent_ms")
+                    }
+                    timing_coverage["samples"] += 1
+                    timing_samples.append(sample)
+                    daily_timing[day]["samples"].append(sample)
+                else:
+                    timing_key = f"{timing['status']}_turns"
+                    timing_coverage[timing_key] += 1
+                    daily_timing[day][timing_key] += 1
+            else:
+                timing_coverage["in_progress_turns"] += 1
             outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
         elif prev_start <= ts < cur_start:
             prev_turns += 1
@@ -230,19 +312,14 @@ async def get_stats(request: web.Request) -> web.Response:
     jobs_count = len(job_rows)
     formatter_count = sum(1 for row in job_rows if row["kind"] == "formatter")
 
-    total_tokens = (
-        tokens_input
-        + tokens_output
-        + tokens_cache_read
-        + tokens_cache_write
-        + tokens_reasoning_output
-    )
-    share_sorted = sorted(provider_tokens.items(), key=lambda kv: kv[1], reverse=True)
+    total_tokens = token_totals["total"]
+    share_sorted = sorted(provider_totals.items(), key=lambda item: (-item[1], item[0]))
     outcomes_sorted = sorted(outcome_counts.items(), key=lambda kv: kv[1], reverse=True)
     outcome_pcts = _round_pct_series([count for _, count in outcomes_sorted])
 
     return web.json_response(
         {
+            "generated_at": _iso(now),
             "turns": {
                 "count": cur_turns,
                 "prev_count": prev_turns,
@@ -253,17 +330,13 @@ async def get_stats(request: web.Request) -> web.Response:
             },
             "jobs": {"count": jobs_count, "formatter_count": formatter_count},
             "tokens": {
-                "input": tokens_input,
-                "output": tokens_output,
-                "cache_read": tokens_cache_read,
-                "cache_write": tokens_cache_write,
-                "reasoning_output": tokens_reasoning_output,
+                **{key: token_totals[key] for key in TOKEN_RESPONSE_KEYS},
                 "total": total_tokens,
-                "available": tokens_available,
+                "available": usage_coverage["reported_turns"] > 0,
             },
             "sessions": sessions,
             "range": {"start": days[0], "end": days[-1]},
-            "coverage": {"turns": cur_turns, "reported_turns": reported_turns},
+            "coverage": {"turns": cur_turns, **usage_coverage},
             "provider_tokens": [
                 {"provider": provider, **provider_breakdown[provider]}
                 for provider, _ in share_sorted
@@ -294,10 +367,30 @@ async def get_stats(request: web.Request) -> web.Response:
                 {"status": status, "count": count, "pct": outcome_pcts[index]}
                 for index, (status, count) in enumerate(outcomes_sorted)
             ],
+            "timing": {
+                "version": 1,
+                "available": timing_coverage["samples"] > 0,
+                "coverage": timing_coverage,
+                "summary": _duration_summary(timing_samples),
+                "daily": [
+                    {
+                        "date": day,
+                        "ended_turns": daily_timing[day]["ended_turns"],
+                        "unreported_turns": daily_timing[day]["unreported_turns"],
+                        "incomplete_turns": daily_timing[day]["incomplete_turns"],
+                        "interrupted_turns": daily_timing[day]["interrupted_turns"],
+                        "summary": _duration_summary(daily_timing[day]["samples"]),
+                    }
+                    for day in days
+                ],
+                "histograms": [
+                    _duration_histogram(metric, timing_samples) for metric in TIMING_METRICS
+                ],
+            },
         }
     )
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the usage stats routes (GET /api/stats)."""
+    """Mount the token and task timing statistics route."""
     app.router.add_get("/api/stats", get_stats)

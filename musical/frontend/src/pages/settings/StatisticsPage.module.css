@@ -1,293 +1,851 @@
-/* S3.7 Statistics 页。页面结构和图表尺寸取自 Penpot S3.7；
-   常用间距与圆角使用 designs/web/design-tokens.md 的变量。
-   页面内容由 SettingsShell 的 ScrollViewport 统一滚动。 */
-
+/* S3.7 uses the shared Settings scroll viewport. Geometry called out below comes
+   from designs/web/screens/S3.7-settings-statistics.png. */
 .page {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   padding: 22px 28px;
-  display: flex;
-  flex-direction: column;
+  color: var(--text-primary);
 }
 
-.title {
-  font-family: var(--font-body), var(--font);
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  color: var(--text-primary);
+.titleRow {
+  display: flex;
+  align-items: center;
   height: 28px;
-  margin-bottom: 18px;
+  gap: var(--space-md);
 }
 
-.sectionTitle {
-  font-family: var(--font-body);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  color: var(--text-secondary);
-}
-
-.chips {
-  margin-top: 5.5px;
-  margin-bottom: 4px;
-}
-
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--space-xs);
-  margin-bottom: var(--space-6);
-}
-
-.statCard {
-  background: var(--bg-panel);
-  border-radius: var(--radius-panel);
-  min-height: 80px;
-  padding: var(--space-10) var(--space-md) var(--space-6);
-  display: flex;
-  flex-direction: column;
-}
-
-.statLabel {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  line-height: 13px;
-  letter-spacing: 1px;
-  color: var(--text-dim);
-}
-
-.statValue {
-  font-family: var(--font-mono);
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 25px;
-  color: var(--text-primary);
-  margin-top: 4px;
-}
-
-.statSub {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 12px;
-  color: var(--text-dim);
-}
-
-.panel {
-  background: var(--bg-panel);
-  border-radius: var(--radius-panel);
-  padding: var(--space-14) var(--space-md) var(--space-sm);
-  display: flex;
-  flex-direction: column;
-  margin-bottom: var(--space-6);
-}
-
-/* 底部小 padding 的面板沿用 S3.7 Turn outcomes 规格。 */
-.compactPanel {
-  padding-top: var(--space-14);
-  padding-bottom: var(--space-xs);
-}
-
-.panelHead {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm);
-}
-
-.panelLabel {
-  font-family: var(--font-body);
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 13px;
-  letter-spacing: 1.5px;
-  color: var(--text-dim);
+.titleRow h1 {
+  margin: 0;
+  font: 700 20px/28px var(--font-body);
+  letter-spacing: 0;
 }
 
 .spacer {
   flex: 1;
 }
 
-/* 7d / 30d 切换：小号页签（控件本体仍是 Tabs，只调尺寸） */
 .dailyTabs button {
-  padding: 5px var(--space-sm);
+  min-width: 58px;
+  padding: var(--space-xs) var(--space-md);
   font-size: 10px;
   line-height: 11px;
 }
 
-/* DAILY TURNS 柱状图（柱区高 65：数字 + 间隙 + 柱，最高 53） */
-.bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 9px;
-  height: 65px;
-  margin-top: 5px;
-}
-
-.barCol {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  height: 100%;
-}
-
-.barCount {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  line-height: 9px;
-  color: var(--text-dim);
-  margin-bottom: 3px;
-}
-
-.bar {
-  width: 100%;
-  min-height: 2px;
+.refreshButton {
+  height: 28px;
+  padding: 0 var(--space-20);
+  border: 0;
   border-radius: var(--radius-panel);
-  /* 设计稿实测：accent-soft 底 + accent 1px 边（像素取色 16301f / 4aff8a） */
   background: var(--accent-soft);
-  border: 1px solid var(--accent);
+  color: var(--accent);
+  font: 700 10px var(--font-mono);
+  cursor: pointer;
 }
 
-.barHighlight {
-  background: var(--accent);
-  border-color: var(--accent);
+.refreshButton:hover:not(:disabled) {
+  background: var(--bg-elevated);
 }
 
-/* TURN OUTCOMES 堆叠条（面板底 padding 小，覆盖类） */
-.outcomesPanel {
-  composes: compactPanel;
-  /* 堆叠条面板内容比 share 矮，底边距单独补到 12 */
-  padding-bottom: var(--space-sm);
+.refreshButton:focus-visible,
+.compactSelect:focus-visible,
+.metricTabs button:focus-visible,
+.showAllButton:focus-visible,
+.providerDetails summary:focus-visible,
+.chartColumn:focus-visible,
+.breakdownRows button:focus-visible,
+.histogram > div:focus-visible,
+.activityBars button:focus-visible,
+.dataTable summary:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 2px;
 }
 
-.outcomeBar {
-  /* 堆叠条占满轨道（各段宽度按 pct 百分比，后端保证 pct 之和恰为 100） */
-  display: flex;
-  width: 100%;
-  height: 10px;
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-  margin-top: 3px;
+.refreshButton:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 
-.outcomeSegOk {
-  background: var(--ok);
-}
-
-.outcomeSegErr {
-  background: var(--err);
-}
-
-.outcomeSegDim {
-  background: var(--text-dim);
-}
-
-.legend {
+.serverRow {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
-  margin-top: var(--space-6);
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  min-height: 36px;
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.legendItem {
+.metaLabel,
+.range,
+.updated {
+  font: 9px/13px var(--font-mono);
+  color: var(--text-dim);
+}
+
+.metaLabel {
+  font-family: var(--font-body);
+  font-weight: 700;
+}
+
+.refreshError {
   display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 10px;
+  font: 9px/13px var(--font-mono);
+  color: var(--err);
+}
+
+.refreshError button,
+.loading button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.refreshError button:focus-visible,
+.loading button:focus-visible {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 2px;
+}
+
+.statistics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding-top: var(--space-md);
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+.statCard {
+  /* Penpot S3.7 summary cards are 96 px high. */
+  height: 96px;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr;
+  align-items: end;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border-radius: var(--radius-page);
+  background: var(--bg-panel);
+}
+
+.statLabel {
+  grid-column: 1 / -1;
+  align-self: start;
+  font: 700 9.5px/13px var(--font-body);
+  color: var(--text-secondary);
+}
+
+.statValue {
+  overflow: hidden;
+  font: 700 20px/25px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statSub {
+  align-self: end;
+  padding-bottom: 3px;
+  font: 9px/12px var(--font-mono);
+  color: var(--text-dim);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.mainGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: var(--space-md);
+}
+
+.panel {
+  position: relative;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-md);
+  border-radius: var(--radius-page);
+  background: var(--bg-panel);
+}
+
+.mainGrid > .panel {
+  /* Penpot S3.7 main chart panels are 256 px high. */
+  height: 256px;
+}
+
+.panelHeading {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  gap: var(--space-sm);
+}
+
+.panelHeading h2,
+.activityTitle h2 {
+  margin: 0;
+  font: 700 11.5px/16px var(--font-body);
+  color: var(--text-primary);
+}
+
+.panelNote {
+  margin: 0;
+  font: 8.5px/12px var(--font-mono);
   color: var(--text-dim);
 }
 
-.legendDot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+.compactSelect {
+  height: 24px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 700 9px var(--font-mono);
 }
 
-.loading {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.windowRow {
+.chartLegend {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 4px 0;
+  gap: var(--space-sm);
+  margin-top: var(--space-6);
+  font: 8.5px/12px var(--font-mono);
   color: var(--text-secondary);
-  font: 700 11px var(--font-body);
-  letter-spacing: 1px;
 }
 
-.chartGrid {
-  display: grid;
-  /* Penpot S3.7：1160px 内容区内，左图 438px、右图 716px，间隔 6px。 */
-  grid-template-columns: minmax(270px, 438fr) minmax(360px, 716fr);
-  gap: var(--space-6);
-}
-
-.chartGrid .panel { min-width: 0; }
-
-.shareLayout {
-  display: flex;
+.chartLegend span {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-32);
-  margin-top: var(--space-sm);
-  padding-left: var(--space-14);
+  gap: var(--space-6);
+  min-width: 0;
+  white-space: nowrap;
 }
 
-.donutWrap { position: relative; width: 160px; height: 160px; flex: none; }
-.donut { width: 100%; height: 100%; }
-.donutCenter { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--font-mono); }
-.donutCenter strong { font-size: 19px; color: var(--text-primary); }
-.donutCenter span { font-size: 10px; color: var(--text-dim); }
-.donutList { flex: 1; min-width: 0; font: 11px var(--font-mono); color: var(--text-secondary); }
-.donutRow { display: grid; grid-template-columns: 8px minmax(68px, 1fr) auto 36px; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-10); }
-.donutRow strong { text-align: right; color: var(--text-primary); }
-.donutList details { font: 10px var(--font-body); color: var(--text-dim); }
-.donutList summary { cursor: pointer; }
-.donutList details div { margin-top: var(--space-6); font-family: var(--font-mono); }
+.chartLegend i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+}
 
-/* 统计页只由设置内容区滚动，provider 列表随页面展开。 */
-.providerGroups { margin-top: var(--space-sm); padding-right: var(--space-lg); }
-/* Penpot S3.7：四组 provider 在图表面板内按 75px 左右的行距排列。 */
-.providerGroup { padding: 3px 0; border-top: 1px solid var(--border-subtle); }
-.providerGroup:first-child { border-top: 0; }
-.providerHead { display: flex; justify-content: space-between; margin-bottom: 3px; font: 11px var(--font-mono); color: var(--text-primary); }
-.providerHead span { color: var(--text-dim); }
-.typeRow { display: grid; grid-template-columns: 82px minmax(80px, 1fr) 52px; align-items: center; gap: var(--space-xs); min-height: 10px; font: 9px/10px var(--font-mono); color: var(--text-secondary); }
-.typeRow:focus-visible, .trendColumn:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-.typeRow strong { text-align: right; color: var(--text-primary); }
-.typeTrack { height: 7px; background: var(--bg-inset); border-radius: var(--radius-pill); overflow: hidden; }
-.typeTrack span { display: block; height: 100%; border-radius: var(--radius-pill); }
-.controlLabel { font: 10px var(--font-body); color: var(--text-secondary); white-space: nowrap; }
-.controlLabel input {
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  margin: 0 4px 0 0;
-  vertical-align: middle;
+.chartArea {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-6);
+  padding: var(--space-md) var(--space-xs) 18px;
+}
+
+.axisLabel,
+.axisMaximum {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  font: 8px var(--font-mono);
+  color: var(--text-dim);
+}
+
+.axisLabel {
+  right: 0;
+}
+
+.axisMaximum {
+  top: 15px;
+  right: 0;
+}
+
+.gridLine {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.stackedColumns {
+  position: absolute;
+  inset: 18px var(--space-xs) 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.chartColumn {
+  position: relative;
+  z-index: 1;
+  height: calc(100% - 18px);
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.chartColumnActive::before {
+  position: absolute;
+  top: 0;
+  bottom: -18px;
+  left: 50%;
+  z-index: 0;
+  border-left: 1px solid var(--border-strong);
+  content: "";
+  pointer-events: none;
+}
+
+.tokenStack {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 1px;
+  display: flex;
+  flex-direction: column-reverse;
+  transition: height 180ms ease;
+}
+
+.tokenStack span {
+  display: block;
+  min-height: 0;
+  transition: height 180ms ease, opacity 180ms ease;
+}
+
+.chartTooltip,
+.activityTooltip {
+  position: absolute;
+  top: var(--space-6);
+  left: 50%;
+  z-index: 4;
+  width: max-content;
+  max-width: calc(100vw - var(--space-32));
+  padding: var(--space-6) var(--space-xs);
+  transform: translateX(-50%);
   border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: 8.5px/12px var(--font-mono);
+  white-space: normal;
+  pointer-events: none;
+}
+
+.chartDate {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  font: 8px/12px var(--font-mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.p95Line {
+  position: absolute;
+  inset: 18px var(--space-xs) 18px;
+  z-index: 2;
+  width: calc(100% - var(--space-md));
+  height: calc(100% - 36px);
+  pointer-events: none;
+}
+
+.p95Line polyline {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+.chartEmpty {
+  min-height: 72px;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font: 700 13px var(--font-body);
+  color: var(--text-secondary);
+}
+
+.breakdownBar {
+  display: flex;
+  height: 18px;
+  margin-top: var(--space-20);
+  overflow: hidden;
   border-radius: var(--radius-row);
   background: var(--bg-inset);
 }
-.controlLabel input:checked { background: var(--accent); }
-.controlLabel input:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-.trendControls { display: flex; gap: var(--space-xs); }
-.trendControls select { background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); color: var(--text-primary); font: 10px var(--font-mono); padding: 4px; }
-.trendChart { display: flex; align-items: flex-end; gap: 4px; min-height: 150px; margin-top: var(--space-xs); padding-left: var(--space-lg); }
-.trendColumn { display: flex; flex: 1; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; height: 150px; font-family: var(--font-mono); }
-.trendValue { height: 16px; font-size: 9px; color: var(--text-dim); white-space: nowrap; }
-.trendBar { width: 100%; max-width: 74px; background: var(--accent); border-radius: var(--radius-row) var(--radius-row) 0 0; }
-.noReport { background: var(--bg-inset); border: 1px solid var(--border-subtle); }
-.trendDate { height: 16px; padding-top: 3px; font-size: 9px; color: var(--text-dim); white-space: nowrap; }
-.trendNote { margin-top: var(--space-xs); font: 10px var(--font-body); color: var(--text-dim); }
-.empty { margin: var(--space-20) 0; font: 11px var(--font-body); color: var(--text-dim); }
-.jobsNote { margin-top: var(--space-10); font: 10px var(--font-mono); color: var(--text-dim); }
-@media (max-width: 850px) {
-  .chartGrid { grid-template-columns: 1fr; }
-  .shareLayout { flex-wrap: wrap; }
-  .trendControls { flex-wrap: wrap; justify-content: flex-end; }
+
+.breakdownBar > span {
+  min-width: 0;
+  transition: width 180ms ease, opacity 180ms ease;
+}
+
+.breakdownRows {
+  display: grid;
+  gap: var(--space-md);
+  margin-top: var(--space-lg);
+}
+
+.breakdownRows button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 9px/12px var(--font-mono);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: opacity 180ms ease;
+}
+
+.compositionMuted {
+  opacity: 0.22;
+}
+
+.breakdownRows strong {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.breakdownTotal {
+  margin: auto 0 0;
+  font: 8.5px/12px var(--font-mono);
+  color: var(--text-dim);
+}
+
+.metricTabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.metricTabs button {
+  height: 22px;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 8.5px var(--font-mono);
+  cursor: pointer;
+}
+
+.metricTabs .metricTabActive {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.metricTabs > span {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  font: 8px var(--font-mono);
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.histogram {
+  height: 150px;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+  padding-bottom: 18px;
+}
+
+.histogram > div {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+}
+
+.histogram > div > .histogramBar {
+  width: 100%;
+  min-height: 1px;
+  display: block;
+  transition: height 180ms ease;
+}
+
+.histogramColumnActive > .histogramBar {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 1px;
+}
+
+.histogram small {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  font: 7px/10px var(--font-mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.providerPanel {
+  min-height: 164px;
+}
+
+.providerPanel .panelHeading > .chartLegend {
+  width: min(500px, 48%);
+  margin: 0 auto;
+}
+
+.providerTotal {
+  font: 8px var(--font-mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.providerRows {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-sm);
+}
+
+.providerDetails summary {
+  display: grid;
+  grid-template-columns: 76px minmax(100px, 1fr) 110px;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 22px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.providerDetails summary::-webkit-details-marker {
+  display: none;
+}
+
+.providerName,
+.providerDetails strong {
+  overflow: hidden;
+  font: 700 9px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.providerDetails strong {
+  text-align: right;
+}
+
+.providerTrack {
+  height: 10px;
+  display: flex;
+  overflow: hidden;
+  border-radius: var(--radius-row);
+  background: var(--bg-inset);
+}
+
+.providerTrack i {
+  height: 100%;
+  display: block;
+  flex: none;
+}
+
+.providerBreakdown {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-xs);
+  padding: var(--space-6) 0 var(--space-xs) 92px;
+  font: 8px/11px var(--font-mono);
+}
+
+.providerBreakdown span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.showAllButton {
+  justify-self: start;
+  padding: var(--space-6) 0 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 9px var(--font-mono);
+  cursor: pointer;
+}
+
+.activityPanel {
+  min-height: 78px;
+  display: grid;
+  grid-template-columns: 80px minmax(120px, 1fr) minmax(220px, 2.5fr) auto;
+  align-items: center;
+  gap: var(--space-lg);
+}
+
+.activityTitle span {
+  display: block;
+  margin-top: var(--space-6);
+  font: 8px var(--font-mono);
+  color: var(--text-dim);
+}
+
+.activityBars {
+  height: 40px;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-6);
+}
+
+.activityBars button {
+  position: relative;
+  min-width: 3px;
+  max-width: 18px;
+  flex: 1;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: var(--accent);
+  cursor: pointer;
+  transition: height 180ms ease, opacity 180ms ease;
+}
+
+.activityBarActive {
+  outline: 1px solid var(--border-strong);
+  outline-offset: 1px;
+}
+
+.activityTooltip {
+  top: auto;
+  bottom: calc(100% + var(--space-6));
+}
+
+.activityCopy {
+  display: grid;
+  gap: var(--space-10);
+  font: 8.5px/11px var(--font-mono);
+}
+
+.activityCopy strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activityCopy span {
+  color: var(--text-secondary);
+}
+
+.activityPanel:has(.dataTable[open]) {
+  display: block;
+}
+
+.activityPanel:has(.dataTable[open]) > :not(.activityCopy),
+.activityCopy:has(.dataTable[open]) > :not(.dataTable) {
+  display: none;
+}
+
+.liveStatus {
+  color: var(--accent);
+  font: 700 8.5px var(--font-mono);
+  text-transform: uppercase;
+}
+
+.dataTable {
+  position: relative;
+  flex: none;
+}
+
+.dataTable summary {
+  color: var(--text-secondary);
+  font: 8.5px var(--font-mono);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.dataTable[open] {
+  width: 100%;
+  flex-basis: 100%;
+  order: 2;
+}
+
+.panelHeading:has(.dataTable[open]) {
+  flex-wrap: wrap;
+}
+
+.mainGrid > .panel:has(.dataTable[open]) {
+  grid-column: 1 / -1;
+  height: auto;
+  min-height: 256px;
+}
+
+.panel:not(.activityPanel):has(.dataTable[open]) > :not(.panelHeading) {
+  display: none;
+}
+
+.tableWrap {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--bg-elevated);
+}
+
+.tableWrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 8.5px/14px var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.tableWrap th,
+.tableWrap td {
+  padding: 2px var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tableWrap th:first-child,
+.tableWrap td:first-child {
+  text-align: left;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-top: var(--space-lg);
+  font: 11px var(--font-body);
+  color: var(--text-dim);
+}
+
+@container (max-width: 959px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mainGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .widePanel {
+    grid-column: auto;
+  }
+
+  .providerPanel .panelHeading {
+    flex-wrap: wrap;
+  }
+
+  .providerPanel .panelHeading > .chartLegend {
+    width: 100%;
+    order: 3;
+  }
+}
+
+@container (max-width: 639px) {
+  .page {
+    padding-right: var(--space-md);
+    padding-left: var(--space-md);
+  }
+
+  .titleRow {
+    gap: var(--space-xs);
+  }
+
+  .titleRow h1 {
+    font-size: 15px;
+  }
+
+  .dailyTabs button {
+    min-width: 40px;
+    padding-right: var(--space-xs);
+    padding-left: var(--space-xs);
+  }
+
+  .refreshButton {
+    padding: 0 var(--space-sm);
+  }
+
+  .statCard {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    padding: var(--space-sm);
+  }
+
+  .statSub {
+    text-align: left;
+  }
+
+  .panelHeading {
+    flex-wrap: wrap;
+  }
+
+  .chartLegend {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .stackedColumns {
+    gap: var(--space-6);
+  }
+
+  .metricTabs {
+    flex-wrap: wrap;
+  }
+
+  .metricTabs > span {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .providerDetails summary {
+    grid-template-columns: 64px minmax(80px, 1fr) 86px;
+    gap: var(--space-xs);
+  }
+
+  .providerBreakdown {
+    grid-template-columns: 1fr 1fr;
+    padding-left: 72px;
+  }
+
+  .activityPanel {
+    grid-template-columns: 70px 1fr auto;
+    gap: var(--space-sm);
+  }
+
+  .activityCopy {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .activityBars {
+    grid-column: 2;
+  }
+
+  .liveStatus {
+    grid-column: 3;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .refreshButton,
+  .metricTabs button,
+  .tokenStack,
+  .tokenStack span,
+  .breakdownBar > span,
+  .breakdownRows button,
+  .histogram > div > .histogramBar,
+  .activityBars button {
+    transition: none;
+  }
 }

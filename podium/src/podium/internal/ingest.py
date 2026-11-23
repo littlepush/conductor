@@ -38,6 +38,8 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 
+from podium.ids import now_ts
+
 logger = logging.getLogger("podium.event_ingest")
 
 # 关闭哨兵：入队后排在其之前入队的全部帧之后，消费循环见到即收尾——
@@ -70,6 +72,7 @@ class EventIngestor:
         turn_id: str,
         session_id: str,
         job_id: str | None,
+        execution_index: int | None = None,
         apply_event: Callable[[dict, bool], Awaitable[None]],
         close_connection: Callable[[BaseException], Awaitable[None]],
         queue_max: int = QUEUE_MAX,
@@ -81,6 +84,7 @@ class EventIngestor:
         self._turn_id = turn_id
         self._session_id = session_id
         self._job_id = job_id
+        self._execution_index = execution_index
         # 应用回调：按序逐帧执行类型化处理与广播；(帧, 是否首次写入)
         self._apply_event = apply_event
         # 连接级故障的出口：关掉这条 WebSocket，baton 会重连并整体重发
@@ -175,7 +179,14 @@ class EventIngestor:
                 batch.append(nxt)
             try:
                 rows, valid = self._partition(batch)
-                inserted = await self._store.insert_events_batch(rows) if rows else []
+                inserted = (
+                    await self._store.insert_events_batch(
+                        rows,
+                        execution_index=self._execution_index,
+                    )
+                    if rows
+                    else []
+                )
                 # 写确认紧跟事务提交：此刻"确认位置之前已全部持久化"成立
                 await self._notify_persisted(valid)
                 for item, first_seen in zip(valid, inserted, strict=True):
@@ -285,4 +296,5 @@ class EventIngestor:
             "event": str(message.get("event", "")),
             "ts": str(message.get("ts", "")),
             "payload": message,
+            "timing_at": now_ts(),
         }

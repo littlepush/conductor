@@ -30,6 +30,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import uuid
 from dataclasses import dataclass
 
 from aiohttp import WSMsgType, web
@@ -61,6 +62,7 @@ from podium.ids import new_command_id, now_ts
 from podium.internal.ingest import EventIngestor
 from podium.serializers import job_api_view, message_to_api
 from podium.turn_manager import ActiveTurn
+from podium.usage import merge_usage, prepare_reported_usage, usage_json
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
 logger = logging.getLogger("podium.baton_ws")
@@ -136,16 +138,35 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
             return ws
         instance = str(frame.get("baton_instance"))
-        await store.update_turn(
-            ctx.turn_id,
-            baton_instance=instance,
-            baton_version=frame.get("baton_version"),
-        )
+        raw_baton_version = frame.get("baton_version")
+        baton_version = raw_baton_version if isinstance(raw_baton_version, str) else None
         if ctx.job_id is not None:
-            await store.update_job(
-                ctx.job_id,
+            if ctx.launch_id is None:
+                # Real runner contexts receive this identifier before spawn.
+                # Directly attached test and development contexts use the same
+                # rule here: one identifier for this attached process.
+                ctx.launch_id = str(uuid.uuid4())
+            attached_at = now_ts()
+            if ctx.execution_index is None:
+                ctx.execution_index = await store.start_job_execution(
+                    turn_id=ctx.turn_id,
+                    job_id=ctx.job_id,
+                    launch_id=ctx.launch_id,
+                    started_at=attached_at,
+                )
+            await store.bind_job_execution(
+                turn_id=ctx.turn_id,
+                job_id=ctx.job_id,
+                execution_index=ctx.execution_index,
                 baton_instance=instance,
-                baton_version=frame.get("baton_version"),
+                baton_version=baton_version,
+                bound_at=attached_at,
+            )
+        else:
+            await store.update_turn(
+                ctx.turn_id,
+                baton_instance=instance,
+                baton_version=baton_version,
             )
 
         attach_ack: dict = {
@@ -188,6 +209,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             turn_id=ctx.turn_id,
             session_id=ctx.session_id,
             job_id=ctx.job_id,
+            execution_index=ctx.execution_index,
             apply_event=lambda message, inserted: _apply_event(
                 request.app, conn, ctx, message, inserted
             ),
@@ -408,8 +430,15 @@ async def _enter_human_wait(
     }
     # Only a job still running can enter the wait: when the agent has already closed by itself (the terminal state written),
     # it no longer enters the wait, and the wait state does not overwrite the terminal state.
+    if ctx.job_id is None or ctx.execution_index is None:
+        raise RuntimeError("the human request has no active execution identity")
     entered = await store.enter_waiting_agent_job(
-        ctx.job_id, waiting_request_json=json.dumps(payload, ensure_ascii=False)
+        ctx.job_id,
+        turn_id=ctx.turn_id,
+        execution_index=ctx.execution_index,
+        request_id=request_id,
+        waiting_request_json=json.dumps(payload, ensure_ascii=False),
+        changed_at=now_ts(),
     )
     if not entered:
         logger.info(
@@ -460,9 +489,17 @@ async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
     waiting forever after the wave has already closed.
     """
     store = app[KEY_STORE]
-    if ctx.job_id is None:
+    request = ctx.human_request
+    request_id = str(request.get("request_id") or "") if request else ""
+    if ctx.job_id is None or ctx.execution_index is None or not request_id:
         return
-    if not await store.leave_waiting_agent_job(ctx.job_id):
+    if not await store.leave_waiting_agent_job(
+        ctx.job_id,
+        turn_id=ctx.turn_id,
+        execution_index=ctx.execution_index,
+        request_id=request_id,
+        changed_at=now_ts(),
+    ):
         return
     row = await store.get_job(ctx.job_id)
     if row is not None:
@@ -674,9 +711,15 @@ async def _handle_human_request_closed(app: web.Application, ctx: ActiveTurn, da
     answer = ctx.human_answer
     if answer and answer.get("request_id") == request_id and not answer.get("delivered"):
         ctx.human_answer = None
-    if ctx.job_id is None:
+    if ctx.job_id is None or ctx.execution_index is None:
         return
-    if await store.leave_waiting_agent_job(ctx.job_id):
+    if await store.leave_waiting_agent_job(
+        ctx.job_id,
+        turn_id=ctx.turn_id,
+        execution_index=ctx.execution_index,
+        request_id=request_id,
+        changed_at=now_ts(),
+    ):
         logger.info(
             "turn %s: agent closed human request %s on its own; waiting state removed, job back to running",
             ctx.turn_id,
@@ -729,7 +772,14 @@ async def _apply_event(
         # Release the startup guard of _run_and_reconcile (Issue #229):
         # establishment succeeded, the job may run as long as it needs to
         ctx.session_started.set()
-        await store.update_turn(ctx.turn_id, started_at=ts, agent_session_id=agent_session_id)
+        # The successful spawn transaction sets started_at and starts elapsed
+        # timing. session_started may arrive later and must not move that task
+        # boundary forward.
+        await store.record_session_started(
+            ctx.turn_id,
+            started_at=ts,
+            agent_session_id=agent_session_id,
+        )
         if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
             await store.update_job(ctx.job_id, agent_session_id=agent_session_id)
         if isinstance(agent_session_id, str) and agent_session_id:
@@ -839,6 +889,9 @@ async def _apply_event(
                 ctx.turn_id,
             )
     elif event == "turn_finished":
+        if ctx.turn_finished_received:
+            return
+        ctx.turn_finished_received = True
         # Flush the aggregation buffer first (the closed message ended_at = the ts of turn_finished), then set the state first
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
@@ -850,20 +903,22 @@ async def _apply_event(
         stop_reason = (
             HUMAN_REQUEST_STOP_REASON if _human_request_terminated(ctx) else raw_stop_reason
         )
-        usage = data.get("usage")
-        usage_json = json.dumps(usage, ensure_ascii=False) if usage is not None else None
+        usage = prepare_reported_usage(data.get("usage"))
+        turn_fields: dict[str, object] = {
+            "stop_reason": stop_reason,
+            "finished_at": ts,
+            "duration_ms": data.get("duration_ms"),
+        }
+        if ctx.job_id is None:
+            turn_fields["usage_json"] = usage_json(usage)
         await store.update_turn(
             ctx.turn_id,
-            stop_reason=stop_reason,
-            finished_at=ts,
-            duration_ms=data.get("duration_ms"),
-            usage_json=usage_json,
+            **turn_fields,
         )
         if ctx.job_id is not None:
-            # The usage accumulates per job (§4.3(2)/§4.8: the usage of format-repair reruns merges into the same job)
+            # A format-repair rerun updates the same job row. Only canonical
+            # token fields and cost accumulate; context state keeps its latest value.
             job_row = await store.get_job(ctx.job_id)
-            from podium.conductor.engine import merge_usage
-
             merged = merge_usage(
                 json.loads(job_row["usage_json"]) if job_row and job_row["usage_json"] else None,
                 usage,
@@ -873,8 +928,10 @@ async def _apply_event(
                 stop_reason=stop_reason,
                 finished_at=ts,
                 duration_ms=data.get("duration_ms"),
-                usage_json=json.dumps(merged, ensure_ascii=False) if merged else None,
+                usage_json=usage_json(merged or usage),
             )
+            if ctx.orchestration is None:
+                await store.update_turn(ctx.turn_id, usage_json=usage_json(merged or usage))
     elif event == "error":
         await store.update_turn(
             ctx.turn_id,

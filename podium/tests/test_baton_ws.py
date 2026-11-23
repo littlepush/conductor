@@ -24,6 +24,7 @@ import pytest
 
 from conftest import make_event, make_session, running_podium
 from podium.deep_json import dumps_deep
+from podium.ids import now_ts
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 
@@ -197,6 +198,19 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
+            # The connection may register the launch before JobRunner resumes
+            # after spawn. The runner's write uses the same launch identifier
+            # and must reuse execution index 1 without changing quality.
+            assert ctx.launch_id is not None
+            assert (
+                await pod.store.start_job_execution(
+                    turn_id=ctx.turn_id,
+                    job_id=ctx.job_id,
+                    launch_id=ctx.launch_id,
+                    started_at=now_ts(),
+                )
+                == 1
+            )
             # Events unrelated to the prompt do not trigger it (no reply is the proof)
             await send_event(ws, make_event("notice", event_id="ev_notice", session_id=session_id))
             await assert_no_command(ws, 0.3)
@@ -239,6 +253,12 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             await close_ws(ws_session)
         row = await pod.store.get_turn(ctx.turn_id)
         assert row["started_at"] is not None
+        timing_state = json.loads(row["timing_state_json"])
+        assert timing_state["quality"] == "complete"
+        assert timing_state["reason"] is None
+        assert timing_state["instances"][f"{ctx.job_id}:1"]["baton_instance"] == (
+            "baton@test/aaaaaa"
+        )
         assert row["agent_session_id"] == "sess_provider_1"
         assert row["stop_reason"] == "end_turn"
         assert row["duration_ms"] == 100

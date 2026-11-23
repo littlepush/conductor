@@ -81,6 +81,7 @@ from podium.serializers import message_to_api, turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store, duration_ms
 from podium.textutil import append_attachment_hint, attachment_hint_blocks, text_content
 from podium.uploads import StagingFileMissing, UploadStore
+from podium.usage import aggregate_job_usage, usage_json
 
 logger = logging.getLogger("podium.turn")
 
@@ -1587,6 +1588,8 @@ class TurnManager:
         turn_row = await self._store.get_turn(ctx.turn_id)
         if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
             fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
+        jobs = await self._store.list_jobs_by_turn(ctx.turn_id)
+        fields["usage_json"] = usage_json(aggregate_job_usage(jobs).total)
         await self._store.update_turn(ctx.turn_id, **fields)
         # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
         # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
@@ -1644,8 +1647,12 @@ class TurnManager:
         remembered — auto_continue_restarted republishes those sessions after
         the server is ready.
         """
-        count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
-        job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
+        recovered_at = now_ts()
+        await self._store.mark_nonterminal_timing_interrupted(recovered_at)
+        count = await self._store.mark_nonterminal_incomplete("server_restarted", recovered_at)
+        job_count = await self._store.mark_nonterminal_jobs_incomplete(
+            "server_restarted", recovered_at
+        )
         self._restarted_turns = await self._store.select_interrupted_turns()
         # 工具调用的启动结算随 tool_calls 表移除：客户端按 turn 终态帧结算
         if count or job_count:

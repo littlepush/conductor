@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 
+from baton.usage import TOKEN_KEYS, USAGE_STATUS_COMPLETE, build_usage_v2
 from conftest import create_template_for_test, make_session, running_podium
 from podium.config import Config
 
@@ -186,35 +187,43 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             "archer": [
                 {
                     "texts": ["方案 v1"],
-                    "usage": {"total_tokens": 10},
+                    "usage": canonical_usage(input_tokens=10),
                     "message_id_prefix": "same-msg-",
                 },
                 {
                     "texts": ["方案 v2 修订版"],
-                    "usage": {"total_tokens": 8},
+                    "usage": canonical_usage(input_tokens=8),
                     "message_id_prefix": "same-msg-",
                 },
             ],
             "clara_review": [
                 {
                     "texts": ["审阅：需修改"],
-                    "usage": {"total_tokens": 6},
+                    "usage": canonical_usage(input_tokens=6),
                     "message_id_prefix": "same-msg-",
                 },
                 {
                     "texts": ["审阅：通过"],
-                    "usage": {"total_tokens": 4},
+                    "usage": canonical_usage(input_tokens=4),
                     "message_id_prefix": "same-msg-",
                 },
             ],
             "clara_review__formatter": [
-                {"texts": ["已提交"], "submit": "需修改"},
-                {"texts": ["已提交"], "submit": "通过"},
+                {
+                    "texts": ["已提交"],
+                    "submit": "需修改",
+                    "usage": canonical_usage(),
+                },
+                {
+                    "texts": ["已提交"],
+                    "submit": "通过",
+                    "usage": canonical_usage(),
+                },
             ],
             "saber": [
                 {
                     "texts": ["交付报告全文"],
-                    "usage": {"total_tokens": 3},
+                    "usage": canonical_usage(input_tokens=3),
                     "message_id_prefix": "same-msg-",
                 }
             ],
@@ -701,32 +710,45 @@ FMT_PIPELINE = {
 }
 
 
+def canonical_usage(*, input_tokens: int = 0, output_tokens: int = 0) -> dict:
+    """Build complete usage for the controlled Baton process."""
+
+    return build_usage_v2(
+        {
+            key: input_tokens
+            if key == "input_tokens"
+            else output_tokens
+            if key == "output_tokens"
+            else 0
+            for key in TOKEN_KEYS
+        },
+        status=USAGE_STATUS_COMPLETE,
+        error=None,
+    )
+
+
 @pytest.mark.asyncio
 async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_path) -> None:
-    """turn.usage = key-level accumulation across the jobs, with the formatter's rerun merged into the same job row
-    before the aggregation.
-
-    The writer step executes once (input 1000 / output 500); the formatter's first-round output has no
-    ```json fenced block -> same-job rerun (first round input 200 / output 100, second round input
-    300 / output 150) — the formatter's job.usage is the two-round accumulation, and turn.usage is the
-    step + formatter accumulation.
-    """
+    """Formatter reruns merge into one job before the task total is written."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
             "writer": [
-                {"texts": ["报告全文"], "usage": {"input_tokens": 1000, "output_tokens": 500}}
+                {
+                    "texts": ["报告全文"],
+                    "usage": canonical_usage(input_tokens=1000, output_tokens=500),
+                }
             ],
             "writer__formatter": [
                 {
                     "texts": ["忘了提交"],
-                    "usage": {"input_tokens": 200, "output_tokens": 100},
+                    "usage": canonical_usage(input_tokens=200, output_tokens=100),
                     "submit": None,
                 },
                 {
                     "texts": ["已提交"],
-                    "usage": {"input_tokens": 300, "output_tokens": 150},
+                    "usage": canonical_usage(input_tokens=300, output_tokens=150),
                     "submit": "格式化后的报告",
                 },
             ],
@@ -755,8 +777,6 @@ async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_pat
             ("writer", "formatter", 1),
         ]
         step_job, formatter_job = jobs
-        assert step_job["usage"] == {"input_tokens": 1000, "output_tokens": 500}
-        # The formatter's rerun merges into the same job row: the two rounds' usage accumulates key by key
-        assert formatter_job["usage"] == {"input_tokens": 500, "output_tokens": 250}
-        # The turn's terminal aggregation = the step + formatter job rows accumulated
-        assert detail["usage"] == {"input_tokens": 1500, "output_tokens": 750}
+        assert step_job["usage"] == canonical_usage(input_tokens=1000, output_tokens=500)
+        assert formatter_job["usage"] == canonical_usage(input_tokens=500, output_tokens=250)
+        assert detail["usage"] == canonical_usage(input_tokens=1500, output_tokens=750)

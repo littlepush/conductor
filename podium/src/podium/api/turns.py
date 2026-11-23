@@ -996,8 +996,28 @@ async def _submit_agent_answer(
             "not_waiting",
             "this turn has no in-flight execution context; the wait has gone stale",
         )
-    # Land: the wait is released and the job goes back to running (a state guard — only one of concurrent submits takes effect)
-    if not await store.resume_waiting_agent_job(job["job_id"]):
+    if ctx.execution_index is None:
+        return error_response(
+            409,
+            "not_waiting",
+            "this human request has no active execution identity",
+        )
+    now = now_ts()
+    answer_text = _compose_agent_answer_text(
+        request_payload, decline=decline, choice=choice, text=text, answers=answers
+    )
+    message_id = f"ha_{job['job_id']}_{now}"
+    row_id = await store.answer_waiting_agent_job(
+        job["job_id"],
+        turn_id=turn_id,
+        session_id=request.match_info["session_id"],
+        execution_index=ctx.execution_index,
+        request_id=request_id,
+        message_id=message_id,
+        content_text=answer_text,
+        changed_at=now,
+    )
+    if row_id is None:
         return error_response(409, "not_waiting", "this human request has already been handled")
     await _publish_job_frame(
         bus,
@@ -1021,24 +1041,6 @@ async def _submit_agent_answer(
     # 路径的实体化同型），用户交了什么在消息区域立即可见、turn 取消也不丢。
     # baton 的 §7.1.7 接续原文 chunk 由摄取处的 human_answer_recorded 标记
     # 去重（internal/baton_ws.py），不会出现第二条重复的用户消息。
-    answer_text = _compose_agent_answer_text(
-        request_payload, decline=decline, choice=choice, text=text, answers=answers
-    )
-    now = now_ts()
-    message_id = f"ha_{job['job_id']}_{now}"
-    row_id = await store.insert_message(
-        turn_id=turn_id,
-        session_id=request.match_info["session_id"],
-        message_id=message_id,
-        role="user",
-        origin="human",
-        content_blocks=[{"type": "text", "text": answer_text}],
-        content_text=answer_text,
-        started_at=now,
-        ended_at=now,
-        job_id=job["job_id"],
-        request_id=request_id,
-    )
     message_row = await store.get_message(row_id)
     if message_row is not None:
         bus.publish(

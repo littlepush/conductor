@@ -235,6 +235,78 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 
 危险操作二次确认弹窗（2026-11-09 用户定稿，Issue #87，替代原「行内变小确认框」形态；定稿图待 Penpot 回流，暂以本条目规格为准）：复用 Modal 三段结构——标题（操作名，mono 12 700 全大写）+ 正文一句后果说明（body 字体）+ 底部右对齐两按钮（Cancel = ghost、确认 = danger）。Esc 与点遮罩 = 取消；确认按钮不抢焦点，避免误按 Enter 直接执行。用于 S3.1 服务器卡 🗑（DELETE SERVER）、S3.2 模板行 🗑（DELETE TEMPLATE）、S3.3 步骤检查器 Delete step（DELETE STEP）；开发态控件库 /#/_dev/controls 有演示。
 
+## S3.7 Statistics 图表组件（work item #292）
+
+S3.7 使用同一组统计图表组件替换旧 provider token 环形占比图和每个 provider 五行 token
+条形图。页面的主定稿图是 `screens/S3.7-settings-statistics.png`，状态图是
+`screens/S3.7.1-statistics-states.png`。所有面板使用 `bg-panel`、`radius-page` 和现有字体、
+颜色、间距变量；页面滚动由 Settings 内容区的 `ScrollViewport` 负责，图表和 provider 列表不
+增加内部纵向滚动容器。
+
+### Statistics summary cards — 四张等宽卡片 × 96 高
+
+依次显示 Total tokens、Tasks、Median task time、P95 task time。Total tokens 显示已确认用量的
+任务数与窗口任务数；两张耗时卡显示完整计时样本数；Tasks 显示成功任务占窗口任务总数的百分比，
+窗口没有任务时显示 `No tasks`。缩写数值保留可读单位，完整 token 整数或毫秒值通过 title 提供。没有已确认
+数据时显示 `—`，真实完整零值显示 `0`。
+
+### Statistics chart panel — 主图通用面板 × 256 高
+
+标题行由图名、可选筛选控件和 `Data table` 组成；图例、单位、UTC 日期、提示和空状态都在同一
+面板内。Token trend 与 Task time trend 占网格两份宽度，Time breakdown 与 Duration
+distribution 占一份宽度。内容宽度小于 960 时四个面板改为单列；小于 640 时页面缩小左右内边距，
+摘要卡仍保持每行两张。
+
+每张图表的可操作柱或明细行使用同一套操作：鼠标悬停、键盘焦点或触屏点选显示精确值；Tab
+进入图表，左右方向键移动到相邻项目，Esc 清除高亮。键盘焦点使用 `border-strong`；触屏再次点选
+同一项目取消。`Data table` 展开当前图表的数据，展开时面板在主网格内占满一行，图形保留在表格
+上方，数据表在其下方显示。
+
+### Token trend — 五类 token 每日堆叠柱
+
+五类顺序固定为 Input、Cache read、Cache write、Output、Reasoning，颜色依次为 `accent`、
+`info`、`text-secondary`、`ok`、`warn`；说明文字明确 Input 是不含 cache read 的输入。Y 轴从 0
+开始，所有分段按真实数量绘制，不给小值增加宽度或高度。provider 选择只改变此图；30d + All
+providers 时可切换 Daily 和 Last 7 days。日期高亮与 Task time trend、Activity 共用。
+
+### Time breakdown — 单条耗时组成与三行明细
+
+使用一个 100% 水平堆叠条显示 Agent execution、Tool calls、Wait for human，颜色固定为
+`accent`、`info`、`warn`。条形图下方三行显示总时长和一位小数百分比，百分比使用最大余数法，
+显示合计为 100.0%；图形仍按原始毫秒值绘制。选择一个组成时，其他组成降低透明度，并同步高亮
+Task time trend 的相同组成；选择不改变统计样本。
+
+### Task time trend — 每日平均耗时堆叠柱 + P95 虚线
+
+每天的柱由 agent、tool、human 平均耗时组成，三段相加等于当天平均任务耗时；P95 使用同一 Y 轴
+的细虚线。没有完整样本的日期不绘制 P95 连线，不把缺失日期当成 0。提示显示平均总耗时、三个
+组成、P50、P95 和样本数。日期与 Token trend、Activity 共用，组成与 Time breakdown 共用。
+
+### Duration distribution — 固定区间直方图
+
+Total、Tool、Human、Agent 四个按钮切换当前直方图；Total 使用 `text-secondary`，其余沿用对应
+耗时颜色。第一柱 `No time` 单独表示 0 值样本，其余柱使用服务端固定区间；标题行显示当前类型的
+P50 和 P95。柱提示显示区间、任务数与样本百分比，不提供拖动选择范围。
+
+### Provider usage — 每个 provider 一条堆叠条
+
+provider 按 total 从高到低排列，共用绝对数量刻度；每行包含 provider 名、五类 token 堆叠条、
+总量和全局占比。点击或键盘展开后显示五项精确数值。默认显示前 5 行，`Show all N` 展开其余行，
+`Show first 5` 恢复前 5 行；所有行继续使用页面滚动。来源不明的完整用量保留为 `unknown`。
+
+### Activity — 每日任务柱与窗口摘要
+
+小型每日任务柱与两张趋势图共用日期高亮；旁边使用文字列出任务结果、job 数、formatter job 数
+和当前会话数，末尾显示 Live 或 Idle。结果不使用同色分段条。Activity 的 `Data table` 展开每日
+任务数；展开时保留每日任务柱和摘要文字，数据表显示在其下方。
+
+### 更新与空状态
+
+服务器或 7d / 30d 改变时，所有摘要和图表使用同一响应更新。首次加载显示固定区域内的加载状态；
+已有数据更新时保留当前图表并显示 Updating。更新失败保留上次数据、更新时间和 Retry。页面不可见
+时停止 30 秒更新，重新可见时再次请求。空状态分别使用 `No reported data`、`No timing samples`、
+`No tasks`、`No time recorded` 和 `No verified usage`，不能把缺失值显示成 0。
+
 ## 设置扩展配置控件（S3.8）
 
 S3.8 扩展配置页新增的控件，定稿见 S3.8 / S3.8.1 两张定稿图（2026-11-07 Issue #65 返工后待 Penpot 回流重出；原 S3.8.2 自定义 Agent 抽屉随功能移除作废）。全部复用既有 tokens（颜色、字号、圆角、间距均取自 design-tokens.md，没有新增值）；除「启用开关」外均为既有控件的尺寸 / 形态变体，不单独出组件定稿图。

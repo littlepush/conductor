@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 62 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 64 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
 | `components/` | 24 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -64,7 +64,8 @@
 | `S3.4-settings-providers.png` | 设置：模型服务商列表 |
 | `S3.5-settings-storage.png` | 设置：存储 |
 | `S3.6-settings-about.png` | 设置：关于（版本信息 + 居中大 Logo） |
-| `S3.7-settings-statistics.png` | 设置：统计页 7 天窗口、四个 provider、较大 token 数值的定稿图；占比图、五类 token 柱图与趋势图同屏展示，更多内容通过设置页统一滚动 |
+| `S3.7-settings-statistics.png` | 设置：统计页 7 天窗口定稿图；四张摘要卡、两行 token 与任务耗时图、provider token 明细和 Activity 同页展示，更多内容通过设置页统一滚动 |
+| `S3.7.1-statistics-states.png` | 设置：统计页 30 天数据表、无数据、覆盖不足、刷新失败、provider 展开、窄屏与耗时分布切换状态 |
 | `S3.8-settings-extensions.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
 | `S3.8.1-settings-mcp-editor.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 | `S3.9-settings-debug.png` | 设置：Debug（work item #271）——Web 界面静态目录临时切换：当前目录、目录输入、SAVE / RESET、只读启动目录与临时设置说明文 |
@@ -207,6 +208,22 @@ GitLab work item #290 完成整体重写。重写后 iPad 界面不再按本目�
 `design-spec.md` 负责对象、数据和交互规则；`navigation.md` 负责控件去向；`components.md`
 负责场景对象与覆盖信息区的组成。画板中的示例文字和数字只用于排版，实际界面必须读取真实会话、
 任务、消息、输出块和用量数据。
+
+## S3.7 Statistics 图表（work item #292）
+
+S3.7 已删除 provider token 环形占比图和每个 provider 分五行显示 token 类型的旧布局。
+当前页面使用四张摘要卡、Token trend、Time breakdown、Task time trend、Duration
+distribution、Provider usage 和 Activity。Token trend 与 Provider usage 都按 Input、Cache
+read、Cache write、Output、Reasoning 五个互不重叠的类型显示；任务耗时统一分为 Agent
+execution、Tool calls 和 Wait for human。
+
+主定稿图 [S3.7-settings-statistics.png](screens/S3.7-settings-statistics.png) 展示 7 天完整数据；
+状态图 [S3.7.1-statistics-states.png](screens/S3.7.1-statistics-states.png) 登记 30 天数据表、
+空数据、覆盖不足、刷新失败、provider 展开、窄屏和耗时类型切换。所有图表随页面的服务器和
+7d / 30d 选择一起更新；趋势图与 Activity 共享选中日期，Time breakdown 与 Task time trend
+共享选中的耗时类型。每张图表提供可展开的数据表，精确的控件去向见
+[navigation.md](navigation.md)「S3.7 Statistics」，组件组成、颜色和键盘操作见
+[components.md](components.md)「S3.7 Statistics 图表组件」。
 
 
 ## Providers 候选区补充（多 provider 顺序切换，2026-11-14）

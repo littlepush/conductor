@@ -211,7 +211,7 @@ baton 侧行为（§2.3）：
 | `session_title` | `title`、`source`（default/first_input/generated/custom；ACP 的 session_info_update 无此概念取 null）、`previous_title`（可空）。provider 侧会话标题更新，非 turn 级。产生点按 provider（2026-11-06 真机核实，详见 providers.md）：**zcode** ① turn 内 `session.titleUpdated` 推送全量翻译（载荷：title / previousTitle / source / messageID?；source=first_input 与 server 自己的截断派生重复，是否应用由 server 决定）② resume 建连时从 `session/read` 读现值补报（只发 generated / custom，防晚到的异步生成标题丢失）；**kimi** ③ resume / load 建连时从本地 state.json 读回（`title_read="kimi-state"`，只发 generated / custom——kimi 无头 ACP 模式没有标题生成触发点，标题只在两次 turn 之间被它的 TUI / 桌面端生成，会话锁独占使别的 kimi 实例的生成推送在本链路上收不到）；ACP 的 `session_info_update`（UNSTABLE RFD，`{title, updatedAt?}`，无能力门控）同译此事件——kimi 有实现（title 变化即推），其推送翻译前先按本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom——kimi 建会话时把完整 prompt 写为 replaceable 占位并即推（2026-11-06 真机实证，事件 source=null），原样翻译会绕过 server 对 first_input / default 的占位忽略、用整段 prompt 盖掉 50 字截断派生标题，占位与读不到 state 的跳过；opencode 只把它当 compaction 状态私有载体（不带 title，实际不产生本事件） | 2026-11-06 |
 | `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`questions[]`（可选，逐问条目 `{header, question, options[]}`，2026-11-10 起逐问另带可选 `multiSelect`（true 时该问可多选，应答的 `choice` 是数组）与 `option_details[]`（`{label, description}` 选项说明，只含有说明的选项；Issue #102）——一次请求带多个问题时各问的选项不混在一起，客户端按组呈现、逐问应答；单问题请求 zcode 与 ACP 表单也带恰好 1 条（多问题的判定门槛是数量 ≥ 2），不带 `questions` 的消费方继续用 `title` / `description` / `options` 的单问题语义，多问题时它们是逐问拼接 / 铺平的退化形态，2026-11-05 增补）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null；仅作回指，不参与任何去重——去重已删除，见 §7.1.6）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答；等待决定期间同一底层请求重发时共用同一个挂起、不重复上报（§7.1.6 的未决去重，Issue #106 恢复）。子代理发起的请求在 envelope 的 `subagent` 字段带归属（决策 17；只有能从请求载荷翻译出该信号的通道才有值，其余如实 null） | P1 |
 | `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。被关闭的请求不产生任何登记（去重与决定复用已删除，§7.1.6；agent 自行作答后重新问出的请求照常重新上报） | 2026-11-07 |
-| `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮、token 类 usage 键逐轮相加、`used` / `size` / `cost` 取末轮、`duration_ms` 贯穿计算） | P1 |
+| `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，v2 键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮；五类 token 与数值型 `cost` 逐轮相加；`usage_schema_version` 保持 2；`used` / `size` 取末轮；`usage_status` / `usage_error` 按完整性重新生成；`duration_ms` 贯穿计算） | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
 | `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_no_response` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
 
@@ -239,22 +239,59 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 开头的版本规则——v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由
 用户明确通知再启用版本升级。
 
-**`turn_finished.usage` 键形（2026-10-26 加键，协议版本不变；2026-11-06
-增 `cache_read_tokens` 并统一各 provider 的 input 口径，协议版本不变；
-2026-11-06 增 `cache_write_tokens` / `reasoning_output_tokens` 并补齐
-五分类互斥口径，协议版本不变）**：
-可空对象 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
-"cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
-"cost"?}`——只加键不删键，旧消费方不受影响。只写有数据的键，
-全无数据时整体为 `null`（agent 不提供时如实为 null）。五类 token 互斥
-（与开源项目 kimi-builders/usage 的本地快照 v1 同口径）：
-总量 = `input_tokens` + `output_tokens` + `cache_read_tokens` +
-`cache_write_tokens` + `reasoning_output_tokens`；`input_tokens` =
-不含缓存读取、也不含缓存写入的输入，`output_tokens` = 不含推理输出的输出，
-`cache_read_tokens` = 缓存读取，`cache_write_tokens` = 缓存写入，
-`reasoning_output_tokens` = 推理输出（后三者各自单独出键，不并入
-input / output）。数据来源按 provider 真机实测接入（逐版本结论见
-`providers.md`「实测记录：turn 用量上报」）：
+**`turn_finished.usage` v2 键形（2026-11-24）**：报告协议 envelope 的
+`protocol` 仍为 1；用量对象通过独立的 `usage_schema_version=2` 标记新口径。
+`usage` 仍是可空对象，exec 模式等没有 agent 用量来源的报告可以为 `null`。
+规范化的 v2 对象包含以下字段：
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `usage_schema_version` | integer，必有且固定为 2 | 表示对象使用本节的五类互斥口径 |
+| `input_tokens` | nonnegative integer，按状态必有或缺省 | 不含缓存读取和缓存写入的输入 |
+| `output_tokens` | nonnegative integer，按状态必有或缺省 | 不含推理输出的输出 |
+| `cache_read_tokens` | nonnegative integer，按状态必有或缺省 | 缓存读取输入 |
+| `cache_write_tokens` | nonnegative integer，按状态必有或缺省 | 缓存写入输入 |
+| `reasoning_output_tokens` | nonnegative integer，按状态必有或缺省 | 推理输出 |
+| `total_tokens` | nonnegative integer 或 null，必有 | `complete` 时为五类之和；`partial` 在原生总量可信时保留该总量，否则为 null；`unavailable` 时为 null |
+| `usage_status` | `complete` / `partial` / `unavailable`，必有 | 五类完整、只有部分可信分项、没有可信分项 |
+| `usage_error` | string 或 null，必有 | `complete` 时为 null；其他状态见下方错误码 |
+| `used` / `size` / `cost` | 可选，沿用原定义 | 上下文状态或费用，不参与 `total_tokens` 求和 |
+
+五类 token 互不重叠。`complete` 必须带齐五类，并满足唯一的完整分项公式：
+`total_tokens = input_tokens + output_tokens + cache_read_tokens +
+cache_write_tokens + reasoning_output_tokens`。`partial` 至少带一个可信分项；原生
+总量可以独立确定时，`total_tokens` 保留该非负整数，但不能从不完整分项重新求和，
+原生总量也无法确定时才写 null。`unavailable` 不带任何 token 分项，
+`total_tokens` 必须为 null。缺省不等于 0，只有 provider 契约确定该类不支持或
+明确报告 0 时才能写 0。`usage_error` 的稳定值为：
+
+- `missing_usage`：没有收到用量；
+- `inconsistent_usage`：字段缺失、类型错误或分项关系与原生总量冲突；
+- `missing_baseline`：累计快照缺少可归属到当前 turn 的起点；
+- `counter_reset`：累计计数比此前快照小。
+
+用量校验只在规范化结果的写入入口执行。非法上游用量不改变任务的成功、失败或
+`stop_reason`；写入的用量对象标记为 `usage_status=unavailable`，使用对应的
+`usage_error`，不带 token 分项，且 `total_tokens=null`。原生用量继续保留在既有
+事件记录中供排查。负值不得截成 0，也不得改写为 `partial` 或 `complete`。统计读取
+只使用已经写入的状态，不再次校验或修改用量。
+
+数据来源按 provider 实测接入（逐版本结论见 `providers.md`「实测记录：turn
+用量上报」）：
+
+- **Codex**：`thread/tokenUsage/updated.tokenUsage.total` 是 thread 累计快照，
+  `inputTokens` 包含 `cachedInputTokens` 和 `cacheWriteInputTokens`，
+  `outputTokens` 包含 `reasoningOutputTokens`。当前 turn 的原生用量等于最新完整
+  `total` 减 turn 起点，再转换为 `input_tokens = inputTokens −
+  cachedInputTokens − cacheWriteInputTokens`、`output_tokens = outputTokens −
+  reasoningOutputTokens`，三个细分字段直接映射。不得逐条累加 `last`；重复快照
+  不增加用量。新 thread 的起点为全 0；恢复 thread 时只接受匹配 thread ID、
+  位于 `thread/resume` 之后且 `turn/start` 之前的完整 `total` 作为起点。若该起点
+  不存在，只能用首条明确属于当前原生 turn 的 `total − last` 建立起点；无 turn
+  归属时标记 `missing_baseline`。累计字段减少标记 `counter_reset`，字段不完整或
+  分项关系不成立标记 `inconsistent_usage`。只有完整 `last` 而没有 `total` 时可写
+  `partial`，不能据此生成本 turn 总量。人工接续产生多次原生 turn 时，各轮 v2
+  分项显式相加，版本号和状态字段不参加求和；
 
 - **ACP 类**（opencode v2.1.2 实测）：`input_tokens` / `output_tokens` /
   `cache_read_tokens` 取 `session/prompt` 应答的 `usage.inputTokens` /

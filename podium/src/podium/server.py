@@ -17,8 +17,8 @@ mount only covering the /web/ prefix, other unmatched root-level paths are
 covered by a final catch-all 404 route (/{tail:.*}) so the "uniform error
 shape" semantics hold.
 
-W7 follow-up: GET /api/stats usage statistics (read-only aggregation, see
-api.md §14).
+W7 follow-up: GET /api/stats token and task timing statistics (read-only
+aggregation, see api.md §14).
 
 W11 follow-up: POST /api/uploads attachment upload (multipart -> staging
 area, see api.md §15); the request body limit is raised to 50 MiB + 1 MiB

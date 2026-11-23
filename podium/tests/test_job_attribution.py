@@ -17,6 +17,7 @@ import pytest
 
 from conftest import make_session, running_podium
 from podium.conductor.jobs import JobOutcome
+from podium.ids import now_ts
 from podium.internal import baton_ws
 from podium.turn_manager import ActiveTurn
 
@@ -209,12 +210,23 @@ async def test_startup_recovery_marks_nonterminal_jobs_incomplete(podium_config)
             workdir="/tmp/x",
             prompt_blocks=[{"type": "text", "text": "hi"}],
         )
+        await pod.store.start_job_execution(
+            turn_id=ctx.turn_id,
+            job_id=ctx.job_id,
+            launch_id="restart-test",
+            started_at=now_ts(),
+        )
         count = await pod.turn_manager.recover_on_startup()
         assert count == 1
         job = await pod.store.get_job(ctx.job_id)
         assert job["status"] == "incomplete"
         assert job["error_code"] == "server_restarted"
         assert job["finished_at"] is not None
+        turn = await pod.store.get_turn(ctx.turn_id)
+        assert turn["timing_state_json"] is None
+        timing = json.loads(turn["timing_json"])
+        assert timing["status"] == "interrupted"
+        assert timing["reason"] == "process_restart"
 
 
 @pytest.mark.asyncio
@@ -270,15 +282,22 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
             return False
 
         pod.turn_manager._runner.retry_decider = decide  # noqa: SLF001 - unit-test wiring
-        # watch update_job calls: started_at may only be written once (the first start time; a rerun does not overwrite it)
-        update_calls: list[dict] = []
-        original_update_job = pod.store.update_job
+        # Each successful spawn enters the shared start transaction. The
+        # transaction allocates a new execution identity while preserving the
+        # job's first start time.
+        start_calls: list[dict] = []
+        execution_indexes: list[int] = []
+        original_start_job_execution = pod.store.start_job_execution
 
-        async def spy_update_job(job_id, **fields):
-            update_calls.append(fields)
-            await original_update_job(job_id, **fields)
+        async def spy_start_job_execution(**fields):
+            start_calls.append(fields)
+            execution_index = await original_start_job_execution(**fields)
+            execution_indexes.append(execution_index)
+            return execution_index
 
-        pod.store.update_job = spy_update_job  # noqa: SLF001 - unit-test wiring
+        pod.store.start_job_execution = (  # noqa: SLF001 - unit-test wiring
+            spy_start_job_execution
+        )
         ctx = await pod.turn_manager.publish_turn(
             session_id=session_id,
             provider="fake",
@@ -294,8 +313,9 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
         assert job["job_id"] == ctx.job_id
         assert job["format_retry_count"] == 1
         assert job["started_at"] is not None
-        # started_at is written only in the first round (a rerun does not overwrite it; the first start time wins)
-        assert sum("started_at" in fields for fields in update_calls) == 1
+        assert len(start_calls) == 2
+        assert job["started_at"] == start_calls[0]["started_at"]
+        assert execution_indexes == [1, 2]
         # the spawn really happened twice (the append-style observation file appends one line per spawn)
         assert observe.exists()
         assert len(observe.read_text(encoding="utf-8").splitlines()) == 2

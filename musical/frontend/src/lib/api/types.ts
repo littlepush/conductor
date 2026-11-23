@@ -585,6 +585,8 @@ export interface StatsResponse {
   daily_tokens?: (TokenBreakdown & { date: string; providers: (TokenBreakdown & { provider: string })[] })[];
   trend_history?: (TokenBreakdown & { date: string })[];
   outcomes: { status: string; count: number; pct: number }[];
+  generated_at?: string;
+  timing?: StatsTiming;
 }
 
 /** 五类互斥的 token 用量与上报次数。 */
@@ -596,6 +598,48 @@ export interface TokenBreakdown {
   reasoning_output: number;
   total: number;
   reported_turns: number;
+}
+
+export interface StatsTimingSummary {
+  count: number;
+  wall_ms: number;
+  tool_ms: number;
+  human_ms: number;
+  agent_ms: number;
+  mean_wall_ms: number | null;
+  p50_wall_ms: number | null;
+  p95_wall_ms: number | null;
+}
+
+export interface StatsTimingHistogram {
+  metric: "wall" | "tool" | "human" | "agent";
+  count: number;
+  zero_count: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  bins: { lower_ms: number; upper_ms: number | null; count: number }[];
+}
+
+export interface StatsTiming {
+  version: 1;
+  available: boolean;
+  coverage: {
+    ended_turns: number;
+    samples: number;
+    incomplete_turns: number;
+    interrupted_turns: number;
+    unreported_turns: number;
+    in_progress_turns: number;
+  };
+  summary: StatsTimingSummary;
+  daily: ({
+    date: string;
+    ended_turns: number;
+    unreported_turns: number;
+    incomplete_turns: number;
+    interrupted_turns: number;
+  } & { summary: StatsTimingSummary })[];
+  histograms: StatsTimingHistogram[];
 }
 
 /** 附件上传响应条目（api.md §15）。 */

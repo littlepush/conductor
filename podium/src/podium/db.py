@@ -37,6 +37,10 @@ Schema v29 adds jobs.output_failed so a step whose output processing failed
 after the agent finished is recorded at failure time; the resume judgment
 reads this flag instead of mistaking the agent's completed job for a reached
 goal.
+Schema v30 stores the in-progress and final timing documents on turns, and
+preserves the final timing and provider usage documents when a turn is
+archived. Archived turn identifiers are unique when present, while existing
+archive rows may keep a NULL identifier.
 
 This module only handles connecting, creating tables, and migrations; the
 business table reads and writes belong to the store repository layer (the
@@ -56,7 +60,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -127,7 +131,10 @@ CREATE TABLE IF NOT EXISTS turns (
     input_source      TEXT,
     -- schema v28: the turn whose startup blocks are the task's unchanged
     -- original requirement. NULL on old and non-orchestration rows.
-    original_requirement_turn_id TEXT
+    original_requirement_turn_id TEXT,
+    -- schema v30: the live timing state and the completed timing summary.
+    timing_state_json  TEXT,
+    timing_json        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
@@ -418,12 +425,16 @@ CREATE TABLE IF NOT EXISTS metadata_snapshots (
 -- statistics with it). delete_session_cascade copies the few columns GET
 -- /api/stats aggregates into these tables before hard-deleting turns / jobs;
 -- the stats queries read live tables UNION ALL archives. No ids, no primary
--- keys — pure metric rows, nothing references them back.
+-- keys. schema v30 adds turn_id as the one identity exception so repeated
+-- archival of the same turn does not create duplicate statistics rows.
 CREATE TABLE IF NOT EXISTS stats_turns_archive (
-    created_at TEXT NOT NULL,
-    status     TEXT,
-    provider   TEXT,
-    usage_json TEXT
+    created_at          TEXT NOT NULL,
+    status              TEXT,
+    provider            TEXT,
+    usage_json           TEXT,
+    turn_id              TEXT,
+    timing_json          TEXT,
+    provider_usage_json  TEXT
 );
 CREATE TABLE IF NOT EXISTS stats_jobs_archive (
     kind       TEXT,
@@ -1065,6 +1076,21 @@ class Database:
             # failed" without a backfill; the ALTER is idempotent through the
             # existence check.
             await self._add_column_if_missing("jobs", "output_failed", "INTEGER NOT NULL DEFAULT 0")
+        if version is not None and version < 30:
+            # v29 -> v30: timing state and summaries. Existing rows remain
+            # NULL; no historical timing is inferred during migration.
+            await self._add_column_if_missing("turns", "timing_state_json", "TEXT")
+            await self._add_column_if_missing("turns", "timing_json", "TEXT")
+            await self._add_column_if_missing("stats_turns_archive", "turn_id", "TEXT")
+            await self._add_column_if_missing("stats_turns_archive", "timing_json", "TEXT")
+            await self._add_column_if_missing("stats_turns_archive", "provider_usage_json", "TEXT")
+        # The index must be created after the v30 column additions. Keeping it
+        # outside _SCHEMA_SQL lets an existing v29 archive table reach this
+        # statement only after turn_id exists.
+        await conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_stats_turns_archive_turn_id"
+            " ON stats_turns_archive(turn_id) WHERE turn_id IS NOT NULL"
+        )
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

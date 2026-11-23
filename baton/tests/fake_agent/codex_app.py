@@ -20,6 +20,8 @@ speaks codex app-server 方言（行分隔 JSON-RPC 2.0，应答与通知省略 
                                     把收到的关键动作追加写进该文件（断言用）
     {"op":"events", "events":[{"method":..., "params":...}, ...]}
                                     turn/start 被接受后按序推送的通知帧
+    {"op":"resume_events", "events":[{"method":..., "params":...}, ...]}
+                                    delayed resume notifications sent before turn/started
     {"op":"wait_interrupt", "events":[...]}
                                     挂起等 turn/interrupt，收到后推送这些事件
                                     （interrupt 应答先行，turn/completed 随后）
@@ -67,6 +69,9 @@ class FakeCodexApp:
         self._reject_once_fired: set[str] = set()
         self._marker = next((o.get("filename") for o in ops if o.get("op") == "marker"), None)
         self._events = next((o.get("events") for o in ops if o.get("op") == "events"), None)
+        self._resume_events = next(
+            (o.get("events") for o in ops if o.get("op") == "resume_events"), None
+        )
         cancel_op = next((o for o in ops if o.get("op") == "wait_interrupt"), None)
         self._wait_interrupt = cancel_op is not None
         self._interrupt_events = (cancel_op or {}).get("events") or []
@@ -168,6 +173,11 @@ class FakeCodexApp:
             sandbox = str(policy.get("type")) if isinstance(policy, dict) else "absent"
             self._mark(f"turn/start:{turn_id}:model={model}:effort={effort}:sandbox={sandbox}")
             self._respond(request_id, {"turn": {"id": turn_id, "status": "inProgress"}})
+            for event in self._resume_events or []:
+                event_params = dict(event.get("params") or {})
+                event_params.setdefault("threadId", params.get("threadId"))
+                self._notify(event.get("method", ""), event_params)
+            self._resume_events = None
             self._notify(
                 "turn/started",
                 {"threadId": params.get("threadId"), "turn": {"id": turn_id}},

@@ -27,6 +27,7 @@ from conftest import create_template_for_test, make_session, running_podium, wai
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import JobOutcome
 from podium.deep_json import dumps_deep, loads_deep
+from podium.ids import now_ts
 
 
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
@@ -216,7 +217,7 @@ async def test_orchestrated_publish_persists_input_sources_and_restart_origin(
             first.turn_id,
             status="incomplete",
             error_code="server_restarted",
-            finished_at="t1",
+            finished_at=now_ts(),
         )
         pod.turn_manager.release_orchestration(first.turn_id)
 

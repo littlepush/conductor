@@ -1719,88 +1719,324 @@ non-regular files return 404, permission errors return 403. Image preview remain
 on §13.7. Credential request errors appear in the existing toast; errors after
 native transfer starts are handled by the browser download manager.
 
-## 14. 用量统计（W7）
+## 14. 用量与任务耗时统计
 
-`GET /api/stats?daily_days=7|30` —— 只读聚合，鉴权同对外 API（§1.1）。
-设计稿 S3.5 Storage 页七组指标的数据来源；turn 的 token 数据来自
-`turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
+`GET /api/stats?daily_days=7|30` 返回 token、任务数量、任务耗时和当前会话数量。
+鉴权规则与其他对外 API 相同（§1.1）。`daily_days` 缺省为 7，只接受 7 或
+30；其他值返回 400 `bad_request`。
 
-响应字段示例（数组只展示部分日期和 provider，数字仅用于说明字段）：
+请求没有请求体。缺省 7 天与明确请求 30 天的示例如下：
+
+```http
+GET /api/stats HTTP/1.1
+Authorization: Bearer <credential>
+```
+
+```http
+GET /api/stats?daily_days=30 HTTP/1.1
+Authorization: Bearer <credential>
+```
+
+非法参数示例：
+
+```http
+GET /api/stats?daily_days=14 HTTP/1.1
+Authorization: Bearer <credential>
+
+HTTP/1.1 400 Bad Request
+Content-Type: application/json
+
+{"error":{"code":"bad_request","message":"daily_days only accepts 7 or 30"}}
+```
+
+### 14.1 时间范围与数据归属
+
+- 时间范围按 UTC 自然日计算。7 天包含今天及前 6 天，30 天包含今天及前
+  29 天；查询范围从首日 00:00 开始，到明日 00:00 结束，不包含结束时刻。
+  今天包含从 00:00 到请求时刻已经保存的数据。
+- `turns`、token、任务结果和耗时按任务的 `created_at` 归入日期。
+  provider token 虽来自 job 报告，也按所属任务的 `created_at` 归入日期。
+  `jobs` 和 `formatter_count` 按 job 自身的 `created_at` 计入范围。
+- 跨日任务的全部 token 和耗时归入任务开始日。范围开始前创建、范围内结束的
+  任务不计入；范围内创建、范围结束后仍在运行的任务计入，并在耗时覆盖数据中
+  归为 `in_progress_turns`。
+- `turns`、`jobs`、token、耗时、结果、`daily_turns`、`daily_tokens` 和
+  `timing.daily` 使用 `daily_days` 指定的范围。`trend_history` 是例外，
+  固定返回该范围之前连续 6 个 UTC 自然日。`sessions` 是请求时的当前状态，
+  不使用日期范围。
+- 活跃任务与已删除会话的统计记录一起读取。删除会话不会减少历史统计；
+  `sessions` 除外。
+- `generated_at` 是响应生成时的 UTC 毫秒时间。
+
+### 14.2 完整响应示例
+
+下面的 7 天示例包含两个 provider、没有任务的日期、完整零 token 任务、
+不完整用量和进行中任务。每日数组与四种耗时分布均完整列出。
 
 ```json
 {
-  "turns":        {"count": 128, "prev_count": 108, "delta_pct": 18.5},
-  "jobs":         {"count": 436, "formatter_count": 41},
-  "tokens":       {"input": 812000, "output": 608000, "cache_read": 2400000, "cache_write": 300000, "reasoning_output": 80000, "total": 4200000, "available": true},
-  "sessions":     {"total": 8, "active": 1, "waiting": 1},
-  "daily_turns":  [{"date": "2026-10-20", "count": 24}],
-  "provider_share": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
-  "range": {"start": "2026-10-14", "end": "2026-10-20"},
-  "coverage": {"turns": 128, "reported_turns": 116},
-  "provider_tokens": [{"provider": "opencode", "input": 200000, "output": 120000, "cache_read": 400000, "cache_write": 80000, "reasoning_output": 23600, "total": 823600, "reported_turns": 72}],
-  "daily_tokens": [{"date": "2026-10-20", "input": 10000, "output": 8000, "cache_read": 20000, "cache_write": 2000, "reasoning_output": 500, "total": 40500, "reported_turns": 4, "providers": [{"provider": "opencode", "input": 10000, "output": 8000, "cache_read": 20000, "cache_write": 2000, "reasoning_output": 500, "total": 40500, "reported_turns": 4}]}],
-  "trend_history": [{"date": "2026-10-13", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0}],
-  "outcomes": [{"status": "completed", "count": 89, "pct": 89}]
+  "generated_at": "2026-11-24T16:00:00.000Z",
+  "turns": {"count": 4, "prev_count": 2, "delta_pct": 100.0},
+  "jobs": {"count": 5, "formatter_count": 1},
+  "tokens": {
+    "input": 100,
+    "output": 150,
+    "cache_read": 800,
+    "cache_write": 100,
+    "reasoning_output": 50,
+    "total": 1200,
+    "available": true
+  },
+  "sessions": {"total": 3, "active": 1, "waiting": 0},
+  "range": {"start": "2026-11-18", "end": "2026-11-24"},
+  "coverage": {
+    "turns": 4,
+    "reported_turns": 2,
+    "partial_turns": 1,
+    "unavailable_turns": 1,
+    "unverified_turns": 0
+  },
+  "provider_tokens": [
+    {"provider": "codex", "input": 100, "output": 150, "cache_read": 800, "cache_write": 100, "reasoning_output": 50, "total": 1200, "reported_turns": 1},
+    {"provider": "zcode", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 1}
+  ],
+  "daily_tokens": [
+    {"date": "2026-11-18", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0, "providers": []},
+    {"date": "2026-11-19", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0, "providers": []},
+    {"date": "2026-11-20", "input": 100, "output": 150, "cache_read": 800, "cache_write": 100, "reasoning_output": 50, "total": 1200, "reported_turns": 1, "providers": [{"provider": "codex", "input": 100, "output": 150, "cache_read": 800, "cache_write": 100, "reasoning_output": 50, "total": 1200, "reported_turns": 1}]},
+    {"date": "2026-11-21", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0, "providers": []},
+    {"date": "2026-11-22", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 1, "providers": [{"provider": "zcode", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 1}]},
+    {"date": "2026-11-23", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0, "providers": []},
+    {"date": "2026-11-24", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0, "providers": []}
+  ],
+  "trend_history": [
+    {"date": "2026-11-12", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0},
+    {"date": "2026-11-13", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0},
+    {"date": "2026-11-14", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0},
+    {"date": "2026-11-15", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0},
+    {"date": "2026-11-16", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0},
+    {"date": "2026-11-17", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0}
+  ],
+  "daily_turns": [
+    {"date": "2026-11-18", "count": 0},
+    {"date": "2026-11-19", "count": 0},
+    {"date": "2026-11-20", "count": 1},
+    {"date": "2026-11-21", "count": 0},
+    {"date": "2026-11-22", "count": 1},
+    {"date": "2026-11-23", "count": 1},
+    {"date": "2026-11-24", "count": 1}
+  ],
+  "provider_share": [
+    {"provider": "codex", "tokens": 1200, "pct": 100}
+  ],
+  "outcomes": [
+    {"status": "completed", "count": 2, "pct": 50},
+    {"status": "incomplete", "count": 1, "pct": 25},
+    {"status": "running", "count": 1, "pct": 25}
+  ],
+  "timing": {
+    "version": 1,
+    "available": true,
+    "coverage": {
+      "ended_turns": 3,
+      "samples": 2,
+      "incomplete_turns": 1,
+      "interrupted_turns": 0,
+      "unreported_turns": 0,
+      "in_progress_turns": 1
+    },
+    "summary": {
+      "count": 2,
+      "wall_ms": 71000,
+      "tool_ms": 20000,
+      "human_ms": 31000,
+      "agent_ms": 20000,
+      "mean_wall_ms": 35500,
+      "p50_wall_ms": 1000,
+      "p95_wall_ms": 70000
+    },
+    "daily": [
+      {"date": "2026-11-18", "ended_turns": 0, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 0, "wall_ms": 0, "tool_ms": 0, "human_ms": 0, "agent_ms": 0, "mean_wall_ms": null, "p50_wall_ms": null, "p95_wall_ms": null}},
+      {"date": "2026-11-19", "ended_turns": 0, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 0, "wall_ms": 0, "tool_ms": 0, "human_ms": 0, "agent_ms": 0, "mean_wall_ms": null, "p50_wall_ms": null, "p95_wall_ms": null}},
+      {"date": "2026-11-20", "ended_turns": 1, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 1, "wall_ms": 70000, "tool_ms": 20000, "human_ms": 30000, "agent_ms": 20000, "mean_wall_ms": 70000, "p50_wall_ms": 70000, "p95_wall_ms": 70000}},
+      {"date": "2026-11-21", "ended_turns": 0, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 0, "wall_ms": 0, "tool_ms": 0, "human_ms": 0, "agent_ms": 0, "mean_wall_ms": null, "p50_wall_ms": null, "p95_wall_ms": null}},
+      {"date": "2026-11-22", "ended_turns": 1, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 1, "wall_ms": 1000, "tool_ms": 0, "human_ms": 1000, "agent_ms": 0, "mean_wall_ms": 1000, "p50_wall_ms": 1000, "p95_wall_ms": 1000}},
+      {"date": "2026-11-23", "ended_turns": 1, "unreported_turns": 0, "incomplete_turns": 1, "interrupted_turns": 0, "summary": {"count": 0, "wall_ms": 0, "tool_ms": 0, "human_ms": 0, "agent_ms": 0, "mean_wall_ms": null, "p50_wall_ms": null, "p95_wall_ms": null}},
+      {"date": "2026-11-24", "ended_turns": 0, "unreported_turns": 0, "incomplete_turns": 0, "interrupted_turns": 0, "summary": {"count": 0, "wall_ms": 0, "tool_ms": 0, "human_ms": 0, "agent_ms": 0, "mean_wall_ms": null, "p50_wall_ms": null, "p95_wall_ms": null}}
+    ],
+    "histograms": [
+      {"metric": "wall", "count": 2, "zero_count": 0, "p50_ms": 1000, "p95_ms": 70000, "bins": [{"lower_ms": 1, "upper_ms": 1000, "count": 0}, {"lower_ms": 1000, "upper_ms": 10000, "count": 1}, {"lower_ms": 10000, "upper_ms": 60000, "count": 0}, {"lower_ms": 60000, "upper_ms": 300000, "count": 1}, {"lower_ms": 300000, "upper_ms": 900000, "count": 0}, {"lower_ms": 900000, "upper_ms": 3600000, "count": 0}, {"lower_ms": 3600000, "upper_ms": null, "count": 0}]},
+      {"metric": "tool", "count": 2, "zero_count": 1, "p50_ms": 0, "p95_ms": 20000, "bins": [{"lower_ms": 1, "upper_ms": 1000, "count": 0}, {"lower_ms": 1000, "upper_ms": 10000, "count": 0}, {"lower_ms": 10000, "upper_ms": 60000, "count": 1}, {"lower_ms": 60000, "upper_ms": 300000, "count": 0}, {"lower_ms": 300000, "upper_ms": 900000, "count": 0}, {"lower_ms": 900000, "upper_ms": 3600000, "count": 0}, {"lower_ms": 3600000, "upper_ms": null, "count": 0}]},
+      {"metric": "human", "count": 2, "zero_count": 0, "p50_ms": 1000, "p95_ms": 30000, "bins": [{"lower_ms": 1, "upper_ms": 1000, "count": 0}, {"lower_ms": 1000, "upper_ms": 10000, "count": 1}, {"lower_ms": 10000, "upper_ms": 60000, "count": 1}, {"lower_ms": 60000, "upper_ms": 300000, "count": 0}, {"lower_ms": 300000, "upper_ms": 900000, "count": 0}, {"lower_ms": 900000, "upper_ms": 3600000, "count": 0}, {"lower_ms": 3600000, "upper_ms": null, "count": 0}]},
+      {"metric": "agent", "count": 2, "zero_count": 1, "p50_ms": 0, "p95_ms": 20000, "bins": [{"lower_ms": 1, "upper_ms": 1000, "count": 0}, {"lower_ms": 1000, "upper_ms": 10000, "count": 0}, {"lower_ms": 10000, "upper_ms": 60000, "count": 1}, {"lower_ms": 60000, "upper_ms": 300000, "count": 0}, {"lower_ms": 300000, "upper_ms": 900000, "count": 0}, {"lower_ms": 900000, "upper_ms": 3600000, "count": 0}, {"lower_ms": 3600000, "upper_ms": null, "count": 0}]}
+    ]
+  }
 }
 ```
 
-### 14.1 窗口与参数
+### 14.3 字段全集
 
-- 时间窗口全部按 **UTC 自然日**计算，包含今天和前 `daily_days - 1` 个完整日期；今天的数据截至请求时刻。turn / job 归属窗口看 `created_at`；此前按最近 7×24 或 30×24 小时计算，升级后窗口起点改为首日 00:00 UTC，stand 的 7 天统计同步采用此口径；
-- 数据源 = 活表（`turns` / `jobs`）**∪ 已删除会话的统计归档**（`stats_turns_archive` / `stats_jobs_archive`，§4.4：删除会话不回收统计）——除 `sessions` 外的历史读数对删除稳定；
-- `daily_days` 决定**跟随页面 7d / 30d 切换的六个指标组**的窗口：
-  `turns` / `jobs` / `daily_turns` / `tokens` / `provider_share` /
-  `outcomes`，缺省 7，只接受 7 / 30（其余值 400 `bad_request`）；
-  stand 菜单栏要 7 天口径，固定带 `daily_days=7` 请求；
-- `sessions` 为当前时点状态（无窗口）；
+成功响应始终返回下列全部字段。数组可以为空，但字段本身不会省略。
 
-### 14.2 口径定义
+顶层字段和基础统计字段：
 
-- `turns`：本窗口（`daily_days` 天）内创建的 turn 数；`prev_count` =
-  再往前一个同长窗口的 turn 数；`delta_pct` = 环比百分数（保留 1 位
-  小数），`prev_count` 为 0 时无法计算，如实 `null`；
-- `jobs`：窗口内创建的 job 行数（step / formatter / 全部 kind
-  都计，含在途与终态）；**`formatter_count` = 窗口内 `kind='formatter'`
-  的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
-  （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
-- `tokens`：窗口内创建的 turn，对其 `usage_json` 的
-  `input_tokens` / `output_tokens` / `cache_read_tokens` /
-  `cache_write_tokens` / `reasoning_output_tokens` 求和（键缺失按 0）；
-  五类 token 互斥（input 不含缓存读也不含缓存写，output 不含推理输出，
-  与 kimi-builders/usage 本地快照 v1 同口径），
-  `total` = input + output + cache_read + cache_write + reasoning_output
-  （`cache_read` 为 2026-11-06 新增字段；`cache_write` / `reasoning_output`
-  同日按五分类模型补入）；
-  `available` = 窗口内是否有任何 turn 带 token 数据——
-  agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时
-  为 `false`，前端按设计原则隐藏该栏；
-- `sessions`：`total` = 会话表行数；`active` = 有在途 turn
-  （status 为 `pending` / `running`）的会话数；`waiting` = 在途 turn
-  且任一 job 处于 `waiting_human`（`wait_kind` 非空）的会话数——
-  waiting 是 active 的子集；
-- `daily_turns`：最近 `daily_days` 天按天统计的 turn 数（UTC 日期），
-  无数据的日期补 0，按日期升序填满整个窗口；
-- `provider_share`：`daily_days` 窗口内各 turn 的 input + output +
-  cache_read + cache_write + reasoning_output 按 provider 求和，**只列出 token 合计 > 0 的 provider**，
-  按 token 数降序；`pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
-- `range`：本次请求的 UTC 起止日期（含两端）。`daily_turns` 与 `daily_tokens` 均按该日期范围补齐；所有窗口总量与每日总量一致；
-- `coverage`：窗口 turn 总数与含有任一 token 数值字段的 turn 数。未上报 token 的 turn 不计入 token 总量，不能解释为实际消耗为零；
-- `provider_tokens`：每个 provider 的五类 token、合计和已上报 turn 数，按合计降序。缺失 provider 名的历史 turn 归入 `unknown`。五类之和等于该 provider 的 `total`，各 provider 合计等于 `tokens.total`；
-- `daily_tokens`：每个 UTC 自然日的五类 token、合计、已上报 turn 数及该日各 provider 的同口径明细；无数据日期补零。各日合计等于 `tokens.total`。用 `reported_turns=0` 区分未上报与真实零消耗；
-- `trend_history`：窗口开始前连续 6 个 UTC 自然日的同口径每日总量，供 30 天视图计算每个日期向前连续 7 天的合计；不包含在 `tokens.total` 或 `daily_tokens` 的窗口合计内；
-- `outcomes`：`daily_days` 窗口内按 `turns.status` **全集分组**
-  （completed / failed / error / cancelled / incomplete / running /
-  pending 如实出现），按数量降序；`pct` = 占窗口内 turn 总数的百分比
-  （最大余数法取整，各段 `pct` 之和恰为 100，堆叠条满轨道）；
-  页面主次展示由前端决定。
+| 路径 | 类型 | 说明 |
+| --- | --- | --- |
+| `generated_at` | string | 响应生成时刻，UTC ISO 8601 毫秒格式 |
+| `turns.count` | integer | 当前范围内创建的任务数 |
+| `turns.prev_count` | integer | 前一个同样长度范围内创建的任务数 |
+| `turns.delta_pct` | number \| null | 相对前一范围的变化百分比，保留一位小数；无法计算时为 `null` |
+| `jobs.count` | integer | 当前范围内创建的 job 行数 |
+| `jobs.formatter_count` | integer | 当前范围内 `kind=formatter` 的 job 行数 |
+| `tokens.input` | integer | 完整 v2 用量中的非缓存输入 token |
+| `tokens.output` | integer | 完整 v2 用量中的非推理输出 token |
+| `tokens.cache_read` | integer | 完整 v2 用量中的缓存读取 token |
+| `tokens.cache_write` | integer | 完整 v2 用量中的缓存写入 token |
+| `tokens.reasoning_output` | integer | 完整 v2 用量中的推理输出 token |
+| `tokens.total` | integer | 上述五类 token 之和 |
+| `tokens.available` | boolean | 当前范围内是否存在至少一个完整 v2 用量记录 |
+| `sessions.total` | integer | 请求时的会话总数 |
+| `sessions.active` | integer | 请求时存在 pending 或 running 任务的会话数 |
+| `sessions.waiting` | integer | active 中存在等待人工输入 job 的会话数 |
+| `range.start` | string | 当前范围首日，UTC `YYYY-MM-DD` |
+| `range.end` | string | 当前范围末日，UTC `YYYY-MM-DD` |
+| `coverage.turns` | integer | 当前范围内的任务总数 |
+| `coverage.reported_turns` | integer | 用量状态为 complete 的 v2 任务数 |
+| `coverage.partial_turns` | integer | 用量状态为 partial 的 v2 任务数 |
+| `coverage.unavailable_turns` | integer | 没有用量、用量状态为 unavailable 或用量不一致的 v2 任务数 |
+| `coverage.unverified_turns` | integer | 没有 `usage_schema_version=2` 的旧用量任务数 |
+| `provider_tokens` | `ProviderTokenBreakdown[]` | 按实际 job provider 汇总的完整 v2 token |
+| `daily_tokens` | `DailyTokenBreakdown[]` | 当前范围内逐日 token；按日期升序并补齐没有数据的日期 |
+| `trend_history` | `DatedTokenBreakdown[]` | 当前范围之前连续 6 个自然日的 token |
+| `daily_turns` | `{date:string,count:integer}[]` | 当前范围内逐日任务数；按日期升序并补齐没有数据的日期 |
+| `provider_share` | `{provider:string,tokens:integer,pct:integer}[]` | token 大于 0 的 provider 占比，按 token 数降序 |
+| `outcomes` | `{status:string,count:integer,pct:integer}[]` | 按任务状态统计的数量与整数百分比 |
+| `timing` | `TimingStatistics` | 当前范围内的任务耗时统计 |
 
-### 14.3 实现说明
+`TokenBreakdown` 及使用它的对象：
 
-单机个人数据量小：store 只取统计需要的精简列（turn 的 `created_at` /
-`status` / `provider` / `usage_json`，job 的 `kind` / `created_at`，
-会话三值快照），窗口过滤在 SQL 侧（`created_at` 有索引），分组与求和
-在 Python 侧做——不依赖 SQLite 的 JSON 函数。统计是纯读聚合，不影响
-写入路径；本端点只新增不改既有行为，回退即移除。
+| 路径 | 类型 | 说明 |
+| --- | --- | --- |
+| `TokenBreakdown.input` | integer | 非缓存输入 token |
+| `TokenBreakdown.output` | integer | 非推理输出 token |
+| `TokenBreakdown.cache_read` | integer | 缓存读取 token |
+| `TokenBreakdown.cache_write` | integer | 缓存写入 token |
+| `TokenBreakdown.reasoning_output` | integer | 推理输出 token |
+| `TokenBreakdown.total` | integer | 五类 token 之和 |
+| `TokenBreakdown.reported_turns` | integer | 该分组包含的完整 v2 用量记录数 |
+| `ProviderTokenBreakdown.provider` | string | job 的 provider；没有名称的历史记录使用 `unknown` |
+| `ProviderTokenBreakdown.*` | `TokenBreakdown` | 该 provider 的 token 和完整记录数 |
+| `DailyTokenBreakdown.date` | string | UTC `YYYY-MM-DD` |
+| `DailyTokenBreakdown.*` | `TokenBreakdown` | 该日的 token 和完整记录数 |
+| `DailyTokenBreakdown.providers` | `ProviderTokenBreakdown[]` | 该日按 provider 分组的 token |
+| `DatedTokenBreakdown.date` | string | UTC `YYYY-MM-DD` |
+| `DatedTokenBreakdown.*` | `TokenBreakdown` | 该日的 token 和完整记录数 |
+
+`TimingStatistics` 及其对象：
+
+| 路径 | 类型 | 说明 |
+| --- | --- | --- |
+| `timing.version` | integer | 固定为 `1` |
+| `timing.available` | boolean | 是否至少有一个完整耗时样本 |
+| `timing.coverage.ended_turns` | integer | 当前范围内已结束的任务数 |
+| `timing.coverage.samples` | integer | 已结束且耗时状态为 complete 的任务数 |
+| `timing.coverage.incomplete_turns` | integer | 耗时状态为 incomplete 的已结束任务数 |
+| `timing.coverage.interrupted_turns` | integer | 耗时状态为 interrupted 的已结束任务数 |
+| `timing.coverage.unreported_turns` | integer | 没有耗时记录的已结束任务数 |
+| `timing.coverage.in_progress_turns` | integer | 当前范围内未结束的任务数 |
+| `timing.summary` | `DurationSummary` | 当前范围内所有完整耗时样本的统计 |
+| `timing.daily` | `DailyDuration[]` | 当前范围内逐日耗时；按日期升序并补齐没有数据的日期 |
+| `timing.histograms` | `DurationHistogram[]` | wall、tool、human、agent 四种耗时分布，顺序固定 |
+| `DurationSummary.count` | integer | 完整耗时样本数 |
+| `DurationSummary.wall_ms` | integer | 样本的任务经过时间总和 |
+| `DurationSummary.tool_ms` | integer | 样本的工具调用时间总和 |
+| `DurationSummary.human_ms` | integer | 样本的等待人工输入时间总和 |
+| `DurationSummary.agent_ms` | integer | 样本的 agent 执行时间总和 |
+| `DurationSummary.mean_wall_ms` | number \| null | 平均任务经过时间；没有样本时为 `null` |
+| `DurationSummary.p50_wall_ms` | integer \| null | 任务经过时间 P50；没有样本时为 `null` |
+| `DurationSummary.p95_wall_ms` | integer \| null | 任务经过时间 P95；没有样本时为 `null` |
+| `DailyDuration.date` | string | 任务开始日，UTC `YYYY-MM-DD` |
+| `DailyDuration.ended_turns` | integer | 该日开始且已结束的任务数 |
+| `DailyDuration.unreported_turns` | integer | 该日没有耗时记录的已结束任务数 |
+| `DailyDuration.incomplete_turns` | integer | 该日耗时状态为 incomplete 的已结束任务数 |
+| `DailyDuration.interrupted_turns` | integer | 该日耗时状态为 interrupted 的已结束任务数 |
+| `DailyDuration.summary` | `DurationSummary` | 该日所有完整耗时样本的统计 |
+| `DurationHistogram.metric` | `wall \| tool \| human \| agent` | 分布所统计的耗时种类 |
+| `DurationHistogram.count` | integer | 完整耗时样本数，等于 `timing.coverage.samples` |
+| `DurationHistogram.zero_count` | integer | 对应耗时等于 0 的样本数 |
+| `DurationHistogram.p50_ms` | integer \| null | 对应耗时的 P50；没有样本时为 `null` |
+| `DurationHistogram.p95_ms` | integer \| null | 对应耗时的 P95；没有样本时为 `null` |
+| `DurationHistogram.bins` | `DurationBin[]` | 七个固定的非零耗时区间 |
+| `DurationBin.lower_ms` | integer | 区间下限，包含该值 |
+| `DurationBin.upper_ms` | integer \| null | 区间上限，不包含该值；`null` 表示没有上限 |
+| `DurationBin.count` | integer | 位于该区间内的任务数 |
+
+### 14.4 Token 字段
+
+- token 只累计 `usage_schema_version=2` 且 `usage_status=complete` 的任务。
+  `input` 不含缓存读和缓存写，`output` 不含推理输出；`total` 等于五个
+  互不重叠的字段之和。
+- `tokens.available` 表示范围内是否至少有一个完整 v2 任务。完整零值任务
+  使它为 `true`，并计入 `reported_turns`。
+- `coverage.turns` 等于 `reported_turns + partial_turns +
+  unavailable_turns + unverified_turns`。`unverified_turns` 是没有 v2
+  版本的旧记录；完全没有用量和不一致的记录属于 `unavailable_turns`。
+- `provider_tokens` 按 job 记录的实际 provider 统计。每个 provider 的
+  `reported_turns` 是该 provider 有完整数据的不同任务数；多个 provider
+  参与同一任务时，各 provider 的数量可以相加后大于全局任务数。
+- `daily_tokens` 按日期升序补齐 7 或 30 天。`providers` 是该日 provider
+  明细。所有日期的 `total` 之和、所有 provider 的 `total` 之和都等于
+  `tokens.total`。
+- `provider_share` 只返回 token 合计大于 0 的 provider，按 token 数降序。
+  `pct` 是整数百分比。
+- `trend_history` 固定返回当前范围之前的 6 个自然日，供页面计算连续
+  7 天趋势，不计入当前范围总量。
+
+### 14.5 任务耗时字段
+
+- `timing.version` 固定为 1。`timing.available` 表示至少有一个
+  `timing.status=complete` 的已结束任务。
+- `timing.coverage.ended_turns = samples + incomplete_turns +
+  interrupted_turns + unreported_turns`；`ended_turns + in_progress_turns =
+  turns.count`。
+- `summary` 只使用完整样本。`wall_ms` 是任务经过时间；`tool_ms`、
+  `human_ms`、`agent_ms` 是各阶段累计时间。`mean_wall_ms` 保留除法结果。
+  P50 和 P95 使用 nearest-rank：把 `n` 个样本升序排列后，取从 1 开始的
+  第 `ceil(p*n)` 个值。两个样本的 P50 取第一个，P95 取第二个。
+  `summary` 只对 wall 计算分位数；每个 `histogram` 对自己的 metric 独立
+  计算，并包含零值。没有样本时 mean、P50、P95 为 `null`，累计毫秒为 0。
+- `daily` 按任务开始日期升序补齐。每日也分别报告已结束、未报告、不完整、
+  被中断的数量和完整样本摘要。
+- `histograms` 顺序固定为 wall、tool、human、agent。零值单独计入
+  `zero_count`；其余值进入 `[1,1000)`、`[1000,10000)`、
+  `[10000,60000)`、`[60000,300000)`、`[300000,900000)`、
+  `[900000,3600000)`、`[3600000,+∞)` 七个区间。每个区间都返回，
+  包括数量为 0 的区间。`zero_count + sum(bins.count) = count = samples`。
+
+固定区间的下限包含、上限不包含。最后一个区间在响应中以
+`{"lower_ms":3600000,"upper_ms":null}` 表示：
+
+| `lower_ms` | `upper_ms` | 数学区间 |
+| ---: | ---: | --- |
+| 1 | 1000 | `[1, 1000)` |
+| 1000 | 10000 | `[1000, 10000)` |
+| 10000 | 60000 | `[10000, 60000)` |
+| 60000 | 300000 | `[60000, 300000)` |
+| 300000 | 900000 | `[300000, 900000)` |
+| 900000 | 3600000 | `[900000, 3600000)` |
+| 3600000 | `null` | `[3600000, +∞)` |
+
+### 14.6 其他字段
+
+- `turns` 给出当前范围和前一个同长范围的任务数量。`prev_count=0` 时
+  `delta_pct` 为 `null`，否则保留一位小数。
+- `jobs.formatter_count` 按 `kind=formatter` 的 job 行数计算，不累计
+  `format_retry_count`。
+- `daily_turns` 按日期升序补齐。`outcomes` 按任务状态分组，整数百分比使用
+  最大余数法，使非空结果的百分比之和为 100。
+- `sessions.total` 是会话数量；`active` 是存在 pending 或 running 任务的
+  会话数量；`waiting` 是 active 中存在 `waiting_human` job 且 `wait_kind`
+  非空的会话数量。
 
 ## 15. 附件上传（W11）
 

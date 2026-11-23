@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from baton.usage import TOKEN_KEYS, USAGE_STATUS_COMPLETE, build_usage_v2
 from podium.bus import Bus
 from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import (
@@ -32,7 +33,6 @@ from podium.conductor.engine import (
     Engine,
     OrchestrationHandle,
     _JobPosition,
-    merge_usage,
 )
 from podium.conductor.input_protocol import ORIGINAL_REQUIREMENT_ARTIFACT
 from podium.conductor.jobs import JobOutcome
@@ -50,6 +50,7 @@ from podium.ids import new_job_id, new_turn_id, now_ts
 from podium.serializers import job_api_view
 from podium.store import Store
 from podium.textutil import attachment_hint_blocks
+from podium.usage import merge_usage
 
 
 @pytest_asyncio.fixture
@@ -2793,12 +2794,26 @@ async def test_step_level_timeout_closes_mechanically(store) -> None:
 # ---- Pure functions ----
 
 
-def test_merge_usage_accumulates_numbers() -> None:
-    """Usage merging: numeric keys accumulate, non-numeric keys are overwritten by the latter (§4.8)."""
-    assert merge_usage({"tokens": 10, "model": "a"}, {"tokens": 5, "model": "b"}) == {
-        "tokens": 15,
-        "model": "b",
-    }
+def test_merge_usage_accumulates_canonical_fields() -> None:
+    """Usage merging adds token fields without adding schema and status values."""
+
+    first = build_usage_v2(
+        {key: 10 if key == "input_tokens" else 0 for key in TOKEN_KEYS},
+        status=USAGE_STATUS_COMPLETE,
+        error=None,
+    )
+    second = build_usage_v2(
+        {key: 5 if key == "output_tokens" else 0 for key in TOKEN_KEYS},
+        status=USAGE_STATUS_COMPLETE,
+        error=None,
+    )
+    merged = merge_usage(first, second)
+    assert merged is not None
+    assert merged["usage_schema_version"] == 2
+    assert merged["usage_status"] == USAGE_STATUS_COMPLETE
+    assert merged["input_tokens"] == 10
+    assert merged["output_tokens"] == 5
+    assert merged["total_tokens"] == 15
     assert merge_usage(None, None) is None
 
 

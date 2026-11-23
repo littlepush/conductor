@@ -30,10 +30,9 @@ item 类型与字段形态（协议 schema + 真机实测，codex-cli 0.167.0-al
 - plan：纯文本（text），无结构化条目，不出 plan 事件（ACP plan 语义要
   entries，硬凑是发明不是翻译）；userMessage 回显忽略（server 已有原文）。
 
-usage 口径（真机实测总量等式）：tokenUsage.last 的 inputTokens 不含缓存读取
-（样本 totalTokens 20951 = inputTokens 20883 + outputTokens 68 +
-reasoningOutputTokens 0，cachedInputTokens 13440 不进总量），五分类直接映射
-交 build_turn_usage，不需做减法；last 是单次模型调用的增量，turn 内逐条累计。
+Codex reports cumulative thread snapshots. Raw input includes cache reads and cache writes,
+and raw output includes reasoning output. This module subtracts a turn baseline from the
+latest cumulative snapshot, then converts the result to the five exclusive usage categories.
 """
 
 from __future__ import annotations
@@ -43,6 +42,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from baton.providers.codex.patch import CODEX_CHILD_AGENT_META
+from baton.usage import (
+    USAGE_ERROR_COUNTER_RESET,
+    USAGE_ERROR_INCONSISTENT,
+    USAGE_ERROR_MISSING,
+    USAGE_ERROR_MISSING_BASELINE,
+    USAGE_STATUS_COMPLETE,
+    USAGE_STATUS_PARTIAL,
+    USAGE_STATUS_UNAVAILABLE,
+    build_usage_v2,
+)
 
 # codex item.status → 协议五态（inProgress / completed / failed / declined）
 _ITEM_STATUS_MAP: dict[str, str] = {
@@ -59,14 +68,70 @@ _TURN_STATUS_MAP: dict[str, str] = {
     "failed": "error",
 }
 
-# 计费 token 的五分类键（TokenUsageBreakdown 原生键形，值为数字时参与累计）
-_USAGE_KEYS = (
+# Native cumulative TokenUsageBreakdown keys.
+_NATIVE_USAGE_KEYS = (
     "inputTokens",
     "outputTokens",
     "cachedInputTokens",
     "cacheWriteInputTokens",
     "reasoningOutputTokens",
+    "totalTokens",
 )
+
+_OPTIONAL_NATIVE_USAGE_KEYS = frozenset({"cacheWriteInputTokens"})
+
+
+def _zero_snapshot() -> dict[str, int]:
+    return {key: 0 for key in _NATIVE_USAGE_KEYS}
+
+
+def _is_token_count(value: object) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 0
+
+
+def _native_snapshot(value: object) -> dict[str, int] | None:
+    """Read a complete native cumulative snapshot without changing its meaning."""
+
+    if not isinstance(value, dict):
+        return None
+    snapshot: dict[str, int] = {}
+    for key in _NATIVE_USAGE_KEYS:
+        count = value.get(key, 0 if key in _OPTIONAL_NATIVE_USAGE_KEYS else None)
+        if not _is_token_count(count):
+            return None
+        snapshot[key] = count
+    return snapshot
+
+
+def _subtract_snapshot(current: dict[str, int], baseline: dict[str, int]) -> dict[str, int] | None:
+    delta: dict[str, int] = {}
+    for key in _NATIVE_USAGE_KEYS:
+        value = current[key] - baseline[key]
+        if value < 0:
+            return None
+        delta[key] = value
+    return delta
+
+
+def _canonical_codex_tokens(snapshot: dict[str, int]) -> dict[str, int] | None:
+    """Convert one native Codex usage delta to five exclusive categories."""
+
+    native_input = snapshot["inputTokens"]
+    native_output = snapshot["outputTokens"]
+    cache_read = snapshot["cachedInputTokens"]
+    cache_write = snapshot["cacheWriteInputTokens"]
+    reasoning = snapshot["reasoningOutputTokens"]
+    if snapshot["totalTokens"] != native_input + native_output:
+        return None
+    if cache_read + cache_write > native_input or reasoning > native_output:
+        return None
+    return {
+        "input_tokens": native_input - cache_read - cache_write,
+        "output_tokens": native_output - reasoning,
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        "reasoning_output_tokens": reasoning,
+    }
 
 
 @dataclass
@@ -77,7 +142,7 @@ class TurnOutcome:
     stop_reason: str | None = None
     failed: bool = False
     error_message: str | None = None
-    usage: dict | None = None
+    usage: dict[str, Any] | None = None
 
 
 @dataclass
@@ -130,12 +195,18 @@ def _subagent_label(agent_path: str, agent_thread_id: str) -> str:
 class CodexEventTranslator:
     """一个 turn 内的 codex 通知翻译状态机（turn 归属 + 流式记账 + usage 累计）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, thread_id: str | None = None, resumed: bool = False) -> None:
         self._active_turn_id: str | None = None
+        self._thread_id = thread_id
         # agentMessage 已流出的字符数（itemId → 长度）：completed 补差额的依据
         self._streamed_len: dict[str, int] = {}
-        # 本 turn 的用量累计（TokenUsageBreakdown 原生键形；last 是单次增量）
-        self._usage_acc: dict[str, int] = {}
+        self._latest_snapshot: dict[str, int] | None = None if resumed else _zero_snapshot()
+        self._turn_baseline: dict[str, int] | None = None
+        self._turn_usage: dict[str, Any] | None = None
+        self._turn_usage_error: str | None = None
+        self._turn_started_without_baseline = resumed
+        self._resume_baseline_open = resumed
+        self._resume_usage_error: str | None = None
         # 子代理登记表（agentThreadId → 标签）：subAgentActivity item 先到、
         # 其归属的工具帧后到时据此取标签
         self._agent_labels: dict[str, str] = {}
@@ -169,7 +240,7 @@ class CodexEventTranslator:
     # ---- turn 生命周期 ----
 
     def _handle_turn_started(self, params: dict) -> TranslationOutcome:
-        """turn/started：记录本 turn 的 id，清零用量累计。
+        """Record the native turn and freeze its cumulative usage baseline.
 
         codex 没有 zcode 那类后台自动 turn 与后端内部 turn 插队形态（协议
         schema 的 turn 只有本线程的），归属校验按「收到 started 之后只认
@@ -179,7 +250,14 @@ class CodexEventTranslator:
         turn_id = turn.get("id") if isinstance(turn, dict) else None
         if isinstance(turn_id, str) and turn_id:
             self._active_turn_id = turn_id
-        self._usage_acc = {}
+        self._resume_baseline_open = False
+        self._turn_baseline = (
+            dict(self._latest_snapshot) if self._latest_snapshot is not None else None
+        )
+        self._turn_usage = None
+        self._turn_usage_error = self._resume_usage_error
+        self._resume_usage_error = None
+        self._turn_started_without_baseline = self._turn_baseline is None
         return TranslationOutcome()
 
     def _handle_turn_completed(self, params: dict) -> TranslationOutcome:
@@ -206,10 +284,29 @@ class CodexEventTranslator:
                 outcome.error_message = str(error)
             else:
                 outcome.error_message = "turn failed (codex gave no reason)"
-        # 终态时的用量累计：completed / interrupted / failed 都如实带上
-        # （interrupted 之前已烧掉的 token 也是真实用量；空累计不出键）
-        outcome.usage = dict(self._usage_acc) if self._usage_acc else None
-        self._usage_acc = {}
+        if self._turn_usage_error is not None:
+            outcome.usage = build_usage_v2(
+                None,
+                status=USAGE_STATUS_UNAVAILABLE,
+                error=self._turn_usage_error,
+            )
+        elif self._turn_usage is not None:
+            outcome.usage = dict(self._turn_usage)
+        else:
+            error = (
+                USAGE_ERROR_MISSING_BASELINE
+                if self._turn_started_without_baseline
+                else USAGE_ERROR_MISSING
+            )
+            outcome.usage = build_usage_v2(
+                None,
+                status=USAGE_STATUS_UNAVAILABLE,
+                error=error,
+            )
+        self._active_turn_id = None
+        self._turn_baseline = None
+        self._turn_usage = None
+        self._turn_usage_error = None
         return TranslationOutcome(turn=outcome)
 
     # ---- 内容流 ----
@@ -427,17 +524,17 @@ class CodexEventTranslator:
     # ---- 用量 / 标题 / 错误 ----
 
     def _handle_token_usage(self, params: dict) -> TranslationOutcome:
+        if self._thread_id is not None:
+            frame_thread_id = params.get("threadId")
+            if isinstance(frame_thread_id, str) and frame_thread_id != self._thread_id:
+                return TranslationOutcome()
+        if self._active_turn_id is None:
+            return self._capture_resume_baseline(params)
         if not self._own_turn(params):
             return TranslationOutcome()
         token_usage = params.get("tokenUsage")
         if not isinstance(token_usage, dict):
             return TranslationOutcome()
-        last = token_usage.get("last")
-        if isinstance(last, dict):
-            for key in _USAGE_KEYS:
-                value = last.get(key)
-                if isinstance(value, (int, float)):
-                    self._usage_acc[key] = self._usage_acc.get(key, 0) + int(value)
         total = token_usage.get("total")
         total_tokens = total.get("totalTokens") if isinstance(total, dict) else None
         context_window = params.get("modelContextWindow")
@@ -445,10 +542,74 @@ class CodexEventTranslator:
             context_window = token_usage.get("modelContextWindow")
         update: dict = {
             "sessionUpdate": "usage_update",
-            "used": int(total_tokens) if isinstance(total_tokens, (int, float)) else 0,
-            "size": int(context_window) if isinstance(context_window, (int, float)) else 0,
+            "used": total_tokens if _is_token_count(total_tokens) else 0,
+            "size": context_window if _is_token_count(context_window) else 0,
         }
+
+        snapshot = _native_snapshot(total)
+        last_snapshot = _native_snapshot(token_usage.get("last"))
+        if snapshot is None:
+            if total is None and last_snapshot is not None and self._turn_usage is None:
+                partial = _canonical_codex_tokens(last_snapshot)
+                if partial is not None:
+                    self._turn_usage = build_usage_v2(
+                        partial,
+                        status=USAGE_STATUS_PARTIAL,
+                        error=USAGE_ERROR_MISSING_BASELINE,
+                    )
+                    return TranslationOutcome(updates=[update])
+            self._turn_usage_error = USAGE_ERROR_INCONSISTENT
+            return TranslationOutcome(updates=[update])
+
+        if self._turn_baseline is None:
+            if self._turn_of(params) != self._active_turn_id or last_snapshot is None:
+                self._turn_usage_error = USAGE_ERROR_MISSING_BASELINE
+                return TranslationOutcome(updates=[update])
+            baseline = _subtract_snapshot(snapshot, last_snapshot)
+            if baseline is None or _canonical_codex_tokens(baseline) is None:
+                self._turn_usage_error = USAGE_ERROR_INCONSISTENT
+                return TranslationOutcome(updates=[update])
+            self._turn_baseline = baseline
+            self._latest_snapshot = baseline
+
+        if (
+            self._latest_snapshot is not None
+            and _subtract_snapshot(snapshot, self._latest_snapshot) is None
+        ):
+            self._turn_usage_error = USAGE_ERROR_COUNTER_RESET
+            return TranslationOutcome(updates=[update])
+
+        delta = _subtract_snapshot(snapshot, self._turn_baseline)
+        canonical = _canonical_codex_tokens(delta) if delta is not None else None
+        if canonical is None:
+            self._turn_usage_error = USAGE_ERROR_INCONSISTENT
+            return TranslationOutcome(updates=[update])
+        self._turn_usage = build_usage_v2(
+            canonical,
+            status=USAGE_STATUS_COMPLETE,
+            error=None,
+        )
+        self._latest_snapshot = snapshot
         return TranslationOutcome(updates=[update])
+
+    def _capture_resume_baseline(self, params: dict) -> TranslationOutcome:
+        """Capture a matching pre-turn cumulative snapshot after thread/resume."""
+
+        if not self._resume_baseline_open or self._thread_id is None:
+            return TranslationOutcome()
+        if params.get("threadId") != self._thread_id:
+            return TranslationOutcome()
+        token_usage = params.get("tokenUsage")
+        total = token_usage.get("total") if isinstance(token_usage, dict) else None
+        snapshot = _native_snapshot(total)
+        if snapshot is not None and _canonical_codex_tokens(snapshot) is not None:
+            if (
+                self._latest_snapshot is not None
+                and _subtract_snapshot(snapshot, self._latest_snapshot) is None
+            ):
+                self._resume_usage_error = USAGE_ERROR_COUNTER_RESET
+            self._latest_snapshot = snapshot
+        return TranslationOutcome()
 
     def _handle_name_updated(self, params: dict) -> TranslationOutcome:
         """thread/name/updated → session_info_update（会话标题）。

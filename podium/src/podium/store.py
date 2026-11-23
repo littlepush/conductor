@@ -37,11 +37,27 @@ from podium.conductor.input_protocol import (
     validate_turn_input_source,
 )
 from podium.deep_json import dumps_deep, loads_deep
+from podium.execution_timing import (
+    allocate_execution,
+    attach_baton_instance,
+    deactivate_execution,
+    dump_timing_state,
+    finish_instance_wait,
+    finish_missing_timing,
+    finish_timing,
+    finish_tool,
+    load_timing_state,
+    mark_interrupted,
+    start_instance_wait,
+    start_tool,
+)
 from podium.ids import new_ulid, now_ts
 from podium.textutil import prompt_summary, text_content
+from podium.usage import aggregate_job_usage, summarize_saved_provider_usage
 
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
+TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "incomplete"})
 
 
 class TemplateWriteError(Exception):
@@ -283,6 +299,21 @@ def _parse_iso_ts(value: str) -> datetime:
 def duration_ms(started_at: str, finished_at: str) -> int:
     """The millisecond difference between two ISO 8601 timestamps (used to backfill turn duration at terminal state, Issue #136)."""
     return int((_parse_iso_ts(finished_at) - _parse_iso_ts(started_at)).total_seconds() * 1000)
+
+
+def _finish_timing_json(
+    *, started_at: str | None, timing_state_json: str | None, finished_at: str
+) -> str:
+    """Serialize one terminal timing summary from the saved write-time state."""
+    if timing_state_json is None:
+        summary = finish_missing_timing(started_at=started_at, finished_at=finished_at)
+    else:
+        if started_at is None:
+            summary = finish_missing_timing(started_at=None, finished_at=finished_at)
+        else:
+            state = load_timing_state(timing_state_json, started_at=started_at)
+            summary = finish_timing(state, finished_at=finished_at)
+    return json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
 
 
 def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
@@ -947,65 +978,99 @@ class Store:
     async def delete_session_cascade(self, session_id: str) -> int:
         """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks / opened-session registrations are cleaned together).
 
-        The stats columns survive: the rows GET /api/stats aggregates
-        (turns.created_at/status/provider/usage_json and jobs.kind/created_at)
-        are copied into the stats_*_archive tables first — deleting a session
-        must NOT take the already-produced usage statistics with it (2026-11-03
-        user decision). The caller must already hold the publish lock of this
-        session (D13) and have confirmed there is no in-flight turn. Returns
+        The statistics fields survive: task status, canonical and per-provider
+        usage, final timing summaries, and job counts are copied into the
+        stats_*_archive tables first. Deleting a session must not remove its
+        completed statistics. The caller must already hold the publish lock
+        of this session and have confirmed there is no in-flight turn. Returns
         the number of deleted turn rows (0 = the session does not exist, for
         the upper layer to turn into 404).
         """
-        cursor = await self._conn.execute(
-            "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
-        )
-        turn_count = (await cursor.fetchone())[0]
-        # 统计口径先行归档（同一事务：归档与删除要么一起生效要么一起回滚）
-        await self._conn.execute(
-            "INSERT INTO stats_turns_archive(created_at, status, provider, usage_json)"
-            " SELECT created_at, status, provider, usage_json FROM turns WHERE session_id = ?",
-            (session_id,),
-        )
-        await self._conn.execute(
-            "INSERT INTO stats_jobs_archive(kind, created_at)"
-            " SELECT kind, created_at FROM jobs WHERE session_id = ?",
-            (session_id,),
-        )
-        # job_execution_records hangs off jobs and has no session_id column:
-        # cascade-clean by this session's job rows before the jobs table is
-        # emptied. The foreign key keeps every record attached to an existing
-        # job, so no separate orphan pass is needed.
-        await self._conn.execute(
-            "DELETE FROM job_execution_records WHERE job_id IN"
-            " (SELECT job_id FROM jobs WHERE session_id = ?)",
-            (session_id,),
-        )
-        for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
-            await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
-        # job_transitions has no session_id column (§7); cascade-clean by this session's turn rows
-        # (the subquery must run before deleting turns; NOT IN also cleans orphan rows)
-        await self._conn.execute(
-            "DELETE FROM job_transitions WHERE turn_id IN"
-            " (SELECT turn_id FROM turns WHERE session_id = ?)"
-            " OR turn_id NOT IN (SELECT turn_id FROM turns)",
-            (session_id,),
-        )
-        await self._conn.execute(
-            "DELETE FROM turn_startup_paths WHERE turn_id IN"
-            " (SELECT turn_id FROM turns WHERE session_id = ?)"
-            " OR turn_id NOT IN (SELECT turn_id FROM turns)",
-            (session_id,),
-        )
-        for table in (
-            "turns",
-            "bindings",
-            "conversation_heads",
-            "sub_template_histories",
-            "sessions",
-            "opened_sessions",
-        ):
-            await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
-        await self._commit()
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT turn_id, created_at, status, provider, usage_json, timing_json"
+                " FROM turns WHERE session_id = ? ORDER BY rowid",
+                (session_id,),
+            ) as cursor:
+                turn_rows = [_row_to_dict(row, cursor) for row in await cursor.fetchall()]
+            async with conn.execute(
+                "SELECT * FROM jobs WHERE session_id = ? ORDER BY rowid",
+                (session_id,),
+            ) as cursor:
+                job_rows = [_row_to_dict(row, cursor) for row in await cursor.fetchall()]
+            jobs_by_turn: dict[str, list[dict[str, Any]]] = {}
+            for row in job_rows:
+                jobs_by_turn.setdefault(str(row["turn_id"]), []).append(row)
+
+            archived_turn_ids: set[str] = set()
+            for turn in turn_rows:
+                provider_usage = aggregate_job_usage(
+                    jobs_by_turn.get(str(turn["turn_id"]), [])
+                ).by_provider
+                archive_cursor = await conn.execute(
+                    "INSERT INTO stats_turns_archive("
+                    "created_at, status, provider, usage_json, turn_id, timing_json,"
+                    " provider_usage_json) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT(turn_id) WHERE turn_id IS NOT NULL DO NOTHING",
+                    (
+                        turn["created_at"],
+                        turn["status"],
+                        turn["provider"],
+                        turn["usage_json"],
+                        turn["turn_id"],
+                        turn["timing_json"],
+                        json.dumps(
+                            list(provider_usage),
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ),
+                    ),
+                )
+                if archive_cursor.rowcount:
+                    archived_turn_ids.add(str(turn["turn_id"]))
+            archived_jobs = [
+                (row["kind"], row["created_at"])
+                for row in job_rows
+                if str(row["turn_id"]) in archived_turn_ids
+            ]
+            if archived_jobs:
+                await conn.executemany(
+                    "INSERT INTO stats_jobs_archive(kind, created_at) VALUES (?, ?)",
+                    archived_jobs,
+                )
+            # job_execution_records has no session_id column, so it must be
+            # deleted before this session's job rows are removed.
+            await conn.execute(
+                "DELETE FROM job_execution_records WHERE job_id IN"
+                " (SELECT job_id FROM jobs WHERE session_id = ?)",
+                (session_id,),
+            )
+            for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
+                await conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+            # These tables have no session_id column. Their turn lookup must
+            # run before the turn rows are removed.
+            await conn.execute(
+                "DELETE FROM job_transitions WHERE turn_id IN"
+                " (SELECT turn_id FROM turns WHERE session_id = ?)"
+                " OR turn_id NOT IN (SELECT turn_id FROM turns)",
+                (session_id,),
+            )
+            await conn.execute(
+                "DELETE FROM turn_startup_paths WHERE turn_id IN"
+                " (SELECT turn_id FROM turns WHERE session_id = ?)"
+                " OR turn_id NOT IN (SELECT turn_id FROM turns)",
+                (session_id,),
+            )
+            for table in (
+                "turns",
+                "bindings",
+                "conversation_heads",
+                "sub_template_histories",
+                "sessions",
+                "opened_sessions",
+            ):
+                await conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+        turn_count = len(turn_rows)
         return turn_count
 
     # ---- queued tasks (queued_tasks; publish requests waiting while the session is busy, design §4.2) ----
@@ -1430,9 +1495,50 @@ class Store:
         unknown = set(fields) - TURN_UPDATABLE_COLUMNS
         if unknown:
             raise ValueError(f"these columns cannot be updated on a turn: {sorted(unknown)}")
+        status = fields.get("status")
+        finished_at = fields.get("finished_at")
+        if status in TERMINAL_STATUSES and isinstance(finished_at, str):
+            async with self._atomic_write() as conn:
+                async with conn.execute(
+                    "SELECT started_at, timing_state_json, timing_json"
+                    " FROM turns WHERE turn_id = ?",
+                    (turn_id,),
+                ) as cursor:
+                    timing_row = await cursor.fetchone()
+                if timing_row is None:
+                    return
+                terminal_fields = dict(fields)
+                if timing_row[2] is None:
+                    terminal_fields["timing_json"] = _finish_timing_json(
+                        started_at=timing_row[0],
+                        timing_state_json=timing_row[1],
+                        finished_at=finished_at,
+                    )
+                terminal_fields["timing_state_json"] = None
+                columns = ", ".join(f"{name} = ?" for name in terminal_fields)
+                values = [*terminal_fields.values(), turn_id]
+                await conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
+            return
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), turn_id]
         await self._conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
+        await self._commit()
+
+    async def record_session_started(
+        self, turn_id: str, *, started_at: str, agent_session_id: str | None
+    ) -> None:
+        """Save session establishment without replacing the task start time.
+
+        The process-launch transaction normally sets started_at first. The
+        COALESCE also supports an attached connection that reaches this write
+        without that transaction, while keeping the earlier launch boundary
+        when both writes occur.
+        """
+        await self._conn.execute(
+            "UPDATE turns SET started_at = COALESCE(started_at, ?),"
+            " agent_session_id = ? WHERE turn_id = ?",
+            (started_at, agent_session_id, turn_id),
+        )
         await self._commit()
 
     async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
@@ -1443,16 +1549,53 @@ class Store:
         wait has a process (which is necessarily dead after a restart) and is
         not in the exception -> marked as incomplete.
         """
-        cursor = await self._conn.execute(
-            "UPDATE turns SET status = 'incomplete', error_code = ?, finished_at = ?"
-            " WHERE status IN (?, ?)"
-            " AND turn_id NOT IN"
-            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
-            "  AND (wait_kind IS NULL OR wait_kind = ?))",
-            (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
-        )
-        await self._commit()
-        return cursor.rowcount or 0
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT turn_id, started_at, timing_state_json, timing_json FROM turns"
+                " WHERE status IN (?, ?)"
+                " AND turn_id NOT IN"
+                " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
+                "  AND (wait_kind IS NULL OR wait_kind = ?))",
+                (*NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
+            ) as cursor:
+                rows = await cursor.fetchall()
+            for turn_id, started_at, timing_state_json, timing_json in rows:
+                final_timing_json = timing_json or _finish_timing_json(
+                    started_at=started_at,
+                    timing_state_json=timing_state_json,
+                    finished_at=finished_at,
+                )
+                await conn.execute(
+                    "UPDATE turns SET status = 'incomplete', error_code = ?,"
+                    " finished_at = ?, timing_state_json = NULL, timing_json = ?"
+                    " WHERE turn_id = ?",
+                    (error_code, finished_at, final_timing_json, turn_id),
+                )
+        return len(rows)
+
+    async def mark_nonterminal_timing_interrupted(self, resumed_at: str) -> int:
+        """Stop active timing instances during startup recovery.
+
+        The cursor moves directly to the recovery timestamp, so the next
+        transition cannot charge the unobserved process downtime. Timing
+        states and their active execution instances change in one transaction.
+        """
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT turn_id, started_at, timing_state_json FROM turns"
+                " WHERE status IN (?, ?) AND started_at IS NOT NULL"
+                " AND timing_state_json IS NOT NULL",
+                NONTERMINAL_STATUSES,
+            ) as cursor:
+                rows = await cursor.fetchall()
+            for turn_id, started_at, timing_state_json in rows:
+                state = load_timing_state(timing_state_json, started_at=started_at)
+                mark_interrupted(state, resumed_at=resumed_at)
+                await conn.execute(
+                    "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",
+                    (dump_timing_state(state), turn_id),
+                )
+        return len(rows)
 
     async def mark_interrupted_jobs_error_code(
         self, turn_ids: list[str], *, error_code: str
@@ -1886,6 +2029,161 @@ class Store:
         values = [*fields.values(), job_id]
         await self._conn.execute(f"UPDATE jobs SET {columns} WHERE job_id = ?", values)
         await self._commit()
+
+    async def start_job_execution(
+        self,
+        *,
+        turn_id: str,
+        job_id: str,
+        launch_id: str,
+        started_at: str,
+    ) -> int:
+        """Mark a successful process launch and allocate its execution index.
+
+        The turn's running state, its timing document, and the job's running
+        state are written in one transaction. Repeating the call with the same
+        launch identifier returns the same execution index. A new launch for
+        the same job receives the next index, including after a process restart
+        because prior instances remain in the persisted timing document.
+
+        Example:
+            index = await store.start_job_execution(
+                turn_id="tn_example",
+                job_id="jb_example",
+                launch_id="f6fd7b7d-5c2c-4c33-8c06-fd2d20c3fd83",
+                started_at="2026-11-24T00:00:00.000Z",
+            )
+        """
+        async with self._atomic_write() as conn:
+            async with conn.execute(
+                "SELECT started_at, timing_state_json FROM turns WHERE turn_id = ?",
+                (turn_id,),
+            ) as cursor:
+                turn = await cursor.fetchone()
+            if turn is None:
+                raise ValueError(f"turn {turn_id!r} does not exist")
+            async with conn.execute(
+                "SELECT started_at FROM jobs WHERE job_id = ? AND turn_id = ?",
+                (job_id, turn_id),
+            ) as cursor:
+                job = await cursor.fetchone()
+            if job is None:
+                raise ValueError(f"job {job_id!r} does not belong to turn {turn_id!r}")
+
+            timing_started_at = turn[0] or started_at
+            state = load_timing_state(turn[1], started_at=timing_started_at)
+            execution_index = allocate_execution(
+                state,
+                job_id=job_id,
+                launch_id=launch_id,
+                at=started_at,
+            )
+            await conn.execute(
+                "UPDATE turns SET status = 'running',"
+                " started_at = COALESCE(started_at, ?), timing_state_json = ?"
+                " WHERE turn_id = ?",
+                (started_at, dump_timing_state(state), turn_id),
+            )
+            await conn.execute(
+                "UPDATE jobs SET status = 'running', started_at = COALESCE(started_at, ?)"
+                " WHERE job_id = ? AND turn_id = ?",
+                (started_at, job_id, turn_id),
+            )
+        return execution_index
+
+    async def bind_job_execution(
+        self,
+        *,
+        turn_id: str,
+        job_id: str,
+        execution_index: int,
+        baton_instance: str,
+        baton_version: str | None,
+        bound_at: str,
+    ) -> None:
+        """Bind one baton process to its persisted timing instance.
+
+        Reconnecting with the same baton instance repeats the same transition.
+        The timing document and the public turn and job fields change in one
+        transaction.
+        """
+        async with self._atomic_write() as conn:
+            state = await self._load_timing_state(conn, turn_id)
+            attach_baton_instance(
+                state,
+                job_id=job_id,
+                execution_index=execution_index,
+                baton_instance=baton_instance,
+                at=bound_at,
+            )
+            timing_json = dump_timing_state(state)
+            turn_cursor = await conn.execute(
+                "UPDATE turns SET timing_state_json = ?, baton_instance = ?,"
+                " baton_version = ? WHERE turn_id = ?",
+                (timing_json, baton_instance, baton_version, turn_id),
+            )
+            job_cursor = await conn.execute(
+                "UPDATE jobs SET baton_instance = ?, baton_version = ?"
+                " WHERE job_id = ? AND turn_id = ?",
+                (baton_instance, baton_version, job_id, turn_id),
+            )
+            if not turn_cursor.rowcount or not job_cursor.rowcount:
+                raise ValueError("the execution binding target does not exist")
+
+    async def finish_job_execution(
+        self,
+        *,
+        turn_id: str,
+        job_id: str,
+        execution_index: int,
+        status: str,
+        exit_code: int,
+        error_code: str | None,
+        error_message: str | None,
+        finished_at: str,
+    ) -> None:
+        """Finish a process execution and deactivate its timing instance."""
+        async with self._atomic_write() as conn:
+            state = await self._load_timing_state(conn, turn_id)
+            deactivate_execution(
+                state,
+                job_id=job_id,
+                execution_index=execution_index,
+                at=finished_at,
+            )
+            cursor = await conn.execute(
+                "UPDATE jobs SET status = ?, exit_code = ?, error_code = ?,"
+                " error_message = ?, finished_at = ?, wait_kind = NULL,"
+                " waiting_request_json = NULL WHERE job_id = ? AND turn_id = ?",
+                (
+                    status,
+                    exit_code,
+                    error_code,
+                    error_message,
+                    finished_at,
+                    job_id,
+                    turn_id,
+                ),
+            )
+            if not cursor.rowcount:
+                raise ValueError("the execution finish target does not exist")
+            await conn.execute(
+                "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",
+                (dump_timing_state(state), turn_id),
+            )
+
+    async def _load_timing_state(self, conn: aiosqlite.Connection, turn_id: str) -> dict[str, Any]:
+        """Load an existing timing state inside its caller's transaction."""
+        async with conn.execute(
+            "SELECT started_at, timing_state_json FROM turns WHERE turn_id = ?",
+            (turn_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise ValueError(f"turn {turn_id!r} does not exist")
+        if row[0] is None or row[1] is None:
+            raise ValueError(f"turn {turn_id!r} has no active timing state")
+        return load_timing_state(row[1], started_at=row[0])
 
     async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
         """Startup recovery: batch-mark non-terminal jobs as incomplete, returning the number of affected rows.
@@ -2462,7 +2760,15 @@ class Store:
                         )
         return applied
 
-    async def resume_waiting_agent_job(self, job_id: str) -> bool:
+    async def resume_waiting_agent_job(
+        self,
+        job_id: str,
+        *,
+        turn_id: str,
+        execution_index: int,
+        request_id: str,
+        changed_at: str,
+    ) -> bool:
         """The wait of an agent question is answered: waiting_human -> running (a state guard).
 
         Only handles waits with wait_kind=agent_question (the wait of a
@@ -2470,36 +2776,204 @@ class Store:
         landed as completed by complete_human_job). Returns False when the job
         is no longer waiting (a duplicate submit / already cancelled).
         """
-        return await self._clear_waiting_agent_job(job_id)
+        return await self._clear_waiting_agent_job(
+            job_id,
+            turn_id=turn_id,
+            execution_index=execution_index,
+            request_id=request_id,
+            changed_at=changed_at,
+        )
 
-    async def _clear_waiting_agent_job(self, job_id: str) -> bool:
-        """Clear a pending agent question only while its job is waiting."""
-        cursor = await self._conn.execute(
+    async def answer_waiting_agent_job(
+        self,
+        job_id: str,
+        *,
+        turn_id: str,
+        session_id: str,
+        execution_index: int,
+        request_id: str,
+        message_id: str,
+        content_text: str,
+        changed_at: str,
+    ) -> int | None:
+        """Save a human answer and finish its wait in one transaction.
+
+        Returns the inserted message row identifier, or ``None`` when the job
+        is no longer waiting for this exact request.
+        """
+        async with self._atomic_write() as conn:
+            waiting_request_json = await self._matching_waiting_request_json(
+                conn,
+                job_id=job_id,
+                turn_id=turn_id,
+                request_id=request_id,
+            )
+            if waiting_request_json is None:
+                return None
+            applied = await self._clear_waiting_agent_job_row(
+                conn,
+                job_id=job_id,
+                turn_id=turn_id,
+                execution_index=execution_index,
+                request_id=request_id,
+                waiting_request_json=waiting_request_json,
+                changed_at=changed_at,
+            )
+            if not applied:
+                return None
+            return await self._insert_message_row(
+                conn,
+                turn_id=turn_id,
+                session_id=session_id,
+                message_id=message_id,
+                role="user",
+                origin="human",
+                content_blocks=[{"type": "text", "text": content_text}],
+                content_text=content_text,
+                started_at=changed_at,
+                ended_at=changed_at,
+                job_id=job_id,
+                request_id=request_id,
+            )
+
+    async def _clear_waiting_agent_job(
+        self,
+        job_id: str,
+        *,
+        turn_id: str,
+        execution_index: int,
+        request_id: str,
+        changed_at: str,
+    ) -> bool:
+        """Clear one agent question and its timing wait in one transaction."""
+        async with self._atomic_write() as conn:
+            waiting_request_json = await self._matching_waiting_request_json(
+                conn,
+                job_id=job_id,
+                turn_id=turn_id,
+                request_id=request_id,
+            )
+            if waiting_request_json is None:
+                return False
+            return await self._clear_waiting_agent_job_row(
+                conn,
+                job_id=job_id,
+                turn_id=turn_id,
+                execution_index=execution_index,
+                request_id=request_id,
+                waiting_request_json=waiting_request_json,
+                changed_at=changed_at,
+            )
+
+    async def _matching_waiting_request_json(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        job_id: str,
+        turn_id: str,
+        request_id: str,
+    ) -> str | None:
+        """Return the current wait document only when its request id matches."""
+        async with conn.execute(
+            "SELECT waiting_request_json FROM jobs"
+            " WHERE job_id = ? AND turn_id = ? AND status = 'waiting_human'"
+            " AND wait_kind = ?",
+            (job_id, turn_id, WAIT_KIND_AGENT_QUESTION),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None or not row[0]:
+            return None
+        try:
+            payload = json.loads(row[0])
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict) or payload.get("request_id") != request_id:
+            return None
+        return str(row[0])
+
+    async def _clear_waiting_agent_job_row(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        job_id: str,
+        turn_id: str,
+        execution_index: int,
+        request_id: str,
+        waiting_request_json: str,
+        changed_at: str,
+    ) -> bool:
+        """Clear a previously matched wait on the caller's transaction."""
+        cursor = await conn.execute(
             "UPDATE jobs SET status = 'running', wait_kind = NULL,"
             " waiting_request_json = NULL"
-            " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
-            (job_id, WAIT_KIND_AGENT_QUESTION),
+            " WHERE job_id = ? AND turn_id = ? AND status = 'waiting_human'"
+            " AND wait_kind = ? AND waiting_request_json = ?",
+            (job_id, turn_id, WAIT_KIND_AGENT_QUESTION, waiting_request_json),
         )
-        await self._commit()
-        return bool(cursor.rowcount)
+        if not cursor.rowcount:
+            return False
+        state = await self._load_timing_state(conn, turn_id)
+        finish_instance_wait(
+            state,
+            job_id=job_id,
+            execution_index=execution_index,
+            request_id=request_id,
+            at=changed_at,
+        )
+        await conn.execute(
+            "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",
+            (dump_timing_state(state), turn_id),
+        )
+        return True
 
-    async def enter_waiting_agent_job(self, job_id: str, *, waiting_request_json: str) -> bool:
+    async def enter_waiting_agent_job(
+        self,
+        job_id: str,
+        *,
+        turn_id: str,
+        execution_index: int,
+        request_id: str,
+        waiting_request_json: str,
+        changed_at: str,
+    ) -> bool:
         """The wait of an agent question: running -> waiting_human (a state guard).
 
         Only a job still running can enter the wait — when the agent has
         already closed by itself (the terminal state is written), it no longer
         enters the wait. Returns False when it did not enter the wait.
         """
-        cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'waiting_human', wait_kind = ?,"
-            " waiting_request_json = ?"
-            " WHERE job_id = ? AND status = 'running'",
-            (WAIT_KIND_AGENT_QUESTION, waiting_request_json, job_id),
-        )
-        await self._commit()
-        return bool(cursor.rowcount)
+        async with self._atomic_write() as conn:
+            cursor = await conn.execute(
+                "UPDATE jobs SET status = 'waiting_human', wait_kind = ?,"
+                " waiting_request_json = ?"
+                " WHERE job_id = ? AND turn_id = ? AND status = 'running'",
+                (WAIT_KIND_AGENT_QUESTION, waiting_request_json, job_id, turn_id),
+            )
+            applied = bool(cursor.rowcount)
+            if applied:
+                state = await self._load_timing_state(conn, turn_id)
+                start_instance_wait(
+                    state,
+                    job_id=job_id,
+                    execution_index=execution_index,
+                    request_id=request_id,
+                    at=changed_at,
+                )
+                await conn.execute(
+                    "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",
+                    (dump_timing_state(state), turn_id),
+                )
+        return applied
 
-    async def leave_waiting_agent_job(self, job_id: str) -> bool:
+    async def leave_waiting_agent_job(
+        self,
+        job_id: str,
+        *,
+        turn_id: str,
+        execution_index: int,
+        request_id: str,
+        changed_at: str,
+    ) -> bool:
         """No longer waiting for a human: waiting_human -> running (a state guard).
 
         Used defensively on the terminate decision path (a terminate step
@@ -2507,7 +2981,13 @@ class Store:
         question wait). Returns False when the job is no longer waiting
         (the agent has already closed by itself).
         """
-        return await self._clear_waiting_agent_job(job_id)
+        return await self._clear_waiting_agent_job(
+            job_id,
+            turn_id=turn_id,
+            execution_index=execution_index,
+            request_id=request_id,
+            changed_at=changed_at,
+        )
 
     async def list_job_messages(
         self, turn_id: str, job_id: str, *, role: str | None = None, origin: str | None = None
@@ -3194,7 +3674,12 @@ class Store:
         await self._commit()
         return True
 
-    async def insert_events_batch(self, rows: list[dict[str, Any]]) -> list[bool]:
+    async def insert_events_batch(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        execution_index: int | None = None,
+    ) -> list[bool]:
         """Batch deduplicated event write: multiple frames commit in one transaction; returns per-row first-write flags.
 
         The companion of the ingestion decoupling (internal/ingest.py): the read loop
@@ -3209,6 +3694,9 @@ class Store:
         if not rows:
             return []
         flags: list[bool] = []
+        timing_state: dict[str, Any] | None = None
+        timing_turn_id: str | None = None
+        timing_changed = False
         conn = self._conn
         # 与其他复合写一致：显式事务经 asyncio 串行（BEGIN/COMMIT 不嵌套），
         # 事务期间 _in_explicit_txn 挡住隐式 commit
@@ -3240,8 +3728,61 @@ class Store:
                             ),
                         )
                         flags.append(True)
+                        if execution_index is not None and row.get("job_id") is not None:
+                            payload = row.get("payload")
+                            data = (
+                                payload.get("data")
+                                if isinstance(payload, dict)
+                                and isinstance(payload.get("data"), dict)
+                                else {}
+                            )
+                            if row.get("event") == "tool_call":
+                                tool_call_id = data.get("tool_call_id")
+                                status = data.get("status")
+                                if (
+                                    isinstance(tool_call_id, str)
+                                    and tool_call_id
+                                    and status
+                                    in {
+                                        "in_progress",
+                                        "completed",
+                                        "failed",
+                                        "cancelled",
+                                        "declined",
+                                    }
+                                ):
+                                    row_turn_id = str(row["turn_id"])
+                                    if timing_turn_id is not None and timing_turn_id != row_turn_id:
+                                        raise ValueError(
+                                            "one event batch cannot update timing for multiple turns"
+                                        )
+                                    if timing_state is None:
+                                        timing_state = await self._load_timing_state(
+                                            conn, row_turn_id
+                                        )
+                                        timing_turn_id = row_turn_id
+                                    subagent = payload.get("subagent")
+                                    if not isinstance(subagent, str):
+                                        subagent = None
+                                    transition = (
+                                        start_tool if status == "in_progress" else finish_tool
+                                    )
+                                    transition(
+                                        timing_state,
+                                        job_id=str(row["job_id"]),
+                                        execution_index=execution_index,
+                                        subagent=subagent,
+                                        tool_call_id=tool_call_id,
+                                        at=str(row["timing_at"]),
+                                    )
+                                    timing_changed = True
                     except aiosqlite.IntegrityError:
                         flags.append(False)
+                if timing_changed and timing_state is not None and timing_turn_id is not None:
+                    await conn.execute(
+                        "UPDATE turns SET timing_state_json = ? WHERE turn_id = ?",
+                        (dump_timing_state(timing_state), timing_turn_id),
+                    )
                 await conn.execute("COMMIT")
             except BaseException:
                 await conn.execute("ROLLBACK")
@@ -3423,6 +3964,44 @@ class Store:
         concatenated (ended_at is refreshed by the new close), and the
         existing row id is returned.
         """
+        row_id = await self._insert_message_row(
+            self._conn,
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=message_id,
+            role=role,
+            origin=origin,
+            content_blocks=content_blocks,
+            content_text=content_text,
+            started_at=started_at,
+            subagent=subagent,
+            synthetic=synthetic,
+            ended_at=ended_at,
+            job_id=job_id,
+            request_id=request_id,
+        )
+        await self._commit()
+        return row_id
+
+    async def _insert_message_row(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        turn_id: str,
+        session_id: str,
+        message_id: str,
+        role: str,
+        origin: str,
+        content_blocks: list[dict],
+        content_text: str,
+        started_at: str,
+        subagent: str | None = None,
+        synthetic: bool = False,
+        ended_at: str | None = None,
+        job_id: str | None = None,
+        request_id: str | None = None,
+    ) -> int:
+        """Insert or merge one message row on the caller's connection."""
         params = (
             turn_id,
             session_id,
@@ -3439,16 +4018,15 @@ class Store:
             request_id,
         )
         try:
-            cursor = await self._conn.execute(
+            cursor = await conn.execute(
                 "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
                 " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id,"
                 " request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params,
             )
-            await self._commit()
             return int(cursor.lastrowid or 0)
         except aiosqlite.IntegrityError:
-            async with self._conn.execute(
+            async with conn.execute(
                 "SELECT id, content_json, content_text FROM messages"
                 " WHERE turn_id = ? AND message_id = ? AND role = ?"
                 " AND ifnull(subagent, '') = ifnull(?, '')"
@@ -3460,7 +4038,7 @@ class Store:
                 raise
             existing_blocks = json.loads(row[1]) if row[1] else []
             existing_text = row[2] or ""
-            await self._conn.execute(
+            await conn.execute(
                 "UPDATE messages SET content_json = ?, content_text = ?,"
                 " ended_at = COALESCE(?, ended_at), request_id = COALESCE(?, request_id)"
                 " WHERE id = ?",
@@ -3472,7 +4050,6 @@ class Store:
                     int(row[0]),
                 ),
             )
-            await self._commit()
             return int(row[0])
 
     async def get_message(self, row_id: int) -> dict[str, Any] | None:
@@ -3511,34 +4088,71 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows], total
 
-    # ---- usage statistics (W7 / T8: the data source of GET /api/stats; the aggregation is computed in api/stats.py) ----
+    # ---- statistics data read by GET /api/stats; api/stats.py computes the response ----
 
     async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
-        """Turn rows for statistics (created_at >= since, for the 30-day window cap): only four columns are taken.
+        """Return live and archived task rows needed by statistics.
 
-        Reads live turns UNION ALL the archive of deleted sessions (deleting a
-        session keeps its stats contribution, schema v10). Only the four
-        columns needed for statistics are taken; the window filtering is done
-        on the SQL side, and the grouping and summing are done on the Python
-        side (not relying on SQLite's JSON functions).
+        Live provider usage is derived from jobs because a task may use more
+        than one provider. Archived tasks read the provider summary saved when
+        their session was deleted.
         """
         async with self._conn.execute(
-            "SELECT created_at, status, provider, usage_json FROM ("
-            " SELECT created_at, status, provider, usage_json FROM turns"
+            "SELECT 0, t.turn_id, t.created_at, t.status, t.provider, t.usage_json,"
+            " t.timing_json, NULL, j.job_id, j.kind, j.step_type, j.provider,"
+            " j.usage_json FROM turns t LEFT JOIN jobs j ON j.turn_id = t.turn_id"
+            " WHERE t.created_at >= ?"
             " UNION ALL"
-            " SELECT created_at, status, provider, usage_json FROM stats_turns_archive"
-            ") WHERE created_at >= ?",
-            (since,),
+            " SELECT 1, CAST(a.rowid AS TEXT), a.created_at, a.status, a.provider,"
+            " a.usage_json, a.timing_json, a.provider_usage_json, NULL, NULL, NULL,"
+            " NULL, NULL FROM stats_turns_archive a WHERE a.created_at >= ?",
+            (since, since),
         ) as cursor:
-            return [
-                {
-                    "created_at": row[0],
-                    "status": row[1],
-                    "provider": row[2],
-                    "usage_json": row[3],
-                }
-                for row in await cursor.fetchall()
-            ]
+            live_rows: dict[str, dict[str, Any]] = {}
+            jobs_by_turn: dict[str, list[dict[str, Any]]] = {}
+            archived_rows: list[dict[str, Any]] = []
+            for row in await cursor.fetchall():
+                if row[0]:
+                    archived_rows.append(
+                        {
+                            "created_at": row[2],
+                            "status": row[3],
+                            "provider": row[4],
+                            "usage_json": row[5],
+                            "timing_json": row[6],
+                            "provider_usage_json": row[7],
+                        }
+                    )
+                    continue
+                turn_id = str(row[1])
+                live_rows.setdefault(
+                    turn_id,
+                    {
+                        "created_at": row[2],
+                        "status": row[3],
+                        "provider": row[4],
+                        "usage_json": row[5],
+                        "timing_json": row[6],
+                    },
+                )
+                if row[8] is not None:
+                    jobs_by_turn.setdefault(turn_id, []).append(
+                        {
+                            "job_id": row[8],
+                            "kind": row[9],
+                            "step_type": row[10],
+                            "provider": row[11],
+                            "usage_json": row[12],
+                        }
+                    )
+
+        for turn_id, row in live_rows.items():
+            row["provider_usage_json"] = json.dumps(
+                list(summarize_saved_provider_usage(jobs_by_turn.get(turn_id, []))),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        return [*live_rows.values(), *archived_rows]
 
     async def stats_job_rows(self, since: str) -> list[dict[str, Any]]:
         """Job rows for statistics (created_at >= since, for the 7-day window): only the kind / created_at columns are taken.

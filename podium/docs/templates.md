@@ -320,6 +320,41 @@ formatter job 计入合计，同步骤重入排队）：
   判 false 回 `watch` 的规则声明 `reset` 且 `limit` ≥ 2 时恒判 false 提示
   （Issue #158）；从 entry 不可达的步骤同样提示。
 
+#### 4.3.1 并行分支与人工等待的统计计时
+
+本节只说明 Statistics 如何记录已结束 turn 的耗时；不改变上述分支调度、
+`join` 、取消、路由或超时规则。只有 `timing_json.status=complete` 时，
+`agent_ms`、`tool_ms` 和 `human_ms` 才是数值并可用于完整统计；
+`incomplete` 或 `interrupted` 时三项均为 `null`，不纳入完整耗时分布。
+
+- `wall_ms` 是 turn 从开始执行到进入终态的实际经过时间，包含 agent、
+  工具调用、格式化、重试、子模板、人工等待和调度时间。并行 job 的
+  持续时间不相加；例如两个分支同时运行 10 秒，只为 `wall_ms` 贡献
+  10 秒。旧执行详情中的 `duration_ms` 沿用原有定义，可能累加多个 job 的
+  耗时，因此与 `wall_ms` 的定义不同，Statistics 不用它作为任务实际经过时间。
+- turn 执行中的每段时间只记入 `agent_ms`、`tool_ms` 或 `human_ms`
+  之一。多个分支并行时，按以下顺序判定：只要有分支正在执行 agent，
+  该段记为 `agent_ms`；否则，只要有工具调用正在执行，该段记为
+  `tool_ms`；只有在没有 agent 或工具继续执行、turn 确实在等待人工输入
+  时，才记为 `human_ms`。剩余的启动、调度和结束处理时间记为
+  `agent_ms`。当 `timing_json.status=complete` 时，
+  `agent_ms + tool_ms + human_ms = wall_ms`。
+- `human_ms` 同时包含模板声明的 `human` 步骤等待和
+  `on_human_request: "pause"` 产生的阻塞等待。同一 agent 请求人工应答时，
+  人工等待优先于该请求的工具外层，不同时累加 `tool_ms`。非阻塞通知不计入
+  `human_ms`。agent 退出后仍未解决的阻塞请求保存为 `detached_waits`；
+  即使此时没有活动的 agent 执行实例，只要没有其他分支正在执行 agent 或工具，
+  该请求从 agent 退出到应答成功写入、请求关闭或 turn 结束之间仍记为
+  `human_ms`。
+- 示例：A 分支在 0–20 秒等待人工输入，B 分支在 0–10 秒执行 agent、
+  10–15 秒执行工具调用，最后 5 秒只剩 A 等待。统计结果是
+  `wall_ms=20000`、`agent_ms=10000`、`tool_ms=5000`、`human_ms=5000`，
+  而不是把 A 与 B 的时间相加。
+- 统计计时与模板超时预算相互独立。所有执行分支都停在已声明的
+  `human` 步骤时，模板总时长计时仍按 §7.1 暂停；但人工实际等待的时间
+  仍计入该 turn 结束后的 `wall_ms` 和 `human_ms`。agent 发起的人工请求仍按
+  §8.3 的超时规则执行。
+
 保留字：`"end"` / `"failed"` 不允许作为步骤名（failed 为兼容旧数据保留拒
 收）；`main` / `_main` 是对话槽位保留名；步骤名以 `__formatter` 结尾被拒。
 

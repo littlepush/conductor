@@ -412,30 +412,30 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
 
 async function verifyStatisticsPage(page) {
   const layout = await page.evaluate(() => {
-    const groups = document.querySelector('[aria-label="Token categories by provider"] [class*="providerGroups"]');
-    const main = groups?.closest("main");
+    const rows = document.querySelector('[aria-label="Provider usage"] [class*="providerRows"]');
+    const main = rows?.closest("main");
     const scrollers = main?.querySelectorAll(".overlay-scroll");
     const scroller = scrollers?.[0];
-    if (!scroller || !groups) return null;
+    if (!scroller || !rows) return null;
     return {
       scrollContainers: scrollers.length,
       outerScrollable: scroller.scrollHeight > scroller.clientHeight,
       nativeScrollbar: getComputedStyle(scroller).scrollbarWidth,
-      innerOverflow: getComputedStyle(groups).overflowY,
+      innerOverflow: getComputedStyle(rows).overflowY,
       horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
   if (!layout || layout.scrollContainers !== 1 || !layout.outerScrollable || layout.nativeScrollbar !== "none" || layout.innerOverflow === "auto" || layout.horizontalOverflow) {
     throw new Error(`S3.7: invalid scroll layout ${JSON.stringify(layout)}`);
   }
-  if (await page.locator('[aria-label="Token categories by provider"] [class*="providerHead"]').count() !== 4) {
+  if (await page.locator('[aria-label="Provider usage"] [class*="providerDetails"]').count() !== 4) {
     throw new Error("S3.7: four providers were not rendered");
   }
-  const numericValuesFit = await page.locator('[aria-label="Token categories by provider"] [class*="typeRow"] strong').evaluateAll((values) =>
+  const numericValuesFit = await page.locator('[aria-label="Provider usage"] [class*="providerDetails"] summary strong').evaluateAll((values) =>
     values.every((value) => value.scrollWidth <= value.clientWidth),
   );
   if (!numericValuesFit) throw new Error("S3.7: a provider token value is clipped");
-  const scroller = page.locator('[aria-label="Token categories by provider"]').locator('xpath=ancestor::main').locator('.overlay-scroll');
+  const scroller = page.locator('[aria-label="Provider usage"]').locator('xpath=ancestor::main').locator('.overlay-scroll');
   const widthBefore = await scroller.evaluate((element) => element.clientWidth);
   const thumb = scroller.locator('xpath=following-sibling::*[1]');
   const scrollerBox = await scroller.boundingBox();
@@ -452,7 +452,7 @@ async function verifyStatisticsPage(page) {
   const drag = await scroller.evaluate((element) => ({ top: element.scrollTop, width: element.clientWidth }));
   if (drag.top <= 0 || drag.width !== widthBefore) throw new Error(`S3.7: overlay thumb drag failed ${JSON.stringify(drag)}`);
   await page.getByRole("tab", { name: "30d" }).click();
-  if (await page.getByText("20.9B").count() === 0 || await page.locator('[class*="trendColumn"]').count() !== 30) {
+  if (await page.getByText("5.42M").count() === 0 || await page.locator('[aria-label="Token trend"] [class*="chartColumn"]').count() !== 30) {
     throw new Error("S3.7: the 30-day data did not render");
   }
   await page.getByLabel("Trend grouping").selectOption("rolling");

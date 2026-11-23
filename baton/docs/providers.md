@@ -887,6 +887,35 @@ plan 静态帧不出事件；未识别 item 类型整体进 rawInput（action �
 cursor 的 _toolBody 惯例）；turn 归属按通知的 turnId 校验，异 turn 的事件与
 终态帧丢弃。
 
+### 用量累计与 v2 映射
+
+Codex 的 `thread/tokenUsage/updated.tokenUsage.total` 是 thread 累计快照，不能把
+每条通知的 `last` 直接相加。baton 按 thread 和当前原生 turn 保存起点与最新快照：
+
+1. 新 thread 以六个原生累计字段全 0 为起点。恢复 thread 时，只接受
+   `thread/resume` 之后、`turn/start` 之前、thread ID 匹配的完整 `total`；多条
+   通知取最新一条。
+2. 若恢复时未收到起点，首条明确带当前 turn ID 的通知可以用 `total − last`
+   还原起点；没有当前 turn 归属时写 `usage_error=missing_baseline`。
+3. 当前原生 turn 的用量始终是“最新完整 `total` − 起点”。相同快照再次到达时
+   结果不变；累计字段比此前快照小则写 `counter_reset`，字段不完整或关系不成立
+   则写 `inconsistent_usage`。只有完整 `last` 而没有 `total` 时写 `partial` 和
+   `missing_baseline`，不生成 `total_tokens`。
+4. Codex 原生 `inputTokens` 包含 `cachedInputTokens` 与
+   `cacheWriteInputTokens`，原生 `outputTokens` 包含 `reasoningOutputTokens`。
+   v2 映射为：`input_tokens = inputTokens − cachedInputTokens −
+   cacheWriteInputTokens`，`output_tokens = outputTokens −
+   reasoningOutputTokens`，缓存读、缓存写和推理输出分别取对应原生字段。
+5. 一次 baton 报告因人工接续包含多次原生 turn 时，只把五类 token 和数值型
+   `cost` 逐轮相加；`usage_schema_version` 保持 2，`used` / `size` 取末轮，
+   `usage_status` / `usage_error` 按各轮完整性生成。重复 `turn_finished` 不会再次
+   增加用量。
+
+示例：原生 `inputTokens=1000`、`cachedInputTokens=800`、
+`cacheWriteInputTokens=100`、`outputTokens=200`、
+`reasoningOutputTokens=50` 时，v2 结果为 input=100、cache read=800、cache
+write=100、output=150、reasoning=50、`total_tokens=1200`，不是 2150。
+
 子代理归属（首期，待补验）：`subAgentActivity` item 带 agentPath /
 agentThreadId（登记标签，不出卡——活动流不是工具调用）；
 `collabAgentToolCall` 出 other 卡并经 `_meta["codex/child-agent"]` +
@@ -944,8 +973,8 @@ CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通�
   续发（thread 持久，无须结束或重建会话——真机实测模型带着完整历史
   回复「收到，选 A。」）；terminate 与等待期取消 → 合成
   turn_finished(cancelled) 收尾（无反向请求可回 -32001）。轮边界不上报
-  turn_finished，上层只见一个 turn（协议 §7.1.7 的 codex 版）；usage
-  各轮原生增量逐键相加（used / size 取末轮 usage_update）。已知边界：
+  turn_finished，上层只见一个 turn（协议 §7.1.7 的 codex 版）；各轮先按上文规则
+  转为 v2 五类 token，再显式相加（used / size 取末轮 usage_update）。已知边界：
   挂起中的阻塞式提问与异步提问同时到达的极端组合，异步侧让位（记
   日志忽略）——阻塞式为主路径；
 - 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
@@ -1300,10 +1329,9 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 
 ## 实测记录：turn 用量上报（2026-10-26）
 
-`turn_finished.usage` 的数据来源实测（协议键形
-`{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
-"cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
-"cost"?}`，只加键不删键；逐版本分行，见 report-protocol-v1.md §5.2）。原始
+`turn_finished.usage` 的数据来源实测（规范化对象使用
+`usage_schema_version=2`，并带 `total_tokens`、`usage_status`、`usage_error`；
+五类 token 与可选的 `used` / `size` / `cost` 见 report-protocol-v1.md §5.2）。原始
 抓包在 `$HOME/.agents/tmp/t7/`（不入版本库）。测试 prompt 均为一句短回复
 （"Reply with exactly one word: OK"），不触发工具调用。
 
@@ -1432,24 +1460,22 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 
 - 无 agent 会话，`turn_finished.usage` 恒为 `null`（维持既有行为）。
 
-### codex 0.167.0-alpha.4.1（macOS，ChatGPT.app 内嵌版，2026-11-13 实测）
+### codex 0.167.0-alpha.4.1（macOS，ChatGPT.app 内嵌版，2026-11-13 实测；2026-11-24 口径修正）
 
-- turn 终态通知 `turn/completed` 的 `turn.tokenUsage` 实测为 `null`——计费级
-  用量取自 turn 期间的 `thread/tokenUsage/updated` 通知：`tokenUsage.last`
-  是**单次模型调用的增量**（不是累计汇总），baton 在 turn 内逐条累加；
-  `tokenUsage.total` 是会话累计（`used` 取它的 `totalTokens`）；
-- 键形 `TokenUsageBreakdown`：`inputTokens` / `outputTokens` /
+- turn 终态通知 `turn/completed` 的 `turn.tokenUsage` 实测为 `null`，计费用量取自
+  `thread/tokenUsage/updated`。`tokenUsage.total` 是 thread 累计快照；同一快照
+  可能因非新增用量的状态变化再次通知，因此不能逐条累加 `tokenUsage.last`。
+  baton 使用最新完整 `total` 减 turn 起点，规则见上文「用量累计与 v2 映射」；
+- 原生 `TokenUsageBreakdown` 包含 `inputTokens` / `outputTokens` /
   `cachedInputTokens` / `cacheWriteInputTokens` / `reasoningOutputTokens` /
-  `totalTokens`。**口径实证（总量等式）**：样本 `totalTokens 20951 =
-  inputTokens 20883 + outputTokens 68 + reasoningOutputTokens 0`，而
-  `cachedInputTokens 13440` 不进总量等式——证明 `inputTokens` **不含**
-  缓存读取（与 opencode / cursor 同口径、与 zcode 相反），五分类全部直接
-  映射，不需做减法；`reasoningOutputTokens` 与 `outputTokens` 的包含关系
-  样本无法判定（样本值为 0），按不相交直接映射，升级版本时以总量等式复核；
-- 通知另带 `modelContextWindow`（上下文窗口大小）→ `size`；无费用数据，
-  `cost` 不出键；
-- build_turn_usage 键表已认 codex 真机键名（`cachedInputTokens` /
-  `cacheWriteInputTokens` / `reasoningOutputTokens`）。
+  `totalTokens`。Codex 定义中缓存读取和缓存写入是 input 的子集，推理输出是
+  output 的子集；此前根据单个样本把它们解释为互不相交，导致缓存读取和推理
+  输出被再次加入总量。v2 在快照求差后做减法，再写五类互斥字段；
+- 完整原生快照必须满足 `totalTokens = inputTokens + outputTokens`、缓存读与缓存写
+  之和不大于 input、推理输出不大于 output。旧版本缺少
+  `cacheWriteInputTokens` 时按该版本已知不支持写 0；其他缺失字段不补 0；
+- 通知另带 `modelContextWindow`（上下文窗口大小）写入 `size`，累计
+  `total.totalTokens` 写入 `used`；无费用数据，`cost` 不出键。
 
 ### codex 0.169.0-alpha.11.1（macOS，ChatGPT.app 内嵌版，2026-11-13 实测）
 
@@ -1489,10 +1515,13 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 | kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther / output；2026-11-06 起缓存写入不再并入 input，见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 同一路径的 inputCacheRead 累加 | 同一路径的 inputCacheCreation 累加 | 无数据（遥测无此字段，缺键） | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
 | zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens − usage.cacheReadTokens` / `usage.outputTokens − usage.reasoningTokens` | `turn.completed` 的 `usage.cacheReadTokens` | `turn.completed` 的 `usage.cacheWriteTokens` | `turn.completed` 的 `usage.reasoningTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
 | cursor 2026.11.05-86047df | print 通道 result 事件的 `usage.inputTokens` / `usage.outputTokens`（inputTokens 原生不含缓存读，直接映射不需减法） | 同一 `usage.cacheReadTokens`（无 d 键名，`build_turn_usage` 键表已认） | 同一 `usage.cacheWriteTokens` | 同一 `usage.reasoningTokens` | 无数据（print 通道无 usage_update 通知，不出键） | 无数据（不出键） |
-| codex 0.167.0-alpha.4.1 | turn 内 `thread/tokenUsage/updated` 的 `last.inputTokens` / `last.outputTokens` 逐条累加（inputTokens 原生不含缓存读，总量等式可证，直接映射） | 同一 `last.cachedInputTokens` 累加 | 同一 `last.cacheWriteInputTokens` 累加 | 同一 `last.reasoningOutputTokens` 累加（与 outputTokens 包含关系待复核，按不相交映射） | 最后一条通知的 `total.totalTokens` / `modelContextWindow` | 无数据（不出键） |
+| codex 0.167.0-alpha.4.1 | 最新累计 `total` 减 turn 起点后，`inputTokens − cachedInputTokens − cacheWriteInputTokens` / `outputTokens − reasoningOutputTokens` | 同一差值的 `cachedInputTokens` | 同一差值的 `cacheWriteInputTokens`（旧版本缺字段时按已知不支持值 0） | 同一差值的 `reasoningOutputTokens` | 最新通知的累计 `total.totalTokens` / `modelContextWindow` | 无数据（不出键） |
 | exec 模式 | — | — | — | — | — | —（整体 `null`） |
 
-通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供
-的数据如实缺键，不虚构。时序边界：`used` / `size` / `cost` 取本 turn prompt
-应答（或 zcode 的 turn 终态事件）到达前最后一条 `usage_update`，晚于该时点
-到达的不计入 `turn_finished.usage`（协议文档 §5.2 已升级为协议承诺）。
+通用规则：v2 的 `complete` 带齐五类，且 `total_tokens` 等于五类之和；`partial`
+只写可信分项，原生总量可信时可同时保留为 `total_tokens`，无法确定原生总量时
+才写 null；`unavailable` 不写 token 分项且 `total_tokens` 为 null。缺失值不按 0
+处理。没有 agent 用量来源时 `usage` 可以整体为 `null`。
+时序边界：`used` / `size` / `cost` 取本 turn prompt 应答（或 zcode 的 turn
+终态事件）到达前最后一条 `usage_update`，晚于该时点到达的不计入
+`turn_finished.usage`（协议文档 §5.2 已升级为协议承诺）。

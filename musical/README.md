@@ -122,11 +122,55 @@ musical/
 | `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验 / POST `/api/templates/save` 原子保存正文与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话；Auto reply（Issue #276）在 Basic 填 Max reply count 与回复文本，转移固定为 `auto_reply = true / false` 两条单条件规则（协议见 [templates.md §4.4.4](../podium/docs/templates.md)） |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头；Issue #184 起全量接口为 podium 缓存拼装——REFRESH 异步强刷（立即返回旧值、按钮进入 COLLECTING… 状态、`metadata_updated` 帧驱动逐 provider 更新、collecting 名单清空后恢复），查询键与 Composer 同用 metadata 键随帧自动重拉） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
-| `#/settings/statistics` | 设置 - 统计（S3.7：7/30 天 token 总量、provider 占比与分类、每日趋势及 turn 结果） |
+| `#/settings/statistics` | 设置 - 统计（S3.7：四张摘要卡、token 与任务耗时两行主图、provider 单行明细和 Activity；支持 7/30 天、provider 与耗时分布切换） |
 | `#/settings/extensions` | 设置 - 扩展配置（S3.8：同步状态条 + AGENTS.md 编辑 + MCP 服务器（值页签组抽屉）+ Skills 四区，界面全英文；写成功自动触发同步，页面轮询 GET /api/sync） |
 | `#/settings/debug` | 设置 - Debug（S3.9：Web 界面静态目录临时切换——当前目录、目录输入与候选、SAVE / RESET、只读启动目录；work item #271，仅桌面、仅对本机 podium 生效，移动端无入口） |
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6`、`#/_dev/page/s3-9` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
+
+### Settings → Statistics 页（S3.7，work item #292）
+
+Statistics 通过 `GET /api/stats?daily_days=7|30` 一次取得当前服务器的 Token、任务耗时和
+Activity 数据。页面包含 Total tokens、Tasks、Median task time、P95 task time 四张摘要卡，
+以及 Token trend、Time breakdown、Task time trend、Duration distribution、Provider usage 和
+Activity。Token 趋势可按 provider 筛选；30 天的全 provider 趋势可切换 Daily / Last 7 days；
+耗时分布可切换 Total / Tool / Human / Agent。趋势图与 Activity 共享选中日期，Time breakdown
+与 Task time trend 共享选中的耗时类型。图表支持鼠标、键盘和触屏操作，并提供可展开的数据表。
+
+页面可见且服务器在线时每 30 秒重新获取数据；切到后台后暂停，回到前台立即重新获取。手动
+Refresh 使用同一查询。同一服务器和日期范围更新失败时保留原数据并显示 Retry；切换服务器或
+7d / 30d 后不会继续显示上一个查询的数据。
+
+统计范围有以下限制：
+
+- Token 总量只使用 `usage_schema_version=2` 且 `usage_status=complete` 的任务。五类数据互不
+  重叠：Input 是不含缓存读取和缓存写入的输入，Output 不含 Reasoning；`total = input +
+  cache_read + cache_write + output + reasoning_output`。这避免把 Cache read 再计入 Input。
+- `coverage.reported_turns`、`partial_turns`、`unavailable_turns`、`unverified_turns` 四类数量
+  之和等于窗口任务数。partial、unavailable 和 unverified 不进入 Token 总量与图表；完整上报
+  的零值任务计入 reported。旧记录不会在读取时除二或猜测缺失字段，因此历史窗口可能显示
+  `No verified usage` 或较低的完整数据比例。
+- provider 明细按实际执行的 job provider 统计。同一任务使用多个 provider 时，各 provider 的
+  `reported_turns` 相加可以大于全局任务数，不能用它们计算全局完整数据比例。
+- 任务耗时只使用已经结束且 `timing.status=complete` 的任务。Agent、Tool、Human 三段互不
+  重叠且合计等于任务经过时间；incomplete、interrupted、unreported 和仍在运行的任务只计入
+  `timing.coverage`，不进入摘要、趋势和分布。并行执行按任务实际经过时间分类，不把并行 job
+  的耗时直接相加。
+- 7 天和 30 天均按任务开始日归入 UTC 自然日；跨日任务的全部 Token 和耗时仍归入开始日。
+  Sessions 是请求时的当前快照，不是所选窗口内的历史平均值。精确字段定义见
+  [podium API §14](../podium/docs/api.md)。
+
+视觉检查使用本次重新导出的定稿图：
+
+| 文件 | 用途与当前检查状态 |
+| --- | --- |
+| [`S3.7-settings-statistics.png`](../designs/web/screens/S3.7-settings-statistics.png) | 1440 × 1100 的 7 天完整页面，也是新的 `S3.7` 像素对比目标。`visual/manifest.mjs` 已引用此文件，但尚未指定 1440 × 1100 视口，当前仍按 1440 × 900 截图，运行时会因图片尺寸不同而失败；该目标还保留旧版统计图的 `deviation: 0.05`，因此当前自动结果不能作为新定稿图的通过证明。1440 × 900 首屏仍需在浏览器检查中显示四张摘要卡和第一行主图。 |
+| [`S3.7.1-statistics-states.png`](../designs/web/screens/S3.7.1-statistics-states.png) | 4950 × 2300 的状态定稿图，包含 normal、30-day、narrow、no-data、low-coverage、refresh-failed 和 provider-expanded；这是各状态浏览器视觉检查的对照图，目前不是 `visual/manifest.mjs` 中单独截图的自动目标。 |
+
+两张图都替换了旧 Statistics 设计。后续像素对比和浏览器检查必须以这两张新图为准；旧图的差异
+比例不能作为新设计的通过依据，也不能通过提高允许差异比例来代替修正实现或重新导出定稿图。
+在自动目标改为 1440 × 1100 并依据新定稿图重新测量允许差异比例之前，`S3.7` 的自动像素对比
+状态明确为待更新，不得记录为通过。
 
 ### Settings → Debug 页（S3.9，work item #271）
 

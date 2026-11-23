@@ -418,16 +418,23 @@ const FIXTURE_S1_SESSIONS: Record<
 function dailyEntries(
   days: number,
   counts7: number[],
+  total: number,
 ): StatsResponse["daily_turns"] {
-  // 窗口按 UTC 日期升序填满；7 天窗口用设计稿示例值，30 天窗口头部同 7 天，
-  // 其余日期补确定性小数值（复现 7d/30d 切换的形态差异）
-  const start = Date.UTC(2026, 10, 14 - days); // 7 天窗口为 11-07 至 11-13，避免截图受当天 UTC 日期影响
-  return Array.from({ length: days }, (_, index) => {
+  const start = Date.UTC(2026, 10, 25 - days);
+  const weights = Array.from({ length: days }, (_, index) =>
+    days === 7 ? counts7[index] : 20 + ((index * 11) % 19),
+  );
+  const weightTotal = weights.reduce((sum, value) => sum + value, 0);
+  let assigned = 0;
+  return weights.map((weight, index) => {
     const date = new Date(start + index * 86_400_000)
       .toISOString()
       .slice(0, 10);
     const count =
-      index < counts7.length ? (counts7[index] ?? 0) : (index * 7) % 28;
+      index === days - 1
+        ? total - assigned
+        : Math.round((total * weight) / weightTotal);
+    assigned += count;
     return { date, count };
   });
 }
@@ -438,12 +445,12 @@ const FIXTURE_STATS_BY_WINDOW: Record<
   Pick<StatsResponse, "turns" | "jobs">
 > = {
   "7": {
-    turns: { count: 406, prev_count: 344, delta_pct: 18.0 },
-    jobs: { count: 436, formatter_count: 41 },
+    turns: { count: 286, prev_count: 260, delta_pct: 10.0 },
+    jobs: { count: 318, formatter_count: 0 },
   },
   "30": {
-    turns: { count: 1640, prev_count: 1480, delta_pct: 10.8 },
-    jobs: { count: 1521, formatter_count: 133 },
+    turns: { count: 842, prev_count: 760, delta_pct: 10.8 },
+    jobs: { count: 874, formatter_count: 0 },
   },
 };
 
@@ -455,51 +462,51 @@ const WINDOWED_STATS: Record<
 > = {
   "7": {
     tokens: {
-      input: 1500000000,
-      output: 1100000000,
-      cache_read: 1800000000,
-      cache_write: 350000000,
-      reasoning_output: 150000000,
-      total: 4900000000,
+      input: 740000,
+      output: 250000,
+      cache_read: 580000,
+      cache_write: 150000,
+      reasoning_output: 120000,
+      total: 1840000,
       available: true,
     },
     provider_share: [
-      { provider: "openai", tokens: 2058000000, pct: 42 },
-      { provider: "anthropic", tokens: 1519000000, pct: 31 },
-      { provider: "google", tokens: 882000000, pct: 18 },
-      { provider: "other", tokens: 441000000, pct: 9 },
+      { provider: "OpenAI", tokens: 1200000, pct: 65 },
+      { provider: "Anthropic", tokens: 420000, pct: 23 },
+      { provider: "Gemini", tokens: 160000, pct: 9 },
+      { provider: "Other", tokens: 60000, pct: 3 },
     ],
     outcomes: [
-      { status: "completed", count: 96, pct: 90 },
-      { status: "failed", count: 6, pct: 6 },
-      { status: "cancelled", count: 5, pct: 4 },
+      { status: "completed", count: 212, pct: 74 },
+      { status: "failed", count: 48, pct: 17 },
+      { status: "cancelled", count: 26, pct: 9 },
     ],
   },
   "30": {
     tokens: {
-      input: 6400000000,
-      output: 4700000000,
-      cache_read: 7700000000,
-      cache_write: 1500000000,
-      reasoning_output: 600000000,
-      total: 20900000000,
+      input: 2180000,
+      output: 740000,
+      cache_read: 1710000,
+      cache_write: 440000,
+      reasoning_output: 350000,
+      total: 5420000,
       available: true,
     },
     provider_share: [
-      { provider: "openai", tokens: 8778000000, pct: 42 },
-      { provider: "anthropic", tokens: 6479000000, pct: 31 },
-      { provider: "google", tokens: 3762000000, pct: 18 },
-      { provider: "other", tokens: 1881000000, pct: 9 },
+      { provider: "OpenAI", tokens: 3540000, pct: 65 },
+      { provider: "Anthropic", tokens: 1240000, pct: 23 },
+      { provider: "Gemini", tokens: 470000, pct: 9 },
+      { provider: "Other", tokens: 170000, pct: 3 },
     ],
     outcomes: [
-      { status: "completed", count: 389, pct: 90 },
-      { status: "failed", count: 25, pct: 6 },
-      { status: "cancelled", count: 18, pct: 4 },
+      { status: "completed", count: 624, pct: 74 },
+      { status: "failed", count: 140, pct: 17 },
+      { status: "cancelled", count: 78, pct: 9 },
     ],
   },
 };
 
-const DESIGN_DAILY_COUNTS = [42, 58, 70, 47, 61, 69, 59];
+const DESIGN_DAILY_COUNTS = [32, 41, 35, 52, 39, 48, 39];
 
 // sessions 是当前时点快照（api.md §14），两版共用
 const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {
@@ -588,16 +595,110 @@ function withChartData(stats: StatsResponse): StatsResponse {
     total: 0,
     reported_turns: 0,
   }));
+  const timingCount = stats.turns.count;
+  const wallMs = stats.daily_turns.length === 7 ? 115_200_000 : 340_000_000;
+  const agentMs = stats.daily_turns.length === 7 ? 69_600_000 : Math.round(wallMs * 0.604);
+  const toolMs = stats.daily_turns.length === 7 ? 29_100_000 : Math.round(wallMs * 0.253);
+  const humanMs = wallMs - agentMs - toolMs;
+  const p50WallMs = stats.daily_turns.length === 7 ? 154_000 : 161_000;
+  const p95WallMs = stats.daily_turns.length === 7 ? 492_000 : 543_000;
+  const assignedTiming = { wall: 0, agent: 0, tool: 0, human: 0 };
+  const timingDaily = stats.daily_turns.map((day, index) => {
+    const last = index === stats.daily_turns.length - 1;
+    const share = day.count / timingCount;
+    const dailyWall = last ? wallMs - assignedTiming.wall : Math.round(wallMs * share);
+    const dailyAgent = last ? agentMs - assignedTiming.agent : Math.round(agentMs * share);
+    const dailyTool = last ? toolMs - assignedTiming.tool : Math.round(toolMs * share);
+    const dailyHuman = last ? humanMs - assignedTiming.human : dailyWall - dailyAgent - dailyTool;
+    assignedTiming.wall += dailyWall;
+    assignedTiming.agent += dailyAgent;
+    assignedTiming.tool += dailyTool;
+    assignedTiming.human += dailyHuman;
+    const mean = day.count ? dailyWall / day.count : null;
+    return {
+      date: day.date,
+      ended_turns: day.count,
+      unreported_turns: 0,
+      incomplete_turns: 0,
+      interrupted_turns: 0,
+      summary: {
+        count: day.count,
+        wall_ms: dailyWall,
+        agent_ms: dailyAgent,
+        tool_ms: dailyTool,
+        human_ms: dailyHuman,
+        mean_wall_ms: mean,
+        p50_wall_ms: mean === null ? null : Math.round(p50WallMs * (0.9 + (index % 3) * 0.05)),
+        p95_wall_ms: mean === null ? null : Math.round(p95WallMs * (0.85 + (index % 3) * 0.075)),
+      },
+    };
+  });
+  const histogramBins = [0.07, 0.12, 0.17, 0.22, 0.19, 0.15];
+  const makeHistogram = (metric: "wall" | "tool" | "human" | "agent", zeroCount: number) => {
+    let assigned = zeroCount;
+    const counts = histogramBins.map((share, index) => {
+      if (index === histogramBins.length - 1) return timingCount - assigned;
+      const count = Math.round((timingCount - zeroCount) * share);
+      assigned += count;
+      return count;
+    });
+    return {
+      metric,
+      count: timingCount,
+      zero_count: zeroCount,
+      p50_ms: metric === "wall" ? p50WallMs : Math.round(p50WallMs / 3),
+      p95_ms: metric === "wall" ? p95WallMs : Math.round(p95WallMs / 3),
+      bins: [
+        { lower_ms: 1, upper_ms: 1_000, count: counts[0] },
+        { lower_ms: 1_000, upper_ms: 10_000, count: counts[1] },
+        { lower_ms: 10_000, upper_ms: 60_000, count: counts[2] },
+        { lower_ms: 60_000, upper_ms: 300_000, count: counts[3] },
+        { lower_ms: 300_000, upper_ms: 900_000, count: counts[4] },
+        { lower_ms: 900_000, upper_ms: 3_600_000, count: counts[5] },
+        { lower_ms: 3_600_000, upper_ms: null, count: 0 },
+      ],
+    };
+  };
   return {
     ...stats,
+    generated_at: "2026-11-24T12:42:18.000Z",
     range: { start: days[0].date, end: days[days.length - 1].date },
     coverage: {
       turns: stats.turns.count,
-      reported_turns: stats.turns.count - 8,
+      reported_turns: stats.turns.count,
     },
     provider_tokens: providerTokens,
     daily_tokens: dailyTokens,
     trend_history: trendHistory,
+    timing: {
+      version: 1,
+      available: true,
+      coverage: {
+        ended_turns: timingCount,
+        samples: timingCount,
+        incomplete_turns: 0,
+        interrupted_turns: 0,
+        unreported_turns: 0,
+        in_progress_turns: 0,
+      },
+      summary: {
+        count: timingCount,
+        wall_ms: wallMs,
+        agent_ms: agentMs,
+        tool_ms: toolMs,
+        human_ms: humanMs,
+        mean_wall_ms: wallMs / timingCount,
+        p50_wall_ms: p50WallMs,
+        p95_wall_ms: p95WallMs,
+      },
+      daily: timingDaily,
+      histograms: [
+        makeHistogram("wall", 0),
+        makeHistogram("tool", Math.round(timingCount * 0.12)),
+        makeHistogram("human", Math.round(timingCount * 0.2)),
+        makeHistogram("agent", 0),
+      ],
+    },
   };
 }
 
@@ -606,13 +707,13 @@ const FIXTURE_STATS: Record<"7" | "30", StatsResponse> = {
     ...FIXTURE_STATS_BY_WINDOW["7"],
     ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["7"],
-    daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS),
+    daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS, 286),
   }),
   "30": withChartData({
     ...FIXTURE_STATS_BY_WINDOW["30"],
     ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["30"],
-    daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS),
+    daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS, 842),
   }),
 };
 

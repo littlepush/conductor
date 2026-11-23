@@ -178,11 +178,24 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 ## S3.7 Statistics
 
-服务器选择限定统计来源；7d / 30d 统一切换所有窗口指标。摘要显示 token 总量、每日平均、turn 数和当前会话数。环形图显示 provider token 占比，列表列出数量与百分比；按 provider 的横向柱图展示 input、output、cache read、cache write、reasoning 五类 token。趋势图按 UTC 自然日显示每日用量，可选单个 provider；30d 的全部 provider 视图可切换最近 7 天合计。每日 turn 数、turn 结果和 job 数放在次要区域。未上报 token 的日期显示“—”，与真实零值区分。S3.7 定稿图展示四个 provider 和较大 token 数值；超出可见区域时只由设置内容区滚动，图表内部不产生滚动条。
+服务器选择限定统计来源；7d / 30d 统一切换全部窗口指标。四张摘要卡显示 token 总量、任务数、任务耗时中位数和 P95。第一行显示 token 每日堆叠趋势与 agent、tool、human 总耗时组成；第二行显示每日平均任务耗时趋势与固定区间的耗时分布。Provider usage 每个 provider 使用一条五类 token 堆叠条，可展开精确数值；Activity 使用小型每日任务柱图，并列出结果、job 和当前会话数。旧 provider 环形占比图和每个 provider 五行 token 条形图不再使用。页面只使用设置内容区滚动，图表内部不增加滚动容器。定稿图为 `S3.7-settings-statistics.png`，状态图为 `S3.7.1-statistics-states.png`。
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| 统计图表 | 数据来源：GET /api/stats?daily_days=7\|30（见 podium api.md §14） |
+| 服务器 chips | 状态：切换统计服务器，并使用所选服务器重新请求全部摘要、图表和 Activity；离线服务器显示现有 Offline notice 与 Retry |
+| 7d / 30d | 状态：使用 `GET /api/stats?daily_days=7\|30`（见 podium api.md §14）切换完整窗口；摘要卡、两行主图、Provider usage 与 Activity 同时更新 |
+| Refresh / Updating / Retry | 动作：Refresh 立即重新请求；请求期间按钮显示 Updating；页面可见且服务器在线时每 30 秒更新，回到页面时再次请求；已有数据更新失败时保留上次结果并显示 Retry |
+| Token trend · provider | 状态：All providers 或单个 provider；只筛选 token 趋势，不改变任务耗时样本；切换 provider 后恢复 Daily |
+| Token trend · Daily / Last 7 days | 状态：仅 30d + All providers 提供；Daily 显示每日值，Last 7 days 显示每个日期结尾的最近 7 天合计 |
+| Token trend 柱 | 状态：悬停、焦点或触屏点选显示 UTC 日期、五类 token 和总数；选中日期同时高亮 Task time trend 与 Activity 的同一天 |
+| Time breakdown 组成条与三行明细 | 状态：悬停、焦点或触屏点选 Agent execution / Tool calls / Wait for human；未选中的组成降低透明度，Task time trend 同一组成同步高亮；再次点选或 Esc 清除 |
+| Task time trend 柱与 P95 虚线 | 状态：柱显示每日平均 agent / tool / human 耗时，虚线显示每日 P95；日期与 Token trend、Activity 同步，耗时组成与 Time breakdown 同步 |
+| Duration distribution · Total / Tool / Human / Agent | 状态：切换固定时间区间直方图；No time 单独显示 0 值样本，标题行显示当前类型的 P50 / P95；悬停、焦点或触屏点选显示任务数与样本百分比 |
+| Provider usage 行 | 状态：每个 provider 一条五类 token 堆叠条；点击或键盘展开精确分项；默认前 5 行，Show all / Show first 5 展开或收起其余 provider |
+| Activity 每日柱 | 状态：悬停、焦点或触屏点选显示任务数，并同步高亮两张趋势图的同一天；旁边列出结果数量、job、formatter job 和当前会话数 |
+| Data table | 状态：每张图表使用自身的 Data table 展开精确值；展开后图形保留在表格上方，数据表显示在其下方，不创建第二个页面或新请求 |
+| 图表键盘操作 | 状态：Tab 进入图表；左右方向键移动日期、组成或时间区间；Esc 清除当前高亮；焦点提示与指针提示显示相同精确值 |
+| 空数据与覆盖不足 | 状态：分别显示 No reported data、No timing samples、No tasks、No time recorded 或 No verified usage；真实 0 保持为 0，不显示成缺失值 |
 
 ## S3.8 扩展配置
 

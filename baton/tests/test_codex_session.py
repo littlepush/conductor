@@ -104,7 +104,7 @@ def workdir(tmp_path: Path) -> str:
 @pytest.mark.asyncio
 async def test_new_flow_end_to_end(workdir: str, codex_shim: Path) -> None:
     """new 建会话；事件流 turn_started → chunk/tool/usage → turn_finished；
-    usage 五分类直接映射（inputTokens 原生不含缓存读取）。"""
+    usage v2 separates cache and reasoning from native input and output."""
     provider = make_provider("codex_basic_turn.jsonl", codex_shim)
     await provider.start()
     session, events = await run_turn(provider, workdir, Binding(None))
@@ -118,11 +118,15 @@ async def test_new_flow_end_to_end(workdir: str, codex_shim: Path) -> None:
     assert events[-1].data["stop_reason"] == "end_turn"
     usage = events[-1].data["usage"]
     assert usage == {
-        "input_tokens": 100,
-        "output_tokens": 10,
+        "usage_schema_version": 2,
+        "input_tokens": 46,
+        "output_tokens": 8,
         "cache_read_tokens": 50,
         "cache_write_tokens": 4,
         "reasoning_output_tokens": 2,
+        "total_tokens": 110,
+        "usage_status": "complete",
+        "usage_error": None,
         "used": 110,
         "size": 272000,
     }
@@ -157,6 +161,25 @@ async def test_resume_flow_binding(workdir: str, codex_shim: Path) -> None:
     assert session.resumed == "resume"
     assert session.agent_session_id == "thread_prev_1"
     await session.close()
+
+
+@pytest.mark.asyncio
+async def test_delayed_resume_usage_precedes_current_turn_usage(
+    workdir: str, codex_shim: Path
+) -> None:
+    """Queue order separates a delayed resume snapshot from current-turn usage."""
+
+    provider = make_provider("codex_resume_usage.jsonl", codex_shim)
+    await provider.start()
+    session, events = await run_turn(provider, workdir, Binding("thread_prev_1"))
+    assert session.resumed == "resume"
+    usage = events[-1].data["usage"]
+    assert usage["usage_status"] == "complete"
+    assert usage["total_tokens"] == 130
+    assert usage["input_tokens"] == 20
+    assert usage["cache_read_tokens"] == 80
+    assert usage["output_tokens"] == 20
+    assert usage["reasoning_output_tokens"] == 10
 
 
 @pytest.mark.asyncio
@@ -501,10 +524,13 @@ async def test_async_question_answer_roundtrip(workdir: str, codex_shim: Path) -
     assert finishes[0].data["stop_reason"] == "end_turn"
     # 接续轮的回复照常流出
     assert "已按回答继续" in "".join(_chunk_texts(events, "assistant"))
-    # usage 合并：两轮原生增量相加（input 100+50 / output 10+5）
+    # Usage merge: each native round contributes only its cumulative snapshot delta.
     usage = finishes[0].data["usage"]
     assert usage["input_tokens"] == 150
     assert usage["output_tokens"] == 15
+    assert usage["total_tokens"] == 165
+    assert usage["usage_schema_version"] == 2
+    assert usage["usage_status"] == "complete"
 
 
 @pytest.mark.asyncio
