@@ -119,7 +119,7 @@ struct PadShellView: View {
         }
         .sheet(isPresented: $showingServersSheet) {
             NavigationStack {
-                ConnectionListView(manager: manager)
+                ConnectionListView(manager: manager, conductor: services.conductor)
             }
         }
         .sheet(isPresented: $showingNewSession) {

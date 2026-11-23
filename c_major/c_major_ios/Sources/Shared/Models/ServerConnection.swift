@@ -19,6 +19,13 @@ struct ServerConnection: Codable, Equatable, Identifiable, Hashable, Sendable {
     /// UTC timestamp written once when the connection is created and
     /// preserved across edits.
     var createdAt: Date
+    /// The conductor service this record was added from (`GET
+    /// /api/conductor/services` item id), or nil for a manually added
+    /// local server. Remote records keep their conductor base address
+    /// (`…/p/{service_id}`) and send the conductor account token, which
+    /// `ConnectionManager` resolves from the account store — the record
+    /// itself stores no secret.
+    var remoteServiceID: String? = nil
 
     /// Host portion of the base URL, used for display and name fallbacks.
     var host: String {

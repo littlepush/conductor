@@ -25,11 +25,21 @@ final class ConnectionManager: ObservableObject {
 
     let store: ConnectionStore
     let credentials: CredentialStore
+    /// The signed-in conductor account, when one exists. Remote service
+    /// records (`remoteServiceID != nil`) resolve their bearer token from
+    /// here instead of carrying their own copy — one token per account, so
+    /// a re-sign-in updates every remote record at once.
+    let conductorAccount: ConductorAccountStore?
     private var storeChangeSubscription: AnyCancellable?
 
-    init(store: ConnectionStore, credentials: CredentialStore) {
+    init(
+        store: ConnectionStore,
+        credentials: CredentialStore,
+        conductorAccount: ConductorAccountStore? = nil
+    ) {
         self.store = store
         self.credentials = credentials
+        self.conductorAccount = conductorAccount
         storeChangeSubscription = store.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
@@ -38,22 +48,67 @@ final class ConnectionManager: ObservableObject {
     /// The app-facing wiring: default storage locations and Keychain
     /// service. Default parameters cannot call MainActor-isolated
     /// initializers, so the production wiring lives in this factory.
-    static func standard() -> ConnectionManager {
-        ConnectionManager(store: ConnectionStore(), credentials: CredentialStore())
+    static func standard(conductorAccount: ConductorAccountStore? = nil) -> ConnectionManager {
+        ConnectionManager(store: ConnectionStore(), credentials: CredentialStore(), conductorAccount: conductorAccount)
     }
 
     var servers: [ServerConnection] { store.servers }
     var activeServer: ServerConnection? { store.activeServer }
 
-    /// Builds the request identity for one connection by reading its
-    /// secret from the Keychain. Returned only to the request layer —
-    /// never displayed or logged.
+    /// Builds the request identity for one connection. Local servers read
+    /// their secret from the Keychain; a conductor service record sends
+    /// the account token resolved from the conductor account store. With
+    /// no account store (or no stored token) the credential carries no
+    /// secret, so the request fails with 401 — the visible "sign in
+    /// again" path. Returned only to the request layer — never displayed
+    /// or logged.
     func credential(for server: ServerConnection) -> PodiumCredential {
-        PodiumCredential(
+        if server.remoteServiceID != nil, let conductorAccount {
+            return PodiumCredential(authKind: .token, credential: conductorAccount.token)
+        }
+        return PodiumCredential(
             authKind: server.authKind,
             username: server.username,
             credential: credentials.read(for: server.id)
         )
+    }
+
+    /// The saved connection record for one conductor service id, when the
+    /// service was already added ("Added" state, N3).
+    func remoteServiceRecord(id: String) -> ServerConnection? {
+        store.servers.first { $0.remoteServiceID == id }
+    }
+
+    /// Adds a conductor service as a connection record and selects it
+    /// (N3 "Add" → the service becomes the active server). The record
+    /// keeps the service's `app_base_url` and its id; the account token
+    /// travels from the account store at request time, so no secret is
+    /// written here.
+    /// - Throws: `ConnectionStoreError` when the store rejects the record.
+    @discardableResult
+    func addRemoteService(_ service: ConductorService) throws -> ServerConnection {
+        try store.add(
+            ServerConnection(
+                id: UUID(),
+                name: service.name,
+                baseURL: service.appBaseURL,
+                authKind: .token,
+                username: "",
+                createdAt: Date(),
+                remoteServiceID: service.id
+            )
+        )
+    }
+
+    /// Removes every connection record that came from the conductor
+    /// account (sign-out, design §6: "signing out removes this account's
+    /// saved remote services"). Local records stay untouched.
+    /// - Throws: the first store failure; records deleted before the
+    ///   failure stay deleted.
+    func deleteRemoteServices() throws {
+        for record in store.servers where record.remoteServiceID != nil {
+            try deleteConnection(id: record.id)
+        }
     }
 
     /// Adds a new connection and makes it the active server.

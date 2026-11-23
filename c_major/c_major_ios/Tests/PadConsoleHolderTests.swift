@@ -75,6 +75,10 @@ final class PadConsoleHolderTests: XCTestCase {
         )
         return AppServices(
             manager: manager,
+            conductor: ConductorAccountStore(
+                directory: directory,
+                credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            ),
             draftStore: DraftStore(directory: directory),
             uploader: AttachmentUploader(),
             padPreferences: PadPreferencesStore(directory: directory)

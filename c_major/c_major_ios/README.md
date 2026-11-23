@@ -74,6 +74,36 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   全部通过。**真机手动验收尚未执行**：iPad 等真机已具备安装条件（选择
   开发团队签名后即可安装），但尚未安装走查、没有可核对的验收结果；按
   「手动走查步骤」末尾清单执行后才算整体验收完成。
+- **阶段 6（Conductor 账号与远程服务，work item 288 任务 F）已完成**：
+  连接列表新增 Conductor 分区，推入账号流程（画板 N1–N3）：登录页用邮箱
+  和密码换取账号令牌（`POST /api/conductor/app-tokens`），令牌只存设备
+  钥匙串（固定键 `conductor-account`），账号记录（邮箱、conductor 地址、
+  令牌到期日）存本机 JSON，不含机密；卡底链接打开 conductor 网站注册页。
+  账号页显示邮箱、令牌到期日与服务数入口；服务列表按 conductor 返回展示
+  在线状态点、服务名与最近连接时间，行尾 Add 把服务以 `app_base_url`
+  存为连接记录并选中（Added 不可重复添加），行删除只移除本机记录。
+  退出登录先调 `DELETE /api/conductor/app-tokens/current` 撤销令牌，成功
+  （或 conductor 回答 401）后才删除本机账号、令牌与该账号的全部远程服务
+  记录；conductor 不可达时报错并保留全部状态可重试。podium 设备自己的
+  登录态不受 iOS 退出影响。远程服务的 REST 与 WebSocket 按 baseURL 前缀
+  拼接路径（`/p/{service_id}/api/…`、`/p/{service_id}/ws/…`，由
+  `PodiumURLJoin` 一处实现），认证用账号令牌（`Authorization: Bearer`），
+  连接记录本身不复制机密——重新登录换新令牌后所有远程记录立即生效；
+  401 会把账号置为会话过期，服务列表顶部显示过期横幅、行内容置灰、
+  底部按钮变为 Sign in again，回到登录页重新签发。首屏连接表单新增
+  「Sign in to Conductor」入口（首次启动、还没有本地服务器时也能先登录
+  conductor）；手工表单地址仍只接受 origin-only 地址，conductor 服务
+  地址只经服务列表写入并按 `/p/{service_id}` 形状校验
+  （`BaseURLNormalizer.normalizeServiceBase`）。与定稿图（N1/N1.1）的
+  一处差异：登录页多了 Server 地址字段——conductor 的部署地址应用内
+  无法预知，需要用户填一次，重新登录时预填上次地址。单元测试共
+  315 项，新增覆盖：账号存储（登录持久化与钥匙串令牌、密码错误、地址
+  非法不发请求、服务列表解码、401 过期置灰、网络失败保留状态、退出
+  登录的三种结局、换账号）、地址规则（服务基址接受并规范化
+  `/p/{uuid}`、端口、大小写、拒绝错误形状；origin-only 入口不受影响）、
+  请求路径前缀拼接（REST 与 WebSocket、查询串）、远程服务记录（存储
+  规范化与拒绝、添加即选中、令牌从账号存储解析、本机记录不受影响、
+  退出删除全部远程记录）。
 
 ### 真实入口与构建
 
@@ -82,8 +112,10 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   （S2 三栏 shell，窄窗口自动切 iPhone 结构）；两端共用同一个 `AppServices`
   （连接记录、钥匙串、草稿与上传会话）。
 - **首屏分支**：本机没有连接记录时是连接表单（`ConnectionFormView`），三步
-  测试全部通过才保存并进入会话首页（`SessionHomeView`）。本期只要求首次
-  启动填写服务器地址和认证方式；连接管理的后续专门入口本期不做。
+  测试全部通过才保存并进入会话首页（`SessionHomeView`）。表单底部另有
+  「Sign in to Conductor」入口，先登录 conductor 账号再从服务列表添加
+  远程服务。本期只要求首次启动填写服务器地址和认证方式；连接管理的后续
+  专门入口本期不做。
 - **Xcode 打开工程**：
 
   ```bash
@@ -129,7 +161,7 @@ c_major/c_major_ios/
 │   ├── Shared/               # 两端共用：AppEntry、连接模型与地址规范化、存储（记录 + 钥匙串 + 草稿）、
 │   │                         #   请求模块、会话通道与时间线归约、输入状态、文件（目标拆分 / FILES 汇总 /
 │   │                         #   内容加载 / 下载）、终端模型、页面（首页 / 执行台 / 人工请求 / 队列 /
-│   │                         #   FILES / 文件内容 / 文件树 / 终端）
+│   │                         #   FILES / 文件内容 / 文件树 / 终端）、Conductor 账号（登录 / 账号页 / 服务列表）
 │   ├── Phone/                # iPhone 页面容器与输入区视图
 │   └── Pad/                  # iPad 页面容器与输入区视图（阶段 4 换成 Web 三栏布局）
 ├── Tests/                    # 单元测试（独立 test target，托管在应用进程内，不形成第二个应用或库）

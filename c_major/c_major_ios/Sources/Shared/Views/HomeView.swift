@@ -19,12 +19,15 @@ struct HomeView: View {
 /// whether connection records exist on this device.
 struct RootView: View {
     @ObservedObject var manager: ConnectionManager
+    /// The conductor account store, forwarded to the first-launch form's
+    /// "Sign in to Conductor" entry.
+    var conductor: ConductorAccountStore?
     /// Forwarded to the session home's row taps (container sync).
     var onOpenSession: ((String) -> Void)? = nil
 
     var body: some View {
         if manager.servers.isEmpty {
-            ConnectionFormView(mode: .firstLaunch, manager: manager)
+            ConnectionFormView(mode: .firstLaunch, manager: manager, conductor: conductor)
         } else {
             HomeView(manager: manager, onOpenSession: onOpenSession)
         }

@@ -155,3 +155,112 @@ final class ConnectionManagerTests: XCTestCase {
         )
     }
 }
+
+/// Remote service records (conductor, design §6/§8): adding selects them,
+/// the bearer token resolves from the account store at request time, and
+/// sign-out removes them while local records stay.
+extension ConnectionManagerTests {
+    /// A manager wired to a conductor account store in the same scratch
+    /// directory (unique Keychain service, no real account file).
+    private func makeWiredManager() -> (ConnectionManager, ConductorAccountStore, CredentialStore) {
+        let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        let account = ConductorAccountStore(directory: directory, credentials: credentials)
+        let manager = ConnectionManager(
+            store: ConnectionStore(directory: directory),
+            credentials: credentials,
+            conductorAccount: account
+        )
+        return (manager, account, credentials)
+    }
+
+    private func makeService(online: Bool = true) -> ConductorService {
+        ConductorService(
+            id: "5ef50000-0000-4000-8000-000000000001",
+            deviceID: "d0000000-0000-4000-8000-000000000002",
+            name: "Studio",
+            online: online,
+            lastSeenAt: "2026-11-22T14:02:00.000Z",
+            webURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001/web/",
+            appBaseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001"
+        )
+    }
+
+    func testAddRemoteServiceStoresRecordSelectsItAndNeedsNoSecret() throws {
+        let (manager, _, credentials) = makeWiredManager()
+        let saved = try manager.addRemoteService(makeService())
+
+        XCTAssertEqual(manager.activeServer?.id, saved.id, "adding a service makes it the active server")
+        XCTAssertEqual(saved.baseURL, "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001")
+        XCTAssertEqual(saved.remoteServiceID, "5ef50000-0000-4000-8000-000000000001")
+        XCTAssertEqual(saved.authKind, .token)
+        XCTAssertNil(credentials.read(for: saved.id), "no secret is copied into the record")
+        XCTAssertNotNil(manager.remoteServiceRecord(id: saved.remoteServiceID ?? ""), "the Added state resolves")
+    }
+
+    func testRemoteCredentialResolvesTheAccountToken() throws {
+        let (manager, _, credentials) = makeWiredManager()
+        _ = try manager.addRemoteService(makeService())
+
+        // No token anywhere yet: the credential carries no secret, so the
+        // request would answer 401 (the visible sign-in-again path).
+        XCTAssertNil(manager.credential(for: manager.servers[0]).authorizationHeader)
+
+        // Store the token the way sign-in does.
+        try credentials.save("account-token", account: ConductorAccountStore.tokenKey)
+        XCTAssertEqual(
+            manager.credential(for: manager.servers[0]).authorizationHeader,
+            "Bearer account-token",
+            "the remote record sends the account token"
+        )
+    }
+
+    func testLocalRecordCredentialIsUnaffectedByTheAccountToken() throws {
+        let (manager, _, credentials) = makeWiredManager()
+        let record = makeRecord(authKind: .token)
+        try manager.addConnection(record, credential: "local-tok")
+        try credentials.save("account-token", account: ConductorAccountStore.tokenKey)
+        XCTAssertEqual(
+            manager.credential(for: record).authorizationHeader,
+            "Bearer local-tok",
+            "a local record keeps using its own stored credential"
+        )
+    }
+
+    func testDeleteRemoteServicesKeepsLocalRecords() throws {
+        let (manager, _, _) = makeWiredManager()
+        let local = makeRecord(authKind: .none)
+        try manager.addConnection(local, credential: nil)
+        let remoteA = try manager.addRemoteService(makeService())
+        let remoteB = try manager.addRemoteService(ConductorService(
+            id: "5ef50000-0000-4000-8000-000000000009",
+            deviceID: "d9",
+            name: "build-box",
+            online: false,
+            lastSeenAt: nil,
+            webURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000009/web/",
+            appBaseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000009"
+        ))
+
+        try manager.deleteRemoteServices()
+
+        XCTAssertEqual(manager.servers.map(\.id), [local.id], "only the remote records go away")
+        XCTAssertNil(manager.remoteServiceRecord(id: remoteA.remoteServiceID ?? ""))
+        XCTAssertNil(manager.remoteServiceRecord(id: remoteB.remoteServiceID ?? ""))
+    }
+
+    func testAddRemoteServiceWithBrokenBaseFailsCleanly() throws {
+        let (manager, _, _) = makeWiredManager()
+        let good = makeService()
+        let broken = ConductorService(
+            id: good.id,
+            deviceID: good.deviceID,
+            name: good.name,
+            online: true,
+            lastSeenAt: nil,
+            webURL: good.webURL,
+            appBaseURL: "https://conductor.example.com/other/path"
+        )
+        XCTAssertThrowsError(try manager.addRemoteService(broken))
+        XCTAssertTrue(manager.servers.isEmpty, "a rejected service record leaves nothing behind")
+    }
+}

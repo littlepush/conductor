@@ -1,5 +1,26 @@
 import Foundation
 
+/// The single implementation of the request-path join rule: every REST and
+/// WebSocket request appends its endpoint path onto the base URL's path, so
+/// a base address that carries a prefix — a conductor service base like
+/// `https://host/p/{service_id}` (design §8) — keeps that prefix on every
+/// API and WebSocket call. Origin-only bases behave exactly as before.
+enum PodiumURLJoin {
+    /// Appends an endpoint path (`/api/…`, `/ws/…`) to the base path.
+    /// A root-only base path (`""` or `"/"`) leaves the endpoint unchanged.
+    static func joinedPath(basePath: String, path: String) -> String {
+        var base = basePath
+        while base.hasSuffix("/") { base.removeLast() }
+        guard !base.isEmpty else { return path.hasPrefix("/") ? path : "/" + path }
+        return base + (path.hasPrefix("/") ? path : "/" + path)
+    }
+
+    /// Builds the request path for one base URL string and endpoint path.
+    static func joinedPath(baseURL: URL, path: String) -> String {
+        joinedPath(basePath: baseURL.path, path: path)
+    }
+}
+
 /// The unified REST request module shared by every screen (design §5
 /// `PodiumClient`). Builds podium URLs from the normalized base, attaches
 /// the shared authentication header, applies the per-request time limit and
@@ -20,14 +41,15 @@ struct PodiumClient: Sendable {
     }
 
     /// Builds the absolute URL for an API path such as `/api/health`.
-    /// The base never carries a path, so replacing the path component is
-    /// always the correct join. Query values are percent-encoded (needed for
-    /// `?q=` search and filesystem paths).
+    /// The endpoint path is appended to the base URL's own path (see
+    /// `PodiumURLJoin`), so a conductor service base `…/p/{id}` keeps its
+    /// prefix. Query values are percent-encoded (needed for `?q=` search
+    /// and filesystem paths).
     func url(for path: String, query: [String: String] = [:]) -> URL? {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             return nil
         }
-        components.path = path
+        components.path = PodiumURLJoin.joinedPath(baseURL: baseURL, path: path)
         components.fragment = nil
         if !query.isEmpty {
             components.queryItems = query

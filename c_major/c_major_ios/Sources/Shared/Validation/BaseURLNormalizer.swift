@@ -5,11 +5,14 @@ import Foundation
 /// - Accepts a full `https://host[:port]` or `http://host[:port]` address.
 ///   The scheme must be included; the client never guesses it.
 /// - IPv6 hosts must be written in square brackets.
-/// - Paths, query strings, fragments and user information embedded in the
-///   URL are rejected, not silently stripped.
+/// - Query strings, fragments and user information embedded in the URL are
+///   rejected, not silently stripped.
 /// - Leading/trailing whitespace and trailing slashes are trimmed.
 ///
-/// Returns the normalized base URL string without a trailing slash.
+/// Two entry points share the origin rules: `normalize` for a plain
+/// origin-only base (the manual connection form), and
+/// `normalizeServiceBase` for a conductor service base that points at the
+/// `/p/{service_id}` prefix (design §8).
 enum BaseURLNormalizer {
     /// Why an address was rejected; the message goes straight to the form.
     struct InvalidAddressError: LocalizedError, Equatable {
@@ -18,6 +21,44 @@ enum BaseURLNormalizer {
     }
 
     static func normalize(_ raw: String) throws -> String {
+        let parsed = try Self.parse(raw)
+        if parsed.components.path.nilIfEmptyOrRoot != nil {
+            throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
+        }
+        return parsed.origin
+    }
+
+    /// Normalizes a conductor service base address (design §4, §8): the
+    /// origin rules of `normalize` apply, and the path must be exactly
+    /// `/p/{serviceID}` — the shape of conductor's `app_base_url`. Returns
+    /// the canonical base string, so a record saved through this entry
+    /// always carries the lowercased `/p/{serviceID}` prefix.
+    static func normalizeServiceBase(_ raw: String, serviceID: String) throws -> String {
+        guard UUID(uuidString: serviceID) != nil else {
+            throw InvalidAddressError(
+                reason: "This conductor service has no usable service id, so its address cannot be saved."
+            )
+        }
+        let parsed = try Self.parse(raw)
+        guard parsed.components.path.lowercased() == "/p/\(serviceID.lowercased())" else {
+            throw InvalidAddressError(
+                reason: "The service address must point at the /p/\(serviceID) path of the conductor server."
+            )
+        }
+        return parsed.origin + "/p/\(serviceID.lowercased())"
+    }
+
+    /// One parsed address: the URLComponents of the trimmed candidate and
+    /// the canonical `scheme://host[:port]` origin rebuilt from them.
+    private struct ParsedAddress {
+        let components: URLComponents
+        let origin: String
+    }
+
+    /// The checks every address entry shares: trim, trailing-slash cleanup,
+    /// scheme, no user information, no query, no fragment, host present and
+    /// a valid port. The path shape is decided by the entry points.
+    private static func parse(_ raw: String) throws -> ParsedAddress {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw InvalidAddressError(reason: "The server address is required.")
@@ -63,9 +104,6 @@ enum BaseURLNormalizer {
         if candidate.contains("#") {
             throw InvalidAddressError(reason: "The address must not contain a fragment.")
         }
-        if components.path.nilIfEmptyOrRoot != nil {
-            throw InvalidAddressError(reason: "The address must not contain a path. Use the server base address only.")
-        }
 
         guard let host = components.percentEncodedHost, !host.isEmpty else {
             throw InvalidAddressError(
@@ -75,15 +113,20 @@ enum BaseURLNormalizer {
 
         // Port rules, checked explicitly: URLComponents quietly reports an
         // out-of-range port as nil instead of failing, so the port part of
-        // the typed address is scanned by hand. The only colon allowed
+        // the typed address is scanned by hand. Only the authority is
+        // scanned — a service base carries a path after the host, and
+        // those characters are not port digits. The only colon allowed
         // outside square brackets separates the port, which must be a
         // number between 1 and 65535.
-        let port = try Self.scanPort(remainder: candidate.droppingSchemePrefix(scheme + "://"))
+        let authority = candidate
+            .droppingSchemePrefix(scheme + "://")
+            .prefix(while: { $0 != "/" })
+        let port = try Self.scanPort(remainder: authority)
 
         if let port {
-            return "\(scheme)://\(host):\(port)"
+            return ParsedAddress(components: components, origin: "\(scheme)://\(host):\(port)")
         }
-        return "\(scheme)://\(host)"
+        return ParsedAddress(components: components, origin: "\(scheme)://\(host)")
     }
 
     /// Reads the port off the `host[:port]` remainder. Returns nil when no

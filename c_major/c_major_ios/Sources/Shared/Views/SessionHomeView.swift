@@ -64,7 +64,7 @@ struct SessionHomeView: View {
         }
         .sheet(isPresented: $showingServers) {
             NavigationStack {
-                ConnectionListView(manager: manager)
+                ConnectionListView(manager: manager, conductor: services.conductor)
             }
         }
         .navigationDestination(isPresented: $showingNewSession) {

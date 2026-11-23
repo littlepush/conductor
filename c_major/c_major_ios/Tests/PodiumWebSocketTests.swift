@@ -218,3 +218,28 @@ final class TerminalWebSocketRequestTests: XCTestCase {
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
 }
+
+/// A conductor service base carries the `/p/{service_id}` prefix; the
+/// WebSocket request must keep it on `/ws/client` and `/ws/terminal`
+/// (design §8: the prefixed base is the only remote difference).
+final class PrefixedBaseWebSocketRequestTests: XCTestCase {
+    func testClientRequestKeepsTheServicePrefix() {
+        let base = URL(string: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001")!
+        let auth = PodiumCredential(authKind: .token, credential: "account-token")
+        let request = PodiumWebSocketRequest.make(baseURL: base, auth: auth, timeout: 10)
+        XCTAssertEqual(request.url?.scheme, "wss")
+        XCTAssertEqual(request.url?.host, "conductor.example.com")
+        XCTAssertEqual(request.url?.path, "/p/5ef50000-0000-4000-8000-000000000001/ws/client")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer account-token")
+        XCTAssertEqual(request.url?.query, nil, "credentials never travel in the query")
+    }
+
+    func testTerminalRequestKeepsTheServicePrefix() {
+        let base = URL(string: "http://conductor.example.com/p/abc-uuid")!
+        let request = PodiumWebSocketRequest.make(
+            baseURL: base, auth: PodiumCredential(authKind: .none), timeout: 30, path: "/ws/terminal"
+        )
+        XCTAssertEqual(request.url?.scheme, "ws")
+        XCTAssertEqual(request.url?.path, "/p/abc-uuid/ws/terminal")
+    }
+}

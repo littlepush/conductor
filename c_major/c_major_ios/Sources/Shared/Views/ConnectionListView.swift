@@ -5,6 +5,9 @@ import SwiftUI
 /// entry — no server-side deletion, sessions untouched.
 struct ConnectionListView: View {
     @ObservedObject var manager: ConnectionManager
+    /// The conductor account store (app-wide); it drives the Conductor
+    /// section's label and its pushed flow.
+    @ObservedObject var conductor: ConductorAccountStore
     @Environment(\.dismiss) private var dismiss
 
     @State private var showingAddForm = false
@@ -19,15 +22,21 @@ struct ConnectionListView: View {
             ForEach(manager.servers) { server in
                 row(for: server)
             }
-        }
-        .overlay {
             if manager.servers.isEmpty {
-                ContentUnavailableView(
-                    "No servers",
-                    systemImage: "server.rack",
-                    description: Text("Add a server to connect.")
-                )
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("No servers")
+                            Text("Add a server to connect. A conductor service can be added from the Conductor section below once you are signed in.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "server.rack")
+                    }
+                }
             }
+            conductorSection
         }
         .navigationTitle("Servers")
         .navigationBarTitleDisplayModeOnPhone(.inline)
@@ -75,8 +84,10 @@ struct ConnectionListView: View {
                 }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Only this device's connection record and its stored credential are removed. Sessions on the server are not touched.")
+        } message: { candidate in
+            Text(candidate.remoteServiceID == nil
+                ? "Only this device's connection record and its stored credential are removed. Sessions on the server are not touched."
+                : "The service is removed from this device only. It stays in your conductor account and can be added again.")
         }
         .alert(
             "The operation failed",
@@ -93,6 +104,22 @@ struct ConnectionListView: View {
             // Deleting the last server returns to the first-launch form;
             // close this list so the form is visible.
             if isEmpty { dismiss() }
+        }
+    }
+
+    /// The Conductor entry (N1/N2 arrive here from "Connections"): one row
+    /// that pushes the account flow. The label names the page it opens.
+    private var conductorSection: some View {
+        Section("Conductor") {
+            NavigationLink {
+                ConductorFlowView(account: conductor, manager: manager)
+            } label: {
+                HStack {
+                    Image(systemName: "figure.conducting")
+                        .accessibilityHidden(true)
+                    Text(conductor.needsSignIn ? "Sign in to Conductor" : "Conductor account")
+                }
+            }
         }
     }
 
@@ -135,12 +162,16 @@ struct ConnectionListView: View {
             } label: {
                 Label("Delete", systemImage: "trash")
             }
-            Button {
-                editingServer = server
-            } label: {
-                Label("Edit", systemImage: "pencil")
+            // A conductor service record is managed through the Conductor
+            // flow — its address and token are not editable by hand.
+            if server.remoteServiceID == nil {
+                Button {
+                    editingServer = server
+                } label: {
+                    Label("Edit", systemImage: "pencil")
+                }
+                .tint(.blue)
             }
-            .tint(.blue)
         }
     }
 }

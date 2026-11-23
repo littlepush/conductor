@@ -201,3 +201,60 @@ final class ConnectionStoreTests: XCTestCase {
         XCTAssertNil(store.activeServerID, "no selection is left behind either")
     }
 }
+
+/// Conductor service records (`remoteServiceID != nil`) keep the
+/// `/p/{service_id}` base shape; their validation is a separate rule set
+/// in the same write entry (design §8).
+extension ConnectionStoreTests {
+    private func makeRemoteRecord(
+        baseURL: String,
+        serviceID: String = "5ef50000-0000-4000-8000-000000000001",
+        name: String = "Studio"
+    ) -> ServerConnection {
+        ServerConnection(
+            id: UUID(),
+            name: name,
+            baseURL: baseURL,
+            authKind: .token,
+            username: "",
+            createdAt: Date(),
+            remoteServiceID: serviceID
+        )
+    }
+
+    func testSaveRemoteServiceKeepsThePrefixBase() throws {
+        let store = ConnectionStore(directory: directory)
+        let saved = try store.save(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001/"
+        ))
+        XCTAssertEqual(
+            saved.baseURL,
+            "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001",
+            "the service base is stored canonically"
+        )
+        XCTAssertEqual(saved.remoteServiceID, "5ef50000-0000-4000-8000-000000000001")
+
+        let reopened = ConnectionStore(directory: directory)
+        XCTAssertEqual(reopened.servers.first?.remoteServiceID, saved.remoteServiceID, "the marker survives the reload")
+    }
+
+    func testSaveRemoteServiceRejectsForeignBaseShapes() throws {
+        let store = ConnectionStore(directory: directory)
+        XCTAssertThrowsError(try store.save(makeRemoteRecord(baseURL: "https://conductor.example.com"))) { error in
+            guard case ConnectionStore.ConnectionStoreError.invalidRecord = error else {
+                XCTFail("unexpected error: \(error)")
+                return
+            }
+        }
+        XCTAssertThrowsError(try store.save(makeRemoteRecord(
+            baseURL: "https://conductor.example.com/p/ffffffff-0000-4000-8000-000000000001"
+        )), "a base pointing at another service id is a broken record")
+    }
+
+    func testEmptyRemoteMarkerBehavesLikeALocalRecord() throws {
+        let store = ConnectionStore(directory: directory)
+        let saved = try store.save(makeRemoteRecord(baseURL: "http://192.168.1.5:4099", serviceID: "  "))
+        XCTAssertNil(saved.remoteServiceID, "an empty marker is no marker")
+        XCTAssertEqual(saved.baseURL, "http://192.168.1.5:4099")
+    }
+}

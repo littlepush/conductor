@@ -141,3 +141,74 @@ final class PodiumClientTests: XCTestCase {
         }
     }
 }
+
+/// The path-join rule shared by REST and WebSocket requests: the endpoint
+/// is appended to the base URL's own path, so a conductor service base
+/// (`…/p/{service_id}`, design §8) keeps its prefix on every call.
+final class PodiumURLJoinTests: XCTestCase {
+    func testOriginOnlyBaseKeepsTheEndpointUnchanged() {
+        XCTAssertEqual(PodiumURLJoin.joinedPath(basePath: "", path: "/api/health"), "/api/health")
+        XCTAssertEqual(PodiumURLJoin.joinedPath(basePath: "/", path: "/ws/client"), "/ws/client")
+    }
+
+    func testPrefixBaseAppendsTheEndpoint() {
+        let serviceID = "5ef50000-0000-4000-8000-000000000001"
+        let base = URL(string: "https://conductor.example.com/p/\(serviceID)")!
+        XCTAssertEqual(
+            PodiumURLJoin.joinedPath(baseURL: base, path: "/api/health"),
+            "/p/\(serviceID)/api/health"
+        )
+        XCTAssertEqual(
+            PodiumURLJoin.joinedPath(baseURL: base, path: "/ws/client"),
+            "/p/\(serviceID)/ws/client"
+        )
+    }
+
+    func testEndpointWithoutLeadingSlashStillJoins() {
+        XCTAssertEqual(PodiumURLJoin.joinedPath(basePath: "/p/abc", path: "api/health"), "/p/abc/api/health")
+        XCTAssertEqual(PodiumURLJoin.joinedPath(basePath: "", path: "api/health"), "/api/health")
+    }
+
+    func testClientRequestThroughAPrefixBaseKeepsThePrefix() async throws {
+        MockURLProtocol.reset()
+        let serviceID = "5ef50000-0000-4000-8000-000000000001"
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/p/\(serviceID)/api/opened-sessions",
+            status: 200,
+            body: #"{"items": [], "total": 0}"#
+        )
+        let client = PodiumClient(
+            baseURL: URL(string: "https://conductor.example.com/p/\(serviceID)")!,
+            auth: PodiumCredential(authKind: .token, credential: "account-token"),
+            timeout: 5,
+            session: MockURLProtocol.makeSession()
+        )
+        let _: OpenedSessionsResponse = try await client.get("/api/opened-sessions")
+
+        let sent = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(sent.url?.path, "/p/\(serviceID)/api/opened-sessions")
+        XCTAssertEqual(sent.url?.host, "conductor.example.com")
+        XCTAssertEqual(sent.value(forHTTPHeaderField: "Authorization"), "Bearer account-token")
+        XCTAssertEqual(sent.url?.query, nil)
+    }
+
+    func testClientRequestThroughAPrefixBaseKeepsQuery() async throws {
+        MockURLProtocol.reset()
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/p/abc/api/sessions",
+            status: 200,
+            body: #"{"items": [], "total": 0}"#
+        )
+        let client = PodiumClient(
+            baseURL: URL(string: "https://conductor.example.com/p/abc")!,
+            auth: PodiumCredential(authKind: .none),
+            timeout: 5,
+            session: MockURLProtocol.makeSession()
+        )
+        let _: OpenedSessionsResponse = try await client.get("/api/sessions", query: ["q": "build"])
+
+        let sent = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(sent.url?.path, "/p/abc/api/sessions")
+        XCTAssertTrue(sent.url?.query?.contains("q=build") ?? false)
+    }
+}

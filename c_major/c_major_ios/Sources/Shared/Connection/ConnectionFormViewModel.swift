@@ -34,7 +34,9 @@ final class ConnectionFormViewModel: ObservableObject {
     @Published var failureText: String?
 
     let mode: ConnectionFormMode
-    private let manager: ConnectionManager
+    /// Exposed for the first-launch form's Conductor sheet, which needs
+    /// the same manager the form writes through.
+    let manager: ConnectionManager
     private let tester: ConnectionTester
     /// Called once after the record was saved successfully.
     var onSaved: () -> Void

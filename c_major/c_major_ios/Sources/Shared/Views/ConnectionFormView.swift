@@ -7,12 +7,25 @@ import UIKit
 /// it.
 struct ConnectionFormView: View {
     @StateObject private var model: ConnectionFormViewModel
+    /// The conductor account store, on the first-launch form only: it
+    /// backs the "Sign in to Conductor" entry for devices that start with
+    /// no saved server (design §8 — the manual local flow stays the
+    /// default). The presented flow observes the store itself, so a plain
+    /// reference is enough here.
+    private let conductor: ConductorAccountStore?
+    @State private var showingConductor = false
 
     /// The connection being edited, when in edit mode.
     private let editingExisting: ServerConnection?
 
-    init(mode: ConnectionFormMode, manager: ConnectionManager, onSaved: @escaping () -> Void = {}) {
+    init(
+        mode: ConnectionFormMode,
+        manager: ConnectionManager,
+        conductor: ConductorAccountStore? = nil,
+        onSaved: @escaping () -> Void = {}
+    ) {
         _model = StateObject(wrappedValue: ConnectionFormViewModel(mode: mode, manager: manager, onSaved: onSaved))
+        self.conductor = conductor
         if case .edit(let existing) = mode {
             editingExisting = existing
         } else {
@@ -128,9 +141,32 @@ struct ConnectionFormView: View {
                     .foregroundStyle(.secondary)
                 }
             }
+
+            if model.mode == .firstLaunch, conductor != nil {
+                Section {
+                    Button {
+                        showingConductor = true
+                    } label: {
+                        Label("Sign in to Conductor", systemImage: "figure.conducting")
+                    }
+                } footer: {
+                    Text("Use a podium that is reachable through a conductor account instead of a direct address.")
+                }
+            }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .sheet(isPresented: $showingConductor) {
+            NavigationStack {
+                if let conductor {
+                    ConductorFlowView(
+                        account: conductor,
+                        manager: model.manager,
+                        showsDoneButton: true
+                    )
+                }
+            }
+        }
     }
 
     /// The token or password field with the system reveal toggle. Masked by

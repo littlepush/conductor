@@ -84,3 +84,99 @@ final class BaseURLNormalizerTests: XCTestCase {
         assertRejected("http://host:99999", containing: "port")
     }
 }
+
+/// The conductor service-base entry: origin rules plus the fixed
+/// `/p/{service_id}` path shape (design §4, §8).
+final class ServiceBaseURLNormalizerTests: XCTestCase {
+    private let serviceID = "5ef50000-0000-4000-8000-000000000001"
+
+    private func assertServiceBase(_ input: String, _ expected: String,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let result = try? BaseURLNormalizer.normalizeServiceBase(input, serviceID: serviceID)
+        XCTAssertEqual(result, expected, "input \(input)", file: file, line: line)
+    }
+
+    private func assertServiceRejected(_ input: String, containing keyword: String? = nil,
+                                       file: StaticString = #filePath, line: UInt = #line) {
+        do {
+            let result = try BaseURLNormalizer.normalizeServiceBase(input, serviceID: serviceID)
+            XCTFail("expected rejection of \(input), got \(result)", file: file, line: line)
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            guard let keyword else { return }
+            XCTAssertTrue(
+                error.reason.lowercased().contains(keyword.lowercased()),
+                "expected the reason for \(input) to mention \(keyword), got: \(error.reason)",
+                file: file, line: line
+            )
+        } catch {
+            XCTFail("unexpected error type: \(error)", file: file, line: line)
+        }
+    }
+
+    func testAcceptsTheServicePathShape() {
+        assertServiceBase("https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001",
+                          "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001")
+    }
+
+    func testTrimsTrailingSlashAndWhitespace() {
+        assertServiceBase("  https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001/  ",
+                          "https://conductor.example.com/p/5ef50000-0000-4000-8000-000000000001")
+    }
+
+    func testKeepsAnExplicitPort() {
+        assertServiceBase("http://127.0.0.1:8443/p/5ef50000-0000-4000-8000-000000000001",
+                          "http://127.0.0.1:8443/p/5ef50000-0000-4000-8000-000000000001")
+    }
+
+    func testAcceptsUppercaseServiceIdAndReturnsLowercase() {
+        let result = try? BaseURLNormalizer.normalizeServiceBase(
+            "https://conductor.example.com/p/5EF50000-0000-4000-8000-000000000001",
+            serviceID: serviceID
+        )
+        XCTAssertEqual(result, "https://conductor.example.com/p/\(serviceID)")
+    }
+
+    func testRejectsWrongPathShape() {
+        assertServiceRejected("https://conductor.example.com", containing: "/p/")
+        assertServiceRejected("https://conductor.example.com/", containing: "/p/")
+        assertServiceRejected("https://conductor.example.com/p", containing: "/p/")
+        assertServiceRejected("https://conductor.example.com/web/", containing: "/p/")
+        assertServiceRejected("https://conductor.example.com/p/another-uuid", containing: "/p/")
+    }
+
+    func testRejectsDeeperPathsQueriesFragmentsAndCredentials() {
+        assertServiceRejected("https://conductor.example.com/p/\(serviceID)/extra", containing: "/p/")
+        assertServiceRejected("https://conductor.example.com/p/\(serviceID)?x=1", containing: "query")
+        assertServiceRejected("https://conductor.example.com/p/\(serviceID)#top", containing: "fragment")
+        assertServiceRejected("https://alice@conductor.example.com/p/\(serviceID)", containing: "username")
+    }
+
+    func testRejectsOriginRuleViolations() {
+        assertServiceRejected("conductor.example.com/p/\(serviceID)", containing: "scheme")
+        assertServiceRejected("ftp://conductor.example.com/p/\(serviceID)", containing: "scheme")
+    }
+
+    func testRejectsANonUuidServiceId() {
+        do {
+            _ = try BaseURLNormalizer.normalizeServiceBase("https://conductor.example.com/p/whatever", serviceID: "whatever")
+            XCTFail("a non-UUID service id must be rejected")
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            XCTAssertTrue(error.reason.lowercased().contains("service id"), error.reason)
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+    }
+
+    func testOriginOnlyEntryStillRejectsPaths() {
+        // The manual connection form keeps its origin-only rule; the service
+        // entry is opt-in per record, not a general relaxation.
+        do {
+            let result = try BaseURLNormalizer.normalize("https://host/p/\(serviceID)")
+            XCTFail("expected rejection, got \(result)")
+        } catch let error as BaseURLNormalizer.InvalidAddressError {
+            XCTAssertTrue(error.reason.lowercased().contains("path"), error.reason)
+        } catch {
+            XCTFail("unexpected error type: \(error)")
+        }
+    }
+}

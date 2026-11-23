@@ -151,11 +151,24 @@ final class ConnectionStore: ObservableObject {
     /// The record rules every write entry applies: address normalization,
     /// display-name fallback, username only for Basic, and creation time at
     /// whole-second precision (the same shape the ISO 8601 file holds, so a
-    /// record compares equal after being reloaded from disk).
+    /// record compares equal after being reloaded from disk). A record with
+    /// a `remoteServiceID` is a conductor service: its address must point
+    /// at that service's `/p/{service_id}` base (`BaseURLNormalizer
+    /// .normalizeServiceBase`); every other record keeps the origin-only
+    /// address rule.
     private func validated(_ record: ServerConnection) throws -> ServerConnection {
+        // An empty marker behaves like no marker, so a half-written record
+        // can never switch rule sets on reload.
+        let remoteServiceID = record.remoteServiceID.flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
         let normalizedBase: String
         do {
-            normalizedBase = try BaseURLNormalizer.normalize(record.baseURL)
+            if let remoteServiceID {
+                normalizedBase = try BaseURLNormalizer.normalizeServiceBase(record.baseURL, serviceID: remoteServiceID)
+            } else {
+                normalizedBase = try BaseURLNormalizer.normalize(record.baseURL)
+            }
         } catch {
             throw ConnectionStoreError.invalidRecord(error.localizedDescription)
         }
@@ -164,6 +177,7 @@ final class ConnectionStore: ObservableObject {
         }
         var cleaned = record
         cleaned.baseURL = normalizedBase
+        cleaned.remoteServiceID = remoteServiceID
         cleaned.name = ServerConnection.resolvedName(record.name, host: host)
         if cleaned.authKind != .basic {
             cleaned.username = ""
