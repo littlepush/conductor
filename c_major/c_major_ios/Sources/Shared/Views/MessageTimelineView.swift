@@ -44,7 +44,10 @@ struct MessageTimelineView: View {
     /// The loaded artifacts per turn (api.md §4.2c); the producing job's
     /// group shows its chips (design plate 01).
     var artifactsByTurn: [String: [ArtifactItem]] = [:]
-    /// Loads a turn's artifacts once per turn status (turn id, status).
+    /// Builds a turn's artifact load key (turn status + finished job
+    /// count) — provided by the console model.
+    var artifactsLoadKey: ((TurnEntry) -> String)? = nil
+    /// Loads a turn's artifacts when its load key changes (turn id, key).
     var onLoadArtifacts: ((String, String) async -> Void)? = nil
     /// Opens one artifact's preview (turn id, artifact name).
     var onOpenArtifact: ((String, String) -> Void)? = nil
@@ -331,10 +334,14 @@ struct MessageTimelineView: View {
             }
         }
         .padding(.vertical, 4)
-        // The turn's artifacts load once per status change; the header row
-        // and the job chips read them (design plates 01/59).
-        .task(id: "artifacts-\(entry.turn.turnID)-\(entry.turn.status)") {
-            await onLoadArtifacts?(entry.turn.turnID, entry.turn.status)
+        // The turn's artifacts load once per load key change (status or
+        // finished-job count moves — mid-turn writes surface without
+        // waiting for the turn to end).
+        .task(id: "artifacts-\(entry.turn.turnID)-\(artifactsLoadKey?(entry) ?? entry.turn.status)") {
+            await onLoadArtifacts?(
+                entry.turn.turnID,
+                artifactsLoadKey?(entry) ?? entry.turn.status
+            )
         }
     }
 

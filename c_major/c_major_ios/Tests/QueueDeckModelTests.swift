@@ -235,29 +235,71 @@ final class QueueDeckModelTests: XCTestCase {
 
     // MARK: - Artifacts per turn
 
-    func testArtifactsLoadOncePerTurnStatus() async throws {
+    func testArtifactsLoadOncePerLoadKey() async throws {
         Self.mockQueue = []
         installHandler(runSucceeds: true)
         let model = makeModel(transport: makeTransport())
         model.start()
         try await waitUntil { model.phase == .live }
 
-        await model.loadArtifactsIfStale(turnID: "tn_a", turnStatus: "running")
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0")
         XCTAssertEqual(model.artifacts(forTurn: "tn_a").count, 1)
         XCTAssertEqual(model.artifacts(forTurn: "tn_a")[0].name, "plan")
 
-        // The same status again: no second fetch (the recorded request
-        // count stays put).
+        // The same key again: no second fetch (the recorded request count
+        // stays put).
         let recordedAfterFirst = MockURLProtocol.recordedRequests.count
-        await model.loadArtifactsIfStale(turnID: "tn_a", turnStatus: "running")
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0")
         XCTAssertEqual(MockURLProtocol.recordedRequests.count, recordedAfterFirst)
 
-        // A status change refetches once.
-        await model.loadArtifactsIfStale(turnID: "tn_a", turnStatus: "completed")
+        // A key change refetches once — including a finished-job count that
+        // moves while the turn stays `running` (review finding: mid-turn
+        // artifact writes previously never surfaced).
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|1")
         XCTAssertEqual(
             MockURLProtocol.recordedRequests.count, recordedAfterFirst + 1,
-            "the terminal status refetch should hit the artifacts endpoint once"
+            "a finished-job count change should refetch the artifacts once"
         )
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "completed|2")
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, recordedAfterFirst + 2)
+        model.stop()
+    }
+
+    func testLoadKeyCountsFinishedJobs() throws {
+        let turnJSON = """
+        {"turn_id": "tn_k", "session_id": "cs_1", "provider": null, "agent": null,
+         "thought_level": null, "model": null, "workdir": "/tmp", "status": "running",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+         "usage": null, "response": null, "resumed_from": null, "wait_kind": null,
+         "waiting_request": null, "steps_total": 2}
+        """
+        func jobJSON(_ jobID: String, _ status: String) -> String {
+            """
+            {"job_id": "\(jobID)", "turn_id": "tn_k", "session_id": "cs_1", "kind": "step",
+             "step_id": "s1", "seq": 1, "provider": null, "agent": null, "status": "\(status)",
+             "error_code": null, "error_message": null,
+             "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+             "wait_kind": null, "waiting_request": null, "step_type": "agent"}
+            """
+        }
+        func entry(_ jobs: [(String, String)]) -> TurnEntry {
+            var turnEntry = TurnEntry(turn: Fixtures.turn(turnJSON))
+            turnEntry.jobs = jobs.map { Fixtures.job(jobJSON($0.0, $0.1)) }
+            return turnEntry
+        }
+
+        let model = makeModel(transport: makeTransport())
+        let fresh = entry([("jb_1", "running"), ("jb_2", "pending")])
+        XCTAssertEqual(model.artifactsLoadKey(for: fresh), "running|0")
+        // A waiting job is not finished; the key stays put.
+        let waiting = entry([("jb_1", "waiting_human"), ("jb_2", "running")])
+        XCTAssertEqual(model.artifactsLoadKey(for: waiting), "running|0")
+        // Finished jobs move the key without a status change.
+        let one = entry([("jb_1", "completed"), ("jb_2", "running")])
+        XCTAssertEqual(model.artifactsLoadKey(for: one), "running|1")
+        let two = entry([("jb_1", "completed"), ("jb_2", "failed")])
+        XCTAssertEqual(model.artifactsLoadKey(for: two), "running|2")
         model.stop()
     }
 }

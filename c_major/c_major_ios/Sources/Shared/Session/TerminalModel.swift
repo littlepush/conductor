@@ -93,6 +93,8 @@ final class TerminalModel: ObservableObject {
         close()
         attributedOutput = NSAttributedString()
         parser = ANSIParser()
+        pendingLine = ""
+        rewriteMark = nil
         // A fresh buffer is a reset, not a front-drop: the counter restarts
         // so the view treats the next output as a new terminal (pin to tail).
         truncationOffset = 0
@@ -187,41 +189,96 @@ final class TerminalModel: ObservableObject {
 
     // MARK: - Output pipeline
 
+    /// Text received since the last committed point. Held uncommitted while
+    /// a carriage return is open, because what it does depends on the next
+    /// control character — which can arrive in a later frame.
+    private var pendingLine = ""
+    /// The start of the line an open carriage return is rewriting: text
+    /// committed after it replaces the line from here. Nil = no carriage
+    /// return is open.
+    private var rewriteMark: Int?
+
     /// Appends one output chunk: carriage returns rewrite the current line
     /// (progress bars), `\r\n` collapses to one line break, SGR sequences
     /// style the text, and every other escape sequence is stripped.
+    ///
+    /// The carriage-return state lives here, not per chunk: a frame can end
+    /// right after `\r`, and the following frame decides what happens — a
+    /// `\n` turns the pair into one line break, any other text rewrites the
+    /// line (review finding: per-chunk state broke split progress output).
     private func appendOutput(_ rawChunk: String) {
-        var segment = ""
-        var rewriteCurrentLine = false
         for scalar in rawChunk.unicodeScalars {
             switch scalar {
             case "\r":
-                commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: false)
-                segment = ""
-                rewriteCurrentLine = true
+                commitPendingLine(newline: false)
+                // The earliest open mark wins: consecutive returns keep the
+                // rewrite anchored at the same line start.
+                rewriteMark = min(rewriteMark ?? Int.max, startOfCurrentLine)
             case "\n":
-                commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: true)
-                segment = ""
-                rewriteCurrentLine = false
+                commitPendingLine(newline: true)
             default:
-                segment.unicodeScalars.append(scalar)
+                pendingLine.unicodeScalars.append(scalar)
             }
         }
-        commitOutput(segment, rewriteCurrentLine: rewriteCurrentLine, newline: false)
+        // Plain text commits right away; text after an open carriage return
+        // stays held — its fate (rewrite or line break) is not decided yet.
+        if rewriteMark == nil {
+            commitPendingLine(newline: false)
+        }
     }
 
-    /// Feeds one rewritten/ended segment into the parser and appends its
-    /// runs; a rewrite drops the current line's content first.
-    private func commitOutput(_ text: String, rewriteCurrentLine: Bool, newline: Bool) {
-        if rewriteCurrentLine {
-            deleteCurrentLine()
+    /// The start index of the line the write cursor is on (after the last
+    /// line break; the buffer start when there is none).
+    private var startOfCurrentLine: Int {
+        let text = attributedOutput.string as NSString
+        let lineStart = text.range(of: "\n", options: .backwards).location
+        return lineStart == NSNotFound ? 0 : lineStart + 1
+    }
+
+    /// Commits the held text: an open rewrite first truncates the replaced
+    /// line (only when replacement text actually arrived — a bare `\r\n`
+    /// pair keeps the line), then the text and its line break append.
+    private func commitPendingLine(newline: Bool) {
+        if let mark = rewriteMark {
+            if !pendingLine.isEmpty {
+                truncateFrom(mark)
+            }
+            rewriteMark = nil
         }
-        guard !text.isEmpty || newline else { return }
-        var chunk = text
-        if newline {
-            chunk.unicodeScalars.append("\n")
+        if !pendingLine.isEmpty || newline {
+            var chunk = pendingLine
+            if newline {
+                chunk.unicodeScalars.append("\n")
+            }
+            appendRuns(parser.feed(chunk))
         }
-        appendRuns(parser.feed(chunk))
+        pendingLine = ""
+    }
+
+    /// The exit notice, inline and yellow (design plate 28). Commits any
+    /// held text first, so the notice always lands after it.
+    private func appendExitNotice(code: Int) {
+        commitPendingLine(newline: false)
+        let notice = NSAttributedString(
+            string: "\n[process exited with code \(code)]\n",
+            attributes: [.font: outputFont, .foregroundColor: Self.exitLineColor]
+        )
+        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
+        mutable.append(notice)
+        attributedOutput = capOutput(mutable)
+        outputRevision += 1
+    }
+
+    /// Drops everything after `mark` (the replaced line's content). Front
+    /// truncation is unaffected — the counter only tracks what leaves the
+    /// start of the buffer.
+    private func truncateFrom(_ mark: Int) {
+        let length = attributedOutput.length - mark
+        guard length > 0 else { return }
+        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
+        mutable.deleteCharacters(in: NSRange(location: mark, length: length))
+        attributedOutput = mutable
+        outputRevision += 1
     }
 
     private func appendRuns(_ runs: [ANSITextRun]) {
@@ -236,40 +293,17 @@ final class TerminalModel: ObservableObject {
         outputRevision += 1
     }
 
-    /// The exit notice, inline and yellow (design plate 28).
-    private func appendExitNotice(code: Int) {
-        let notice = NSAttributedString(
-            string: "\n[process exited with code \(code)]\n",
-            attributes: [.font: outputFont, .foregroundColor: Self.exitLineColor]
-        )
-        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
-        mutable.append(notice)
-        attributedOutput = capOutput(mutable)
-        outputRevision += 1
-    }
-
-    /// Deletes the content after the last line break (the line being
-    /// rewritten). Front truncation is unaffected — the counter only tracks
-    /// what leaves the start of the buffer.
-    private func deleteCurrentLine() {
-        let text = attributedOutput.string as NSString
-        let lineStart = text.range(of: "\n", options: .backwards).location
-        let start = lineStart == NSNotFound ? 0 : lineStart + 1
-        let length = text.length - start
-        guard length > 0 else { return }
-        let mutable = NSMutableAttributedString(attributedString: attributedOutput)
-        mutable.deleteCharacters(in: NSRange(location: start, length: length))
-        attributedOutput = mutable
-        outputRevision += 1
-    }
-
     /// Drops the oldest half when the buffer exceeds the cap; the dropped
-    /// UTF-16 count moves the reading-position offset.
+    /// UTF-16 count moves the reading-position offset, and an open rewrite
+    /// mark slides with the buffer.
     private func capOutput(_ input: NSMutableAttributedString) -> NSAttributedString {
         guard input.length > outputLimit else { return input }
         let drop = input.length - outputLimit / 2
         input.deleteCharacters(in: NSRange(location: 0, length: drop))
         truncationOffset += drop
+        if let mark = rewriteMark {
+            rewriteMark = max(0, mark - drop)
+        }
         return input
     }
 

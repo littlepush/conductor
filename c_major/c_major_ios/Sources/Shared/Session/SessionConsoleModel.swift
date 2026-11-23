@@ -702,19 +702,32 @@ final class SessionConsoleModel: ObservableObject {
 
     // MARK: - Artifacts
 
-    /// Loads a turn's artifacts once per turn status (api.md §4.2c). The
+    /// The load key deciding whether a turn's artifacts need a refetch:
+    /// the turn status plus how many of its jobs have left the
+    /// pending/running/waiting set (podium's nonterminal statuses plus the
+    /// wait state, api.md §4.2c). A long turn stays `running` while its
+    /// steps finish one by one — the finished-job count changes each time,
+    /// so artifacts written mid-turn surface without waiting for the turn
+    /// to end (review finding: keying on the status alone missed them).
+    func artifactsLoadKey(for entry: TurnEntry) -> String {
+        let finished = entry.jobs.filter {
+            $0.status != "pending" && $0.status != "running" && $0.status != "waiting_human"
+        }.count
+        return "\(entry.turn.status)|\(finished)"
+    }
+
+    /// Loads a turn's artifacts once per load key (api.md §4.2c). The
     /// timeline calls this while rendering a turn section; a failed read
     /// leaves the previous value (usually none) and can retry on the next
-    /// status change. A write that lands while the turn still runs is
-    /// picked up by the terminal-status refetch.
-    func loadArtifactsIfStale(turnID: String, turnStatus: String) async {
-        guard artifactsLoadedFor[turnID] != turnStatus else { return }
+    /// key change.
+    func loadArtifactsIfStale(turnID: String, loadKey: String) async {
+        guard artifactsLoadedFor[turnID] != loadKey else { return }
         guard !artifactFetchesInFlight.contains(turnID) else { return }
         artifactFetchesInFlight.insert(turnID)
         defer { artifactFetchesInFlight.remove(turnID) }
         if let items = try? await repository.artifacts(sessionID: sessionID, turnID: turnID) {
             artifactsByTurn[turnID] = items
-            artifactsLoadedFor[turnID] = turnStatus
+            artifactsLoadedFor[turnID] = loadKey
         }
     }
 

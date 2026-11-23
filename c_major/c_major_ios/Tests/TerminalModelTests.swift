@@ -191,6 +191,48 @@ final class TerminalModelTests: XCTestCase {
         model.close()
     }
 
+    func testCarriageReturnStateSurvivesFrameBoundaries() async throws {
+        // The review's split frames: the \r lands at the end of one frame,
+        // the replacement text and the \n arrive in the next ones. The
+        // rewrite must still replace the line (review finding: per-frame
+        // state left stale progress output behind).
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("progress 10%\r"),
+            outputFrame("progress 42%\r"),
+            outputFrame("progress 90%\n"),
+            outputFrame("done\n"),
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if model.attributedOutput.string.contains("done") { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(model.attributedOutput.string, "progress 90%\ndone\n")
+        model.close()
+    }
+
+    func testSplitCarriageReturnLineFeedIsOneBreak() async throws {
+        // "abc\r" in one frame, "\n" in the next: the pair is a line break,
+        // not a rewrite — the line content survives.
+        let transport = ScriptedWebSocketTransport(incoming: [
+            #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,
+            outputFrame("abc\r"),
+            outputFrame("\nnext\n"),
+        ])
+        let model = TerminalModel(server: makeServer(), credential: PodiumCredential(authKind: .none)) { transport }
+        model.open()
+        await waitForLive(model)
+        for _ in 0..<50 {
+            if model.attributedOutput.string.contains("next") { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(model.attributedOutput.string, "abc\nnext\n")
+        model.close()
+    }
+
     func testExitFrameAppendsTheInlineNotice() async throws {
         let transport = ScriptedWebSocketTransport(incoming: [
             #"{"frame":"hello","version":"0.1.0","protocol":1,"pid":3}"#,

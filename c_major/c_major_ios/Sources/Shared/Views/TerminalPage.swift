@@ -34,16 +34,13 @@ struct TerminalPage: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .failed(let message):
-                terminalNotice(
-                    title: "The terminal connection failed",
-                    detail: message,
-                    systemImage: "exclamationmark.triangle",
-                    color: .red
-                )
-            case .ended, .live:
-                // The output stays on screen after the shell exits (design
-                // plate 28) — the exit line is part of the styled buffer.
+            case .failed, .ended, .live:
+                // Everything but the handshake keeps the output on screen:
+                // an exit line explains a clean end (design plate 28), a
+                // failure keeps its explanation above the reopen action —
+                // what was shown is never hidden (design §3: failures keep
+                // displayed content), and reopening always starts a fresh
+                // PTY.
                 TerminalOutputView(
                     attributed: model.attributedOutput,
                     revision: model.outputRevision,
@@ -52,14 +49,12 @@ struct TerminalPage: View {
                         model.resize(cols: cols, rows: rows)
                     }
                 )
-                .overlay(alignment: .bottomLeading) {
-                    if case .ended = model.phase {
-                        reopenButton
-                            .padding(.leading, 12)
-                            .padding(.bottom, 12)
+                .overlay(alignment: .bottom) {
+                    if !isLive {
+                        reopenOverlay
                     }
                 }
-                if case .live = model.phase {
+                if isLive {
                     inputBar
                 }
             }
@@ -74,19 +69,39 @@ struct TerminalPage: View {
         }
     }
 
-    /// The exited shell's way back (design: every connection is a new
-    /// terminal — reopening starts a fresh one).
-    private var reopenButton: some View {
-        Button {
-            model.open()
-        } label: {
-            Label("Open new terminal", systemImage: "plus.square.on.square")
-                .font(.footnote.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.thinMaterial, in: Capsule())
+    private var isLive: Bool {
+        if case .live = model.phase { return true }
+        return false
+    }
+
+    /// The exited/dropped session's way back (design: every connection is a
+    /// new terminal — reopening starts a fresh one), with the failure
+    /// explanation kept visible above it.
+    private var reopenOverlay: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if case .failed(let message) = model.phase {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            }
+            Button {
+                model.open()
+            } label: {
+                Label("Open new terminal", systemImage: "plus.square.on.square")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.thinMaterial, in: Capsule())
+            }
+            .accessibilityLabel("Open a new terminal")
         }
-        .accessibilityLabel("Open a new terminal")
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
+        .padding(.bottom, 12)
     }
 
     /// The server identity stays visible for the whole session — the design
@@ -108,26 +123,6 @@ struct TerminalPage: View {
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(Color.secondary.opacity(0.08))
-    }
-
-    private func terminalNotice(title: String, detail: String, systemImage: String, color: Color) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.largeTitle)
-                .foregroundStyle(color)
-            Text(title)
-                .font(.headline)
-            Text(detail)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("Open a new terminal") {
-                model.open()
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The input line: text field plus send; return sends, so multi-line

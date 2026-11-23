@@ -153,8 +153,11 @@ struct ConsoleBodyView: View {
                     handleFileAction(action)
                 },
                 artifactsByTurn: model.artifactsByTurn,
-                onLoadArtifacts: { turnID, status in
-                    await model.loadArtifactsIfStale(turnID: turnID, turnStatus: status)
+                artifactsLoadKey: { entry in
+                    model.artifactsLoadKey(for: entry)
+                },
+                onLoadArtifacts: { turnID, loadKey in
+                    await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
                 },
                 onOpenArtifact: { turnID, name in
                     routeArtifactPreview(turnID: turnID, name: name)

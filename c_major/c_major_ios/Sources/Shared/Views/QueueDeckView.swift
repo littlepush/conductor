@@ -42,11 +42,7 @@ struct QueueDeckBar: View {
 
     var body: some View {
         Button {
-            if case .failed = runStatus {
-                onRetry()
-            } else {
-                onExpand()
-            }
+            onExpand()
         } label: {
             HStack(spacing: 10) {
                 leadingContent
@@ -68,7 +64,10 @@ struct QueueDeckBar: View {
 
     /// The bar's left side per the plates: the idle stack (icon, name,
     /// count chip, first prompt), the editing chip, the dispatching
-    /// spinner, or the retry offer.
+    /// spinner, or — after a failed run — the retry chip. The retry chip is
+    /// its own button: the rest of the bar keeps expanding the deck even
+    /// when the queue still holds other items (review finding: the whole
+    /// bar previously turned into the retry action).
     @ViewBuilder
     private var leadingContent: some View {
         if let editingPrompt {
@@ -91,12 +90,18 @@ struct QueueDeckBar: View {
             }
         } else if case .failed(let label, _) = runStatus {
             HStack(spacing: 8) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text("Retry \(label)")
+                Button {
+                    onRetry()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Retry \(label)")
+                    }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.orange)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Retry \(label)")
                 Text("\(items.count)")
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .padding(.horizontal, 7)
@@ -156,7 +161,7 @@ struct QueueDeckBar: View {
 
     private var accessibilityText: String {
         if case .failed(let label, _) = runStatus {
-            return "Retry \(label). The queue holds \(items.count) messages."
+            return "Queue, \(items.count) messages. Retry \(label) is available. Double tap to expand."
         }
         if editingPrompt != nil {
             return "Queue editing. The queue holds \(items.count) messages. Double tap to expand."
