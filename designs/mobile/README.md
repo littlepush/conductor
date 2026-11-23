@@ -127,8 +127,10 @@ conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + �
   expired. Sign in again.」，行内容置灰，主按钮变 Sign in again 回登录页；重新登录
   签发新令牌。
 
-导出方式：Penpot 生成的 SVG 在 Chromium 里按 1 倍栅格化（402×874），字体内嵌
-Inter。实现与走查按这些定稿图执行；原生端不做 Web 的像素对比。
+导出方式：定稿 SVG 在 Chromium 里按 1 倍栅格化（402×874），字体内嵌 Inter。
+N 系列本轮 SVG 为 penpot.impush.cc 服务端故障期间按上文口径直接产出（`get-profile`
+接口 500，登录页与插件页均无法加载，画板未能同步落库，恢复后按同一 SVG 重建画板
+即可 1:1 对齐）。实现与走查按这些定稿图执行；原生端不做 Web 的像素对比。
 
 ## 使用规则
 
