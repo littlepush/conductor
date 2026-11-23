@@ -27,6 +27,26 @@ export function base64Encode(input: string): string {
   return btoa(binary);
 }
 
+/**
+ * 401 全局挂钩（work item 288）：默认为空——本地入口行为不变；conductor
+ * 代理入口装载时注册（app/proxyEntryBootstrap.ts），收到 401 后先向 conductor
+ * 核实网站会话，确认过期才跳登录。只挂钩、不做判断：podium 与 conductor 的
+ * 401 在这里无法区分，判断交给注册方。
+ */
+type UnauthorizedHandler = (status: number) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+/** 401 时通知挂钩（异步触发，不阻塞响应本身的错误抛出）。 */
+function notifyUnauthorized(status: number): void {
+  if (status === 401 && unauthorizedHandler) {
+    unauthorizedHandler(status);
+  }
+}
+
 /** 按鉴权配置产出请求头；NONE 不加头。 */
 export function authHeaders(auth: AuthConfig): Record<string, string> {
   switch (auth.type) {
@@ -87,6 +107,7 @@ export async function request<T>(server: ServerEntry, path: string, init: Reques
   const response = await fetch(joinUrl(server.baseUrl, path), { ...init, headers });
   const body = await parseBody(response);
   if (!response.ok) {
+    notifyUnauthorized(response.status);
     throw parseErrorBody(response.status, body);
   }
   return body as T;
@@ -106,6 +127,7 @@ export async function getBlob(server: ServerEntry, path: string): Promise<Blob> 
   }
   const response = await fetch(joinUrl(server.baseUrl, path), { headers });
   if (!response.ok) {
+    notifyUnauthorized(response.status);
     const body = await parseBody(response);
     throw parseErrorBody(response.status, body);
   }

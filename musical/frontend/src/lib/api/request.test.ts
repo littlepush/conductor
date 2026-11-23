@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, authHeaders, base64Encode, joinUrl, request } from "./request";
+import { ApiError, authHeaders, base64Encode, joinUrl, request, setUnauthorizedHandler } from "./request";
 import type { ServerEntry } from "./types";
 
 function makeServer(auth: ServerEntry["auth"]): ServerEntry {
@@ -99,5 +99,38 @@ describe("request", () => {
     stubFetch({ status: 204 });
     const result = await request(makeServer({ type: "none" }), "/api/sessions/cs_x", { method: "DELETE" });
     expect(result).toBeNull();
+  });
+});
+
+describe("401 全局挂钩", () => {
+  afterEach(() => {
+    setUnauthorizedHandler(null);
+  });
+
+  it("注册后：401 触发挂钩，错误照常抛出", async () => {
+    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "鉴权失败" } } });
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    await expect(request(makeServer({ type: "none" }), "/api/sessions")).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(handler).toHaveBeenCalledWith(401);
+  });
+
+  it("非 401 不触发挂钩", async () => {
+    stubFetch({ status: 404, body: { error: { code: "not_found", message: "x" } } });
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    await expect(request(makeServer({ type: "none" }), "/api/x")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("未注册挂钩：401 行为与从前一致", async () => {
+    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "鉴权失败" } } });
+    await expect(request(makeServer({ type: "none" }), "/api/sessions")).rejects.toMatchObject({
+      status: 401,
+    });
   });
 });

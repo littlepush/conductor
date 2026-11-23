@@ -18,8 +18,30 @@ the local network (the plan and design standard: `$HOME/.agents/plans/conductor-
   migrations (design doc §9).
 
 The outbound podium connection endpoint (`/connect/v1`) and the HTTP /
-WebSocket proxying are later tasks of the same plan and are not part of this
-package yet.
+WebSocket proxying are task D of the same plan; the site pages below are
+task E.
+
+## Site pages (workspace task E)
+
+The service serves its own website straight from the package
+(`src/conductor_service/site/`, plain HTML / CSS / JS, no build step).
+The visuals follow the finalized S4 boards in `designs/web/` with the
+terminal-skin token values; page behavior lives in `site.js` and talks to
+the account APIs.
+
+| Path | Page |
+|---|---|
+| `/` | Product home (intro + sign-in / register entries) |
+| `/login`, `/register` | Account pages; honor `?next=` to return to the original page |
+| `/services` | Signed-in service list (session checked by the page; 401 jumps to `/login?next=`) |
+| `/activate?code=...` | Podium device authorization confirmation |
+| `/site/{asset}` | Page assets (css, js, fonts) |
+
+Same-build musical support: the musical frontend build uses relative asset
+URLs, so one build loads both under podium's `/web/` and under the proxied
+`/p/{service_id}/web/` prefix (design doc §8). `/p/{id}/web` without the
+trailing slash redirects to `/p/{id}/web/` so the relative asset URLs keep
+resolving inside the service prefix.
 
 ## Run locally
 

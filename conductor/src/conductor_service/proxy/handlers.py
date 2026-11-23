@@ -82,6 +82,7 @@ def register_proxy_routes(app: web.Application) -> None:
     router = app.router
     router.add_get("/connect/v1", handle_connect)
     router.add_get("/p/{service_id}", handle_service_root)
+    router.add_get("/p/{service_id}/web", handle_service_web_root)
     router.add_get("/p/{service_id}/web/{tail:.*}", handle_proxy_static)
     router.add_route("*", "/p/{service_id}/api/{tail:.*}", handle_proxy_api)
     router.add_get("/p/{service_id}/ws/client", handle_proxy_ws_client, allow_head=False)
@@ -242,6 +243,20 @@ async def handle_service_root(request: web.Request) -> web.Response:
     Same rules as the proxied routes: unauthenticated answers 401 and an
     unknown or foreign service answers 404 (design doc §4), so the entry
     point cannot probe service ids either.
+    """
+    service, error = await _resolve_service(request)
+    if error is not None:
+        return error
+    raise web.HTTPFound(f"{SERVICE_PREFIX}{service['id']}/web/")
+
+
+async def handle_service_web_root(request: web.Request) -> web.Response:
+    """GET /p/{id}/web without the trailing slash: the same redirect as /p/{id}.
+
+    The relative asset URLs of the musical build resolve against the page
+    URL's directory, so the slash-less form must not serve index.html itself
+    (the assets would resolve one level too high); it redirects like the
+    documented entry point instead (design doc §4).
     """
     service, error = await _resolve_service(request)
     if error is not None:

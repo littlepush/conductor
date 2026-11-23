@@ -4,8 +4,10 @@ import { defineConfig } from "vitest/config";
 // Vite 配置：musical 前端工程
 //
 // 关键约定（改动前先看 musical/README.md 与方案文档）：
-// - base 固定为 '/web/'：产物内的 js / css / favicon 引用全部带 /web/ 前缀，
-//   与 podium 的静态托管路径前缀保持一致；
+// - base 为相对路径 './'：产物内的 js / css / favicon 引用按页面所在目录解析，
+//   同一份产物既在 podium 的 /web/ 装载，也在 conductor 的 /p/{service_id}/web/
+//   代理前缀下装载（work item 288，设计文档 §8；conductor 把 /p/{id}/web
+//   无尾斜杠形态重定向到 /p/{id}/web/，保证相对路径解析目录一致）；
 // - 构建输出到 ../src/conductor/musical（musical Python 包目录，提交进 git）；
 // - outDir 在 project root 之外时 Vite 默认不清空、只打警告，
 //   必须显式 emptyOutDir: true：一是每次构建清掉旧哈希文件避免无限堆积，
@@ -14,7 +16,7 @@ import { defineConfig } from "vitest/config";
 //   开发期前后端同源，不需要 podium 的 --cors-origin。
 // - vitest（方案 §4.2）：jsdom 环境，只跑 src/ 下的 *.test.*。
 export default defineConfig({
-  base: "/web/",
+  base: "./",
   plugins: [react()],
   build: {
     outDir: "../src/conductor/musical",

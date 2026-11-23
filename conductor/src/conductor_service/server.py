@@ -36,6 +36,7 @@ from conductor_service.proxy import register_proxy_routes
 from conductor_service.proxy.protocol import raw_path_problem
 from conductor_service.proxy.tunnel import KEY_TUNNELS
 from conductor_service.ratelimit import RateLimiter
+from conductor_service.site_pages import register_site_routes
 from conductor_service.store import Store
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,7 @@ def create_app(config: Config, presence: ServicePresence | None = None) -> web.A
     app.cleanup_ctx.append(_persistence)
     register_api_routes(app)
     register_proxy_routes(app)
+    register_site_routes(app)
     return app
 
 

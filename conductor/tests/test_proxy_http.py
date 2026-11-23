@@ -101,8 +101,10 @@ async def test_disallowed_paths_under_the_service_prefix(client: TestClient) -> 
         assert response.status == 403
         response = await client.get(env.url("/ws/anything"), headers=env.cookie_headers())
         assert response.status == 403
-        # Everything else 404s.
-        for tail in ("/", "/other", "/api", "/web"):
+        # Everything else 404s. /web without a trailing slash is not in this
+        # list: it redirects to /p/{id}/web/ so the musical build's relative
+        # asset URLs keep resolving inside the service prefix (task E).
+        for tail in ("/", "/other", "/api"):
             response = await client.get(env.url(tail), headers=env.cookie_headers())
             assert response.status == 404, tail
     finally:
@@ -114,6 +116,19 @@ async def test_service_root_redirects_to_web(client: TestClient) -> None:
     try:
         response = await client.get(
             f"/p/{env.service_id}", headers=env.cookie_headers(), allow_redirects=False
+        )
+        assert response.status == 302
+        assert response.headers["Location"] == f"/p/{env.service_id}/web/"
+    finally:
+        await env.aclose()
+
+
+async def test_service_web_without_trailing_slash_redirects(client: TestClient) -> None:
+    """/p/{id}/web joins the documented entry: relative assets need the slash form (task E)."""
+    env = await ProxyEnv.create(client)
+    try:
+        response = await client.get(
+            f"/p/{env.service_id}/web", headers=env.cookie_headers(), allow_redirects=False
         )
         assert response.status == 302
         assert response.headers["Location"] == f"/p/{env.service_id}/web/"

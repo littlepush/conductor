@@ -1,0 +1,332 @@
+/* conductor site page behavior (designs/web/navigation.md "S4 conductor website").
+   Plain browser JS: one api() helper for the uniform {error:{code,message}} shape,
+   one init function per page selected by <body data-page>. User-provided values
+   (service names, emails, device names) are only ever placed with textContent. */
+
+"use strict";
+
+/** One API call; resolves {status, body, headers} without throwing on HTTP errors. */
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  let body = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+  return { status: response.status, body, headers: response.headers };
+}
+
+function postJson(path, payload) {
+  return api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+/** "code · message" of the uniform error body (or a fallback when the body is not that shape). */
+function errorText(body, fallback) {
+  const code = body && body.error && typeof body.error.code === "string" ? body.error.code : "error";
+  const message =
+    body && body.error && typeof body.error.message === "string" ? body.error.message : fallback;
+  return `${code} · ${message}`;
+}
+
+/** Remaining seconds of a 429 answer (Retry-After header; at least one). */
+function retryAfterSeconds(headers) {
+  const raw = Number(headers.get("Retry-After"));
+  return Number.isFinite(raw) && raw > 0 ? raw : 1;
+}
+
+/** Only site-relative targets pass; "//x" and absolute URLs are refused. */
+function safeNext(raw) {
+  return typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/services";
+}
+
+function nextPage() {
+  return safeNext(new URLSearchParams(window.location.search).get("next"));
+}
+
+function goToLogin() {
+  const current = window.location.pathname + window.location.search;
+  window.location.assign(`/login?next=${encodeURIComponent(current)}`);
+}
+
+function setFieldError(inputId, errorId, message) {
+  const input = document.getElementById(inputId);
+  const error = document.getElementById(errorId);
+  if (input) input.classList.add("field-invalid");
+  error.textContent = message;
+  error.hidden = false;
+}
+
+function clearFieldErrors() {
+  for (const id of ["email-error", "password-error"]) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.hidden = true;
+      el.textContent = "";
+    }
+  }
+  for (const id of ["email", "password"]) {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove("field-invalid");
+  }
+}
+
+/** "2026-11-22T14:02:03.000Z" -> "2026-11-22 14:02 UTC"; empty stays an em dash. */
+function formatLastSeen(value) {
+  if (typeof value !== "string" || !value.length) return "—";
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]} UTC` : "—";
+}
+
+/* ---- login / register (S4.1 / S4.2) ---- */
+
+async function initAuthForm(kind) {
+  const form = document.getElementById("auth-form");
+  const submit = document.getElementById("submit");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    clearFieldErrors();
+    const email = document.getElementById("email").value;
+    const password = document.getElementById("password").value;
+    submit.disabled = true;
+    try {
+      const path = kind === "login" ? "/api/conductor/login" : "/api/conductor/register";
+      const { status, body, headers } = await postJson(path, { email, password });
+      if (status === 200 || status === 201) {
+        window.location.assign(nextPage());
+        return;
+      }
+      if (status === 429) {
+        setFieldError("password", "password-error", `${errorText(body)} (retry in ${retryAfterSeconds(headers)}s)`);
+      } else if (status === 409) {
+        setFieldError("email", "email-error", errorText(body, "this email cannot be used"));
+      } else if (status === 401) {
+        setFieldError("password", "password-error", errorText(body, "email or password is incorrect"));
+      } else {
+        // 400 and anything unexpected: the length / shape rules live on the password field.
+        setFieldError("password", "password-error", errorText(body, "the request was not accepted"));
+      }
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
+/* ---- services (S4.3 / S4.3.1 / S4.3.2) ---- */
+
+function serviceRow(item, onDelete) {
+  const row = document.createElement("div");
+  row.className = "service-row";
+
+  const name = document.createElement("span");
+  name.className = "service-name";
+  name.textContent = item.name;
+  row.appendChild(name);
+
+  const status = document.createElement("span");
+  status.className = "service-status";
+  const dot = document.createElement("span");
+  dot.className = `status-dot ${item.online ? "online" : "offline"}`;
+  const label = document.createElement("span");
+  label.textContent = item.online ? "Online" : "Offline";
+  status.appendChild(dot);
+  status.appendChild(label);
+  row.appendChild(status);
+
+  const last = document.createElement("span");
+  last.className = "service-last";
+  last.textContent = formatLastSeen(item.last_seen_at);
+  row.appendChild(last);
+
+  const actions = document.createElement("span");
+  actions.className = "service-actions";
+  const open = document.createElement("a");
+  open.className = "btn btn-primary btn-small";
+  open.textContent = "Open Web";
+  if (item.online) {
+    open.href = item.web_url;
+  } else {
+    // offline services cannot be opened (navigation.md S4.3)
+    open.classList.add("btn-disabled");
+    open.setAttribute("aria-disabled", "true");
+  }
+  actions.appendChild(open);
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "service-delete";
+  remove.setAttribute("aria-label", `Delete ${item.name}`);
+  remove.innerHTML =
+    '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">' +
+    '<path d="M2 3.5h10M5.5 3.5v-1.5a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1.5M3.5 3.5l0.6 8.2a1 1 0 0 0 1 0.9h3.8a1 1 0 0 0 1-0.9l0.6-8.2M5.8 6v4.2M8.2 6v4.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  remove.addEventListener("click", () => onDelete(item));
+  actions.appendChild(remove);
+  row.appendChild(actions);
+  return row;
+}
+
+async function initServicesPage() {
+  const rowsEl = document.getElementById("service-rows");
+  const emptyEl = document.getElementById("services-empty");
+  const countEl = document.getElementById("services-count");
+  const errorEl = document.getElementById("services-error");
+  const scrim = document.getElementById("delete-scrim");
+  const deleteBody = document.getElementById("delete-body");
+  const deleteError = document.getElementById("delete-error");
+  const deleteConfirm = document.getElementById("delete-confirm");
+  let pendingDelete = null;
+
+  const me = await api("/api/conductor/me");
+  if (me.status !== 200) {
+    goToLogin();
+    return;
+  }
+  document.getElementById("account-email").textContent = me.body.user.email;
+
+  function render(items) {
+    rowsEl.replaceChildren();
+    for (const item of items) {
+      rowsEl.appendChild(serviceRow(item, openDelete));
+    }
+    countEl.textContent = String(items.length);
+    emptyEl.hidden = items.length > 0;
+  }
+
+  const list = await api("/api/conductor/services");
+  if (list.status !== 200) {
+    errorEl.textContent = errorText(list.body, "the service list is unavailable");
+    errorEl.hidden = false;
+    return;
+  }
+  render(list.body.items);
+
+  function openDelete(item) {
+    pendingDelete = item;
+    deleteError.hidden = true;
+    deleteConfirm.disabled = false;
+    // S4.3.2: one consequence sentence with the service name in it.
+    deleteBody.textContent = `Removes ${item.name} and its remote access. The podium on your machine keeps running locally.`;
+    scrim.classList.add("modal-open");
+  }
+
+  function closeDelete() {
+    pendingDelete = null;
+    scrim.classList.remove("modal-open");
+  }
+
+  document.getElementById("delete-cancel").addEventListener("click", closeDelete);
+  scrim.addEventListener("click", (event) => {
+    if (event.target === scrim) closeDelete();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeDelete();
+  });
+
+  deleteConfirm.addEventListener("click", async () => {
+    if (!pendingDelete) return;
+    deleteConfirm.disabled = true;
+    deleteError.hidden = true;
+    const { status, body } = await api(`/api/conductor/devices/${pendingDelete.device_id}`, {
+      method: "DELETE",
+    });
+    if (status === 204) {
+      const items = list.body.items.filter((item) => item.id !== pendingDelete.id);
+      list.body.items = items;
+      render(items);
+      closeDelete();
+      return;
+    }
+    deleteConfirm.disabled = false;
+    deleteError.textContent = errorText(body, "the service could not be removed");
+    deleteError.hidden = false;
+  });
+
+  document.getElementById("signout").addEventListener("click", async () => {
+    const button = document.getElementById("signout");
+    button.disabled = true;
+    await api("/api/conductor/logout", { method: "POST" });
+    window.location.assign("/");
+  });
+}
+
+/* ---- device authorization (S4.4) ---- */
+
+async function initActivatePage() {
+  const deviceName = document.getElementById("device-name");
+  const deviceError = document.getElementById("device-error");
+  const buttons = document.getElementById("approve-buttons");
+  const success = document.getElementById("approve-success");
+  const approve = document.getElementById("approve");
+
+  const userCode = new URLSearchParams(window.location.search).get("code");
+  const showFatal = (message) => {
+    deviceName.textContent = "—";
+    deviceError.textContent = message;
+    deviceError.hidden = false;
+    buttons.replaceChildren(document.getElementById("cancel").cloneNode(true));
+  };
+
+  if (!userCode) {
+    showFatal("bad_request · the confirmation link is missing its code parameter");
+    return;
+  }
+
+  // Not signed in -> login first, back to this page afterwards (navigation.md S4.4).
+  const me = await api("/api/conductor/me");
+  if (me.status !== 200) {
+    goToLogin();
+    return;
+  }
+
+  const info = await api(`/api/conductor/device-codes/${encodeURIComponent(userCode)}`);
+  if (info.status !== 200) {
+    const suffix = info.status === 429 ? ` (retry in ${retryAfterSeconds(info.headers)}s)` : "";
+    showFatal(errorText(info.body, "this confirmation link is not usable") + suffix);
+    return;
+  }
+  deviceName.textContent = info.body.device_name;
+
+  approve.addEventListener("click", async () => {
+    approve.disabled = true;
+    const { status, body, headers } = await postJson("/api/conductor/device-codes/approve", {
+      user_code: userCode,
+    });
+    if (status === 204) {
+      success.textContent = "Device authorized. You can close this page.";
+      success.hidden = false;
+      buttons.hidden = true;
+      return;
+    }
+    approve.disabled = false;
+    if (status === 409 || status === 404 || status === 400) {
+      // used / expired / malformed: only Cancel remains (design-spec S4.4)
+      buttons.replaceChildren(document.getElementById("cancel").cloneNode(true));
+    }
+    const suffix = status === 429 ? ` (retry in ${retryAfterSeconds(headers)}s)` : "";
+    deviceError.textContent = errorText(body, "the device could not be authorized") + suffix;
+    deviceError.hidden = false;
+  });
+
+  document.getElementById("cancel").addEventListener("click", () => {
+    // Just close; podium gives up when its poll deadline passes.
+    window.close();
+    window.location.assign("/");
+  });
+}
+
+/* ---- page dispatch ---- */
+
+document.addEventListener("DOMContentLoaded", () => {
+  const page = document.body.dataset.page;
+  if (page === "login") initAuthForm("login");
+  if (page === "register") initAuthForm("register");
+  if (page === "services") initServicesPage();
+  if (page === "activate") initActivatePage();
+});

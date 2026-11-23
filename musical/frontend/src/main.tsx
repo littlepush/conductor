@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 
 import { AppProviders } from "./app/providers";
+import { applyProxyEntryBootstrap, startProxyEntrySession } from "./app/proxyEntryBootstrap";
 import { installServerEventSync } from "./app/serverEventSync";
 import { installServerRemovalSync } from "./app/serverRemovalSync";
 import { applyTokenBootstrap } from "./app/tokenBootstrap";
@@ -29,12 +30,21 @@ routeEntryForDevice();
 // 升级 LOCAL 条目鉴权 → replaceState 清除地址栏，必须在 initServers 之前，
 // 这样 initServers 读到的就是升级后的清单
 applyTokenBootstrap();
+// 渲染前识别 conductor 代理入口（work item 288，设计文档 §8）：从
+// /p/{service_id}/web/ 装载时登记「来源 + /p/{id}」为当前服务器；必须在
+// initServers 之前写存储，initServers 读到的清单已含该条目。本地入口为 null。
+const proxyEntry = applyProxyEntryBootstrap();
 // 渲染前初始化服务器清单：首次打开登记同源 LOCAL 并设为当前（§3.3-①）
 initServers(window.location.origin);
 // 渲染前读入侧栏折叠记忆（conductor.panels 只剩侧栏折叠；终端开合是内存态，
 // 见 terminalSessions store；右栏折叠已并入 initUiPrefs 的全局偏好）
 initPanels();
 initInstanceUi();
+// 代理入口的渲染后引导（work item 288）：注册 401 会话核实兜底 + 按 conductor
+// 服务列表对齐服务器名。放在 store 初始化之后，读写的是已就绪的清单。
+if (proxyEntry) {
+  startProxyEntrySession(proxyEntry);
+}
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）
 installSessionRouteSync(router);

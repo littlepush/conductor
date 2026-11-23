@@ -1,0 +1,682 @@
+/* conductor site pages (designs/web/design-spec.md "S4 conductor website").
+   The site is fixed to the terminal skin values of designs/web/design-tokens.md:
+   every color below is that skin's token value, and the fonts / radii / spacings
+   come from the same file. No other values are introduced. */
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/site/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/site/fonts/jetbrains-mono-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/site/fonts/inter-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/site/fonts/inter-latin-600-normal.woff2") format("woff2");
+}
+
+:root {
+  /* terminal skin (designs/web/design-tokens.md) */
+  --bg-base: #0a0e0a;
+  --bg-panel: #0e140e;
+  --bg-elevated: #141c14;
+  --bg-inset: #070a07;
+  --border-subtle: #1d281d;
+  --border-strong: #2e4030;
+  --text-primary: #d8e6d8;
+  --text-secondary: #8da68d;
+  --text-dim: #54684f;
+  --accent: #4aff8a;
+  --accent-soft: #16301f;
+  --ok: #4aff8a;
+  --warn: #ffb84a;
+  --err: #ff5f5f;
+  --err-soft: #ff5f571f;
+  --info: #4ac8ff;
+  --scrim: #00000099;
+  /* fonts (design-tokens.md section 2) */
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  /* radii in use: r3 rows, r4 buttons/inputs, r8 page cards (design-tokens.md section 3) */
+  --radius-row: 3px;
+  --radius-panel: 4px;
+  --radius-page: 8px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- top bar (design-spec S4: 50 high, logo chip + CONDUCTOR wordmark) ---- */
+
+.topbar {
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.topbar-wordmark {
+  /* CONDUCTOR: mono 14/700, letter-spacing 2.5 (design-spec S4 top bar) */
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.topbar-email {
+  /* the signed-in account, read-only (navigation.md S4.3) */
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+/* ---- shared controls ---- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 20px;
+  border-radius: var(--radius-panel);
+  border: 1px solid transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--bg-base);
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-ghost {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.btn-danger {
+  background: var(--err);
+  color: var(--bg-base);
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn-small {
+  /* service row "Open Web": 26 high (design-spec S4.3) */
+  height: 26px;
+  padding: 0 14px;
+  font-size: 10px;
+  border-radius: var(--radius-panel);
+}
+
+.btn-small.btn-disabled,
+.btn-small:disabled {
+  /* offline Open Web: bg-inset + text-dim (design-spec S4.3) */
+  background: var(--bg-inset);
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+.link {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.topbar-link {
+  /* header text action: mono 10.5/700 (design-spec S4 top bar) */
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.topbar-btn {
+  /* header button: same shape as the home hero buttons, compact */
+  height: 28px;
+  padding: 0 14px;
+  font-size: 10.5px;
+}
+
+/* The site logo chip: accent rounded square + dark simplified baton
+   (designs/web README "S4 series" — simplified vector chip form).
+   Radius follows design-tokens radius-icon: 22.5% of the side. */
+.logo-chip {
+  display: inline-flex;
+  flex: none;
+  background: var(--accent);
+  border-radius: 22.5%;
+}
+
+.logo-chip svg {
+  display: block;
+}
+
+/* ---- home page (S4) ---- */
+
+.home-hero {
+  margin-top: 152px; /* S4 board: title ink starts at ~215 with the 50px top bar */
+  text-align: center;
+}
+
+.home-title {
+  /* mono 36/700 centered (design-spec S4) */
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 36px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.home-desc {
+  margin: 40px auto 0;
+  max-width: 640px;
+  /* two lines, Inter 13/1.6, text-secondary (design-spec S4) */
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.home-desc p {
+  margin: 0;
+}
+
+.home-actions {
+  margin-top: 44px;
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+}
+
+.home-cards {
+  margin: 65px auto 0; /* S4 board: card tops at ~492 given the hero above */
+  width: 1167px; /* 3 x 373 + 2 x 24 gap (S4 board) */
+  max-width: calc(100vw - 48px);
+  display: flex;
+  gap: 24px;
+}
+
+.home-card {
+  width: 373px;
+  height: 200px;
+  padding: 24px;
+  background: var(--bg-panel);
+  border-radius: var(--radius-page);
+  display: flex;
+  flex-direction: column;
+}
+
+.home-card-head {
+  /* card head: mono 10.5/700, letter-spacing 1, uppercase, text-secondary */
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.home-card-body {
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.home-card-route {
+  /* route line pinned to the card bottom: mono 9.5 text-dim */
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.site-footer {
+  margin-top: auto;
+  padding: 24px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.page-column {
+  min-height: calc(100vh - 51px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- auth cards (S4.1 / S4.2 / S4.4) ---- */
+
+.auth-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 118px; /* S4.1 board: card top at 168 minus 50 top bar */
+}
+
+.auth-card {
+  width: 400px;
+  padding: 28px;
+  background: var(--bg-panel);
+  border-radius: var(--radius-page);
+}
+
+.auth-title {
+  margin: 0 0 24px;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.field {
+  margin-top: 16px;
+}
+
+.field-label {
+  display: block;
+  /* label: body 11, text-dim ("settings form row" stacking, design-spec S4) */
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.field-input {
+  margin-top: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.field-input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.field-input.field-invalid {
+  border-color: var(--err);
+}
+
+.field-input:disabled {
+  color: var(--text-dim);
+}
+
+.field-hint {
+  /* "Use 12-128 characters." mono 9.5 text-dim (S4.2) */
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.field-error {
+  /* field error: code - message, err color (design-spec S4 errors) */
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--err);
+}
+
+.auth-submit {
+  margin-top: 20px;
+  width: 100%;
+}
+
+.auth-switch {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.auth-note {
+  /* the note under the card: mono 9.5 text-dim centered */
+  margin-top: 35px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+/* ---- device authorization card (S4.4) ---- */
+
+.auth-static-value {
+  margin-top: 6px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.auth-access {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.auth-success {
+  margin-top: 20px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.auth-buttons {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ---- services page (S4.3) ---- */
+
+.services-body {
+  width: 1160px;
+  max-width: calc(100vw - 48px);
+  margin: 0 auto;
+  padding-top: 40px; /* S4.3 board: title row at ~104 minus 50 top bar */
+}
+
+.services-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.services-title {
+  /* SERVICES: body 15/700, letter-spacing 2, uppercase (S3 skeleton rule) */
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.services-count {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.services-table {
+  margin-top: 26px;
+}
+
+.services-head {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  /* column heads: mono 9.5/700, letter-spacing 1, text-dim */
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.service-col-name {
+  width: 420px;
+  flex: none;
+}
+
+.service-col-status {
+  width: 200px;
+  flex: none;
+}
+
+.service-col-last {
+  flex: 1;
+}
+
+.service-row {
+  margin-top: 7px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border-radius: var(--radius-row);
+}
+
+.service-name {
+  width: 404px; /* 420 minus the row padding already applied */
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.service-status {
+  width: 200px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-primary);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.status-dot.online {
+  background: var(--ok);
+}
+
+.status-dot.offline {
+  background: var(--text-dim);
+}
+
+.service-last {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.service-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.service-delete {
+  background: none;
+  border: none;
+  padding: 2px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  display: inline-flex;
+}
+
+.service-delete:hover {
+  color: var(--err);
+}
+
+.services-note {
+  margin-top: 20px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.services-error {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--err);
+}
+
+/* empty state (S4.3.1) */
+
+.services-empty {
+  padding: 200px 0 120px;
+  text-align: center;
+}
+
+.services-empty-title {
+  margin-top: 24px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.services-empty-hint {
+  margin-top: 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* ---- confirm modal (S4.3.2, "C / Confirm Modal" shape) ---- */
+
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 50; /* modal layer, designs/web/design-tokens.md section 6 */
+}
+
+.modal-scrim.modal-open {
+  display: flex;
+}
+
+.modal-card {
+  width: 420px;
+  padding: 28px;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-page);
+}
+
+.modal-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.modal-body {
+  margin-top: 16px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.modal-error {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--err);
+}
+
+.modal-actions {
+  margin-top: 28px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.modal-actions .btn {
+  height: 29px;
+  padding: 0 16px;
+  font-size: 11px;
+}
