@@ -310,12 +310,30 @@ async function initServicesPage() {
     const button = document.getElementById("signout");
     button.disabled = true;
     try {
-      await api("/api/conductor/logout", { method: "POST" });
+      const { status, body } = await api("/api/conductor/logout", { method: "POST" });
+      if (status === 204) {
+        // The server revoked the session and cleared the cookie: home (S4.3).
+        window.location.assign("/");
+        return;
+      }
+      if (status === 401) {
+        // 401 means the server had no live session to revoke — the account is
+        // already signed out (or the session expired), so home is correct.
+        window.location.assign("/");
+        return;
+      }
+      // The server kept the session alive: leaving would pretend a sign-out
+      // that did not happen, so the user stays and can retry.
+      button.disabled = false;
+      errorEl.textContent = errorText(body, "the sign-out did not go through, try again");
+      errorEl.hidden = false;
     } catch {
-      // Logout is best-effort client-side: even without an answer the next
-      // page load treats the cookie as absent.
+      // No answer at all: the session may still be alive, so the user stays.
+      button.disabled = false;
+      errorEl.textContent =
+        "network · the request could not be sent, check the connection and try again";
+      errorEl.hidden = false;
     }
-    window.location.assign("/");
   });
 }
 
