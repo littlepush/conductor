@@ -102,12 +102,12 @@ describe("request", () => {
   });
 });
 
-describe("401 全局挂钩", () => {
+describe("global 401 hook", () => {
   afterEach(() => {
     setUnauthorizedHandler(null);
   });
 
-  it("注册后：401 触发挂钩，错误照常抛出", async () => {
+  it("registered handler fires on 401 while the error still throws", async () => {
     stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "鉴权失败" } } });
     const handler = vi.fn();
     setUnauthorizedHandler(handler);
@@ -117,7 +117,7 @@ describe("401 全局挂钩", () => {
     expect(handler).toHaveBeenCalledWith(401);
   });
 
-  it("非 401 不触发挂钩", async () => {
+  it("non-401 answers do not fire the handler", async () => {
     stubFetch({ status: 404, body: { error: { code: "not_found", message: "x" } } });
     const handler = vi.fn();
     setUnauthorizedHandler(handler);
@@ -127,7 +127,7 @@ describe("401 全局挂钩", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("未注册挂钩：401 行为与从前一致", async () => {
+  it("no handler registered: 401 behavior unchanged", async () => {
     stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "鉴权失败" } } });
     await expect(request(makeServer({ type: "none" }), "/api/sessions")).rejects.toMatchObject({
       status: 401,

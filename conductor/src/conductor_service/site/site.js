@@ -42,9 +42,15 @@ function retryAfterSeconds(headers) {
   return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }
 
-/** Only site-relative targets pass; "//x" and absolute URLs are refused. */
+/** Only site-relative targets pass; "//x", absolute URLs and backslash forms
+ * (browsers treat "\" as "/" in navigation targets) are refused. */
 function safeNext(raw) {
-  return typeof raw === "string" && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/services";
+  return typeof raw === "string" &&
+    raw.startsWith("/") &&
+    !raw.startsWith("//") &&
+    !raw.includes("\\")
+    ? raw
+    : "/services";
 }
 
 function nextPage() {
@@ -90,22 +96,46 @@ function formatLastSeen(value) {
 async function initAuthForm(kind) {
   const form = document.getElementById("auth-form");
   const submit = document.getElementById("submit");
+  let cooldownTimer = null; // running 429 countdown; the button stays disabled meanwhile
+
+  // S4.1: during the 429 wait the submit button stays disabled and the error
+  // line counts the remaining seconds down to zero.
+  function startCooldown(seconds, body) {
+    let remaining = seconds;
+    const show = () =>
+      setFieldError("password", "password-error", `${errorText(body)} (retry in ${remaining}s)`);
+    show();
+    cooldownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(cooldownTimer);
+        cooldownTimer = null;
+        submit.disabled = false;
+        return;
+      }
+      show();
+    }, 1000);
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (cooldownTimer !== null) return; // rate-limited: the disabled button guards, so does this
     clearFieldErrors();
     const email = document.getElementById("email").value;
     const password = document.getElementById("password").value;
     submit.disabled = true;
-    try {
-      const path = kind === "login" ? "/api/conductor/login" : "/api/conductor/register";
-      const { status, body, headers } = await postJson(path, { email, password });
-      if (status === 200 || status === 201) {
-        window.location.assign(nextPage());
-        return;
-      }
-      if (status === 429) {
-        setFieldError("password", "password-error", `${errorText(body)} (retry in ${retryAfterSeconds(headers)}s)`);
-      } else if (status === 409) {
+    const path = kind === "login" ? "/api/conductor/login" : "/api/conductor/register";
+    const { status, body, headers } = await postJson(path, { email, password });
+    if (status === 200 || status === 201) {
+      window.location.assign(nextPage());
+      return;
+    }
+    if (status === 429) {
+      // Re-enabled by the countdown when the wait is over.
+      startCooldown(retryAfterSeconds(headers), body);
+    } else {
+      submit.disabled = false;
+      if (status === 409) {
         setFieldError("email", "email-error", errorText(body, "this email cannot be used"));
       } else if (status === 401) {
         setFieldError("password", "password-error", errorText(body, "email or password is incorrect"));
@@ -113,8 +143,6 @@ async function initAuthForm(kind) {
         // 400 and anything unexpected: the length / shape rules live on the password field.
         setFieldError("password", "password-error", errorText(body, "the request was not accepted"));
       }
-    } finally {
-      submit.disabled = false;
     }
   });
 }
@@ -265,6 +293,17 @@ async function initActivatePage() {
   const success = document.getElementById("approve-success");
   const approve = document.getElementById("approve");
 
+  const cancelPage = () => {
+    // Just close; podium gives up when its poll deadline passes.
+    window.close();
+    window.location.assign("/");
+  };
+  // Delegation on the container: the error states swap the buttons for clones
+  // (approve removed, Cancel kept), and the clones must stay clickable (S4.4).
+  buttons.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("#cancel")) cancelPage();
+  });
+
   const userCode = new URLSearchParams(window.location.search).get("code");
   const showFatal = (message) => {
     deviceName.textContent = "—";
@@ -312,12 +351,6 @@ async function initActivatePage() {
     const suffix = status === 429 ? ` (retry in ${retryAfterSeconds(headers)}s)` : "";
     deviceError.textContent = errorText(body, "the device could not be authorized") + suffix;
     deviceError.hidden = false;
-  });
-
-  document.getElementById("cancel").addEventListener("click", () => {
-    // Just close; podium gives up when its poll deadline passes.
-    window.close();
-    window.location.assign("/");
   });
 }
 

@@ -28,10 +28,12 @@ export function base64Encode(input: string): string {
 }
 
 /**
- * 401 全局挂钩（work item 288）：默认为空——本地入口行为不变；conductor
- * 代理入口装载时注册（app/proxyEntryBootstrap.ts），收到 401 后先向 conductor
- * 核实网站会话，确认过期才跳登录。只挂钩、不做判断：podium 与 conductor 的
- * 401 在这里无法区分，判断交给注册方。
+ * Global 401 hook (work item 288): null by default, so local entries keep
+ * their behavior; the conductor proxied entry registers a handler
+ * (app/proxyEntryBootstrap.ts) that verifies the site session against
+ * conductor before jumping to /login. Hook only, no judgement here: a
+ * podium 401 and a conductor 401 are indistinguishable at this layer, the
+ * decision belongs to the registered handler.
  */
 type UnauthorizedHandler = (status: number) => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
@@ -40,7 +42,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
-/** 401 时通知挂钩（异步触发，不阻塞响应本身的错误抛出）。 */
+/** Notify the hook on 401 (fire-and-forget; the thrown error is unaffected). */
 function notifyUnauthorized(status: number): void {
   if (status === 401 && unauthorizedHandler) {
     unauthorizedHandler(status);

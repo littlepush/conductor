@@ -30,9 +30,10 @@ routeEntryForDevice();
 // 升级 LOCAL 条目鉴权 → replaceState 清除地址栏，必须在 initServers 之前，
 // 这样 initServers 读到的就是升级后的清单
 applyTokenBootstrap();
-// 渲染前识别 conductor 代理入口（work item 288，设计文档 §8）：从
-// /p/{service_id}/web/ 装载时登记「来源 + /p/{id}」为当前服务器；必须在
-// initServers 之前写存储，initServers 读到的清单已含该条目。本地入口为 null。
+// Detect the conductor proxied entry before render (work item 288, design
+// doc §8): a load from /p/{service_id}/web/ registers "origin + /p/{id}" as
+// the active server. Storage is written before initServers so the list it
+// reads already contains the entry. Local loads get null.
 const proxyEntry = applyProxyEntryBootstrap();
 // 渲染前初始化服务器清单：首次打开登记同源 LOCAL 并设为当前（§3.3-①）
 initServers(window.location.origin);
@@ -40,8 +41,9 @@ initServers(window.location.origin);
 // 见 terminalSessions store；右栏折叠已并入 initUiPrefs 的全局偏好）
 initPanels();
 initInstanceUi();
-// 代理入口的渲染后引导（work item 288）：注册 401 会话核实兜底 + 按 conductor
-// 服务列表对齐服务器名。放在 store 初始化之后，读写的是已就绪的清单。
+// Post-render bootstrap of the proxied entry (work item 288): register the
+// 401 session-verification fallback and align the server name from the
+// conductor service list. Runs after the stores are initialized.
 if (proxyEntry) {
   startProxyEntrySession(proxyEntry);
 }

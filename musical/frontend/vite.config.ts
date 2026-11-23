@@ -4,10 +4,11 @@ import { defineConfig } from "vitest/config";
 // Vite 配置：musical 前端工程
 //
 // 关键约定（改动前先看 musical/README.md 与方案文档）：
-// - base 为相对路径 './'：产物内的 js / css / favicon 引用按页面所在目录解析，
-//   同一份产物既在 podium 的 /web/ 装载，也在 conductor 的 /p/{service_id}/web/
-//   代理前缀下装载（work item 288，设计文档 §8；conductor 把 /p/{id}/web
-//   无尾斜杠形态重定向到 /p/{id}/web/，保证相对路径解析目录一致）；
+// - base is the relative './': built js / css / favicon references resolve
+//   against the page directory, so one build loads both under podium's
+//   /web/ and under conductor's /p/{service_id}/web/ proxy prefix
+//   (work item 288, design doc §8; conductor redirects the slash-less
+//   /p/{id}/web to /p/{id}/web/ to keep the resolution directory stable);
 // - 构建输出到 ../src/conductor/musical（musical Python 包目录，提交进 git）；
 // - outDir 在 project root 之外时 Vite 默认不清空、只打警告，
 //   必须显式 emptyOutDir: true：一是每次构建清掉旧哈希文件避免无限堆积，

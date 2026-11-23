@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <!-- 浏览器按页面所在目录解析相对图标：/web/ 与 /p/{service_id}/web/ 都落在产物目录内
-        （work item 288：同一构建产物，资源引用不再绑定固定 /web/ 前缀） -->
+    <!-- Icons resolve against the page directory, so both /web/ and
+        /p/{service_id}/web/ land inside the build (work item 288: one build,
+        no fixed /web/ prefix on asset references) -->
     <link rel="icon" href="./favicon.ico" sizes="16x16 32x32 48x48" />
     <!-- 苹果收藏、安卓主屏等现代浏览器取 180×180 PNG -->
     <link rel="apple-touch-icon" href="./favicon-180.png" />

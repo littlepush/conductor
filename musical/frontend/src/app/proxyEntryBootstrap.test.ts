@@ -1,7 +1,9 @@
-// 代理入口引导的 vitest：条目登记 / 校正、名称对齐、401 会话过期跳登录。
-// redirectToLoginForExpiredSession 的防重入标记是模块级状态：每个用例通过
-// loadModules() 重置模块图并动态 import，拿到干净的标记与同图的 store /
-// request 实例（静态 import 会跨 resetModules 引到旧实例，断言对不上）。
+// Vitest for the proxied-entry bootstrap: entry registration / correction,
+// name alignment, and the expired-session redirect. The re-entry guard of
+// redirectToLoginForExpiredSession is module state, so every case reloads
+// the module graph via loadModules() and gets a clean flag plus a matching
+// store / request instance (static imports would reach across resetModules
+// into stale instances and the assertions would miss).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,7 +18,8 @@ interface TestModules {
   storage: typeof import("../lib/storage/servers");
 }
 
-/** 重置模块图后取一组同图模块：bootstrap 与它依赖的 store / request 同源。 */
+/** Reset the module graph and return one coherent set: the bootstrap and the
+ *  store / request modules it depends on, all from the same fresh graph. */
 async function loadModules(): Promise<TestModules> {
   vi.resetModules();
   const [bootstrap, request, servers, storage] = await Promise.all([
@@ -38,19 +41,21 @@ function makeServer(): import("../lib/api/types").ServerEntry {
   };
 }
 
-/** 替换 jsdom 的 window.location（assign 默认未实现；测试自己给假 location）。 */
-function stubLocation(pathname: string, search = ""): { assign: ReturnType<typeof vi.fn> } {
+/** Replace the jsdom window.location (assign is not implemented; tests supply
+ *  their own location object). */
+function stubLocation(pathname: string, search = "", hash = ""): { assign: ReturnType<typeof vi.fn> } {
   const assign = vi.fn();
   Object.defineProperty(window, "location", {
-    value: { assign, pathname, search, origin: ORIGIN },
+    value: { assign, pathname, search, hash, origin: ORIGIN },
     writable: true,
     configurable: true,
   });
   return { assign };
 }
 
-/** 顺序 fetch 桩：按调用次序逐个返回（startProxyEntrySession 的 services 预取
- *  会先消费一条，随后是业务请求与 /me 核实）。 */
+/** Sequential fetch stub: responses come back in call order (the services
+ *  prefetch of startProxyEntrySession consumes one, then the business
+ *  request, then the /me verification). */
 function stubFetchQueue(responses: { status: number; body?: unknown }[]): ReturnType<typeof vi.fn> {
   const queue = responses.map(
     (item) =>
@@ -69,20 +74,21 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("applyProxyEntryBootstrap（登记代理条目）", () => {
-  it("本地路径返回 null，清单不动", async () => {
+describe("applyProxyEntryBootstrap (entry registration)", () => {
+  it("local path returns null and leaves the list untouched", async () => {
     stubLocation("/web/");
     const { bootstrap, storage } = await loadModules();
     expect(bootstrap.applyProxyEntryBootstrap()).toBeNull();
     expect(storage.loadServers()).toEqual([]);
   });
 
-  it("代理入口：登记「来源 + /p/{id}」条目并设为当前", async () => {
+  it("proxied entry: registers origin + /p/{id} and makes it active", async () => {
     stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, servers, storage } = await loadModules();
     const entry = bootstrap.applyProxyEntryBootstrap();
     expect(entry).toEqual({ serviceId: SERVICE_ID });
-    // initServers 在引导之后调用（main.tsx 顺序），读到的清单已含条目
+    // initServers runs after the bootstrap (main.tsx order) and reads the
+    // list that already contains the entry.
     servers.initServers(ORIGIN);
     const state = servers.useServersStore.getState();
     expect(state.activeServerId).toBe(SERVER_ID);
@@ -95,10 +101,10 @@ describe("applyProxyEntryBootstrap（登记代理条目）", () => {
     expect(storage.loadActiveServerId()).toBe(SERVER_ID);
   });
 
-  it("已有时不重复登记：校正 baseUrl 并固定 NONE 鉴权", async () => {
+  it("existing entry is corrected, not duplicated: baseUrl fixed, auth pinned to NONE", async () => {
     stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, storage } = await loadModules();
-    // 预置一个旧条目：baseUrl 漂移 + 带 token 鉴权
+    // Seed a stale entry: drifted baseUrl + token auth.
     localStorage.setItem(
       "conductor.servers",
       JSON.stringify({
@@ -117,7 +123,7 @@ describe("applyProxyEntryBootstrap（登记代理条目）", () => {
     bootstrap.applyProxyEntryBootstrap();
     const proxy = storage.loadServers().find((server) => server.id === SERVER_ID);
     expect(proxy).toMatchObject({
-      name: "studio", // 名称保留，等 refreshProxyServerName 对齐
+      name: "studio", // name kept until refreshProxyServerName aligns it
       baseUrl: `${ORIGIN}/p/${SERVICE_ID}`,
       auth: { type: "none" },
     });
@@ -125,8 +131,8 @@ describe("applyProxyEntryBootstrap（登记代理条目）", () => {
   });
 });
 
-describe("refreshProxyServerName（名称对齐）", () => {
-  it("服务列表命中 → 名称写入条目", async () => {
+describe("refreshProxyServerName (name alignment)", () => {
+  it("writes the matched service name into the entry", async () => {
     stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, servers } = await loadModules();
     bootstrap.applyProxyEntryBootstrap();
@@ -148,7 +154,7 @@ describe("refreshProxyServerName（名称对齐）", () => {
     );
   });
 
-  it("401 → 跳登录并携带回跳地址", async () => {
+  it("401 jumps to login and carries the return address", async () => {
     const location = stubLocation(`/p/${SERVICE_ID}/web/`, "?x=1");
     const { bootstrap } = await loadModules();
     stubFetchQueue([
@@ -160,7 +166,19 @@ describe("refreshProxyServerName（名称对齐）", () => {
     );
   });
 
-  it("网络失败：保留占位名，不跳转", async () => {
+  it("401 return address keeps the hash route", async () => {
+    const location = stubLocation(`/p/${SERVICE_ID}/web/`, "", "#/session/cs_1");
+    const { bootstrap } = await loadModules();
+    stubFetchQueue([
+      { status: 401, body: { error: { code: "unauthorized", message: "authentication required" } } },
+    ]);
+    await bootstrap.refreshProxyServerName(SERVER_ID, SERVICE_ID);
+    expect(location.assign).toHaveBeenCalledWith(
+      `/login?next=${encodeURIComponent(`/p/${SERVICE_ID}/web/#/session/cs_1`)}`,
+    );
+  });
+
+  it("network failure keeps the placeholder and stays on the page", async () => {
     const location = stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, servers } = await loadModules();
     bootstrap.applyProxyEntryBootstrap();
@@ -174,13 +192,13 @@ describe("refreshProxyServerName（名称对齐）", () => {
   });
 });
 
-describe("401 兜底（startProxyEntrySession）", () => {
-  it("API 收到 401 → 向 conductor 核实 → 会话过期才跳登录", async () => {
+describe("401 fallback (startProxyEntrySession)", () => {
+  it("API 401 -> verify against conductor -> confirmed expiry redirects", async () => {
     const location = stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, request } = await loadModules();
-    // 队列：① startProxyEntrySession 的 services 预取（200，不触发跳转）
-    //        ② 业务 API（401）→ 触发兜底
-    //        ③ /me 核实（401）→ 确认会话过期 → 跳登录
+    // Queue: (1) the services prefetch of startProxyEntrySession (200, no
+    // redirect), (2) the business API (401, triggers the fallback),
+    // (3) the /me verification (401, confirms expiry -> redirect).
     const fetchMock = stubFetchQueue([
       { status: 200, body: { items: [{ id: SERVICE_ID, name: "studio" }] } },
       { status: 401, body: { error: { code: "unauthorized", message: "authentication required" } } },
@@ -200,10 +218,11 @@ describe("401 兜底（startProxyEntrySession）", () => {
     request.setUnauthorizedHandler(null);
   });
 
-  it("会话有效（/me 200）→ 不跳转", async () => {
+  it("session still valid (/me 200) -> no redirect", async () => {
     const location = stubLocation(`/p/${SERVICE_ID}/web/`);
     const { bootstrap, request } = await loadModules();
-    // 队列：① services 预取（200）② 业务 API（401，podium 侧）③ /me（200，会话有效）
+    // Queue: (1) services prefetch (200), (2) business API (401, podium side),
+    // (3) /me (200, session valid).
     const fetchMock = stubFetchQueue([
       { status: 200, body: { items: [{ id: SERVICE_ID, name: "studio" }] } },
       { status: 401, body: { error: { code: "unauthorized", message: "podium says no" } } },
@@ -214,7 +233,7 @@ describe("401 兜底（startProxyEntrySession）", () => {
     await expect(request.request(makeServer(), "/api/sessions")).rejects.toMatchObject({
       status: 401,
     });
-    // /me 核实完成且给出 200 之后，仍然停留在本页
+    // After the /me verification completed with 200 the page stays put.
     await vi.waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/conductor/me")).toBe(true);
     });
