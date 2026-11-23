@@ -46,9 +46,9 @@ Disconnected。设计文档 §8 的三态枚举（Not signed in / Connected / Di
 是「已打开远程开关、但还没有完成账号授权」的过渡态：账号行提示需要登录，可点
 条目只剩 `Sign in…` 与开关本身。
 
-**导出图待补**：本节五态定稿已登记，但当前 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
-仍是三态旧版（缺「远程关闭 · 已登录」与「远程开启 · 未登录」两个状态），Penpot 画板的
-五态改稿因 MCP 配对未恢复暂未落库；连接恢复后改板并重出本图，实现前以本节文字口径为准。
+**导出图说明**：本节五态定稿已按设计定义生成 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
+（1940×400，五个菜单并排）。Penpot 画板（Conductor — iPhone 文件，07 · Stand menu 页）当前
+仍为三态旧版，五态同步因 MCP 配对未恢复暂未落库；恢复后按导出图 1:1 重建画板即可。
 
 行为口径（与设计文档 §6 / §8 一致）：
 

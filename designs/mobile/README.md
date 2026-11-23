@@ -116,10 +116,9 @@ conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + �
   services 行进服务列表；Sign out 调 `DELETE /api/conductor/app-tokens/current`
   撤销当前令牌，并移除本机保存的该账号远程服务记录；conductor 不可达时报错并
   保留令牌，可重试。podium 设备与其服务不受 iOS 退出影响——那属于 podium 自己
-  的登录态，只有 podium 侧退出才会删除设备与服务（见设计方案 §6）。
-  **画板文字待改**：N2 定稿图里的 Sign out 说明文仍是旧口径（"removes … its
-  services from your account"），Penpot 连接恢复后按本条改为「revokes this
-  device's token and removes its saved remote services」并重出。
+  的登录态，只有 podium 侧退出才会删除设备与服务（见设计方案 §6）。N2 定稿图
+  的 Sign out 说明文已按此口径更新（"revokes this device's token and removes
+  its saved remote services"）。
 - **服务列表（N3）**：行 = 状态点（在线 good / 离线 soft）+ 服务名 + 最近连接时间 +
   行尾动作（已添加 = Added，未添加 = Add）。选中服务后以 `app_base_url` 作为既有
   服务地址接入，API 与 WebSocket 走 `/p/{service_id}` 前缀并用同一账号令牌。

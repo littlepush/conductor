@@ -75,7 +75,7 @@
 | `S4.3-site-services.png` | conductor 网站服务列表（已登录）：顶栏邮箱 + Sign out、SERVICES 标题与计数、NAME / STATUS / LAST SEEN 列、两行服务（在线 studio 可打开，离线 build-box 禁用）、行尾删除入口与页脚说明 |
 | `S4.3.1-site-services-empty.png` | conductor 网站服务列表空状态：logo、No services yet 与两条引导说明 |
 | `S4.3.2-site-delete-confirm.png` | conductor 网站删除服务确认弹窗：遮罩 + 确认卡（DELETE SERVICE 标题、后果说明、Cancel 与红色 Delete service） |
-| `S4.4-site-device-authorization.png` | conductor 网站设备授权确认页（`/activate?code=...`）：Authorize device 卡（Device 设备名、Access 授权范围说明、Authorize device 主按钮与 Cancel）。**画板与导出图待补**：S4.4 的页面规格与控件去向已定（见 design-spec.md 与 navigation.md 的「S4.4」条目），Penpot 画板因 MCP 连接中断暂未创建，连接恢复后补建画板并重出本图 |
+| `S4.4-site-device-authorization.png` | conductor 网站设备授权确认页（`/activate?code=...`）：Authorize device 卡（Device 设备名、Access 授权范围说明、Authorize device 主按钮与 Cancel） |
 
 ## 组件定稿图清单（components/）
 
@@ -267,11 +267,11 @@ JetBrains Mono。页面规格见 [design-spec.md](design-spec.md)「S4 conductor
 
 - 网站固定使用 terminal 皮肤的 16 个颜色变量，不提供换肤入口；字体、圆角、间距全部
   取自 `design-tokens.md`，不新增值。
-- 已知画板偏差（两项，待 Penpot 连接恢复后改板重出）：① 顶栏与空状态里的 logo
-  mark 在画板与导出图里是简化矢量 chip，且当前导出图的 mark 尺寸画大了（约 44–52，
-  越过顶栏下缘并与 CONDUCTOR 字标重叠），规格是 18（空状态 40）；② mark 的墨线
-  未做 accent 单色重着色。实现按 design-spec 的口径取 accent 色标准 `C / Logo
-  Mark` 资源、按规格尺寸摆放，不照抄导出图里的尺寸与墨线色。
+- 已知画板偏差：S4 系列导出图为本地生成的定稿 SVG（Penpot MCP 配对中断期间按
+  design-spec 定义直接产出，尺寸、配色、文案与规格一致）；顶栏与空状态的 logo
+  mark 为简化矢量 chip（accent 底 + 深色指挥棒简形）。Penpot 恢复后按同一 SVG
+  重建画板即可 1:1 对齐；实现按 design-spec 的口径取 accent 色标准 `C / Logo
+  Mark` 资源。
 - 首页只做用途介绍与登录 / 注册两个入口；服务列表显示名称、在线状态、上次连接时间、
   打开 Web 与删除服务；离线服务不可打开但可删除；无服务时显示空状态画板。
 - 删除服务复用 Confirm Modal 形态，动作是 `DELETE /api/conductor/devices/{device_id}`；
