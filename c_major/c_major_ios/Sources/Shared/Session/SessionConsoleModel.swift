@@ -457,10 +457,12 @@ final class SessionConsoleModel: ObservableObject {
     /// the queue are re-read and merged into the timeline either way, then
     /// the server's state decides. A queue entry with this request's exact
     /// content means accepted; a turn that appeared only counts when its
-    /// `prompt_summary` matches this request's text — a turn another client
-    /// created meanwhile is not proof of acceptance. Anything else keeps
-    /// the draft with an explained unknown-result message (the user retries
-    /// knowingly, never twice).
+    /// materialized user prompt (the origin=podium message, which podium
+    /// stores verbatim from the request) matches the full content this
+    /// request carried — a turn another client created meanwhile, even one
+    /// starting with the same words, is not proof of acceptance. Anything
+    /// else keeps the draft with an explained unknown-result message (the
+    /// user retries knowingly, never twice).
     private func resolveTimedOutPublish(
         body: PublishModels.TurnPublishBody,
         knownTurnIDs: Set<String>?,
@@ -479,13 +481,19 @@ final class SessionConsoleModel: ObservableObject {
                 && PublishBodyBuilder.queueSignature(forItem: $0) == sent
         }
         var turnAccepted = false
-        if let knownTurnIDs, let expectedSummary = PublishBodyBuilder.promptSummary(forBody: body) {
+        if let knownTurnIDs {
             for turn in turns where !knownTurnIDs.contains(turn.turnID) {
-                // The list items carry no prompt data; the detail's
-                // prompt_summary decides whether this turn is ours.
+                // The list items carry no prompt data; the turn's first
+                // messages page holds the materialized user prompt, whose
+                // full content decides whether this turn is ours.
                 guard
-                    let detail = try? await repository.turnDetail(sessionID: sessionID, turnID: turn.turnID),
-                    detail.promptSummary == expectedSummary
+                    let page = try? await repository.turnMessagesPage(
+                        sessionID: sessionID, turnID: turn.turnID,
+                        limit: SessionRepository.historyPageSize, offset: 0
+                    ),
+                    let prompt = page.items.first(where: { $0.origin == "podium" }),
+                    PublishBodyBuilder.promptSignature(fromMessageContent: prompt.content) == sent,
+                    !sent.isEmpty
                 else { continue }
                 turnAccepted = true
                 break

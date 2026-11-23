@@ -138,12 +138,22 @@ struct SessionRepository: Sendable {
         try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)/snapshot")
     }
 
-    /// `GET /api/sessions/{sid}/turns/{tid}` — the turn detail (api.md
-    /// §4.2b). The list items omit `prompt_summary`; the detail carries it,
-    /// and the publish-timeout resolution reads it to recognize the turn
-    /// its timed-out request created.
-    func turnDetail(sessionID: String, turnID: String) async throws -> Turn {
-        try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)")
+    /// `GET /api/sessions/{sid}/turns/{tid}/messages` — one page of the
+    /// turn's own messages (api.md §4.2). The publish-timeout resolution
+    /// reads the first page to find the materialized user prompt and
+    /// recognize the turn its timed-out request created.
+    func turnMessagesPage(
+        sessionID: String, turnID: String, limit: Int, offset: Int
+    ) async throws -> (items: [MessageItem], total: Int) {
+        struct Paged: Codable {
+            let items: [MessageItem]
+            let total: Int
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/messages",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
     }
 
     /// One page of raw events after `afterSeq` (api.md §5). Returns the

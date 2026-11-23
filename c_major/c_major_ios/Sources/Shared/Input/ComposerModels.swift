@@ -265,9 +265,12 @@ enum PublishBodyBuilder {
     // MARK: - Timeout resolution helpers
 
     /// The comparable content signature of what a publish carries: the
-    /// prompt blocks in order (text plus the attachments' uploaded uris).
-    /// The timeout resolution uses it to recognize the request it sent when
-    /// the queue holds it (design §5 — the send was accepted, not lost).
+    /// prompt blocks in order, full text plus the attachments' uploaded
+    /// uris. The timeout resolution uses it to recognize its own request on
+    /// the server (design §5): a queue entry stores the same blocks, and
+    /// the materialized user-prompt message of an accepted turn stores them
+    /// verbatim as well (podium writes the request blocks to the
+    /// origin=podium message without trimming).
     static func queueSignature(forBody body: PublishModels.TurnPublishBody) -> String {
         var parts: [String] = []
         if let prompt = body.prompt {
@@ -285,33 +288,23 @@ enum PublishBodyBuilder {
         item.prompt.map { signaturePart(of: $0) }.joined(separator: "\n")
     }
 
-    /// The single-line summary podium stores on the turn row: the first
-    /// non-empty text block's first line, cut at 60 characters with an
-    /// ellipsis (podium `textutil.prompt_summary`; api.md §4.2b
-    /// `prompt_summary`). The publish-timeout resolution compares a new
-    /// turn's summary with what its request carried, so a turn another
-    /// client created never counts as this request's acceptance.
-    static func promptSummary(forBody body: PublishModels.TurnPublishBody) -> String? {
-        let firstText: String?
-        if let prompt = body.prompt, !prompt.isEmpty {
-            firstText = prompt.compactMap { block in
-                if case .text(let value) = block { return value }
+    /// The signature of a message's stored content blocks (`[JSONValue]`,
+    /// the shape the messages endpoints return). Text and resource_link
+    /// entries map exactly like the body signature above; other block kinds
+    /// the client never sends are skipped.
+    static func promptSignature(fromMessageContent content: [JSONValue]) -> String {
+        content.compactMap { value -> String? in
+            guard let object = value.objectValue else { return nil }
+            switch object["type"]?.stringValue {
+            case "text":
+                return object["text"]?.stringValue.map { "t:\($0)" }
+            case "resource_link":
+                return object["uri"]?.stringValue.map { "u:\($0)" }
+            default:
                 return nil
             }
-            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        } else if let text = body.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            firstText = text
-        } else {
-            firstText = nil
         }
-        guard let text = firstText else { return nil }
-        let firstLine = text
-            .components(separatedBy: .newlines)
-            .first?
-            .trimmingCharacters(in: .whitespaces) ?? ""
-        guard !firstLine.isEmpty else { return nil }
-        guard firstLine.count > 60 else { return firstLine }
-        return firstLine.prefix(59) + "…"
+        .joined(separator: "\n")
     }
 
     private static func signaturePart(of block: PromptBlock) -> String {

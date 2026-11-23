@@ -82,18 +82,32 @@ final class PublishTimeoutTests: XCTestCase {
         return String(arrayLiteral.dropFirst().dropLast())
     }
 
-    private func turnJSON(
-        id: String, status: String, waitingRequest: String? = nil, promptSummary: String? = nil
-    ) -> String {
+    private func turnJSON(id: String, status: String, waitingRequest: String? = nil) -> String {
         """
         {"turn_id": "\(id)", "session_id": "cs_1", "provider": "opencode", "agent": null,
          "thought_level": null, "model": null, "workdir": "/tmp", "status": "\(status)",
          "stop_reason": null, "error_code": null, "error_message": null,
          "created_at": "2026-11-23T10:00:00.000Z", "started_at": null, "finished_at": null,
          "usage": null, "response": null, "resumed_from": null, "wait_kind": \(waitingRequest == nil ? "null" : jsonString("declared")),
-         "waiting_request": \(waitingRequest ?? "null"), "steps_total": 1, "template_name": null,
-         "prompt_summary": \(promptSummary.map { jsonString($0) } ?? "null")}
+         "waiting_request": \(waitingRequest ?? "null"), "steps_total": 1, "template_name": null}
         """
+    }
+
+    /// The materialized user prompt of a turn: the origin=podium message
+    /// podium writes verbatim from the request blocks (the shape the
+    /// publish-timeout resolution compares against).
+    private func userPromptMessage(contentBlocks: String) -> String {
+        """
+        {"id": 1, "turn_id": "tn_x", "session_id": "cs_1", "message_id": "p_tn_x",
+         "role": "user", "subagent": null, "origin": "podium",
+         "content": [\(contentBlocks)], "text": "",
+         "synthetic_message_id": false, "started_at": "2026-11-23T10:00:01.000Z",
+         "ended_at": "2026-11-23T10:00:01.500Z", "job_id": null, "request_id": null}
+        """
+    }
+
+    private func turnMessagesPage(_ messages: [String]) -> String {
+        #"{"items": [\#(messages.joined(separator: ","))], "total": \#(messages.count)}"#
     }
 
     private func turnsPage(_ turns: [String]) -> String {
@@ -160,15 +174,15 @@ final class PublishTimeoutTests: XCTestCase {
 
     func testTimedOutSendCountsAsAcceptedWhenTheTurnAppears() async throws {
         // History call 1: empty. After the send times out, the turns page
-        // (call 2) shows a new turn whose prompt_summary matches the sent
-        // text — the server accepted the request.
+        // (call 2) shows a new turn whose materialized user prompt matches
+        // the sent content verbatim — the server accepted the request.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
         ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_new"] = [
-            turnJSON(id: "tn_new", status: "running", promptSummary: "hello")
+        bodies["/api/sessions/\(sessionID)/turns/tn_new/messages"] = [
+            turnMessagesPage([userPromptMessage(contentBlocks: #"{"type": "text", "text": "hello"}"#)])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
@@ -180,35 +194,38 @@ final class PublishTimeoutTests: XCTestCase {
     }
 
     func testTimedOutSendIgnoresATurnAnotherClientCreated() async throws {
-        // A new turn exists, but its prompt_summary names other content:
-        // it is not proof that this request was accepted — the draft stays.
+        // Another client sent content that starts with the same first line
+        // but differs afterwards: a summary comparison would call this a
+        // match, the full-content comparison does not — the draft stays.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_other", status: "running")]),
         ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_other"] = [
-            turnJSON(id: "tn_other", status: "running", promptSummary: "someone else's input")
+        bodies["/api/sessions/\(sessionID)/turns/tn_other/messages"] = [
+            turnMessagesPage([userPromptMessage(
+                contentBlocks: #"{"type": "text", "text": "hello\nsomeone else's continuation"}"#
+            )])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
         try await waitUntilLive(console)
-        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
-        XCTAssertFalse(accepted, "an unrelated new turn does not count as acceptance")
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello\nmy own continuation"))
+        XCTAssertFalse(accepted, "same first line, different content: not acceptance")
         XCTAssertTrue(console.actionError?.contains("draft is kept") ?? false)
     }
 
     func testTimedOutSendWithUnattributableTurnsKeepsTheFailure() async throws {
-        // The new turn carries no prompt summary at all (an attachments-only
-        // publish elsewhere): the client cannot attribute it, so the send
-        // stays a failure.
+        // The new turn has no podium prompt message at all (an attachments
+        // -only publish elsewhere or an older server): the client cannot
+        // attribute it, so the send stays a failure.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_anon", status: "running")]),
         ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_anon"] = [
-            turnJSON(id: "tn_anon", status: "running")
+        bodies["/api/sessions/\(sessionID)/turns/tn_anon/messages"] = [
+            turnMessagesPage([])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
@@ -269,8 +286,8 @@ final class PublishTimeoutTests: XCTestCase {
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
         ]
-        bodies["/api/sessions/\(sessionID)/turns/tn_new"] = [
-            turnJSON(id: "tn_new", status: "running", promptSummary: "hello")
+        bodies["/api/sessions/\(sessionID)/turns/tn_new/messages"] = [
+            turnMessagesPage([userPromptMessage(contentBlocks: #"{"type": "text", "text": "hello"}"#)])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
