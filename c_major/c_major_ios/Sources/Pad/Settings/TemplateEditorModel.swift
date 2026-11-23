@@ -541,6 +541,27 @@ final class TemplateEditorModel: ObservableObject {
         }
     }
 
+    /// Appends one generated output entry to a step's outputs, working on
+    /// the step's pending outputs draft when one exists (the add must not
+    /// be swallowed by the typed-but-unapplied list at the next flush) and
+    /// on the document otherwise. An unparsable pending draft stays as
+    /// typed and keeps blocking Save; fixing it is the author's decision.
+    func appendGeneratedOutput(stepID: String) {
+        let outputsKey = "outputs-\(stepID)"
+        if let pendingText = pendingEditorTexts[outputsKey],
+           let parsed = TemplateEditorModel.parseJSON(pendingText),
+           case .array(var entries) = parsed {
+            entries.append(.object(["name": .string("output\(entries.count + 1)")]))
+            pendingEditorTexts[outputsKey] = TemplateEditorModel.prettyText(.array(entries))
+            return
+        }
+        let outputs = step(stepID)?.objectValue?["outputs"]?.arrayValue ?? []
+        setStepField(
+            stepID, "outputs",
+            to: .array(outputs + [.object(["name": .string("output\(outputs.count + 1)")])])
+        )
+    }
+
     /// Writes one rule condition. Returns false when the rule is gone or
     /// the text cannot be written — the text then stays pending.
     private func commitRuleCondition(key: String, text: String) -> Bool {
@@ -629,10 +650,23 @@ final class TemplateEditorModel: ObservableObject {
         refreshInvalidPendingEditors()
     }
 
-    /// Drops a stale whole-step draft of one step.
-    private func dropStaleRawDraft(stepID: String) {
-        guard pendingEditorTexts["raw-\(stepID)"] != nil else { return }
-        pendingEditorTexts["raw-\(stepID)"] = nil
+    /// Folds a structured field write into the step's pending whole-step
+    /// draft: the draft keeps its other unapplied edits and gains the
+    /// newer structured change. An unparsable draft cannot be merged — it
+    /// stays exactly as typed and keeps blocking Save until fixed.
+    private func foldStructuredChangeIntoRawDraft(stepID: String, key: String, value: JSONValue?) {
+        let rawKey = "raw-\(stepID)"
+        guard let text = pendingEditorTexts[rawKey],
+              let parsed = TemplateEditorModel.parseJSON(text),
+              case .object(var objectMap) = parsed else {
+            return
+        }
+        if let value {
+            objectMap[key] = value
+        } else {
+            objectMap.removeValue(forKey: key)
+        }
+        pendingEditorTexts[rawKey] = TemplateEditorModel.prettyText(.object(objectMap))
         refreshInvalidPendingEditors()
     }
 
@@ -712,9 +746,9 @@ extension TemplateEditorModel {
 
     /// Writes one field on one step. The step and the steps map must exist
     /// (the editor only writes onto loaded bodies). A pending whole-step
-    /// draft of this step was captured before the write and is stale now —
-    /// it is dropped, so a later flush cannot undo the newer structured
-    /// change; the editor re-reads the document when it next appears.
+    /// draft of this step folds the same change in, so the draft keeps its
+    /// other unapplied edits and gains the newer structured change — no
+    /// local edit is dropped on either side.
     func setStepField(_ stepID: String, _ key: String, to value: JSONValue?) {
         guard var stepsMap = body.objectValue?["steps"]?.objectValue,
               var stepMap = stepsMap[stepID]?.objectValue else {
@@ -727,7 +761,7 @@ extension TemplateEditorModel {
         }
         stepsMap[stepID] = .object(stepMap)
         setTemplateField("steps", to: .object(stepsMap))
-        dropStaleRawDraft(stepID: stepID)
+        foldStructuredChangeIntoRawDraft(stepID: stepID, key: key, value: value)
     }
 
     func setStepNumber(_ stepID: String, _ key: String, fromText text: String) {
@@ -775,7 +809,7 @@ extension TemplateEditorModel {
     }
 
     /// Replaces the whole routing list of one step (a structured write, so
-    /// a stale whole-step draft of the step is dropped, see setStepField).
+    /// it folds into the step's pending whole-step draft, see setStepField).
     func setRoutingRules(_ stepID: String, rules: [JSONValue]) {
         setStepField(stepID, "routing", to: rules.isEmpty ? nil : .array(rules))
     }

@@ -596,17 +596,68 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertTrue(model.invalidPendingEditors.isEmpty)
     }
 
-    /// A structured write after a whole-step draft makes that draft stale:
-    /// it is dropped instead of overwriting the newer structured change.
-    func testStructuredWriteDropsTheStaleRawDraft() {
+    /// A structured write folds into a pending whole-step draft instead of
+    /// dropping it: the draft keeps its other unapplied edits and gains the
+    /// newer structured change (review: no local edit is lost on either
+    /// side).
+    func testStructuredWriteFoldsIntoTheRawDraft() {
         let model = makeModel(record: makeRecord())
+        // The draft carries an unapplied provider edit.
         model.setPendingEditorText(
             "raw-prepare",
-            #"{"type": "agent", "provider": "codex", "config": "Old text.", "routing": [{"when": true, "to": "end"}]}"#
+            #"{"type": "agent", "provider": "opencode", "config": "Old text.", "routing": [{"when": true, "to": "end"}]}"#
         )
+        // A structured write changes the config through the Basic tab.
         model.setStepField("prepare", "config", to: .string("Newer structured text."))
-        XCTAssertNil(model.pendingEditorText(for: "raw-prepare"), "the stale snapshot draft is gone")
+
+        // The document has the structured change.
         XCTAssertEqual(model.stepField("prepare", "config"), "Newer structured text.")
+        // The draft folded the change in and kept its own edit.
+        let draft = model.pendingEditorText(for: "raw-prepare")
+        let draftMap = draft.flatMap { TemplateEditorModel.parseJSON($0) }?.objectValue
+        XCTAssertEqual(
+            draftMap?["config"]?.stringValue, "Newer structured text.",
+            "the structured change reached the draft"
+        )
+        XCTAssertEqual(
+            draftMap?["provider"]?.stringValue, "opencode",
+            "the draft's own unapplied edit survives"
+        )
+    }
+
+    /// Add output extends a pending outputs draft instead of the document,
+    /// so the typed-but-unapplied list cannot swallow the new entry at the
+    /// next flush (review: the add must stay visible and reach the save).
+    func testAppendOutputExtendsThePendingDraft() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText(
+            "outputs-prepare",
+            #"[{"name": "out", "format": {"type": "string"}, "consume": "once"}]"#
+        )
+        model.appendGeneratedOutput(stepID: "prepare")
+
+        // The pending draft gained the entry; the document is untouched.
+        let draft = model.pendingEditorText(for: "outputs-prepare")
+        let entries = draft.flatMap { TemplateEditorModel.parseJSON($0) }?.arrayValue
+        XCTAssertEqual(entries?.count, 2)
+        XCTAssertEqual(entries?.last?.objectValue?["name"]?.stringValue, "output2")
+        XCTAssertNil(model.step("prepare")?.objectValue?["outputs"], "the document keeps the pending draft's shape until flush")
+
+        // The flush lands both entries.
+        model.flushPendingEditors()
+        XCTAssertEqual(model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 2)
+    }
+
+    /// Without a pending draft, Add output writes the document directly.
+    func testAppendOutputWritesTheDocumentWithoutPending() {
+        let model = makeModel(record: makeRecord())
+        model.appendGeneratedOutput(stepID: "prepare")
+        XCTAssertEqual(model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 1)
+        XCTAssertEqual(
+            model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.first?.objectValue?["name"]?.stringValue,
+            "output1"
+        )
+        XCTAssertNil(model.pendingEditorText(for: "outputs-prepare"))
     }
 
     /// The explicit reload replaces the local document with the server's

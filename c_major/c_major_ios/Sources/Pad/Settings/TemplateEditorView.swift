@@ -1013,13 +1013,10 @@ struct OutputsEditor: View {
                 )
             HStack(spacing: 10) {
                 GlassPillButton(title: "Add output", systemImage: "plus") {
-                    // Appends one empty string entry; the author fills the
-                    // shape in the editor above and the server validates it.
-                    let outputs = model.step(stepID)?.objectValue?["outputs"]?.arrayValue ?? []
-                    model.setStepField(
-                        stepID, "outputs",
-                        to: .array(outputs + [.object(["name": .string("output\(outputs.count + 1)")])])
-                    )
+                    // The helper extends the pending draft when one exists,
+                    // so the new entry shows up here instead of being
+                    // overwritten by it at the next flush.
+                    model.appendGeneratedOutput(stepID: stepID)
                     load()
                 }
                 GlassPillButton(title: "Apply", systemImage: "checkmark") {
