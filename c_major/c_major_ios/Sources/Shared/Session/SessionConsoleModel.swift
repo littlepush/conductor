@@ -452,16 +452,31 @@ final class SessionConsoleModel: ObservableObject {
         }
     }
 
-    /// Re-reads the newest turns and the queue after a timed-out send and
-    /// merges them into the timeline, so whatever the server did with the
-    /// request is visible for the user's own acceptance check.
+    /// Re-reads the newest turns and the queue after a timed-out send so
+    /// whatever the server did with the request is visible for the user's
+    /// own acceptance check. A failed read changes nothing (design §3:
+    /// failures never clear what is shown) — only a successful read merges.
+    /// Turns that appeared during the timeout window also get their first
+    /// messages page: the turn rows alone carry no text or attachments,
+    /// and with the live link down they are all the user would see.
     private func refreshAfterTimedOutPublish() async {
-        let turns = (try? await repository.turnPage(
+        let knownTurnIDs = Set(state.order)
+        if let page = try? await repository.turnPage(
             sessionID: sessionID, limit: SessionRepository.historyPageSize, offset: 0
-        ))?.items ?? []
-        TimelineReducer.loadTurns(&state, turns)
-        let queue = (try? await repository.queue(sessionID: sessionID)) ?? []
-        TimelineReducer.loadQueue(&state, queue)
+        ) {
+            TimelineReducer.loadTurns(&state, page.items)
+            for turn in page.items where !knownTurnIDs.contains(turn.turnID) {
+                if let messages = try? await repository.turnMessagesPage(
+                    sessionID: sessionID, turnID: turn.turnID,
+                    limit: SessionRepository.historyPageSize, offset: 0
+                ) {
+                    TimelineReducer.loadMessages(&state, turnID: turn.turnID, messages.items)
+                }
+            }
+        }
+        if let queue = try? await repository.queue(sessionID: sessionID) {
+            TimelineReducer.loadQueue(&state, queue)
+        }
         objectWillChange.send()
     }
 

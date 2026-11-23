@@ -138,6 +138,25 @@ struct SessionRepository: Sendable {
         try await client.get("/api/sessions/\(sessionID)/turns/\(turnID)/snapshot")
     }
 
+    /// `GET /api/sessions/{sid}/turns/{tid}/messages` — one page of the
+    /// turn's own messages (api.md §4.2). After a timed-out send the
+    /// console reads the first page of every turn that appeared during the
+    /// timeout window, so the user can see its actual text and attachments
+    /// when deciding whether to send again.
+    func turnMessagesPage(
+        sessionID: String, turnID: String, limit: Int, offset: Int
+    ) async throws -> (items: [MessageItem], total: Int) {
+        struct Paged: Codable {
+            let items: [MessageItem]
+            let total: Int
+        }
+        let page = try await client.get(
+            "/api/sessions/\(sessionID)/turns/\(turnID)/messages",
+            query: ["limit": String(limit), "offset": String(offset)]
+        ) as Paged
+        return (page.items, page.total)
+    }
+
     /// One page of raw events after `afterSeq` (api.md §5). Returns the
     /// items; the caller advances its cursor. The REST items wrap the baton
     /// envelope under `payload`, so they flatten into the shared shape here.

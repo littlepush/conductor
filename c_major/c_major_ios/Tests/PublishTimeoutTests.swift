@@ -99,6 +99,23 @@ final class PublishTimeoutTests: XCTestCase {
         #"{"items": [\#(turns.joined(separator: ","))], "total": \#(turns.count)}"#
     }
 
+    /// The materialized user prompt of a turn (the origin=podium message
+    /// podium writes from the request blocks) — the content the user needs
+    /// to see after a timed-out send.
+    private func userPromptMessage(turnID: String, text: String) -> String {
+        """
+        {"id": 1, "turn_id": "\(turnID)", "session_id": "cs_1", "message_id": "p_\(turnID)",
+         "role": "user", "subagent": null, "origin": "podium",
+         "content": [{"type": "text", "text": "\(text)"}], "text": "\(text)",
+         "synthetic_message_id": false, "started_at": "2026-11-23T10:00:01.000Z",
+         "ended_at": "2026-11-23T10:00:01.500Z", "job_id": null, "request_id": null}
+        """
+    }
+
+    private func turnMessagesPage(_ messages: [String]) -> String {
+        #"{"items": [\#(messages.joined(separator: ","))], "total": \#(messages.count)}"#
+    }
+
     private func queuePage(_ items: [String]) -> String {
         #"{"items": [\#(items.joined(separator: ","))]}"#
     }
@@ -161,12 +178,16 @@ final class PublishTimeoutTests: XCTestCase {
         // The protocol has no field that attributes a turn to the request
         // that created it (and stored attachment uris are rewritten
         // server-side), so the client never claims acceptance: the send
-        // fails, the timeline is refreshed with what the server shows, and
-        // the user decides from what is visible.
+        // fails, the timeline is refreshed with what the server shows —
+        // including the new turn's actual text, so the user can decide
+        // even with the live link down.
         var bodies = historyBodies()
         bodies["/api/sessions/\(sessionID)/turns"] = [
             turnsPage([]),
             turnsPage([turnJSON(id: "tn_new", status: "running")]),
+        ]
+        bodies["/api/sessions/\(sessionID)/turns/tn_new/messages"] = [
+            turnMessagesPage([userPromptMessage(turnID: "tn_new", text: "hello")])
         ]
         installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
         let console = makeConsole()
@@ -174,6 +195,10 @@ final class PublishTimeoutTests: XCTestCase {
         let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
         XCTAssertFalse(accepted, "identical content is not proof of acceptance")
         XCTAssertEqual(console.state.turns["tn_new"]?.turn.turnID, "tn_new", "the resolution refreshes the timeline either way")
+        XCTAssertEqual(
+            console.state.turns["tn_new"]?.messages.first?.text, "hello",
+            "the new turn's prompt text is visible for the user's check"
+        )
         XCTAssertTrue(console.actionError?.contains("outcome is unknown") ?? false)
         XCTAssertTrue(console.actionError?.contains("draft is kept") ?? false)
     }
@@ -191,6 +216,38 @@ final class PublishTimeoutTests: XCTestCase {
         XCTAssertFalse(accepted, "a queue entry with the same content is not proof either")
         XCTAssertEqual(console.state.queue.first?.queueID, "q_2", "the refreshed queue is visible for the user's check")
         XCTAssertTrue(console.actionError?.contains("outcome is unknown") ?? false)
+    }
+
+    func testFailedQueueReadDuringTheTimeoutRefreshKeepsTheShownQueue() async throws {
+        // A queue read failing (the network dropped with the timeout) must
+        // not blank the queue the user was just looking at (design §3:
+        // failures never clear shown content).
+        var bodies = historyBodies(queue: [queueItem(id: "q_keep", text: "earlier input")])
+        bodies["/api/sessions/\(sessionID)/queue"] = [
+            queuePage([queueItem(id: "q_keep", text: "earlier input")]),
+            #"{"error":{"code":"unavailable","message":"the read failed"}}"#,
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        XCTAssertEqual(console.state.queue.map { $0.queueID }, ["q_keep"])
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(console.state.queue.map { $0.queueID }, ["q_keep"], "the failed refresh leaves the queue untouched")
+    }
+
+    func testFailedTurnReadDuringTheTimeoutRefreshKeepsTheShownTurns() async throws {
+        var bodies = historyBodies(turns: [turnJSON(id: "tn_old", status: "running")])
+        bodies["/api/sessions/\(sessionID)/turns"] = [
+            turnsPage([turnJSON(id: "tn_old", status: "running")]),
+            #"{"error":{"code":"unavailable","message":"the read failed"}}"#,
+        ]
+        installHandler(bodies: bodies, timingOutPaths: ["/api/sessions/\(sessionID)/turns"])
+        let console = makeConsole()
+        try await waitUntilLive(console)
+        let accepted = await console.publish(PublishModels.TurnPublishBody(text: "hello"))
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(console.state.order, ["tn_old"], "the failed refresh leaves the turns untouched")
     }
 
     func testTimedOutSendWithNothingNewKeepsTheDraft() async throws {
