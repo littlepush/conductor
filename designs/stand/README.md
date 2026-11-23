@@ -26,23 +26,29 @@ ST1 一张画板并排画出菜单的四种 Conductor 账号状态，菜单其�
 状态行、Turns / Tokens in 7 days 两行统计、Open Web Console、Operator 子菜单、
 Settings…、Quit Conductor。
 
-新增的 Conductor 分组插在统计行之后、Open Web Console 之前，四态：
+新增的 Conductor 分组插在统计行之后、Open Web Console 之前，五态：
 
 | 状态 | 账号状态行（禁用态灰字） | 可点条目 |
 | --- | --- | --- |
 | 1 · 远程关闭，未登录（默认） | `Conductor: Not signed in` | `Sign in…`（打开浏览器进行设备授权）、`Enable Remote Access`（无勾选） |
 | 2 · 远程关闭，已登录 | `Conductor: Signed in` | `Sign out`、`Enable Remote Access`（无勾选） |
-| 3 · 远程开启，已连接 | `Conductor: Connected` | `Sign out`、`Enable Remote Access`（带勾选） |
-| 4 · 远程开启，连接断开 | `Conductor: Disconnected` | `Sign out`、`Enable Remote Access`（带勾选） |
+| 3 · 远程开启，未登录 | `Conductor: Sign-in required` | `Sign in…`、`Enable Remote Access`（带勾选） |
+| 4 · 远程开启，已连接 | `Conductor: Connected` | `Sign out`、`Enable Remote Access`（带勾选） |
+| 5 · 远程开启，连接断开 | `Conductor: Disconnected` | `Sign out`、`Enable Remote Access`（带勾选） |
 
-状态 2 是登录后的正常状态：登录成功不自动启用远程连接（设计方案 §8），此时本机
-接口的 `connection_status` 为 `disabled`（§6），菜单据实显示 `Signed in` 而不是
-`Connected`。设计文档 §8 的三态枚举（Not signed in / Connected / Disconnected）
-按此扩展为四态。
+账号状态行与本机接口 `GET /api/conductor/account` 的 `connection_status` 一一对应：
+`disabled` 且无账号 = Not signed in；`disabled` 且有账号 = Signed in；
+`login_required` = Sign-in required；`connected` = Connected；`disconnected` =
+Disconnected。设计文档 §8 的三态枚举（Not signed in / Connected / Disconnected）
+按此扩展为五态。
 
-**导出图待补**：本节四态定稿已登记，但当前 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
-仍是三态旧版（缺状态 2），Penpot 画板的四态改稿因 MCP 连接中断暂未落库；连接恢复后
-改板并重出本图，实现前以本节文字口径为准。
+状态 2 是登录后的正常状态：登录成功不自动启用远程连接（设计方案 §8）。状态 3
+是「已打开远程开关、但还没有完成账号授权」的过渡态：账号行提示需要登录，可点
+条目只剩 `Sign in…` 与开关本身。
+
+**导出图待补**：本节五态定稿已登记，但当前 [ST1-stand-menu-states.png](screens/ST1-stand-menu-states.png)
+仍是三态旧版（缺状态 2 与状态 3），Penpot 画板的五态改稿因 MCP 连接中断暂未落库；
+连接恢复后改板并重出本图，实现前以本节文字口径为准。
 
 行为口径（与设计文档 §6 / §8 一致）：
 
