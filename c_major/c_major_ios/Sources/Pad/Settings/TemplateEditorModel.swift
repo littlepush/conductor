@@ -64,6 +64,12 @@ final class TemplateEditorModel: ObservableObject {
     /// The pending editor and field keys whose current text cannot be
     /// written to the document (JSON editors and the numeric fields).
     @Published private(set) var invalidPendingEditors: Set<String> = []
+    /// The step content each whole-step / outputs draft was captured
+    /// against, recorded when the draft's first text arrives. At flush the
+    /// draft is merged against this base and the current document, so
+    /// changes made through other surfaces while a draft sat unparsable
+    /// are not overwritten by the later-fixed text.
+    @Published private(set) var pendingEditorBases: [String: JSONValue] = [:]
 
     private let manager: ConnectionManager
     /// Injectable so tests route requests through a mock protocol.
@@ -234,6 +240,7 @@ final class TemplateEditorModel: ObservableObject {
             // The saved content is the new baseline; the editors' drafts
             // were flushed into it (or are stale against it).
             pendingEditorTexts = [:]
+            pendingEditorBases = [:]
             invalidPendingEditors = []
             saveFailure = nil
             return true
@@ -366,6 +373,7 @@ final class TemplateEditorModel: ObservableObject {
             // The server's content replaced the document; every editor
             // draft was written against the old one.
             pendingEditorTexts = [:]
+            pendingEditorBases = [:]
             invalidPendingEditors = []
             saveFailure = nil
             inUseReferences = []
@@ -392,6 +400,9 @@ final class TemplateEditorModel: ObservableObject {
     /// commit on flush so the text field is never rewritten under the
     /// typing cursor.
     func setPendingEditorText(_ key: String, _ text: String) {
+        if key.hasPrefix("raw-") || key.hasPrefix("outputs-") {
+            capturePendingEditorBaseIfNeeded(key)
+        }
         pendingEditorTexts[key] = text
         if key.hasPrefix("rule-"), commitRuleCondition(key: key, text: text) {
             pendingEditorTexts[key] = nil
@@ -494,16 +505,27 @@ final class TemplateEditorModel: ObservableObject {
         } else if key.hasPrefix("outputs-") {
             let stepID = String(key.dropFirst("outputs-".count))
             if let parsed = TemplateEditorModel.parseJSON(text),
-               case .array = parsed, step(stepID) != nil {
-                setStepField(stepID, "outputs", to: parsed)
+               case .array(let draftList) = parsed, step(stepID) != nil {
+                let merged = mergeOutputsDraft(
+                    base: pendingEditorBases[key], draft: draftList, stepID: stepID
+                )
+                setStepField(stepID, "outputs", to: .array(merged))
                 committed = true
             }
         } else if key.hasPrefix("raw-") {
             let stepID = String(key.dropFirst("raw-".count))
             if let parsed = TemplateEditorModel.parseJSON(text),
-               case .object(var map) = parsed,
+               case .object(let draftMap) = parsed,
                var stepsMap = body.objectValue?["steps"]?.objectValue,
                stepsMap[stepID] != nil {
+                // The draft is merged against its capture base and the
+                // current document first, so structured changes made while
+                // the draft sat unparsable survive the fixed text.
+                var merged = mergeWholeStepDraft(
+                    base: pendingEditorBases[key],
+                    draft: draftMap,
+                    stepID: stepID
+                )
                 // A pending outputs draft for the same step was typed after
                 // this snapshot was read: fold it in, so the snapshot write
                 // cannot undo it (review: both edits must survive one save).
@@ -511,19 +533,99 @@ final class TemplateEditorModel: ObservableObject {
                 if let outputsText = pendingEditorTexts[outputsKey],
                    let outputsParsed = TemplateEditorModel.parseJSON(outputsText),
                    case .array = outputsParsed {
-                    map["outputs"] = outputsParsed
+                    merged["outputs"] = outputsParsed
                     pendingEditorTexts[outputsKey] = nil
+                    pendingEditorBases[outputsKey] = nil
                 }
-                stepsMap[stepID] = .object(map)
+                stepsMap[stepID] = .object(merged)
                 setTemplateField("steps", to: .object(stepsMap))
                 committed = true
             }
         }
         if committed {
             pendingEditorTexts[key] = nil
+            pendingEditorBases[key] = nil
         }
         refreshInvalidPendingEditors()
         return committed
+    }
+
+    /// Field-level merge of a whole-step draft against its capture base
+    /// and the current document: fields the draft left unchanged take the
+    /// document's value (structured changes made while the draft sat
+    /// unparsable survive the fixed text); fields the draft changed or
+    /// added keep the draft's value; fields the draft dropped stay
+    /// dropped; fields only the document gained are kept.
+    private func mergeWholeStepDraft(
+        base: JSONValue?,
+        draft: [String: JSONValue],
+        stepID: String
+    ) -> [String: JSONValue] {
+        guard let baseMap = base?.objectValue else {
+            // No base recorded (older draft): the draft is the truth known.
+            return draft
+        }
+        let document = step(stepID)?.objectValue ?? [:]
+        var merged: [String: JSONValue] = [:]
+        var keys = Set(baseMap.keys).union(draft.keys)
+        keys.formUnion(document.keys)
+        for field in keys.sorted() {
+            let inDraft = draft.keys.contains(field)
+            let inBase = baseMap.keys.contains(field)
+            if !inDraft {
+                if !inBase, let docValue = document[field] {
+                    // Only the document gained it (a structured addition
+                    // while the draft sat unparsable): keep it.
+                    merged[field] = docValue
+                }
+                // Present in the base but dropped by the draft: the
+                // author's deletion stays.
+                continue
+            }
+            if draft[field] == baseMap[field] {
+                // Unchanged in the draft: the document's value wins.
+                if let docValue = document[field] {
+                    merged[field] = docValue
+                }
+            } else {
+                // The author edited this field in the draft.
+                merged[field] = draft[field]!
+            }
+        }
+        return merged
+    }
+
+    /// List merge of an outputs draft against its capture base and the
+    /// document: a draft left unchanged takes the document's list, and an
+    /// edited draft keeps entries the document appended at the tail of the
+    /// unchanged base (an Add output made while the draft sat unparsable
+    /// survives the fixed text).
+    private func mergeOutputsDraft(base: JSONValue?, draft: [JSONValue], stepID: String) -> [JSONValue] {
+        guard let baseList = base?.arrayValue else {
+            return draft
+        }
+        let docList = step(stepID)?.objectValue?["outputs"]?.arrayValue ?? []
+        if draft == baseList {
+            return docList
+        }
+        if docList.count >= baseList.count,
+           Array(docList[0..<baseList.count]) == baseList {
+            return draft + Array(docList[baseList.count...])
+        }
+        return draft
+    }
+
+    /// Records the step content a whole-step / outputs draft starts from,
+    /// on its first stored text.
+    private func capturePendingEditorBaseIfNeeded(_ key: String) {
+        guard pendingEditorBases[key] == nil else { return }
+        if key.hasPrefix("raw-") {
+            let stepID = String(key.dropFirst("raw-".count))
+            pendingEditorBases[key] = step(stepID) ?? .object([:])
+        } else if key.hasPrefix("outputs-") {
+            let stepID = String(key.dropFirst("outputs-".count))
+            pendingEditorBases[key] = step(stepID)?.objectValue?["outputs"] ?? .array([])
+        }
     }
 
     /// Commits every stored editor text its shape can take, so a save
@@ -670,15 +772,21 @@ final class TemplateEditorModel: ObservableObject {
         refreshInvalidPendingEditors()
     }
 
-    /// Drops the pending editor drafts of one step (its editors are gone).
+    /// Drops the pending editor drafts of one step (its editors are gone),
+    /// together with their capture bases.
     private func dropPendingEditors(ofStep stepID: String) {
         pendingEditorTexts["raw-\(stepID)"] = nil
+        pendingEditorBases["raw-\(stepID)"] = nil
         pendingEditorTexts["outputs-\(stepID)"] = nil
+        pendingEditorBases["outputs-\(stepID)"] = nil
         for key in pendingEditorTexts.keys where key.hasPrefix("rule-\(stepID)-") {
             pendingEditorTexts[key] = nil
         }
         for key in pendingEditorTexts.keys where key.hasPrefix("num-step-\(stepID)-") {
             pendingEditorTexts[key] = nil
+        }
+        for key in pendingEditorBases.keys where key.hasPrefix("rule-\(stepID)-") {
+            pendingEditorBases[key] = nil
         }
         refreshInvalidPendingEditors()
     }

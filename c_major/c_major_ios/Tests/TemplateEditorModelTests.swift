@@ -648,6 +648,80 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertEqual(model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 2)
     }
 
+    /// A raw draft that sat unparsable while structured edits happened
+    /// merges against its capture base at flush: fields the fixed text
+    /// left unchanged take the document's newer values, so the fix does
+    /// not wipe the edits made in between (review round 6).
+    func testFixedRawDraftMergesStructuredChanges() {
+        let model = makeModel(record: makeRecord())
+        // The draft starts unparsable; the base (the step as it was) is
+        // captured on this first write.
+        model.setPendingEditorText("raw-prepare", "{oops")
+        // Structured edits land in the document while the draft cannot
+        // merge them in.
+        model.setStepField("prepare", "config", to: .string("Structured during invalid."))
+        model.setStepField("prepare", "workdir", to: .string("~/projects/conductor"))
+        // The author fixes the JSON without re-typing those changes.
+        model.setPendingEditorText(
+            "raw-prepare",
+            #"{"type": "agent", "provider": "codex", "config": "Prepare.", "routing": [{"when": true, "to": "end"}]}"#
+        )
+        model.flushPendingEditors()
+
+        let step = model.step("prepare")
+        XCTAssertEqual(
+            step?.objectValue?["config"]?.stringValue, "Structured during invalid.",
+            "the field unchanged in the draft takes the document's structured change"
+        )
+        XCTAssertEqual(
+            step?.objectValue?["workdir"]?.stringValue, "~/projects/conductor",
+            "a field only the document gained survives the fixed draft"
+        )
+        XCTAssertEqual(
+            step?.objectValue?["provider"]?.stringValue, "codex",
+            "the fixed draft's own content lands"
+        )
+        XCTAssertNil(model.pendingEditorText(for: "raw-prepare"))
+        XCTAssertTrue(model.invalidPendingEditors.isEmpty)
+    }
+
+    /// An outputs draft that sat unparsable while Add output appended to
+    /// the document keeps the appended entry when the author fixes the
+    /// text and saves (review round 6).
+    func testFixedOutputsDraftKeepsTheAppendedEntry() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText("outputs-prepare", "{oops")
+        model.appendGeneratedOutput(stepID: "prepare")
+        XCTAssertEqual(
+            model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 1,
+            "the append lands in the document"
+        )
+        // The author fixes the draft to a one-entry list.
+        model.setPendingEditorText("outputs-prepare", #"[{"name": "out"}]"#)
+        model.flushPendingEditors()
+
+        let entries = model.step("prepare")?.objectValue?["outputs"]?.arrayValue
+        XCTAssertEqual(entries?.count, 2, "the fixed draft plus the appended entry both land")
+        XCTAssertEqual(entries?.first?.objectValue?["name"]?.stringValue, "out")
+        XCTAssertEqual(entries?.last?.objectValue?["name"]?.stringValue, "output1")
+    }
+
+    /// An outputs draft fixed back to its capture content takes the
+    /// document's list wholesale: fixing syntax without changing content
+    /// must not drop the entries the document gained.
+    func testUnchangedOutputsDraftTakesTheDocumentList() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText("outputs-prepare", "{oops")
+        model.appendGeneratedOutput(stepID: "prepare")
+        // The fix reproduces the captured (empty) list exactly.
+        model.setPendingEditorText("outputs-prepare", "[]")
+        model.flushPendingEditors()
+        XCTAssertEqual(
+            model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 1,
+            "the document's appended entry survives the unchanged-content fix"
+        )
+    }
+
     /// Without a pending draft, Add output writes the document directly.
     func testAppendOutputWritesTheDocumentWithoutPending() {
         let model = makeModel(record: makeRecord())
