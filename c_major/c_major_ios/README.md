@@ -5,7 +5,8 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 终端的日常操作。一个 Universal Xcode 工程（单应用 target，同时支持 iPhone
 与 iPad），iPhone 逐页导航，iPad 三栏布局加完整设置。
 
-**本客户端正按定稿设计整体重写**（GitLab work item #290）。唯一设计文档是
+本客户端已按定稿设计完成整体重写（GitLab work item #290，阶段 1–6 已落地；
+#288 远程接入待中转服务可用后接入，真机整体验收尚未执行）。唯一设计文档是
 `$HOME/.agents/plans/conductor-native-ios-design.md`，设计调整只改该文件与
 对应 GitLab 任务；唯一视觉依据是 2026-11 导出的 Glass 定稿批次，见下文
 「页面对应关系」。
@@ -93,8 +94,38 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   重新打开建立全新 PTY。模拟器测试覆盖 ANSI 解析（SGR、扩展
   色制、跨 chunk 状态、转义剥离）、`\r` 重写、退出行内提示、运行 /
   编辑回填 / 移除的状态机、队列标签定位与产物端点解码；真机验收仍未执行。
-- **待实施：阶段 5–8**——应用内网页 → 两端视觉与 iPad 设置 → #288 后续
-  接入 → 整体验收；每阶段的范围与验收标准见设计文档第 7 节。
+- **已完成：阶段 5（应用内网页）**——消息里的 `http` / `https` 链接在应用内
+  `WKWebView` 打开：网页实例只在内存登记（设计文档第 6.1 节的 `webPages`），
+  每页一个复用的视图实例，收起后再点开恢复同一实例的滚动位置与登录状态，
+  不重新加载 URL；网站数据用 WebKit 的持久 `WKWebsiteDataStore.default()`，
+  podium 凭证不注入网页。多网页有可见的切换 / 关闭列表，新链接只追加页面、
+  不悄悄覆盖已有页。收起态是贴边浮动按钮：可在安全区域内拖动、吸附到最近的
+  左右边缘，旋转与分屏尺寸变化后重新限制位置；同一窗口层容器同时服务
+  iPhone、iPad 与 iPad 窄窗口形态。加载失败、离线与证书错误显示重试与关闭，
+  不绕过证书校验。模拟器测试覆盖页面追加 / 恢复 / 关闭、错误重试地址与
+  浮动按钮位置约束；真机验收仍未执行。
+- **已完成：阶段 6（两端视觉与 iPad 设置）**——Graphite / Silver 成为定稿
+  基础外观（取色自定稿画板，首次使用 Graphite，服务器已删除的自定义皮肤
+  回退基础外观），调色板经环境注入两端全部共享视图，新版 Glass 控件统一
+  两端按钮尺寸与居中；iPad 设置按 `settings/` 画板逐项落地：外观卡与自定义
+  皮肤编辑（16 个色值）、服务器列表与就地连接表单（三步测试清单、删除
+  确认）、服务商表、扩展（同步 / AGENTS.md / MCP / Skills）、Storage（本机
+  占用按下文「本机持久化」的数据计算，与服务端统计分开标签）、统计（7 / 30 天
+  窗口）、关于（应用版本 + `GET /api/health` 的服务器与 baton 版本）。模板
+  编辑器对应 `settings/06–15`：步骤列表、模板表单、BASIC / I/O /
+  TRANSITION / ADVANCED 页签、行内校验横幅与编辑器内删除确认；保存与删除
+  的冲突处理见下文「接口与字段来源」。模拟器测试覆盖外观默认值与调色板
+  解析、模板编辑草稿归并与 409 冲突分支、Storage 本机占用与清理；真机
+  验收仍未执行。
+- **待 #288：阶段 7（远程接入）**——预留部分已完成并有测试锁定：连接记录
+  `kind=conductor`、远程 REST 与 WebSocket 请求在 `app_base_url` 后保留
+  `/p/{service_id}` 前缀、握手用账号 Bearer 令牌。账号与服务列表入口保持
+  隐藏（对应 `iphone/06–11` 与 iPad 服务选择），待 #288 服务接口与代理
+  可用后再接入与验收；第一版直连验收不依赖 #288。
+- **进行中：阶段 8（文档和整体验收）**——仓库文档已按设计第 8 节演进表
+  同步（本变更，含本文件、`designs/mobile/README.md`、
+  `designs/web/README.md` 与根 `README.md`）；真机完整流程验收尚未执行，
+  完成后在本节登记结果。
 
 ## 页面对应关系
 
@@ -164,7 +195,7 @@ Penpot 源稿核对或重新导出，直接以这批 PNG 实现与验收。逐�
 （对应 `iphone/06–11` 与 iPad 服务选择），此前入口隐藏，不提交空操作页面；
 第一版验收不依赖 #288。
 
-## 模块划分（重写目标）
+## 模块划分
 
 共用业务代码在 `Sources/Shared/`，两端页面容器分别在 `Sources/Phone/` 与
 `Sources/Pad/`（同一应用 target 内，无独立库）：
@@ -175,6 +206,10 @@ Penpot 源稿核对或重新导出，直接以这批 PNG 实现与验收。逐�
 | `PodiumClient` | 统一 HTTP 客户端：地址前缀、认证、超时与错误解释 |
 | `SessionRepository` | podium 各端点的分页读取与请求 / 响应字段组装 |
 | `SessionChannel` | WebSocket 通道：连接、订阅确认、帧派发与断线补读 |
+| `WebPageStore` / `WebOverlayView` | 应用内网页容器：页面登记与实例复用、多页切换 / 关闭、收起浮动按钮的位置约束 |
+| `SettingsRepository` / `TemplateEditorModel` | iPad 设置数据读取与模板编辑草稿；保存 / 删除的 `request_id` 重试与 409 冲突分支 |
+| `SkinPalette` / `AppearanceModel` | Graphite / Silver 调色板解析与两端外观注入（文件在 `Sources/Pad/`，两端共用） |
+| `LocalStorageMeter` | 本机草稿、附件与连接数据的占用统计（iPad Storage 页） |
 | 页面模型与视图 | 页面只持有操作与展示状态；每个可发请求的动作显示进行中 / 成功 / 失败 / 取消，失败保留已显示内容与草稿 |
 
 消息数据流规则：会话首页订阅服务器范围，收到 `sessions_changed`、

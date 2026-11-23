@@ -101,8 +101,8 @@
 ## 原生 iPad 客户端的定稿来源（c_major_ios，2026-11 Glass 批次）
 
 原生 iPhone / iPad 客户端（`c_major/`，工程说明见
-[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）正按
-GitLab work item #290 整体重写。重写后 iPad 界面不再按本目录 S2 / S3 Web 画板
+[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）已按
+GitLab work item #290 完成整体重写。重写后 iPad 界面不再按本目录 S2 / S3 Web 画板
 对应实现：唯一设计文档是 `$HOME/.agents/plans/conductor-native-ios-design.md`，
 唯一视觉依据是 2026-11 本地导出的 Glass 定稿批次
 `$HOME/.agents/tmp/conductor-glass-tCUx5r1q/exports/` 中的 `ipad/` 30 张主界面、
