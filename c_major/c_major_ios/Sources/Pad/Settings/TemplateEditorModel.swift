@@ -527,13 +527,21 @@ final class TemplateEditorModel: ObservableObject {
                     stepID: stepID
                 )
                 // A pending outputs draft for the same step was typed after
-                // this snapshot was read: fold it in, so the snapshot write
-                // cannot undo it (review: both edits must survive one save).
+                // this snapshot was read: fold it in through the same list
+                // merge the outputs flush uses, so entries appended to the
+                // document while that draft sat unparsable (an Add output)
+                // are not overwritten by the draft's array (review: both
+                // edits must survive one save, whichever key flushes
+                // first).
                 let outputsKey = "outputs-\(stepID)"
                 if let outputsText = pendingEditorTexts[outputsKey],
                    let outputsParsed = TemplateEditorModel.parseJSON(outputsText),
-                   case .array = outputsParsed {
-                    merged["outputs"] = outputsParsed
+                   case .array(let outputsDraftList) = outputsParsed {
+                    merged["outputs"] = .array(mergeOutputsDraft(
+                        base: pendingEditorBases[outputsKey],
+                        draft: outputsDraftList,
+                        stepID: stepID
+                    ))
                     pendingEditorTexts[outputsKey] = nil
                     pendingEditorBases[outputsKey] = nil
                 }

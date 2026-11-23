@@ -722,6 +722,38 @@ final class TemplateEditorModelTests: XCTestCase {
         )
     }
 
+    /// When the same step carries a whole-step draft AND an outputs draft,
+    /// the raw-first flush folds the outputs draft through its list merge:
+    /// an entry appended to the document while the outputs draft sat
+    /// unparsable survives (review round 7).
+    func testRawFlushFoldsTheOutputsDraftThroughItsMerge() {
+        let model = makeModel(record: makeRecord())
+        model.setPendingEditorText(
+            "raw-prepare",
+            #"{"type": "agent", "provider": "codex", "config": "Prepare.", "routing": [{"when": true, "to": "end"}]}"#
+        )
+        model.setPendingEditorText("outputs-prepare", "{oops")
+        // Add output while the outputs draft is unparsable: it appends to
+        // the document.
+        model.appendGeneratedOutput(stepID: "prepare")
+        XCTAssertEqual(
+            model.step("prepare")?.objectValue?["outputs"]?.arrayValue?.count, 1,
+            "the append lands in the document"
+        )
+        // The author fixes the outputs draft without re-typing the
+        // appended entry.
+        model.setPendingEditorText("outputs-prepare", #"[{"name": "out"}]"#)
+        model.flushPendingEditors()
+
+        let entries = model.step("prepare")?.objectValue?["outputs"]?.arrayValue
+        XCTAssertEqual(entries?.count, 2, "the appended entry survives the raw-first flush")
+        XCTAssertEqual(entries?.first?.objectValue?["name"]?.stringValue, "out")
+        XCTAssertEqual(entries?.last?.objectValue?["name"]?.stringValue, "output1")
+        XCTAssertNil(model.pendingEditorText(for: "raw-prepare"))
+        XCTAssertNil(model.pendingEditorText(for: "outputs-prepare"))
+        XCTAssertTrue(model.invalidPendingEditors.isEmpty)
+    }
+
     /// Without a pending draft, Add output writes the document directly.
     func testAppendOutputWritesTheDocumentWithoutPending() {
         let model = makeModel(record: makeRecord())
