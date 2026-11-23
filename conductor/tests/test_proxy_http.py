@@ -732,14 +732,12 @@ async def test_query_string_with_path_like_values_is_forwarded(client: TestClien
         await env.aclose()
 
 
-async def test_stalled_download_does_not_block_the_tunnel_after_disconnect(
-    client: TestClient,
-) -> None:
-    """A disconnected slow download must not freeze the other requests (§7.2).
+async def test_stalled_download_does_not_block_other_requests(client: TestClient) -> None:
+    """A stalled download is cut at the pending bound; others keep moving (§7.2).
 
-    The saturated flow pauses the tunnel read at the 8 MiB watermark; the
-    disconnect cancels the flow, which wakes the suspended read loop, and
-    the next request goes through.
+    The slow client stays connected but never reads: once its flow reaches
+    the 8 MiB pending bound the flow is abandoned (its response is cut, the
+    podium told to stop) and a request on the same tunnel still completes.
     """
     env = await ProxyEnv.create(client)
     try:
@@ -757,13 +755,83 @@ async def test_stalled_download_does_not_block_the_tunnel_after_disconnect(
         session = aiohttp.ClientSession(base_url=str(client.server.make_url("")))
         slow = await session.get(env.url("/api/big"), headers=env.cookie_headers())
         assert slow.status == 200
-        await asyncio.sleep(1.5)  # let the flow saturate its 8 MiB buffer
-        slow.close()  # the client gives up on the download
+        await asyncio.sleep(1.5)  # let the flow reach the pending bound
+
+        # Another request on the same tunnel must not wait for the stalled one.
         fast = await asyncio.wait_for(
             session.get(env.url("/api/echo"), headers=env.cookie_headers()), 5
         )
         assert fast.status == 200
+
+        # The abandoned download is cut client-side.
+        with pytest.raises(
+            (aiohttp.ClientPayloadError, aiohttp.ServerDisconnectedError, ConnectionError)
+        ):
+            await slow.read()
         await session.close()
+    finally:
+        await env.aclose()
+
+
+async def test_location_header_array_is_rewritten(client: TestClient) -> None:
+    """Repeated Location headers (§7.2 string arrays) rewrite every element."""
+    env = await ProxyEnv.create(client, with_bridge=False)
+    try:
+        headers = env.cookie_headers()
+
+        async def responder(list_value: list[str]) -> None:
+            header, _data = await env.tunnel.receive_until("request_start")
+            await env.tunnel.send_frame(
+                {
+                    "v": 1,
+                    "id": header["id"],
+                    "type": "response_start",
+                    "status": 302,
+                    "headers": {"Location": list_value},
+                }
+            )
+            await env.tunnel.send_frame({"v": 1, "id": header["id"], "type": "response_end"})
+
+        pump = asyncio.create_task(responder(["/api/other", "/web/"]))
+        response = await client.get(
+            env.url("/api/redirect"), headers=headers, allow_redirects=False
+        )
+        await pump
+        assert response.status == 302
+        assert response.headers.getall("Location") == [
+            f"/p/{env.service_id}/api/other",
+            f"/p/{env.service_id}/web/",
+        ]
+    finally:
+        await env.aclose()
+
+
+async def test_location_header_array_with_foreign_host_is_refused(client: TestClient) -> None:
+    """One foreign element in a Location array answers 502 (§7.2)."""
+    env = await ProxyEnv.create(client, with_bridge=False)
+    try:
+        headers = env.cookie_headers()
+
+        async def responder() -> None:
+            header, _data = await env.tunnel.receive_until("request_start")
+            await env.tunnel.send_frame(
+                {
+                    "v": 1,
+                    "id": header["id"],
+                    "type": "response_start",
+                    "status": 302,
+                    "headers": {"Location": ["/api/ok", "https://evil.example/x"]},
+                }
+            )
+            await env.tunnel.send_frame({"v": 1, "id": header["id"], "type": "response_end"})
+
+        pump = asyncio.create_task(responder())
+        response = await client.get(
+            env.url("/api/redirect"), headers=headers, allow_redirects=False
+        )
+        await pump
+        assert response.status == 502
+        assert (await response.json())["error"]["code"] == "upstream_error"
     finally:
         await env.aclose()
 

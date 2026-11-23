@@ -6,9 +6,10 @@ client-side handlers that opened flows:
 
 - HTTP: `response_start` / `response_data` / `response_end` land in the
   flow's event queue; the client handler waits there, applies the §7.2
-  per-stage idle timeouts and writes the streamed response. Response bytes
-  queue per flow with the §7.2 watermarks (pause the tunnel read at 8 MiB,
-  resume below 4 MiB), so one slow download cannot buffer without bound.
+  per-stage idle timeouts and writes the streamed response. A flow whose
+  client stops consuming is abandoned at the §7.2 8 MiB pending bound
+  (its response is cut and the podium told to stop) — the read loop never
+  waits on one flow, so the other in-flight requests keep interleaving.
 - WebSocket: `ws_ready` resolves the handshake future, `ws_data` messages
   are written to the client one at a time (§7.2: per id and direction one
   message in flight, the next read only after the write completed) and
@@ -78,11 +79,13 @@ WS_OPEN_TIMEOUT_SECONDS = 20.0
 PING_INTERVAL_SECONDS = 20.0
 DEAD_CONNECTION_SECONDS = 60.0
 WATCHDOG_INTERVAL_SECONDS = 5.0
-# §7.2: at most 128 in-flight requests per tunnel connection; responses queue
-# per flow up to 8 MiB and reading resumes below 4 MiB.
+# §7.2: at most 128 in-flight requests per tunnel connection. A flow's
+# unconsumed response data is bounded by the same section's 8 MiB; because
+# the tunnel read loop must keep serving the other in-flight requests, a
+# flow whose client stops consuming is abandoned at that bound instead of
+# pausing the shared read (§7.2: different requests interleave).
 MAX_IN_FLIGHT_REQUESTS = 128
-RESPONSE_BUFFER_HIGH_WATERMARK_BYTES = 8 * 1024 * 1024
-RESPONSE_BUFFER_LOW_WATERMARK_BYTES = 4 * 1024 * 1024
+RESPONSE_BUFFER_MAX_PENDING_BYTES = 8 * 1024 * 1024
 # Wake-up cadence of an unarmed stage wait (see HttpFlow.wait_event).
 _UNARMED_DEADLINE_POLL_SECONDS = 0.25
 # Retired request ids remembered for in-flight frame tolerance (§7.2).
@@ -94,6 +97,7 @@ EVENT_DATA = "data"
 EVENT_END = "end"
 EVENT_ERROR = "error"
 EVENT_TIMEOUT = "timeout"
+EVENT_OVERFLOW = "overflow"
 EVENT_DEAD = "session_dead"
 # Outcomes of the ws_open handshake future.
 WS_READY = "ready"
@@ -105,7 +109,13 @@ def _now() -> float:
 
 
 class HttpFlow:
-    """One in-flight proxied HTTP request and its tunnel-to-handler channel."""
+    """One in-flight proxied HTTP request and its tunnel-to-handler channel.
+
+    The tunnel read loop never waits on this flow's client: when the client
+    stops consuming and the pending data reaches the §7.2 bound, the flow is
+    abandoned (the client response is cut, the podium told to stop) and the
+    read loop moves on to the other in-flight requests.
+    """
 
     def __init__(self, session: TunnelSession, flow_id: str) -> None:
         self.session = session
@@ -119,8 +129,6 @@ class HttpFlow:
         self.deadline: float | None = None
         self._events: asyncio.Queue[tuple[Any, ...]] = asyncio.Queue()
         self._pending_bytes = 0
-        self._resumed = asyncio.Event()
-        self._resumed.set()
 
     # ---- tunnel read loop side -------------------------------------------
 
@@ -133,33 +141,42 @@ class HttpFlow:
         self._events.put_nowait((EVENT_START, status, headers))
 
     async def receive_data(self, data: bytes) -> None:
-        """Queue one response body chunk, honouring the §7.2 watermarks.
+        """Queue one response body chunk for the client (§7.2 bound: 8 MiB).
 
-        Suspending here pauses the tunnel read loop (design doc §7.2: the
-        queued data of one request in one direction stays below 8 MiB), so a
-        slow client download throttles the podium instead of the memory.
-        When the flow is retired while suspended (the client disconnected and
-        the consumer cancelled it, or the session ended), the wait wakes up
-        and the chunk is discarded so the tunnel read loop resumes and the
-        other requests on the same connection keep moving.
+        This runs on the tunnel read loop, so it must never wait on the
+        flow's client: when the client stops consuming and the pending data
+        reaches the bound, the flow is abandoned — the client response is
+        cut, the podium is told to stop, and later chunks are discarded —
+        while the read loop goes on serving the other requests.
         """
         if self.finished or not self.response_started:
             raise ProtocolError(f"unexpected response_data for request {self.flow_id}")
-        while self._pending_bytes >= RESPONSE_BUFFER_HIGH_WATERMARK_BYTES:
-            self._resumed.clear()
-            if self.finished:
-                return  # retired while the read loop waited; drop the chunk
-            await self._resumed.wait()
+        if self._pending_bytes + len(data) > RESPONSE_BUFFER_MAX_PENDING_BYTES:
+            await self._abandon("client_disconnected")
+            return
         self._pending_bytes += len(data)
         self.deadline = _now() + STAGE_TIMEOUT_SECONDS
         self._events.put_nowait((EVENT_DATA, data))
+
+    async def _abandon(self, reason: str) -> None:
+        """Cut a flow whose client stopped consuming (never blocks the tunnel).
+
+        Marks the flow finished so later chunks are discarded, tells the
+        consumer to cut the client response, and asks the podium to stop
+        sending; frames still in flight are absorbed by the retired-id cache.
+        """
+        if self.finished:
+            return
+        self.finished = True
+        self.session.retire_flow(self)
+        self._events.put_nowait((EVENT_OVERFLOW,))
+        await self.session.send_cancel_frame(self.flow_id, reason)
 
     def receive_end(self) -> None:
         """Queue the end of the response body."""
         if self.finished or not self.response_started:
             raise ProtocolError(f"unexpected response_end for request {self.flow_id}")
         self.finished = True
-        self.resume_reads()
         self._events.put_nowait((EVENT_END,))
 
     def receive_error(self, code: str, message: str) -> None:
@@ -167,20 +184,9 @@ class HttpFlow:
         if self.finished:
             raise ProtocolError(f"unexpected error frame for request {self.flow_id}")
         self.finished = True
-        self.resume_reads()
         self._events.put_nowait((EVENT_ERROR, code, message))
 
     # ---- producer/consumer side ------------------------------------------
-
-    def resume_reads(self) -> None:
-        """Wake a tunnel read loop suspended on this flow's watermark.
-
-        Called whenever the flow is retired from outside the read loop
-        (client disconnect, stage timeout, session death): without it the
-        suspended receive_data would keep the whole tunnel frozen even
-        though nobody will drain the queue any more.
-        """
-        self._resumed.set()
 
     def push_timeout(self) -> None:
         """Signal a stage idle timeout (exactly once; ignored when already finished)."""
@@ -192,19 +198,12 @@ class HttpFlow:
         if self.finished:
             return
         self.finished = True
-        self.resume_reads()
         self._events.put_nowait((EVENT_DEAD,))
 
     def progress(self) -> None:
         """Re-arm the response-stage deadline after a completed client write."""
         if not self.finished:
             self.deadline = _now() + STAGE_TIMEOUT_SECONDS
-
-    def consume_bytes(self, count: int) -> None:
-        """Account for one written chunk; resume the tunnel read below 4 MiB."""
-        self._pending_bytes = max(0, self._pending_bytes - count)
-        if self._pending_bytes < RESPONSE_BUFFER_LOW_WATERMARK_BYTES:
-            self._resumed.set()
 
     async def wait_event(self) -> tuple[Any, ...] | None:
         """The next tunnel event, or None when the stage deadline expired.
@@ -348,11 +347,19 @@ class TunnelSession:
         if flow.finished:
             return
         flow.finished = True
-        if isinstance(flow, HttpFlow):
-            flow.resume_reads()
         self.retire_flow(flow)
         await self.send_frame(
             {"v": PROTOCOL_VERSION, "id": flow.flow_id, "type": "cancel", "reason": reason}
+        )
+
+    async def send_cancel_frame(self, flow_id: str, reason: str) -> None:
+        """Send a cancel for a flow this session no longer tracks.
+
+        Used when a flow was already retired (abandoned) and the podium
+        still needs to be told to stop; a dead tunnel suppresses the frame.
+        """
+        await self.send_frame(
+            {"v": PROTOCOL_VERSION, "id": flow_id, "type": "cancel", "reason": reason}
         )
 
     # ---- sending ----------------------------------------------------------

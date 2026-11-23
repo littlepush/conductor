@@ -405,9 +405,16 @@ async def _consume_response(
     try:
         # The filter keeps the upstream header spelling, so the redirect
         # target is matched case-insensitively (§7.2: a foreign-host
-        # Location must answer 502 whatever casing it arrived in).
+        # Location must answer 502 whatever casing it arrived in). Repeated
+        # headers arrive as string arrays and every element is rewritten.
         for name in [name for name in headers if name.lower() == "location"]:
-            headers[name] = _rewrite_location(headers[name], request.path, service_id)
+            value = headers[name]
+            if isinstance(value, list):
+                headers[name] = [
+                    _rewrite_location(item, request.path, service_id) for item in value
+                ]
+            else:
+                headers[name] = _rewrite_location(value, request.path, service_id)
     except LocationRewriteError as exc:
         with contextlib.suppress(Exception):
             await session.send_cancel(flow, "upstream_timeout")
@@ -437,6 +444,8 @@ async def _consume_response(
                 with contextlib.suppress(Exception):
                     await session.send_cancel(flow, "upstream_timeout")
                 return error_response(504, "upstream_timeout", "the service did not answer in time")
+            # overflow cannot happen here (no body is pending for these
+            # statuses); session_dead and any surprise cut the answer.
             return error_response(503, "service_offline", "the service connection was lost")
         return web.Response(status=status, headers=headers, body=b"")
 
@@ -462,10 +471,15 @@ async def _consume_response(
                 await response.write(chunk)
             except (ConnectionError, RuntimeError):
                 return response  # client went away; the caller's finally cancels
-            flow.consume_bytes(len(chunk))
             flow.progress()
         elif kind == "end":
             break
+        elif kind == "overflow":
+            # The client stopped consuming: the flow is already abandoned
+            # (cancel sent, podium stopping), the headers are out, so the
+            # client stream is simply cut.
+            _abort_client_response(request)
+            return response
         else:
             # error / timeout / session_dead after the headers went out:
             # only the stream can still be terminated (§7.2).
