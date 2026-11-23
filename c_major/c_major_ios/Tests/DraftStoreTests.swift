@@ -18,6 +18,36 @@ final class DraftStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// A blocked write makes clearAll throw: the drafts stay visible,
+    /// nothing is deleted, and the Storage page can show the failure
+    /// instead of a cleared state (review: a silent failure read as
+    /// success).
+    func testClearAllThrowsWhenTheWriteFails() throws {
+        // Seed a real store file with one draft, then take away the
+        // directory's write permission: the store still reads (r-x), but
+        // the atomic rewrite of its file cannot create the temporary in
+        // the read-only directory, so persist fails.
+        let serverID = UUID()
+        var draft = Draft()
+        draft.text = "kept"
+        try store.save(serverID: serverID, sessionKey: "cs_1", draft)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        }
+
+        let blockedStore = DraftStore(directory: directory)
+        XCTAssertEqual(
+            blockedStore.draft(serverID: serverID, sessionKey: "cs_1").text, "kept",
+            "the blocked store still reads the draft"
+        )
+        XCTAssertThrowsError(try blockedStore.clearAll())
+        XCTAssertEqual(
+            blockedStore.draft(serverID: serverID, sessionKey: "cs_1").text, "kept",
+            "a failed clear leaves the drafts visible"
+        )
+    }
+
     func testSaveAndReloadAcrossInstances() throws {
         let serverID = UUID()
         var draft = Draft()

@@ -53,7 +53,7 @@ struct StoragePage: View {
                 clearLabel: "Clear",
                 systemImage: "trash"
             ) {
-                services.draftStore.clearAll()
+                clearDrafts()
             }
             Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
 
@@ -136,6 +136,17 @@ struct StoragePage: View {
         .padding(.vertical, 14)
     }
 
+    private func clearDrafts() {
+        do {
+            try services.draftStore.clearAll()
+            failureText = nil
+        } catch {
+            // The write refused: the drafts stay visible and the failure is
+            // shown instead of a cleared state.
+            failureText = error.requestMessage
+        }
+    }
+
     private func clearAppearance() {
         do {
             for server in manager.servers {
@@ -151,9 +162,17 @@ struct StoragePage: View {
     }
 
     private func clearConnections() {
+        // Every failure is collected: a record whose delete refused stays
+        // on this device, and the page names what could not be removed.
+        var failures: [String] = []
         for server in manager.servers {
-            try? manager.deleteConnection(id: server.id)
+            do {
+                try manager.deleteConnection(id: server.id)
+            } catch {
+                failures.append("\(server.displayName): \(error.requestMessage)")
+            }
         }
+        failureText = failures.isEmpty ? nil : failures.joined(separator: " · ")
     }
 }
 
@@ -205,9 +224,15 @@ private struct ClearLocalDataPage: View {
     private func deleteEverything() {
         isDeleting = true
         defer { isDeleting = false }
-        // Each store is the only writer of its own file; a failed
-        // appearance write reports instead of continuing blindly.
-        services.draftStore.clearAll()
+        // Each store is the only writer of its own file. Every failure is
+        // collected and shown; the confirmation page only closes when
+        // everything was removed — leftover data never reads as success.
+        var failures: [String] = []
+        do {
+            try services.draftStore.clearAll()
+        } catch {
+            failures.append("Drafts: \(error.requestMessage)")
+        }
         do {
             for server in manager.servers {
                 try preferences.removeAll(for: server.id)
@@ -215,12 +240,19 @@ private struct ClearLocalDataPage: View {
             try preferences.setLeftBarCollapsed(false)
             try preferences.setRightBarCollapsed(false)
         } catch {
-            failureText = error.requestMessage
-            return
+            failures.append("Appearance: \(error.requestMessage)")
         }
         for server in manager.servers {
-            try? manager.deleteConnection(id: server.id)
+            do {
+                try manager.deleteConnection(id: server.id)
+            } catch {
+                failures.append("\(server.displayName): \(error.requestMessage)")
+            }
         }
-        onDone()
+        if failures.isEmpty {
+            onDone()
+        } else {
+            failureText = failures.joined(separator: " · ")
+        }
     }
 }

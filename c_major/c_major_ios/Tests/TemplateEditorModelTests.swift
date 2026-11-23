@@ -357,6 +357,82 @@ final class TemplateEditorModelTests: XCTestCase {
         XCTAssertTrue(model.changedExternally)
     }
 
+    /// The server's returned content becomes the new baseline after a
+    /// successful save (design §4.3): the model adopts the response's body
+    /// and canvas, not its own request copy.
+    func testSuccessfulSaveAdoptsTheServerContent() async {
+        let model = makeModel(record: makeRecord())
+        // The server echoes a body that differs from the request in a way
+        // the client did not send (another actor merged a change into the
+        // same write window, or normalization happened server-side).
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "current": true, "warnings": [], "body": {"name": "demo", "entry": "prepare", "steps": {"prepare": {"type": "agent", "provider": "codex", "config": "Server normalized text.", "routing": [{"when": true, "to": "end"}]}}}, "canvas": {"version": 3}}"#
+        )
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(
+            model.stepField("prepare", "config"),
+            "Server normalized text.",
+            "the page shows the server's returned content"
+        )
+        XCTAssertFalse(model.isDirty, "the server content is the new clean baseline")
+        // A follow-up save compares against the adopted snapshot.
+        MockURLProtocol.recordedRequests.removeAll()
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "current": true, "warnings": []}"#
+        )
+        let savedAgain = await model.save()
+        XCTAssertTrue(savedAgain)
+        let sent = try? recordedBody(MockURLProtocol.recordedRequests.first)
+        let original = sent?["original"] as? [String: Any]
+        let originalBody = original?["body"] as? [String: Any]
+        let steps = originalBody?["steps"] as? [String: Any]
+        let prepare = steps?["prepare"] as? [String: Any]
+        XCTAssertEqual(
+            prepare?["config"] as? String, "Server normalized text.",
+            "the follow-up save's snapshot is the adopted server content"
+        )
+    }
+
+    /// A replay whose template was renamed or deleted afterwards
+    /// (`current: false`) echoes the request body; adopting it keeps the
+    /// editor consistent and the list refresh (after close) shows the move.
+    func testReplayWithCurrentFalseKeepsAConsistentBaseline() async {
+        let model = makeModel(record: makeRecord())
+        MockURLProtocol.handler = MockURLProtocol.jsonHandler(
+            for: "/api/templates/save",
+            status: 200,
+            body: #"{"name": "demo", "committed": true, "replayed": true, "current": false, "warnings": [], "body": {"name": "demo", "entry": "prepare", "steps": {"prepare": {"type": "agent", "provider": "codex", "config": "Prepare.", "routing": [{"when": true, "to": "end"}]}}}, "canvas": null}"#
+        )
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertTrue(model.isPersisted)
+        XCTAssertFalse(model.isDirty)
+        XCTAssertEqual(model.originalName, "demo")
+    }
+
+    /// The rule's `continue` flag reads from the wire boolean; a string
+    /// "true" from an older editor reads as set, an absent flag reads off.
+    func testRuleContinueReadsBoolAndString() {
+        func rule(_ continueValue: JSONValue?) -> JSONValue {
+            var map: [String: JSONValue] = ["when": .bool(true), "to": .string("end")]
+            if let continueValue {
+                map["continue"] = continueValue
+            }
+            return .object(map)
+        }
+        XCTAssertFalse(RuleRow.continueEnabled(rule(nil)))
+        XCTAssertTrue(RuleRow.continueEnabled(rule(.bool(true))))
+        XCTAssertFalse(RuleRow.continueEnabled(rule(.bool(false))))
+        XCTAssertTrue(RuleRow.continueEnabled(rule(.string("true"))), "a saved string flag must not display as off")
+        XCTAssertFalse(RuleRow.continueEnabled(rule(.string("false"))))
+        XCTAssertFalse(RuleRow.continueEnabled(nil))
+    }
+
     /// The explicit reload replaces the local document with the server's
     /// current content and clears the conflict state (design §4.3: the
     /// reload is the user's action, nothing overwrites input before it).

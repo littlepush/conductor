@@ -169,16 +169,14 @@ final class DraftStore: ObservableObject {
     var fileLocation: URL { fileURL }
 
     /// Deletes every draft and every attachment file (Storage page's
-    /// "clear all drafts" action). Connection records and credentials are
-    /// untouched — they belong to the connection store.
-    func clearAll() {
+    /// "clear all drafts" action). Throws when the persisted file cannot be
+    /// rewritten: the drafts stay visible, nothing is deleted, and the
+    /// caller reports the failure instead of a cleared state. Connection
+    /// records and credentials are untouched — they belong to the
+    /// connection store.
+    func clearAll() throws {
         let updated: [String: Draft] = [:]
-        do {
-            try persist(updated)
-        } catch {
-            // A failed write keeps the drafts visible; nothing is deleted.
-            return
-        }
+        try persist(updated)
         drafts = updated
         try? FileManager.default.removeItem(at: attachmentsRoot)
     }

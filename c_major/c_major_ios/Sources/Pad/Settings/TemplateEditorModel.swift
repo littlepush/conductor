@@ -185,15 +185,33 @@ final class TemplateEditorModel: ObservableObject {
                 saveFailure = "The server did not commit this save."
                 return false
             }
-            // The saved state becomes the new snapshot: a second save now
-            // compares against it, the dirty flag resets, and the body's
-            // `name` catches up with the saved draft name.
+            // The server's returned content becomes the new baseline
+            // (design §4.3: 成功后以服务端返回内容更新页面). When the
+            // template was renamed or deleted on the server after this
+            // operation (`current == false`) the response echoes the
+            // request body, so adopting it is still safe; the page closes
+            // and the list refresh picks up the moved state. A response
+            // without the saved template is not the §11.1 shape — the
+            // local write's state stays the baseline then.
             isPersisted = true
-            originalName = draftName
-            let savedBody = renamedBody()
+            let savedName: String
+            let savedBody: JSONValue
+            let savedCanvas: JSONValue?
+            if let responseBody = response.body {
+                savedName = response.name ?? draftName
+                savedBody = responseBody
+                savedCanvas = response.canvas ?? originalCanvas
+            } else {
+                savedName = draftName
+                savedBody = renamedBody()
+                savedCanvas = originalCanvas
+            }
+            originalName = savedName
+            draftName = savedName
             body = savedBody
             initialBody = savedBody
-            original = TemplateOriginal(body: savedBody, canvas: originalCanvas ?? .null)
+            originalCanvas = savedCanvas
+            original = TemplateOriginal(body: savedBody, canvas: savedCanvas ?? .null)
             saveFailure = nil
             return true
         } catch let error as PodiumAPIError {
