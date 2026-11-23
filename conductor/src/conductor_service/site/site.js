@@ -125,24 +125,35 @@ async function initAuthForm(kind) {
     const password = document.getElementById("password").value;
     submit.disabled = true;
     const path = kind === "login" ? "/api/conductor/login" : "/api/conductor/register";
-    const { status, body, headers } = await postJson(path, { email, password });
-    if (status === 200 || status === 201) {
-      window.location.assign(nextPage());
-      return;
-    }
-    if (status === 429) {
-      // Re-enabled by the countdown when the wait is over.
-      startCooldown(retryAfterSeconds(headers), body);
-    } else {
-      submit.disabled = false;
-      if (status === 409) {
-        setFieldError("email", "email-error", errorText(body, "this email cannot be used"));
-      } else if (status === 401) {
-        setFieldError("password", "password-error", errorText(body, "email or password is incorrect"));
-      } else {
-        // 400 and anything unexpected: the length / shape rules live on the password field.
-        setFieldError("password", "password-error", errorText(body, "the request was not accepted"));
+    try {
+      const { status, body, headers } = await postJson(path, { email, password });
+      if (status === 200 || status === 201) {
+        window.location.assign(nextPage());
+        return;
       }
+      if (status === 429) {
+        // Re-enabled by the countdown when the wait is over.
+        startCooldown(retryAfterSeconds(headers), body);
+      } else {
+        submit.disabled = false;
+        if (status === 409) {
+          setFieldError("email", "email-error", errorText(body, "this email cannot be used"));
+        } else if (status === 401) {
+          setFieldError("password", "password-error", errorText(body, "email or password is incorrect"));
+        } else {
+          // 400 and anything unexpected: the length / shape rules live on the password field.
+          setFieldError("password", "password-error", errorText(body, "the request was not accepted"));
+        }
+      }
+    } catch {
+      // The request never got an answer (network down, TLS failure): the user
+      // must be able to retry right here, so the button comes back.
+      submit.disabled = false;
+      setFieldError(
+        "password",
+        "password-error",
+        "network · the request could not be sent, check the connection and try again",
+      );
     }
   });
 }
@@ -228,6 +239,12 @@ async function initServicesPage() {
   }
 
   const list = await api("/api/conductor/services");
+  if (list.status === 401) {
+    // The session expired between the page load and this call (S4.3): jump to
+    // /login and come back to this page afterwards.
+    goToLogin();
+    return;
+  }
   if (list.status !== 200) {
     errorEl.textContent = errorText(list.body, "the service list is unavailable");
     errorEl.hidden = false;
@@ -261,25 +278,43 @@ async function initServicesPage() {
     if (!pendingDelete) return;
     deleteConfirm.disabled = true;
     deleteError.hidden = true;
-    const { status, body } = await api(`/api/conductor/devices/${pendingDelete.device_id}`, {
-      method: "DELETE",
-    });
-    if (status === 204) {
-      const items = list.body.items.filter((item) => item.id !== pendingDelete.id);
-      list.body.items = items;
-      render(items);
-      closeDelete();
-      return;
+    try {
+      const { status, body } = await api(`/api/conductor/devices/${pendingDelete.device_id}`, {
+        method: "DELETE",
+      });
+      if (status === 204) {
+        const items = list.body.items.filter((item) => item.id !== pendingDelete.id);
+        list.body.items = items;
+        render(items);
+        closeDelete();
+        return;
+      }
+      if (status === 401) {
+        // Session gone while the modal was open (S4.3): login and return.
+        goToLogin();
+        return;
+      }
+      deleteConfirm.disabled = false;
+      deleteError.textContent = errorText(body, "the service could not be removed");
+      deleteError.hidden = false;
+    } catch {
+      // No answer at all: the retry must stay possible in this modal.
+      deleteConfirm.disabled = false;
+      deleteError.textContent =
+        "network · the request could not be sent, check the connection and try again";
+      deleteError.hidden = false;
     }
-    deleteConfirm.disabled = false;
-    deleteError.textContent = errorText(body, "the service could not be removed");
-    deleteError.hidden = false;
   });
 
   document.getElementById("signout").addEventListener("click", async () => {
     const button = document.getElementById("signout");
     button.disabled = true;
-    await api("/api/conductor/logout", { method: "POST" });
+    try {
+      await api("/api/conductor/logout", { method: "POST" });
+    } catch {
+      // Logout is best-effort client-side: even without an answer the next
+      // page load treats the cookie as absent.
+    }
     window.location.assign("/");
   });
 }
@@ -325,6 +360,12 @@ async function initActivatePage() {
   }
 
   const info = await api(`/api/conductor/device-codes/${encodeURIComponent(userCode)}`);
+  if (info.status === 401) {
+    // The session expired between the page load and this call (S4.4): login
+    // first, back to this confirmation afterwards.
+    goToLogin();
+    return;
+  }
   if (info.status !== 200) {
     const suffix = info.status === 429 ? ` (retry in ${retryAfterSeconds(info.headers)}s)` : "";
     showFatal(errorText(info.body, "this confirmation link is not usable") + suffix);
@@ -334,23 +375,36 @@ async function initActivatePage() {
 
   approve.addEventListener("click", async () => {
     approve.disabled = true;
-    const { status, body, headers } = await postJson("/api/conductor/device-codes/approve", {
-      user_code: userCode,
-    });
-    if (status === 204) {
-      success.textContent = "Device authorized. You can close this page.";
-      success.hidden = false;
-      buttons.hidden = true;
-      return;
+    try {
+      const { status, body, headers } = await postJson("/api/conductor/device-codes/approve", {
+        user_code: userCode,
+      });
+      if (status === 204) {
+        success.textContent = "Device authorized. You can close this page.";
+        success.hidden = false;
+        buttons.hidden = true;
+        return;
+      }
+      if (status === 401) {
+        // Session gone while the page was open (S4.4): login and come back.
+        goToLogin();
+        return;
+      }
+      approve.disabled = false;
+      if (status === 409 || status === 404 || status === 400) {
+        // used / expired / malformed: only Cancel remains (design-spec S4.4)
+        buttons.replaceChildren(document.getElementById("cancel").cloneNode(true));
+      }
+      const suffix = status === 429 ? ` (retry in ${retryAfterSeconds(headers)}s)` : "";
+      deviceError.textContent = errorText(body, "the device could not be authorized") + suffix;
+      deviceError.hidden = false;
+    } catch {
+      // No answer at all: keep the retry possible on this page.
+      approve.disabled = false;
+      deviceError.textContent =
+        "network · the request could not be sent, check the connection and try again";
+      deviceError.hidden = false;
     }
-    approve.disabled = false;
-    if (status === 409 || status === 404 || status === 400) {
-      // used / expired / malformed: only Cancel remains (design-spec S4.4)
-      buttons.replaceChildren(document.getElementById("cancel").cloneNode(true));
-    }
-    const suffix = status === 429 ? ` (retry in ${retryAfterSeconds(headers)}s)` : "";
-    deviceError.textContent = errorText(body, "the device could not be authorized") + suffix;
-    deviceError.hidden = false;
   });
 }
 
