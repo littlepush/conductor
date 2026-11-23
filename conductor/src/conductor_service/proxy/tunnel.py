@@ -1,0 +1,581 @@
+"""The podium-facing half of one `/connect/v1` tunnel (design doc §7).
+
+A `TunnelSession` wraps the WebSocket of one podium connection after the
+hello/ready handshake and demultiplexes the podium's answer frames to the
+client-side handlers that opened flows:
+
+- HTTP: `response_start` / `response_data` / `response_end` land in the
+  flow's event queue; the client handler waits there, applies the §7.2
+  per-stage idle timeouts and writes the streamed response. Response bytes
+  queue per flow with the §7.2 watermarks (pause the tunnel read at 8 MiB,
+  resume below 4 MiB), so one slow download cannot buffer without bound.
+- WebSocket: `ws_ready` resolves the handshake future, `ws_data` messages
+  are written to the client one at a time (§7.2: per id and direction one
+  message in flight, the next read only after the write completed) and
+  `ws_close` carries the local close code to the client.
+- `error` frames end exactly one request: mapped to the §7.2 status table
+  while no response headers have been written, otherwise the stream is cut.
+
+Frame-contract violations (unknown frame types, unknown or finished ids,
+bad sequences) are fatal for the session: every in-flight request is
+terminated, the socket is closed and presence marks the service offline.
+
+Liveness follows §7.1: a ping every 20 seconds (the connector answers
+automatically; `autoping` is off here so the returned pongs are visible)
+and a watchdog that closes a connection showing no valid traffic for 60
+consecutive seconds. All constants are module attributes so tests can
+shrink them.
+
+Usage examples:
+    session = TunnelSession(ws, service_id)
+    announced = await exchange_hello(session, service_id)
+    await session.run()          # until the connection ends
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+import uuid
+from typing import Any
+
+from aiohttp import WSMsgType, web
+
+from conductor_service.proxy.protocol import (
+    CONNECTION_ID,
+    HTTP_DATA_MAX_BYTES,
+    PROTOCOL_VERSION,
+    ProtocolError,
+    decode_frame,
+    encode_frame,
+    filter_response_headers,
+    validate_hello_limit,
+)
+
+logger = logging.getLogger(__name__)
+
+# The service_id -> live TunnelSession registry of the running app. It lives
+# beside TunnelSession (its value type) to avoid an import cycle with the
+# shared keys module; presence stays the listing-side online registry.
+KEY_TUNNELS = web.AppKey("tunnels", dict[str, "TunnelSession"])
+
+# §7.2 stage idle timeouts: 120 s without progress in the request-body stage,
+# before response_start, or between response chunks; 20 s for the ws_open
+# handshake window.
+STAGE_TIMEOUT_SECONDS = 120.0
+WS_OPEN_TIMEOUT_SECONDS = 20.0
+# §7.1: both sides ping every 20 seconds; a connection that shows no
+# received traffic for 60 consecutive seconds is dead and marks the service
+# offline. Liveness counts only *received* frames: aiohttp answers or
+# swallows pings/pongs inside its reader and never delivers them to the
+# receive loop, so the conductor's own ping bookkeeping stays invisible.
+# What the loop does see is the podium's ping frames (the tunnel WebSocket
+# runs with autoping=False precisely so they arrive), and the conductor
+# answers each of them with a pong.
+PING_INTERVAL_SECONDS = 20.0
+DEAD_CONNECTION_SECONDS = 60.0
+WATCHDOG_INTERVAL_SECONDS = 5.0
+# §7.2: at most 128 in-flight requests per tunnel connection; responses queue
+# per flow up to 8 MiB and reading resumes below 4 MiB.
+MAX_IN_FLIGHT_REQUESTS = 128
+RESPONSE_BUFFER_HIGH_WATERMARK_BYTES = 8 * 1024 * 1024
+RESPONSE_BUFFER_LOW_WATERMARK_BYTES = 4 * 1024 * 1024
+# Wake-up cadence of an unarmed stage wait (see HttpFlow.wait_event).
+_UNARMED_DEADLINE_POLL_SECONDS = 0.25
+
+# Events the tunnel read loop pushes into an HTTP flow's queue.
+EVENT_START = "start"
+EVENT_DATA = "data"
+EVENT_END = "end"
+EVENT_ERROR = "error"
+EVENT_TIMEOUT = "timeout"
+EVENT_DEAD = "session_dead"
+# Outcomes of the ws_open handshake future.
+WS_READY = "ready"
+WS_FAILED = "failed"
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+class HttpFlow:
+    """One in-flight proxied HTTP request and its tunnel-to-handler channel."""
+
+    def __init__(self, session: TunnelSession, flow_id: str) -> None:
+        self.session = session
+        self.flow_id = flow_id
+        # finished: no further frames are accepted for this id (end, error,
+        # cancel or session death already handled it).
+        self.finished = False
+        self.response_started = False
+        # Stage deadline (monotonic); None until the request body finished,
+        # re-armed on every response frame and every completed client write.
+        self.deadline: float | None = None
+        self._events: asyncio.Queue[tuple[Any, ...]] = asyncio.Queue()
+        self._pending_bytes = 0
+        self._resumed = asyncio.Event()
+        self._resumed.set()
+
+    # ---- tunnel read loop side -------------------------------------------
+
+    async def receive_start(self, status: int, headers: dict[str, Any]) -> None:
+        """Queue response_start (§7.2: exactly once, before any body frame)."""
+        if self.finished or self.response_started:
+            raise ProtocolError(f"unexpected response_start for request {self.flow_id}")
+        self.response_started = True
+        self.deadline = _now() + STAGE_TIMEOUT_SECONDS
+        self._events.put_nowait((EVENT_START, status, headers))
+
+    async def receive_data(self, data: bytes) -> None:
+        """Queue one response body chunk, honouring the §7.2 watermarks.
+
+        Suspending here pauses the tunnel read loop (design doc §7.2: the
+        queued data of one request in one direction stays below 8 MiB), so a
+        slow client download throttles the podium instead of the memory.
+        """
+        if self.finished or not self.response_started:
+            raise ProtocolError(f"unexpected response_data for request {self.flow_id}")
+        while self._pending_bytes >= RESPONSE_BUFFER_HIGH_WATERMARK_BYTES:
+            self._resumed.clear()
+            await self._resumed.wait()
+        self._pending_bytes += len(data)
+        self.deadline = _now() + STAGE_TIMEOUT_SECONDS
+        self._events.put_nowait((EVENT_DATA, data))
+
+    def receive_end(self) -> None:
+        """Queue the end of the response body."""
+        if self.finished or not self.response_started:
+            raise ProtocolError(f"unexpected response_end for request {self.flow_id}")
+        self.finished = True
+        self._events.put_nowait((EVENT_END,))
+
+    def receive_error(self, code: str, message: str) -> None:
+        """Queue a podium-reported single-request failure."""
+        if self.finished:
+            raise ProtocolError(f"unexpected error frame for request {self.flow_id}")
+        self.finished = True
+        self._events.put_nowait((EVENT_ERROR, code, message))
+
+    # ---- producer/consumer side ------------------------------------------
+
+    def push_timeout(self) -> None:
+        """Signal a stage idle timeout (exactly once; ignored when already finished)."""
+        if not self.finished:
+            self._events.put_nowait((EVENT_TIMEOUT,))
+
+    def mark_dead(self) -> None:
+        """Signal that the tunnel ended (session shutdown; wins over everything)."""
+        if self.finished:
+            return
+        self.finished = True
+        self._events.put_nowait((EVENT_DEAD,))
+
+    def progress(self) -> None:
+        """Re-arm the response-stage deadline after a completed client write."""
+        if not self.finished:
+            self.deadline = _now() + STAGE_TIMEOUT_SECONDS
+
+    def consume_bytes(self, count: int) -> None:
+        """Account for one written chunk; resume the tunnel read below 4 MiB."""
+        self._pending_bytes = max(0, self._pending_bytes - count)
+        if self._pending_bytes < RESPONSE_BUFFER_LOW_WATERMARK_BYTES:
+            self._resumed.set()
+
+    async def wait_event(self) -> tuple[Any, ...] | None:
+        """The next tunnel event, or None when the stage deadline expired.
+
+        The deadline is None while the request body is still streaming (the
+        producer owns that stage's timer and signals it with EVENT_TIMEOUT);
+        afterwards every received frame and every completed client write
+        re-arms it (§7.2: timeouts measure progress, not total duration).
+        While unarmed, wait in short slices so a deadline armed by the
+        producer mid-wait (right after request_end went out) takes effect
+        instead of being missed by an already-blocked queue read.
+        """
+        while True:
+            if not self._events.empty():
+                return self._events.get_nowait()
+            if self.deadline is None:
+                try:
+                    return await asyncio.wait_for(
+                        self._events.get(), _UNARMED_DEADLINE_POLL_SECONDS
+                    )
+                except TimeoutError:
+                    continue
+            remaining = self.deadline - _now()
+            if remaining <= 0:
+                return None
+            try:
+                return await asyncio.wait_for(self._events.get(), remaining)
+            except TimeoutError:
+                continue
+
+
+class WsFlow:
+    """One forwarded client WebSocket and its pending ws_open handshake."""
+
+    def __init__(self, session: TunnelSession, flow_id: str) -> None:
+        self.session = session
+        self.flow_id = flow_id
+        self.finished = False
+        self.handshake_done = False
+        self.client_ws: web.WebSocketResponse | None = None
+        self._ready: asyncio.Future[tuple[str, Any]] = asyncio.get_running_loop().create_future()
+
+    async def wait_handshake(self) -> tuple[str, Any]:
+        """("ready", subprotocol) or ("failed", code, message); TimeoutError after 20 s."""
+        return await asyncio.wait_for(self._ready, WS_OPEN_TIMEOUT_SECONDS)
+
+    def resolve_ready(self, subprotocol: str | None) -> None:
+        if not self._ready.done():
+            self._ready.set_result((WS_READY, subprotocol))
+
+    def resolve_failed(self, code: str, message: str) -> None:
+        if not self._ready.done():
+            self._ready.set_result((WS_FAILED, code, message))
+
+    def mark_dead(self) -> None:
+        """Terminate the flow on session death: fail a pending handshake, cut a live socket."""
+        if self.finished:
+            return
+        self.finished = True
+        self.resolve_failed("service_offline", "the service connection was lost")
+        if self.client_ws is not None and not self.client_ws.closed:
+            self._close_client(1001, "service disconnected")
+
+    def _close_client(self, code: int, reason: str) -> None:
+        client_ws = self.client_ws
+        if client_ws is not None and not client_ws.closed:
+
+            async def _close() -> None:
+                with contextlib.suppress(Exception):
+                    await client_ws.close(code=code, message=reason[:120].encode("utf-8"))
+
+            asyncio.get_running_loop().create_task(_close())
+
+
+class TunnelSession:
+    """The podium-facing demultiplexer of one `/connect/v1` connection."""
+
+    def __init__(self, ws: web.WebSocketResponse, service_id: str) -> None:
+        self._ws = ws
+        self.service_id = service_id
+        # The podium announces its local WebSocket message limit in hello;
+        # ws_data frames and client sockets are bounded by it (None: none).
+        self.websocket_max_message_bytes: int | None = None
+        self._http_flows: dict[str, HttpFlow] = {}
+        self._ws_flows: dict[str, WsFlow] = {}
+        self._closed = False
+        self._last_activity = _now()
+
+    # ---- flow registry ----------------------------------------------------
+
+    @property
+    def in_flight(self) -> int:
+        """The number of requests this tunnel is currently forwarding (§7.2: max 128)."""
+        return len(self._http_flows) + len(self._ws_flows)
+
+    def can_accept(self) -> bool:
+        return self.in_flight < MAX_IN_FLIGHT_REQUESTS
+
+    def open_http_flow(self) -> HttpFlow:
+        flow = HttpFlow(self, new_flow_id())
+        self._http_flows[flow.flow_id] = flow
+        return flow
+
+    def open_ws_flow(self) -> WsFlow:
+        flow = WsFlow(self, new_flow_id())
+        self._ws_flows[flow.flow_id] = flow
+        return flow
+
+    def retire_flow(self, flow: HttpFlow | WsFlow) -> None:
+        """Stop counting a finished flow (the busy limit tracks live ones)."""
+        if isinstance(flow, HttpFlow):
+            self._http_flows.pop(flow.flow_id, None)
+        else:
+            self._ws_flows.pop(flow.flow_id, None)
+
+    async def send_cancel(self, flow: HttpFlow | WsFlow, reason: str) -> None:
+        """Tell the podium to stop one flow; idempotent, ignores a dead tunnel.
+
+        The reason is part of the frame contract (§7.2): only
+        client_disconnected and upstream_timeout are allowed.
+        """
+        if flow.finished:
+            return
+        flow.finished = True
+        self.retire_flow(flow)
+        await self.send_frame(
+            {"v": PROTOCOL_VERSION, "id": flow.flow_id, "type": "cancel", "reason": reason}
+        )
+
+    # ---- sending ----------------------------------------------------------
+
+    async def send_frame(self, header: dict[str, Any], data: bytes = b"") -> None:
+        """Write one tunnel frame; ConnectionError means the tunnel is gone."""
+        if self._closed:
+            raise ConnectionError("the tunnel session is closed")
+        await self._ws.send_bytes(encode_frame(header, data))
+
+    # ---- lifecycle --------------------------------------------------------
+
+    async def exchange_hello(self, service_id: str) -> int | None:
+        """The §7.1 step 2 handshake: one hello frame in, one ready frame out.
+
+        Returns the announced WebSocket message limit (None when the podium
+        sets none). A ProtocolError means the connection is refused before
+        any proxied request is accepted; the caller closes the socket.
+        """
+        while True:
+            msg = await self._ws.receive()
+            self._last_activity = _now()
+            if msg.type == WSMsgType.BINARY:
+                break
+            if msg.type == WSMsgType.PING:
+                with contextlib.suppress(Exception):
+                    await self._ws.pong(msg.data)
+                continue
+            if msg.type == WSMsgType.PONG:
+                continue
+            if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                raise ProtocolError("the connection closed before hello")
+            raise ProtocolError("tunnel frames must be binary")
+        header, data = decode_frame(msg.data)
+        if header.get("type") != "hello" or header.get("id") != CONNECTION_ID:
+            raise ProtocolError("the first tunnel frame must be hello")
+        if data:
+            raise ProtocolError("hello carries no data")
+        announced = validate_hello_limit(header.get("websocket_max_message_bytes"))
+        await self.send_frame(
+            {
+                "v": PROTOCOL_VERSION,
+                "id": CONNECTION_ID,
+                "type": "ready",
+                "service_id": service_id,
+                "protocol_version": PROTOCOL_VERSION,
+            }
+        )
+        return announced
+
+    async def run(self) -> None:
+        """Pump podium frames until the connection ends, then tear the flows down."""
+        ping_task = asyncio.create_task(self._ping_loop())
+        watchdog_task = asyncio.create_task(self._watchdog())
+        try:
+            while True:
+                msg = await self._ws.receive()
+                self._last_activity = _now()
+                if msg.type == WSMsgType.BINARY:
+                    try:
+                        header, data = decode_frame(msg.data)
+                        await self._dispatch(header, data)
+                    except ProtocolError as exc:
+                        await self._violation(exc.message)
+                        break
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        # A client socket write blew up in a way the per-flow
+                        # handling did not catch: the session's transport is
+                        # the remaining suspect, so treat it as fatal.
+                        logger.exception(
+                            "tunnel %s hit an unexpected dispatch error", self.service_id
+                        )
+                        await self._violation("unexpected forwarding failure")
+                        break
+                elif msg.type == WSMsgType.PING:
+                    # autoping is off so that pongs stay visible to the
+                    # liveness rule; answer the podium's pings here.
+                    with contextlib.suppress(Exception):
+                        await self._ws.pong(msg.data)
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                    break
+                elif msg.type == WSMsgType.PONG:
+                    pass  # only refreshes the activity stamp
+                else:
+                    # §7.2: tunnel frames are binary; anything else (text,
+                    # ...) is a frame-contract breach and ends the session.
+                    await self._violation("tunnel frames must be binary")
+                    break
+        finally:
+            for task in (ping_task, watchdog_task):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            await self._shutdown()
+
+    async def _ping_loop(self) -> None:
+        """§7.1: one WebSocket ping every 20 seconds until the session ends."""
+        while True:
+            await asyncio.sleep(PING_INTERVAL_SECONDS)
+            with contextlib.suppress(Exception):
+                await self._ws.ping()
+
+    async def _watchdog(self) -> None:
+        """§7.1: a connection without valid traffic for 60 s is dead — close it."""
+        while True:
+            await asyncio.sleep(WATCHDOG_INTERVAL_SECONDS)
+            if _now() - self._last_activity > DEAD_CONNECTION_SECONDS:
+                logger.info("tunnel %s went quiet; closing it", self.service_id)
+                with contextlib.suppress(Exception):
+                    await self._ws.close()
+                return
+
+    async def _violation(self, reason: str) -> None:
+        """Fatal frame-contract breach: log, close the socket, end every flow."""
+        if self._closed:
+            return
+        self._closed = True
+        logger.warning("tunnel %s violated the frame contract: %s", self.service_id, reason)
+        with contextlib.suppress(Exception):
+            await self._ws.close(code=1002, message=reason[:120].encode("utf-8"))
+
+    async def _shutdown(self) -> None:
+        """End the session: terminate every in-flight request and close the socket."""
+        self._closed = True
+        for flow in list(self._http_flows.values()):
+            flow.mark_dead()
+        self._http_flows.clear()
+        for flow in list(self._ws_flows.values()):
+            flow.mark_dead()
+        self._ws_flows.clear()
+        with contextlib.suppress(Exception):
+            if not self._ws.closed:
+                await self._ws.close()
+
+    # ---- frame dispatch ---------------------------------------------------
+
+    async def _dispatch(self, header: dict[str, Any], data: bytes) -> None:
+        """Route one podium frame; anything unexpected is a ProtocolError."""
+        frame_type = header["type"]
+        flow_id = header["id"]
+        if frame_type == "response_start":
+            flow = self._http_flows.get(flow_id)
+            if flow is None:
+                raise ProtocolError(f"response_start for unknown request: {flow_id}")
+            status = header.get("status")
+            if isinstance(status, bool) or not isinstance(status, int) or not 200 <= status <= 599:
+                raise ProtocolError("response_start carries an invalid status")
+            headers = header.get("headers")
+            if not isinstance(headers, dict):
+                raise ProtocolError("response_start headers must be an object")
+            # Validate the whitelist shape here (fatal for the session on a
+            # breach); the handler re-applies the same filter when writing.
+            filter_response_headers(headers)
+            await flow.receive_start(status, headers)
+            return
+        if frame_type == "response_data":
+            flow = self._http_flows.get(flow_id)
+            if flow is None:
+                raise ProtocolError(f"response_data for unknown request: {flow_id}")
+            if len(data) > HTTP_DATA_MAX_BYTES:
+                raise ProtocolError("response_data carries more than 1 MiB")
+            await flow.receive_data(data)
+            return
+        if frame_type == "response_end":
+            flow = self._http_flows.get(flow_id)
+            if flow is None:
+                raise ProtocolError(f"response_end for unknown request: {flow_id}")
+            flow.receive_end()
+            self.retire_flow(flow)
+            return
+        if frame_type == "error":
+            await self._dispatch_error(flow_id, header)
+            return
+        if frame_type == "ws_ready":
+            flow = self._ws_flows.get(flow_id)
+            if flow is None or flow.finished:
+                raise ProtocolError(f"ws_ready for unknown websocket: {flow_id}")
+            status = header.get("status")
+            if status != 101:
+                raise ProtocolError("ws_ready must carry status 101")
+            subprotocol = header.get("subprotocol")
+            if subprotocol is not None and not isinstance(subprotocol, str):
+                raise ProtocolError("ws_ready subprotocol must be a string or null")
+            flow.resolve_ready(subprotocol)
+            return
+        if frame_type == "ws_data":
+            await self._dispatch_ws_data(flow_id, header, data)
+            return
+        if frame_type == "ws_close":
+            flow = self._ws_flows.get(flow_id)
+            if flow is None or flow.finished or not flow.handshake_done:
+                # Both ends close the same flow around the same time, so a
+                # late duplicate ws_close for a retired id is normal and
+                # ignored; anything else would tear down the whole tunnel.
+                logger.debug("ignoring ws_close for retired websocket: %s", flow_id)
+                return
+            code = header.get("code", 1000)
+            if isinstance(code, bool) or not isinstance(code, int) or not 1000 <= code <= 4999:
+                code = 1000
+            reason = header.get("reason")
+            flow.finished = True
+            self.retire_flow(flow)
+            flow._close_client(code, reason if isinstance(reason, str) else "")
+            return
+        # hello/ready live in the connect handshake; request frames and cancel
+        # travel conductor -> podium only (§7.2).
+        raise ProtocolError(f"unexpected frame type from the podium side: {frame_type}")
+
+    async def _dispatch_error(self, flow_id: str, header: dict[str, Any]) -> None:
+        """An error frame ends exactly one request (§7.2 status mapping)."""
+        http_flow = self._http_flows.get(flow_id)
+        if http_flow is not None:
+            http_flow.receive_error(
+                str(header.get("code", "upstream_error")), header.get("message", "")
+            )
+            self.retire_flow(http_flow)
+            return
+        ws_flow = self._ws_flows.get(flow_id)
+        if ws_flow is not None:
+            if ws_flow.finished:
+                raise ProtocolError(f"error frame for finished websocket: {flow_id}")
+            ws_flow.finished = True
+            self.retire_flow(ws_flow)
+            if not ws_flow.handshake_done:
+                ws_flow.resolve_failed(
+                    str(header.get("code", "upstream_error")), header.get("message", "")
+                )
+            else:
+                # A post-handshake error is not part of the contract; cut the
+                # client socket so it does not hang.
+                ws_flow._close_client(1011, "the service reported an error")
+            return
+        raise ProtocolError(f"error frame for unknown request: {flow_id}")
+
+    async def _dispatch_ws_data(self, flow_id: str, header: dict[str, Any], data: bytes) -> None:
+        """Write one whole podium message to the client (one in flight per direction)."""
+        flow = self._ws_flows.get(flow_id)
+        if flow is None or flow.finished or not flow.handshake_done:
+            raise ProtocolError(f"ws_data for unknown websocket: {flow_id}")
+        if header.get("direction") != "to_client":
+            raise ProtocolError("the conductor only sends to_podium ws_data")
+        opcode = header.get("opcode")
+        if opcode not in ("text", "binary"):
+            raise ProtocolError("ws_data opcode must be text or binary")
+        announced = self.websocket_max_message_bytes
+        if announced is not None and len(data) > announced:
+            raise ProtocolError("ws_data message exceeds the announced maximum")
+        client_ws = flow.client_ws
+        if client_ws is None:
+            raise ProtocolError(f"ws_data before the client handshake completed: {flow_id}")
+        try:
+            if opcode == "text":
+                await client_ws.send_str(data.decode("utf-8"))
+            else:
+                await client_ws.send_bytes(data)
+        except (ConnectionError, RuntimeError):
+            # The client went away mid-message; tell the podium to drop the flow.
+            await self.send_cancel(flow, "client_disconnected")
+            flow._close_client(1000, "client disconnected")
+            return
+        if not flow.finished:
+            self._last_activity = _now()
+
+
+def new_flow_id() -> str:
+    """A fresh request id (unique per connection, §7.2)."""
+    return str(uuid.uuid4())

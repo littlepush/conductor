@@ -18,12 +18,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from urllib.parse import urlsplit
 
 from aiohttp import web
 
 from conductor_service.api import register_api_routes
-from conductor_service.config import Config
+from conductor_service.config import Config, same_origin
 from conductor_service.db import Database
 from conductor_service.errors import error_code_for_status, error_response
 from conductor_service.keys import (
@@ -33,12 +32,16 @@ from conductor_service.keys import (
     KEY_STORE,
 )
 from conductor_service.presence import ServicePresence
+from conductor_service.proxy import register_proxy_routes
+from conductor_service.proxy.protocol import raw_path_problem
+from conductor_service.proxy.tunnel import KEY_TUNNELS
 from conductor_service.ratelimit import RateLimiter
 from conductor_service.store import Store
 
 logger = logging.getLogger(__name__)
 
 _API_SCOPE = "/api/conductor/"
+_SERVICE_PREFIX = "/p/"
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
 
 
@@ -79,42 +82,41 @@ def redact_path_for_logs(path: str) -> str:
 
 
 @web.middleware
+async def proxy_path_middleware(request: web.Request, handler) -> web.StreamResponse:
+    """Reject proxied request targets that hide path trickery (design doc §4).
+
+    An encoded slash, a backslash, an empty path segment or a `.` / `..`
+    segment answers 400 before routing touches the request; the connector
+    re-checks the decoded path it receives.
+    """
+    if request.path.startswith(_SERVICE_PREFIX):
+        problem = raw_path_problem(request.raw_path)
+        if problem is not None:
+            return error_response(400, "bad_request", f"malformed request path: {problem}")
+    return await handler(request)
+
+
+@web.middleware
 async def browser_origin_middleware(request: web.Request, handler) -> web.StreamResponse:
-    """Reject state-changing cookie requests whose Origin is not the conductor site."""
+    """Reject state-changing cookie requests whose Origin is not the conductor site.
+
+    The rule covers the account APIs and the proxied service paths alike
+    (design doc §4); iOS and podium requests authenticate with bearer tokens
+    and carry no cookies, so they are unaffected.
+    """
     if (
         request.method in _STATE_CHANGING_METHODS
-        and request.path.startswith(_API_SCOPE)
+        and (request.path.startswith(_API_SCOPE) or request.path.startswith(_SERVICE_PREFIX))
         and request.headers.get("Cookie")
     ):
         origin = request.headers.get("Origin")
-        if origin is None or not _same_origin(origin, request.app[KEY_CONFIG].public_url):
+        if origin is None or not same_origin(origin, request.app[KEY_CONFIG].public_url):
             return error_response(
                 403,
                 "forbidden",
                 "browser requests that change data must come from the conductor site",
             )
     return await handler(request)
-
-
-def _same_origin(origin: str, site_url: str) -> bool:
-    """Origin equality with default ports normalized (design doc §4: Origin must be the site)."""
-    origin_parts = _origin_parts(origin)
-    site_parts = _origin_parts(site_url)
-    return origin_parts is not None and origin_parts == site_parts
-
-
-def _origin_parts(url: str) -> tuple[str, str, int] | None:
-    """(scheme, lowercased host, effective port) of an origin URL; None when unusable."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        return None
-    try:
-        port = parts.port
-    except ValueError:
-        return None
-    if port is None:
-        port = 443 if parts.scheme == "https" else 80
-    return (parts.scheme, parts.hostname.lower(), port)
 
 
 async def _persistence(app: web.Application) -> AsyncIterator[None]:
@@ -137,11 +139,19 @@ async def _persistence(app: web.Application) -> AsyncIterator[None]:
 
 def create_app(config: Config, presence: ServicePresence | None = None) -> web.Application:
     """Assemble the aiohttp application (route table + middlewares + lifecycle)."""
-    app = web.Application(middlewares=[error_shape_middleware, browser_origin_middleware])
+    app = web.Application(
+        middlewares=[
+            error_shape_middleware,
+            proxy_path_middleware,
+            browser_origin_middleware,
+        ]
+    )
     app[KEY_CONFIG] = config
     app[KEY_PRESENCE] = presence if presence is not None else ServicePresence()
+    app[KEY_TUNNELS] = {}
     app.cleanup_ctx.append(_persistence)
     register_api_routes(app)
+    register_proxy_routes(app)
     return app
 
 

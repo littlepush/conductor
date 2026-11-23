@@ -285,6 +285,30 @@ class Store:
 
     # ---- devices and services ----
 
+    async def get_service(self, service_id: str) -> aiosqlite.Row | None:
+        """One service row by id (None when absent; callers compare user_id for ownership)."""
+        async with self._db.connection.execute(
+            "SELECT id, device_id, user_id, name, created_at, last_seen_at FROM services"
+            " WHERE id = ?",
+            (service_id,),
+        ) as cursor:
+            return await cursor.fetchone()
+
+    async def get_service_by_device(self, device_id: str) -> aiosqlite.Row | None:
+        """The service behind a podium device (one service per device, design doc §5)."""
+        async with self._db.connection.execute(
+            "SELECT id, device_id, user_id, name, created_at, last_seen_at FROM services"
+            " WHERE device_id = ?",
+            (device_id,),
+        ) as cursor:
+            return await cursor.fetchone()
+
+    async def touch_service_last_seen(self, service_id: str, seen_at: str) -> None:
+        """Record that the service connected just now (the list's "last seen" value)."""
+        await self._db.connection.execute(
+            "UPDATE services SET last_seen_at = ? WHERE id = ?", (seen_at, service_id)
+        )
+
     async def get_device(self, device_id: str) -> aiosqlite.Row | None:
         """One device row by id (None when absent)."""
         async with self._db.connection.execute(

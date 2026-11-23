@@ -1,4 +1,9 @@
-"""Typed application keys (aiohttp web.AppKey) for the shared objects."""
+"""Typed application keys (aiohttp web.AppKey) for the shared objects.
+
+The tunnels registry key lives in the proxy package (proxy.tunnel) because
+its value type is defined there; keeping it here would create an import
+cycle through the proxy package.
+"""
 
 from __future__ import annotations
 

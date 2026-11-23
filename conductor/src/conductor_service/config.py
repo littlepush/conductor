@@ -98,6 +98,32 @@ def validate_public_url(public_url: str) -> None:
         )
 
 
+def same_origin(origin: str, site_url: str) -> bool:
+    """Origin equality with default ports normalized (design doc §4).
+
+    State-changing browser requests and WebSocket handshakes that carry the
+    session cookie must come from the conductor site itself; this is the one
+    implementation shared by the middleware and the proxy WebSocket handler.
+    """
+    origin_parts = _origin_parts(origin)
+    site_parts = _origin_parts(site_url)
+    return origin_parts is not None and origin_parts == site_parts
+
+
+def _origin_parts(url: str) -> tuple[str, str, int] | None:
+    """(scheme, lowercased host, effective port) of an origin URL; None when unusable."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    return (parts.scheme, parts.hostname.lower(), port)
+
+
 def load_config(
     cli_home: str | None = None,
     cli_host: str | None = None,

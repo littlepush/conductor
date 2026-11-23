@@ -25,9 +25,19 @@ class ServicePresence:
     def __init__(self) -> None:
         self._connections: dict[str, web.WebSocketResponse] = {}
 
-    def mark_online(self, service_id: str, connection: web.WebSocketResponse) -> None:
-        """Register a live connection; a new connection for the same service replaces the old one (design doc §7.1)."""
+    def mark_online(
+        self, service_id: str, connection: web.WebSocketResponse
+    ) -> web.WebSocketResponse | None:
+        """Register a live connection; a new connection for the same service replaces the old one (design doc §7.1).
+
+        Returns the connection it replaced (None when the service had no live
+        connection). The caller closes the replaced connection; the old
+        session's cleanup calls mark_offline with its own socket, which the
+        identity check below ignores.
+        """
+        replaced = self._connections.get(service_id)
         self._connections[service_id] = connection
+        return replaced
 
     def mark_offline(self, service_id: str, connection: web.WebSocketResponse) -> None:
         """Drop the registration, but only if this exact connection is still the registered one.
