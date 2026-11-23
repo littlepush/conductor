@@ -6,7 +6,7 @@ catalog 是准入闸门（决策 5 / 设计文档 §3.1）：启动参数指定�
 
 catalog 条目字段：
     name          provider 名（启动参数 --provider 用）
-    mode          接入方式：acp | exec
+    mode          接入方式：acp | traex | exec | zcode | cursor | codex
     command       agent 可执行文件名或绝对路径
     args          启动参数（含 full access flag，P3 实测后录入）
     compat_patch  兼容补丁：auto | 补丁名 | none
@@ -14,7 +14,7 @@ catalog 条目字段：
     output_mode   stream | message（聚合在 server，baton 的 message 模式为可选开关）
     metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
     default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
-    auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
+    auth_probe    安装探测通过后追加的登录态探测实现名
     usage_telemetry  turn 结束后从 agent 本地遥测补齐计费 token 的实现名（目前仅 "kimi-wire"）
     title_read       resume 时从 agent 本地状态读回会话标题的实现名（目前仅 "kimi-state"）
 
@@ -133,6 +133,20 @@ CATALOG: dict[str, ProviderEntry] = {
             "/opt/homebrew/bin/opencode",
             "/usr/local/bin/opencode",
         ),
+    ),
+    # TraeX exposes native ACP through `traex acp serve`. Its model switch
+    # response refreshes model-dependent configOptions, so run uses a dedicated
+    # adapter while retaining the generic ACP transport and event pipeline.
+    "traex": ProviderEntry(
+        name="traex",
+        mode="traex",
+        command="traex",
+        args=["acp", "serve"],
+        compat_patch="traex",
+        missing=(),
+        metadata_collectors=("traex-acp", "traex-models"),
+        auth_probe="traex",
+        builtin_candidates=("~/.local/bin/traex",),
     ),
     # zcode：桌面安装包内的 zcode.cjs（无 ACP 支持），mode=zcode 走私有 app-server
     # 方言；command/args 只是展示与异常时的退化形态，真实 argv 由

@@ -1,6 +1,7 @@
 """catalog 条目 → Provider 实例的注册与查找，以及 mode 感知的安装探测。
 
-按 catalog 条目的 mode 字段（acp | exec | zcode | cursor | codex）路由到对应实现。
+按 catalog 条目的 mode 字段（acp | traex | exec | zcode | cursor | codex）
+路由到对应实现。
 """
 
 from __future__ import annotations
@@ -67,6 +68,11 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
 
             logged_in, reason = probe_codex_login()
             login_command = "codex login"
+        elif entry.auth_probe == "traex":
+            from baton.providers.traex.login import probe_login as probe_traex_login
+
+            logged_in, reason = probe_traex_login(resolution.path)
+            login_command = "traex login"
         else:
             from baton.catalog import StartupCheckError
 
@@ -103,6 +109,14 @@ def build_provider(
         from baton.providers.acp.session import AcpProvider
 
         return AcpProvider(entry, decline_mode_switch=decline_mode_switch, no_response=no_response)
+    if entry.mode == "traex":
+        from baton.providers.traex.session import TraexProvider
+
+        return TraexProvider(
+            entry,
+            decline_mode_switch=decline_mode_switch,
+            no_response=no_response,
+        )
     if entry.mode == "exec":
         from baton.providers.exec_mode.runner import ExecProvider
 
