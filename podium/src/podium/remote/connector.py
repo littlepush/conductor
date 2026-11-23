@@ -58,6 +58,7 @@ from podium.remote.protocol import (
     decode_frame,
     encode_frame,
     filter_request_headers,
+    strip_token_query,
     validate_forwarded_method,
     validate_forwarded_path,
 )
@@ -210,11 +211,17 @@ class LocalTarget:
             self.headers["Authorization"] = f"Basic {encoded}"
 
     def build_url(self, path: str, query: str) -> URL:
-        """Build the local URL; the path is re-encoded because frames carry decoded paths."""
+        """Build the local URL; the path is re-encoded because frames carry decoded paths.
+
+        The `token` query parameter is removed here (design doc §7.2): remote
+        credentials must never reach the local podium as a query value — the
+        local credential is added by this connector as a header instead.
+        """
         port = urlsplit(self.base_url).port or 80
         url = URL.build(scheme="http", host="127.0.0.1", port=port, path=path)
-        if query:
-            return url.with_query(query)
+        cleaned = strip_token_query(query)
+        if cleaned:
+            return url.with_query(cleaned)
         return url
 
 
@@ -428,6 +435,11 @@ class TunnelSession:
                 self._target.build_url(path, query),
                 headers=headers,
                 data=body_stream(),
+                # Redirects are forwarded as-is (§7.2): the local 3xx status
+                # and its Location header belong in response_start; following
+                # them here would consume the hop before the client ever
+                # sees it.
+                allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(sock_connect=LOCAL_CONNECT_TIMEOUT_SECONDS),
             ) as response:
                 response_header = {
@@ -711,10 +723,18 @@ class RemoteConnector:
             except StaleCredentials:
                 self.stale_credentials = True
                 if self._on_stale_credentials is not None:
+                    # The callback ends in manager._clear_authorization, whose
+                    # connector.stop() cancels and awaits the reconnect task —
+                    # this very task. Detach the task handle and release the
+                    # shared HTTP session first, so stop() finds nothing to
+                    # wait on and this loop never awaits itself; afterwards
+                    # the loop returns for good until new credentials arrive.
+                    self._task = None
+                    if self._http is not None:
+                        await self._http.close()
+                        self._http = None
                     outcome = self._on_stale_credentials()
                     if asyncio.iscoroutine(outcome):
-                        # The manager clears the stale authorization before the
-                        # loop may be restarted with fresh credentials.
                         await outcome
                 return
             except asyncio.CancelledError:
@@ -756,7 +776,10 @@ class RemoteConnector:
     async def _connect_once(self) -> TunnelSession:
         """One dial plus the hello/ready handshake; a 401 raises StaleCredentials."""
         if self._http is None or self._http.closed:
-            self._http = aiohttp.ClientSession()
+            # auto_decompress=False: forwarded response bodies must reach the
+            # tunnel exactly as the local podium sent them, alongside the
+            # preserved Content-Encoding header (§7.2, no re-encoding here).
+            self._http = aiohttp.ClientSession(auto_decompress=False)
         url = f"{self._conductor_url}/connect/v1"
         headers = {"Authorization": f"Bearer {self._device_token}"}
         limit = self._config.websocket_max_message_bytes

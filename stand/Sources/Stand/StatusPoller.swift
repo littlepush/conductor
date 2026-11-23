@@ -152,7 +152,12 @@ final class StatusPoller {
                 self?.account = snapshot
             }
         case .failure:
-            break // 离线 / 401：保留旧值；菜单已说明 podium 不在线的原因
+            // 离线 / 401 / 形态不符：清掉旧快照。连接状态必须反映当前事实，
+            // podium 已停止时菜单不得继续显示上一次的 Connected；
+            // 账号行回到 Not signed in，等下一个轮询周期恢复。
+            publishMain { [weak self] in
+                self?.account = nil
+            }
         }
     }
 

@@ -76,11 +76,13 @@ class FakeConductor:
         device_token: str = "dt-fake-token",
         device_id: str = "dev-fake-1",
         poll_interval: float = 0.05,
+        code_expires_at: str = "2030-01-01T00:00:00.000Z",
         on_tunnel: Callable[[TunnelSession], Any] | None = None,
     ) -> None:
         self.device_token = device_token
         self.device_id = device_id
         self.poll_interval = poll_interval
+        self.code_expires_at = code_expires_at
         self.on_tunnel = on_tunnel
         self.app = web.Application()
         self.state: dict[str, Any] = {
@@ -91,6 +93,7 @@ class FakeConductor:
             "device_deleted": False,
             "created_device_names": [],
             "delete_attempts": 0,
+            "poll_attempts": 0,
         }
         self.app.router.add_post("/api/conductor/device-codes", self._create_code)
         self.app.router.add_post("/api/conductor/device-codes/poll", self._poll)
@@ -109,7 +112,7 @@ class FakeConductor:
                 "device_code": device_code,
                 "user_code": "AB12CD34",
                 "verification_url": "https://conductor.fake/activate?code=AB12CD34",
-                "expires_at": "2030-01-01T00:00:00.000Z",
+                "expires_at": self.code_expires_at,
                 "interval_seconds": self.poll_interval,
             },
             status=201,
@@ -118,6 +121,7 @@ class FakeConductor:
     async def _poll(self, request: web.Request) -> web.Response:
         body = await request.json()
         device_code = body.get("device_code", "")
+        self.state["poll_attempts"] += 1
         if device_code not in self.state["codes"]:
             return web.json_response(
                 {"error": {"code": "not_found", "message": "device code expired or unknown"}},

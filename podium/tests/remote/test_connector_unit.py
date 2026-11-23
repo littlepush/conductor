@@ -28,3 +28,18 @@ def test_local_target_adds_configured_credential(podium_config) -> None:
 
     # No credential configured -> none is added (the local API is open then).
     assert "Authorization" not in LocalTarget(podium_config).headers
+
+
+def test_build_url_drops_token_query_parameter(podium_config) -> None:
+    """§7.2: the remote `token` query parameter never reaches the local request."""
+    target = LocalTarget(replace(podium_config, port=4099))
+    url = target.build_url("/api/sessions", "b=2&token=remote-secret&a=1")
+    assert str(url) == "http://127.0.0.1:4099/api/sessions?b=2&a=1"
+    # The local credential travels in the header only, never as a query value.
+    assert "token" not in str(url)
+
+
+def test_build_url_reencodes_decoded_path(podium_config) -> None:
+    target = LocalTarget(replace(podium_config, port=4099))
+    url = target.build_url("/web/a b.txt", "")
+    assert str(url) == "http://127.0.0.1:4099/web/a%20b.txt"

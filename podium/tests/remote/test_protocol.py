@@ -11,6 +11,7 @@ from podium.remote.protocol import (
     encode_frame,
     filter_request_headers,
     filter_response_headers,
+    strip_token_query,
     validate_forwarded_method,
     validate_forwarded_path,
 )
@@ -191,3 +192,28 @@ class TestHeaderWhitelists:
         assert filter_response_headers(None) == {}
         with pytest.raises(ProtocolError):
             filter_response_headers("nope")
+
+
+class TestStripTokenQuery:
+    """§7.2: every forwarded query string drops the `token` parameter."""
+
+    def test_removes_token_and_keeps_order(self):
+        assert strip_token_query("b=2&token=secret&a=1") == "b=2&a=1"
+
+    def test_removes_repeated_tokens(self):
+        assert strip_token_query("token=a&x=1&token=b") == "x=1"
+
+    def test_removes_bare_token(self):
+        assert strip_token_query("x=1&token") == "x=1"
+
+    def test_removes_percent_encoded_token_key(self):
+        assert strip_token_query("x=1&%74oken=y") == "x=1"
+
+    def test_keeps_similar_names(self):
+        assert strip_token_query("tokenize=1&access_token=2&tokens=3") == (
+            "tokenize=1&access_token=2&tokens=3"
+        )
+
+    def test_empty_and_all_tokens(self):
+        assert strip_token_query("") == ""
+        assert strip_token_query("token=only") == ""

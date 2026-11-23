@@ -563,9 +563,14 @@ iOS 登录后，经 conductor 转发访问这台 podium。**默认完全关闭**
   设计文档 §4 的路径规则。
 - 本机目标固定为 `http://127.0.0.1:{port}`；请求头只带白名单头 + 连接器
   设置的本地 Basic / API Token + 强制 `Accept-Encoding: identity`，远端
-  传来的 Host / Cookie / Authorization / 转发头一律丢弃；响应头按白名单
-  透传（`X-Podium-Cache` 等保留，`Set-Cookie` / 连接级头丢弃），`Location`
+  传来的 Host / Cookie / Authorization / 转发头一律丢弃，查询串中的
+  `token` 参数（含按百分号编码写成该名的参数）删除、其余参数保持原顺序
+  （§7.2，远程凭证不得以查询参数进入本机）；响应头按白名单透传
+  （`X-Podium-Cache` 等保留，`Set-Cookie` / 连接级头丢弃），`Location`
   先把指向本机的绝对 URL 改写为本地相对路径（conductor 侧再加 `/p/{服务}` 前缀）。
+  本机响应保持原样转发：客户端不自动解压响应体（原始字节与
+  `Content-Encoding` 头一起走），也不跟随 3xx 重定向（状态与 `Location`
+  原样进入 `response_start`）。
 - HTTP 请求 / 响应体分块传输（单帧 ≤ 1 MiB），每请求每方向排队上限
   8 MiB、回落 4 MiB 恢复；WebSocket 整消息逐条转发（每帧恰一条客户端
   消息，方向内严格保序，写完才读下一条）。

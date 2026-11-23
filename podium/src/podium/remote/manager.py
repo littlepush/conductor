@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -41,9 +42,6 @@ _logger = logging.getLogger("podium.remote")
 # One HTTP client serves the conductor control-plane calls (device-code
 # create / poll / delete); the tunnel keeps its own session.
 CONDUCTOR_TIMEOUT_SECONDS = 15.0
-# The approval payload is one-shot; a lost response means the user starts a
-# new authorization (design doc §6), so the poll task stops after the window.
-LOGIN_EXPIRY_GRACE_SECONDS = 5.0
 # Fallback validity window when expires_at cannot be parsed (the conductor
 # issues five-minute device codes, §6).
 DEFAULT_LOGIN_WINDOW_SECONDS = 300.0
@@ -241,13 +239,23 @@ class RemoteManager:
         }
 
     async def _poll_device_code(self, pending: LoginPending) -> None:
-        """Poll until approved or expired; the first approval payload is consumed (§6)."""
-        loop = asyncio.get_running_loop()
-        window = parse_expires_at(pending.expires_at)
-        seconds = window if window is not None else DEFAULT_LOGIN_WINDOW_SECONDS
-        deadline = loop.time() + seconds + LOGIN_EXPIRY_GRACE_SECONDS
+        """Poll until approved or expired; the first approval payload is consumed (§6).
+
+        The deadline is compared against the wall clock (`expires_at` is an
+        absolute UTC timestamp): an expired code stops without polling once,
+        and a conductor that keeps answering errors cannot keep the pending
+        login alive past the expiry, which would block new login attempts
+        with 409.
+        """
+        expires_epoch = parse_expires_at(pending.expires_at)
+        if expires_epoch is None:
+            # Malformed timestamp: fall back to the conductor's five-minute
+            # window rather than polling unbounded.
+            deadline_epoch = time.time() + DEFAULT_LOGIN_WINDOW_SECONDS
+        else:
+            deadline_epoch = expires_epoch
         try:
-            while loop.time() < deadline and self._pending is pending:
+            while time.time() < deadline_epoch and self._pending is pending:
                 await asyncio.sleep(pending.interval_seconds)
                 try:
                     body = await self._conductor_request(

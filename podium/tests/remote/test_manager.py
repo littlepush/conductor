@@ -269,3 +269,33 @@ async def test_expired_pending_login_clears(podium_config, tmp_path) -> None:
     finally:
         await manager.stop()
         await runner.cleanup()
+
+
+async def test_expired_code_stops_polling_and_allows_new_login(podium_config, tmp_path) -> None:
+    """An expired `expires_at` ends the poll without contacting the conductor;
+    the pending state clears so a new login starts right away (review fix)."""
+    from datetime import UTC, datetime, timedelta
+
+    past = (datetime.now(UTC) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    fake = FakeConductor(code_expires_at=past)
+    port, runner = await start_fake_conductor(fake)
+    home = tmp_path / "home"
+    manager = RemoteManager(
+        replace(podium_config, home=home),
+        home=home,
+        credential_store=FileCredentialStore(home),
+    )
+    try:
+        manager._settings.remote_enabled = True
+        manager._settings.conductor_url = f"http://127.0.0.1:{port}"
+        await manager.begin_login("Test Mac")
+        await _wait_for(lambda: manager.pending_login() is None)
+        # The wall-clock deadline stopped the poll before the first round.
+        assert fake.state["poll_attempts"] == 0
+        # No long-lived pending state: a new login is accepted immediately.
+        fake.code_expires_at = "2030-01-01T00:00:00.000Z"
+        await manager.begin_login("Test Mac again")
+        assert manager.pending_login() is not None
+    finally:
+        await manager.stop()
+        await runner.cleanup()

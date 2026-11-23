@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import struct
 from typing import Any
+from urllib.parse import unquote
 
 PROTOCOL_VERSION = 1
 CONNECTION_ID = "connection"
@@ -117,6 +118,26 @@ def decode_frame(message: bytes) -> tuple[dict[str, Any], bytes]:
     if not isinstance(header.get("type"), str) or not header.get("type"):
         raise ProtocolError("frame header is missing the type field")
     return header, message[4 + header_len :]
+
+
+def strip_token_query(query: str) -> str:
+    """Remove every `token` parameter from a forwarded query string (§7.2).
+
+    Remote credentials must not travel into the local request as a query
+    value — the local credential is added by the connector as a header.
+    The remaining parameters keep their order and their raw spelling; a
+    percent-encoded key that decodes to `token` is removed as well, because
+    the local server decodes query keys the same way.
+    """
+    if not query:
+        return ""
+    kept: list[str] = []
+    for part in query.split("&"):
+        key = part.partition("=")[0]
+        if key == "token" or unquote(key) == "token":
+            continue
+        kept.append(part)
+    return "&".join(kept)
 
 
 def validate_forwarded_path(path: str, *, websocket: bool) -> str:

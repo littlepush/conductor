@@ -105,6 +105,32 @@ async def test_http_request_roundtrip(podium_config) -> None:
     assert body["status"] == "ok"
 
 
+async def test_redirect_is_forwarded_not_followed(podium_config, tmp_path) -> None:
+    """§7.2: the local 302 and its Location reach the tunnel; the connector
+    must not follow the redirect itself (§7.2 original-response forwarding)."""
+    webroot = tmp_path / "webroot"
+    webroot.mkdir()
+    (webroot / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+    config = replace(podium_config, webroot=webroot)
+    collected: dict = {}
+
+    async def script(session: FakeTunnelSession) -> None:
+        await session.send(_request_start("req-r", "GET", "/web"))
+        await session.send({"v": 1, "id": "req-r", "type": "request_end"})
+        while True:
+            frame, data = await session.recv()
+            if frame["type"] == "response_start":
+                collected["start"] = frame
+            elif frame["type"] == "response_end":
+                break
+
+    async with tunnel(config, script):
+        pass
+    start = collected["start"]
+    assert start["status"] == 302
+    assert start["headers"]["Location"] == "/web/"
+
+
 async def test_http_request_body_forwarding(podium_config) -> None:
     """A JSON body is chunked through and the local business answer comes back (§7.2)."""
     collected: dict = {}

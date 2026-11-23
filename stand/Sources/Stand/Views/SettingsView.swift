@@ -76,6 +76,12 @@ final class SettingsFormModel: ObservableObject {
         remoteBaseline = (enabled: enabled, url: url.trimmingCharacters(in: .whitespaces))
     }
 
+    /// podium 取不到账号状态（离线 / 401）：远程区块回到禁用态，
+    /// 不再以过期的基准值支撑编辑（状态快照失效即视为不可配置）
+    func markRemoteUnavailable() {
+        remoteAvailable = false
+    }
+
     /// 当前表单内容（空串凭证归一为 nil）
     var current: StandSettings {
         StandSettings(
@@ -121,6 +127,9 @@ struct SettingsView: View {
     @State private var awaitingReassess = false
     /// 点了应用、正在等重启完成的结果
     @State private var awaitingRestart = false
+    /// 远程配置的 PUT 在途（podium 校验需要一次回包）；在途期间 Apply 置灰，
+    /// 防止同一份改动重复提交，结果回包后再恢复 / 对齐基准值
+    @State private var awaitingRemoteSave = false
 
     init(form: SettingsFormModel) {
         _form = ObservedObject(wrappedValue: form)
@@ -198,6 +207,10 @@ struct SettingsView: View {
         .onReceive(appState.$conductorAccount) { account in
             if let account {
                 form.reloadRemote(with: account)
+            } else {
+                // 取不到快照（podium 离线 / 401）：远程区块回到禁用态，
+                // 不用过期的基准值支撑编辑
+                form.markRemoteUnavailable()
             }
         }
     }
@@ -271,7 +284,7 @@ struct SettingsView: View {
                 awaitingReassess = false
                 awaitingRestart = false
             }
-            .disabled(!form.hasChanges && !form.hasRemoteChanges)
+            .disabled(awaitingRemoteSave || (!form.hasChanges && !form.hasRemoteChanges))
             Spacer()
             Button("Apply") {
                 apply()
@@ -279,7 +292,9 @@ struct SettingsView: View {
             // 主按钮用 accent 强调色（Palette 令牌）
             .tint(Palette.accent)
             .keyboardShortcut(.defaultAction)
-            .disabled((!form.hasChanges && !form.hasRemoteChanges) || !form.isValid)
+            .disabled(
+                awaitingRemoteSave || (!form.hasChanges && !form.hasRemoteChanges) || !form.isValid
+            )
         }
     }
 
@@ -303,16 +318,22 @@ struct SettingsView: View {
         // 保存成功：基准值对齐到当前表单，「应用」按钮随之失效
         form.markSaved()
 
-        // 远程配置：podium 校验 HTTPS 地址并立即接通 / 断开隧道；失败回显原因
+        // 远程配置：podium 校验 HTTPS 地址并立即接通 / 断开隧道；失败回显原因。
+        // 基准值只在 PUT 成功后对齐——podium 拒绝时表单保持「有改动」，
+        // Apply 仍然可点，用户能修正后重试（§4.13 的保存语义对 podium 同样成立）。
         if form.hasRemoteChanges {
             let enabled = form.remoteEnabled
             let url = form.conductorUrl.trimmingCharacters(in: .whitespaces)
-            form.markRemoteSaved(enabled: enabled, url: url)
+            awaitingRemoteSave = true
             appState.applyConductorRemoteSettings(remoteEnabled: enabled, conductorUrl: url) { error in
+                self.awaitingRemoteSave = false
                 if let error {
                     self.resultMessage = "Remote settings rejected: \(error)"
-                } else if self.resultMessage == nil || self.resultMessage?.isEmpty == true {
-                    self.resultMessage = "Remote settings saved"
+                } else {
+                    self.form.markRemoteSaved(enabled: enabled, url: url)
+                    if self.resultMessage == nil || self.resultMessage?.isEmpty == true {
+                        self.resultMessage = "Remote settings saved"
+                    }
                 }
             }
         }
