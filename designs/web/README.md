@@ -256,11 +256,11 @@ ID 如下：
 | S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | [S4.3-site-services.png](screens/S4.3-site-services.png) |
 | S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | [S4.3.1-site-services-empty.png](screens/S4.3.1-site-services-empty.png) |
 | S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | [S4.3.2-site-delete-confirm.png](screens/S4.3.2-site-delete-confirm.png) |
-| S4.4 / Device authorization | `370e516b-7936-80c2-8008-fc7b52e80569` | [S4.4-site-device-authorization.png](screens/S4.4-site-device-authorization.png) |
+| S4.4 / Device authorization | `d0445282-5e97-80a7-8008-fd2e6a5a696a` | [S4.4-site-device-authorization.png](screens/S4.4-site-device-authorization.png) |
 
 导出方式与既有约定一致：定稿 SVG 在 Chromium 里按 1 倍清晰度栅格化（1440 × 900，
 画板尺寸即图片尺寸），字体按 `design-tokens.md` 内嵌 Inter 与 JetBrains Mono。
-S4 系列本轮 SVG 的实际来源见下方「已知画板偏差」；页面规格见
+S4 系列画板与定稿图已于 2026-11-23 完成对齐（见下方「画板口径」）；页面规格见
 [design-spec.md](design-spec.md)「S4 conductor 网站」，控件去向见
 [navigation.md](navigation.md)「S4 conductor 网站」，复用组件见
 [components.md](components.md)「Conductor 网站组件」。
@@ -269,12 +269,10 @@ S4 系列本轮 SVG 的实际来源见下方「已知画板偏差」；页面规
 
 - 网站固定使用 terminal 皮肤的 16 个颜色变量，不提供换肤入口；字体、圆角、间距全部
   取自 `design-tokens.md`，不新增值。
-- 已知画板偏差：S4 系列导出图为本地生成的定稿 SVG（penpot.impush.cc 服务端故障
-  期间按 design-spec 定义直接产出，尺寸、配色、文案与规格一致——`get-profile`
-  接口对所有会话 30 秒超时后 500，登录页与插件页均无法加载，MCP 配对无法建立）；
-  顶栏与空状态的 logo mark 为简化矢量 chip（accent 底 + 深色指挥棒简形）。Penpot
-  恢复后按同一 SVG 重建画板即可 1:1 对齐；实现按 design-spec 的口径取 accent 色
-  标准 `C / Logo Mark` 资源。
+- 画板口径：S4 系列画板与定稿图已 1:1 对齐（2026-11-23 同步）。顶栏与空状态的
+  logo mark 为简化矢量 chip（accent 底 + 深色指挥棒简形），画板内已用同样的 chip
+  造型替换原 50×50 logo path。后续改动先改 Penpot 画板再重导出；定稿 SVG 同时
+  留作画板的重建源（故障恢复路径）。
 - 首页只做用途介绍与登录 / 注册两个入口；服务列表显示名称、在线状态、上次连接时间、
   打开 Web 与删除服务；离线服务不可打开但可删除；无服务时显示空状态画板。
 - 删除服务复用 Confirm Modal 形态，动作是 `DELETE /api/conductor/devices/{device_id}`；

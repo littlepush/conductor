@@ -130,12 +130,10 @@ conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + �
 导出方式：定稿 SVG 在 Chromium 里按 1 倍栅格化（402×874），字体内嵌 Inter。
 实现与走查按这些定稿图执行；原生端不做 Web 的像素对比。
 
-已知画板待同步（一处）：上表六张 N 系列画板均已在 Penpot 登记（Conductor —
-iPhone 文件，03 · iPhone 页）。本轮唯一的内容改动是 N2 的 Sign out 说明文，
-定稿图已按 §6 口径更新，画板内该段文字因 penpot.impush.cc 服务端故障
-（`get-profile` 接口 500，登录页与插件页无法加载，MCP 配对无法建立）尚未改到，
-恢复后改画板内该段文字并重导出即可；其余五张画板与定稿图由同一 SVG 生成，内容
-一致。
+画板口径：上表六张 N 系列画板均在 Penpot（Conductor — iPhone 文件，03 · iPhone
+页）。N2 的 Sign out 说明文已按 §6 口径更新到画板与定稿图（2026-11-23 同步，
+"Signing out revokes this device's token and removes its saved remote services."），
+其余五张画板与定稿图内容一致。
 
 ## 使用规则
 
