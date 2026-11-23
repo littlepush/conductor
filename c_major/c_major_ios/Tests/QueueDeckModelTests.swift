@@ -62,8 +62,23 @@ final class QueueDeckModelTests: XCTestCase {
                 }
                 return json(404, #"{"error":{"code":"not_found","message":"no route"}}"#)
             case "/api/sessions/cs_1/turns":
-                return json(200, #"{"items": [], "total": 0}"#)
+                // One active turn, so the artifacts re-check chain sees a
+                // turn that can still write.
+                return json(200, """
+                {"items": [
+                  {"turn_id": "tn_a", "session_id": "cs_1", "provider": "opencode", "agent": null,
+                   "thought_level": null, "model": null, "workdir": "/tmp", "status": "running",
+                   "stop_reason": null, "error_code": null, "error_message": null,
+                   "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+                   "usage": null, "response": null, "resumed_from": null, "wait_kind": null,
+                   "waiting_request": null, "steps_total": 1}
+                ], "total": 1}
+                """)
             case "/api/sessions/cs_1/messages":
+                return json(200, #"{"items": [], "total": 0}"#)
+            case "/api/sessions/cs_1/turns/tn_a/jobs":
+                return json(200, #"{"items": [], "total": 0}"#)
+            case "/api/sessions/cs_1/turns/tn_a/events":
                 return json(200, #"{"items": [], "total": 0}"#)
             case "/api/sessions/cs_1":
                 return json(200, #"{"session_id": "cs_1", "title": "T", "default_provider": null, "default_workdir": "/tmp", "created_at": "2026-11-01T10:00:00.000Z", "updated_at": "2026-11-01T10:00:00.000Z", "active_turn": null, "last_turn_status": null, "last_turn_created_at": null, "queued_count": 0}"#)
@@ -265,11 +280,12 @@ final class QueueDeckModelTests: XCTestCase {
         model.stop()
     }
 
-    func testTrailingCheckReReadsAfterTheDelayOnce() async throws {
-        // podium publishes some step outputs' job frame before persisting
-        // the artifact, so the read a frame triggered can land before the
-        // write. The single-shot trailing re-check catches what it missed
-        // (review finding), without polling.
+    func testTrailingCheckRepeatsWhileTheTurnIsActive() async throws {
+        // podium publishes some step outputs' job frame before processing
+        // and persisting the artifact — the follow-up work can take longer
+        // than any fixed delay, so a single re-check cannot guarantee it.
+        // The chain reads once per interval while the turn stays active
+        // (review finding) and stopping the session cancels it.
         Self.mockQueue = []
         installHandler(runSucceeds: true)
         let model = makeModel(transport: makeTransport())
@@ -279,17 +295,19 @@ final class QueueDeckModelTests: XCTestCase {
 
         await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0|0")
         let afterLoad = MockURLProtocol.recordedRequests.count
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(
-            MockURLProtocol.recordedRequests.count, afterLoad + 1,
-            "exactly one trailing re-read after the delay"
-        )
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(
-            MockURLProtocol.recordedRequests.count, afterLoad + 1,
-            "the trailing check is single-shot — no polling"
+        try await Task.sleep(nanoseconds: 450_000_000)
+        let readCount = MockURLProtocol.recordedRequests.count - afterLoad
+        XCTAssertGreaterThanOrEqual(
+            readCount, 3,
+            "the chain re-reads once per interval while the turn is active (got \(readCount))"
         )
         model.stop()
+        let afterStop = MockURLProtocol.recordedRequests.count
+        try await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.count, afterStop,
+            "stopping the session cancels the chain"
+        )
     }
 
     func testLoadKeyCountsFinishedJobsAndRevisions() throws {

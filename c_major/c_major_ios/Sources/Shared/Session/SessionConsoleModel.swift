@@ -738,12 +738,15 @@ final class SessionConsoleModel: ObservableObject {
     /// superseded read never overwrites fresher data.
     ///
     /// A key-changing frame can also race the server's write itself:
-    /// podium publishes some step outputs' job frame before persisting the
-    /// artifact (engine.py publishes the frame, then writes), so the read
-    /// this frame triggered may land before the write and the key never
-    /// moves again. Active turns therefore get one delayed re-check after
-    /// every load — unconditional (the generation check keeps ordering
-    /// safe) and single-shot, so nothing polls.
+    /// podium publishes some step outputs' job frame before processing and
+    /// persisting the artifact (engine.py publishes the frame, then runs
+    /// the formatter and writes) — the follow-up work can take longer than
+    /// any fixed delay, so a single re-check cannot guarantee it (review
+    /// finding). Active turns therefore keep a re-check chain: one read
+    /// per interval, re-armed while the turn stays active, stopped once it
+    /// reaches a terminal state (its write window is closed, and the
+    /// terminal transition runs its own keyed read after the turn frame
+    /// that follows all writes).
     func loadArtifactsIfStale(turnID: String, loadKey: String) async {
         guard artifactsLoadedFor[turnID] != loadKey else { return }
         if await reloadArtifacts(turnID: turnID) {
@@ -765,19 +768,32 @@ final class SessionConsoleModel: ObservableObject {
         return false
     }
 
-    /// Test seam: the trailing re-check's delay.
+    /// Test seam: the re-check chain's interval.
     var artifactsTrailingCheckDelay: TimeInterval = 2.0
 
-    /// The per-turn trailing re-check task (canceled by a newer load).
+    /// The per-turn re-check chain task (canceled by a newer load, by
+    /// leaving the session and on stop).
     private var artifactTrailingTasks: [String: Task<Void, Never>] = [:]
 
     private func scheduleTrailingArtifactsCheck(turnID: String) {
         artifactTrailingTasks[turnID]?.cancel()
         artifactTrailingTasks[turnID] = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64((self?.artifactsTrailingCheckDelay ?? 2) * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            await self?.reloadArtifacts(turnID: turnID)
+            guard let self else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(self.artifactsTrailingCheckDelay * 1_000_000_000)
+                )
+                if Task.isCancelled { return }
+                await self.reloadArtifacts(turnID: turnID)
+                // The chain lives exactly as long as the turn can still
+                // write: a terminal (or vanished) turn stops it.
+                if !self.turnIsActive(turnID) { return }
+            }
         }
+    }
+
+    private func turnIsActive(_ turnID: String) -> Bool {
+        state.turns[turnID]?.turn.isActive ?? false
     }
 
     /// The artifacts of one turn, ordered by name (the server's order).
