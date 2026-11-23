@@ -260,8 +260,35 @@ final class QueueDeckModelTests: XCTestCase {
             MockURLProtocol.recordedRequests.count, recordedAfterFirst + 1,
             "a finished-job count change should refetch the artifacts once"
         )
-        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "completed|2")
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "completed|2|0")
         XCTAssertEqual(MockURLProtocol.recordedRequests.count, recordedAfterFirst + 2)
+        model.stop()
+    }
+
+    func testTrailingCheckReReadsAfterTheDelayOnce() async throws {
+        // podium publishes some step outputs' job frame before persisting
+        // the artifact, so the read a frame triggered can land before the
+        // write. The single-shot trailing re-check catches what it missed
+        // (review finding), without polling.
+        Self.mockQueue = []
+        installHandler(runSucceeds: true)
+        let model = makeModel(transport: makeTransport())
+        model.artifactsTrailingCheckDelay = 0.1
+        model.start()
+        try await waitUntil { model.phase == .live }
+
+        await model.loadArtifactsIfStale(turnID: "tn_a", loadKey: "running|0|0")
+        let afterLoad = MockURLProtocol.recordedRequests.count
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.count, afterLoad + 1,
+            "exactly one trailing re-read after the delay"
+        )
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(
+            MockURLProtocol.recordedRequests.count, afterLoad + 1,
+            "the trailing check is single-shot — no polling"
+        )
         model.stop()
     }
 

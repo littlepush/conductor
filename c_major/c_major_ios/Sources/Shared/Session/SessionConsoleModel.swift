@@ -124,6 +124,9 @@ final class SessionConsoleModel: ObservableObject {
         consumeTask?.cancel()
         queueStatusClearTask?.cancel()
         withdrawnToastTask?.cancel()
+        for task in artifactTrailingTasks.values {
+            task.cancel()
+        }
         channel.stop()
     }
 
@@ -153,6 +156,10 @@ final class SessionConsoleModel: ObservableObject {
         consumeTask = nil
         queueStatusClearTask?.cancel()
         withdrawnToastTask?.cancel()
+        for task in artifactTrailingTasks.values {
+            task.cancel()
+        }
+        artifactTrailingTasks.removeAll()
         channel.stop()
     }
 
@@ -729,14 +736,47 @@ final class SessionConsoleModel: ObservableObject {
     /// key change. Concurrent calls are safe: each bumps the turn's
     /// generation, and only the newest one stores — a cancelled or
     /// superseded read never overwrites fresher data.
+    ///
+    /// A key-changing frame can also race the server's write itself:
+    /// podium publishes some step outputs' job frame before persisting the
+    /// artifact (engine.py publishes the frame, then writes), so the read
+    /// this frame triggered may land before the write and the key never
+    /// moves again. Active turns therefore get one delayed re-check after
+    /// every load — unconditional (the generation check keeps ordering
+    /// safe) and single-shot, so nothing polls.
     func loadArtifactsIfStale(turnID: String, loadKey: String) async {
         guard artifactsLoadedFor[turnID] != loadKey else { return }
+        if await reloadArtifacts(turnID: turnID) {
+            artifactsLoadedFor[turnID] = loadKey
+            scheduleTrailingArtifactsCheck(turnID: turnID)
+        }
+    }
+
+    /// Fetches and stores the turn's artifacts; false when the read failed
+    /// or was superseded by a newer one.
+    private func reloadArtifacts(turnID: String) async -> Bool {
         artifactFetchGenerations[turnID, default: 0] += 1
         let generation = artifactFetchGenerations[turnID] ?? 0
         if let items = try? await repository.artifacts(sessionID: sessionID, turnID: turnID) {
-            guard artifactFetchGenerations[turnID] == generation else { return }
+            guard artifactFetchGenerations[turnID] == generation else { return false }
             artifactsByTurn[turnID] = items
-            artifactsLoadedFor[turnID] = loadKey
+            return true
+        }
+        return false
+    }
+
+    /// Test seam: the trailing re-check's delay.
+    var artifactsTrailingCheckDelay: TimeInterval = 2.0
+
+    /// The per-turn trailing re-check task (canceled by a newer load).
+    private var artifactTrailingTasks: [String: Task<Void, Never>] = [:]
+
+    private func scheduleTrailingArtifactsCheck(turnID: String) {
+        artifactTrailingTasks[turnID]?.cancel()
+        artifactTrailingTasks[turnID] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((self?.artifactsTrailingCheckDelay ?? 2) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.reloadArtifacts(turnID: turnID)
         }
     }
 
