@@ -22,6 +22,7 @@
 | S4.1 登录 | conductor 账号登录 |
 | S4.2 注册 | conductor 账号注册 |
 | S4.3 服务列表 | 登录后的个人服务列表（在线状态、打开 Web、删除服务） |
+| S4.4 设备授权确认 | stand / podium CLI 发起登录时的 `/activate?code=...` 确认页 |
 
 S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Artifact Row、Queue Row、Human Banner。
 
@@ -272,6 +273,21 @@ S4 系列是 conductor 服务自己的网站（非 musical 控制台）。顶栏
 （服务名 + 远程访问被移除、本机 podium 继续运行）、Cancel（ghost）与 Delete service
 （danger）。Esc 与点遮罩 = 取消。
 
+### S4.4 设备授权确认（/activate?code=...）
+
+stand 菜单 `Sign in…` 或 podium CLI `podium account login` 打开的确认页；URL 由
+podium 侧生成，只带 `user_code`（`device_code` 不出本机）。页面规格见
+[design-spec.md](design-spec.md)「S4 conductor 网站」的设备授权确认条目。
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 未登录访问 | 状态：先跳 `/login`，登录成功后回到本页 |
+| Device 行 | 状态：只读设备名（授权请求里的 `device_name`） |
+| Access 说明 | 状态：批准后授予的访问范围（web 控制台、API、WebSocket 经 conductor 转发），纯文字 |
+| Authorize device | 动作：`POST /api/conductor/device-codes/approve`（Cookie + `user_code`）；成功后卡内显示确认文，按钮消失，podium 侧轮询拿到结果继续连接 |
+| Cancel | 动作：关闭页面，不做任何请求；podium 侧轮询超时后自行取消 |
+| 卡内错误行 | 状态：409 已使用 / 404 已过期 / 400 参数不合法显示 `code · message`（`err` 色），只保留 Cancel；打开页面本身不触发批准 |
+
 ## 其他
 
 | 位置 | 控件 | 去向 · 结果 |
@@ -285,6 +301,7 @@ S4 系列是 conductor 服务自己的网站（非 musical 控制台）。顶栏
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-23 | 审查返工：新增「S4.4 设备授权确认」（`/activate?code=...`）页面清单行、控件去向表与规格条目；stand 菜单画板扩为四态（补「远程关闭 · 已登录」，账号行 `Conductor: Signed in` 对应本机接口 `disabled` 且已授权，§8 三态枚举按此扩展）；iOS 账号页 Sign out 说明改为「撤销当前令牌并移除本机远程服务记录」（§6 口径，podium 设备与服务不受 iOS 退出影响）；网站画板 logo 修正为规格尺寸（18，空状态 40），导出图重出 | work item 288 任务 A 代码审查结论 |
 | 2026-11-23 | 新增「S4 conductor 网站」四页（首页 / 登录 / 注册 / 服务列表）与空状态、删除确认两张状态图；页面清单、控件去向表与 Penpot 画板登记（Conductor — iPhone 文件，06 · Conductor site 页）同步；规格条目见 design-spec「S4 conductor 网站」，组件复用见 components.md「Conductor 网站组件」；定稿图导出为 SVG + Chromium 1x 栅格化 | conductor 总代理服务设计（work item 288 第 A 步） |
 | 2026-11-20 | 「S3.9 Debug」（work item #271）：Settings 左侧导航在 ABOUT 前新增 DEBUG（terminal 图标，路由 `#/settings/debug`），页面只含 WEB ROOT 一项——当前目录、目录输入（复用 S1 目录补全，点选候选只填不存）、SAVE / RESET（提交期间双双禁用）、只读启动目录与临时设置说明文；请求只发提供页面的本机 podium，移动端无入口。四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）定稿 S3.9.1。Penpot 新增 S3.9 / S3.9.1 画板并导出；受导航影响的 S3 系 11 张定稿图重绘 DEBUG 项后重导出（S3.6 同步移除超出范围的 Web UI 目录表单、恢复原布局） | work item #271 设计定稿 |
 | 2026-11-18 | 「模板逐选项提示与保存冲突」：human 步骤改为逐 enum 值编辑 `input_prompts`；SAVE 原子提交正文、画布和改名；已保存内容变化时显示 Template changed，并提供 Keep editing / Reload template。Penpot 画板 S3.3.12 已导出到 `screens/S3.3.12-human-follow-up-prompts.png` | 模板修复设计，GitLab Task #259 |

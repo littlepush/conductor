@@ -366,6 +366,18 @@ conductor 服务自己的页面（首页、登录、注册、服务列表），�
   `bg-elevated` r8 弹窗：标题 mono 12/700 全大写，正文 Inter 12.5/行高 1.6
   `text-secondary`，底部右对齐 Cancel（ghost）+ Delete service（danger），均为
   29 高。
+- **设备授权确认（S4.4，`/activate?code=...`）**：stand 或 podium CLI 发起登录时
+  打开的确认页。未登录先跳 `/login`，登录成功后回到本页。页面复用认证卡骨架：
+  400 宽居中卡 `bg-panel` r8、内边距 28、标题 mono 20/700。卡内两段信息——
+  Device 标签（body 11 `text-dim`）+ 设备名（mono 12 `text-primary`，取授权请求里
+  的 `device_name`）；Access 说明（Inter 12.5/行高 1.6/`text-secondary`，讲清批准后
+  授予的访问范围：账号经由 conductor 访问该 podium 的 web 控制台、API 与
+  WebSocket）。按钮通栏：Authorize device（primary 34 高）在上，Cancel（ghost
+  34 高）在下，间距 8。批准 = `POST /api/conductor/device-codes/approve`（带
+  Cookie 与 `user_code`），成功后卡内显示确认文（Inter 12/`accent`），该页不再有
+  可点按钮；409 已使用、404 已过期或 400 参数不合法时，卡内显示 `code · message`
+  错误行（Inter 12/`err`）并只保留 Cancel。打开该页本身不产生批准动作（不通过
+  GET 完成批准）。
 - **错误与会话**：字段错误 = `err` 描边 + 字段下方 `code · message`（接口错误原文，
   全英文）；429 附剩余秒数；401 会话过期跳 `/login`，登录成功后回到原页面；登出清
   Cookie 回首页。S4 页面整页滚动（营销页与账号页不受应用内滚动组件约束），页面内部
