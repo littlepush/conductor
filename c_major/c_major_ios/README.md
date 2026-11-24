@@ -64,32 +64,31 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   锁、超时受理查询（turn / 队列匹配 / 等待清除）、失败保留草稿、草稿
   与光标跨会话跨重启恢复、answers 数组与 choice/text 互斥形态；真机
   验收仍未执行。
-- **已完成：阶段 4（队列、文件和终端）**——队列改为定稿的堆叠卡片面板
-  （`iphone/16–20`、`48–53`）：收起态是输入区上方的「Queue · 条数 · 首条
+- **已完成：阶段 4（队列、文件和终端）**——队列使用堆叠卡片面板，当前 Campus
+  页面见下文「Campus 页面与功能入口」。收起态是输入区上方的「Queue · 条数 · 首条
   预览」条，上滑或点按展开为覆盖时间线的滚动卡片列表（展开最高到顶部），
   抓手拖动逐级收起；每张卡显示序号、Next / Waiting 徽标、原文与附件名，
   操作为立即运行、编辑回填（撤销入队并把原文回填输入区，面板条显示
   Editing 徽标，发送成功后清除）与移除（渐隐提示）；运行有明确结果——
   派发中显示 Starting 行、成功显示 Queued instruction started、失败显示
-  Could not run qN 并在面板条上提供 Retry 重试同一项；iPad 按定稿用同一套
-  卡片弹「Queued messages」模态（`ipad/13–14`）。产物按
-  `iphone/57–59` 落地：turn 的产物清单页与单个产物预览页（名字、turn/job
+  Could not run qN 并在面板条上提供 Retry 重试同一项；iPad 在当前页展开
+  Queued messages。turn 的产物清单页与单个产物预览页显示名字、turn/job
   来源、内容按 markdown 或原文渲染、Update mode / Consume 事实卡，运行中的
-  job 显示 Pending，读取 404 显示未写入态），时间线 job 分组内显示
+  job 显示 Pending，读取 404 显示未写入态；时间线 job 分组内显示
   「名字 v版本」产物芯片；turn 持续运行期间逐步完成的 job 与运行中 job
   的执行记录推进（`execution_revision` 增大，含同名产物再次写入）都会
   触发产物重读（读取键 = turn 状态 + 已结束 job 数 + job 修订号之和，
   并发的重读按代次取代、被取消的旧读取不会阻塞新键）；podium 对部分
   步骤输出先发 job 帧后处理并写入产物，后续处理可能超过任何固定延时，
   读取键也不再变化——活动 turn 在每次读取后保持一条按间隔重读的复查
-  链（turn 转为终态即停，终态转换自身还有一次带键读取兜底），漏掉的
+  链（turn 转为终态即停，终态转换时再执行一次带键读取），漏掉的
   产物及时补上，芯片和入口及时出现，产物只有预览、无下载无分享。文件
   树、文件 /
   附件预览、图片缩放（UIScrollView 双击与捏合）与原始文件系统分享沿用
-  阶段 3 已落地的页面并保持行为。终端按 `iphone/27–28` 补齐 ANSI 渲染：
+  阶段 3 已实现的页面并保持行为。终端支持 ANSI 渲染：
   SGR 前景 / 背景 / 粗体 / 斜体 / 下划线 / 反显（含 256 色与 truecolor）
   映射为属性文本，其余转义序列与控制字符剥离，`\r` 重写当前行（进度条
-  不再堆积；回车状态跨帧保存，每帧结束即落盘显示——流在 `\r` 后暂停或
+  不再堆积；回车状态跨帧保存，每帧结束即持久化保存并显示——流在 `\r` 后暂停或
   断开时已收文本立即可见，`CRLF` 拆帧到达也只算一次换行），退出码以
   黄色行内 `[process exited with code N]` 呈现并保留全部输出；断线时已显示
   的输出同样保留，失败原因和「Open new terminal」一起叠加在输出区上方，
@@ -113,13 +112,14 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   确认）、服务商表、扩展（同步 / AGENTS.md / MCP / Skills）、Storage（本机
   占用按下文「本机持久化」的数据计算，与服务端统计分开标签）、统计（7 / 30 天
   窗口）、关于（应用版本 + `GET /api/health` 的服务器与 baton 版本）。模板
-  编辑器对应 `settings/06–15`：步骤列表、模板表单、BASIC / I/O /
+  编辑器对应 Campus 索引的 `ipad-settings/05-ipad-settings/`：步骤列表、
+  模板表单、BASIC / I/O /
   TRANSITION / ADVANCED 页签、行内校验横幅与编辑器内删除确认；保存与删除
   的冲突处理见下文「接口与字段来源」。模拟器测试覆盖外观默认值与调色板
   解析、模板编辑草稿归并与 409 冲突分支、Storage 本机占用与清理；真机
   验收仍未执行。
 - **已完成：阶段 7（远程接入，work item 288）**——连接列表新增 Conductor
-  分区（画板 `iphone/06–11`）：登录页用邮箱和密码换取账号令牌
+  分区，当前 Campus 页面见下文「Campus 页面与功能入口」。登录页用邮箱和密码换取账号令牌
   （`POST /api/conductor/app-tokens`），令牌只存设备钥匙串（固定键
   `conductor-account`）；账号记录（邮箱、conductor 地址、令牌到期日）存
   本机 JSON，不含机密；卡底链接打开 conductor 网站注册页。账号页显示
@@ -165,6 +165,30 @@ PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 
 页面。组件示例应在实际页面中验收；过程帧按各自操作分支验收；可独立导航
 的页面必须从应用正常入口进入并返回。
 
+### Campus 页面与功能入口
+
+下表用 Campus 分组、PNG 路径、逻辑尺寸和画板 ID 记录现有功能的主要入口。
+同一功能的其他状态继续按 Campus 索引中的相同目录查找。
+
+| 功能 | Campus 分组与 PNG | 逻辑尺寸 | 画板 ID |
+| --- | --- | ---: | --- |
+| Conductor 登录 | `iphone/03-iphone/conductor-sign-in-campus.png` | 402 × 874 | `370e516b-7936-80c2-8008-fc7ac21537d4` |
+| Conductor 账号 | `iphone/03-iphone/conductor-account-campus-night.png` | 402 × 874 | `370e516b-7936-80c2-8008-fc7ad0ac55c5` |
+| Conductor 服务列表 | `iphone/03-iphone/conductor-services-campus-night.png` | 402 × 874 | `370e516b-7936-80c2-8008-fc7adfbbd337` |
+| Conductor 服务空列表 | `iphone/03-iphone/conductor-services-empty-campus-night.png` | 402 × 874 | `370e516b-7936-80c2-8008-fc7aea195c2e` |
+| Conductor 令牌过期 | `iphone/03-iphone/conductor-services-token-expired-campus-night.png` | 402 × 874 | `370e516b-7936-80c2-8008-fc7af455e008` |
+| iPhone 单题应答 | `iphone/03-iphone/human-request-answer.png` | 402 × 874 | `397c5dbe-26a8-4a0f-a977-b53c70cebad2` |
+| iPhone 多题应答 | `iphone/03-iphone/iphone-batch-request-2-of-3-two-checks-selected.png` | 402 × 874 | `161de6fd-ed24-4024-a8b6-a4f9664b7ad8` |
+| iPhone 队列 | `iphone/03-iphone/queue-deck-tall.png` | 402 × 874 | `a808ce03-44eb-80d2-8008-fc75e4645cdc` |
+| iPad 队列 | `ipad-input-terminal/04-ipad/queue-expanded.png` | 1194 × 834 | `37defdc6-a0ac-4783-acce-ab8bc9e33f91` |
+| iPhone 会话文件 | `iphone/03-iphone/file-viewer-session-files.png` | 402 × 874 | `f45e81cc-1024-472f-af5d-ef4f4a8f3fc4` |
+| iPhone 产物 | `iphone/03-iphone/turn-artifacts.png` | 402 × 874 | `8afcaedd-8aeb-408b-a461-da4fbecfaae7` |
+| iPad 产物 | `ipad-workspace/04-ipad/turn-artifacts.png` | 1194 × 834 | `8c096ebb-7385-4701-abb1-ab102379f031` |
+| iPhone 终端 | `iphone/03-iphone/server-terminal-ansi-output.png` | 402 × 874 | `c90788ef-5e36-4da5-a399-d96a3f657529` |
+| iPad 终端 | `ipad-input-terminal/04-ipad/server-terminal-ansi-output.png` | 1194 × 834 | `df543dc3-a678-42b6-a2be-e9c79e68631e` |
+| iPad 模板列表 | `ipad-settings/05-ipad-settings/templates.png` | 1194 × 834 | `e536b6d6-d094-4a2c-aef1-c6cd420df74a` |
+| iPad 模板编辑 | `ipad-settings/05-ipad-settings/dev-pipeline.png` | 1194 × 834 | `a4e05326-ec60-4478-aec6-20180c66613b` |
+
 硬性口径（与设计文档第 4 节一致）：
 
 - Campus、Campus Night 两套基础外观；实现中原有 `silver`、`graphite`
@@ -176,18 +200,24 @@ PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 
   收起与展开；终端是全局入口，放左下角；小于 740 pt 或水平尺寸类别为
   compact 时切换为单栏。
 - iPhone 队列展开形态以
-  `iphone/03-iphone/queue-deck-open.png`、`queue-deck-collapsing.png` 和
-  `queue-deck-tall.png` 为准；iPad 队列按 `ipad-input-terminal` 分组中的画板在当前页展开。
+  `iphone/03-iphone/queue-deck-open.png`、
+  `iphone/03-iphone/queue-deck-collapsing.png` 和
+  `iphone/03-iphone/queue-deck-tall.png` 为准；iPad 队列按 `ipad-input-terminal`
+  分组中的画板在当前页展开。
 - 消息里的 `http` / `https` 链接在应用内 `WKWebView` 打开，收起后是可拖动
   的贴边浮动按钮；恢复时回到同一网页实例、滚动位置与登录状态。
 - 主要触控区域至少 44×44 pt；按安全区域布局，支持动态字体、横竖屏、
   iPad 分屏与 VoiceOver；滚动容器不出现原生滚动条。
 
-## 直连流程（第一版）
+## 连接入口与直连流程
 
-第一版只开放直连：首次启动是连接表单，手动填写服务器地址与认证方式
-（无认证 / API Token / Basic，按方式出现 Token 或用户名和密码）。
-「测试并保存」按顺序三步，全部成功才保存连接并进入会话首页：
+当前首次连接页同时提供两个入口：手动添加 podium 直连，或者使用
+**Sign in to Conductor** 登录账号并从服务列表添加远程服务。账号、服务列表、
+空列表和令牌过期页的 Campus 路径与画板 ID 见上文「Campus 页面与功能入口」。
+
+手动直连需填写服务器地址与认证方式（无认证 / API Token / Basic，按方式
+出现 Token 或用户名和密码）。「测试并保存」按顺序三步，全部成功才保存连接
+并进入会话首页：
 
 1. `GET /api/health` 确认可达并核对响应中的 `protocol` 字段；
 2. 用选定凭证请求 `GET /api/opened-sessions`，401 明确提示凭证错误；
@@ -204,9 +234,8 @@ PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 
 
 **#288 远程接入（work item 288 已接入）**：连接记录的 `kind` 支持
 `conductor`；远程 API/WS 统一使用账号 Bearer 令牌与 conductor 服务列表
-返回的 `app_base_url`，URL 拼接保留 `/p/{service_id}` 前缀。账号、服务
-列表与远程接入已实现（对应 `iphone/06–11`），入口见连接列表的 Conductor
-分区与首屏表单的「Sign in to Conductor」；手工连接表单仍只创建直连记录，
+返回的 `app_base_url`，URL 拼接保留 `/p/{service_id}` 前缀。入口位于连接列表的
+Conductor 分区与首屏表单的 **Sign in to Conductor**；手工连接表单仍只创建直连记录，
 conductor 服务记录只经服务列表写入。
 
 ## 模块划分

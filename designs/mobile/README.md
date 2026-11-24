@@ -76,6 +76,8 @@
 `38a6ed84` 中的 [Campus 索引](screens/campus/README.md)。旧 Glass 导出批次与
 本目录 M 系列都不用于原生客户端验收。M 系列仍是移动 Web 的实现与
 验收依据。
+原生 iPad 的工作区、输入与终端、设置和共用设计系统范围见
+[`designs/web/README.md`](../web/README.md) 的「原生 iPad 客户端的定稿来源」。
 
 Campus 索引中与 iPhone 直接相关的分组如下：
 
@@ -91,6 +93,30 @@ Campus 索引中与 iPhone 直接相关的分组如下：
 必须从应用正常入口进入并返回。2026-11-25 已比较
 `iphone/03-iphone/connection-test-passed.png`，结果仍有差异；其余
 122 张 `iphone` 图尚未比较。差异记录与再次检查条件见设计文档第 6 节。
+
+### 当前原生 iPhone 入口与应答范围
+
+- 首次连接页同时提供手动直连和 **Sign in to Conductor**。账号登录、账号页、
+  服务列表、空列表和令牌过期页都是当前功能，对应 Campus 索引的
+  `iphone/03-iphone/conductor-sign-in-campus.png`、
+  `iphone/03-iphone/conductor-sign-in-campus-night.png`、
+  `iphone/03-iphone/conductor-account-campus-night.png`、
+  `iphone/03-iphone/conductor-services-campus-night.png`、
+  `iphone/03-iphone/conductor-services-empty-campus-night.png` 和
+  `iphone/03-iphone/conductor-services-token-expired-campus-night.png`。
+- 单题请求支持单选、声明判定和自由文本，可从会话标题下方的等待摘要进入。
+  对应 `iphone/03-iphone/human-request-waiting.png`、
+  `iphone/03-iphone/human-request-answer.png`、
+  `iphone/03-iphone/submit-verdict.png` 以及同目录下名称以 `iphone-answer-` 开头的页面。
+- 多题请求按原顺序逐题展示，单选题和多选题分别使用圆形标记与复选框，
+  最后一题一次提交全部答案。对应
+  `iphone/03-iphone/iphone-batch-request-waiting.png` 及同目录下名称以
+  `iphone-batch-request-` 开头的页面。
+- 会话中的 **Files** 打开会话文件汇总，再进入文件树或具体文件；工具记录中的
+  文件直接打开该文件，有 unified diff 时允许切换 source 与 diff。对应
+  `iphone/03-iphone/file-viewer-session-files.png`、
+  `iphone/03-iphone/browse-files.png`、`iphone/03-iphone/file-viewer-core-py.png` 和其他
+  名称以 `file-viewer-` 开头的页面。
 
 ## 原生 iPhone 客户端的 Conductor 账号与服务历史导出（N 系列，work item 288）
 
