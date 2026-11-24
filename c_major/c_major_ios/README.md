@@ -313,7 +313,7 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
   不做 Web 的像素阈值对比。
 - 2026-11-25 模拟器复查：iPhone 16 Pro（402 × 874 pt）与 iPad Pro 11-inch
-  4th generation（1194 × 834 pt）各运行 576 项测试，均无失败。截图按相同
+  4th generation（1194 × 834 pt）各运行 577 项测试，均无失败。截图按相同
   页面状态比较：402 pt 使用 Connection / Test passed，1194 pt 使用 First
   connection 的三项测试通过状态，600 pt 使用 Split View / compact iPad
   的待回答请求状态。402 pt 包含三项测试结果和底部按钮；1194 pt 保留品牌栏、

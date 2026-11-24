@@ -563,7 +563,7 @@ struct ConsoleBodyView: View {
     /// header, before the timeline starts (design §4.4).
     @ViewBuilder
     private var waitingRequestSummary: some View {
-        if let waiting = model.waiting {
+        if let waiting = model.waiting, composer.inputState.humanEntryWaiting {
             HumanRequestBanner(
                 turn: waiting.turn,
                 request: waiting.request,

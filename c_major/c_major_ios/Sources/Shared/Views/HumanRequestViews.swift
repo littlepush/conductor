@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The waiting-request banner above the input area. Two forms:
+/// The waiting-request banner below the session header. Two forms:
 /// - declared verdict waits: the options are buttons right in the banner;
-/// - agent questions (and everything else): a tap opens the answer sheet
-///   (iPhone) or expands the inline area (Phase 4 refines the Pad layout).
+/// - agent questions: a tap opens the answer sheet. A narrow iPad uses the
+///   single-row summary from the compact Campus design.
 struct HumanRequestBanner: View {
     let turn: Turn
     let request: WaitingRequest
@@ -12,8 +12,50 @@ struct HumanRequestBanner: View {
     let onOpenSheet: () -> Void
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
+        Group {
+            if usesCompactPadSummary {
+                compactPadSummary
+            } else {
+                detailedSummary
+            }
+        }
+        .padding(12)
+        // The palette has no soft warn token, so the wash and its border
+        // keep their original opacity over the warn color.
+        .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
+        )
+    }
+
+    private var usesCompactPadSummary: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+            && horizontalSizeClass == .compact
+            && !(request.kind == "verdict" && request.isVerdictPhase)
+    }
+
+    private var compactPadSummary: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.bubble.fill")
+                .foregroundStyle(palette.color(.warn))
+            Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button(action: onOpenSheet) {
+                Text("Answer")
+                    .frame(minWidth: 72, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy)
+        }
+    }
+
+    private var detailedSummary: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.bubble.fill")
@@ -66,16 +108,9 @@ struct HumanRequestBanner: View {
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(busy)
             }
         }
-        .padding(12)
-        // The palette has no soft warn token, so the wash and its border
-        // keep their original opacity over the warn color.
-        .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
-        )
     }
 }
 
