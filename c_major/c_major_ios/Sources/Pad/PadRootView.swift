@@ -11,6 +11,8 @@ struct PadRootView: View {
     @EnvironmentObject private var services: AppServices
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject var manager: ConnectionManager
+    @ObservedObject private var appearanceModel: AppearanceModel
+    @ObservedObject private var preferences: PadPreferencesStore
 
     /// The console session to show in the shell's center column; kept here
     /// so a narrow window that returns to regular width restores the same
@@ -25,10 +27,15 @@ struct PadRootView: View {
     /// to another session never shows session A's file over session B.
     @State private var fileDrawerTargets: [String: PadFileDrawerTarget] = [:]
     @State private var showingTerminalPanel = false
+    @State private var showingSettings = false
+    @State private var settingsSection: SettingsShellView.Section = .appearance
+    @State private var inspectorSelection = PadInspectorSelection()
     @StateObject private var consoleHolder = PadConsoleHolder()
 
     init(services: AppServices) {
         _manager = ObservedObject(wrappedValue: services.manager)
+        _appearanceModel = ObservedObject(wrappedValue: services.appearanceModel)
+        _preferences = ObservedObject(wrappedValue: services.padPreferences)
     }
 
     var body: some View {
@@ -49,16 +56,18 @@ struct PadRootView: View {
                 } else if useShell(width: width) {
                     PadShellView(
                         manager: manager,
-                        appearanceModel: services.appearanceModel,
-                        preferences: services.padPreferences,
+                        appearanceModel: appearanceModel,
+                        preferences: preferences,
                         consoleHolder: consoleHolder,
                         shellWidth: width,
                         selectedSessionID: consoleSessionID,
                         onSelectSession: { sessionID in
                             consoleSessionID = sessionID
                         },
+                        onOpenSettings: { showingSettings = true },
                         fileDrawerTargets: $fileDrawerTargets,
-                        showingTerminalPanel: $showingTerminalPanel
+                        showingTerminalPanel: $showingTerminalPanel,
+                        inspectorSelection: $inspectorSelection
                     )
                 } else {
                     // Narrow window: the iPhone navigation structure takes
@@ -69,7 +78,13 @@ struct PadRootView: View {
                     PhoneRootView(
                         services: services,
                         initialSessionID: consoleSessionID,
-                        compactPadSettingsEnabled: true,
+                        compactPadSettingsAction: { showingSettings = true },
+                        readingPositionForSession: { sessionID in
+                            consoleHolder.readingPosition(for: sessionID)
+                        },
+                        onReadingPositionChanged: { sessionID, position in
+                            consoleHolder.storeReadingPosition(position, for: sessionID)
+                        },
                         onConsoleSessionChange: { sessionID in
                             consoleSessionID = sessionID
                         }
@@ -81,10 +96,23 @@ struct PadRootView: View {
         // default palette themes the connection form; the shell and the
         // narrow-window container override it with the active server's
         // palette for everything else.
-        .environment(\.skinPalette, services.padPreferences.palette(for: nil))
+        .environment(\.skinPalette, preferences.palette(for: nil))
         .preferredColorScheme(SkinPalette(AppearanceChoice.defaultValue).preferredColorScheme)
         .tint(SkinPalette(AppearanceChoice.defaultValue).color(.accent))
         .environmentObject(services)
+        .fullScreenCover(isPresented: $showingSettings) {
+            SettingsShellView(
+                manager: manager,
+                services: services,
+                preferences: preferences,
+                appearanceModel: appearanceModel,
+                palette: preferences.palette(
+                    for: manager.activeServer?.id,
+                    customSkins: appearanceModel.skins
+                ),
+                section: $settingsSection
+            )
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID

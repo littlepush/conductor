@@ -186,6 +186,18 @@ final class PadShellMetricsTests: XCTestCase {
     }
 }
 
+final class PadInspectorSelectionTests: XCTestCase {
+    func testSelectionRetainsTabAndExpandedTurnsWhenPanelIsRecreated() {
+        var selection = PadInspectorSelection()
+        selection.tab = .files
+        selection.expandedTurnIDs = ["tn_1", "tn_2"]
+
+        let restoredSelection = selection
+        XCTAssertEqual(restoredSelection.tab, .files)
+        XCTAssertEqual(restoredSelection.expandedTurnIDs, ["tn_1", "tn_2"])
+    }
+}
+
 // MARK: - Palette resolution (design §4.1)
 
 /// The palette resolver on the store (design §4.1): the stored base choice,

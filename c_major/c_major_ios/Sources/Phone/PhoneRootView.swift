@@ -20,21 +20,26 @@ struct PhoneRootView: View {
     @ObservedObject private var appearanceModel: AppearanceModel
     @ObservedObject private var preferences: PadPreferencesStore
     @State private var consoleSessionID: String?
-    @State private var showingPadSettings = false
-    private let compactPadSettingsEnabled: Bool
+    private let compactPadSettingsAction: (() -> Void)?
+    private let readingPositionForSession: ((String) -> TimelineReadingPosition?)?
+    private let onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)?
     private let onConsoleSessionChange: ((String?) -> Void)?
 
     init(
         services: AppServices,
         initialSessionID: String? = nil,
-        compactPadSettingsEnabled: Bool = false,
+        compactPadSettingsAction: (() -> Void)? = nil,
+        readingPositionForSession: ((String) -> TimelineReadingPosition?)? = nil,
+        onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)? = nil,
         onConsoleSessionChange: ((String?) -> Void)? = nil
     ) {
         _manager = ObservedObject(wrappedValue: services.manager)
         _appearanceModel = ObservedObject(wrappedValue: services.appearanceModel)
         _preferences = ObservedObject(wrappedValue: services.padPreferences)
         _consoleSessionID = State(initialValue: initialSessionID)
-        self.compactPadSettingsEnabled = compactPadSettingsEnabled
+        self.compactPadSettingsAction = compactPadSettingsAction
+        self.readingPositionForSession = readingPositionForSession
+        self.onReadingPositionChanged = onReadingPositionChanged
         self.onConsoleSessionChange = onConsoleSessionChange
     }
 
@@ -64,6 +69,10 @@ struct PhoneRootView: View {
                         sessionID: sessionID,
                         draftStore: services.draftStore,
                         uploader: services.uploader,
+                        savedReadingPosition: readingPositionForSession?(sessionID),
+                        onReadingPositionChanged: { position in
+                            onReadingPositionChanged?(sessionID, position)
+                        },
                         compactPadSettingsAction: compactPadSettingsAction
                     )
                 }
@@ -75,15 +84,6 @@ struct PhoneRootView: View {
         .environment(\.skinPalette, palette)
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
-        .fullScreenCover(isPresented: $showingPadSettings) {
-            SettingsShellView(
-                manager: manager,
-                services: services,
-                preferences: preferences,
-                appearanceModel: appearanceModel,
-                palette: palette
-            )
-        }
         .onChange(of: consoleSessionID) { sessionID in
             onConsoleSessionChange?(sessionID)
         }
@@ -98,10 +98,5 @@ struct PhoneRootView: View {
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             consoleSessionID = sessionID
         }
-    }
-
-    private var compactPadSettingsAction: (() -> Void)? {
-        guard compactPadSettingsEnabled else { return nil }
-        return { showingPadSettings = true }
     }
 }

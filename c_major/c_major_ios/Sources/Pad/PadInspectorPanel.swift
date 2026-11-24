@@ -1,5 +1,15 @@
 import SwiftUI
 
+enum PadInspectorTab: String, CaseIterable {
+    case turns
+    case files
+}
+
+struct PadInspectorSelection: Equatable {
+    var tab: PadInspectorTab = .turns
+    var expandedTurnIDs: Set<String> = []
+}
+
 /// The right column (web S2 inspector): TURN and FILES tabs. TURN is the
 /// turn accordion, newest first, each turn expandable into its step jobs;
 /// FILES is the session's file-change summary. Rows that name a file open
@@ -10,20 +20,13 @@ struct PadInspectorPanel: View {
     let turnCount: Int
     let fileCount: Int
     let onOpenAbsolutePath: (String) -> Void
-
-    enum Tab: String, CaseIterable {
-        case turns
-        case files
-    }
-
-    @State private var tab: Tab = .turns
-    @State private var expandedTurnIDs: Set<String> = []
+    @Binding var selection: PadInspectorSelection
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             tabRow
             Divider()
-            switch tab {
+            switch selection.tab {
             case .turns: turnList
             case .files: fileList
             }
@@ -32,23 +35,23 @@ struct PadInspectorPanel: View {
 
     private var tabRow: some View {
         HStack(spacing: 4) {
-            ForEach(Tab.allCases, id: \.self) { candidate in
+            ForEach(PadInspectorTab.allCases, id: \.self) { candidate in
                 Button {
-                    tab = candidate
+                    selection.tab = candidate
                 } label: {
                     Text(candidate == .turns ? "TURN" : "FILES")
-                        .font(.caption.weight(tab == candidate ? .bold : .regular))
+                        .font(.caption.weight(selection.tab == candidate ? .bold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(
-                            tab == candidate
+                            selection.tab == candidate
                                 ? Color.accentColor.opacity(0.15)
                                 : Color.clear,
                             in: RoundedRectangle(cornerRadius: 6)
                         )
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(tab == candidate ? Color.accentColor : Color.secondary)
+                .foregroundStyle(selection.tab == candidate ? Color.accentColor : Color.secondary)
             }
             Spacer()
         }
@@ -77,13 +80,13 @@ struct PadInspectorPanel: View {
 
     @ViewBuilder
     private func turnRow(_ entry: TurnEntry) -> some View {
-        let expanded = expandedTurnIDs.contains(entry.turn.turnID)
+        let expanded = selection.expandedTurnIDs.contains(entry.turn.turnID)
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 if expanded {
-                    expandedTurnIDs.remove(entry.turn.turnID)
+                    selection.expandedTurnIDs.remove(entry.turn.turnID)
                 } else {
-                    expandedTurnIDs.insert(entry.turn.turnID)
+                    selection.expandedTurnIDs.insert(entry.turn.turnID)
                 }
             } label: {
                 HStack(spacing: 8) {

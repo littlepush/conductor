@@ -26,6 +26,8 @@ struct SessionConsoleView: View {
     let server: ServerConnection
     let sessionID: String
     private let credential: PodiumCredential
+    private let savedReadingPosition: TimelineReadingPosition?
+    private let onReadingPositionChanged: ((TimelineReadingPosition) -> Void)?
     private let compactPadSettingsAction: (() -> Void)?
 
     @StateObject private var model: SessionConsoleModel
@@ -37,11 +39,15 @@ struct SessionConsoleView: View {
         sessionID: String,
         draftStore: DraftStore,
         uploader: AttachmentUploader,
+        savedReadingPosition: TimelineReadingPosition? = nil,
+        onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil,
         compactPadSettingsAction: (() -> Void)? = nil
     ) {
         self.server = server
         self.sessionID = sessionID
         self.credential = credential
+        self.savedReadingPosition = savedReadingPosition
+        self.onReadingPositionChanged = onReadingPositionChanged
         self.compactPadSettingsAction = compactPadSettingsAction
         let console = SessionConsoleModel(server: server, credential: credential, sessionID: sessionID)
         _model = StateObject(wrappedValue: console)
@@ -62,6 +68,8 @@ struct SessionConsoleView: View {
             credential: credential,
             model: model,
             composer: composer,
+            savedReadingPosition: savedReadingPosition,
+            onReadingPositionChanged: onReadingPositionChanged,
             compactPadSettingsAction: compactPadSettingsAction
         )
     }

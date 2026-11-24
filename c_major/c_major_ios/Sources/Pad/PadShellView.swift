@@ -17,6 +17,7 @@ struct PadShellView: View {
     /// and the drawer width read it.
     let shellWidth: CGFloat
     let onSelectSession: (String?) -> Void
+    let onOpenSettings: () -> Void
     let selectedSessionID: String?
 
     @ObservedObject private var preferences: PadPreferencesStore
@@ -24,7 +25,6 @@ struct PadShellView: View {
 
     @State private var showingNewSession = false
     @State private var showingServersSheet = false
-    @State private var showingSettings = false
     /// The artifact page the console routed to the shell (nil = none).
     @State private var artifactSheet: ArtifactSheet?
 
@@ -47,6 +47,7 @@ struct PadShellView: View {
     /// own open file and never shows another session's file (design §3.3).
     @Binding var fileDrawerTargets: [String: PadFileDrawerTarget]
     @Binding var showingTerminalPanel: Bool
+    @Binding var inspectorSelection: PadInspectorSelection
     @FocusState private var searchFocused: Bool
 
     /// The current session's drawer target (nil = no drawer for it).
@@ -62,8 +63,10 @@ struct PadShellView: View {
         shellWidth: CGFloat,
         selectedSessionID: String?,
         onSelectSession: @escaping (String?) -> Void,
+        onOpenSettings: @escaping () -> Void,
         fileDrawerTargets: Binding<[String: PadFileDrawerTarget]>,
-        showingTerminalPanel: Binding<Bool>
+        showingTerminalPanel: Binding<Bool>,
+        inspectorSelection: Binding<PadInspectorSelection>
     ) {
         self.manager = manager
         self.appearanceModel = appearanceModel
@@ -71,8 +74,10 @@ struct PadShellView: View {
         self.shellWidth = shellWidth
         self.selectedSessionID = selectedSessionID
         self.onSelectSession = onSelectSession
+        self.onOpenSettings = onOpenSettings
         self._fileDrawerTargets = fileDrawerTargets
         self._showingTerminalPanel = showingTerminalPanel
+        self._inspectorSelection = inspectorSelection
         // The store comes from the app-wide services, so the shell and the
         // Settings pages observe the same object.
         _preferences = ObservedObject(wrappedValue: preferences)
@@ -121,15 +126,6 @@ struct PadShellView: View {
                 )
                 .zIndex(10)
             }
-        }
-        .fullScreenCover(isPresented: $showingSettings) {
-            SettingsShellView(
-                manager: manager,
-                services: services,
-                preferences: preferences,
-                appearanceModel: appearanceModel,
-                palette: palette
-            )
         }
         .sheet(isPresented: $showingServersSheet) {
             NavigationStack {
@@ -245,7 +241,7 @@ struct PadShellView: View {
                     showingTerminalPanel.toggle()
                 }
                 railButton("gearshape", "Open Settings") {
-                    showingSettings = true
+                    onOpenSettings()
                 }
             }
             .padding(.vertical, 12)
@@ -265,7 +261,7 @@ struct PadShellView: View {
                 onNewSession: { showingNewSession = true },
                 onOpenServers: { showingServersSheet = true },
                 onToggleTerminal: { showingTerminalPanel.toggle() },
-                onOpenSettings: { showingSettings = true },
+                onOpenSettings: onOpenSettings,
                 onCollapse: { toggleLeftBar(true) },
                 terminalOpen: showingTerminalPanel,
                 selectedSessionID: selectedSessionID,
@@ -397,7 +393,8 @@ struct PadShellView: View {
                 fileCount: fileCount,
                 onOpenAbsolutePath: { path in
                     openDrawerForAbsolutePath(path)
-                }
+                },
+                selection: $inspectorSelection
             )
             .frame(width: PadShellMetrics.rightBarExpanded)
             .background(palette.color(.bgPanel))
