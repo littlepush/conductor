@@ -117,26 +117,24 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertEqual(frame.maxX, 956)
     }
 
-    func testReadingWidthAtNineHundredPointsIgnoresBarState() {
-        let states = [(false, false), (true, false), (false, true), (true, true)]
-        for (leftCollapsed, rightCollapsed) in states {
+    func testReadingFramesAtNineHundredPointsMatchMeasuredBarStates() {
+        let states = [
+            (leftCollapsed: false, rightCollapsed: false, minX: 200, maxX: 662),
+            (leftCollapsed: true, rightCollapsed: false, minX: 126, maxX: 588),
+            (leftCollapsed: false, rightCollapsed: true, minX: 295, maxX: 757),
+            (leftCollapsed: true, rightCollapsed: true, minX: 221, maxX: 683),
+        ]
+
+        for state in states {
             let frame = PadShellMetrics.readingFrame(
                 totalWidth: 900,
-                leftCollapsed: leftCollapsed,
-                rightCollapsed: rightCollapsed
+                leftCollapsed: state.leftCollapsed,
+                rightCollapsed: state.rightCollapsed
             )
             XCTAssertEqual(frame.width, 462)
+            XCTAssertEqual(frame.minX, CGFloat(state.minX))
+            XCTAssertEqual(frame.maxX, CGFloat(state.maxX))
         }
-    }
-
-    func testCollapsedBarsCenterReadingColumnBetweenRails() {
-        let frame = PadShellMetrics.readingFrame(
-            totalWidth: 900,
-            leftCollapsed: true,
-            rightCollapsed: true
-        )
-        XCTAssertEqual(frame.minX, 221)
-        XCTAssertEqual(frame.maxX, 683)
     }
 
     func testCenterColumnWidthShrinksOnlyWithWindow() {
@@ -150,19 +148,27 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertTrue(PadShellMetrics.prefersThreeColumns(totalWidth: 1366))
     }
 
-    func testCompactSizeClassUsesPageNavigationAtEveryWidth() {
-        XCTAssertFalse(PadShellMetrics.prefersThreeColumns(
-            totalWidth: 1_194,
-            horizontalSizeClassIsCompact: true
-        ))
-        XCTAssertFalse(PadShellMetrics.prefersThreeColumns(
-            totalWidth: 600,
-            horizontalSizeClassIsCompact: false
-        ))
-        XCTAssertTrue(PadShellMetrics.prefersThreeColumns(
-            totalWidth: 900,
-            horizontalSizeClassIsCompact: false
-        ))
+    func testNavigationModeMatchesMeasuredWidthAndSizeClassCases() {
+        let cases = [
+            (width: 1_194, compact: false, threeColumns: true),
+            (width: 900, compact: false, threeColumns: true),
+            (width: 740, compact: false, threeColumns: true),
+            (width: 739, compact: false, threeColumns: false),
+            (width: 600, compact: false, threeColumns: false),
+            (width: 1_194, compact: true, threeColumns: false),
+            (width: 900, compact: true, threeColumns: false),
+            (width: 600, compact: true, threeColumns: false),
+        ]
+
+        for item in cases {
+            XCTAssertEqual(
+                PadShellMetrics.prefersThreeColumns(
+                    totalWidth: CGFloat(item.width),
+                    horizontalSizeClassIsCompact: item.compact
+                ),
+                item.threeColumns
+            )
+        }
     }
 
     func testFileDrawerWidthCapsAt720AndKeepsLeftRailReachable() {
