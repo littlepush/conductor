@@ -14,6 +14,7 @@ installed root package, not this repository directory.
 from __future__ import annotations
 
 import os
+import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -33,9 +34,17 @@ def pytest_configure(config: pytest.Config) -> None:
     if config.option.basetemp is None:
         root = Path.home() / ".agents" / "tmp"
         root.mkdir(parents=True, exist_ok=True)
-        config.option.basetemp = root / f"conductor-pytest-{os.getpid()}"
-    base = Path(config.option.basetemp)
-    os.environ["BATON_HOME"] = str(base / "baton-home")
+        run_directory = tempfile.TemporaryDirectory(
+            prefix="conductor-pytest-",
+            dir=root,
+        )
+        config.add_cleanup(run_directory.cleanup)
+        run_root = Path(run_directory.name)
+        config.option.basetemp = run_root / "pytest"
+        baton_home = run_root / "baton-home"
+    else:
+        baton_home = Path(config.option.basetemp) / "baton-home"
+    os.environ["BATON_HOME"] = str(baton_home)
 
 
 @pytest.fixture

@@ -230,7 +230,10 @@ conductor 侧见 [conductor/docs/api.md](conductor/docs/api.md)，podium 本机
 # 安装依赖（uv workspace：根包与全部成员装进同一个虚拟环境）
 uv sync
 
-# 运行全部测试（含 baton 与 podium）
+# 根据相对 main 的改动运行相关 Python 测试（含未提交和未跟踪文件）
+uv run python ci/run_python_tests.py
+
+# 明确需要完整检查时运行全部 Python 测试
 uv run pytest
 
 # baton 命令

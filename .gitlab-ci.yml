@@ -36,7 +36,7 @@ workflow:
 # check 阶段：三个检查 job，只在合并请求流水线自动执行（main 不创建流水线）
 # ---------------------------------------------------------------------------
 
-# Python 全量测试 + 静态检查
+# Python 相关测试 + 静态检查
 check-python:
   stage: check
   image: registry.impush.cc/pushlab/conductor/builder:1
@@ -45,7 +45,7 @@ check-python:
     - x86_64
   script:
     - uv sync
-    - uv run pytest
+    - uv run python ci/run_python_tests.py --base-ref "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
     - uv run ruff check .
     - uv run ruff format --check .
   rules:
