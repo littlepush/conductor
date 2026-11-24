@@ -175,6 +175,7 @@ final class TerminalWorkspaceModel: ObservableObject {
 private struct TerminalSessionView: View {
     let server: ServerConnection
     @ObservedObject var tab: TerminalWorkspaceModel.Tab
+    @ObservedObject private var model: TerminalModel
 
     @State private var sending = false
     @State private var controlEnabled = false
@@ -182,7 +183,11 @@ private struct TerminalSessionView: View {
 
     @Environment(\.skinPalette) private var palette
 
-    private var model: TerminalModel { tab.model }
+    init(server: ServerConnection, tab: TerminalWorkspaceModel.Tab) {
+        self.server = server
+        _tab = ObservedObject(wrappedValue: tab)
+        _model = ObservedObject(wrappedValue: tab.model)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -306,7 +311,7 @@ private struct TerminalSessionView: View {
             } label: {
                 Text("ctrl")
                     .font(.caption.monospaced())
-                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .frame(maxWidth: .infinity, minHeight: TerminalKeyLayout.minimumTouchHeight)
                     .background(
                         controlEnabled ? palette.color(.selectedBackground) : .clear,
                         in: Capsule()
@@ -332,7 +337,7 @@ private struct TerminalSessionView: View {
         } label: {
             Text(label)
                 .font(.caption.monospaced())
-                .frame(maxWidth: .infinity, minHeight: 32)
+                .frame(maxWidth: .infinity, minHeight: TerminalKeyLayout.minimumTouchHeight)
         }
         .buttonStyle(.plain)
     }
@@ -351,6 +356,10 @@ private struct TerminalSessionView: View {
             tab.inputText = TerminalInput.remainingAfterSend(current: tab.inputText, sent: text)
         }
     }
+}
+
+enum TerminalKeyLayout {
+    static let minimumTouchHeight: CGFloat = 44
 }
 
 enum TerminalControlKey {

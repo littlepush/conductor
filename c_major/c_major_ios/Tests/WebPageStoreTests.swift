@@ -13,11 +13,48 @@ final class WebPageStoreTests: XCTestCase {
     private let bURL = URL(string: "https://example.org/b")!
 
     func testRegularWidthUsesPairedReaderUntilExpanded() {
-        XCTAssertTrue(WebReaderLayout.usesPairedLayout(width: 1194, fullScreen: false))
-        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 1194, fullScreen: false), 597)
-        XCTAssertFalse(WebReaderLayout.usesPairedLayout(width: 1194, fullScreen: true))
-        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 1194, fullScreen: true), 1194)
-        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 600, fullScreen: false), 600)
+        XCTAssertTrue(
+            WebReaderLayout.usesPairedLayout(
+                width: 1194, fullScreen: false, allowsPairedLayout: true
+            )
+        )
+        XCTAssertEqual(
+            WebReaderLayout.readerWidth(
+                totalWidth: 1194, fullScreen: false, allowsPairedLayout: true
+            ),
+            597
+        )
+        XCTAssertFalse(
+            WebReaderLayout.usesPairedLayout(
+                width: 1194, fullScreen: true, allowsPairedLayout: true
+            )
+        )
+        XCTAssertEqual(
+            WebReaderLayout.readerWidth(
+                totalWidth: 1194, fullScreen: true, allowsPairedLayout: true
+            ),
+            1194
+        )
+        XCTAssertEqual(
+            WebReaderLayout.readerWidth(
+                totalWidth: 600, fullScreen: false, allowsPairedLayout: true
+            ),
+            600
+        )
+    }
+
+    func testPhoneAlwaysUsesTheFullReaderWidth() {
+        XCTAssertFalse(
+            WebReaderLayout.usesPairedLayout(
+                width: 1194, fullScreen: false, allowsPairedLayout: false
+            )
+        )
+        XCTAssertEqual(
+            WebReaderLayout.readerWidth(
+                totalWidth: 1194, fullScreen: false, allowsPairedLayout: false
+            ),
+            1194
+        )
     }
 
     // MARK: - Opening

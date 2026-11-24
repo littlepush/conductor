@@ -28,6 +28,10 @@ struct PooledWebView: UIViewRepresentable {
 struct WebOverlayView: View {
     @ObservedObject var store: WebPageStore
 
+    private var allowsPairedLayout: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack {
@@ -46,18 +50,24 @@ struct WebOverlayView: View {
     private func expandedOverlay(page: WebPageState, size: CGSize) -> some View {
         let paired = WebReaderLayout.usesPairedLayout(
             width: size.width,
-            fullScreen: store.isFullScreen
+            fullScreen: store.isFullScreen,
+            allowsPairedLayout: allowsPairedLayout
         )
         let width = WebReaderLayout.readerWidth(
             totalWidth: size.width,
-            fullScreen: store.isFullScreen
+            fullScreen: store.isFullScreen,
+            allowsPairedLayout: allowsPairedLayout
         )
         return HStack(spacing: 0) {
             if paired {
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)
             }
-            WebPageContainer(store: store, page: page, showsExpandAction: paired || store.isFullScreen)
+            WebPageContainer(
+                store: store,
+                page: page,
+                showsExpandAction: allowsPairedLayout && (paired || store.isFullScreen)
+            )
                 .frame(width: width)
                 .shadow(color: .black.opacity(paired ? 0.12 : 0), radius: 12, x: -3)
         }

@@ -6,6 +6,10 @@ import XCTest
 /// input stays retryable (review finding: the command must not be lost).
 @MainActor
 final class TerminalModelTests: XCTestCase {
+    func testTerminalKeysUseTheMinimumTouchHeight() {
+        XCTAssertEqual(TerminalKeyLayout.minimumTouchHeight, 44)
+    }
+
     func testControlKeyEncodesLettersAndLeavesOtherKeysUnchanged() {
         XCTAssertEqual(TerminalControlKey.encode("c"), "\u{03}")
         XCTAssertEqual(TerminalControlKey.encode("Z"), "\u{1A}")

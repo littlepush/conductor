@@ -50,12 +50,24 @@ struct WebPageState: Identifiable, Equatable {
 enum WebReaderLayout {
     static let pairedMinimumWidth: CGFloat = 900
 
-    static func usesPairedLayout(width: CGFloat, fullScreen: Bool) -> Bool {
-        width >= pairedMinimumWidth && !fullScreen
+    static func usesPairedLayout(
+        width: CGFloat,
+        fullScreen: Bool,
+        allowsPairedLayout: Bool
+    ) -> Bool {
+        allowsPairedLayout && width >= pairedMinimumWidth && !fullScreen
     }
 
-    static func readerWidth(totalWidth: CGFloat, fullScreen: Bool) -> CGFloat {
-        guard usesPairedLayout(width: totalWidth, fullScreen: fullScreen) else {
+    static func readerWidth(
+        totalWidth: CGFloat,
+        fullScreen: Bool,
+        allowsPairedLayout: Bool
+    ) -> CGFloat {
+        guard usesPairedLayout(
+            width: totalWidth,
+            fullScreen: fullScreen,
+            allowsPairedLayout: allowsPairedLayout
+        ) else {
             return totalWidth
         }
         return max(520, totalWidth * 0.5)
