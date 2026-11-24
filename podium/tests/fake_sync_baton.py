@@ -11,7 +11,8 @@
 - FAKE_SYNC_STDOUT：直接输出这段文本作为 stdout（默认自动生成结果信封）；
 - FAKE_SYNC_SLEEP：先睡若干秒（模拟在途轮）。
 
-默认生成的结果信封：遍历 manifest.providers 的每个 provider × 四类 kind，
+默认生成的结果 JSON：先处理 manifest.shared.agents_md，再遍历
+manifest.providers 的每个 provider × 四类 kind，
 键存在 → action=written（detail 按方式给一句），键缺席 → skipped；
 provider 不在 baton 布局表（FAKE_SYNC_KNOWN_PROVIDERS，缺省 opencode,kimi,zcode）
 → ok=false + error 未收录。
@@ -30,6 +31,27 @@ KINDS = ("agents_md", "mcp", "skills", "agents")
 def build_result(manifest: dict, known: set[str]) -> dict:
     failed_kind = os.environ.get("FAKE_SYNC_FAIL_KIND", "")
     unchanged = set(filter(None, os.environ.get("FAKE_SYNC_UNCHANGED_KINDS", "").split(",")))
+    shared_result = None
+    if "agents_md" in manifest.get("shared", {}):
+        shared_action = "written"
+        shared_detail = "backup created"
+        shared_ok = True
+        if failed_kind == "shared.agents_md":
+            shared_action, shared_detail, shared_ok = "failed", "injected write failure", False
+        elif "shared.agents_md" in unchanged:
+            shared_action, shared_detail = "unchanged", ""
+        shared_result = {
+            "ok": shared_ok,
+            "targets": [
+                {
+                    "kind": "agents_md",
+                    "path": "/fake-home/.agents/AGENTS.md",
+                    "action": shared_action,
+                    "detail": shared_detail,
+                }
+            ],
+            "error": None,
+        }
     providers_result = []
     for name, spec in sorted(manifest.get("providers", {}).items()):
         if name not in known:
@@ -68,6 +90,7 @@ def build_result(manifest: dict, known: set[str]) -> dict:
         "baton_version": "0.0.0-fake",
         "generated_at": "2026-11-06T10:00:00+08:00",
         "dry_run": False,
+        "shared": shared_result,
         "providers": providers_result,
     }
 

@@ -54,7 +54,7 @@ podium/
 │   ├── provider_monitor.py   # provider 可用性定期探测（Issue #178）：30s 一轮本地探测，翻转广播 providers_changed 帧；每轮把最新快照喂给 metadata 调度器（翻转单点重采，不再删行，Issue #184）
 │   ├── llm_title.py          # 会话标题 LLM 生成（2026-11-06）：llm.json 每次创建会话时重新读取 + OpenAI 兼容 /chat/completions 客户端 + 创建期后台任务；title_source='llm' 只覆盖截断派生标题，provider 标题或用户改名先到则丢弃（api.md §4.1/§4.3）
 │   ├── extensions.py         # 扩展配置的文件存储（api.md §19）：skills 包解包校验 / 全量替换 / 读取；staging 暂存目录生命周期与启动清理
-│   ├── provisioning.py       # 扩展配置同步编排（api.md §21）：取布局（metadata config_layout）→ manifest 计算（拼接 / 覆盖机制 / ledger 差集 / 清理指令）→ 暂存材料 → spawn baton sync → 结果入库 → ledger 按 (provider, kind) 记账；互斥 + 待重跑合并
+│   ├── provisioning.py       # 扩展配置同步编排（api.md §21）：取布局（metadata config_layout）→ manifest 计算（AGENTS.md 目标分离 / 覆盖机制 / ledger 差集 / 清理指令）→ 暂存材料 → spawn baton sync → 结果入库 → ledger 按 (provider, kind) 记账；互斥 + 待重跑合并
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── uploads.py            # W11：附件上传存储生命周期（暂存区 / 发布时归属重写 UploadStore.claim / 级联删除 / 24 小时定时清理）
@@ -191,7 +191,7 @@ turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② �
 用户经 Web UI / API 编辑扩展配置（MCP 服务器 / AGENTS.md / skills）→
 写表成功后 API 调度自动同步（异步，202 语义不受影响）→
 `provisioning.py` 取布局（经 MetadataService 读 baton 的 config_layout 静态
-声明）→ `compute_manifest` 纯函数计算 manifest（AGENTS.md 拼接、MCP 覆盖
+声明）→ `compute_manifest` 纯函数计算 manifest（AGENTS.md 公共目标与 provider 目标分离、MCP 覆盖
 机制的「各家最终值」、skills 单一清单、ledger 差集 remove、清理指令、
 未知名字与零范围 warning、空配置零目标）→ 生成 staging/<run_id>/ 暂存材料
 （manifest + skills 包）→ spawn `baton sync --manifest …

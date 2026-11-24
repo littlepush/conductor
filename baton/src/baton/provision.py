@@ -7,7 +7,7 @@ config_layout 字段也从这里产出（静态声明，与采集是否成功无
 baton sync 是无状态翻译执行器：读 podium 生成的 manifest（JSON 文件），
 按布局表翻译成各家原生格式写入目标文件。不连 server、不 spawn 任何 agent、
 不保存任何跨进程状态。三种写入方式（中英对照）：
-    whole-file   整文件重写：AGENTS.md 这类 podium 全权管理的纯文本文件；
+    whole-file   整文件重写：manifest 明确声明管理的 AGENTS.md 纯文本文件；
                  计算内容与现文件一致时跳过（unchanged）；内容为空且 manifest
                  声明清理时删除目标文件（removed）
     key-merge    键级合并：只改嵌套键内的托管条目，其他键与非托管条目原样
@@ -75,6 +75,9 @@ class FileTarget:
 
     path: str
     write_mode: str
+
+
+SHARED_AGENTS_MD_TARGET = FileTarget("~/.agents/AGENTS.md", WRITE_WHOLE_FILE)
 
 
 @dataclass(frozen=True)
@@ -181,13 +184,19 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
         raise SyncError(f"manifest is not valid JSON: {exc}") from exc
     if not isinstance(manifest, dict):
         raise SyncError("manifest top level must be a JSON object")
-    if manifest.get("manifest_version") != 1:
+    if manifest.get("manifest_version") != 2:
         raise SyncError(
-            f"manifest_version only supports 1, got: {manifest.get('manifest_version')!r}"
+            f"manifest_version only supports 2, got: {manifest.get('manifest_version')!r}"
         )
+    shared = manifest.get("shared")
+    if not isinstance(shared, dict):
+        raise SyncError("manifest.shared must be an object")
     providers = manifest.get("providers")
     if not isinstance(providers, dict):
         raise SyncError("manifest.providers must be an object")
+    shared_agents_md = shared.get(KIND_AGENTS_MD)
+    if shared_agents_md is not None:
+        _validate_agents_md_section(shared_agents_md, "shared.agents_md")
     base_dir = path.parent.resolve()
     for provider_name, spec in providers.items():
         if not isinstance(spec, dict):
@@ -214,16 +223,7 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
                 raise SyncError(f"providers.{provider_name}.mcp.remove must be an array of strings")
         agents_md = spec.get("agents_md")
         if agents_md is not None:
-            if not isinstance(agents_md, dict):
-                raise SyncError(f"providers.{provider_name}.agents_md must be an object")
-            content = agents_md.get("content")
-            if "content" not in agents_md and agents_md.get("remove") is not True:
-                raise SyncError(
-                    f"providers.{provider_name}.agents_md only supports content "
-                    f'or {{"remove": true}}'
-                )
-            if "content" in agents_md and not isinstance(content, str):
-                raise SyncError(f"providers.{provider_name}.agents_md.content must be a string")
+            _validate_agents_md_section(agents_md, f"providers.{provider_name}.agents_md")
         for kind in (KIND_SKILLS,):
             section = spec.get(kind)
             if section is None:
@@ -260,6 +260,17 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
                     f"providers.{provider_name}.{kind}.remove must be an array of strings"
                 )
     return manifest, base_dir
+
+
+def _validate_agents_md_section(section: object, field: str) -> None:
+    """Validate one shared or provider AGENTS.md manifest section."""
+    if not isinstance(section, dict):
+        raise SyncError(f"{field} must be an object")
+    content = section.get("content")
+    if "content" not in section and section.get("remove") is not True:
+        raise SyncError(f'{field} only supports content or {{"remove": true}}')
+    if "content" in section and not isinstance(content, str):
+        raise SyncError(f"{field}.content must be a string")
 
 
 # ---- 三家 MCP 格式翻译器（统一条目 → 各家原生条目）----
@@ -670,9 +681,9 @@ def run_sync(
 ) -> tuple[dict, bool]:
     """执行一轮同步，返回 (结果 JSON 外层结构, 是否有目标失败)。
 
-    结果结构见 §4.3（baton_version / generated_at / dry_run / providers）。
-    provider_filter 限定本轮范围（--provider，可多次）；home 是布局表路径中
-    ~ 的展开基准（缺省真实 $HOME，测试与隔离用）。同一解析后绝对路径被多个
+    结果结构见 §4.3（baton_version / generated_at / dry_run / shared / providers）。
+    provider_filter 只限定 provider 目标（--provider，可多次），不跳过共享目标；
+    home 是布局表路径中 ~ 的展开基准（缺省真实 $HOME，测试与隔离用）。同一解析后绝对路径被多个
     provider 声明时，物理操作只做一次，结果同时归到各 provider 名下。
     """
     if provider_filter:
@@ -680,6 +691,32 @@ def run_sync(
         if unknown:
             raise SyncError(f"--provider not in the layout table: {', '.join(unknown)}")
     expand = _make_expand(home)
+
+    shared_section = manifest.get("shared", {}).get(KIND_AGENTS_MD)
+    shared_path = expand(SHARED_AGENTS_MD_TARGET.path)
+    shared_result: dict | None = None
+    any_failed = False
+    if shared_section:
+        try:
+            action, detail = _execute_whole_file(shared_path, shared_section, dry_run)
+        except TargetFailed as exc:
+            action, detail = "failed", exc.detail
+        except OSError as exc:
+            action, detail = "failed", f"write failed: {exc}"
+        shared_ok = action != "failed"
+        shared_result = {
+            "ok": shared_ok,
+            "targets": [
+                {
+                    "kind": KIND_AGENTS_MD,
+                    "path": str(shared_path),
+                    "action": action,
+                    "detail": detail,
+                }
+            ],
+            "error": None,
+        }
+        any_failed = not shared_ok
 
     manifest_providers = manifest.get("providers", {})
     if provider_filter:
@@ -747,7 +784,6 @@ def run_sync(
 
     # 组装逐 provider 结果（每个 provider 恒报满四类目标）
     providers_result: list[dict] = []
-    any_failed = False
     for name in names:
         layout = CONFIG_LAYOUTS.get(name)
         if layout is None:
@@ -807,6 +843,7 @@ def run_sync(
         "baton_version": __version__,
         "generated_at": now_local_ts(),
         "dry_run": dry_run,
+        "shared": shared_result,
         "providers": providers_result,
     }
     return result, any_failed
@@ -817,6 +854,12 @@ def render_sync_human(result: dict) -> str:
     lines: list[str] = []
     if result["dry_run"]:
         lines.append("(dry-run preview, nothing written)")
+    shared = result.get("shared")
+    if isinstance(shared, dict):
+        lines.append("== shared ==")
+        for target in shared["targets"]:
+            suffix = f" ({target['detail']})" if target["detail"] else ""
+            lines.append(f"  {target['kind']:<10} {target['action']:<10} {target['path']}{suffix}")
     for provider in result["providers"]:
         head = f"== provider: {provider['provider']}"
         if not provider["ok"]:

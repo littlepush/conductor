@@ -1,13 +1,13 @@
 """扩展配置的同步编排（设计文档 §4.5 provisioning.py）。
 
-职责边界：podium 负责「该写什么」（统一模型、拼接、分发范围过滤、删除差集），
+职责边界：podium 负责「该写什么」（统一模型、目标分离、分发范围过滤、删除差集），
 baton 负责「怎么写」（路径、格式翻译、备份与原子写，见 baton/docs/provisioning.md）。
 
 一轮同步（_run_once）：
 1. 取布局：经 MetadataService（缓存 TTL 300s）读各 provider 的 config_layout，
    得到「每家支持哪些维度」；metadata 采集整体失败 → 本轮 status=failed
    （metadata_failed / metadata_unavailable 语义，message 说明无法确定分发布局）；
-2. 计算 manifest（compute_manifest 纯函数）：AGENTS.md 拼接、MCP 的覆盖机制
+2. 计算 manifest（compute_manifest 纯函数）：AGENTS.md 独立目标、MCP 的覆盖机制
    （有覆盖用覆盖，否则用 base）、skills 单一清单、ledger 差集 remove、
    未知 provider 名忽略 + warning、有效范围为空的条目跳过 + warning、
    空配置零目标（全新安装零写入）；
@@ -56,22 +56,15 @@ KIND_AGENTS_MD = "agents_md"
 KIND_MCP = "mcp"
 KIND_SKILLS = "skills"
 
+_SHARED_AGENTS_MD_PROVIDER = "global"
+_SHARED_AGENTS_MD_LEDGER_NAME = "shared-file"
+_PROVIDER_AGENTS_MD_LEDGER_NAME = "provider-section"
+
 # 目标成功（记账）的 action 取值；failed 不记账，skipped 表示键缺席（也不记账）
 _LEDGER_ACTIONS = ("written", "unchanged", "removed")
 
 
 # ---- manifest 计算（纯函数，不碰 IO）----
-
-
-def compose_agents_md(global_text: str, diff_text: str) -> str:
-    """AGENTS.md 全文合成（§4.2 拼接规则，精确到空行）。
-
-    两段都非空 → 全局段 + 一个空行 + 差异段；仅一方非空 → 该方原文（不产生
-    前导 / 尾随空行）；两方皆空 → 空串（调用方据此决定不产出键或产清理指令）。
-    """
-    if global_text and diff_text:
-        return f"{global_text}\n\n{diff_text}"
-    return global_text or diff_text
 
 
 def compute_manifest(
@@ -96,6 +89,7 @@ def compute_manifest(
     全部为空时 providers 为空 dict（baton 零写入，全新安装零副作用）。
     """
     warnings: list[str] = []
+    shared_manifest: dict[str, dict] = {}
     providers_manifest: dict[str, dict] = {}
 
     def support(dim: str) -> list[str]:
@@ -111,16 +105,25 @@ def compute_manifest(
     for row in ledger:
         known_ledger.setdefault((row["provider"], row["kind"]), set()).add(row["name"])
 
-    # ---- AGENTS.md：拼接规则 + 清理指令 ----
+    # ---- AGENTS.md: shared content and provider sections are separate targets ----
     sections = {row["provider"]: row["content"] for row in agents_sections}
     global_text = sections.get("global", "")
+    shared_managed = _SHARED_AGENTS_MD_LEDGER_NAME in known_ledger.get(
+        (_SHARED_AGENTS_MD_PROVIDER, KIND_AGENTS_MD), set()
+    )
+    if global_text:
+        shared_manifest[KIND_AGENTS_MD] = {"content": global_text}
+    elif shared_managed:
+        shared_manifest[KIND_AGENTS_MD] = {"remove": True}
+
     for provider in agents_md_support:
-        full_text = compose_agents_md(global_text, sections.get(provider, ""))
-        if full_text:
-            providers_manifest.setdefault(provider, {})[KIND_AGENTS_MD] = {"content": full_text}
-        elif "file" in known_ledger.get((provider, KIND_AGENTS_MD), set()):
-            # 全文为空且曾管理过该家指令文件 → 清理残留文件（没有 ledger 行就
-            # 从未管理过，不碰文件）
+        provider_text = sections.get(provider, "")
+        provider_managed = _PROVIDER_AGENTS_MD_LEDGER_NAME in known_ledger.get(
+            (provider, KIND_AGENTS_MD), set()
+        )
+        if provider_text:
+            providers_manifest.setdefault(provider, {})[KIND_AGENTS_MD] = {"content": provider_text}
+        elif provider_managed:
             providers_manifest.setdefault(provider, {})[KIND_AGENTS_MD] = {"remove": True}
 
     # ---- MCP：覆盖机制的有效范围与最终值 ----
@@ -173,8 +176,9 @@ def compute_manifest(
             }
 
     return {
-        "manifest_version": 1,
+        "manifest_version": 2,
         "generated_at": now_ts(),
+        "shared": shared_manifest,
         "providers": providers_manifest,
     }, warnings
 
@@ -397,7 +401,12 @@ class ProvisioningService:
         envelope = None
         try:
             parsed = json.loads(stdout.decode("utf-8", errors="replace"))
-            if isinstance(parsed, dict) and isinstance(parsed.get("providers"), list):
+            if (
+                isinstance(parsed, dict)
+                and isinstance(parsed.get("providers"), list)
+                and (isinstance(parsed.get("shared"), dict) or parsed.get("shared") is None)
+                and "shared" in parsed
+            ):
                 envelope = parsed
         except json.JSONDecodeError:
             envelope = None
@@ -420,7 +429,7 @@ class ProvisioningService:
             return []
         section = spec[kind]
         if kind == KIND_AGENTS_MD:
-            return ["file"] if "content" in section else []
+            return [_PROVIDER_AGENTS_MD_LEDGER_NAME] if "content" in section else []
         if kind == KIND_MCP:
             return [entry.get("name", "") for entry in section.get("entries", [])]
         return [item.get("name", "") for item in section.get("items", [])]
@@ -434,11 +443,30 @@ class ProvisioningService:
         failed 的 kind 本轮不动（下一轮自动恢复一致）。
         """
         providers = envelope.get("providers", [])
-        if not providers:
+        shared = envelope.get("shared")
+        if not providers and not isinstance(shared, dict):
             # 空 manifest（清单全空）：baton 零写入，本轮无事可做 = success
             return "success"
         all_ok = True
         any_ok = False
+        if isinstance(shared, dict):
+            shared_ok = bool(shared.get("ok"))
+            all_ok = all_ok and shared_ok
+            any_ok = any_ok or shared_ok
+            for target in shared.get("targets", []):
+                if (
+                    target.get("kind") != KIND_AGENTS_MD
+                    or target.get("action") not in _LEDGER_ACTIONS
+                ):
+                    continue
+                section = manifest.get("shared", {}).get(KIND_AGENTS_MD, {})
+                names = [_SHARED_AGENTS_MD_LEDGER_NAME] if "content" in section else []
+                await self._store.ledger_align(
+                    _SHARED_AGENTS_MD_PROVIDER,
+                    KIND_AGENTS_MD,
+                    names,
+                    started_at,
+                )
         for entry in providers:
             provider = entry.get("provider")
             ok = bool(entry.get("ok"))

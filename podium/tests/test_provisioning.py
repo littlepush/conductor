@@ -4,12 +4,12 @@ metadata 采集用注入桩（固定信封，含各 provider 的 config_layout�
 用 fake_sync_baton.py 替身（读 manifest 生成结果信封，FAKE_SYNC_* 环境变量控制
 失败 / 在途 / unchanged）。覆盖：
 
-- manifest 计算纯函数：AGENTS.md 精确拼接（空段不产生空行）、覆盖机制的有效
-  范围与最终值（同一服务器三家各收各的值）、未知 provider 名忽略 + warning、
+- manifest 计算纯函数：AGENTS.md 公共目标与 provider 目标分离、覆盖机制的
+  有效范围与最终值（同一服务器三家各收各的值）、未知 provider 名忽略 + warning、
   零有效范围警告、enabled=false 豁免、ledger 差集 remove、空配置零目标；
 - 自动触发链路（写 → schedule → 轮次完成 → sync_runs / ledger / fake 收到的
   manifest 正确）；
-- AGENTS.md 清理指令（全文为空 + ledger 有行 → remove:true → 成功后删行）；
+- AGENTS.md 清理指令（版本 2 目标已管理且内容为空 → remove:true → 成功后删行）；
 - 在途二次触发合并为一轮 + 待重跑；
 - 单 kind 失败 → status=partial + 该 kind ledger 不动 + 下一轮自动恢复一致；
 - metadata 采集失败 → 本轮 failed；
@@ -34,7 +34,6 @@ from podium.provisioning import (
     KIND_AGENTS_MD,
     KIND_MCP,
     ProvisioningService,
-    compose_agents_md,
     compute_manifest,
 )
 from podium.store import Store
@@ -136,14 +135,7 @@ def fake_sync_wrapper(tmp_path: Path, monkeypatch) -> str:
     return str(wrapper)
 
 
-# ---- compose / compute 纯函数 ----
-
-
-def test_compose_agents_md_rules():
-    assert compose_agents_md("全局", "差异") == "全局\n\n差异"
-    assert compose_agents_md("全局", "") == "全局"
-    assert compose_agents_md("", "差异") == "差异"
-    assert compose_agents_md("", "") == ""
+# ---- compute 纯函数 ----
 
 
 def test_compute_manifest_override_scope_and_values():
@@ -202,9 +194,10 @@ def test_compute_manifest_override_scope_and_values():
     assert providers["kimi"]["skills"]["items"] == [
         {"name": "glab-cli", "source": "skills/glab-cli/"}
     ]
-    # AGENTS.md：全局段非空、无差异段 → 全文 = 全局段原文
-    assert providers["opencode"]["agents_md"] == {"content": "全局段"}
-    assert providers["kimi"]["agents_md"] == {"content": "全局段"}
+    # AGENTS.md：全局段只进入共享目标，不生成 provider 目标
+    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
+    assert "agents_md" not in providers["opencode"]
+    assert "agents_md" not in providers["kimi"]
 
 
 def test_compute_manifest_unknown_provider_and_zero_scope():
@@ -229,7 +222,7 @@ def test_compute_manifest_unknown_provider_and_zero_scope():
         assert "mcp" not in spec
 
 
-def test_compute_manifest_agents_md_compose_and_cleanup():
+def test_compute_manifest_separates_shared_and_provider_agents_md():
     manifest, _ = compute_manifest(
         layouts=LAYOUTS,
         mcp_servers=[],
@@ -240,26 +233,58 @@ def test_compute_manifest_agents_md_compose_and_cleanup():
         skills=[],
         ledger=[],
     )
-    assert manifest["providers"]["opencode"]["agents_md"] == {
-        "content": "全局段\n\nopencode 差异段"
-    }
-    assert manifest["providers"]["kimi"]["agents_md"] == {"content": "全局段"}
-    # 全局段非空时所有支持该维度的家都收到全文（zcode 无差段 = 全局段原文）
-    assert manifest["providers"]["zcode"]["agents_md"] == {"content": "全局段"}
+    assert manifest["manifest_version"] == 2
+    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
+    assert manifest["providers"]["opencode"]["agents_md"] == {"content": "opencode 差异段"}
+    assert "kimi" not in manifest["providers"]
+    assert "zcode" not in manifest["providers"]
 
 
-def test_compute_manifest_agents_md_cleanup_when_empty_and_managed():
-    """只配过差段、随后清空（全局段也为空）+ ledger 有行 → 清理残留文件。"""
+def test_compute_manifest_agents_md_cleanup_when_new_target_was_managed():
+    """A removed provider section cleans only a target managed by the new contract."""
     manifest, _ = compute_manifest(
         layouts=LAYOUTS,
         mcp_servers=[],
         agents_sections=[],  # 全部清空
         skills=[],
-        ledger=[{"provider": "zcode", "kind": "agents_md", "name": "file"}],
+        ledger=[
+            {"provider": "zcode", "kind": "agents_md", "name": "provider-section"},
+            {"provider": "global", "kind": "agents_md", "name": "shared-file"},
+        ],
     )
-    # zcode：全文为空 + ledger 有行 → 清理指令；kimi 无任何目标 → 整家缺席
+    assert manifest["shared"]["agents_md"] == {"remove": True}
     assert manifest["providers"]["zcode"]["agents_md"] == {"remove": True}
     assert "kimi" not in manifest["providers"]
+
+
+def test_compute_manifest_shared_cleanup_keeps_provider_content_separate():
+    manifest, _ = compute_manifest(
+        layouts=LAYOUTS,
+        mcp_servers=[],
+        agents_sections=[{"provider": "opencode", "content": "opencode section"}],
+        skills=[],
+        ledger=[{"provider": "global", "kind": "agents_md", "name": "shared-file"}],
+    )
+
+    assert manifest["shared"]["agents_md"] == {"remove": True}
+    assert manifest["providers"]["opencode"]["agents_md"] == {"content": "opencode section"}
+
+
+def test_compute_manifest_ignores_old_agents_md_ledger_rows():
+    manifest, _ = compute_manifest(
+        layouts=LAYOUTS,
+        mcp_servers=[],
+        agents_sections=[{"provider": "global", "content": "全局段"}],
+        skills=[],
+        ledger=[
+            {"provider": "opencode", "kind": "agents_md", "name": "file"},
+            {"provider": "kimi", "kind": "agents_md", "name": "file"},
+            {"provider": "zcode", "kind": "agents_md", "name": "file"},
+        ],
+    )
+
+    assert manifest["shared"]["agents_md"] == {"content": "全局段"}
+    assert manifest["providers"] == {}
 
 
 def test_compute_manifest_empty_lists_zero_targets():
@@ -267,6 +292,7 @@ def test_compute_manifest_empty_lists_zero_targets():
         layouts=LAYOUTS, mcp_servers=[], agents_sections=[], skills=[], ledger=[]
     )
     assert warnings == []
+    assert manifest["shared"] == {}
     assert manifest["providers"] == {}  # 全新安装零写入
 
 
@@ -302,7 +328,8 @@ async def test_auto_round_end_to_end(tmp_path, fake_sync_wrapper, monkeypatch):
     assert service.last_error is None
 
     received = json.loads(manifest_out.read_text(encoding="utf-8"))
-    assert received["manifest_version"] == 1
+    assert received["manifest_version"] == 2
+    assert received["shared"]["agents_md"] == {"content": "全局指令"}
     assert "penpot" not in json.dumps(received["providers"]["kimi"])  # 只有覆盖键名下的家收到
     assert received["providers"]["opencode"]["mcp"]["entries"][0]["url"].endswith("userToken=oc")
     assert received["providers"]["opencode"]["skills"]["items"][0]["name"] == "glab-cli"
@@ -310,10 +337,11 @@ async def test_auto_round_end_to_end(tmp_path, fake_sync_wrapper, monkeypatch):
     row = await store.get_sync_run(run_id)
     assert row["status"] == "success" and row["trigger"] == "auto"
     assert row["result"]["providers"][0]["ok"] is True
-    # ledger 记账：mcp 对齐 entries 名单；skills 对齐 skills 名单；agents_md 有目标成功 → file 行
+    # ledger 记账：mcp 对齐 entries 名单；skills 对齐 skills 名单；共享 AGENTS.md 单独登记
     assert await store.ledger_has_row("opencode", "mcp", "penpot")
     assert await store.ledger_has_row("kimi", "skills", "glab-cli")
-    assert await store.ledger_has_row("opencode", "agents_md", "file")
+    assert await store.ledger_has_row("global", "agents_md", "shared-file")
+    assert not await store.ledger_has_row("opencode", "agents_md", "file")
     # staging 目录已删
     assert list(extensions.staging_root.iterdir()) == []
     await db.close()
@@ -330,7 +358,7 @@ def _skill_zip(name: str) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_agents_md_cleanup_instruction_removes_ledger(
+async def test_provider_agents_md_cleanup_instruction_removes_new_ledger(
     tmp_path, fake_sync_wrapper, monkeypatch
 ):
     """全文为空 + ledger 有行 → manifest 产 remove:true → 成功后 ledger 行删除。"""
@@ -339,13 +367,27 @@ async def test_agents_md_cleanup_instruction_removes_ledger(
     )
     manifest_out = tmp_path / "received.json"
     monkeypatch.setenv("FAKE_SYNC_MANIFEST_OUT", str(manifest_out))
-    await store.ledger_align("zcode", KIND_AGENTS_MD, ["file"], now_ts())
+    await store.ledger_align("zcode", KIND_AGENTS_MD, ["provider-section"], now_ts())
     run_id, _ = service.schedule("auto")
     await service.wait_idle()
     received = json.loads(manifest_out.read_text(encoding="utf-8"))
     assert received["providers"]["zcode"]["agents_md"] == {"remove": True}
-    assert await store.ledger_has_row("zcode", KIND_AGENTS_MD, "file") is False
+    assert await store.ledger_has_row("zcode", KIND_AGENTS_MD, "provider-section") is False
     assert (await store.get_sync_run(run_id))["status"] == "success"
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_agents_md_failure_marks_run_failed(tmp_path, fake_sync_wrapper, monkeypatch):
+    store, _, service, db = await make_service(tmp_path, make_metadata_stub(), fake_sync_wrapper)
+    await store.upsert_agents_md_section("global", "shared rules", now_ts())
+    monkeypatch.setenv("FAKE_SYNC_FAIL_KIND", "shared.agents_md")
+
+    run_id, _ = service.schedule("auto")
+    await service.wait_idle()
+
+    assert (await store.get_sync_run(run_id))["status"] == "failed"
+    assert not await store.ledger_has_row("global", KIND_AGENTS_MD, "shared-file")
     await db.close()
 
 
@@ -384,17 +426,20 @@ async def test_partial_kind_failure_keeps_ledger_then_recovers(
         enabled=True,
         ts=ts,
     )
-    await store.upsert_agents_md_section("global", "全局段", ts)  # kimi / zcode 的成功目标
-    # 第一轮：注入 opencode.mcp 失败（kimi / zcode 的 agents_md 照常成功）
+    await store.upsert_agents_md_section("global", "全局段", ts)
+    await store.upsert_agents_md_section("opencode", "opencode 差异段", ts)
+    await store.ledger_align("opencode", KIND_AGENTS_MD, ["file"], ts)
+    # 第一轮：注入 opencode.mcp 失败；共享目标与 opencode 差异段仍成功
     monkeypatch.setenv("FAKE_SYNC_FAIL_KIND", "opencode.mcp")
-    await store.ledger_align("opencode", "agents_md", ["file"], ts)  # 预置 ledger 行验证不被误删
     run_id, _ = service.schedule("auto")
     await service.wait_idle()
     row = await store.get_sync_run(run_id)
     assert row["status"] == "partial"
     # 失败的 kind 本轮不动 ledger（无 mcp 行）；成功的 kind 正常记账
     assert not await store.ledger_has_row("opencode", KIND_MCP, "penpot")
-    assert await store.ledger_has_row("opencode", KIND_AGENTS_MD, "file")
+    assert await store.ledger_has_row("global", KIND_AGENTS_MD, "shared-file")
+    assert await store.ledger_has_row("opencode", KIND_AGENTS_MD, "provider-section")
+    assert not await store.ledger_has_row("opencode", KIND_AGENTS_MD, "file")
     # 第二轮（无注入）：全量 entries 重算后自动恢复一致
     monkeypatch.setenv("FAKE_SYNC_FAIL_KIND", "")
     run_id2, _ = service.schedule("auto")

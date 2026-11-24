@@ -26,6 +26,7 @@ from baton.provision import (
     KIND_AGENTS_MD,
     KIND_MCP,
     KIND_SKILLS,
+    SHARED_AGENTS_MD_TARGET,
     SyncError,
     config_layout_json,
     load_manifest,
@@ -49,10 +50,11 @@ def write_file(path: Path, text: str) -> Path:
     return path
 
 
-def manifest_dict(**providers) -> dict:
+def manifest_dict(*, shared: dict | None = None, **providers) -> dict:
     return {
-        "manifest_version": 1,
+        "manifest_version": 2,
         "generated_at": "2026-11-06T10:00:00+08:00",
+        "shared": shared or {},
         "providers": providers,
     }
 
@@ -63,10 +65,16 @@ def target_of(result: dict, provider: str, kind: str) -> dict:
     return next(t for t in entry["targets"] if t["kind"] == kind)
 
 
+def shared_target_of(result: dict) -> dict:
+    """Return the shared AGENTS.md target result."""
+    return result["shared"]["targets"][0]
+
+
 # ---- 布局表与 config_layout ----
 
 
 def test_config_layout_json_shape():
+    assert SHARED_AGENTS_MD_TARGET.path == "~/.agents/AGENTS.md"
     op = config_layout_json("opencode")
     assert op["agents_md"]["path"] == "~/.config/opencode/AGENTS.md"
     assert op["agents_md"]["write_mode"] == "whole-file"
@@ -147,6 +155,84 @@ def test_strip_jsonc_keeps_urls_inside_strings():
 
 
 # ---- whole-file ----
+
+
+def test_shared_agents_md_write_preserves_provider_files(tmp_path):
+    home = make_home(tmp_path)
+    shared_target = home / ".agents/AGENTS.md"
+    provider_targets = [
+        write_file(home / ".config/opencode/AGENTS.md", "opencode local"),
+        write_file(home / ".kimi-code/AGENTS.md", "kimi local"),
+        write_file(home / ".zcode/AGENTS.md", "zcode local"),
+    ]
+
+    result, failed = run_sync(
+        manifest_dict(shared={"agents_md": {"content": "shared rules"}}),
+        tmp_path,
+        home=str(home),
+    )
+
+    assert not failed
+    assert shared_target.read_text(encoding="utf-8") == "shared rules"
+    assert shared_target_of(result)["action"] == "written"
+    assert [path.read_text(encoding="utf-8") for path in provider_targets] == [
+        "opencode local",
+        "kimi local",
+        "zcode local",
+    ]
+
+
+def test_shared_agents_md_is_not_limited_by_provider_filter(tmp_path):
+    home = make_home(tmp_path)
+    result, failed = run_sync(
+        manifest_dict(
+            shared={"agents_md": {"content": "shared rules"}},
+            opencode={"agents_md": {"content": "opencode section"}},
+            kimi={"agents_md": {"content": "kimi section"}},
+        ),
+        tmp_path,
+        provider_filter=["kimi"],
+        home=str(home),
+    )
+
+    assert not failed
+    assert shared_target_of(result)["action"] == "written"
+    assert (home / ".agents/AGENTS.md").read_text(encoding="utf-8") == "shared rules"
+    assert not (home / ".config/opencode/AGENTS.md").exists()
+    assert (home / ".kimi-code/AGENTS.md").read_text(encoding="utf-8") == "kimi section"
+
+
+def test_shared_agents_md_failure_is_reported(tmp_path):
+    home = make_home(tmp_path)
+    write_file(home / ".agents", "blocks shared directory")
+
+    result, failed = run_sync(
+        manifest_dict(shared={"agents_md": {"content": "shared rules"}}),
+        tmp_path,
+        home=str(home),
+    )
+
+    assert failed
+    assert result["providers"] == []
+    assert result["shared"]["ok"] is False
+    assert shared_target_of(result)["action"] == "failed"
+
+
+def test_shared_agents_md_remove_preserves_provider_files(tmp_path):
+    home = make_home(tmp_path)
+    shared_target = write_file(home / ".agents/AGENTS.md", "shared rules")
+    provider_target = write_file(home / ".config/opencode/AGENTS.md", "opencode local")
+
+    result, failed = run_sync(
+        manifest_dict(shared={"agents_md": {"remove": True}}),
+        tmp_path,
+        home=str(home),
+    )
+
+    assert not failed
+    assert not shared_target.exists()
+    assert shared_target_of(result)["action"] == "removed"
+    assert provider_target.read_text(encoding="utf-8") == "opencode local"
 
 
 def test_whole_file_write_and_unchanged(tmp_path):
@@ -476,9 +562,18 @@ def test_load_manifest_rejects_bad_shapes(tmp_path):
     with pytest.raises(SyncError):
         load_manifest(str(tmp_path / "none.json"))
     bad_version = tmp_path / "v.json"
-    bad_version.write_text(json.dumps({"manifest_version": 2, "providers": {}}), encoding="utf-8")
+    bad_version.write_text(
+        json.dumps({"manifest_version": 1, "shared": {}, "providers": {}}),
+        encoding="utf-8",
+    )
     with pytest.raises(SyncError):
         load_manifest(str(bad_version))
+    missing_shared = tmp_path / "missing-shared.json"
+    missing_shared.write_text(
+        json.dumps({"manifest_version": 2, "providers": {}}), encoding="utf-8"
+    )
+    with pytest.raises(SyncError):
+        load_manifest(str(missing_shared))
     bad_source = tmp_path / "s.json"
     bad_source.write_text(
         json.dumps(
@@ -509,14 +604,16 @@ def test_cli_sync_dry_run_writes_nothing(tmp_path, capsys):
     path = write_manifest(
         tmp_path,
         manifest_dict(
+            shared={"agents_md": {"content": "shared rules"}},
             opencode={
                 "agents_md": {"content": "新全文"},
                 "skills": {"items": [{"name": "glab-cli", "source": "skills/glab-cli/"}]},
-            }
+            },
         ),
     )
     code = main(["sync", "--manifest", path, "--home", str(home), "--dry-run"])
     assert code == 0
+    assert not (home / ".agents/AGENTS.md").exists()
     assert not (home / ".config/opencode/AGENTS.md").exists()
     assert not (home / ".agents/skills/glab-cli").exists()
     out = capsys.readouterr().out
@@ -530,6 +627,7 @@ def test_cli_sync_json_shape_and_exit_codes(tmp_path, capsys):
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["dry_run"] is False
+    assert payload["shared"] is None
     (provider,) = payload["providers"]
     assert provider["provider"] == "kimi" and provider["ok"] is True
     kinds = {t["kind"] for t in provider["targets"]}
@@ -596,6 +694,7 @@ def test_cli_sync_provider_filter_limits_scope(tmp_path, capsys):
     path = write_manifest(
         tmp_path,
         manifest_dict(
+            shared={"agents_md": {"content": "shared rules"}},
             opencode={"agents_md": {"content": "opencode 全文"}},
             kimi={"agents_md": {"content": "kimi 全文"}},
         ),
@@ -605,6 +704,7 @@ def test_cli_sync_provider_filter_limits_scope(tmp_path, capsys):
     payload = json.loads(capsys.readouterr().out)
     names = [p["provider"] for p in payload["providers"]]
     assert names == ["kimi"]
+    assert (home / ".agents/AGENTS.md").read_text(encoding="utf-8") == "shared rules"
     assert not (home / ".config/opencode/AGENTS.md").exists()
     assert (home / ".kimi-code/AGENTS.md").read_text(encoding="utf-8") == "kimi 全文"
 
@@ -612,9 +712,15 @@ def test_cli_sync_provider_filter_limits_scope(tmp_path, capsys):
 def test_render_sync_human_lines(tmp_path):
     home = make_home(tmp_path)
     result, _ = run_sync(
-        manifest_dict(opencode={"agents_md": {"content": "全文"}}), tmp_path, home=str(home)
+        manifest_dict(
+            shared={"agents_md": {"content": "shared"}},
+            opencode={"agents_md": {"content": "全文"}},
+        ),
+        tmp_path,
+        home=str(home),
     )
     text = render_sync_human(result)
+    assert "== shared ==" in text
     assert "== provider: opencode ==" in text
     assert "agents_md" in text and "written" in text
 

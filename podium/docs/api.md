@@ -2277,20 +2277,23 @@ PATCH 语义：只更新出现的字段；`base` 可单独更新、`overrides` *
 
 ## 18. AGENTS.md 段落
 
-全局段（`global`）+ 每 provider 差异段，值 = markdown 文本；拼接规则（同步时
-podium 拼好全文，baton 收到的恒为最终全文）：
+全局段（`global`）和每个 provider 的内容分别保存为 markdown 文本，生成
+manifest 时保持为独立目标：
 
-- 两段都非空 → 全文 = 全局段 + **一个空行** + 差异段；
-- 仅一方非空 → 全文 = 该方原文（不产生前导 / 尾随空行）；
-- 两方皆空 → 不产出该 provider 的目标；若该家曾由 podium 管理（provision_ledger
-  有 `agents_md` 行），产出**清理指令**删除残留文件（`{"remove": true}`）。
+- 全局段进入 `shared.agents_md`，Baton 固定写入 `$HOME/.agents/AGENTS.md`；
+- provider 内容只进入 `providers.<name>.agents_md`，Baton 写入该 provider
+  布局声明的 AGENTS.md；公共内容不会复制或合并到这些文件；
+- 没有配置 provider 内容时，不生成该 provider 的写入或删除目标，现有文件
+  保持不变；版本 1 产生的 `provision_ledger` 记录也不会触发删除；
+- 版本 2 已成功管理的公共文件或 provider 文件，在对应数据库记录被清空或删除
+  后生成 `{"remove": true}`，成功删除后清除相应登记。
 
 | 端点 | 说明 |
 | --- | --- |
 | `GET /api/agents-md` | `{"global": {content, updated_at}, "providers": {opencode: {…}}}`（差段只列已配置的） |
 | `PUT /api/agents-md/global` | body `{content}`，整段替换 → 200 |
 | `PUT /api/agents-md/{provider}` | body `{content}`，差异段（provider 名形态 `[a-z][a-z0-9_-]{0,31}`） |
-| `DELETE /api/agents-md/{provider}` | 删除差异段 → 204；全局段为空且该家有 ledger 行时，下一轮同步产出清理指令删除该家指令文件（删前备份 `.conductor-bak`） |
+| `DELETE /api/agents-md/{provider}` | 删除指定内容 → 204；`global` 对应共享文件，其他名字对应 provider 文件；若目标已按版本 2 成功管理，下一轮同步生成删除指令（删前备份 `.conductor-bak`），否则保持原文件 |
 
 错误：400 `bad_request`（provider 名形态 / content 非字符串）、404（删除未配置
 的差异段）。写成功后自动触发同步（§21）。

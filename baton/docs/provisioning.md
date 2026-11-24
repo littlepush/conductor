@@ -2,7 +2,7 @@
 
 这个文件是 baton 扩展配置同步的权威规范：布局表、manifest 契约、`baton sync`
 命令形态、三种写入方式的精确语义、结果契约与工程细节。podium 负责「该写什么」
-（统一模型、拼接、分发范围过滤、删除差集，见 podium/docs/api.md §21），
+（统一模型、目标分离、分发范围过滤、删除差集，见 podium/docs/api.md §21），
 baton 负责「怎么写」（路径、格式翻译、合并语义、备份与原子写）。
 
 背景：podium 统一存储 MCP 服务器 / AGENTS.md / skills 三类
@@ -29,6 +29,9 @@ dir-overlay = 目录对齐**。
 
 说明：
 
+- 公共 AGENTS.md 不属于任何 provider 布局。manifest 的 `shared.agents_md`
+  固定写入 `~/.agents/AGENTS.md`。表内三条 AGENTS.md 路径只接收对应
+  provider 的内容。
 - opencode 的 MCP 目标是 `opencode.jsonc`（JSONC）——2026-11-05 实测用户已
   删除 `opencode.json`，jsonc 为唯一生效文件（opencode v2.1.2 正常工作）。
 - 三家的 skills 目标是同一个跨工具共享目录 `~/.agents/skills/`（kimi 用户级
@@ -43,11 +46,14 @@ dir-overlay = 目录对齐**。
 
 ```json
 {
-  "manifest_version": 1,
+  "manifest_version": 2,
   "generated_at": "2026-11-06T10:00:00+08:00",
+  "shared": {
+    "agents_md": {"content": "…公共内容…"}
+  },
   "providers": {
     "opencode": {
-      "agents_md": {"content": "…最终全文…"},
+      "agents_md": {"content": "…opencode 内容…"},
       "mcp": {
         "entries": [
           {"name": "penpot", "type": "http", "url": "…该家最终值…", "headers": {}},
@@ -69,19 +75,21 @@ dir-overlay = 目录对齐**。
 - **条目是各 provider 的最终值**：覆盖机制（base + overrides）不进入 baton
   契约——差异化计算全在 podium（「有覆盖用覆盖，否则用 base」），baton 只做
   格式翻译，不感知覆盖机制。
+- `shared.agents_md` 只包含公共原文，固定写入 `~/.agents/AGENTS.md`；
+  `providers.<name>.agents_md` 只包含该 provider 的原文。baton 不合并两份文本。
 - 只包含「本轮有事可做」的 provider 与维度：某维度键缺席 = 不碰该类目标
   （含删除动作的清理指令出现时键才在）。这条规则保证全新安装（清单全空）
   零写入。
-- `agents_md` 的清理指令形态：`{"remove": true}`（全文为空且需清理残留文件
-  时出现，此时执行整文件重写的删除动作）。
+- `agents_md` 的清理指令形态是 `{"remove": true}`。Podium 只为版本 2
+  已成功管理的目标生成该指令；版本 1 留下的 provider 登记不会生成删除指令。
 - `mcp` / `skills` 的 `entries`（或 `items`）与 `remove` 均空时
   键必须省略（结构校验拒绝空键）。
 - skills 的 `source` 是相对 manifest 所在目录的相对路径（拒绝绝对
   路径与 `..` 越界）。
 - `providers` 内出现布局表未收录的名字 → 该 provider 结果 `ok=false`
   （error 说明未收录），退出码 4。
-- `manifest_version` 目前为 1；两个组件同仓发布，不做跨版本兼容承诺（与
-  metadata 契约同一策略）。
+- `manifest_version` 目前为 2；版本 1 会被拒绝，避免旧 Baton 忽略公共目标后
+  返回成功。两个组件同仓发布，不做跨版本兼容承诺（与 metadata 契约同一策略）。
 
 ### 统一 MCP 条目 → 各家原生格式（翻译器）
 
@@ -114,7 +122,7 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 | 参数 | 说明 |
 | --- | --- |
 | `--manifest` | 必传。同步材料文件路径；skills 包以 manifest 所在目录为基准解析相对路径 |
-| `--provider` | 限定本轮范围，可多次；值必须是布局表收录的名字（未收录 → 退出码 2）。manifest 里有而未指定的 provider 本轮不处理 |
+| `--provider` | 限定本轮的 provider 目标，可多次；值必须是布局表收录的名字（未收录 → 退出码 2）。公共目标始终处理，manifest 里有而未指定的 provider 本轮不处理 |
 | `--dry-run` | 计算全部动作但不写盘，结果结构与正式执行同构（action 取 `planned`） |
 | `--json` | 机器可读结果（§5）；默认人类可读（逐 provider 逐目标一行：路径 + 动作 + 说明） |
 | `--home` | 布局表路径中 `~` 的展开基准（缺省真实 `$HOME`；测试与隔离用） |
@@ -131,6 +139,8 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 
 ### 4.1 整文件重写（whole-file）——AGENTS.md
 
+- `shared.agents_md` 写入 `~/.agents/AGENTS.md`；provider 的 `agents_md` 写入
+  布局表中的对应路径。两类目标分别执行，不相互合并。
 - manifest 给 `{content}`：计算内容与现文件一致 → `unchanged`（零写入、
   零备份）；不一致 → 备份 + 原子重写 → `written`。
 - manifest 给 `{"remove": true}`：备份后删除目标文件 → `removed`；目标文件
@@ -181,6 +191,14 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
   "baton_version": "1.0.0",
   "generated_at": "2026-11-06T10:00:00+08:00",
   "dry_run": false,
+  "shared": {
+    "ok": true,
+    "targets": [
+      {"kind": "agents_md", "path": "/home/user/.agents/AGENTS.md",
+       "action": "written", "detail": ""}
+    ],
+    "error": null
+  },
   "providers": [
     {
       "provider": "opencode",
@@ -197,6 +215,8 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 }
 ```
 
+- manifest 没有公共目标时，`shared` 为 `null`；有公共目标时，`shared` 报告
+  `~/.agents/AGENTS.md` 的执行结果。公共目标失败会让退出码变为 4。
 - 每个 provider 恒报满三类目标：布局表不支持的维度与 manifest 无该类内容的
   维度都是 `skipped`（detail 区分「该 provider 不支持此维度」/「manifest
   本轮无该类内容」）。
