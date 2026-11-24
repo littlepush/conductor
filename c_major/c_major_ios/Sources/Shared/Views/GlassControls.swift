@@ -363,7 +363,6 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
                 segment(option)
             }
         }
-        .padding(3)
         .frame(minHeight: 44)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -388,11 +387,12 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
                 .foregroundStyle(
                     selected ? palette.color(.activeText) : palette.color(.secondaryText)
                 )
-                .frame(maxWidth: .infinity, minHeight: 38)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background {
                     if selected {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(palette.color(.selectedBackground))
+                            .padding(3)
                             .matchedGeometryEffect(id: "indicator", in: indicatorNamespace)
                     }
                 }

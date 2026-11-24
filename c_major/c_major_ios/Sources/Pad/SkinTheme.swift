@@ -237,7 +237,8 @@ struct SkinPalette: Equatable, Sendable {
     }
 
     private static let campusNightRoleHex: [CampusColorRole: String] = [
-        .contentBackground: "#17191B",
+        // Running-session boards override the older color-guide value.
+        .contentBackground: "#20272B",
         .navigationBackground: "#202225",
         .inspectorBackground: "#202224",
         .controlBackground: "#26292B",

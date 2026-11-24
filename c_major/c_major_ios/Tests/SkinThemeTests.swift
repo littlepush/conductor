@@ -66,6 +66,7 @@ final class SkinThemeTests: XCTestCase {
 
     func testCampusControlColorsMatchTheComponentBoards() {
         let night = SkinPalette(.graphite)
+        XCTAssertEqual(night.color(.contentBackground), SkinPalette.color(fromHex: "#20272B"))
         XCTAssertEqual(night.color(.controlBackground), SkinPalette.color(fromHex: "#26292B"))
         XCTAssertEqual(night.color(.fieldBackground), SkinPalette.color(fromHex: "#2A363B"))
         XCTAssertEqual(night.color(.selectedBackground), SkinPalette.color(fromHex: "#34383A"))

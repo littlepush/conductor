@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Native Campus typography. Prose uses the system interface family so
 /// Chinese and Latin text follow iOS metrics. Commands, paths, durations,
@@ -87,11 +88,46 @@ extension View {
 /// Campus text roles yet. Both methods now use native system fonts.
 enum NativeFont {
     static func body(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        scalableSystemFont(size: size, weight: weight, monospaced: false)
     }
 
     static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .monospaced)
+        scalableSystemFont(size: size, weight: weight, monospaced: true)
+    }
+
+    private static func scalableSystemFont(
+        size: CGFloat,
+        weight: Font.Weight,
+        monospaced: Bool
+    ) -> Font {
+        let uiFont: UIFont
+        if monospaced {
+            uiFont = .monospacedSystemFont(ofSize: size, weight: uiWeight(weight))
+        } else {
+            uiFont = .systemFont(ofSize: size, weight: uiWeight(weight))
+        }
+        return .custom(uiFont.fontName, size: size, relativeTo: relativeStyle(for: size))
+    }
+
+    private static func relativeStyle(for size: CGFloat) -> Font.TextStyle {
+        if size >= 20 { return .title2 }
+        if size >= 14 { return .body }
+        if size >= 12 { return .footnote }
+        return .caption2
+    }
+
+    private static func uiWeight(_ weight: Font.Weight) -> UIFont.Weight {
+        switch weight {
+        case .ultraLight: .ultraLight
+        case .thin: .thin
+        case .light: .light
+        case .medium: .medium
+        case .semibold: .semibold
+        case .bold: .bold
+        case .heavy: .heavy
+        case .black: .black
+        default: .regular
+        }
     }
 }
 
