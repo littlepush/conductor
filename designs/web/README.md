@@ -106,80 +106,34 @@
 | `C-Human_Banner-Declared_Verdict.png` | 760 × 167 | 人工枚举选择 |
 | `C-Additional_Input_Item.png` | 720 × 500 | 附加输入条目的首项、末项、缺省标题和保存错误状态 |
 
-## 原生 iPad 客户端的定稿来源（c_major_ios，2026-11 Glass 批次）
+## 原生 iPad 客户端的定稿来源（c_major_ios）
 
 原生 iPhone / iPad 客户端（`c_major/`，工程说明见
-[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）已按
-GitLab work item #290 完成整体重写。重写后 iPad 界面不再按本目录 S2 / S3 Web 画板
-对应实现：唯一设计文档是 `$HOME/.agents/plans/conductor-native-ios-design.md`，
-唯一视觉依据是 2026-11 本地导出的 Glass 定稿批次
-`$HOME/.agents/tmp/conductor-glass-tCUx5r1q/exports/` 中的 `ipad/` 30 张主界面、
-`settings/` 29 张设置与 `components/` 34 张组件。重写不安排 Penpot 源稿核对或
-重新导出，直接以这批 PNG 实现与验收。
+[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）的唯一设计文档是
+`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是仓库提交
+`38a6ed84` 中的
+[`designs/mobile/screens/campus/README.md`](../mobile/screens/campus/README.md)。旧 Glass 导出批次
+和本目录 S 系列都不用于原生客户端验收。S 系列仍是 Web 的实现与验收
+依据。
 
-### ipad/ 主界面 30 张
+Campus 索引中与 iPad 相关的分组如下：
 
-| 文件（`ipad/`，编号为文件名前缀） | 内容 |
-| --- | --- |
-| 01、02 | 三栏主界面：执行中（Graphite）、等待人工应答（Silver） |
-| 03、04 | 打开会话、新建会话 |
-| 05–09 | 文件抽屉：检查区、Markdown、源码、统一 diff、文件下载 |
-| 10 | 全局终端面板（终端是全局入口，放左栏底部） |
-| 11 | 左右栏都收起的专注形态 |
-| 12 | 人工应答 |
-| 13、14 | 队列管理、编辑排队指令 |
-| 15、30 | 消息操作菜单、消息操作菜单的服务商项 |
-| 16 | 窄窗口（Split View）切逐页导航的基准 |
-| 17、18 | 首次连接、会话重连 |
-| 19–25 | 新会话选项系列：模板、模板菜单、服务商、agent、思考、模型、工作目录 |
-| 26、27 | 全局搜索有 / 无结果 |
-| 28、29 | 新会话首轮、三个附件的输入区 |
+| 分组 | 数量 | 内容 |
+| --- | ---: | --- |
+| `ipad-workspace` | 117 | 1194 × 834 工作区、600 pt 窄窗口、文件、人工请求和实时检查区 |
+| `ipad-input-terminal` | 37 | 宽屏输入控件、队列就地展开、附件浮层、终端和进程切换 |
+| `ipad-settings` | 29 | iPad 设置的八个分类以及编辑、确认、错误和统计周期 |
+| `message-options` | 76 | 新建会话和会话内选项的共用控件、键盘与交互状态 |
+| `in-app-browser` | 100 | 并排与全屏网页、多页、收起、登录、失败与恢复 |
+| `design-system` | 86 | 品牌、控件、间距、键盘、焦点、动效和辅助功能 |
 
-新会话的五项选项与会话内选项共用同一组件（见 `components/` 32–34）。
-
-### settings/ 设置 29 张
-
-| 文件（`settings/`，编号为文件名前缀） | 内容 |
-| --- | --- |
-| 01、02 | 外观、自定义皮肤 |
-| 03–05 | 服务器列表、服务器连接、删除服务器 |
-| 06–15 | 模板：列表、编辑器模板级、新建模板、步骤 BASIC / IO / TRANSITION / ADVANCED、子步骤 BASIC、校验错误、删除模板 |
-| 16 | 服务商 |
-| 17–24 | 扩展：同步、AGENTS.md、MCP 列表、MCP HTTP / stdio 表单、Skills 列表、编辑技能 |
-| 25、26 | 存储、清理本机数据 |
-| 27、28 | 统计（7 天 / 30 天窗口） |
-| 29 | 关于 |
-
-设置区域：外观、自定义皮肤、服务器、模板、服务商、扩展、存储、统计、关于；
-右侧内容占满可用区域，不保留无用途空白。模板字段与静态规则以
-[`podium/docs/templates.md`](../../podium/docs/templates.md) 为准；模板接口与
-保存 / 删除冲突语义以 [`podium/docs/api.md`](../../podium/docs/api.md) §11
-为准。
-
-### components/ 组件 34 张
-
-| 文件（`components/`，编号为文件名前缀） | 内容 |
-| --- | --- |
-| 01–08 | iPhone 四组件（输入区、子代理分组行、用户输入、会话标题）Graphite / Silver 双外观 |
-| 09–18 | iPad 五组件（输入区、排队消息、turn 摘要、Markdown 输出、会话工具栏）Graphite / Silver 双外观 |
-| 19 | iPad 人工请求（Silver） |
-| 20–27 | 品牌图形、主按钮、文本框、等待状态，Graphite / Silver 双外观 |
-| 28、29 | 组件总览（Graphite / Silver） |
-| 30、31 | 回复 / 附件 / 文件状态、原生控件符号 |
-| 32–34 | 执行选项：选择字段、选项菜单、自动选择 |
-
-### 区域规则
-
-- 三栏：左会话栏、中央消息与输入、右任务 / 文件检查区；左右栏各自独立
-  收起与展开，终端是全局入口，放左下角。
-- 键盘出现时只有中央消息区缩小、输入区上移；右栏和设置各保持自己的
-  滚动位置。
-- 窄窗口按 `16 Split View` 切为逐页导航。
-- 应用内网页与 iPhone 使用同一网页容器。
-
-本目录画板仍是 Web 的实现与验收基线；原生 iPad 按上述 Glass 批次实现，不改
-这些画板，也不覆盖 Web 自身的规范。上一版按 S2 / S3 的「原生 iPad 画板
-对应」关系不再使用。
+每张图必须用分组、PNG 相对路径、画板 ID 和逻辑尺寸一起定位。
+组件示例在实际页面中验收，过程帧按各自操作分支验收，可独立导航的页面
+必须从应用正常入口进入并返回。2026-11-25 已比较
+`ipad-workspace/04-ipad/first-connection.png` 和
+`ipad-workspace/04-ipad/split-view-compact-ipad.png`，两张均仍有差异；其余
+115 张 `ipad-workspace` 图尚未比较。差异记录与再次检查条件见设计文档
+第 6 节。
 
 ## 使用规则
 

@@ -5,22 +5,23 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 终端的日常操作。一个 Universal Xcode 工程（单应用 target，同时支持 iPhone
 与 iPad），iPhone 逐页导航，iPad 三栏布局加完整设置。
 
-本客户端已按定稿设计完成整体重写（GitLab work item #290，阶段 1–6 已落地；
-#288 远程接入的账号与服务列表已接入（work item 288），真机整体验收尚未
-执行）。唯一设计文档是
+客户端的功能实现来自 GitLab work item #290 和 #288；按最新 Campus 定稿进行的
+界面与交互重做属于 work item #296，当前仍在验收。唯一设计文档是
 `$HOME/.agents/plans/conductor-native-ios-design.md`，设计调整只改该文件与
 对应 GitLab 任务；唯一视觉依据是仓库提交 `38a6ed84` 中登记的 Campus 定稿，
 见下文「页面对应关系」。
 
-## 重写状态
+## 实现与验收状态
+
+下列阶段 1–7 记录现有功能的实现历史，不表示最新 Campus 页面已通过视觉验收。
+2026-11-25 只比较了三张整页图，三张均仍有差异；其余 565 张尚未比较。
 
 - **为什么重写**：旧实现未达定稿标准（操作卡死不可用、界面与定稿错乱），
   且真机整体验收从未执行。本 README 此前声称的阶段进度与 279 项模拟器测试
   数描述的是重写前的代码，不是本次重写的验收结果。
-- **已完成：阶段 0（仓库说明）**——原生页面已按 Glass 批次 PNG 登记，直连
-  流程、远程预留、本机持久化位置、模板冲突处理与验证入口写入本文件，以及
-  `designs/mobile/README.md`、`designs/web/README.md` 与根 `README.md` 的
-  对应章节。
+- **已完成：文档来源更新**——Campus 索引登记 568 张 PNG 的路径、尺寸与
+  画板 ID；本文件、`designs/mobile/README.md`、`designs/web/README.md` 和
+  `designs/mobile/screens/campus/README.md` 统一使用该索引。
 - **已完成：阶段 1（连接与共享基础）**——连接记录带 `kind`（第一版只建
   `direct`，预留 `conductor`）；直连三步「测试并保存」覆盖无认证 / API
   Token / Basic；`baseURL` 按 kind 规范化，REST 与 WebSocket 拼接保留中转
@@ -105,10 +106,9 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   iPhone、iPad 与 iPad 窄窗口形态。加载失败、离线与证书错误显示重试与关闭，
   不绕过证书校验。模拟器测试覆盖页面追加 / 恢复 / 关闭、错误重试地址与
   浮动按钮位置约束；真机验收仍未执行。
-- **已完成：阶段 6（两端视觉与 iPad 设置）**——Graphite / Silver 成为定稿
-  基础外观（取色自定稿画板，首次使用 Graphite，服务器已删除的自定义皮肤
-  回退基础外观），调色板经环境注入两端全部共享视图，新版 Glass 控件统一
-  两端按钮尺寸与居中；iPad 设置按 `settings/` 画板逐项落地：外观卡与自定义
+- **已完成：阶段 6（旧版视觉与 iPad 设置功能）**——两个原有基础外观的
+  存储值继续保持兼容，现在的显示名称为 Campus 与 Campus Night；调色板经环境注入
+  两端共享视图。iPad 设置功能包括外观卡与自定义
   皮肤编辑（16 个色值）、服务器列表与就地连接表单（三步测试清单、删除
   确认）、服务商表、扩展（同步 / AGENTS.md / MCP / Skills）、Storage（本机
   占用按下文「本机持久化」的数据计算，与服务端统计分开标签）、统计（7 / 30 天
@@ -142,10 +142,9 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   登录会发送账号密码）；手工表单仍只建直连记录，conductor 服务地址只经
   服务列表写入。首屏连接表单新增「Sign in to Conductor」入口。模拟器
   测试覆盖账号存储、地址规则、前缀拼接与登录切换流程；真机验收仍未执行。
-- **进行中：阶段 8（文档和整体验收）**——仓库文档已按设计第 8 节演进表
-  同步（本变更，含本文件、`designs/mobile/README.md`、
-  `designs/web/README.md` 与根 `README.md`）；真机完整流程验收尚未执行，
-  完成后在本节登记结果。
+- **进行中：Campus 界面与交互验收（work item #296）**——已完成三张整页图的
+  首次比较，结果均为「有差异」；具体差异、再次检查条件和其余页面的
+  验收顺序见设计文档第 5、6 节。真机完整流程验收尚未执行。
 
 ## 页面对应关系
 
@@ -162,18 +161,23 @@ PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 
 | iPad 600 × 834 | `ipad-workspace/04-ipad/split-view-compact-ipad.png` |
 
 其余页面、过程状态和组件示例都按同一索引选择对应 PNG 与画板 ID。
+索引将 568 张图分为 102 张组件示例、47 张过程帧和 419 张可独立导航的
+页面。组件示例应在实际页面中验收；过程帧按各自操作分支验收；可独立导航
+的页面必须从应用正常入口进入并返回。
 
 硬性口径（与设计文档第 4 节一致）：
 
-- Graphite、Silver 两套外观；按钮用定稿的玻璃质感；铜橙色只用于主要操作，
-  不同时表示运行状态；Logo、图标随外观变化。
+- Campus、Campus Night 两套基础外观；实现中原有 `silver`、`graphite`
+  存储值只作为兼容标识。按钮、Logo、图标和状态色按对应 Campus 画板实现。
 - iPhone 无系统设置页，直连信息编辑从首页进入（认证失效后可就地恢复）；
   无 Diff 形态；产物只预览、不画下载；人工请求支持单选、多选或文字输入，
   多个问题按顺序展示并在最后一题一次提交。
-- iPad 设置右侧内容占满可用区域；键盘出现时只缩小中央消息区；左右栏独立
-  收起与展开；终端是全局入口，放左下角；窄窗口按 `ipad/16` 切逐页导航。
-- 队列排队消息在输入区上方堆叠，上滑展开为最高可到顶部的滚动列表；展开
-  形态以已修正的 `iphone/18 Queue – Deck · tall.png` 为准。
+- iPad 设置使用独立分类栏与正文；键盘出现时只缩小中央消息区；左右栏独立
+  收起与展开；终端是全局入口，放左下角；小于 740 pt 或水平尺寸类别为
+  compact 时切换为单栏。
+- iPhone 队列展开形态以
+  `iphone/03-iphone/queue-deck-open.png`、`queue-deck-collapsing.png` 和
+  `queue-deck-tall.png` 为准；iPad 队列按 `ipad-input-terminal` 分组中的画板在当前页展开。
 - 消息里的 `http` / `https` 链接在应用内 `WKWebView` 打开，收起后是可拖动
   的贴边浮动按钮；恢复时回到同一网页实例、滚动位置与登录状态。
 - 主要触控区域至少 44×44 pt；按安全区域布局，支持动态字体、横竖屏、
@@ -219,7 +223,7 @@ conductor 服务记录只经服务列表写入。
 | `SessionChannel` | WebSocket 通道：连接、订阅确认、帧派发与断线补读 |
 | `WebPageStore` / `WebOverlayView` | 应用内网页容器：页面登记与实例复用、多页切换 / 关闭、收起浮动按钮的位置约束 |
 | `SettingsRepository` / `TemplateEditorModel` | iPad 设置数据读取与模板编辑草稿；保存 / 删除的 `request_id` 重试与 409 冲突分支 |
-| `SkinPalette` / `AppearanceModel` | Graphite / Silver 调色板解析与两端外观注入（文件在 `Sources/Pad/`，两端共用） |
+| `SkinPalette` / `AppearanceModel` | Campus / Campus Night 调色板解析与两端外观注入（文件在 `Sources/Pad/`，两端共用） |
 | `LocalStorageMeter` | 本机草稿、附件与连接数据的占用统计（iPad Storage 页） |
 | 页面模型与视图 | 页面只持有操作与展示状态；每个可发请求的动作显示进行中 / 成功 / 失败 / 取消，失败保留已显示内容与草稿 |
 
@@ -241,7 +245,7 @@ snapshot（不设固定条数上限）；订阅期间的帧暂存，历史完成
 | iOS 钥匙串 | Token、Basic 密码（按连接编号索引）；conductor 账号令牌（固定键 `conductor-account`） |
 | `conductor-account.json` | conductor 账号记录：邮箱、conductor 地址、令牌到期日；不含机密 |
 | `drafts.json` + `attachments/` | 每会话草稿：文本、选项、附件引用、光标；新会话用固定 `new` 键；发送成功只清除已发内容，保留发送期间新输入的内容 |
-| `pad-preferences.json` | Graphite / Silver 外观（按连接编号保存）与 iPad 左右栏收展状态（本机设置） |
+| `pad-preferences.json` | Campus / Campus Night 外观（按连接编号保存，兼容原有存储值）与 iPad 左右栏收展状态（本机设置） |
 | 内存（`webPages`） | 应用内网页实例、收起状态与浮动按钮位置；Cookie 由 WebKit 持久保存，重启后不承诺恢复网页实例 |
 
 ## 接口与字段来源
@@ -306,8 +310,8 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   Run。应用 target 为 `c_major_ios`，测试 target 托管在应用进程内运行
   （钥匙串测试依赖宿主应用）。
 - 后端联调用本仓库的 podium：`uv run podium serve`。
-- 每阶段的范围与验收标准按设计文档第 7 节执行；重写前代码的 279 项模拟器
-  测试数不是本次重写的验收结果。
+- 本次 Campus 重做的范围与验收顺序按设计文档第 5 节执行；第 6 节记录
+  视觉来源、验收分类、已比较项目和差异。测试通过不能代替整页视觉比较。
 - 视觉验收：唯一依据为仓库提交 `38a6ed84` 中
   `designs/mobile/screens/campus/README.md` 记录的 Campus PNG、分组路径和
   Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
@@ -319,7 +323,8 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   的待回答请求状态。402 pt 包含三项测试结果和底部按钮；1194 pt 保留品牌栏、
   表单卡、三项测试结果和底部按钮；600 pt 显示单栏会话、待回答请求、输入区与
   Terminal 入口。另用 600 pt 首次连接页确认 iPadOS 27 窗口按钮不遮挡
-  连接页标题。
+  连接页标题。三张整页图的当前结果均是「有差异」，不得记为已验收；
+  600 pt 宽度判断的 23 项相关测试已通过。
 - 真机验收（整体验收必做，当前未执行，完成后在本节登记结果）：三种认证的
   REST 与 WebSocket（含 Basic 的 WS）、局域网 `http://` 直连与 HTTPS 证书
   错误处理、动态字体放大、VoiceOver、横竖屏与 iPad 分屏。

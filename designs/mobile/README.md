@@ -68,52 +68,35 @@
 | `M3.7-settings-about.png` | 关于 |
 | `M3.8-settings-statistics.png` | 统计（服务器侧指标，与 Storage 同源） |
 
-## 原生 iPhone 客户端的定稿来源（c_major_ios，2026-11 Glass 批次）
+## 原生 iPhone 客户端的定稿来源（c_major_ios）
 
 原生 iPhone / iPad 客户端（`c_major/`，工程说明见
-[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）已按
-GitLab work item #290 完成整体重写。重写后 iPhone 界面不再以本目录 M 系列画板为
-依据：唯一设计文档是 `$HOME/.agents/plans/conductor-native-ios-design.md`，
-唯一视觉依据是 2026-11 本地导出的 Glass 定稿批次
-`$HOME/.agents/tmp/conductor-glass-tCUx5r1q/exports/`，其中 iPhone 页面为
-`exports/iphone/` 下的 67 张 PNG（源自 Penpot 文件 Conductor — iPhone Glass）。
-重写不安排 Penpot 源稿核对或重新导出，直接以这批 PNG 实现与验收。
+[`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）的唯一设计文档是
+`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是仓库提交
+`38a6ed84` 中的 [Campus 索引](screens/campus/README.md)。旧 Glass 导出批次与
+本目录 M 系列都不用于原生客户端验收。M 系列仍是移动 Web 的实现与
+验收依据。
 
-### 67 张 iPhone 页面分类
+Campus 索引中与 iPhone 直接相关的分组如下：
 
-| 分类 | 文件（`iphone/`，编号为文件名前缀） | 说明 |
-| --- | --- | --- |
-| 连接与首页（第一版直连） | 03、04、05、29、30、32、33 | 已打开会话列表、打开会话（最近会话 + 全局搜索）、连接测试通过、空会话、连接未授权、搜索有 / 无结果 |
-| #288 账号与服务（预留） | 06–11 | Conductor 登录（Silver / Graphite）、服务列表（空 / 普通 / 令牌过期）、账号页；待 #288 可用后接入，第一版不开放入口 |
-| 新会话与选项 | 12、34、67 | 工作目录补全、新建会话表单（工作目录 + 模板 / 服务商 / agent / 思考 / 模型五个选择器 + 首条消息）、首轮发送后的会话页；首次发送才创建会话 |
-| 消息执行台 | 01、02、21 | 运行中会话（Graphite / Silver）；21 为子代理分组展开的会话详情示例（工具行 + 助手消息） |
-| 人工请求 | 13–15、60–66 | 等待应答、作答、提交枚举判定；60–66 为应答形态系列（直接输入、修改上下文、枚举选择、多问题逐问展示）；只做单选或文字输入，不做多选控件 |
-| `/` 技能候选 | 43–47 | 输入 `/`、按名称与说明筛选、无匹配、插入 `/技能名 `、项目技能选中；候选来自 provider metadata 接口，不是 `GET /api/skills` |
-| 附件 | 26、35–39、40–42 | 输入区附件列表（1–3 个）、消息附件列表、系统选文件、消息内附件预览（图片 / 文本 / 二进制） |
-| 队列 | 16–20、48–53 | 排队卡片堆叠（展开 / 收起中 / 展开到底）、编辑回填、停止确认、派发、立即执行、已撤销、空队列、重试；展开形态以已修正的 `18 Queue – Deck · tall.png` 为准 |
-| 文件与产物 | 22–25、31、56–59 | 会话文件汇总、文件树、代码 / Markdown / 图片预览、图片加载失败重试、代码文件；产物预览（计划 / 等待判定 / turn 产物列表） |
-| 终端 | 27、28、54、55 | ANSI 输出、已退出、第二个 PTY、Silver 外观；服务器级全屏终端 |
+| 分组 | 数量 | 内容 |
+| --- | ---: | --- |
+| `iphone` | 123 | 402 × 874 的连接、会话、人工请求、队列、附件、文件、产物与终端 |
+| `message-options` | 76 | 新建会话和会话内选项的共用控件、键盘与交互状态 |
+| `in-app-browser` | 100 | 手机整页网页、多页、收起、登录、失败与恢复 |
+| `design-system` | 86 | 品牌、控件、间距、键盘、焦点、动效和辅助功能 |
 
-### 硬性口径
+每张图必须用分组、PNG 相对路径、画板 ID 和逻辑尺寸一起定位。
+组件示例在实际页面中验收，过程帧按各自操作分支验收，可独立导航的页面
+必须从应用正常入口进入并返回。2026-11-25 已比较
+`iphone/03-iphone/connection-test-passed.png`，结果仍有差异；其余
+122 张 `iphone` 图尚未比较。差异记录与再次检查条件见设计文档第 6 节。
 
-- iPhone 无系统设置页：M3 系列设置画板对原生 iPhone 不适用；模板、服务商、
-  统计、存储、关于等设置只在 iPad 提供，直连信息编辑从首页进入。
-- 无 Diff 形态；产物只预览，不提供下载按钮。
-- 消息里的 `http` / `https` 链接在应用内网页容器打开，收起后是可拖动的贴边
-  浮动按钮，恢复时回到同一网页实例。
-- 两套外观 Graphite / Silver；输入区、子代理分组行、用户输入、会话标题四组
-  组件的双外观细节见 `exports/components/` 01–08，执行选项（选择字段 /
-  选项菜单 / 自动选择）见 32–34；新建会话与会话内选项复用同一组件。
+## 原生 iPhone 客户端的 Conductor 账号与服务历史导出（N 系列，work item 288）
 
-本目录 `screens/`（M 系列）仍是移动版 Web 的实现与验收基线；原生 iPhone 按
-上述 Glass 批次实现，不改这些画板，也不对原生版做 Web 的像素对比。上面旧
-版本的「原生 iPhone 画板对应」关系不再使用。
-
-## 原生 iPhone 客户端的 Conductor 账号与服务画板（N 系列，work item 288）
-
-conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + 服务选择」流程，
-画板在 Penpot PushLab 团队的 **Conductor — iPhone** 文件（就是本客户端的画板文件），
-页面 **03 · iPhone**，放在 y=12220 与 y=13160 两条空行上：
+以下 N 系列保留为 work item 288 的历史记录。对应画板已收入 Campus 索引的
+`iphone/03-iphone/`，原生客户端实现与验收应使用 Campus 索引中的路径、尺寸与
+画板 ID，不再以下列本地导出图为准。
 
 | 画板 | Penpot ID | 导出图 |
 | --- | --- | --- |
@@ -124,17 +107,17 @@ conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + �
 | Conductor services / Empty / Graphite | `370e516b-7936-80c2-8008-fc7aea195c2e` | [N3.1-conductor-services-empty.png](native/N3.1-conductor-services-empty.png) |
 | Conductor services / Token expired / Graphite | `370e516b-7936-80c2-8008-fc7af455e008` | [N3.2-conductor-token-expired.png](native/N3.2-conductor-token-expired.png) |
 
-画板沿用本文件既有的 iPhone 形态语言（Inter、系统状态栏 / 灵动岛 / Home indicator、
-字段 = 标签 + `inset` 圆角输入面、底部 44 高主按钮），两套外观：Graphite（深色）为
-基准，Silver（浅色）给登录入口配了对版。流程与令牌失效口径：
+这批历史画板使用 Inter、系统状态栏 / 灵动岛 / Home indicator、带独立标签的
+输入框和底部主操作。当时的 Graphite / Silver 名称在 Campus 索引中对应
+Campus Night / Campus。下列功能说明仍可用：
 
 - **登录（N1 / N1.1）**：Email + Password 换取账号令牌（`POST /api/conductor/app-tokens`），
   令牌只存设备钥匙串；卡底链接指向 conductor 网站注册页（App 内不做注册）。
 - **账号页（N2）**：登录后显示账号邮箱、令牌到期日（签发后 30 天）与服务数；Your
   services 行进服务列表；Sign out 调 `DELETE /api/conductor/app-tokens/current`
   撤销当前令牌，并移除本机保存的该账号远程服务记录；conductor 不可达时报错并
-  保留令牌，可重试。podium 设备与其服务不受 iOS 退出影响——那属于 podium 自己
-  的登录态，只有 podium 侧退出才会删除设备与服务（见设计方案 §6）。N2 定稿图
+  保留令牌，可重试。podium 设备与其服务不受 iOS 退出影响；只有在 podium
+  退出时才会删除设备与服务。N2 定稿图
   的 Sign out 说明文已按此口径更新（"revokes this device's token and removes
   its saved remote services"）。
 - **服务列表（N3）**：行 = 状态点（在线 good / 离线 soft）+ 服务名 + 最近连接时间 +
@@ -145,15 +128,15 @@ conductor 总代理服务为原生 iPhone 客户端新增「Conductor 账号 + �
   expired. Sign in again.」，行内容置灰，主按钮变 Sign in again 回登录页；重新登录
   签发新令牌。
 
-导出方式：定稿 SVG 在 Chromium 里按 1 倍栅格化（402×874），字体内嵌 Inter。
-实现与走查按这些定稿图执行；原生端不做 Web 的像素对比。
+这些历史导出图由 Chromium 按 1 倍栅格化为 402 × 874，字体内嵌 Inter。
+当前实现与验收改用 Campus 索引，原生客户端不使用 Web 的像素差异阈值。
 
 实现说明（2026-11-24）：登录页在 Email / Password 之外多了 Server 地址
 字段——conductor 的部署地址应用内无法预知，用户需要填一次，重新登录时
 预填上次地址；其余布局与三张画板一致。
 
-画板口径：上表六张 N 系列画板均在 Penpot（Conductor — iPhone 文件，03 · iPhone
-页）。N2 的 Sign out 说明文已按 §6 口径更新到画板与定稿图（2026-11-23 同步，
+上表六张 N 系列画板均来自 Penpot 的 Conductor — iPhone 文件、03 · iPhone
+页。N2 的 Sign out 说明文于 2026-11-23 更新到画板与导出图：
 "Signing out revokes this device's token and removes its saved remote services."），
 其余五张画板与定稿图内容一致。
 
