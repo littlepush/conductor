@@ -37,11 +37,11 @@ import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft"
 
 import styles from "./MobileConsolePage.module.css";
 
-// Mobile input area (mobile design M2, final art M2 / M2.5).
+// Mobile input area.
 // - Five selector chips in a horizontal scroller (TEMPLATE first + master
 //   switch gating, web 2026-11-04 final): TEMPLATE = a concrete template
 //   (orchestration mode) disables the other four (values stay, dimmed);
-//   tapping a chip opens the flyout above the row (M2.5 final form; the
+//   tapping a chip opens the flyout above the row (the
 //   flyout lives in a non-scrolling wrapper so the chipRow scroll container
 //   cannot clip it);
 // - Options come from the exact same sources as the web Composer: the same
@@ -61,8 +61,8 @@ import styles from "./MobileConsolePage.module.css";
 //   submit goes to human-input;
 // - Attachments: the paperclip picker and paste share one upload path
 //   (50 MiB pre-check -> POST /api/uploads);
-// - Voice input is a placeholder (M7 will bring the web recording
-//   transcription); SEND / QUEUE / STOP keep the fixed 88x29 size.
+// - Voice input is not available yet; SEND / QUEUE / STOP keep the fixed
+//   88x29 size.
 
 type ChipKey = "template" | "provider" | "agent" | "thought" | "model";
 
@@ -497,7 +497,7 @@ export function MobileComposer({
             <Icon name="paperclip" size={14} />
           </button>
         ) : null}
-        <button type="button" className={styles.iconBtn} aria-label="voice (coming in M7)" disabled title="coming in M7">
+        <button type="button" className={styles.iconBtn} aria-label="voice input unavailable" disabled title="voice input is not available yet">
           <Icon name="mic" size={14} />
         </button>
         <textarea

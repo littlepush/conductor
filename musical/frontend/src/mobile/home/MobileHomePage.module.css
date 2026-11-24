@@ -1,6 +1,5 @@
-/* /m/home（mobile 方案 M1，定稿图 M2.14 / M2.14.1）。
-   颜色一律取令牌（design-tokens.md 同源），布局取 M0.1 适配规范：
-   页面边距 16、顶栏高 48、触摸目标 ≥44。 */
+/* Mobile HOME uses shared color tokens, 16 px page padding, a 48 px header,
+   and touch targets of at least 44 px. */
 
 .page {
   display: flex;
@@ -368,7 +367,7 @@
   letter-spacing: 0.5px;
 }
 
-/* ---------- 空态（M2.14.1） ---------- */
+/* ---------- Empty state ---------- */
 
 .empty {
   flex: 1;

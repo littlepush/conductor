@@ -29,19 +29,16 @@ import { useServersStore } from "../../stores/servers";
 
 import styles from "./MobileTemplateCanvasPage.module.css";
 
-// /m/settings/templates/:name 纵向流水线画布（mobile 方案 M6，定稿图 M3.4 / M3.4.1）。
-// web 是 @xyflow 自由画布；mobile 按拓扑序压成纵向单列：
-// - 节点卡：类型徽章（ENTRY/HUMAN）+ 名 + provider·agent + outputs / in chips；
-// - 节点之间是条件胶囊：when 简写 + 目标（相邻直达名 / 非相邻 ↓n 相对跳数 /
-//   ✓ END / ✕ FAILED）——连线语义下沉为胶囊与卡片元数据（定稿口径）；
-// - 捏合缩放（pinch 改 transform scale，双指平移 M7 精修）；
-// - StepInspector 底部抽屉：web 组件直接复用（BASIC/I/O 两页签 +
-//   List Editor 五态同一实现）；
-// - 保存 / 校验与 web 同源：serializeTemplateDraft → PUT /api/templates/{name}；
-//   校验走 POST /api/templates/validate（useTemplateValidation）→ 底部
-//   N STEPS · M TRANSITIONS · ✓ VALID。
-// 模板级设置抽屉（entry/final_response/limits/...）M7 接入
-// web TemplateSettingsDrawer（v4：deliverables 已随协议删除）。
+// Mobile template editor at /m/settings/templates/:name.
+// The web editor uses an @xyflow canvas; mobile renders steps in topological
+// order as a single vertical column.
+// - Step cards show type, name, provider, agent, outputs, and inputs.
+// - Transition rows show the condition and target, including relative jumps,
+//   END, and FAILED.
+// - Pinch gestures change the scale; two-finger panning is not implemented.
+// - StepInspector reuses the web BASIC, I/O, and list editor components.
+// - Saving and validation use the shared web serialization and endpoints.
+// Template settings reuse the web TemplateSettingsDrawer.
 
 export function MobileTemplateCanvasPage() {
   const { name } = useParams();
@@ -94,7 +91,7 @@ export function MobileTemplateCanvasPage() {
 
   // 校验数据源是 podium（模板校验单点化，与 web 编辑器同一 hook）：errors 阻止
   // 保存；warnings 只提示；校验服务不可达时不锁死保存，由保存接口最终拒收。
-  // fixture 定稿图复刻是离线场景，不发请求。
+  // Offline visual test data must not contact the validation endpoint.
   const draftBody = useMemo(() => (draft ? serializeTemplateDraft(draft) : null), [draft]);
   const validation = useTemplateValidation(server, draftBody, fixtureCanvas === null);
   const { report, reportBody, unavailable, serializedBody } = validation;

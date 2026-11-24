@@ -30,13 +30,13 @@ function useVisualViewportHeight(): number | null {
   return height;
 }
 
-// /m route tree layout shell (mobile design M0):
+// Layout shell for the /m route tree:
 // - height follows the visible viewport (tracks soft keyboard open/close, no
 //   blank area after close); falls back to 100dvh when unsupported (follows
 //   the phone URL bar collapse); bottom keeps the safe-area inset;
 // - no built-in top bar: HOME top bar (logo group + badges) and the console
 //   top bar (≡ title ▤ >_ ⋯) differ in structure, so each page brings its own
-//   header (M0.1 adaptation spec: top bar 48, page margin 16).
+//   header.
 export function MobileShell() {
   const viewportHeight = useVisualViewportHeight();
   return (

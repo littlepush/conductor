@@ -11,11 +11,9 @@ import { useTimelineStore } from "../../features/console/timeline/store";
 
 import styles from "./MobileConsolePage.module.css";
 
-// ⋯ 会话菜单（mobile 方案 M3，定稿图 M2.13）：五项 =
-// Rename（就地输入 → PATCH）/ Copy session_id / Copy workdir /
-// Export Transcript（已加载消息本地生成 md 下载，无服务端接口）/
-// Delete（行内二次确认 → DELETE → 回 HOME）。
-// 动作与 web SessionHeader 菜单同一批 API 与口径。
+// Session menu actions: rename, copy session ID, copy working directory,
+// export the loaded transcript, and delete after confirmation.
+// These actions use the same APIs as the web session header menu.
 export function SessionMenu({
   open,
   onClose,

@@ -11,10 +11,9 @@ import { TemplatesPage } from "../../pages/settings/TemplatesPage";
 
 import styles from "./MobileSettings.module.css";
 
-// /m/settings（mobile 方案 M5，定稿图 M3 系列）：
-// 根列表（web 左导航 → push 栈）+ 详情页复用 web pages/settings/* 的内容体
-// （页面组件自包含，不依赖 web SettingsShell 布局）。
-// 模板画布（/m/settings/templates/:name）在 M6 以纵向流水线实装后挂入。
+// Mobile settings use a root list and pushed detail pages. Detail content
+// reuses the standalone web settings pages without the web SettingsShell.
+// Template editing uses the vertical flow at /m/settings/templates/:name.
 
 const ROWS: { key: string; label: string; desc: string }[] = [
   { key: "appearance", label: "APPEARANCE", desc: "skin" },

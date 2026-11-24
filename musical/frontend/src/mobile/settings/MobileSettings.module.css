@@ -1,5 +1,5 @@
-/* /m/settings（mobile 方案 M5，定稿图 M3 系列）：
-   根列表 + push 详情页。详情内容体直接复用 web pages/settings/*。 */
+/* Mobile settings use a root list and pushed detail pages that reuse web
+   settings content. */
 
 .root {
   display: flex;

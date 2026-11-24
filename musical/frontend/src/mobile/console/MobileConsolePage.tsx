@@ -29,20 +29,18 @@ import { SessionMenu } from "./SessionMenu";
 import { MobileFileViewer, MobileTerminalDock, TurnFilesSheet } from "./MobileOverlays";
 import styles from "./MobileConsolePage.module.css";
 
-// /m/console/:sid 任务执行台（mobile 方案 M2）。
-// 与 web SessionConsolePage 的差异（有意为之）：
-// - 单实例：mobile 无侧栏快速切换，按路由参数单挂（切换会话 = 卸载重挂），
-//   不做多实例常驻保活（用户决策：store 分平台各挂各的）；
-// - 数据通道同源：同一 timeline store、同一 WS 订阅、同一查询缓存，
-//   只是订阅生命周期跟本组件；
+// Mobile session console at /m/console/:sid.
+// - Each route mounts one session because mobile has no persistent sidebar.
+// - The timeline store, WebSocket subscription, and query cache are shared
+//   with the web console, while this component owns the subscription lifetime.
 // - timeline cache survives unmount: switching away no longer clears the
 //   session timeline or history-load cache (coming back shows previously
 //   loaded content immediately and restores the reading position, Issue #277
 //   item 5 — a short outage no longer blanks the page); only the oldest other
 //   session is evicted when the cache exceeds the limit, and deleting a
 //   session clears its cache explicitly;
-// - 布局：MobileSessionHeader（顶栏+chips）→ 消息流（Timeline 组件整体复用）
-//   → MobileComposer（chips 横滚输入区）。
+// - The layout contains MobileSessionHeader, the shared Timeline, and
+//   MobileComposer.
 
 const INVALIDATE_THROTTLE_MS = 2_000;
 /** Mobile timeline cache size limit (including the current session): the

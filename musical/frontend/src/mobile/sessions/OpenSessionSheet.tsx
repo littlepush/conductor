@@ -15,15 +15,12 @@ import type { OpenSessionTab } from "../../stores/openSession";
 
 import styles from "./OpenSessionSheet.module.css";
 
-// 打开会话 bottom sheet（mobile 方案 M3b，定稿图 M1 / M1.1 / M1.2 / M1.3）。
-// 与 web OpenSessionModal 同一数据链路，仅外壳换 bottom sheet：
-// - NEW BLANK：server chips（offline 不可选）+ workdir 输入行，CREATE 在行内
-//   右侧（补全浮层在输入下方，行内按钮永远盖不住，web 2026-11-03 入口批改）；
-//   补全 = 本地最近（本服务器）置顶 + GET /api/fs 服务器目录候选；点选候选
-//   = 选中并收起；CREATE → 写空白草稿（首次发送才建会话）进 /m/console；
-// - OPEN HISTORY：server chips（all/各服务器）+ 服务端全局搜索（?q= 防抖）+
-//   默认 5 条 + 行尾 ✕ 物理删除 + OPEN SELECTED；已打开的会话不再列出
-//   （web 2026-11-04 口径）。
+// Mobile sheet for creating a blank session or opening session history.
+// It shares data access with OpenSessionModal but uses a bottom sheet.
+// - NEW BLANK selects an online server and working directory, then stores a
+//   blank draft. The first send creates the session.
+// - OPEN HISTORY searches server sessions, excludes opened sessions, supports
+//   deletion, and opens the selected session.
 
 export function OpenSessionSheet() {
   const open = useOpenSessionStore((s) => s.open);

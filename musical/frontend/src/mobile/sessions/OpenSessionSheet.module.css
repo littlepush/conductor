@@ -1,5 +1,4 @@
-/* 打开会话 bottom sheet（mobile 方案 M3b，定稿图 M1 系列）。
-   M0.1：bottom sheet 顶部圆角 16 + 抓手；scrim 弹窗遮罩。 */
+/* Mobile session sheet with rounded top corners, a grabber, and a scrim. */
 
 .scrim {
   position: fixed;

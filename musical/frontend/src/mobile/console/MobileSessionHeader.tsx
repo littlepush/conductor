@@ -7,13 +7,11 @@ import type { ServerEntry, SessionDetail } from "../../lib/api/types";
 
 import styles from "./MobileConsolePage.module.css";
 
-// 执行台顶栏 + 上下文 chips 行（mobile 方案 M2，定稿图 M2 基准）。
-// - 行 1（高 48）：≡（M3 会话抽屉）· 标题/状态副标 · ▤（M4 TURN/FILES）·
-//   >_（M4 终端）· ⋯（M3 会话菜单）——本阶段三个入口先占位禁用；
-// - 行 2：workdir chip（图标+短名，点击文件查看 M4 实装）· server tag ·
-//   template chip；
-// - 副标状态口径同 web SessionHeader：cs 短格式 + WAITING HUMAN / RUNNING
-//   走时 / COMPLETED · 耗时 / FAILED（+编排 STEP n/m）。
+// Mobile console header and context options.
+// - Row 1: session drawer, title and status, TURN/FILES, terminal, and menu.
+// - Row 2: working directory, server, and template.
+// Status text follows the web SessionHeader format for waiting, running,
+// completed, failed, and template step progress.
 export function MobileSessionHeader({
   server,
   session,

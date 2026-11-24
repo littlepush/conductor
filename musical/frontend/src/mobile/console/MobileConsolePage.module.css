@@ -1,5 +1,5 @@
-/* /m/console（mobile 方案 M2，定稿图 M2 基准 / M2.4 / M2.5）。
-   布局：顶栏（48）+ chips 行（26）+ 消息流（flex:1）+ 输入区。颜色全取令牌。 */
+/* Mobile console layout: 48 px header, 26 px option row, flexible timeline,
+   and input area. All colors use shared design tokens. */
 
 .page {
   display: flex;
@@ -299,7 +299,7 @@
   color: var(--text-dim);
 }
 
-/* Option flyout: opens upward over the message area (M2.5 design form).
+/* Option flyout: opens upward over the message area.
    Positioned against the outer chipArea (non-scrolling), so chipRow's
    horizontal scroll container no longer clips it; the height is capped to a
    fraction of the visible viewport and the list scrolls internally. */
@@ -476,7 +476,7 @@
   cursor: pointer;
 }
 
-/* ---------- 会话抽屉（M3，定稿图 M2.7） ---------- */
+/* ---------- Session drawer ---------- */
 
 .drawerScrim {
   position: fixed;
@@ -696,7 +696,7 @@
   color: var(--text-dim);
 }
 
-/* ---------- ⋯ 会话菜单（M3，定稿图 M2.13）：右缘滑出窄面板 ---------- */
+/* ---------- Session menu ---------- */
 
 .menuSheet {
   position: absolute;
@@ -812,7 +812,7 @@
   color: var(--text-dim);
 }
 
-/* ---------- M4 浮层：TURN/FILES 抽屉 + 全屏文件查看 ---------- */
+/* ---------- TURN/FILES sheet and full-screen file viewer ---------- */
 
 .overlayScrim {
   position: fixed;

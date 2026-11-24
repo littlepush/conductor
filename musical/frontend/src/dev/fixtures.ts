@@ -1114,9 +1114,9 @@ const S2_ACTIVE_FAILED = makeTurn({
   finished_at: "2026-10-25T14:02:32",
 });
 
-// ---------- /m/home（mobile 方案 M1）：复刻 M2.14 定稿图的三台服务器分组 ----------
-// local · 4（第 4 条在定稿图视口外，只贡献组头计数）、devbox · 2、gpu-01 · 1
-// offline（offline 组收起，条目不渲染）。时间标签动态相对（12m / 1h / 昨天 / 周一）。
+// Mobile HOME test data: three server groups with stable row counts.
+// The fourth local row is below the viewport and only affects the group count.
+// The offline group stays collapsed, and relative time labels remain dynamic.
 const M_HOME_SESSIONS: Record<
   string,
   import("../lib/api/types").SessionItem[]
@@ -1585,8 +1585,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedPanelsCollapsed();
     },
   }),
-  // /m/home 会话列表页（mobile M1，定稿图 M2.14）：三台服务器分组全量会话。
-  // ConsoleFixture 的其余字段 HOME 用不到，借用 S2 的固定值补齐类型。
+  // The mobile HOME test data lists all sessions in three server groups.
+  // HOME does not use the remaining fields; fixed values keep the object complete.
   "m-home": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -1604,7 +1604,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
-      // 选中态：dev-pipeline 是最近打开的会话（定稿图第一条 accent-soft 底）
+      // Mark dev-pipeline as the most recently opened session.
       useOpenedSessionsStore.setState({
         items: [
           {
@@ -1616,8 +1616,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       });
     },
   }),
-  // /m/console/:sid 执行台（mobile M2，定稿图 M2 基准）：复用 S2.5 的时间线
-  // 数据（双 turn + 排队），会话 = cs_dev_pipeline（在途 running）。
+  // The mobile console test data reuses the shared two-turn timeline and queue.
+  // cs_dev_pipeline remains in the running state.
   "m-console": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,

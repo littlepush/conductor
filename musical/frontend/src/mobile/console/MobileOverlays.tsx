@@ -8,15 +8,13 @@ import { useFileViewerStore } from "../../stores/fileViewer";
 
 import styles from "./MobileConsolePage.module.css";
 
-// 执行台浮层三件套（mobile 方案 M4）：
-// - TurnFilesSheet（M2.8 / M2.8.1）：底部 58% 抽屉，TURN/FILES 页签，
-//   内容体直接复用 web Inspector 的 TurnAccordion / FilesList
-//   （同一 timeline store 选中态，左侧时间线定位联动同款）；
-// - MobileFileViewer（M2.9-11）：全屏文件查看，复用 web FileViewerDrawer
-//   的 DrawerBody（树 + SOURCE/DIFF/PREVIEW），由共享 fileViewer store 驱动
-//   （时间线文件链接 / FILES 行点击即开）；
-// - TerminalDock（M2.12）：web 组件整体复用（xterm + /ws/terminal，
-//   服务器级共享），顶栏 >_ 切换开合。
+// Mobile console overlays:
+// - TurnFilesSheet uses the lower 58% of the screen and reuses the web
+//   inspector's TurnAccordion and FilesList.
+// - MobileFileViewer reuses DrawerBody for the file tree and source, diff,
+//   and preview modes.
+// - TerminalDock reuses the server-level web terminal and is toggled from
+//   the console header.
 
 export function TurnFilesSheet({
   open,

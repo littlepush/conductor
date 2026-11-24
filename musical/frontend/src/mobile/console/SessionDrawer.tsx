@@ -14,14 +14,11 @@ import { useServersStore } from "../../stores/servers";
 
 import styles from "./MobileConsolePage.module.css";
 
-// 会话抽屉（mobile 方案 M3，定稿图 M2.7）：执行台左缘滑出 = web 侧栏等价物。
-// - 全量会话按服务器分组（同 HOME 数据源；web 侧栏只列已打开，mobile 按
-//   定稿 M2.7 画全量 + × 关闭实例）；
-// - 条目 × = closeInstance（纯浏览器侧，服务端会话保留；关当前会话 →
-//   回 HOME，mobile 无侧栏切换链）；
-// - NEW SESSION → 打开会话 sheet（M3b 实装，先回调占位）。
-// - 条目圆点六形态同 web 侧栏 sessionStatus.ts（2026-11-07：等待人工改
-//   warn 空心圆环 + 呼吸动画，样式在 MobileConsolePage.module.css）。
+// The mobile session drawer opens from the left side of the console.
+// - Sessions use the HOME data source and are grouped by server.
+// - Closing an item only closes the browser instance; the server session remains.
+// - NEW SESSION opens the shared session sheet.
+// - Session status markers reuse sessionStatus.ts and the mobile console styles.
 
 export function SessionDrawer({
   open,
@@ -32,7 +29,7 @@ export function SessionDrawer({
 }: {
   open: boolean;
   onClose: () => void;
-  /** NEW SESSION 入口（M3b：打开会话 bottom sheet） */
+  /** Opens the session sheet from NEW SESSION. */
   onNewSession: () => void;
   currentSid: string | null;
   currentServerId: string | null;

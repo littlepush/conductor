@@ -19,18 +19,14 @@ import { applySkin, SKINS, useUiStore } from "../../stores/ui";
 
 import styles from "./MobileHomePage.module.css";
 
-// /m/home 会话列表页（mobile 方案 M1，定稿图 M2.14 / M2.14.1）。
-// - 数据源同 web：每台服务器 GET /api/sessions（15s 轮询）+ useServerStatus
-//   综合状态聚合在线徽章（按状态分组计数，2026-11-07 重设计）；
-//   与 web 侧栏的差别：HOME 列全部会话（侧栏只列已打开），
-//   HOME 是启动容器（M2.7 抽屉注记）；
-// - 在途条目带状态行（RUNNING / WAITING HUMAN / FAILED），占三行高；
-//   已打开的最新会话条目选中态（accent-soft 底 + 左缘 3px）；
-// - 条目点击 → /m/console/:sid（M2 阶段实装执行台，先挂占位路由）；
-// - 顶栏调色板 = 皮肤下拉（存 conductor.skin，同 web）；
-//   ⚙ → /m/settings（M5 阶段实装）；>_ 终端 M4 阶段接入面板。
-//
-// fixture 态（m-home）：像素对比的确定性数据，一个请求都不发。
+// Mobile session list at /m/home.
+// - Each server polls GET /api/sessions every 15 seconds.
+// - HOME lists all sessions while the web sidebar lists opened sessions.
+// - Active rows show RUNNING or WAITING HUMAN, and the most recently opened
+//   session is highlighted.
+// - Selecting a row opens /m/console/:sid.
+// - The header provides appearance and settings actions.
+// Visual test data is deterministic and does not send requests.
 
 /** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达）。
  *  wait = 等待人工，文字左侧带呼吸圆环（2026-11-07 与 web 会话头同款）。 */
@@ -109,7 +105,7 @@ export function MobileHomePage() {
     .filter((segment) => segment.count > 0);
   const totalSessions = groups.reduce((sum, g) => sum + g.total, 0);
   const isEmpty = fixtureSessions !== null ? totalSessions === 0 : groups.every((g) => g.items.length === 0);
-  // 选中态 = 最近打开的会话（openedSessions 表头，设计稿 M2.14 的 dev-pipeline 条目）
+  // Highlight the most recently opened session.
   const openedItems = useOpenedSessionsStore((s) => s.items);
   const activeSid = openedItems.length > 0 ? openedItems[0].sid : null;
 
@@ -224,8 +220,8 @@ function GroupBlock({
         {group.state === "offline" ? <span className={styles.count}>offline</span> : null}
         <span className={styles.caret}>▾</span>
       </div>
-      {/* offline 组收起（设计稿 M2.14：gpu-01 · 1 offline 只渲染组头）；
-          reconnecting 服务端可达，会话列表照常展开 */}
+      {/* Offline groups stay collapsed. Reconnecting servers remain reachable,
+          so their session rows stay expanded. */}
       {listable
         ? group.items.map((item) => (
             <HomeSessionRow
