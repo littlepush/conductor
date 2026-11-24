@@ -59,8 +59,7 @@ struct ConductorFlowView: View {
 /// figure and the service name.
 struct ConductorBrandRow: View {
     var body: some View {
-        ConductorIdentity(markSize: 32)
-            .padding(.horizontal, 12)
+        ConductorIdentity(markSize: 44, labelSize: 22, spacing: 12)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

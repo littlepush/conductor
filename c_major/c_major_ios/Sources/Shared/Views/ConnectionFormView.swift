@@ -51,24 +51,8 @@ struct ConnectionFormView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar {
-            if model.mode == .firstLaunch,
-               UIDevice.current.userInterfaceIdiom == .phone,
-               let onFirstLaunchBack {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onFirstLaunchBack) {
-                        Image(systemName: "chevron.left")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back to servers")
-                }
-            }
-        }
-        .connectionNavigationBarHidden(connectionNavigationBarIsHidden(
-            mode: model.mode,
-            deviceIdiom: UIDevice.current.userInterfaceIdiom
-        ))
+        .toolbarBackground(isPhoneFirstLaunch ? .hidden : .visible, for: .navigationBar)
+        .campusNavigationBarHidden(model.mode == .firstLaunch)
         .onDisappear {
             model.cancel()
         }
@@ -89,36 +73,53 @@ struct ConnectionFormView: View {
     }
 
     private var singleColumn: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .campusTextStyle(.sessionTitle)
-                    .foregroundStyle(palette.color(.primaryText))
-                    .padding(.bottom, 28)
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isPhoneFirstLaunch {
+                        Color.clear.frame(height: 133)
+                    } else {
+                        Text(title)
+                            .campusTextStyle(.sessionTitle)
+                            .foregroundStyle(palette.color(.primaryText))
+                            .padding(.bottom, 28)
+                    }
 
-                if model.mode == .firstLaunch {
-                    ConductorIdentity(markSize: 32)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 48)
+                    if model.mode == .firstLaunch {
+                        ConductorIdentity(markSize: 44, labelSize: 22, spacing: 12)
+                            .padding(.bottom, isPhoneFirstLaunch ? 42 : 48)
+                    }
+
+                    formFields
+                    testSection(showsHeading: true)
+                    supplementalActions
                 }
-
-                formFields
-                testSection(showsHeading: true)
-                supplementalActions
+                .frame(maxWidth: 540, alignment: .leading)
+                .padding(.top, singleColumnTopInset)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 112)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 540, alignment: .leading)
-            .padding(.top, singleColumnTopInset)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 112)
-            .frame(maxWidth: .infinity)
+            .scrollIndicators(.hidden)
+
+            if isPhoneFirstLaunch {
+                CampusPhonePageHeader(title: title) {
+                    onFirstLaunchBack?()
+                }
+            }
         }
-        .scrollIndicators(.hidden)
+        .ignoresSafeArea(.container, edges: isPhoneFirstLaunch ? .top : [])
         .safeAreaInset(edge: .bottom) {
             bottomActions(showsPrimaryIcon: true)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
                 .background(palette.color(.contentBackground))
         }
+    }
+
+    private var isPhoneFirstLaunch: Bool {
+        model.mode == .firstLaunch && UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private var singleColumnTopInset: CGFloat {
@@ -132,16 +133,26 @@ struct ConnectionFormView: View {
     private var splitFirstLaunch: some View {
         HStack(spacing: PadFirstConnectionMetrics.splitColumnGap) {
             VStack(alignment: .leading, spacing: 30) {
-                ConductorMark(size: 60)
+                ConductorMark(size: PadFirstConnectionMetrics.splitMarkSize)
+                    .frame(
+                        width: PadFirstConnectionMetrics.splitMarkFrameSize,
+                        height: PadFirstConnectionMetrics.splitMarkFrameSize
+                    )
                     .padding(.leading, PadFirstConnectionMetrics.splitMarkLeadingInset)
+                    .offset(y: PadFirstConnectionMetrics.splitMarkVerticalOffset)
                 Text("Conductor")
                     .font(NativeFont.body(31, weight: .semibold))
                     .foregroundStyle(palette.color(.primaryText))
+                    .padding(.leading, PadFirstConnectionMetrics.splitBrandTextLeadingInset)
+                    .offset(y: PadFirstConnectionMetrics.splitBrandTitleVerticalOffset)
                 Text("Connect to the server that hosts your sessions.")
                     .campusTextStyle(.body)
                     .foregroundStyle(palette.color(.secondaryText))
+                    .padding(.leading, PadFirstConnectionMetrics.splitBrandTextLeadingInset)
+                    .offset(y: PadFirstConnectionMetrics.splitBrandDescriptionVerticalOffset)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .offset(y: PadFirstConnectionMetrics.splitBrandVerticalOffset)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -150,12 +161,15 @@ struct ConnectionFormView: View {
                         .foregroundStyle(palette.color(.primaryText))
                         .padding(.bottom, 38)
                     formFields
+                        .padding(.top, 10)
                     testSection(showsHeading: false)
                     supplementalActions
                     bottomActions(showsPrimaryIcon: false)
-                        .padding(.top, 38)
+                        .padding(.top, 65)
                 }
-                .padding(28)
+                .padding(.horizontal, 28)
+                .padding(.top, 35)
+                .padding(.bottom, 28)
             }
             .scrollIndicators(.hidden)
             .frame(width: PadFirstConnectionMetrics.splitFormWidth)
@@ -164,32 +178,38 @@ struct ConnectionFormView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(palette.color(.controlBackground))
             )
+            .offset(
+                x: PadFirstConnectionMetrics.splitFormHorizontalOffset,
+                y: PadFirstConnectionMetrics.splitFormVerticalOffset
+            )
         }
         .padding(.horizontal, PadFirstConnectionMetrics.splitHorizontalInset)
         .padding(.vertical, 36)
     }
 
     private var formFields: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            CampusTextField(
-                title: "Server name",
-                text: $model.fields.name,
-                prompt: "Studio",
-                textContentType: .organizationName
-            )
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: connectionFieldPairSpacing) {
+                CampusTextField(
+                    title: "Server name",
+                    text: $model.fields.name,
+                    prompt: "Studio",
+                    textContentType: .organizationName
+                )
 
-            CampusTextField(
-                title: "Server address",
-                monospaced: true,
-                text: $model.fields.address,
-                prompt: "https://studio.example",
-                keyboardType: .URL,
-                autocorrectionType: .no,
-                autocapitalizationType: UITextAutocapitalizationType.none,
-                textContentType: .URL
-            )
+                CampusTextField(
+                    title: "Server address",
+                    monospaced: true,
+                    text: $model.fields.address,
+                    prompt: "https://studio.example",
+                    keyboardType: .URL,
+                    autocorrectionType: .no,
+                    autocapitalizationType: UITextAutocapitalizationType.none,
+                    textContentType: .URL
+                )
+            }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: authenticationControlSpacing) {
                 CampusSectionHeader(title: "Authentication")
                 CampusSegmentedControl(
                     options: AuthKind.directChoices,
@@ -197,17 +217,23 @@ struct ConnectionFormView: View {
                     selection: $model.fields.authKind
                 )
             }
+            .padding(.top, connectionSectionSpacing)
 
-            credentialFields
+            if model.fields.authKind.needsCredential {
+                credentialFields
+                    .padding(.top, connectionSectionSpacing)
+            }
 
             if model.isEditingStoredCredential {
                 Text("Leave the credential blank to keep the stored one.")
                     .campusTextStyle(.caption)
                     .foregroundStyle(palette.color(.secondaryText))
+                    .padding(.top, credentialHintSpacing)
             } else if model.fields.authKind.needsCredential {
                 Text("Credentials are stored in the device Keychain.")
                     .campusTextStyle(.caption)
                     .foregroundStyle(palette.color(.secondaryText))
+                    .padding(.top, credentialHintSpacing)
             }
 
             if model.showsPlaintextTransportWarning {
@@ -217,8 +243,25 @@ struct ConnectionFormView: View {
                 )
                 .campusTextStyle(.caption)
                 .foregroundStyle(palette.color(.waiting))
+                .padding(.top, connectionSectionSpacing)
             }
         }
+    }
+
+    private var connectionFieldPairSpacing: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 19 : 6
+    }
+
+    private var connectionSectionSpacing: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 18 : 19
+    }
+
+    private var authenticationControlSpacing: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 8 : 1
+    }
+
+    private var credentialHintSpacing: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 10 : 6
     }
 
     @ViewBuilder
@@ -279,7 +322,7 @@ struct ConnectionFormView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .padding(.top, 38)
+            .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 43 : 16)
         } else if let failureText = model.failureText {
             CampusErrorBanner(title: failureText)
                 .padding(.top, 24)
@@ -350,9 +393,10 @@ struct ConnectionFormView: View {
         VStack(spacing: 4) {
             CampusButton(
                 title: model.failureText == nil ? "Test and save" : "Test again",
-                systemImage: showsPrimaryIcon
-                    ? (model.failureText == nil ? "externaldrive" : "arrow.clockwise")
-                    : nil,
+                systemImage: showsPrimaryIcon && model.failureText != nil
+                    ? "arrow.clockwise" : nil,
+                symbol: showsPrimaryIcon && model.failureText == nil ? .save : nil,
+                symbolSize: showsPrimaryIcon ? 20 : 15,
                 style: .primary,
                 isLoading: model.isBusy
             ) {
@@ -421,13 +465,6 @@ private extension ConnectionTestStep {
     }
 }
 
-func connectionNavigationBarIsHidden(
-    mode: ConnectionFormMode,
-    deviceIdiom: UIUserInterfaceIdiom
-) -> Bool {
-    mode == .firstLaunch && deviceIdiom == .pad
-}
-
 extension View {
     /// Inline titles keep the form compact on iPhone; iPad ignores this.
     @ViewBuilder
@@ -439,12 +476,4 @@ extension View {
         }
     }
 
-    @ViewBuilder
-    fileprivate func connectionNavigationBarHidden(_ hidden: Bool) -> some View {
-        if hidden {
-            toolbar(.hidden, for: .navigationBar)
-        } else {
-            self
-        }
-    }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The conductor account page (N2): the signed-in email, the account
 /// token's expiry, the entry into the service list, and sign-out. Sign-out
@@ -15,87 +16,101 @@ struct ConductorAccountView: View {
     @State private var isSigningOut = false
     @State private var failureText: String?
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Conductor account")
-                    .campusTextStyle(.sessionTitle)
-                    .foregroundStyle(palette.color(.primaryText))
-                    .padding(.bottom, 28)
-
-                ConductorBrandRow()
-                    .padding(.bottom, 48)
-
-                if let stored = account.account {
-                    VStack(alignment: .leading, spacing: 20) {
-                    ConductorLabeledField(label: "Account") {
-                        Text(stored.email)
-                            .textSelection(.enabled)
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isPhone {
+                        Color.clear.frame(height: 133)
+                    } else {
+                        Text("Conductor account")
+                            .campusTextStyle(.sessionTitle)
+                            .foregroundStyle(palette.color(.primaryText))
+                            .padding(.bottom, 28)
                     }
-                    ConductorLabeledField(label: "Token") {
-                        Text("Expires \(stored.tokenExpiresAt, format: .dateTime.month(.abbreviated).day().year())")
+
+                    ConductorBrandRow()
+                        .padding(.bottom, isPhone ? 47 : 48)
+
+                    if let stored = account.account {
+                        VStack(alignment: .leading, spacing: 36) {
+                            accountValue(label: "Account", value: stored.email, monospaced: false)
+                                .textSelection(.enabled)
+                            accountValue(
+                                label: "Token",
+                                value:
+                                    "Expires \(stored.tokenExpiresAt.formatted(.dateTime.month(.abbreviated).day().year()))",
+                                monospaced: true
+                            )
+                        }
                     }
+
+                    CampusSectionHeader(title: "Services")
+                        .padding(.top, 40)
+                        .padding(.bottom, 8)
+
+                    NavigationLink {
+                        ConductorServicesView(
+                            account: account,
+                            manager: manager,
+                            onSignInAgain: onSignInAgain
+                        )
+                    } label: {
+                        HStack {
+                            Text("Your services")
+                                .campusTextStyle(.control)
+                            Spacer()
+                            Text("\(account.services.count) available")
+                                .campusTextStyle(.caption)
+                                .foregroundStyle(palette.color(.secondaryText))
+                        }
+                        .foregroundStyle(palette.color(.primaryText))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Text("Signing out revokes this device's token and removes its saved remote services.")
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.secondaryText))
+                        .padding(.top, 26)
+
+                    if let failureText {
+                        CampusErrorBanner(title: failureText)
+                            .padding(.top, 24)
                     }
                 }
+                .frame(maxWidth: 540, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 100)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
 
-                CampusSectionHeader(title: "Services")
-                    .padding(.top, 40)
-                    .padding(.bottom, 8)
-
-                NavigationLink {
-                    ConductorServicesView(
-                        account: account,
-                        manager: manager,
-                        onSignInAgain: onSignInAgain
-                    )
-                } label: {
-                    HStack {
-                        Text("Your services")
-                            .campusTextStyle(.control)
-                        Spacer()
-                        Text("\(account.services.count) available")
-                            .campusTextStyle(.caption)
-                            .foregroundStyle(palette.color(.secondaryText))
-                    }
-                    .foregroundStyle(palette.color(.primaryText))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                Text("Signing out revokes this device's token and removes its saved remote services.")
-                    .campusTextStyle(.caption)
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .padding(.top, 26)
-
-                if let failureText {
-                    CampusErrorBanner(title: failureText)
-                        .padding(.top, 24)
+            if isPhone {
+                CampusPhonePageHeader(title: "Conductor account") {
+                    dismiss()
                 }
             }
-            .frame(maxWidth: 540, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 100)
-            .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.hidden)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea(.container, edges: isPhone ? .top : [])
         .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .campusNavigationBarHidden(isPhone)
         .safeAreaInset(edge: .bottom) {
-            HStack {
-                Spacer()
-                CampusButton(
-                    title: "Sign out",
-                    systemImage: "rectangle.portrait.and.arrow.right",
-                    style: .quiet,
-                    isLoading: isSigningOut
-                ) {
-                    Task { await signOut() }
-                }
+            CampusButton(
+                title: "Sign out",
+                systemImage: "rectangle.portrait.and.arrow.right",
+                style: .primary,
+                isLoading: isSigningOut
+            ) {
+                Task { await signOut() }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -104,6 +119,21 @@ struct ConductorAccountView: View {
         .task {
             // Refresh the service count for the "N available" row.
             await account.loadServices()
+        }
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    private func accountValue(label: String, value: String, monospaced: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .campusTextStyle(.caption)
+                .foregroundStyle(palette.color(.secondaryText))
+            Text(value)
+                .font(monospaced ? NativeFont.mono(14) : NativeFont.body(14))
+                .foregroundStyle(palette.color(.primaryText))
         }
     }
 

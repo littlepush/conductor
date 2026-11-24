@@ -96,7 +96,16 @@ enum PadFirstConnectionMetrics {
     static let splitHorizontalInset: CGFloat = 120
     static let splitColumnGap: CGFloat = 70
     static let splitFormWidth: CGFloat = 480
-    static let splitMarkLeadingInset: CGFloat = 34
+    static let splitMarkLeadingInset: CGFloat = 16
+    static let splitMarkSize: CGFloat = 108
+    static let splitMarkFrameSize: CGFloat = 120
+    static let splitMarkVerticalOffset: CGFloat = -5
+    static let splitBrandTextLeadingInset: CGFloat = 20
+    static let splitBrandTitleVerticalOffset: CGFloat = 12
+    static let splitBrandDescriptionVerticalOffset: CGFloat = 18
+    static let splitBrandVerticalOffset: CGFloat = -110
+    static let splitFormHorizontalOffset: CGFloat = -3
+    static let splitFormVerticalOffset: CGFloat = -9
 
     /// Keeps the form centered and readable without clipping narrow windows.
     static func contentWidth(totalWidth: CGFloat) -> CGFloat {

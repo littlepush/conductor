@@ -103,12 +103,6 @@ final class EntryPageViewTests: XCTestCase {
         XCTAssertFalse(model.isLoading)
     }
 
-    func testFirstConnectionNavigationMatchesEachDevice() {
-        XCTAssertFalse(connectionNavigationBarIsHidden(mode: .firstLaunch, deviceIdiom: .phone))
-        XCTAssertTrue(connectionNavigationBarIsHidden(mode: .firstLaunch, deviceIdiom: .pad))
-        XCTAssertFalse(connectionNavigationBarIsHidden(mode: .create, deviceIdiom: .pad))
-    }
-
     private func repository() -> SessionRepository {
         SessionRepository(client: PodiumClient(
             baseURL: URL(string: "http://127.0.0.1:4099")!,

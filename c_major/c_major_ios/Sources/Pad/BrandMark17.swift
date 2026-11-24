@@ -43,14 +43,16 @@ struct ConductorMark: View {
 /// Horizontal brand lockup used by connection and settings screens.
 struct ConductorIdentity: View {
     var markSize: CGFloat = 32
+    var labelSize: CGFloat?
+    var spacing: CGFloat?
 
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        HStack(spacing: max(10, markSize * 0.45)) {
+        HStack(spacing: spacing ?? max(10, markSize * 0.45)) {
             ConductorMark(size: markSize)
             Text("Conductor")
-                .font(NativeFont.body(markSize * 0.75, weight: .semibold))
+                .font(NativeFont.body(labelSize ?? markSize * 0.75, weight: .semibold))
                 .foregroundStyle(palette.color(.primaryText))
         }
         .accessibilityElement(children: .ignore)

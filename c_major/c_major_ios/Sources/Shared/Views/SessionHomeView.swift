@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UIKit
 
 /// The compact session entry page used by iPhone and narrow iPad windows.
 /// It shows only sessions currently opened on the server. Full history and
@@ -285,6 +286,7 @@ private struct OpenSessionView: View {
 
     @StateObject private var holder = SessionListModelHolder()
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
 
     private var model: SessionListModel? { holder.model }
@@ -296,12 +298,17 @@ private struct OpenSessionView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Open session")
-                    .campusTextStyle(.sessionTitle)
-                    .foregroundStyle(palette.color(.primaryText))
-                    .padding(.bottom, 28)
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isPhone {
+                        Color.clear.frame(height: 135)
+                    } else {
+                        Text("Open session")
+                            .campusTextStyle(.sessionTitle)
+                            .foregroundStyle(palette.color(.primaryText))
+                            .padding(.bottom, 28)
+                    }
 
                 searchField
                     .padding(.bottom, 34)
@@ -336,18 +343,27 @@ private struct OpenSessionView: View {
                     }
                     .padding(.top, 12)
                 }
+                }
+                .frame(maxWidth: 640, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 48)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 48)
-            .frame(maxWidth: .infinity)
+            .scrollIndicators(.hidden)
+
+            if isPhone {
+                CampusPhonePageHeader(title: "Open session") {
+                    dismiss()
+                }
+            }
         }
-        .scrollIndicators(.hidden)
+        .ignoresSafeArea(.container, edges: isPhone ? .top : [])
         .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .campusNavigationBarHidden(isPhone)
         .onAppear {
             holder.bind(manager: manager)
         }
@@ -355,6 +371,10 @@ private struct OpenSessionView: View {
             holder.clearSearch()
             holder.stop()
         }
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private var searchField: some View {

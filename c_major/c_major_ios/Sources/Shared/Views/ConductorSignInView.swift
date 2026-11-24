@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The conductor sign-in page (N1/N1.1): email and password are exchanged
 /// for an account token (`POST /api/conductor/app-tokens`); the token is
@@ -22,6 +23,7 @@ struct ConductorSignInView: View {
     @State private var isBusy = false
     @State private var failureText: String?
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     init(
         account: ConductorAccountStore,
@@ -45,15 +47,20 @@ struct ConductorSignInView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Sign in to Conductor")
-                    .campusTextStyle(.sessionTitle)
-                    .foregroundStyle(palette.color(.primaryText))
-                    .padding(.bottom, 28)
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isPhone {
+                        Color.clear.frame(height: 133)
+                    } else {
+                        Text("Sign in to Conductor")
+                            .campusTextStyle(.sessionTitle)
+                            .foregroundStyle(palette.color(.primaryText))
+                            .padding(.bottom, 28)
+                    }
 
-                ConductorBrandRow()
-                    .padding(.bottom, 48)
+                    ConductorBrandRow()
+                        .padding(.bottom, isPhone ? 42 : 48)
 
                 VStack(alignment: .leading, spacing: 20) {
                     CampusTextField(
@@ -103,25 +110,38 @@ struct ConductorSignInView: View {
                         .padding(.top, 16)
                 }
 
-                if let failureText {
-                    CampusErrorBanner(title: failureText)
-                        .padding(.top, 24)
+                    if let failureText {
+                        CampusErrorBanner(title: failureText)
+                            .padding(.top, 24)
+                    }
+                }
+                .frame(maxWidth: 540, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 100)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+
+            if isPhone {
+                CampusPhonePageHeader(title: "Sign in to Conductor") {
+                    dismiss()
                 }
             }
-            .frame(maxWidth: 540, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 100)
-            .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.hidden)
+        .ignoresSafeArea(.container, edges: isPhone ? .top : [])
         .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .campusNavigationBarHidden(isPhone)
         .conductorBottomBar(isBusy: isBusy, title: "Sign in") {
             Task { await signIn() }
         }
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private func signIn() async {

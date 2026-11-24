@@ -48,6 +48,38 @@ enum CampusControlMetrics {
     static let pressedScale = 0.985
 }
 
+/// The Campus phone boards place a plain back symbol above the page title
+/// instead of using the current system navigation material.
+struct CampusPhonePageHeader: View {
+    let title: String
+    let onBack: () -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Button(action: onBack) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .regular))
+                    .frame(
+                        width: CampusControlMetrics.touchTarget,
+                        height: CampusControlMetrics.touchTarget
+                    )
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 6)
+            .padding(.top, 40)
+            .accessibilityLabel("Back")
+
+            Text(title)
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.leading, 16)
+                .padding(.top, 79)
+        }
+    }
+}
+
 // MARK: - Buttons
 
 /// A Campus text button. The 44 pt minimum height is the touch target; the
@@ -55,9 +87,12 @@ enum CampusControlMetrics {
 struct CampusButton: View {
     enum Role { case regular, destructive }
     enum Style { case primary, secondary, quiet }
+    enum Symbol { case save }
 
     let title: String
     let systemImage: String?
+    var symbol: Symbol? = nil
+    var symbolSize: CGFloat = 15
     var role: Role = .regular
     var style: Style = .secondary
     var isLoading: Bool = false
@@ -73,9 +108,11 @@ struct CampusButton: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(labelColor)
+                } else if symbol == .save {
+                    CampusSaveIcon(color: iconColor)
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: symbolSize, weight: .medium))
                         .foregroundStyle(iconColor)
                 }
                 Text(title)
@@ -102,6 +139,30 @@ struct CampusButton: View {
 
     private var iconColor: Color {
         role == .destructive ? palette.color(.failure) : labelColor
+    }
+}
+
+private struct CampusSaveIcon: View {
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .stroke(color, lineWidth: 1.5)
+            Path { path in
+                path.move(to: CGPoint(x: 5, y: 1))
+                path.addLine(to: CGPoint(x: 5, y: 7))
+                path.addLine(to: CGPoint(x: 13, y: 7))
+                path.addLine(to: CGPoint(x: 13, y: 1))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .stroke(color, lineWidth: 1.5)
+                .frame(width: 8, height: 5)
+                .offset(y: 4.5)
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityHidden(true)
     }
 }
 
@@ -272,7 +333,7 @@ struct CampusField<Content: View>: View {
         CampusControlMetrics.fieldSurfaceHeight
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .campusTextStyle(.caption)
                 .foregroundStyle(labelColor)
@@ -288,7 +349,8 @@ struct CampusField<Content: View>: View {
                         style: .continuous
                     )
                         .fill(palette.color(.fieldBackground))
-                        .frame(height: surfaceHeight)
+                        .frame(height: surfaceHeight),
+                    alignment: .top
                 )
                 .overlay(
                     RoundedRectangle(
@@ -296,7 +358,8 @@ struct CampusField<Content: View>: View {
                         style: .continuous
                     )
                         .strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
-                        .frame(height: surfaceHeight)
+                        .frame(height: surfaceHeight),
+                    alignment: .top
                 )
         }
     }
@@ -663,6 +726,17 @@ typealias GlassIconButton = CampusIconButton
 typealias GlassCardBackground = CampusCardBackground
 typealias GlassField = CampusField
 typealias GlassTextField = CampusTextField
+
+extension View {
+    @ViewBuilder
+    func campusNavigationBarHidden(_ hidden: Bool) -> some View {
+        if hidden {
+            toolbar(.hidden, for: .navigationBar)
+        } else {
+            self
+        }
+    }
+}
 typealias GlassSectionHeader = CampusSectionHeader
 typealias GlassSegmentedControl = CampusSegmentedControl
 typealias GlassErrorBanner = CampusErrorBanner

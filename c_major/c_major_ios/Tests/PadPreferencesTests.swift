@@ -181,7 +181,16 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertEqual(PadFirstConnectionMetrics.splitFormWidth, 480)
         XCTAssertEqual(PadFirstConnectionMetrics.splitHorizontalInset, 120)
         XCTAssertEqual(PadFirstConnectionMetrics.splitColumnGap, 70)
-        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkLeadingInset, 34)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkLeadingInset, 16)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkSize, 108)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkFrameSize, 120)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkVerticalOffset, -5)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitBrandTextLeadingInset, 20)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitBrandTitleVerticalOffset, 12)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitBrandDescriptionVerticalOffset, 18)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitBrandVerticalOffset, -110)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitFormHorizontalOffset, -3)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitFormVerticalOffset, -9)
     }
 
     func testCompactFirstConnectionKeepsTitleBelowWindowControls() {
