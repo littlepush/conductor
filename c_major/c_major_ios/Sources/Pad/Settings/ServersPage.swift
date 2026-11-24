@@ -6,6 +6,7 @@ import SwiftUI
 /// this device's record and Keychain entry.
 struct ServersPage: View {
     @ObservedObject var manager: ConnectionManager
+    @Binding var detailTitle: String?
 
     /// The in-place sub-page state. `add` shows the form for a new server,
     /// `edit` for a saved one, `remove` the confirmation; nil shows the
@@ -21,17 +22,29 @@ struct ServersPage: View {
     @State private var subPage: SubPage = .list
 
     var body: some View {
-        switch subPage {
-        case .list:
-            listPage
-        case .add:
-            ServerConnectionForm(manager: manager, existing: nil, onDone: {
-                subPage = .list
-            }, onRemove: nil)
-        case .edit(let id):
-            editPage(id: id)
-        case .remove(let id):
-            removePage(id: id)
+        Group {
+            switch subPage {
+            case .list:
+                listPage
+            case .add:
+                ServerConnectionForm(manager: manager, existing: nil, onDone: {
+                    subPage = .list
+                }, onRemove: nil)
+            case .edit(let id):
+                editPage(id: id)
+            case .remove(let id):
+                removePage(id: id)
+            }
+        }
+        .onChange(of: subPage, initial: true) { _, page in
+            switch page {
+            case .list:
+                detailTitle = nil
+            case .add, .edit(_):
+                detailTitle = "Server connection"
+            case .remove(_):
+                detailTitle = "Remove server"
+            }
         }
     }
 
@@ -70,9 +83,14 @@ struct ServersPage: View {
             HStack(alignment: .center) {
                 GlassSectionHeader(title: "Saved connections")
                 Spacer()
-                GlassPillButton(title: "Add server", systemImage: "plus") {
+                GlassPillButton(
+                    title: "Add server",
+                    systemImage: "plus",
+                    style: .primary
+                ) {
                     subPage = .add
                 }
+                .frame(width: 150)
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(manager.servers) { server in
@@ -100,52 +118,45 @@ struct ServersPage: View {
     private func row(_ server: ServerConnection) -> some View {
         let isActive = manager.activeServer?.id == server.id
         return HStack(spacing: 14) {
-            Image(systemName: "server.rack")
-                .font(.system(size: 15))
-                .foregroundStyle(palette.color(.textSecondary))
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(server.displayName)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(palette.color(.textPrimary))
-                Text(server.baseURL)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(palette.color(.textSecondary))
+            Button {
+                subPage = .edit(server.id)
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "server.rack")
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(width: 22)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(server.displayName)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(palette.color(.textPrimary))
+                        Text(server.baseURL)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundStyle(palette.color(.textSecondary))
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityLabel("Edit \(server.displayName)")
             Text(server.authKind.label)
                 .font(.system(size: 13))
                 .foregroundStyle(palette.color(.textSecondary))
-            Button {
+            CampusButton(
+                title: isActive ? "Active" : "Use server",
+                systemImage: isActive ? "checkmark" : nil
+            ) {
                 if !isActive {
                     select(server)
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    if isActive {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    Text(isActive ? "Active" : "Use server")
-                        .font(.system(size: 13.5, weight: .semibold))
-                }
-                .foregroundStyle(palette.color(.textPrimary))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 38)
-                .background(GlassPillBackground(palette: palette))
-                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .frame(width: 140)
             .disabled(isActive)
             .accessibilityLabel(isActive ? "\(server.displayName) is active" : "Use \(server.displayName)")
         }
         .padding(.vertical, 14)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            // Opening a row edits it (settings/03 footer: "Open a server to
-            // edit its address or authentication"); the pill switches.
-            subPage = .edit(server.id)
-        }
     }
 
     private func select(_ server: ServerConnection) {
@@ -322,6 +333,7 @@ struct ServerConnectionForm: View {
             GlassPillButton(
                 title: "Test and save",
                 systemImage: "square.and.arrow.down",
+                style: .primary,
                 isLoading: model.isBusy
             ) {
                 model.startTestAndSave()
@@ -359,7 +371,7 @@ struct RemoveServerPage: View {
             }
             HStack {
                 Spacer()
-                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Cancel") {
+                CampusButton(title: "Cancel", systemImage: nil) {
                     onDone()
                 }
                 GlassPillButton(
@@ -412,9 +424,14 @@ struct ProvidersPage: View {
                         .foregroundStyle(palette.color(.textSecondary))
                 }
                 Spacer()
-                GlassIconButton(systemImage: "arrow.clockwise", accessibilityLabel: "Refresh") {
+                CampusButton(
+                    title: "Refresh",
+                    systemImage: "arrow.clockwise",
+                    style: .primary
+                ) {
                     Task { await load(refresh: true) }
                 }
+                .frame(width: 130)
                 .disabled(isLoading || manager.activeServer == nil)
             }
             if let failureText {

@@ -17,9 +17,14 @@ struct TemplatesPage: View {
             HStack(alignment: .center) {
                 GlassSectionHeader(title: "Server templates")
                 Spacer()
-                GlassPillButton(title: "New template", systemImage: "plus") {
+                GlassPillButton(
+                    title: "New template",
+                    systemImage: "plus",
+                    style: .primary
+                ) {
                     creatingTemplate = true
                 }
+                .frame(width: 165)
                 .disabled(manager.activeServer == nil)
             }
             .padding(.top, 8)
@@ -54,7 +59,7 @@ struct TemplatesPage: View {
             TemplateEditorView(
                 manager: manager,
                 record: nil,
-                newTemplateName: "template-\(Int(Date().timeIntervalSince1970) % 100_000)"
+                newTemplateName: "Untitled template"
             ) {
                 creatingTemplate = false
                 Task { await reload() }
@@ -86,15 +91,9 @@ struct TemplatesPage: View {
                     .font(.system(size: 14))
                     .foregroundStyle(palette.color(.textSecondary))
                     .frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(record.name)
-                        .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(palette.color(.textPrimary))
-                    Text(summary(record))
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
-                }
+                Text(record.name)
+                    .font(.system(size: 14.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.color(.textPrimary))
                 Spacer()
                 Text("\(record.body.objectValue?["steps"]?.objectValue?.count ?? 0) steps")
                     .font(.system(size: 13))
@@ -105,13 +104,6 @@ struct TemplatesPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Template \(record.name)")
-    }
-
-    /// "entry" — the entry step id reads from the carried body, no extra
-    /// request (the list endpoint returns full bodies).
-    private func summary(_ record: TemplateRecord) -> String {
-        let entry = record.body.objectValue?["entry"]?.stringValue ?? "—"
-        return "Entry: \(entry)"
     }
 
     private func reload() async {

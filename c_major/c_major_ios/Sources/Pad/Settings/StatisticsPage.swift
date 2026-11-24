@@ -19,6 +19,7 @@ struct StatisticsPage: View {
     @State private var window: DayWindow = Self.windows[0]
     @State private var stats: StatsResponse?
     @State private var isLoading = false
+    @State private var loadingRequestID: UUID?
     @State private var failureText: String?
 
     @Environment(\.skinPalette) private var palette
@@ -44,7 +45,7 @@ struct StatisticsPage: View {
             }
             .padding(.top, 8)
         }
-        .task {
+        .task(id: window.days) {
             await load(days: window.days)
         }
     }
@@ -60,7 +61,6 @@ struct StatisticsPage: View {
                     get: { window },
                     set: { newValue in
                         window = newValue
-                        Task { await load(days: newValue.days) }
                     }
                 )
             )
@@ -76,7 +76,7 @@ struct StatisticsPage: View {
             HStack(spacing: 16) {
                 metricCard(title: "Tokens", value: stats.tokens.available ? shortNumber(stats.tokens.total) : "—")
                 metricCard(title: "Turns", value: shortNumber(stats.turns.count))
-                metricCard(title: "Sessions", value: shortNumber(stats.sessions.total))
+                metricCard(title: "Sessions now", value: shortNumber(stats.sessions.active))
             }
             HStack(alignment: .top, spacing: 40) {
                 if !stats.providerShare.isEmpty {
@@ -190,17 +190,31 @@ struct StatisticsPage: View {
 
     private func load(days: Int) async {
         guard let server = manager.activeServer else { return }
+        let requestID = UUID()
+        loadingRequestID = requestID
         isLoading = true
         failureText = nil
-        defer { isLoading = false }
+        defer {
+            if loadingRequestID == requestID {
+                isLoading = false
+                loadingRequestID = nil
+            }
+        }
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         let credential = manager.credential(for: server)
         let repository = SettingsRepository(
             client: PodiumClient(baseURL: base, auth: credential, timeout: 15)
         )
         do {
-            stats = try await repository.stats(dailyDays: days)
+            let response = try await repository.stats(dailyDays: days)
+            guard !Task.isCancelled,
+                  loadingRequestID == requestID,
+                  window.days == days else { return }
+            stats = response
         } catch {
+            guard !Task.isCancelled,
+                  loadingRequestID == requestID,
+                  window.days == days else { return }
             failureText = error.requestMessage
         }
     }

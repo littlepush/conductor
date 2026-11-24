@@ -85,6 +85,7 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(stats.jobs.formatterCount, 41)
         XCTAssertEqual(stats.tokens.cacheRead, 2_400_000)
         XCTAssertTrue(stats.tokens.available)
+        XCTAssertEqual(stats.sessions.active, 1)
         XCTAssertEqual(stats.sessions.waiting, 1)
         XCTAssertEqual(stats.dailyTurns.first?.date, "2026-10-20")
         XCTAssertEqual(stats.providerShare.first?.pct, 58)
@@ -226,5 +227,55 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertFalse(status.running)
         XCTAssertEqual(status.lastRun?.status, "success")
         XCTAssertEqual(status.lastRun?.result?.objectValue?["opencode"]?.objectValue?["files_written"]?.intValue, 2)
+    }
+
+    func testSyncPresentationReportsEveryProviderAndFailureDetail() throws {
+        let json = """
+        {
+          "running": false,
+          "current_run_id": null,
+          "last_run": {
+            "id": "sy_2",
+            "trigger": "manual",
+            "status": "partial",
+            "started_at": "2026-11-25T09:34:00Z",
+            "finished_at": "2026-11-25T09:34:02Z",
+            "result": {
+              "providers": [
+                {"provider": "opencode", "ok": true, "targets": []},
+                {"provider": "zcode", "ok": false,
+                 "targets": [{"kind": "skills", "action": "failed", "detail": "Provider unavailable"}]}
+              ]
+            }
+          },
+          "history": []
+        }
+        """
+        let status = try decoder.decode(SyncStatusResponse.self, from: Data(json.utf8))
+
+        XCTAssertEqual(
+            SettingsSyncPresentation.providers(in: status.lastRun),
+            [
+                SettingsSyncProvider(name: "opencode", succeeded: true, detail: "Synchronized"),
+                SettingsSyncProvider(name: "zcode", succeeded: false, detail: "Provider unavailable"),
+            ]
+        )
+    }
+
+    @MainActor
+    func testSettingsListsTheEightCampusCategoriesInOrder() {
+        XCTAssertEqual(
+            SettingsShellView.Section.allCases.map(\.title),
+            [
+                "Appearance",
+                "Servers",
+                "Templates",
+                "Providers",
+                "Extensions",
+                "Storage",
+                "Statistics",
+                "About",
+            ]
+        )
     }
 }

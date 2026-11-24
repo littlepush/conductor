@@ -9,6 +9,7 @@ struct StoragePage: View {
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
     @ObservedObject var manager: ConnectionManager
+    @Binding var detailTitle: String?
 
     /// nil shows the data list; `.everything` shows the full-clear
     /// confirmation sub-page (settings/26).
@@ -21,16 +22,21 @@ struct StoragePage: View {
     @State private var failureText: String?
 
     var body: some View {
-        switch subPage {
-        case .list:
-            listPage
-        case .everything:
-            ClearLocalDataPage(
-                services: services,
-                preferences: preferences,
-                manager: manager,
-                onDone: { subPage = .list }
-            )
+        Group {
+            switch subPage {
+            case .list:
+                listPage
+            case .everything:
+                ClearLocalDataPage(
+                    services: services,
+                    preferences: preferences,
+                    manager: manager,
+                    onDone: { subPage = .list }
+                )
+            }
+        }
+        .onChange(of: subPage, initial: true) { _, page in
+            detailTitle = page == .everything ? "Clear local data" : nil
         }
     }
 
@@ -78,7 +84,11 @@ struct StoragePage: View {
                 clearConnections()
             }
 
-            GlassPillButton(title: "Delete everything local", systemImage: "trash") {
+            GlassPillButton(
+                title: "Delete everything local",
+                systemImage: "trash",
+                role: .destructive
+            ) {
                 subPage = .everything
             }
             .padding(.top, 16)
@@ -204,7 +214,7 @@ private struct ClearLocalDataPage: View {
             }
             HStack {
                 Spacer()
-                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Cancel") {
+                CampusButton(title: "Cancel", systemImage: nil) {
                     onDone()
                 }
                 GlassPillButton(
@@ -217,8 +227,11 @@ private struct ClearLocalDataPage: View {
                 }
             }
             .padding(.top, 16)
-            Spacer()
         }
+        .padding(24)
+        .frame(maxWidth: 620, alignment: .leading)
+        .background(GlassCardBackground(palette: palette))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     private func deleteEverything() {

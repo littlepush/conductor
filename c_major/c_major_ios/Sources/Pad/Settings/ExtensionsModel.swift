@@ -43,6 +43,7 @@ final class ExtensionsModel: ObservableObject {
             mcpServers = []
             skills = []
         }
+        failureText = nil
         isLoading = true
         defer { isLoading = false }
         do {

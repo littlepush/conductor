@@ -58,6 +58,7 @@ struct SettingsShellView: View {
 
     @Binding var section: Section
     @State private var compactPath: [Section] = []
+    @State private var detailTitle: String?
 
     var body: some View {
         GeometryReader { proxy in
@@ -82,6 +83,9 @@ struct SettingsShellView: View {
         .preferredColorScheme(palette.preferredColorScheme)
         .tint(palette.color(.accent))
         .environment(\.skinPalette, palette)
+        .onChange(of: section) { _, _ in
+            detailTitle = nil
+        }
     }
 
     private func isCompact(width: CGFloat) -> Bool {
@@ -141,7 +145,7 @@ struct SettingsShellView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 20)
             .background(palette.color(.bgBase))
-            .navigationTitle(candidate.title)
+            .navigationTitle(detailTitle ?? candidate.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -236,10 +240,15 @@ struct SettingsShellView: View {
     }
 
     private var backButton: some View {
-        GlassIconButton(systemImage: "chevron.left", accessibilityLabel: "Close Settings") {
+        CampusButton(
+            title: "Back to session",
+            systemImage: "chevron.left",
+            style: .secondary
+        ) {
             dismiss()
         }
-        .padding(.leading, 20)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
         .padding(.bottom, 24)
         .keyboardShortcut(.cancelAction)
     }
@@ -250,10 +259,10 @@ struct SettingsShellView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Settings")
+                    Text(detailTitle == nil ? "Settings" : "Settings / \(section.title)")
                         .font(.system(size: 13))
                         .foregroundStyle(palette.color(.textSecondary))
-                    Text(section.title)
+                    Text(detailTitle ?? section.title)
                         .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(palette.color(.textPrimary))
                 }
@@ -277,17 +286,22 @@ struct SettingsShellView: View {
         case .appearance:
             AppearancePage(manager: manager, preferences: preferences, model: appearanceModel)
         case .servers:
-            ServersPage(manager: manager)
+            ServersPage(manager: manager, detailTitle: $detailTitle)
         case .templates:
             TemplatesPage(manager: manager)
         case .providers:
             ProvidersPage(manager: manager)
         case .storage:
-            StoragePage(services: services, preferences: preferences, manager: manager)
+            StoragePage(
+                services: services,
+                preferences: preferences,
+                manager: manager,
+                detailTitle: $detailTitle
+            )
         case .statistics:
             StatisticsPage(manager: manager)
         case .extensions:
-            ExtensionsPage(manager: manager)
+            ExtensionsPage(manager: manager, detailTitle: $detailTitle)
         case .about:
             AboutPage(manager: manager)
         }

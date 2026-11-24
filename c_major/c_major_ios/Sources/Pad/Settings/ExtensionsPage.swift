@@ -5,6 +5,7 @@ import SwiftUI
 /// management sub-page in place of the hub.
 struct ExtensionsPage: View {
     @ObservedObject var manager: ConnectionManager
+    @Binding var detailTitle: String?
     @StateObject private var model: ExtensionsModel
 
     /// The expanded sub-page; nil shows the hub.
@@ -13,12 +14,22 @@ struct ExtensionsPage: View {
         case agentsMD
         case mcp
         case skills
+
+        var title: String {
+            switch self {
+            case .sync: return "Sync extensions"
+            case .agentsMD: return "AGENTS.md"
+            case .mcp: return "MCP servers"
+            case .skills: return "Skills"
+            }
+        }
     }
 
     @State private var area: Area?
 
-    init(manager: ConnectionManager) {
+    init(manager: ConnectionManager, detailTitle: Binding<String?>) {
         self.manager = manager
+        _detailTitle = detailTitle
         _model = StateObject(wrappedValue: ExtensionsModel(manager: manager))
     }
 
@@ -38,8 +49,11 @@ struct ExtensionsPage: View {
                 GlassErrorBanner(title: failureText)
             }
         }
-        .task {
+        .task(id: manager.activeServer?.id) {
             await model.reload()
+        }
+        .onChange(of: area, initial: true) { _, newArea in
+            detailTitle = newArea?.title
         }
     }
 
@@ -53,7 +67,11 @@ struct ExtensionsPage: View {
                 icon: "arrow.triangle.2.circlepath",
                 title: "Sync",
                 subtitle: "Publish extension changes to the configured providers.",
-                action: .pill(title: model.syncBusy ? "Syncing…" : "Sync now", systemImage: "arrow.triangle.2.circlepath") {
+                action: .button(
+                    title: model.syncBusy ? "Syncing…" : "Sync now",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    style: .primary
+                ) {
                     Task { await model.triggerSync() }
                 },
                 onTap: { area = .sync }
@@ -63,7 +81,9 @@ struct ExtensionsPage: View {
                 icon: "doc.text",
                 title: "AGENTS.md",
                 subtitle: "Global instructions and provider-specific sections.",
-                action: .icon("square.and-pencil"),
+                action: .button(title: "Edit", systemImage: "square.and-pencil", style: .secondary) {
+                    area = .agentsMD
+                },
                 onTap: { area = .agentsMD }
             )
             Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
@@ -71,7 +91,9 @@ struct ExtensionsPage: View {
                 icon: "rectangle.stack",
                 title: "MCP servers",
                 subtitle: "Shared server definitions and provider overrides.",
-                action: .pill(title: "Manage", systemImage: "square.and.pencil") {},
+                action: .button(title: "Manage", systemImage: "square.and.pencil", style: .secondary) {
+                    area = .mcp
+                },
                 onTap: { area = .mcp }
             )
             Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
@@ -79,7 +101,9 @@ struct ExtensionsPage: View {
                 icon: "square.stack.3d.up",
                 title: "Skills",
                 subtitle: "Single-file skills and their SKILL.md content.",
-                action: .pill(title: "Manage", systemImage: "square.and.pencil") {},
+                action: .button(title: "Manage", systemImage: "square.and.pencil", style: .secondary) {
+                    area = .skills
+                },
                 onTap: { area = .skills }
             )
         }
@@ -87,8 +111,12 @@ struct ExtensionsPage: View {
     }
 
     private enum HubAction {
-        case pill(title: String, systemImage: String, action: () -> Void)
-        case icon(String)
+        case button(
+            title: String,
+            systemImage: String,
+            style: CampusButton.Style,
+            action: () -> Void
+        )
     }
 
     private func hubRow(
@@ -99,35 +127,39 @@ struct ExtensionsPage: View {
         onTap: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 15))
-                .foregroundStyle(palette.color(.textSecondary))
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(palette.color(.textPrimary))
-                Text(subtitle)
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.color(.textSecondary))
+            Button(action: onTap) {
+                HStack(spacing: 14) {
+                    Image(systemName: icon)
+                        .font(.system(size: 15))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(palette.color(.textPrimary))
+                        Text(subtitle)
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.color(.textSecondary))
+                    }
+                    Spacer()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
             switch action {
-            case .pill(let title, let systemImage, let pillAction):
-                GlassPillButton(title: title, systemImage: systemImage) {
-                    pillAction()
-                }
-            case .icon(let systemImage):
-                GlassIconButton(systemImage: systemImage, accessibilityLabel: "Edit \(title)") {
-                    onTap()
-                }
+            case .button(let title, let systemImage, let style, let buttonAction):
+                CampusButton(
+                    title: title,
+                    systemImage: systemImage,
+                    style: style,
+                    action: buttonAction
+                )
+                .disabled(model.syncBusy && title == "Syncing…")
             }
         }
         .padding(.vertical, 16)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
     }
 
     // MARK: Sub-pages
@@ -135,8 +167,10 @@ struct ExtensionsPage: View {
     @ViewBuilder
     private func subPage(_ area: Area) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            GlassPillButton(title: "Extensions", systemImage: "chevron.left") {
-                self.area = nil
+            HStack(spacing: 12) {
+                GlassIconButton(systemImage: "chevron.left", accessibilityLabel: "Back to Extensions") {
+                    self.area = nil
+                }
             }
             switch area {
             case .sync:
@@ -161,50 +195,78 @@ private struct SyncStatusBlock: View {
     @ObservedObject var model: ExtensionsModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("SYNC")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .kerning(1.2)
+        VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 6) {
+                GlassSectionHeader(title: "Last run")
+                Text(lastRunTime)
+                    .font(.system(size: 13))
                     .foregroundStyle(palette.color(.textSecondary))
-                Spacer()
-                Button {
-                    Task { await model.triggerSync() }
-                } label: {
-                    Label("SYNC NOW", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                if let status = model.sync?.lastRun?.status {
+                    statusBadge(status)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.syncBusy)
             }
             if let sync = model.sync {
-                HStack(spacing: 10) {
-                    if sync.running {
+                if sync.running {
+                    HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
-                        Text("Running…")
-                            .font(.footnote)
-                    } else if let last = sync.lastRun {
-                        statusBadge(last.status)
-                        Text("Last run \(short(last.startedAt))")
-                            .font(.footnote)
-                            .foregroundStyle(palette.color(.textSecondary))
-                    } else {
-                        Text("Never run.")
-                            .font(.footnote)
+                        Text("Synchronizing configured providers…")
+                            .font(.system(size: 13))
                             .foregroundStyle(palette.color(.textSecondary))
                     }
                 }
+                let providers = SettingsSyncPresentation.providers(in: sync.lastRun)
+                if providers.isEmpty {
+                    Text(sync.lastRun == nil
+                            ? "No sync has run on this server."
+                            : "This run did not report provider results.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.color(.textSecondary))
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(providers) { provider in
+                            HStack(spacing: 12) {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(palette.color(.textSecondary))
+                                    .frame(width: 20)
+                                Text(provider.name)
+                                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(palette.color(.textPrimary))
+                                Spacer()
+                                Text(provider.detail)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(palette.color(provider.succeeded ? .ok : .warn))
+                            }
+                            .frame(minHeight: 52)
+                            if provider.id != providers.last?.id {
+                                Rectangle()
+                                    .fill(palette.color(.borderSubtle))
+                                    .frame(height: 1)
+                            }
+                        }
+                    }
+                }
             } else {
-                Text("Loading sync status…")
-                    .font(.footnote)
+                Text(model.isLoading ? "Loading sync status…" : "Sync status is unavailable.")
+                    .font(.system(size: 13))
                     .foregroundStyle(palette.color(.textSecondary))
             }
+            GlassPillButton(
+                title: model.syncBusy ? "Syncing…" : "Sync again",
+                systemImage: "arrow.triangle.2.circlepath",
+                style: .primary,
+                isLoading: model.syncBusy
+            ) {
+                Task { await model.triggerSync() }
+            }
+            .frame(width: 150)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var lastRunTime: String {
+        guard let startedAt = model.sync?.lastRun?.startedAt else { return "Never" }
+        return short(startedAt)
     }
 
     private func statusBadge(_ status: String) -> some View {
@@ -231,6 +293,56 @@ private struct SyncStatusBlock: View {
     }
 }
 
+/// Read-only presentation of the open sync result envelope. Podium owns the
+/// result shape; Settings only extracts provider names, their `ok` flag and
+/// the first failed target detail for display.
+struct SettingsSyncProvider: Equatable, Identifiable {
+    let name: String
+    let succeeded: Bool
+    let detail: String
+
+    var id: String { name }
+}
+
+enum SettingsSyncPresentation {
+    static func providers(in run: SyncStatusResponse.Run?) -> [SettingsSyncProvider] {
+        guard let values = run?.result?.objectValue?["providers"]?.arrayValue else {
+            return []
+        }
+        return values.compactMap { value in
+            guard let object = value.objectValue,
+                  let name = object["provider"]?.stringValue else {
+                return nil
+            }
+            let succeeded: Bool
+            if case .bool(let ok)? = object["ok"] {
+                succeeded = ok
+            } else {
+                succeeded = false
+            }
+            return SettingsSyncProvider(
+                name: name,
+                succeeded: succeeded,
+                detail: succeeded ? "Synchronized" : failureDetail(in: object)
+            )
+        }
+    }
+
+    private static func failureDetail(in provider: [String: JSONValue]) -> String {
+        let targets = provider["targets"]?.arrayValue ?? []
+        for target in targets {
+            guard let object = target.objectValue,
+                  object["action"]?.stringValue == "failed" else {
+                continue
+            }
+            if let detail = object["detail"]?.stringValue, !detail.isEmpty {
+                return detail
+            }
+        }
+        return "Provider unavailable"
+    }
+}
+
 // MARK: - AGENTS.md
 
 private struct AgentsMDBlock: View {
@@ -241,6 +353,7 @@ private struct AgentsMDBlock: View {
     @State private var selectedTab: String = "global"
     @State private var text = ""
     @State private var loadedTab: String?
+    @State private var drafts: [String: String] = [:]
     @State private var saveFailed = false
 
     var body: some View {
@@ -265,15 +378,13 @@ private struct AgentsMDBlock: View {
                     .padding(8)
                     .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 8))
                 HStack {
-                    Button {
+                    CampusButton(
+                        title: "Save section",
+                        systemImage: "square.and.arrow.down",
+                        style: .primary
+                    ) {
                         Task { await save() }
-                    } label: {
-                        Label("SAVE", systemImage: "square.and.arrow.down")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
                     if selectedTab != "global" {
                         Button(role: .destructive) {
                             Task { await deleteSection() }
@@ -297,22 +408,31 @@ private struct AgentsMDBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(palette.color(.bgPanel), in: RoundedRectangle(cornerRadius: 10))
-        .onChange(of: selectedTab) { newTab in
+        .onChange(of: selectedTab) { _, newTab in
             loadTab(newTab)
+        }
+        .onChange(of: model.agentsMD) { _, _ in
+            if loadedTab == nil {
+                loadTab(selectedTab)
+            }
         }
         .onAppear {
             loadTab(selectedTab)
         }
     }
 
-    /// Fills the editor from the loaded sections; the text survives tab
-    /// switches only after a successful save (web parity: unsaved edits warn
-    /// by keeping the field until the user switches, so we keep the text of
-    /// the last loaded tab).
+    /// Every section has its own draft. Switching tabs keeps text that has
+    /// not been saved, so returning to that provider never replaces input
+    /// with the last server response.
     private func loadTab(_ tab: String) {
         saveFailed = false
+        if let loadedTab {
+            drafts[loadedTab] = text
+        }
         if let agentsMD = model.agentsMD {
-            if tab == "global" {
+            if let draft = drafts[tab] {
+                text = draft
+            } else if tab == "global" {
                 text = agentsMD.global.content
             } else {
                 text = agentsMD.providers[tab]?.content ?? ""
@@ -325,6 +445,9 @@ private struct AgentsMDBlock: View {
         let key = selectedTab == "global" ? nil : selectedTab
         let ok = await model.writeAgentsMD(sectionKey: key, content: text)
         saveFailed = !ok
+        if ok {
+            drafts[selectedTab] = text
+        }
     }
 
     private func deleteSection() async {
@@ -346,23 +469,16 @@ private struct MCPBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("MCP SERVERS")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .kerning(1.2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                Text("· \(model.mcpServers.count)")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
+                GlassSectionHeader(title: "MCP servers")
                 Spacer()
-                Button {
+                CampusButton(
+                    title: "Add server",
+                    systemImage: "plus",
+                    style: .primary
+                ) {
                     showingEditor = .create
-                } label: {
-                    Label("ADD SERVER", systemImage: "plus")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .frame(width: 150)
             }
             if model.mcpServers.isEmpty {
                 Text("No MCP servers. Add one to attach MCP tools to the providers.")
@@ -688,23 +804,16 @@ private struct SkillsBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("SKILLS")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .kerning(1.2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                Text("· \(model.skills.count)")
-                    .font(.caption)
-                    .foregroundStyle(Color.accentColor)
+                GlassSectionHeader(title: "Skills")
                 Spacer()
-                Button {
+                CampusButton(
+                    title: "Create skill",
+                    systemImage: "plus",
+                    style: .primary
+                ) {
                     showingCreate = true
-                } label: {
-                    Label("NEW SKILL", systemImage: "plus")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .frame(width: 160)
             }
             if model.skills.isEmpty {
                 Text("No skills yet. Create a single-file skill to start.")

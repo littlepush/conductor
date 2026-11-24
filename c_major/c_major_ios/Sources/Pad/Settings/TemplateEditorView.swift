@@ -306,6 +306,7 @@ struct TemplateEditorView: View {
                 GlassPillButton(
                     title: "Save template",
                     systemImage: "square.and.arrow.down",
+                    style: .primary,
                     isLoading: model.saveRunning
                 ) {
                     Task {
@@ -366,7 +367,7 @@ struct TemplateEditorView: View {
             }
             HStack {
                 Spacer()
-                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Cancel delete") {
+                CampusButton(title: "Cancel", systemImage: nil) {
                     showingDeleteConfirmation = false
                 }
                 GlassPillButton(

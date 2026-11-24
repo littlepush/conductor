@@ -73,7 +73,12 @@ struct CampusButton: View {
     }
 
     private var labelColor: Color {
-        style == .primary ? palette.color(.primaryActionText) : palette.color(.primaryText)
+        if style == .primary {
+            return palette.color(.primaryActionText)
+        }
+        return role == .destructive
+            ? palette.color(.failure)
+            : palette.color(.primaryText)
     }
 
     private var iconColor: Color {

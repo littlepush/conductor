@@ -89,7 +89,11 @@ struct AppearancePage: View {
         VStack(alignment: .leading, spacing: 12) {
             GlassSectionHeader(title: "Built-in skins")
             let choice = preferences.appearance(for: serverID)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], alignment: .leading, spacing: 14) {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
+                alignment: .leading,
+                spacing: 14
+            ) {
                 ForEach(AppearanceChoice.skinChoices) { skin in
                     SkinSwatchRow(
                         choice: skin,
@@ -122,10 +126,12 @@ struct AppearancePage: View {
             GlassPillButton(
                 title: "Add custom skin",
                 systemImage: "plus",
+                style: .primary,
                 isLoading: model.isSaving
             ) {
                 creatingSkin = true
             }
+            .frame(width: 180)
             .disabled(manager.activeServer == nil)
         }
     }
@@ -214,7 +220,7 @@ private struct BaseAppearanceCard: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
-            .frame(width: 240, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .fill(preview.color(.bgBase))
@@ -335,6 +341,11 @@ struct SkinEditorSheet: View {
     @State private var baseSkin: AppearanceChoice = .graphite
     @State private var colors: [String: String] = [:]
     @State private var failureText: String?
+    @State private var initialName = ""
+    @State private var initialBaseSkin: AppearanceChoice = .graphite
+    @State private var initialColors: [String: String] = [:]
+    @State private var hasLoaded = false
+    @State private var confirmingDiscard = false
 
     @Environment(\.skinPalette) private var palette
 
@@ -355,7 +366,7 @@ struct SkinEditorSheet: View {
                                     }
                                 }
                                 .pickerStyle(.menu)
-                                .onChange(of: baseSkin) { newValue in
+                                .onChange(of: baseSkin) { _, newValue in
                                     // Re-seeding wipes typed colors only when the
                                     // user explicitly picks another base.
                                     colors = SkinPalette.baseColorsHex(for: newValue)
@@ -376,8 +387,21 @@ struct SkinEditorSheet: View {
             .navigationBarTitleDisplayModeOnPhone(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close") { requestClose() }
                 }
+            }
+            .interactiveDismissDisabled(isDirty)
+            .confirmationDialog(
+                "Discard changes to this skin?",
+                isPresented: $confirmingDiscard,
+                titleVisibility: .visible
+            ) {
+                Button("Discard changes", role: .destructive) {
+                    dismiss()
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("Closing now loses the changes that have not been saved.")
             }
             .onAppear {
                 if let existing {
@@ -386,6 +410,10 @@ struct SkinEditorSheet: View {
                 } else {
                     colors = SkinPalette.baseColorsHex(for: baseSkin)
                 }
+                initialName = name
+                initialBaseSkin = baseSkin
+                initialColors = colors
+                hasLoaded = true
             }
         }
     }
@@ -451,12 +479,13 @@ struct SkinEditorSheet: View {
             }
             Spacer()
             HStack(spacing: 10) {
-                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close") {
-                    dismiss()
+                CampusButton(title: "Cancel", systemImage: nil) {
+                    requestClose()
                 }
                 GlassPillButton(
                     title: "Save skin",
                     systemImage: "square.and.arrow.down",
+                    style: .primary,
                     isLoading: model.isSaving
                 ) {
                     Task { await save() }
@@ -471,6 +500,19 @@ struct SkinEditorSheet: View {
 
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isDirty: Bool {
+        hasLoaded
+            && (name != initialName || baseSkin != initialBaseSkin || colors != initialColors)
+    }
+
+    private func requestClose() {
+        if isDirty {
+            confirmingDiscard = true
+        } else {
+            dismiss()
+        }
     }
 
     private func save() async {
