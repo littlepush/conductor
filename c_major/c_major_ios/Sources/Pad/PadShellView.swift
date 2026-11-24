@@ -368,8 +368,8 @@ struct PadShellView: View {
     private func centerHeader(model: SessionConsoleModel) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                if let workdir = currentWorkdir {
-                    Label(workdir, systemImage: "folder")
+                if let location = currentLocation {
+                    Label(location, systemImage: "folder")
                         .font(.caption.monospaced())
                         .foregroundStyle(palette.color(.textSecondary))
                         .lineLimit(1)
@@ -391,6 +391,11 @@ struct PadShellView: View {
         consoleHolder.model?.state.order
             .compactMap { consoleHolder.model?.state.turns[$0]?.turn.workdir }
             .first
+    }
+
+    private var currentLocation: String? {
+        guard let workdir = currentWorkdir else { return nil }
+        return "\(activeServerOrCrash.name.lowercased()) / \(FileTargets.basename(workdir))"
     }
 
     @ViewBuilder

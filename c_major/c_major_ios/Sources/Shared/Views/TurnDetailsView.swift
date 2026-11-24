@@ -117,30 +117,66 @@ struct TurnDetailsView: View {
     let turnNumber: Int
     let artifacts: [ArtifactItem]
     var showsExecution = false
+    var showsNavigationHeader = true
     var onOpenArtifact: ((String) -> Void)?
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    summary(now: context.date)
-                    jobs(now: context.date)
-                    artifactsSection
-                    usageSection
-                    if showsExecution {
-                        executionSection
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 22)
+        VStack(spacing: 0) {
+            if showsNavigationHeader {
+                navigationHeader
             }
-            .scrollIndicators(.hidden)
-            .background(palette.color(.inspectorBackground))
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        summary(now: context.date)
+                        jobs(now: context.date)
+                        artifactsSection
+                        usageSection
+                        if showsExecution {
+                            executionSection
+                        }
+                    }
+                    .padding(.horizontal, detailsInset)
+                    .padding(.top, showsNavigationHeader ? 14 : 22)
+                    .padding(.bottom, 22)
+                }
+                .scrollIndicators(.hidden)
+                .background(palette.color(.inspectorBackground))
+            }
         }
-        .navigationTitle("Turn details")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(palette.color(.inspectorBackground))
+        .navigationBarBackButtonHidden(showsNavigationHeader)
+        .navigationBarHidden(showsNavigationHeader)
+    }
+
+    private var detailsInset: CGFloat {
+        showsNavigationHeader
+            ? CampusSessionLayoutMetrics.phoneDetailsInset
+            : CampusSessionLayoutMetrics.padInspectorInset
+    }
+
+    private var navigationHeader: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.left")
+                    Text("Session")
+                }
+                .campusTextStyle(.body)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.color(.activeText))
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 2)
     }
 
     private func summary(now: Date) -> some View {
@@ -223,8 +259,8 @@ struct TurnDetailsView: View {
                         onOpenArtifact?(artifact.name)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "archivebox")
-                                .font(.caption)
+                            Image(systemName: "square.fill")
+                                .font(.system(size: 6))
                                 .foregroundStyle(palette.color(.textDim))
                             Text(artifact.name)
                                 .campusTextStyle(.command)

@@ -78,6 +78,7 @@ struct PadInspectorPanel: View {
                     turnNumber: TurnPresentation.number(for: turnID, in: state),
                     artifacts: artifactsByTurn[turnID] ?? [],
                     showsExecution: true,
+                    showsNavigationHeader: false,
                     onOpenArtifact: { name in onOpenArtifact(turnID, name) }
                 )
                 .task(id: "inspector-artifacts-\(turnID)-\(artifactsLoadKey(entry))") {

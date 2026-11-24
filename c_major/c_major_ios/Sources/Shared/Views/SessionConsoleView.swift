@@ -95,6 +95,7 @@ struct ConsoleBodyView: View {
     @EnvironmentObject private var services: AppServices
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
     var overlayRouting: ConsoleOverlayRouting?
@@ -167,6 +168,9 @@ struct ConsoleBodyView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if showsPhoneSessionHeader {
+                phoneSessionHeader
+            }
             connectionBar
             waitingRequestSummary
             // The timeline owns the only scroll container on this screen.
@@ -239,6 +243,8 @@ struct ConsoleBodyView: View {
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .navigationBarBackButtonHidden(showsPhoneSessionHeader)
+        .navigationBarHidden(showsPhoneSessionHeader)
         // The deck resets when its queue drains (the empty state hides the
         // bar entirely — design plate 52).
         .onChange(of: model.state.queue) { queue in
@@ -251,7 +257,7 @@ struct ConsoleBodyView: View {
         // so the push destinations and the toolbar buttons only exist for
         // the push routing.
         .toolbar {
-            if overlayRouting == nil {
+            if overlayRouting == nil, isPad {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
                         showingFiles = true
@@ -639,6 +645,83 @@ struct ConsoleBodyView: View {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    private var showsPhoneSessionHeader: Bool {
+        !isPad && overlayRouting == nil
+    }
+
+    private var phoneSessionHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 0) {
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                        Text("Sessions")
+                    }
+                    .campusTextStyle(.body)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.textPrimary))
+
+                Spacer(minLength: 8)
+
+                Button {
+                    showingFiles = true
+                } label: {
+                    Image(systemName: "folder")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Files changed in this session")
+
+                Button {
+                    showingTerminal = true
+                } label: {
+                    Image(systemName: "terminal")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open the server terminal")
+
+                if let turnID = currentTurnID {
+                    Button {
+                        routeTurnDetails(turnID: turnID)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Turn details")
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .campusTextStyle(.body)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.color(.activeText))
+                    .accessibilityLabel("Open turn details")
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                if let location = sessionLocation {
+                    Text(location)
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .lineLimit(1)
+                }
+                Text(model.title ?? "Session")
+                    .campusTextStyle(.sessionTitle)
+                    .foregroundStyle(palette.color(.textPrimary))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, CampusSessionLayoutMetrics.phoneTimelineInset)
+        .padding(.top, 2)
+    }
+
     // MARK: - File opening (tool chips, FILES rows, message links)
 
     /// Routes one row's file request: through the shell overlay when the
@@ -691,14 +774,19 @@ struct ConsoleBodyView: View {
         model.state.order.compactMap { model.state.turns[$0]?.turn.workdir }.first
     }
 
+    private var sessionLocation: String? {
+        guard let workdir = sessionWorkdir else { return nil }
+        return "\(server.name.lowercased()) / \(FileTargets.basename(workdir))"
+    }
+
     private var connectionBar: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(phaseColor)
+                .fill(displayedStatusColor)
                 .frame(width: 8, height: 8)
-            Text(phaseText)
+            Text(displayedStatusText)
                 .font(.caption)
-                .foregroundStyle(palette.color(.textSecondary))
+                .foregroundStyle(displayedStatusColor)
             Spacer()
             if let error = model.actionError {
                 Text(error)
@@ -708,8 +796,32 @@ struct ConsoleBodyView: View {
                     .frame(maxWidth: 280, alignment: .trailing)
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, isPad ? 24 : CampusSessionLayoutMetrics.phoneTimelineInset)
         .padding(.vertical, 6)
+    }
+
+    private var displayedStatusText: String {
+        if model.phase == .live,
+           let turnID = currentTurnID,
+           let turn = model.state.turns[turnID]?.turn {
+            return TurnPresentation.statusLabel(turn.status)
+        }
+        return phaseText
+    }
+
+    private var displayedStatusColor: Color {
+        if model.phase == .live,
+           let turnID = currentTurnID,
+           let turn = model.state.turns[turnID]?.turn {
+            switch turn.status {
+            case "completed", "success": return palette.color(.success)
+            case "failed", "error", "incomplete": return palette.color(.failure)
+            case "waiting_human": return palette.color(.waiting)
+            case "running", "pending": return palette.color(.activeText)
+            default: return palette.color(.textSecondary)
+            }
+        }
+        return phaseColor
     }
 
     private var phaseColor: Color {

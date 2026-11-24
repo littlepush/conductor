@@ -58,4 +58,14 @@ final class TurnPresentationTests: XCTestCase {
         XCTAssertEqual(TurnPresentation.outputUsage(turn.usage), "1400")
         XCTAssertEqual(TurnPresentation.inputUsage(nil), "—")
     }
+
+    func testCampusSessionSpacingMatchesBothDeviceBoards() {
+        XCTAssertEqual(CampusSessionLayoutMetrics.timelineInset(isPad: false), 20)
+        XCTAssertEqual(CampusSessionLayoutMetrics.timelineInset(isPad: true), 32)
+        XCTAssertEqual(CampusSessionLayoutMetrics.expandedTurnInset, 16)
+        XCTAssertEqual(CampusSessionLayoutMetrics.disclosureLayoutWidth(isPad: false), 20)
+        XCTAssertEqual(CampusSessionLayoutMetrics.disclosureLayoutWidth(isPad: true), 12)
+        XCTAssertEqual(CampusSessionLayoutMetrics.phoneDetailsInset, 24)
+        XCTAssertEqual(CampusSessionLayoutMetrics.padInspectorInset, 20)
+    }
 }

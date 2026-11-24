@@ -1,5 +1,26 @@
 import SwiftUI
 
+/// Measured spacing from the Campus live-session boards. The disclosure
+/// control keeps a 44 pt tap area, while its visible layout width stays
+/// narrow enough to align the turn label with the design.
+enum CampusSessionLayoutMetrics {
+    static let phoneTimelineInset: CGFloat = 20
+    static let padTimelineInset: CGFloat = 32
+    static let expandedTurnInset: CGFloat = 16
+    static let phoneDisclosureLayoutWidth: CGFloat = 20
+    static let padDisclosureLayoutWidth: CGFloat = 12
+    static let phoneDetailsInset: CGFloat = 24
+    static let padInspectorInset: CGFloat = 20
+
+    static func timelineInset(isPad: Bool) -> CGFloat {
+        isPad ? padTimelineInset : phoneTimelineInset
+    }
+
+    static func disclosureLayoutWidth(isPad: Bool) -> CGFloat {
+        isPad ? padDisclosureLayoutWidth : phoneDisclosureLayoutWidth
+    }
+}
+
 /// One saved reading position (design §3.6: scroll positions stay per
 /// session; §3.3: the width switch returns to the same session and detail).
 /// The anchor is the content row (turn header, message, tool call, human
@@ -127,7 +148,9 @@ struct MessageTimelineView: View {
                     }
                     Color.clear.frame(height: 1).id("timeline-bottom")
                 }
-                .padding(.horizontal)
+                .padding(.horizontal, CampusSessionLayoutMetrics.timelineInset(
+                    isPad: UIDevice.current.userInterfaceIdiom == .pad
+                ))
                 .padding(.vertical, 8)
                 // The content's bottom edge: measured inside the named space,
                 // so it reports the content height, not the viewport.
@@ -318,71 +341,74 @@ struct MessageTimelineView: View {
                 )
             }
             if expanded {
-                artifactsHeaderRow(entry)
-                let groups = ConsoleRowBuilder.groups(for: entry)
-                ForEach(groups) { group in
-                    let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
-                    let job = group.jobID.flatMap { jobID in
-                        entry.jobs.first { $0.jobID == jobID }
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let job {
-                            measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "job-\(job.jobID)")) {
-                                JobHeaderView(
-                                    job: job,
-                                    number: (entry.jobs.firstIndex { $0.jobID == job.jobID } ?? 0) + 1
-                                )
-                            }
+                VStack(alignment: .leading, spacing: 10) {
+                    artifactsHeaderRow(entry)
+                    let groups = ConsoleRowBuilder.groups(for: entry)
+                    ForEach(groups) { group in
+                        let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
+                        let job = group.jobID.flatMap { jobID in
+                            entry.jobs.first { $0.jobID == jobID }
                         }
-                        if group.isMain {
-                            ForEach(group.rows) { row in
-                                measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
-                                    rowView(row, workdir: entry.turn.workdir)
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let job {
+                                measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "job-\(job.jobID)")) {
+                                    JobHeaderView(
+                                        job: job,
+                                        number: (entry.jobs.firstIndex { $0.jobID == job.jobID } ?? 0) + 1
+                                    )
                                 }
                             }
-                            artifactChips(entry: entry, jobID: group.jobID)
-                        } else {
-                            measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "group-\(group.id)")) {
-                                Button {
-                                    onToggleGroup(key)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: collapsedGroups.contains(key)
-                                            ? "chevron.right" : "chevron.down")
-                                            .font(.caption.weight(.semibold))
-                                        Image(systemName: "shippingbox")
-                                            .font(.caption)
-                                        Text(group.displayName)
-                                            .font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        Text("\(group.rows.count) items")
-                                            .font(.caption)
-                                            .foregroundStyle(palette.color(.textSecondary))
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(palette.color(.textPrimary))
-                            }
-                        }
-                        if !group.isMain, !collapsedGroups.contains(key) {
-                            VStack(alignment: .leading, spacing: 8) {
+                            if group.isMain {
                                 ForEach(group.rows) { row in
                                     measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
                                         rowView(row, workdir: entry.turn.workdir)
                                     }
                                 }
                                 artifactChips(entry: entry, jobID: group.jobID)
+                            } else {
+                                measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "group-\(group.id)")) {
+                                    Button {
+                                        onToggleGroup(key)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: collapsedGroups.contains(key)
+                                                ? "chevron.right" : "chevron.down")
+                                                .font(.caption.weight(.semibold))
+                                            Image(systemName: "shippingbox")
+                                                .font(.caption)
+                                            Text(group.displayName)
+                                                .font(.subheadline.weight(.semibold))
+                                            Spacer()
+                                            Text("\(group.rows.count) items")
+                                                .font(.caption)
+                                                .foregroundStyle(palette.color(.textSecondary))
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(palette.color(.textPrimary))
+                                }
                             }
-                            .padding(.leading, 14)
+                            if !group.isMain, !collapsedGroups.contains(key) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(group.rows) { row in
+                                        measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
+                                            rowView(row, workdir: entry.turn.workdir)
+                                        }
+                                    }
+                                    artifactChips(entry: entry, jobID: group.jobID)
+                                }
+                                .padding(.leading, 14)
+                            }
                         }
+                        .padding(group.isMain ? 0 : 10)
+                        .background(group.isMain
+                            ? Color.clear
+                            : palette.color(.bgElevated),
+                            in: RoundedRectangle(cornerRadius: 10))
                     }
-                    .padding(group.isMain ? 0 : 10)
-                    .background(group.isMain
-                        ? Color.clear
-                        : palette.color(.bgElevated),
-                        in: RoundedRectangle(cornerRadius: 10))
                 }
+                .padding(.leading, CampusSessionLayoutMetrics.expandedTurnInset)
             }
         }
         .padding(.vertical, 4)
@@ -521,9 +547,12 @@ struct TurnHeaderView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
+        let disclosureLayoutWidth = CampusSessionLayoutMetrics.disclosureLayoutWidth(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad
+        )
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     Button(action: onToggle) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
@@ -533,6 +562,7 @@ struct TurnHeaderView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(expanded ? "Collapse Turn \(number)" : "Expand Turn \(number)")
+                    .padding(.trailing, -(44 - disclosureLayoutWidth))
                     Button(action: onSelect) {
                         HStack(spacing: 8) {
                             Text(String(format: "Turn %02d", number))
