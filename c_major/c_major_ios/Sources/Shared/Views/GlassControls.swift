@@ -88,6 +88,7 @@ struct CampusButton: View {
     enum Role { case regular, destructive }
     enum Style { case primary, secondary, quiet }
     enum Symbol { case save }
+    enum SurfaceShape { case roundedRectangle, capsule }
 
     let title: String
     let systemImage: String?
@@ -95,6 +96,7 @@ struct CampusButton: View {
     var symbolSize: CGFloat = 15
     var role: Role = .regular
     var style: Style = .secondary
+    var surfaceShape: SurfaceShape = .roundedRectangle
     var isLoading: Bool = false
     let action: () -> Void
 
@@ -123,7 +125,11 @@ struct CampusButton: View {
             .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: style == .primary ? .infinity : nil)
         }
-        .buttonStyle(CampusButtonStyle(style: style, palette: palette))
+        .buttonStyle(CampusButtonStyle(
+            style: style,
+            surfaceShape: surfaceShape,
+            palette: palette
+        ))
         .disabled(isLoading)
         .accessibilityLabel(title)
     }
@@ -168,6 +174,7 @@ private struct CampusSaveIcon: View {
 
 private struct CampusButtonStyle: ButtonStyle {
     let style: CampusButton.Style
+    let surfaceShape: CampusButton.SurfaceShape
     let palette: SkinPalette
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -177,22 +184,8 @@ private struct CampusButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(minHeight: CampusControlMetrics.touchTarget)
-            .background(
-                RoundedRectangle(
-                    cornerRadius: CampusControlMetrics.controlCornerRadius,
-                    style: .continuous
-                )
-                    .fill(background)
-                    .frame(height: surfaceHeight)
-            )
-            .overlay(
-                RoundedRectangle(
-                    cornerRadius: CampusControlMetrics.controlCornerRadius,
-                    style: .continuous
-                )
-                    .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
-                    .frame(height: surfaceHeight)
-            )
+            .background { buttonBackground }
+            .overlay { buttonBorder }
             .contentShape(Rectangle())
             .opacity(opacity(isPressed: configuration.isPressed))
             .scaleEffect(
@@ -200,6 +193,40 @@ private struct CampusButtonStyle: ButtonStyle {
                     ? CampusControlMetrics.pressedScale : 1
             )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+
+    @ViewBuilder
+    private var buttonBackground: some View {
+        switch surfaceShape {
+        case .roundedRectangle:
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.controlCornerRadius,
+                style: .continuous
+            )
+            .fill(background)
+            .frame(height: surfaceHeight)
+        case .capsule:
+            Capsule(style: .continuous)
+                .fill(background)
+                .frame(height: surfaceHeight)
+        }
+    }
+
+    @ViewBuilder
+    private var buttonBorder: some View {
+        switch surfaceShape {
+        case .roundedRectangle:
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.controlCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
+            .frame(height: surfaceHeight)
+        case .capsule:
+            Capsule(style: .continuous)
+                .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
+                .frame(height: surfaceHeight)
+        }
     }
 
     private var background: LinearGradient {

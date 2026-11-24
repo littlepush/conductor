@@ -398,6 +398,7 @@ struct ConnectionFormView: View {
                 symbol: showsPrimaryIcon && model.failureText == nil ? .save : nil,
                 symbolSize: showsPrimaryIcon ? 20 : 15,
                 style: .primary,
+                surfaceShape: isPhoneFirstLaunch ? .capsule : .roundedRectangle,
                 isLoading: model.isBusy
             ) {
                 model.startTestAndSave()

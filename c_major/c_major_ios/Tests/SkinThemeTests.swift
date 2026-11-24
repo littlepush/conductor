@@ -203,6 +203,34 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
+    func testCampusPrimaryButtonCanUseTheConnectionPageCapsule() throws {
+        let view = CampusButton(
+            title: "Test and save",
+            systemImage: nil,
+            symbol: .save,
+            style: .primary,
+            surfaceShape: .capsule
+        ) {}
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 370, height: CampusControlMetrics.touchTarget)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        let pixels = try renderedPixels(image)
+
+        XCTAssertLessThan(
+            pixels.alpha(x: 4, y: 7),
+            32,
+            "the capsule corner must remain transparent"
+        )
+        XCTAssertGreaterThan(
+            pixels.alpha(x: 4, y: pixels.height / 2),
+            220,
+            "the capsule must fill the middle of its rounded end"
+        )
+    }
+
     func testCampusTextFieldUsesAFullHeightNativeHitArea() throws {
         let text = Binding<String>(
             get: { "Studio" },
