@@ -1,37 +1,63 @@
-// Brand mark at the web top bar's 17 px size, converted from the
-// LogoMark17 component (musical/frontend/src/components/logo/LogoMark17.tsx —
-// the pencil export of designs/conductor-web.pen). Geometry, stroke widths
-// and opacities follow that component; the color rides on the caller's
-// accent, so the mark follows the skin exactly like the web's currentColor.
 import SwiftUI
 
-struct BrandMark17: View {
-    let color: Color
+/// Native Conductor mark at the 20, 32, and 60 pt optical sizes used by the
+/// Campus boards. The baton uses the brand accent while the conductor and
+/// canopy use the theme's primary mark color.
+struct ConductorMark: View {
+    var size: CGFloat = 20
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
+        mark(bodyColor: palette.color(.fieldText), batonColor: palette.color(.brandAccent))
+            .accessibilityHidden(true)
+    }
+
+    private func mark(bodyColor: Color, batonColor: Color) -> some View {
         ZStack {
-            Circle().fill(color).frame(width: 1.4, height: 1.4)
+            Circle().fill(bodyColor).frame(width: 1.4, height: 1.4)
                 .position(x: 5.91, y: 4.08)
-            Circle().fill(color).frame(width: 1.4, height: 1.4)
+            Circle().fill(bodyColor).frame(width: 1.4, height: 1.4)
                 .position(x: 7.23, y: 3.24)
-            Circle().fill(color).frame(width: 1.4, height: 1.4)
+            Circle().fill(bodyColor).frame(width: 1.4, height: 1.4)
                 .position(x: 8.88, y: 2.81)
-            Circle().fill(color).frame(width: 1.4, height: 1.4)
+            Circle().fill(bodyColor).frame(width: 1.4, height: 1.4)
                 .position(x: 10.59, y: 3.23)
-            Circle().fill(color).frame(width: 1.4, height: 1.4)
+            Circle().fill(bodyColor).frame(width: 1.4, height: 1.4)
                 .position(x: 11.86, y: 4.11)
-            Circle().stroke(color, lineWidth: 1.2).frame(width: 0.8, height: 0.8)
+            Circle().stroke(bodyColor, lineWidth: 1.2).frame(width: 0.8, height: 0.8)
                 .position(x: 8.62, y: 9.56)
-            Slash().stroke(color, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-            VerticalTick().stroke(color, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-            CrownArc().fill(color)
-            FigureOutline().stroke(color, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            FaintHairline1().stroke(color.opacity(0.12), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-            FaintHairline2().stroke(color.opacity(0.12), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            Slash().stroke(batonColor, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            VerticalTick().stroke(bodyColor, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            CrownArc().fill(bodyColor)
+            FigureOutline().stroke(bodyColor, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            FaintHairline1().stroke(bodyColor.opacity(0.12), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            FaintHairline2().stroke(bodyColor.opacity(0.12), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
         }
         .frame(width: 17, height: 17)
+        .scaleEffect(size / 17)
+        .frame(width: size, height: size)
     }
 }
+
+/// Horizontal brand lockup used by connection and settings screens.
+struct ConductorIdentity: View {
+    var markSize: CGFloat = 32
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: max(10, markSize * 0.45)) {
+            ConductorMark(size: markSize)
+            Text("Conductor")
+                .font(.system(size: markSize * 0.75, weight: .semibold))
+                .foregroundStyle(palette.color(.primaryText))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Conductor")
+    }
+}
+
 
 /// The wand slash beside the figure's raised hand.
 private struct Slash: Shape {

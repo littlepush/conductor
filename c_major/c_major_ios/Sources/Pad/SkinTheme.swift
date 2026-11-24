@@ -22,10 +22,11 @@ enum SkinColorKey: String, CaseIterable, Sendable {
     case info
 }
 
-/// One appearance by name. Graphite and Silver are the two base appearances
-/// of the 2026-11 Glass design (dark and light chrome); the eight named
-/// skins are the built-in palettes the Appearance page lists below them;
-/// `custom` stands for a server-stored skin.
+/// One appearance by name. The stored `graphite` and `silver` values stay
+/// compatible with existing preferences, while their user-facing names and
+/// colors follow the Campus Night and Campus boards. The eight named skins
+/// remain available below the base appearances; `custom` stands for a
+/// server-stored skin.
 enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
     case graphite
     case silver
@@ -44,8 +45,8 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
     /// The display name shown on the appearance card.
     var displayName: String {
         switch self {
-        case .graphite: return "Graphite"
-        case .silver: return "Silver"
+        case .graphite: return "Campus Night"
+        case .silver: return "Campus"
         case .terminal: return "Terminal"
         case .phantom: return "Phantom"
         case .paper: return "Paper"
@@ -67,19 +68,43 @@ enum AppearanceChoice: String, CaseIterable, Sendable, Identifiable {
         .terminal, .phantom, .paper, .ember, .orchid, .glacier, .dusk, .slate,
     ]
 
-    /// First use is Graphite (design §4.1 — the dark Glass base).
+    /// First use is Campus Night, stored as `graphite` for compatibility.
     static let defaultValue: AppearanceChoice = .graphite
 }
 
-/// The 16 resolved colors of one appearance. Built-ins carry the exact
-/// values from `designs/web/design-tokens.md`; a custom skin resolves from
-/// its server-stored colors map. The palette also decides the color scheme:
-/// the shell paints its chrome with the skin colors, and the matching
-/// scheme keeps the system-adaptive content (text, separators, system
-/// controls) readable on top of them.
+/// Native semantic colors that are not represented by the server's 16 skin
+/// keys. Campus controls use these roles so a selected row, an input field,
+/// and a primary action do not reuse the brand accent for unrelated states.
+enum CampusColorRole: CaseIterable, Sendable {
+    case contentBackground
+    case navigationBackground
+    case inspectorBackground
+    case controlBackground
+    case codeBackground
+    case fieldBackground
+    case selectedBackground
+    case primaryText
+    case secondaryText
+    case metadataText
+    case fieldText
+    case primaryActionTop
+    case primaryActionBottom
+    case primaryActionText
+    case activeText
+    case waiting
+    case success
+    case failure
+    case brandAccent
+}
+
+/// The 16 stored colors of one appearance. Campus Night and Campus use the
+/// native design guide; the remaining skins keep their existing values. A
+/// custom skin resolves from its server-stored color map. The palette also
+/// chooses the system color scheme so adaptive controls remain readable.
 struct SkinPalette: Equatable, Sendable {
     let colors: [SkinColorKey: Color]
-    /// True when the skin's base background is light (Silver and Paper);
+    private let baseAppearance: AppearanceChoice?
+    /// True when the skin's base background is light (Campus and Paper);
     /// decides the forced color scheme.
     let baseIsLight: Bool
 
@@ -92,14 +117,12 @@ struct SkinPalette: Equatable, Sendable {
     /// bg-inset, border-subtle, border-strong, text-primary, text-secondary,
     /// text-dim, accent, accent-soft, ok, warn, err, err-soft, info.
     ///
-    /// Graphite and Silver are the 2026-11 Glass base appearances. Graphite
-    /// carries the palette the finalized custom-skin editor prints for the
-    /// Graphite base (settings/02); Silver carries the light chrome of
-    /// settings/01, the Silver control components and the Silver iPhone
-    /// boards.
+    /// The two base tables use the exact labeled colors from the Campus
+    /// design guide. Their raw names remain unchanged because preferences
+    /// and server-stored custom skins already use those values.
     private static let hexTables: [AppearanceChoice: [String]] = [
-        .graphite: ["#17191B", "#202224", "#26292B", "#101314", "#1E2123", "#34383A", "#EBEDEB", "#C0C4C4", "#9FA6A6", "#ED956F", "#322A26", "#A4B9A5", "#EFBB79", "#F0A5A5", "#38292A", "#C0C4C4"],
-        .silver: ["#F0F1EF", "#E0E2DF", "#E8EBE8", "#E3E6E1", "#D8DBD6", "#C2C6C1", "#202526", "#586361", "#7C8280", "#B4613E", "#F2E0D6", "#4A7A50", "#9A6A1E", "#A63A3A", "#F2E0E0", "#586361"],
+        .graphite: ["#17191B", "#202225", "#202224", "#101314", "#26292B", "#58696E", "#EBEDEB", "#C0C4C4", "#9FA6A6", "#ED956F", "#34383A", "#A4B9A5", "#EFBB79", "#F0A5A5", "#38292A", "#FF9B75"],
+        .silver: ["#FFFFFF", "#F8F9FC", "#F4F6FA", "#E9EFEE", "#DDE5E4", "#9AA8A7", "#23242B", "#555A62", "#585D64", "#AE4B29", "#DEF0EB", "#307966", "#865A25", "#AA454B", "#F2E0E0", "#007D75"],
         .terminal: ["#0A0E0A", "#0E140E", "#141C14", "#070A07", "#1D281D", "#2E4030", "#D8E6D8", "#8DA68D", "#54684F", "#4AFF8A", "#16301F", "#4AFF8A", "#FFB84A", "#FF5F5F", "#FF5F571F", "#4AC8FF"],
         .phantom: ["#0B0B14", "#10101C", "#171728", "#080812", "#24243E", "#38385C", "#E4E4F6", "#9595BA", "#5D5D82", "#5AE0FF", "#12303C", "#5AFFC8", "#FFB84A", "#FF6A8A", "#FF6B8A1F", "#8A7AFF"],
         .paper: ["#F2F0E9", "#FAF8F2", "#FFFFFF", "#E9E6DC", "#DCD8CC", "#C2BDAE", "#242720", "#5D6152", "#9A9E8B", "#0E7A3D", "#DDEEDD", "#1D8A4C", "#B06900", "#C23A3A", "#C6282814", "#2266CC"],
@@ -117,6 +140,7 @@ struct SkinPalette: Equatable, Sendable {
             // let `init(name:colors:)` fill it. Kept safe here so a mistake
             // still renders instead of crashing.
             colors = [:]
+            baseAppearance = nil
             baseIsLight = false
             return
         }
@@ -125,6 +149,7 @@ struct SkinPalette: Equatable, Sendable {
             map[key] = Self.color(fromHex: hexes[index])
         }
         colors = map
+        baseAppearance = choice
         // The hex table's first entry is always bg-base (design-tokens order).
         baseIsLight = Self.isLightHex(hexes[0])
     }
@@ -140,6 +165,7 @@ struct SkinPalette: Equatable, Sendable {
             }
         }
         colors = map
+        baseAppearance = nil
         baseIsLight = Self.isLightHex(customColors["bg-base"] ?? "")
     }
 
@@ -175,6 +201,84 @@ struct SkinPalette: Equatable, Sendable {
     func color(_ key: SkinColorKey) -> Color {
         colors[key] ?? .clear
     }
+
+    /// Resolves a native Campus role. The two base appearances use exact
+    /// component colors. Other built-in and custom skins derive the same
+    /// meaning from their existing 16 keys so they remain usable.
+    func color(_ role: CampusColorRole) -> Color {
+        if baseAppearance == .graphite {
+            return Self.color(fromHex: Self.campusNightRoleHex[role] ?? "")
+        }
+        if baseAppearance == .silver {
+            return Self.color(fromHex: Self.campusRoleHex[role] ?? "")
+        }
+        return derivedColor(for: role)
+    }
+
+    private func derivedColor(for role: CampusColorRole) -> Color {
+        switch role {
+        case .contentBackground: color(.bgBase)
+        case .navigationBackground: color(.bgPanel)
+        case .inspectorBackground: color(.bgElevated)
+        case .controlBackground: color(.bgElevated)
+        case .codeBackground, .fieldBackground: color(.bgInset)
+        case .selectedBackground: color(.accentSoft)
+        case .primaryText, .fieldText, .primaryActionText: color(.textPrimary)
+        case .secondaryText: color(.textSecondary)
+        case .metadataText: color(.textDim)
+        case .primaryActionTop: color(.accent)
+        case .primaryActionBottom: color(.accent)
+        case .activeText: color(.info)
+        case .waiting: color(.warn)
+        case .success: color(.ok)
+        case .failure: color(.err)
+        case .brandAccent: color(.accent)
+        }
+    }
+
+    private static let campusNightRoleHex: [CampusColorRole: String] = [
+        .contentBackground: "#17191B",
+        .navigationBackground: "#202225",
+        .inspectorBackground: "#202224",
+        .controlBackground: "#26292B",
+        .codeBackground: "#101314",
+        .fieldBackground: "#2A363B",
+        .selectedBackground: "#34383A",
+        .primaryText: "#EBEDEB",
+        .secondaryText: "#C0C4C4",
+        .metadataText: "#9FA6A6",
+        .fieldText: "#E9F1F1",
+        .primaryActionTop: "#52716F",
+        .primaryActionBottom: "#476866",
+        .primaryActionText: "#E9F1F1",
+        .activeText: "#FF9B75",
+        .waiting: "#EFBB79",
+        .success: "#A4B9A5",
+        .failure: "#F0A5A5",
+        .brandAccent: "#ED956F",
+    ]
+
+    private static let campusRoleHex: [CampusColorRole: String] = [
+        .contentBackground: "#FFFFFF",
+        .navigationBackground: "#F8F9FC",
+        .inspectorBackground: "#F4F6FA",
+        .controlBackground: "#F8F9F9",
+        .codeBackground: "#E9EFEE",
+        .fieldBackground: "#EDF2F1",
+        .selectedBackground: "#DEF0EB",
+        .primaryText: "#23242B",
+        .secondaryText: "#555A62",
+        .metadataText: "#585D64",
+        .fieldText: "#32444B",
+        .primaryActionTop: "#ECF6F5",
+        .primaryActionBottom: "#E2F0F1",
+        .primaryActionText: "#007D75",
+        .activeText: "#007D75",
+        .waiting: "#865A25",
+        .success: "#307966",
+        .failure: "#AA454B",
+        .brandAccent: "#AE4B29",
+    ]
 
     /// Parses `#rgb` 6- or 8-digit hex; invalid values fall back to clear so
     /// a bad custom skin cannot crash the shell. Internal for the palette
@@ -365,7 +469,7 @@ final class PadPreferencesStore: ObservableObject {
         }
     }
 
-    /// The palette for one server: the stored choice, or the Graphite
+    /// The palette for one server: the stored choice, or Campus Night
     /// default when the server has no record. A `custom` choice resolves
     /// against the passed custom skins; when the skin list is unavailable
     /// (the list lives on the server and has not loaded) the base appearance
@@ -386,14 +490,14 @@ final class PadPreferencesStore: ObservableObject {
 
 /// The environment key every themed view reads. The roots (phone container,
 /// pad shell, settings overlay) inject the active server's palette, so the
-/// shared views render the same Graphite/Silver chrome on both devices
+/// shared views render the same Campus appearance on both devices
 /// without each view resolving the store itself.
 private struct SkinPaletteEnvironmentKey: EnvironmentKey {
     static let defaultValue: SkinPalette = SkinPalette(.graphite)
 }
 
 extension EnvironmentValues {
-    /// The active appearance palette (design §4.1 — Graphite/Silver chrome).
+    /// The active appearance palette for native Campus views.
     var skinPalette: SkinPalette {
         get { self[SkinPaletteEnvironmentKey.self] }
         set { self[SkinPaletteEnvironmentKey.self] = newValue }

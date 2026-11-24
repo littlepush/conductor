@@ -362,11 +362,7 @@ struct SessionListRow: View {
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 54, alignment: .top)
-            .background(
-                selected ? palette.color(.accentSoft) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .contentShape(Rectangle())
+            .campusSelectableRow(isSelected: selected, cornerRadius: 8)
         }
         .buttonStyle(.plain)
         .contextMenu {

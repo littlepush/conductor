@@ -31,8 +31,7 @@ struct AboutPage: View {
 
     private var identity: some View {
         HStack(spacing: 16) {
-            BrandMark17(color: palette.color(.textPrimary))
-                .frame(width: 40, height: 40)
+            ConductorMark(size: 40)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Conductor")
                     .font(.system(size: 24, weight: .bold))

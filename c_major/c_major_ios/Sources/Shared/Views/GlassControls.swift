@@ -1,31 +1,51 @@
 import SwiftUI
 
-/// The finalized Glass control set (components 21–27 of the 2026-11 boards):
-/// pill buttons with a subtle vertical sheen and hairline edge, circular
-/// icon buttons, filled text fields and the sliding segmented control. Both
-/// devices and the Settings pages build their chrome from these pieces, so
-/// paddings, corner radii and centering stay identical everywhere (§4.1).
-/// Every control reads the active palette from the environment — Graphite
-/// and Silver only change the colors, never the metrics.
+/// System symbols used by native Campus screens. The names stay in one
+/// place so iPhone and iPad use the same symbol for the same action.
+enum CampusSymbol: String, CaseIterable, Sendable {
+    case sessions = "sidebar.left"
+    case inspector = "sidebar.right"
+    case newSession = "plus"
+    case search = "magnifyingglass"
+    case history = "archivebox"
+    case terminal = "terminal"
+    case files = "folder"
+    case settings = "gearshape"
+    case document = "doc.text"
+    case image = "photo"
+    case attachment = "paperclip"
+    case download = "square.and.arrow.down"
+    case subagent = "arrow.triangle.branch"
+    case provider = "cpu"
+    case thinking = "brain"
+    case humanRequest = "hand.raised"
+    case runNow = "play.fill"
+    case edit = "pencil"
+    case cancel = "xmark"
+    case stop = "stop.fill"
+    case completed = "checkmark"
+    case waiting = "clock"
+    case retry = "arrow.clockwise"
+    case options = "slider.horizontal.3"
+}
 
-// MARK: - Pill button
+// MARK: - Buttons
 
-/// The pill button of the boards: icon + label centered as one unit,
-/// minimum 44 pt tall, glass sheen and hairline border per appearance.
-/// `role: .destructive` keeps the label plain but tints the trash icon —
-/// the boards render destructive pills (Delete template, Clear) in the same
-/// neutral glass, only the icon carries the warning color.
-struct GlassPillButton: View {
+/// A Campus text button. The 44 pt minimum height is the touch target; the
+/// visible rounded rectangle remains aligned with adjacent controls.
+struct CampusButton: View {
     enum Role { case regular, destructive }
+    enum Style { case primary, secondary, quiet }
 
     let title: String
     let systemImage: String?
     var role: Role = .regular
+    var style: Style = .secondary
     var isLoading: Bool = false
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
-    @Environment(\.isEnabled) private var isEnabled
+    @ScaledMetric(relativeTo: .callout) private var horizontalPadding: CGFloat = 18
 
     var body: some View {
         Button(action: action) {
@@ -33,189 +53,308 @@ struct GlassPillButton: View {
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
-                        .tint(palette.color(.textPrimary))
+                        .tint(labelColor)
                 } else if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(iconColor)
                 }
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.color(.textPrimary))
+                    .campusTextStyle(.control)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(labelColor)
             }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 44)
-            .background(GlassPillBackground(palette: palette))
-            .contentShape(Capsule())
+            .padding(.horizontal, horizontalPadding)
+            .frame(maxWidth: style == .primary ? .infinity : nil)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CampusButtonStyle(style: style, palette: palette))
         .disabled(isLoading)
-        .opacity(isEnabled ? 1 : 0.45)
         .accessibilityLabel(title)
     }
 
+    private var labelColor: Color {
+        style == .primary ? palette.color(.primaryActionText) : palette.color(.primaryText)
+    }
+
     private var iconColor: Color {
-        role == .destructive ? palette.color(.err) : palette.color(.textPrimary)
+        role == .destructive ? palette.color(.failure) : labelColor
     }
 }
 
-/// The pill surface: vertical sheen (top lighter) over the elevated color,
-/// hairline strong border and a top inner highlight. In Silver the sheen is
-/// near-white; in Graphite a soft light band over the dark fill.
-struct GlassPillBackground: View {
+private struct CampusButtonStyle: ButtonStyle {
+    let style: CampusButton.Style
+    let palette: SkinPalette
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(background)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .opacity(opacity(isPressed: configuration.isPressed))
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+
+    private var background: LinearGradient {
+        let colors: [Color]
+        switch style {
+        case .primary:
+            colors = [palette.color(.primaryActionTop), palette.color(.primaryActionBottom)]
+        case .secondary:
+            colors = [palette.color(.controlBackground), palette.color(.controlBackground)]
+        case .quiet:
+            colors = [.clear, .clear]
+        }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+    }
+
+    private var borderColor: Color {
+        switch style {
+        case .primary: palette.color(.activeText).opacity(0.12)
+        case .secondary: palette.color(.metadataText).opacity(0.18)
+        case .quiet: .clear
+        }
+    }
+
+    private func opacity(isPressed: Bool) -> Double {
+        guard isEnabled else { return 0.42 }
+        return isPressed ? 0.78 : 1
+    }
+}
+
+/// Secondary button surface retained for labels that build their own button
+/// content. New buttons should use `CampusButton` directly.
+struct CampusButtonBackground: View {
     let palette: SkinPalette
 
     var body: some View {
-        Capsule()
-            .fill(palette.color(.bgElevated))
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(palette.color(.controlBackground))
             .overlay(
-                Capsule().fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(palette.baseIsLight ? 0.55 : 0.08),
-                            Color.white.opacity(0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.color(.metadataText).opacity(0.18), lineWidth: 1)
             )
-            .overlay(
-                Capsule().strokeBorder(palette.color(.borderStrong).opacity(0.8), lineWidth: 1)
-            )
-            .overlay(alignment: .top) {
-                // The top inner highlight of the finalized buttons.
-                Capsule()
-                    .fill(Color.white.opacity(palette.baseIsLight ? 0.6 : 0.10))
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-                    .offset(y: 0.5)
-                    .allowsHitTesting(false)
-            }
     }
 }
 
-// MARK: - Circular icon button
-
-/// The circular icon-only button (close, back, refresh): 36 pt glass circle
-/// with the glyph centered — pure icon controls keep a VoiceOver name.
-struct GlassIconButton: View {
+/// A symbol button with a 20 pt symbol inside a 44 pt touch target.
+struct CampusIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
-    var fontSize: CGFloat = 14
+    var fontSize: CGFloat = 20
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
 
+    init(
+        systemImage: String,
+        accessibilityLabel: String,
+        fontSize: CGFloat = 20,
+        action: @escaping () -> Void
+    ) {
+        self.systemImage = systemImage
+        self.accessibilityLabel = accessibilityLabel
+        self.fontSize = fontSize
+        self.action = action
+    }
+
+    init(
+        symbol: CampusSymbol,
+        accessibilityLabel: String,
+        fontSize: CGFloat = 20,
+        action: @escaping () -> Void
+    ) {
+        self.init(
+            systemImage: symbol.rawValue,
+            accessibilityLabel: accessibilityLabel,
+            fontSize: fontSize,
+            action: action
+        )
+    }
+
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: fontSize, weight: .semibold))
-                .foregroundStyle(palette.color(.textPrimary))
-                .frame(width: 36, height: 36)
-                .background(GlassPillBackground(palette: palette))
-                .clipShape(Circle())
-                .contentShape(Circle())
+                .font(.system(size: fontSize, weight: .regular))
+                .foregroundStyle(palette.color(.primaryText))
+                .frame(width: 44, height: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(palette.color(.controlBackground))
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
     }
 }
 
-// MARK: - Card and field containers
+// MARK: - Cards, fields, and rows
 
-/// The rounded card surface of the boards (metric cards, panels, rows).
-struct GlassCardBackground: View {
+struct CampusCardBackground: View {
     let palette: SkinPalette
     var cornerRadius: CGFloat = 12
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(palette.color(.bgElevated))
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(palette.color(.controlBackground))
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(palette.color(.metadataText).opacity(0.12), lineWidth: 1)
             )
     }
 }
 
-/// A labeled field: the small caption above and the filled field container
-/// below ("Text field", components 22/26). `monospaced` matches the boards'
-/// path/address fields.
-struct GlassField<Content: View>: View {
+enum CampusFieldState: Sendable {
+    case normal
+    case focused
+    case error
+}
+
+/// A label and field container shared by connection and settings forms.
+struct CampusField<Content: View>: View {
     let title: String
     var monospaced = false
+    var state: CampusFieldState = .normal
     @ViewBuilder let content: Content
 
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(palette.color(.textSecondary))
+                .campusTextStyle(.caption)
+                .foregroundStyle(labelColor)
             content
-                .font(monospaced ? .system(size: 14, design: .monospaced) : .system(size: 15))
-                .foregroundStyle(palette.color(.textPrimary))
+                .font(.system(size: 14, design: monospaced ? .monospaced : .default))
+                .foregroundStyle(palette.color(.fieldText))
                 .padding(.horizontal, 12)
-                .frame(minHeight: 40, alignment: .leading)
+                .frame(minHeight: 44, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(palette.color(.bgInset))
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(palette.color(.fieldBackground))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
                 )
         }
     }
-}
 
-/// Single-line text input inside `GlassField`.
-struct GlassTextField: View {
-    let title: String
-    var monospaced = false
-    @Binding var text: String
-    var prompt: String = ""
+    private var labelColor: Color {
+        state == .error ? palette.color(.failure) : palette.color(.secondaryText)
+    }
 
-    var body: some View {
-        GlassField(title: title, monospaced: monospaced) {
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled(monospaced)
-                .textInputAutocapitalization(monospaced ? .never : .sentences)
+    private var borderColor: Color {
+        switch state {
+        case .normal: .clear
+        case .focused: palette.color(.activeText)
+        case .error: palette.color(.failure)
         }
     }
 }
 
-// MARK: - Section header
-
-/// The bold section label above a group ("Server templates", "Declared
-/// inputs").
-struct GlassSectionHeader: View {
+struct CampusTextField: View {
     let title: String
+    var monospaced: Bool
+    @Binding var text: String
+    var prompt: String
+    var errorMessage: String?
 
+    @Environment(\.skinPalette) private var palette
+    @FocusState private var isFocused: Bool
+
+    init(
+        title: String,
+        monospaced: Bool = false,
+        text: Binding<String>,
+        prompt: String = "",
+        errorMessage: String? = nil
+    ) {
+        self.title = title
+        self.monospaced = monospaced
+        _text = text
+        self.prompt = prompt
+        self.errorMessage = errorMessage
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            CampusField(title: title, monospaced: monospaced, state: fieldState) {
+                TextField(prompt, text: $text)
+                    .textFieldStyle(.plain)
+                    .focused($isFocused)
+                    .autocorrectionDisabled(monospaced)
+                    .textInputAutocapitalization(monospaced ? .never : .sentences)
+            }
+            if let errorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.failure))
+            }
+        }
+    }
+
+    private var fieldState: CampusFieldState {
+        if errorMessage?.isEmpty == false { return .error }
+        return isFocused ? .focused : .normal
+    }
+}
+
+private struct CampusSelectableRowModifier: ViewModifier {
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    @Environment(\.skinPalette) private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.color(.selectedBackground) : Color.clear)
+            )
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+extension View {
+    /// Gives a selectable row the shared Campus fill and touch height.
+    func campusSelectableRow(isSelected: Bool, cornerRadius: CGFloat = 9) -> some View {
+        modifier(CampusSelectableRowModifier(isSelected: isSelected, cornerRadius: cornerRadius))
+    }
+}
+
+// MARK: - Labels and segmented controls
+
+struct CampusSectionHeader: View {
+    let title: String
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
         Text(title)
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(palette.color(.textPrimary))
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(palette.color(.primaryText))
     }
 }
 
-// MARK: - Segmented control
-
-/// The sliding segmented control of the boards (authentication kind, step
-/// editor tabs, statistics range): one sliding capsule marks the active
-/// segment; segments center their labels; the whole control is 40 pt tall.
-struct GlassSegmentedControl<Option: Identifiable & Hashable>: View {
+struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
     let options: [Option]
     let title: (Option) -> String
     @Binding var selection: Option
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var indicatorNamespace
 
     var body: some View {
@@ -225,72 +364,49 @@ struct GlassSegmentedControl<Option: Identifiable & Hashable>: View {
             }
         }
         .padding(3)
+        .frame(minHeight: 44)
         .background(
-            Capsule().fill(palette.color(.bgInset))
-        )
-        .overlay(
-            Capsule().strokeBorder(palette.color(.borderSubtle), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(palette.color(.fieldBackground))
         )
     }
 
-    /// One segment: the label with the sliding capsule behind it when
-    /// selected. Extracted so the type checker handles each piece alone.
     @ViewBuilder
     private func segment(_ option: Option) -> some View {
         let selected = option == selection
         Button {
-            withAnimation(.easeOut(duration: 0.15)) {
+            if reduceMotion {
                 selection = option
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    selection = option
+                }
             }
         } label: {
             Text(title(option))
-                .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(palette.color(.textPrimary))
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
+                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                .foregroundStyle(
+                    selected ? palette.color(.activeText) : palette.color(.secondaryText)
+                )
+                .frame(maxWidth: .infinity, minHeight: 38)
                 .background {
                     if selected {
-                        indicator
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(palette.color(.selectedBackground))
+                            .matchedGeometryEffect(id: "indicator", in: indicatorNamespace)
                     }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title(option))
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// The sliding capsule marking the active segment.
-    private var indicator: some View {
-        Capsule()
-            .fill(palette.color(.bgElevated))
-            .overlay(
-                Capsule().fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(palette.baseIsLight ? 0.55 : 0.10),
-                            Color.white.opacity(0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    palette.color(.borderStrong).opacity(0.8),
-                    lineWidth: 1
-                )
-            )
-            .matchedGeometryEffect(id: "indicator", in: indicatorNamespace)
     }
 }
 
 // MARK: - Status banner
 
-/// The error banner of the boards (settings/14): a soft error background,
-/// bold first line and explanatory second line. `title` carries what
-/// happened; `detail` carries what to do next.
-struct GlassErrorBanner: View {
+struct CampusErrorBanner: View {
     let title: String
     var detail: String? = nil
 
@@ -300,18 +416,30 @@ struct GlassErrorBanner: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(palette.color(.err))
+                .foregroundStyle(palette.color(.failure))
             if let detail, !detail.isEmpty {
                 Text(detail)
                     .font(.system(size: 13))
-                    .foregroundStyle(palette.color(.textSecondary))
+                    .foregroundStyle(palette.color(.secondaryText))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(palette.color(.errSoft))
         )
     }
 }
+
+// Existing settings pages keep these names until their page-specific Campus
+// work is completed. They resolve to the shared native controls above.
+typealias GlassPillButton = CampusButton
+typealias GlassPillBackground = CampusButtonBackground
+typealias GlassIconButton = CampusIconButton
+typealias GlassCardBackground = CampusCardBackground
+typealias GlassField = CampusField
+typealias GlassTextField = CampusTextField
+typealias GlassSectionHeader = CampusSectionHeader
+typealias GlassSegmentedControl = CampusSegmentedControl
+typealias GlassErrorBanner = CampusErrorBanner

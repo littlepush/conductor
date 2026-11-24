@@ -3,11 +3,10 @@ import UIKit
 import XCTest
 @testable import c_major_ios
 
-/// The built-in appearances and the palette rules (design §4.1; values from
-/// the finalized 2026-11 boards): Graphite and Silver are the base pair,
-/// the eight named skins stay available, every built-in carries all 16
-/// keys, graphite is the default, custom skins fall back for missing keys,
-/// and the hex parser accepts 6- and 8-digit values only.
+/// The built-in appearances and the palette rules from the Campus boards.
+/// The stored graphite and silver values display as Campus Night and Campus,
+/// the eight named skins remain available, every built-in carries all 16
+/// server color keys, and custom skins retain their existing fallback rules.
 @MainActor
 final class SkinThemeTests: XCTestCase {
     func testBuiltInsExist() {
@@ -17,14 +16,17 @@ final class SkinThemeTests: XCTestCase {
             ["graphite", "silver", "terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"]
         )
         XCTAssertEqual(AppearanceChoice.baseChoices, [.graphite, .silver])
+        XCTAssertEqual(AppearanceChoice.graphite.displayName, "Campus Night")
+        XCTAssertEqual(AppearanceChoice.silver.displayName, "Campus")
         XCTAssertEqual(
             AppearanceChoice.skinChoices.map { $0.rawValue },
             ["terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"]
         )
     }
 
-    func testDefaultAppearanceIsGraphite() {
+    func testDefaultAppearanceIsCampusNight() {
         XCTAssertEqual(AppearanceChoice.defaultValue, .graphite)
+        XCTAssertEqual(AppearanceChoice.defaultValue.displayName, "Campus Night")
     }
 
     func testEveryBuiltInResolvesAllSixteenKeys() {
@@ -40,25 +42,44 @@ final class SkinThemeTests: XCTestCase {
         }
     }
 
-    func testGraphiteCarriesTheFinalizedBaseValues() {
-        // Values from the finalized custom-skin editor (settings/02), which
-        // prints the Graphite base palette.
+    func testCampusNightCarriesTheFinalizedBaseValues() {
         let palette = SkinPalette(.graphite)
         XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#17191B"))
-        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#202224"))
+        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#202225"))
+        XCTAssertEqual(palette.colors[.bgElevated], SkinPalette.color(fromHex: "#202224"))
         XCTAssertEqual(palette.colors[.bgInset], SkinPalette.color(fromHex: "#101314"))
         XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#ED956F"))
         XCTAssertEqual(palette.colors[.textPrimary], SkinPalette.color(fromHex: "#EBEDEB"))
         XCTAssertFalse(palette.baseIsLight)
     }
 
-    func testSilverCarriesTheFinalizedLightValues() {
+    func testCampusCarriesTheFinalizedLightValues() {
         let palette = SkinPalette(.silver)
-        XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#F0F1EF"))
-        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#E0E2DF"))
-        XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#B4613E"))
-        XCTAssertEqual(palette.colors[.textPrimary], SkinPalette.color(fromHex: "#202526"))
+        XCTAssertEqual(palette.colors[.bgBase], SkinPalette.color(fromHex: "#FFFFFF"))
+        XCTAssertEqual(palette.colors[.bgPanel], SkinPalette.color(fromHex: "#F8F9FC"))
+        XCTAssertEqual(palette.colors[.bgElevated], SkinPalette.color(fromHex: "#F4F6FA"))
+        XCTAssertEqual(palette.colors[.bgInset], SkinPalette.color(fromHex: "#E9EFEE"))
+        XCTAssertEqual(palette.colors[.accent], SkinPalette.color(fromHex: "#AE4B29"))
+        XCTAssertEqual(palette.colors[.textPrimary], SkinPalette.color(fromHex: "#23242B"))
         XCTAssertTrue(palette.baseIsLight)
+    }
+
+    func testCampusControlColorsMatchTheComponentBoards() {
+        let night = SkinPalette(.graphite)
+        XCTAssertEqual(night.color(.controlBackground), SkinPalette.color(fromHex: "#26292B"))
+        XCTAssertEqual(night.color(.fieldBackground), SkinPalette.color(fromHex: "#2A363B"))
+        XCTAssertEqual(night.color(.selectedBackground), SkinPalette.color(fromHex: "#34383A"))
+        XCTAssertEqual(night.color(.primaryActionTop), SkinPalette.color(fromHex: "#52716F"))
+        XCTAssertEqual(night.color(.primaryActionBottom), SkinPalette.color(fromHex: "#476866"))
+        XCTAssertEqual(night.color(.brandAccent), SkinPalette.color(fromHex: "#ED956F"))
+
+        let campus = SkinPalette(.silver)
+        XCTAssertEqual(campus.color(.controlBackground), SkinPalette.color(fromHex: "#F8F9F9"))
+        XCTAssertEqual(campus.color(.fieldBackground), SkinPalette.color(fromHex: "#EDF2F1"))
+        XCTAssertEqual(campus.color(.selectedBackground), SkinPalette.color(fromHex: "#DEF0EB"))
+        XCTAssertEqual(campus.color(.primaryActionTop), SkinPalette.color(fromHex: "#ECF6F5"))
+        XCTAssertEqual(campus.color(.primaryActionBottom), SkinPalette.color(fromHex: "#E2F0F1"))
+        XCTAssertEqual(campus.color(.brandAccent), SkinPalette.color(fromHex: "#AE4B29"))
     }
 
     func testTerminalSpotValues() {
@@ -134,7 +155,7 @@ final class SkinThemeTests: XCTestCase {
     }
 
     func testPreferredColorSchemeFollowsTheBaseLuminance() {
-        // Silver and Paper are the light built-ins; every other built-in is
+        // Campus and Paper are the light built-ins; every other built-in is
         // dark.
         XCTAssertEqual(SkinPalette(.silver).preferredColorScheme, .light)
         XCTAssertEqual(SkinPalette(.paper).preferredColorScheme, .light)
@@ -148,7 +169,7 @@ final class SkinThemeTests: XCTestCase {
             )
         }
         // A custom skin decides from its own bg-base; missing values stay
-        // dark (the terminal default).
+        // dark (the Campus Night default).
         XCTAssertTrue(SkinPalette(colors: ["bg-base": "#FFFFFF"]).baseIsLight)
         XCTAssertFalse(SkinPalette(colors: ["accent": "#FFFFFF"]).baseIsLight)
         // The design allows 6- and 8-digit hex; the alpha byte of an

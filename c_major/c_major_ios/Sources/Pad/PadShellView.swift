@@ -221,15 +221,7 @@ struct PadShellView: View {
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            // The brand mark follows the web top bar (AppTopBar): the
-            // dedicated 17 px mark converted from LogoMark17, tinted with
-            // the skin accent like the web's currentColor — no letter badge.
-            BrandMark17(color: palette.color(.accent))
-                .accessibilityLabel("Conductor")
-            Text("CONDUCTOR")
-                .font(WebFont.mono(14, weight: .bold))
-                .tracking(2.5)
-                .foregroundStyle(palette.color(.textPrimary))
+            ConductorIdentity(markSize: 20)
             if let server = manager.activeServer {
                 Text("/ \(server.name)")
                     .font(.system(size: 10, design: .monospaced))

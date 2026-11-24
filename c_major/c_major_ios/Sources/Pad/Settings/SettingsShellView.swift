@@ -98,14 +98,7 @@ struct SettingsShellView: View {
     }
 
     private var brand: some View {
-        HStack(spacing: 10) {
-            BrandMark17(color: palette.color(.textPrimary))
-                .frame(width: 22, height: 22)
-            Text("Conductor")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(palette.color(.textPrimary))
-        }
-        .accessibilityElement(children: .combine)
+        ConductorIdentity(markSize: 20)
     }
 
     private func row(_ candidate: Section) -> some View {
@@ -127,15 +120,9 @@ struct SettingsShellView: View {
                     .foregroundStyle(palette.color(.textDim))
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(selected ? palette.color(.bgElevated) : Color.clear)
-            )
-            .contentShape(Rectangle())
+            .campusSelectableRow(isSelected: selected, cornerRadius: 8)
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var serverFooter: some View {
