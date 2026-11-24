@@ -13,6 +13,9 @@ struct SessionHomeView: View {
     @State private var showingHistory = false
     @State private var consoleSessionID: String?
     var onOpenSession: ((String) -> Void)? = nil
+    var compactPadSettingsAction: (() -> Void)? = nil
+    var readingPositionForSession: ((String) -> TimelineReadingPosition?)? = nil
+    var onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
 
@@ -95,7 +98,12 @@ struct SessionHomeView: View {
                     credential: manager.credential(for: server),
                     sessionID: sessionID,
                     draftStore: services.draftStore,
-                    uploader: services.uploader
+                    uploader: services.uploader,
+                    savedReadingPosition: readingPositionForSession?(sessionID),
+                    onReadingPositionChanged: { position in
+                        onReadingPositionChanged?(sessionID, position)
+                    },
+                    compactPadSettingsAction: compactPadSettingsAction
                 )
             }
         }

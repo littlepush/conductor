@@ -52,12 +52,19 @@ struct PhoneRootView: View {
 
     var body: some View {
         NavigationStack {
-            RootView(manager: manager, conductor: services.conductor, onOpenSession: { sessionID in
-                // Row taps push through the session home's own destination;
-                // only the container sync happens here (setting this view's
-                // consoleSessionID too would push a second console).
-                onConsoleSessionChange?(sessionID)
-            })
+            RootView(
+                manager: manager,
+                conductor: services.conductor,
+                onOpenSession: { sessionID in
+                    // Row taps push through the session home's own destination;
+                    // only the container sync happens here (setting this view's
+                    // consoleSessionID too would push a second console).
+                    onConsoleSessionChange?(sessionID)
+                },
+                compactPadSettingsAction: compactPadSettingsAction,
+                readingPositionForSession: readingPositionForSession,
+                onReadingPositionChanged: onReadingPositionChanged
+            )
             .navigationDestination(isPresented: Binding(
                 get: { consoleSessionID != nil },
                 set: { if !$0 { consoleSessionID = nil } }

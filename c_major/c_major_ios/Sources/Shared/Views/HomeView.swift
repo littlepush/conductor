@@ -9,9 +9,18 @@ struct HomeView: View {
     @ObservedObject var manager: ConnectionManager
     /// Forwarded to the session home's row taps (container sync).
     var onOpenSession: ((String) -> Void)? = nil
+    var compactPadSettingsAction: (() -> Void)? = nil
+    var readingPositionForSession: ((String) -> TimelineReadingPosition?)? = nil
+    var onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)? = nil
 
     var body: some View {
-        SessionHomeView(manager: manager, onOpenSession: onOpenSession)
+        SessionHomeView(
+            manager: manager,
+            onOpenSession: onOpenSession,
+            compactPadSettingsAction: compactPadSettingsAction,
+            readingPositionForSession: readingPositionForSession,
+            onReadingPositionChanged: onReadingPositionChanged
+        )
     }
 }
 
@@ -24,12 +33,21 @@ struct RootView: View {
     var conductor: ConductorAccountStore?
     /// Forwarded to the session home's row taps (container sync).
     var onOpenSession: ((String) -> Void)? = nil
+    var compactPadSettingsAction: (() -> Void)? = nil
+    var readingPositionForSession: ((String) -> TimelineReadingPosition?)? = nil
+    var onReadingPositionChanged: ((String, TimelineReadingPosition) -> Void)? = nil
 
     var body: some View {
         if manager.servers.isEmpty {
             ConnectionFormView(mode: .firstLaunch, manager: manager, conductor: conductor)
         } else {
-            HomeView(manager: manager, onOpenSession: onOpenSession)
+            HomeView(
+                manager: manager,
+                onOpenSession: onOpenSession,
+                compactPadSettingsAction: compactPadSettingsAction,
+                readingPositionForSession: readingPositionForSession,
+                onReadingPositionChanged: onReadingPositionChanged
+            )
         }
     }
 }
