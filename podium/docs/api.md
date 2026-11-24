@@ -2285,18 +2285,19 @@ manifest 时保持为独立目标：
   布局声明的 AGENTS.md；公共内容不会复制或合并到这些文件；
 - 没有配置 provider 内容时，不生成该 provider 的写入或删除目标，现有文件
   保持不变；版本 1 产生的 `provision_ledger` 记录也不会触发删除；
-- 版本 2 已成功管理的公共文件或 provider 文件，在对应数据库记录被清空或删除
-  后生成 `{"remove": true}`，成功删除后清除相应登记。
+- 版本 2 已成功管理的公共文件在全局内容通过 `PUT` 设为空字符串后生成
+  `{"remove": true}`；已成功管理的 provider 文件在对应内容被清空或删除后
+  生成同一指令。成功删除文件后清除相应登记。
 
 | 端点 | 说明 |
 | --- | --- |
 | `GET /api/agents-md` | `{"global": {content, updated_at}, "providers": {opencode: {…}}}`（差段只列已配置的） |
-| `PUT /api/agents-md/global` | body `{content}`，整段替换 → 200 |
+| `PUT /api/agents-md/global` | body `{content}`，整段替换 → 200；空字符串表示清空公共内容，下一轮同步按版本 2 的登记处理共享文件 |
 | `PUT /api/agents-md/{provider}` | body `{content}`，差异段（provider 名形态 `[a-z][a-z0-9_-]{0,31}`） |
-| `DELETE /api/agents-md/{provider}` | 删除指定内容 → 204；`global` 对应共享文件，其他名字对应 provider 文件；若目标已按版本 2 成功管理，下一轮同步生成删除指令（删前备份 `.conductor-bak`），否则保持原文件 |
+| `DELETE /api/agents-md/{provider}` | 只删除 provider 内容 → 204；不接受 `global`。若 provider 文件已按版本 2 成功管理，下一轮同步生成删除指令（删前备份 `.conductor-bak`），否则保持原文件 |
 
-错误：400 `bad_request`（provider 名形态 / content 非字符串）、404（删除未配置
-的差异段）。写成功后自动触发同步（§21）。
+错误：400 `bad_request`（provider 名形态 / content 非字符串 / 尝试用 DELETE
+删除 `global`）、404（删除未配置的差异段）。写成功后自动触发同步（§21）。
 
 ## 19. Skills（技能包）
 

@@ -1,15 +1,16 @@
-"""AGENTS.md 段落端点（api.md §18）。
+"""AGENTS.md section endpoints (api.md section 18).
 
-- GET    /api/agents-md：全局段 + 各 provider 差异段（差段只列已配置的）；
-- PUT    /api/agents-md/global：写全局段；
-- PUT    /api/agents-md/{provider}：写某 provider 的差异段；
-- DELETE /api/agents-md/{provider}：删差异段（若全局段也为空且该家曾由 podium
-  管理——ledger 有行，下一轮同步产出清理指令删除该家指令文件）。
+- GET /api/agents-md returns the shared section and configured provider sections.
+- PUT /api/agents-md/global replaces the shared section; an empty value clears it.
+- PUT /api/agents-md/{provider} replaces one provider section.
+- DELETE /api/agents-md/{provider} deletes one provider section. It rejects global,
+  which must be cleared with PUT.
 
-每段独立保存（PUT 整段替换）；保存成功后自动触发同步（异步，不等待）。
-provider 名形态与 overrides 键一致（[a-z][a-z0-9_-]{0,31}）；写入不做 provider
-真实存在性校验（与既有透传先例一致，未知名字由同步轮在 manifest 计算时经
-metadata 清单核对）。
+Each section is stored independently. A successful write schedules an asynchronous
+sync. Removing a provider section does not depend on the shared section. The next sync
+removes the provider file only when manifest version 2 previously managed it.
+Provider names use [a-z][a-z0-9_-]{0,31}. Writes do not require a currently available
+provider; manifest computation compares unknown names with collected metadata.
 """
 
 from __future__ import annotations
@@ -94,8 +95,8 @@ async def delete_provider_section(request: web.Request) -> web.Response:
     deleted = await request.app[KEY_STORE].delete_agents_md_section(provider)
     if not deleted:
         return not_found(f"no overrides section configured for this provider: {provider}")
-    # 若全局段也为空且该家曾由 podium 管理（ledger 有行），下一轮同步产出
-    # 清理指令删除该家指令文件（删除语义见 api.md §18 / 设计 §4.5）
+    # Provider removal is independent of the shared section. Manifest computation emits
+    # a remove instruction only for a provider file managed under manifest version 2.
     request.app[KEY_PROVISIONING].schedule("auto")
     return web.Response(status=204)
 
