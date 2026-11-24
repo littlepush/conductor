@@ -68,7 +68,7 @@ struct TerminalPage: View {
                     Text(tab.title)
                         .font(.caption.monospaced())
                         .padding(.horizontal, 10)
-                        .frame(minHeight: 32)
+                        .frame(minHeight: TerminalControlLayout.minimumTouchSize)
                         .background(
                             workspace.selectedID == tab.id ? palette.color(.selectedBackground) : .clear,
                             in: Capsule()
@@ -292,6 +292,10 @@ private struct TerminalSessionView: View {
                     submit()
                 } label: {
                     Image(systemName: "return")
+                        .frame(
+                            width: TerminalControlLayout.minimumTouchSize,
+                            height: TerminalControlLayout.minimumTouchSize
+                        )
                 }
                 .disabled(tab.inputText.isEmpty || sending)
                 .accessibilityLabel("Send the command")
@@ -311,7 +315,7 @@ private struct TerminalSessionView: View {
             } label: {
                 Text("ctrl")
                     .font(.caption.monospaced())
-                    .frame(maxWidth: .infinity, minHeight: TerminalKeyLayout.minimumTouchHeight)
+                    .frame(maxWidth: .infinity, minHeight: TerminalControlLayout.minimumTouchSize)
                     .background(
                         controlEnabled ? palette.color(.selectedBackground) : .clear,
                         in: Capsule()
@@ -337,7 +341,7 @@ private struct TerminalSessionView: View {
         } label: {
             Text(label)
                 .font(.caption.monospaced())
-                .frame(maxWidth: .infinity, minHeight: TerminalKeyLayout.minimumTouchHeight)
+                .frame(maxWidth: .infinity, minHeight: TerminalControlLayout.minimumTouchSize)
         }
         .buttonStyle(.plain)
     }
@@ -358,8 +362,8 @@ private struct TerminalSessionView: View {
     }
 }
 
-enum TerminalKeyLayout {
-    static let minimumTouchHeight: CGFloat = 44
+enum TerminalControlLayout {
+    static let minimumTouchSize: CGFloat = 44
 }
 
 enum TerminalControlKey {

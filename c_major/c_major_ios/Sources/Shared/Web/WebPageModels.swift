@@ -50,12 +50,16 @@ struct WebPageState: Identifiable, Equatable {
 enum WebReaderLayout {
     static let pairedMinimumWidth: CGFloat = 900
 
+    static func supportsPairedLayout(width: CGFloat, allowsPairedLayout: Bool) -> Bool {
+        allowsPairedLayout && width >= pairedMinimumWidth
+    }
+
     static func usesPairedLayout(
         width: CGFloat,
         fullScreen: Bool,
         allowsPairedLayout: Bool
     ) -> Bool {
-        allowsPairedLayout && width >= pairedMinimumWidth && !fullScreen
+        supportsPairedLayout(width: width, allowsPairedLayout: allowsPairedLayout) && !fullScreen
     }
 
     static func readerWidth(

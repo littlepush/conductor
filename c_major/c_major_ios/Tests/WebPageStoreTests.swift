@@ -14,6 +14,9 @@ final class WebPageStoreTests: XCTestCase {
 
     func testRegularWidthUsesPairedReaderUntilExpanded() {
         XCTAssertTrue(
+            WebReaderLayout.supportsPairedLayout(width: 1194, allowsPairedLayout: true)
+        )
+        XCTAssertTrue(
             WebReaderLayout.usesPairedLayout(
                 width: 1194, fullScreen: false, allowsPairedLayout: true
             )
@@ -45,6 +48,9 @@ final class WebPageStoreTests: XCTestCase {
 
     func testPhoneAlwaysUsesTheFullReaderWidth() {
         XCTAssertFalse(
+            WebReaderLayout.supportsPairedLayout(width: 1194, allowsPairedLayout: false)
+        )
+        XCTAssertFalse(
             WebReaderLayout.usesPairedLayout(
                 width: 1194, fullScreen: false, allowsPairedLayout: false
             )
@@ -54,6 +60,17 @@ final class WebPageStoreTests: XCTestCase {
                 totalWidth: 1194, fullScreen: false, allowsPairedLayout: false
             ),
             1194
+        )
+    }
+
+    func testNarrowPadDoesNotOfferPairedLayout() {
+        XCTAssertFalse(
+            WebReaderLayout.supportsPairedLayout(width: 600, allowsPairedLayout: true)
+        )
+        XCTAssertFalse(
+            WebReaderLayout.usesPairedLayout(
+                width: 600, fullScreen: false, allowsPairedLayout: true
+            )
         )
     }
 

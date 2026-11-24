@@ -66,7 +66,10 @@ struct WebOverlayView: View {
             WebPageContainer(
                 store: store,
                 page: page,
-                showsExpandAction: allowsPairedLayout && (paired || store.isFullScreen)
+                showsExpandAction: WebReaderLayout.supportsPairedLayout(
+                    width: size.width,
+                    allowsPairedLayout: allowsPairedLayout
+                )
             )
                 .frame(width: width)
                 .shadow(color: .black.opacity(paired ? 0.12 : 0), radius: 12, x: -3)
