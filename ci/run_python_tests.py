@@ -72,6 +72,7 @@ SHARED_REMOTE_PROTOCOL_FILES = {
     "conductor/src/conductor_service/proxy/protocol.py",
     "podium/src/podium/remote/protocol.py",
 }
+MARKDOWN_SUFFIXES = (".md", ".mdx")
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,10 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
             selected.add("tests")
             reasons.append(f"{path}: root package and repository checks")
             continue
+
+        if path.startswith("musical/frontend/") and path.lower().endswith(MARKDOWN_SUFFIXES):
+            reasons.append(f"{path}: no test selection rule for this documentation")
+            return TestSelection((), tuple(reasons), run_all=True)
 
         if path in NO_PYTHON_TEST_FILES or path.startswith(NO_PYTHON_TEST_PREFIXES):
             reasons.append(f"{path}: no related Python tests")

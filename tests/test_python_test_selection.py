@@ -30,6 +30,14 @@ SPEC.loader.exec_module(run_python_tests)
             ),
             False,
         ),
+        (
+            ("musical/frontend/public/conductor-api/SKILL.md",),
+            (
+                "podium/tests/test_documented_api_skill.py",
+                "podium/tests/test_documented_templates.py",
+            ),
+            False,
+        ),
         (("baton/src/baton/runtime.py",), ("baton/tests", "podium/tests"), False),
         (("podium/src/podium/server.py",), ("podium/tests",), False),
         (("conductor/src/conductor_service/server.py",), ("conductor/tests",), False),
@@ -80,6 +88,8 @@ def test_select_tests_does_not_repeat_tests_inside_selected_directory() -> None:
         "baton/docs/architecture.md",
         "conductor/docs/api.md",
         "musical/docs/guide.md",
+        "musical/frontend/visual/calibration/README.md",
+        "musical/frontend/visual/notes.mdx",
         "podium/docs/architecture.md",
     ),
 )
