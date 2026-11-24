@@ -397,7 +397,7 @@ struct PadShellView: View {
         // never moves (design §3.3).
         let contentWidth = PadShellMetrics.centerColumnWidth(totalWidth: shellWidth)
         ZStack {
-            palette.color(.bgBase)
+            palette.color(.contentBackground)
             if let model = consoleHolder.model, let composer = consoleHolder.composer {
                 ScrollView(.horizontal) {
                     ConsoleBodyView(
