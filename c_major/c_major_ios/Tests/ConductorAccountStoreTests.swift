@@ -275,6 +275,33 @@ final class ConductorAccountStoreTests: XCTestCase {
     }
 }
 
+final class ConductorServicesBottomActionTests: XCTestCase {
+    func testEmptyServiceListUsesNavigationOnly() {
+        XCTAssertEqual(
+            ConductorServicesBottomAction.resolve(isExpired: false, hasServices: false),
+            .none
+        )
+    }
+
+    func testLoadedServiceListShowsDoneAction() {
+        XCTAssertEqual(
+            ConductorServicesBottomAction.resolve(isExpired: false, hasServices: true),
+            .done
+        )
+    }
+
+    func testExpiredAccountAlwaysShowsSignInAgain() {
+        XCTAssertEqual(
+            ConductorServicesBottomAction.resolve(isExpired: true, hasServices: false),
+            .signInAgain
+        )
+        XCTAssertEqual(
+            ConductorServicesBottomAction.resolve(isExpired: true, hasServices: true),
+            .signInAgain
+        )
+    }
+}
+
 /// Account switching: records saved under a previous account must be
 /// dropped when the account or the server changes (their address points
 /// elsewhere, and the new token must never be sent there), while the same

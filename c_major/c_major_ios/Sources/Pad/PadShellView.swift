@@ -165,30 +165,6 @@ struct PadShellView: View {
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(16)
         }
-        .sheet(isPresented: $showingSessionHistory) {
-            NavigationStack {
-                if let server = manager.activeServer {
-                    PadHistoryListView(
-                        server: server,
-                        credential: manager.credential(for: server),
-                        palette: palette,
-                        onOpen: { sessionID in
-                            showingSessionHistory = false
-                            onSelectSession(sessionID)
-                        }
-                    )
-                    .navigationTitle("Open session")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { showingSessionHistory = false }
-                        }
-                    }
-                }
-            }
-            .preferredColorScheme(palette.preferredColorScheme)
-            .tint(palette.color(.accent))
-        }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
             showingNewSession = false
@@ -219,6 +195,7 @@ struct PadShellView: View {
             // the server) and stops the old console pair. The drawer targets
             // belonged to that server's sessions — drop them with it.
             onSelectSession(nil)
+            showingSessionHistory = false
             consoleHolder.bind(server: manager.activeServer, sessionID: nil, services: services)
             fileDrawerTargets.removeAll()
             listModelHolder.bind(manager: manager)
@@ -239,6 +216,15 @@ struct PadShellView: View {
                     uploader: services.uploader,
                     onCancel: { showingNewSession = false }
                 )
+            } else if showingSessionHistory, manager.activeServer != nil {
+                PadOpenSessionWorkspace(
+                    manager: manager,
+                    palette: palette,
+                    onOpen: { sessionID in
+                        showingSessionHistory = false
+                        onSelectSession(sessionID)
+                    }
+                )
             } else {
                 centerColumn
                 rightColumn
@@ -256,13 +242,17 @@ struct PadShellView: View {
                     toggleLeftBar(false)
                 }
                 railButton("plus", "New session") {
-                    if manager.activeServer != nil { showingNewSession = true }
+                    if manager.activeServer != nil {
+                        showingSessionHistory = false
+                        showingNewSession = true
+                    }
                 }
                 railButton("magnifyingglass", "Find a session") {
                     toggleLeftBar(false)
                     searchFocused = true
                 }
                 railButton("archivebox", "Open session") {
+                    showingNewSession = false
                     showingSessionHistory = true
                 }
                 Spacer()
@@ -286,10 +276,17 @@ struct PadShellView: View {
                 appearanceModel: appearanceModel,
                 onSelect: { sessionID in
                     showingNewSession = false
+                    showingSessionHistory = false
                     onSelectSession(sessionID)
                 },
-                onNewSession: { showingNewSession = true },
-                onOpenSession: { showingSessionHistory = true },
+                onNewSession: {
+                    showingSessionHistory = false
+                    showingNewSession = true
+                },
+                onOpenSession: {
+                    showingNewSession = false
+                    showingSessionHistory = true
+                },
                 onOpenServers: { showingServersSheet = true },
                 onToggleTerminal: { showingTerminalPanel.toggle() },
                 onOpenSettings: onOpenSettings,

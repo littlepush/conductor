@@ -297,6 +297,42 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
+    func testConductorSignInUsesFullHeightNativeHitAreas() throws {
+        let homePath = try XCTUnwrap(ProcessInfo.processInfo.environment["HOME"])
+        let directory = URL(fileURLWithPath: homePath, isDirectory: true)
+            .appendingPathComponent(".agents/tmp", isDirectory: true)
+            .appendingPathComponent("cmajor-conductor-sign-in-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let credentials = CredentialStore(
+            service: "cc.impush.conductor.cmajor.sign-in.\(UUID().uuidString)"
+        )
+        let account = ConductorAccountStore(
+            directory: directory,
+            credentials: credentials
+        )
+        let manager = ConnectionManager(
+            store: ConnectionStore(directory: directory),
+            credentials: credentials,
+            conductorAccount: account
+        )
+
+        let fields = try nativeTextFields(
+            in: ConductorSignInView(account: account, manager: manager)
+        )
+        assertNativeHitAreas(
+            fields,
+            expectedLabels: ["Server", "Email", "Password"]
+        )
+        XCTAssertFalse(
+            try XCTUnwrap(fields.first { $0.accessibilityLabel == "Email" })
+                .isSecureTextEntry
+        )
+        XCTAssertTrue(
+            try XCTUnwrap(fields.first { $0.accessibilityLabel == "Password" })
+                .isSecureTextEntry
+        )
+    }
+
     func testCampusSymbolsMatchTheNativeControlsBoard() {
         XCTAssertEqual(
             CampusSymbol.allCases.map(\.rawValue),

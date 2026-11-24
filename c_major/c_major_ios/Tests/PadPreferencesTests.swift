@@ -178,6 +178,10 @@ final class PadShellMetricsTests: XCTestCase {
 
     func testFirstConnectionWidthUsesMaximumOnWideWindow() {
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 1_366), 640)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitFormWidth, 480)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitHorizontalInset, 120)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitColumnGap, 70)
+        XCTAssertEqual(PadFirstConnectionMetrics.splitMarkLeadingInset, 34)
     }
 
     func testCompactFirstConnectionKeepsTitleBelowWindowControls() {
@@ -187,6 +191,21 @@ final class PadShellMetricsTests: XCTestCase {
     func testFirstConnectionWidthKeepsInsetsOnNarrowWindow() {
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 600), 552)
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 40), 0)
+    }
+
+    func testOpenSessionWorkspaceMatchesTheWideBoardColumns() {
+        XCTAssertEqual(PadOpenSessionMetrics.previewColumnWidth, 448)
+        XCTAssertEqual(PadOpenSessionMetrics.historyContentWidth, 490)
+        XCTAssertEqual(PadOpenSessionMetrics.searchSurfaceHeight, 40)
+        XCTAssertEqual(PadOpenSessionMetrics.previewCardWidth, 416)
+        XCTAssertEqual(PadOpenSessionMetrics.previewCardHeight, 490)
+        XCTAssertEqual(
+            PadShellMetrics.leftBarExpanded
+                + (1_194 - PadShellMetrics.leftBarExpanded
+                    - PadOpenSessionMetrics.previewColumnWidth)
+                + PadOpenSessionMetrics.previewColumnWidth,
+            1_194
+        )
     }
 }
 

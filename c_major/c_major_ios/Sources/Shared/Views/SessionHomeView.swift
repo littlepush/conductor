@@ -319,7 +319,11 @@ private struct OpenSessionView: View {
                 } else {
                     VStack(spacing: 2) {
                         ForEach(historyRows) { row in
-                            SessionEntryRow(row: row, showsStatus: false) {
+                            SessionEntryRow(
+                                row: row,
+                                showsStatus: false,
+                                selected: row.id == historyRows.first?.id
+                            ) {
                                 onOpen(row.session.sessionID)
                             }
                         }
@@ -415,6 +419,7 @@ func sessionRowsForOpenPage(
 private struct SessionEntryRow: View {
     let row: SessionListModel.Row
     let showsStatus: Bool
+    var selected = false
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
@@ -443,6 +448,10 @@ private struct SessionEntryRow: View {
             }
             .frame(minHeight: 54)
             .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? palette.color(.selectedBackground) : .clear)
+            )
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open session \(row.session.title)")

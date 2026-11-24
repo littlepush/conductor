@@ -59,12 +59,8 @@ struct ConductorAccountView: View {
                             .foregroundStyle(palette.color(.secondaryText))
                     }
                     .foregroundStyle(palette.color(.primaryText))
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(palette.color(.controlBackground))
-                    )
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -89,8 +85,21 @@ struct ConductorAccountView: View {
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .conductorBottomBar(isBusy: isSigningOut, title: "Sign out") {
-            Task { await signOut() }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Spacer()
+                CampusButton(
+                    title: "Sign out",
+                    systemImage: "rectangle.portrait.and.arrow.right",
+                    style: .quiet,
+                    isLoading: isSigningOut
+                ) {
+                    Task { await signOut() }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(palette.color(.contentBackground))
         }
         .task {
             // Refresh the service count for the "N available" row.

@@ -84,7 +84,7 @@ struct ConnectionFormView: View {
                 }
 
                 formFields
-                testSection
+                testSection(showsHeading: true)
                 supplementalActions
             }
             .frame(maxWidth: 540, alignment: .leading)
@@ -95,7 +95,7 @@ struct ConnectionFormView: View {
         }
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
-            bottomActions
+            bottomActions(showsPrimaryIcon: true)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(palette.color(.contentBackground))
@@ -112,8 +112,9 @@ struct ConnectionFormView: View {
         HStack(spacing: PadFirstConnectionMetrics.splitColumnGap) {
             VStack(alignment: .leading, spacing: 30) {
                 ConductorMark(size: 60)
+                    .padding(.leading, PadFirstConnectionMetrics.splitMarkLeadingInset)
                 Text("Conductor")
-                    .font(.system(size: 31, weight: .semibold))
+                    .font(NativeFont.body(31, weight: .semibold))
                     .foregroundStyle(palette.color(.primaryText))
                 Text("Connect to the server that hosts your sessions.")
                     .campusTextStyle(.body)
@@ -128,9 +129,9 @@ struct ConnectionFormView: View {
                         .foregroundStyle(palette.color(.primaryText))
                         .padding(.bottom, 38)
                     formFields
-                    testSection
+                    testSection(showsHeading: false)
                     supplementalActions
-                    bottomActions
+                    bottomActions(showsPrimaryIcon: false)
                         .padding(.top, 38)
                 }
                 .padding(28)
@@ -233,16 +234,17 @@ struct ConnectionFormView: View {
             autocorrectionType: .no,
             autocapitalizationType: UITextAutocapitalizationType.none,
             textContentType: contentType,
-            isSecure: true,
-            revealsSecureText: $model.showSecret
+            isSecure: true
         )
     }
 
     @ViewBuilder
-    private var testSection: some View {
+    private func testSection(showsHeading: Bool) -> some View {
         if showsTestSection {
             VStack(alignment: .leading, spacing: 16) {
-                CampusSectionHeader(title: "Connection test")
+                if showsHeading {
+                    CampusSectionHeader(title: "Connection test")
+                }
                 VStack(spacing: 14) {
                     testRow(.health, label: "Server health", successText: "Connected")
                     testRow(.credentials, label: "Opened sessions", successText: "Accessible")
@@ -323,11 +325,13 @@ struct ConnectionFormView: View {
         }
     }
 
-    private var bottomActions: some View {
+    private func bottomActions(showsPrimaryIcon: Bool) -> some View {
         VStack(spacing: 4) {
             CampusButton(
                 title: model.failureText == nil ? "Test and save" : "Test again",
-                systemImage: model.failureText == nil ? "externaldrive" : "arrow.clockwise",
+                systemImage: showsPrimaryIcon
+                    ? (model.failureText == nil ? "externaldrive" : "arrow.clockwise")
+                    : nil,
                 style: .primary,
                 isLoading: model.isBusy
             ) {

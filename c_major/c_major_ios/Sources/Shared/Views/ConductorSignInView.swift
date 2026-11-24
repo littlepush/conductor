@@ -56,24 +56,34 @@ struct ConductorSignInView: View {
                     .padding(.bottom, 48)
 
                 VStack(alignment: .leading, spacing: 20) {
-                ConductorLabeledField(label: "Server") {
-                    TextField("https://conductor.example.com", text: $server)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.URL)
-                }
-                ConductorLabeledField(label: "Email") {
-                    TextField("ada@example.com", text: $email)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .textContentType(.emailAddress)
-                }
-                ConductorLabeledField(label: "Password") {
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                }
+                    CampusTextField(
+                        title: "Server",
+                        monospaced: true,
+                        text: $server,
+                        prompt: "https://conductor.example.com",
+                        keyboardType: .URL,
+                        autocorrectionType: .no,
+                        autocapitalizationType: UITextAutocapitalizationType.none,
+                        textContentType: .URL
+                    )
+                    CampusTextField(
+                        title: "Email",
+                        text: $email,
+                        prompt: "ada@example.com",
+                        keyboardType: .emailAddress,
+                        autocorrectionType: .no,
+                        autocapitalizationType: UITextAutocapitalizationType.none,
+                        textContentType: .emailAddress
+                    )
+                    CampusTextField(
+                        title: "Password",
+                        text: $password,
+                        prompt: "Password",
+                        autocorrectionType: .no,
+                        autocapitalizationType: UITextAutocapitalizationType.none,
+                        textContentType: .password,
+                        isSecure: true
+                    )
                 }
 
                 Text("Your account token is stored in the device Keychain.")

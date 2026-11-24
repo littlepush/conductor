@@ -32,6 +32,9 @@ struct ConductorServicesView: View {
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .safeAreaInset(edge: .bottom) {
+            bottomAction
+        }
         .task {
             await refresh()
         }
@@ -42,6 +45,52 @@ struct ConductorServicesView: View {
     /// keep their banner instead, N3.2).
     private var canShowEmptyState: Bool {
         !isLoading && failureText == nil && !account.isExpired
+    }
+
+    @ViewBuilder
+    private var bottomAction: some View {
+        switch ConductorServicesBottomAction.resolve(
+            isExpired: account.isExpired,
+            hasServices: !account.services.isEmpty
+        ) {
+        case .none:
+            EmptyView()
+        case .done:
+            HStack {
+                Spacer()
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(palette.color(.primaryText))
+                        .frame(
+                            width: CampusControlMetrics.touchTarget,
+                            height: CampusControlMetrics.touchTarget
+                        )
+                        .background(
+                            Circle().fill(palette.color(.controlBackground))
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Done")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(palette.color(.contentBackground))
+        case .signInAgain:
+            CampusButton(
+                title: "Sign in again",
+                systemImage: "rectangle.portrait.and.arrow.forward",
+                style: .primary
+            ) {
+                onSignInAgain()
+                dismiss()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(palette.color(.contentBackground))
+        }
     }
 
     private var serviceList: some View {
@@ -91,12 +140,6 @@ struct ConductorServicesView: View {
         .scrollIndicators(.hidden)
         .refreshable {
             await refresh()
-        }
-        .conductorBottomBar(title: account.isExpired ? "Sign in again" : "Done") {
-            if account.isExpired {
-                onSignInAgain()
-            }
-            dismiss()
         }
     }
 
@@ -159,6 +202,11 @@ struct ConductorServicesView: View {
                 .campusTextStyle(.sessionTitle)
                 .foregroundStyle(palette.color(.primaryText))
                 .padding(.horizontal, 16)
+            Text("Conductor")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.top, 34)
+                .padding(.leading, 72)
             Spacer()
             VStack(spacing: 12) {
                 ConductorMark(size: 40)
@@ -174,9 +222,6 @@ struct ConductorServicesView: View {
             Spacer()
         }
         .padding(.bottom, 70)
-        .conductorBottomBar(title: "Done") {
-            dismiss()
-        }
     }
 
     private func refresh() async {
@@ -195,5 +240,16 @@ struct ConductorServicesView: View {
         } catch {
             failureText = error.localizedDescription
         }
+    }
+}
+
+enum ConductorServicesBottomAction: Equatable {
+    case none
+    case done
+    case signInAgain
+
+    static func resolve(isExpired: Bool, hasServices: Bool) -> Self {
+        if isExpired { return .signInAgain }
+        return hasServices ? .done : .none
     }
 }
