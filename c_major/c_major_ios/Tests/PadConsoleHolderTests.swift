@@ -175,6 +175,7 @@ final class PadConsoleHolderTests: XCTestCase {
                 credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
             ),
             draftStore: DraftStore(directory: directory),
+            recentWorkdirs: RecentWorkdirStore(directory: directory),
             uploader: AttachmentUploader(),
             padPreferences: PadPreferencesStore(directory: directory),
             webPages: WebPageStore()

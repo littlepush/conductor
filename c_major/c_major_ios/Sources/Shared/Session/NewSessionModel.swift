@@ -25,12 +25,14 @@ final class NewSessionModel: ObservableObject {
     private let server: ServerConnection
     private let repository: SessionRepository
     private let draftStore: DraftStore
+    private let recentWorkdirs: RecentWorkdirStore?
     private weak var composer: ComposerModel?
 
     init(
         server: ServerConnection,
         credential: PodiumCredential,
         draftStore: DraftStore,
+        recentWorkdirs: RecentWorkdirStore? = nil,
         composer: ComposerModel,
         session: URLSession = .shared
     ) {
@@ -38,6 +40,7 @@ final class NewSessionModel: ObservableObject {
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         self.repository = SessionRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 10, session: session))
         self.draftStore = draftStore
+        self.recentWorkdirs = recentWorkdirs
         self.composer = composer
     }
 
@@ -138,6 +141,7 @@ final class NewSessionModel: ObservableObject {
                 sendError = "The server accepted the task but did not report the session id."
                 return nil
             }
+            recentWorkdirs?.record(serverID: server.id, workdir: body.workdir ?? "")
             draftStore.clear(serverID: server.id, sessionKey: DraftStore.blankKey)
             // Keep the in-memory composer empty too. The page disappears
             // immediately after this return, and its final save must not

@@ -2,11 +2,11 @@ import Foundation
 import SwiftUI
 
 /// The app-wide object graph handed to the screens: the connection manager,
-/// the conductor account store, the draft store, the attachment uploader,
-/// the appearance store and its server-skin model, the Pad preferences, and
-/// the in-app web pages. One instance lives for the app's lifetime
-/// (AppEntry), so drafts survive navigation, the upload session is shared,
-/// and both devices resolve the same custom skins.
+/// the conductor account store, the draft and recent-directory stores, the
+/// attachment uploader, the appearance store and its server-skin model, the
+/// Pad preferences, and the in-app web pages. One instance lives for the
+/// app's lifetime, so drafts and directory suggestions survive navigation,
+/// the upload session is shared, and both devices resolve the same skins.
 @MainActor
 final class AppServices: ObservableObject {
     let manager: ConnectionManager
@@ -14,6 +14,7 @@ final class AppServices: ObservableObject {
     /// service records resolve their bearer token from it.
     let conductor: ConductorAccountStore
     let draftStore: DraftStore
+    let recentWorkdirs: RecentWorkdirStore
     let uploader: AttachmentUploader
     /// Device-wide appearance and bar-collapse state. Named for its origin
     /// on the Pad shell; the phone container reads the same appearance
@@ -30,6 +31,7 @@ final class AppServices: ObservableObject {
         manager: ConnectionManager,
         conductor: ConductorAccountStore,
         draftStore: DraftStore,
+        recentWorkdirs: RecentWorkdirStore,
         uploader: AttachmentUploader,
         padPreferences: PadPreferencesStore,
         webPages: WebPageStore
@@ -37,6 +39,7 @@ final class AppServices: ObservableObject {
         self.manager = manager
         self.conductor = conductor
         self.draftStore = draftStore
+        self.recentWorkdirs = recentWorkdirs
         self.uploader = uploader
         self.padPreferences = padPreferences
         self.appearanceModel = AppearanceModel(manager: manager, preferences: padPreferences)
@@ -49,6 +52,7 @@ final class AppServices: ObservableObject {
             manager: ConnectionManager.standard(conductorAccount: conductor),
             conductor: conductor,
             draftStore: DraftStore(),
+            recentWorkdirs: RecentWorkdirStore(),
             uploader: AttachmentUploader(),
             padPreferences: PadPreferencesStore(),
             webPages: WebPageStore()

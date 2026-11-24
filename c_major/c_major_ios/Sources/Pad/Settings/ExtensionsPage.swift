@@ -26,6 +26,7 @@ struct ExtensionsPage: View {
     }
 
     @State private var area: Area?
+    @State private var agentsDrafts: [String: String] = [:]
 
     init(manager: ConnectionManager, detailTitle: Binding<String?>) {
         self.manager = manager
@@ -54,6 +55,10 @@ struct ExtensionsPage: View {
         }
         .onChange(of: area, initial: true) { _, newArea in
             detailTitle = newArea?.title
+        }
+        .onChange(of: manager.activeServer?.id) { _, _ in
+            agentsDrafts = [:]
+            area = nil
         }
     }
 
@@ -176,7 +181,7 @@ struct ExtensionsPage: View {
             case .sync:
                 SyncStatusBlock(model: model)
             case .agentsMD:
-                AgentsMDBlock(model: model)
+                AgentsMDBlock(model: model, drafts: $agentsDrafts)
             case .mcp:
                 MCPBlock(model: model)
             case .skills:
@@ -353,7 +358,7 @@ private struct AgentsMDBlock: View {
     @State private var selectedTab: String = "global"
     @State private var text = ""
     @State private var loadedTab: String?
-    @State private var drafts: [String: String] = [:]
+    @Binding var drafts: [String: String]
     @State private var saveFailed = false
 
     var body: some View {
@@ -419,6 +424,11 @@ private struct AgentsMDBlock: View {
         .onAppear {
             loadTab(selectedTab)
         }
+        .onDisappear {
+            if let loadedTab {
+                persistDraft(for: loadedTab)
+            }
+        }
     }
 
     /// Every section has its own draft. Switching tabs keeps text that has
@@ -427,7 +437,7 @@ private struct AgentsMDBlock: View {
     private func loadTab(_ tab: String) {
         saveFailed = false
         if let loadedTab {
-            drafts[loadedTab] = text
+            persistDraft(for: loadedTab)
         }
         if let agentsMD = model.agentsMD {
             if let draft = drafts[tab] {
@@ -446,13 +456,24 @@ private struct AgentsMDBlock: View {
         let ok = await model.writeAgentsMD(sectionKey: key, content: text)
         saveFailed = !ok
         if ok {
-            drafts[selectedTab] = text
+            drafts[selectedTab] = nil
         }
+    }
+
+    private func persistDraft(for tab: String) {
+        let savedContent: String
+        if tab == "global" {
+            savedContent = model.agentsMD?.global.content ?? ""
+        } else {
+            savedContent = model.agentsMD?.providers[tab]?.content ?? ""
+        }
+        drafts[tab] = text == savedContent ? nil : text
     }
 
     private func deleteSection() async {
         let ok = await model.deleteProviderSection(provider: selectedTab)
         if ok {
+            drafts[selectedTab] = nil
             selectedTab = "global"
         }
     }
@@ -691,6 +712,12 @@ struct MCPEditorSheet: View {
     @State private var overrides: [String: MCPEntryValue] = [:]
     @State private var baseEnabled = false
     @State private var failureText: String?
+    @State private var initialName = ""
+    @State private var initialBase: MCPEntryValue?
+    @State private var initialOverrides: [String: MCPEntryValue] = [:]
+    @State private var initialBaseEnabled = false
+    @State private var hasLoaded = false
+    @State private var confirmingDiscard = false
 
     private var existing: MCPServer? {
         if case .edit(let server) = mode {
@@ -742,7 +769,7 @@ struct MCPEditorSheet: View {
             .navigationBarTitleDisplayModeOnPhone(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { requestClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -750,14 +777,47 @@ struct MCPEditorSheet: View {
                     }
                 }
             }
+            .interactiveDismissDisabled(isDirty)
+            .confirmationDialog(
+                "Discard changes to this MCP server?",
+                isPresented: $confirmingDiscard,
+                titleVisibility: .visible
+            ) {
+                Button("Discard changes", role: .destructive) { dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("Closing now loses the changes that have not been saved.")
+            }
             .onAppear {
+                guard !hasLoaded else { return }
                 if let existing {
                     name = existing.name
                     base = existing.base
                     baseEnabled = existing.base != nil
                     overrides = existing.overrides
                 }
+                initialName = name
+                initialBase = base
+                initialOverrides = overrides
+                initialBaseEnabled = baseEnabled
+                hasLoaded = true
             }
+        }
+    }
+
+    private var isDirty: Bool {
+        hasLoaded
+            && (name != initialName
+                || base != initialBase
+                || overrides != initialOverrides
+                || baseEnabled != initialBaseEnabled)
+    }
+
+    private func requestClose() {
+        if isDirty {
+            confirmingDiscard = true
+        } else {
+            dismiss()
         }
     }
 
@@ -883,6 +943,7 @@ private struct SkillCreateSheet: View {
     @State private var name = ""
     @State private var content = "# skill-name\n\nDescribe what the skill does.\n"
     @State private var failureText: String?
+    @State private var confirmingDiscard = false
 
     var body: some View {
         NavigationStack {
@@ -907,7 +968,7 @@ private struct SkillCreateSheet: View {
             .navigationBarTitleDisplayModeOnPhone(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { requestClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
@@ -916,6 +977,29 @@ private struct SkillCreateSheet: View {
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+        }
+        .interactiveDismissDisabled(isDirty)
+        .confirmationDialog(
+            "Discard this new skill?",
+            isPresented: $confirmingDiscard,
+            titleVisibility: .visible
+        ) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("Closing now loses the name and SKILL.md content that have not been saved.")
+        }
+    }
+
+    private var isDirty: Bool {
+        !name.isEmpty || content != "# skill-name\n\nDescribe what the skill does.\n"
+    }
+
+    private func requestClose() {
+        if isDirty {
+            confirmingDiscard = true
+        } else {
+            dismiss()
         }
     }
 
@@ -939,8 +1023,10 @@ private struct SkillEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var content = ""
+    @State private var initialContent = ""
     @State private var loaded = false
     @State private var failureText: String?
+    @State private var confirmingDiscard = false
 
     var body: some View {
         NavigationStack {
@@ -966,7 +1052,7 @@ private struct SkillEditorSheet: View {
             .navigationBarTitleDisplayModeOnPhone(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { requestClose() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -978,11 +1064,35 @@ private struct SkillEditorSheet: View {
             .task {
                 if let text = await model.skillMD(skillID: skill.id) {
                     content = text
+                    initialContent = text
                     loaded = true
                 } else {
                     failureText = model.failureText ?? "Reading SKILL.md failed."
                 }
             }
+        }
+        .interactiveDismissDisabled(isDirty)
+        .confirmationDialog(
+            "Discard changes to this skill?",
+            isPresented: $confirmingDiscard,
+            titleVisibility: .visible
+        ) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("Closing now loses the SKILL.md changes that have not been saved.")
+        }
+    }
+
+    private var isDirty: Bool {
+        loaded && content != initialContent
+    }
+
+    private func requestClose() {
+        if isDirty {
+            confirmingDiscard = true
+        } else {
+            dismiss()
         }
     }
 

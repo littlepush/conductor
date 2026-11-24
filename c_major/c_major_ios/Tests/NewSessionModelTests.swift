@@ -9,6 +9,7 @@ final class NewSessionModelTests: XCTestCase {
     private var server: ServerConnection!
     private var directory: URL!
     private var draftStore: DraftStore!
+    private var recentWorkdirs: RecentWorkdirStore!
 
     override func setUpWithError() throws {
         server = ServerConnection(
@@ -18,6 +19,7 @@ final class NewSessionModelTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("newsession-\(UUID().uuidString)", isDirectory: true)
         draftStore = DraftStore(directory: directory)
+        recentWorkdirs = RecentWorkdirStore(directory: directory)
         MockURLProtocol.reset()
     }
 
@@ -127,7 +129,7 @@ final class NewSessionModelTests: XCTestCase {
         )
         let model = NewSessionModel(
             server: server, credential: PodiumCredential(authKind: .none),
-            draftStore: draftStore, composer: composer,
+            draftStore: draftStore, recentWorkdirs: recentWorkdirs, composer: composer,
             session: MockURLProtocol.makeSession()
         )
         // The repository is built inside the model from its own client —
@@ -180,7 +182,7 @@ final class NewSessionModelTests: XCTestCase {
         composer.draft.provider = "opencode"
         let model = NewSessionModel(
             server: server, credential: PodiumCredential(authKind: .none),
-            draftStore: draftStore, composer: composer,
+            draftStore: draftStore, recentWorkdirs: recentWorkdirs, composer: composer,
             session: MockURLProtocol.makeSession()
         )
         await model.loadPickers()
@@ -219,7 +221,7 @@ final class NewSessionModelTests: XCTestCase {
         composer.persistNow()
         let model = NewSessionModel(
             server: server, credential: PodiumCredential(authKind: .none),
-            draftStore: draftStore, composer: composer,
+            draftStore: draftStore, recentWorkdirs: recentWorkdirs, composer: composer,
             session: MockURLProtocol.makeSession()
         )
         let sessionID = await model.send()
@@ -232,6 +234,7 @@ final class NewSessionModelTests: XCTestCase {
         // The blank draft record is gone after a successful first send.
         XCTAssertEqual(draftStore.draft(serverID: server.id, sessionKey: DraftStore.blankKey), Draft())
         XCTAssertEqual(composer.draft, Draft(), "the in-memory draft is cleared before the page disappears")
+        XCTAssertEqual(recentWorkdirs.paths(for: server.id), ["/proj"])
         composer.persistNow()
         XCTAssertEqual(
             draftStore.draft(serverID: server.id, sessionKey: DraftStore.blankKey),

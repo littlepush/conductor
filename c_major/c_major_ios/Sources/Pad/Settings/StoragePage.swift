@@ -9,6 +9,7 @@ struct StoragePage: View {
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
     @ObservedObject var manager: ConnectionManager
+    @ObservedObject var recentWorkdirs: RecentWorkdirStore
     @Binding var detailTitle: String?
 
     /// nil shows the data list; `.everything` shows the full-clear
@@ -53,13 +54,13 @@ struct StoragePage: View {
             .padding(.top, 8)
 
             row(
-                title: "Drafts",
-                subtitle: "Unsent messages, selected options and local attachment references.",
-                detail: draftsDetail,
+                title: "Recent workdirs",
+                subtitle: "Saved directory suggestions on this device.",
+                detail: recentWorkdirsDetail,
                 clearLabel: "Clear",
                 systemImage: "trash"
             ) {
-                clearDrafts()
+                clearRecentWorkdirs()
             }
             Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
 
@@ -102,11 +103,9 @@ struct StoragePage: View {
 
     // MARK: - Computed local usage (design §6.2)
 
-    private var draftsDetail: String {
-        let count = services.draftStore.drafts.count
-        let bytes = LocalStorageMeter.fileSize(at: services.draftStore.fileLocation)
-            + LocalStorageMeter.directorySize(at: services.draftStore.attachmentsRootDirectory)
-        return "\(count) draft\(count == 1 ? "" : "s") · \(LocalStorageMeter.formatted(bytes: bytes))"
+    private var recentWorkdirsDetail: String {
+        let count = recentWorkdirs.entries.count
+        return "\(count) saved suggestion\(count == 1 ? "" : "s")"
     }
 
     private var appearanceDetail: String {
@@ -146,13 +145,12 @@ struct StoragePage: View {
         .padding(.vertical, 14)
     }
 
-    private func clearDrafts() {
+    private func clearRecentWorkdirs() {
         do {
-            try services.draftStore.clearAll()
+            try recentWorkdirs.clear()
             failureText = nil
         } catch {
-            // The write refused: the drafts stay visible and the failure is
-            // shown instead of a cleared state.
+            // The previous suggestions stay visible when the write fails.
             failureText = error.requestMessage
         }
     }
@@ -245,6 +243,11 @@ private struct ClearLocalDataPage: View {
             try services.draftStore.clearAll()
         } catch {
             failures.append("Drafts: \(error.requestMessage)")
+        }
+        do {
+            try services.recentWorkdirs.clear()
+        } catch {
+            failures.append("Recent workdirs: \(error.requestMessage)")
         }
         do {
             for server in manager.servers {

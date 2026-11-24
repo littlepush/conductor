@@ -9,6 +9,7 @@ struct NewSessionView: View {
     let server: ServerConnection
     let credential: PodiumCredential
     let draftStore: DraftStore
+    let recentWorkdirs: RecentWorkdirStore
     let uploader: AttachmentUploader
     var onCancel: (() -> Void)?
 
@@ -28,12 +29,14 @@ struct NewSessionView: View {
         server: ServerConnection,
         credential: PodiumCredential,
         draftStore: DraftStore,
+        recentWorkdirs: RecentWorkdirStore,
         uploader: AttachmentUploader,
         onCancel: (() -> Void)? = nil
     ) {
         self.server = server
         self.credential = credential
         self.draftStore = draftStore
+        self.recentWorkdirs = recentWorkdirs
         self.uploader = uploader
         self.onCancel = onCancel
         let composer = ComposerModel(
@@ -49,6 +52,7 @@ struct NewSessionView: View {
             server: server,
             credential: credential,
             draftStore: draftStore,
+            recentWorkdirs: recentWorkdirs,
             composer: composer
         ))
     }
@@ -79,7 +83,8 @@ struct NewSessionView: View {
             WorkdirPickerView(
                 server: server,
                 credential: credential,
-                initialPath: composer.draft.workdir
+                initialPath: composer.draft.workdir,
+                recentPaths: recentWorkdirs.paths(for: server.id)
             ) { path in
                 composer.draft.workdir = path
             }
@@ -382,6 +387,7 @@ struct NewSessionView: View {
 struct WorkdirPickerView: View {
     let server: ServerConnection
     let credential: PodiumCredential
+    let recentPaths: [String]
     let onChoose: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -395,10 +401,12 @@ struct WorkdirPickerView: View {
         server: ServerConnection,
         credential: PodiumCredential,
         initialPath: String,
+        recentPaths: [String],
         onChoose: @escaping (String) -> Void
     ) {
         self.server = server
         self.credential = credential
+        self.recentPaths = recentPaths
         self.onChoose = onChoose
         _pathText = State(initialValue: initialPath)
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
@@ -448,7 +456,7 @@ struct WorkdirPickerView: View {
 
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(browser.suggestions, id: \.self) { path in
+                        ForEach(visibleSuggestions, id: \.self) { path in
                             Button {
                                 pathText = path
                                 pathFocused = true
@@ -472,7 +480,7 @@ struct WorkdirPickerView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if browser.suggestions.isEmpty, !browser.isLoading, browser.error == nil {
+                        if visibleSuggestions.isEmpty, !browser.isLoading, browser.error == nil {
                             Text(pathText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                 ? "Enter a path to see directory suggestions."
                                 : "No matching directories.")
@@ -533,6 +541,19 @@ struct WorkdirPickerView: View {
                 await browser.complete(input: pathText)
             }
         }
+    }
+
+    private var visibleSuggestions: [String] {
+        let typed = pathText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard typed.isEmpty else { return browser.suggestions }
+        return Array((recentPaths + browser.suggestions).uniqued().prefix(RecentWorkdirStore.limit))
+    }
+}
+
+private extension Sequence where Element: Hashable {
+    func uniqued() -> [Element] {
+        var seen: Set<Element> = []
+        return filter { seen.insert($0).inserted }
     }
 }
 

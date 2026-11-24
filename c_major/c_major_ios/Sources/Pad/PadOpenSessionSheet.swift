@@ -36,6 +36,7 @@ struct PadOpenSessionSheet: View {
                             server: server,
                             credential: manager.credential(for: server),
                             draftStore: services.draftStore,
+                            recentWorkdirs: services.recentWorkdirs,
                             uploader: services.uploader
                         )
                     } else {

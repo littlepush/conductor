@@ -296,6 +296,7 @@ struct SettingsShellView: View {
                 services: services,
                 preferences: preferences,
                 manager: manager,
+                recentWorkdirs: services.recentWorkdirs,
                 detailTitle: $detailTitle
             )
         case .statistics:

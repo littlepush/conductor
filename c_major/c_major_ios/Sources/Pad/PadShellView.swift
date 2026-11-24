@@ -235,6 +235,7 @@ struct PadShellView: View {
                     server: server,
                     credential: manager.credential(for: server),
                     draftStore: services.draftStore,
+                    recentWorkdirs: services.recentWorkdirs,
                     uploader: services.uploader,
                     onCancel: { showingNewSession = false }
                 )

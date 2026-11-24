@@ -19,11 +19,17 @@ final class ExtensionsModel: ObservableObject {
     private let manager: ConnectionManager
     /// Injectable so tests route requests through a mock protocol.
     private let networkSession: URLSession
+    private let syncPollIntervalNanoseconds: UInt64
     private var serverID: UUID?
 
-    init(manager: ConnectionManager, session: URLSession = .shared) {
+    init(
+        manager: ConnectionManager,
+        session: URLSession = .shared,
+        syncPollIntervalNanoseconds: UInt64 = 500_000_000
+    ) {
         self.manager = manager
         self.networkSession = session
+        self.syncPollIntervalNanoseconds = syncPollIntervalNanoseconds
     }
 
     private func repository() -> SettingsRepository? {
@@ -78,10 +84,17 @@ final class ExtensionsModel: ObservableObject {
         defer { syncBusy = false }
         do {
             _ = try await repository.triggerSync(providers: providers)
-            // Give the server a moment, then read the fresh status.
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            sync = try await repository.syncStatus()
             failureText = nil
+            var latest = try await repository.syncStatus()
+            sync = latest
+            while latest.running {
+                try await Task.sleep(nanoseconds: syncPollIntervalNanoseconds)
+                try Task.checkCancellation()
+                latest = try await repository.syncStatus()
+                sync = latest
+            }
+        } catch is CancellationError {
+            return
         } catch {
             failureText = error.requestMessage
         }
