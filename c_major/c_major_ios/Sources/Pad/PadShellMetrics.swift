@@ -88,6 +88,10 @@ enum PadShellMetrics {
 enum PadFirstConnectionMetrics {
     static let contentMaxWidth: CGFloat = 640
     static let horizontalInset: CGFloat = 24
+    /// iPadOS places window controls over the leading edge of a compact
+    /// window. First launch hides the navigation bar, so the form supplies
+    /// this space before its title instead.
+    static let compactWindowTopInset: CGFloat = 44
     static let splitLayoutMinimumWidth: CGFloat = 900
     static let splitHorizontalInset: CGFloat = 120
     static let splitColumnGap: CGFloat = 70

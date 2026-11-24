@@ -88,6 +88,7 @@ struct ConnectionFormView: View {
                 supplementalActions
             }
             .frame(maxWidth: 540, alignment: .leading)
+            .padding(.top, singleColumnTopInset)
             .padding(.horizontal, 16)
             .padding(.bottom, 112)
             .frame(maxWidth: .infinity)
@@ -99,6 +100,12 @@ struct ConnectionFormView: View {
                 .padding(.vertical, 10)
                 .background(palette.color(.contentBackground))
         }
+    }
+
+    private var singleColumnTopInset: CGFloat {
+        guard model.mode == .firstLaunch,
+              UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
+        return PadFirstConnectionMetrics.compactWindowTopInset
     }
 
     private var splitFirstLaunch: some View {
@@ -309,7 +316,9 @@ struct ConnectionFormView: View {
 
     @ViewBuilder
     private var supplementalActions: some View {
-        if model.mode == .firstLaunch, conductor != nil {
+        if model.mode == .firstLaunch,
+           conductor != nil,
+           model.progress != .success {
             Button {
                 showingConductor = true
             } label: {

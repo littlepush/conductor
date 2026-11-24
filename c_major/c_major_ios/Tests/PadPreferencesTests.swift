@@ -180,6 +180,10 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 1_366), 640)
     }
 
+    func testCompactFirstConnectionKeepsTitleBelowWindowControls() {
+        XCTAssertEqual(PadFirstConnectionMetrics.compactWindowTopInset, 44)
+    }
+
     func testFirstConnectionWidthKeepsInsetsOnNarrowWindow() {
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 600), 552)
         XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 40), 0)

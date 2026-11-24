@@ -9,8 +9,8 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 #288 远程接入的账号与服务列表已接入（work item 288），真机整体验收尚未
 执行）。唯一设计文档是
 `$HOME/.agents/plans/conductor-native-ios-design.md`，设计调整只改该文件与
-对应 GitLab 任务；唯一视觉依据是 2026-11 导出的 Glass 定稿批次，见下文
-「页面对应关系」。
+对应 GitLab 任务；唯一视觉依据是仓库提交 `38a6ed84` 中登记的 Campus 定稿，
+见下文「页面对应关系」。
 
 ## 重写状态
 
@@ -149,30 +149,19 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 
 ## 页面对应关系
 
-唯一视觉依据：2026-11 本地导出的 Glass 定稿批次，路径
-`$HOME/.agents/tmp/conductor-glass-tCUx5r1q/exports/`，共 160 张 PNG
-（iPhone 页面 67、iPad 主界面 30、iPad 设置 29、组件 34）。重写不安排
-Penpot 源稿核对或重新导出，直接以这批 PNG 实现与验收。逐张清单登记在：
+唯一视觉依据是仓库提交 `38a6ed84` 中的
+`designs/mobile/screens/campus/README.md`。每个验收对象必须用索引中的分组、
+PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 Glass 导出目录。
 
-- iPhone 67 张的分类与硬性口径：`designs/mobile/README.md`
-  「原生 iPhone 客户端的定稿来源」一节；
-- iPad 30 + 29 + 34 张的分类与区域规则：`designs/web/README.md`
-  「原生 iPad 客户端的定稿来源」一节。
+本轮三种窗口尺寸对应以下 Campus 定稿：
 
-功能组与 PNG 的对应（编号为对应目录内文件名前缀）：
+| 窗口 | Campus 定稿 |
+| --- | --- |
+| iPhone 402 × 874 | `iphone/03-iphone/connection-test-passed.png` |
+| iPad 1194 × 834 | `ipad-workspace/04-ipad/first-connection.png` |
+| iPad 600 × 834 | `ipad-workspace/04-ipad/split-view-compact-ipad.png` |
 
-| 页面组 | iPhone（`iphone/`） | iPad（`ipad/`、`settings/`） |
-| --- | --- | --- |
-| 连接、打开会话与搜索 | 03–05、29–30、32–33 | `ipad/` 03、17–18、26–27 |
-| #288 账号与服务（work item 288 已接入） | 06–11 | — |
-| 新会话与选项 | 12、34、67；组件 32–34 | `ipad/` 04、19–25、28；组件 32–34 |
-| 三栏主界面与窗口形态 | — | `ipad/` 01–02、11、16 |
-| 消息、附件与人工请求 | 01–02、13–15、21、26、35–38、43–47、60–66；组件 01–08 | `ipad/` 12、15、29–30；组件 09–19 |
-| 队列 | 16–20、48–53 | `ipad/` 13–14 |
-| 文件与产物 | 22–25、31、39–42、56–59 | `ipad/` 05–09 |
-| 终端 | 27–28、54–55 | `ipad/` 10 |
-| 设置 | —（iPhone 无系统设置页） | `settings/` 01–29 |
-| 基础控件与状态 | 组件 20–31 | 组件 20–31 |
+其余页面、过程状态和组件示例都按同一索引选择对应 PNG 与画板 ID。
 
 硬性口径（与设计文档第 4 节一致）：
 
@@ -323,6 +312,13 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   `designs/mobile/screens/campus/README.md` 记录的 Campus PNG、分组路径和
   Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
   不做 Web 的像素阈值对比。
+- 2026-11-25 模拟器复查：iPhone 16 Pro（402 × 874 pt）与 iPad Pro 11-inch
+  4th generation（1194 × 834 pt）各运行 576 项测试，均无失败。截图按相同
+  页面状态比较：402 pt 使用 Connection / Test passed，1194 pt 使用 First
+  connection 的三项测试通过状态，600 pt 使用 Split View / compact iPad
+  工作区。402 pt 包含三项测试结果和底部按钮；1194 pt 保留左侧品牌、右侧
+  表单卡、三项测试结果和底部按钮；600 pt 显示单栏会话、任务记录、输入区与
+  Terminal 入口。iPadOS 27 窄窗口的窗口按钮与连接页标题不再重叠。
 - 真机验收（整体验收必做，当前未执行，完成后在本节登记结果）：三种认证的
   REST 与 WebSocket（含 Basic 的 WS）、局域网 `http://` 直连与 HTTPS 证书
   错误处理、动态字体放大、VoiceOver、横竖屏与 iPad 分屏。
