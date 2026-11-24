@@ -64,12 +64,6 @@ NO_PYTHON_TEST_PREFIXES = (
     "stand/",
     "musical/frontend/",
 )
-DOCUMENTATION_PREFIXES = (
-    "baton/docs/",
-    "conductor/docs/",
-    "musical/docs/",
-    "podium/docs/",
-)
 FULL_TEST_PREFIXES = (
     "ci/",
     "installer/",
@@ -158,11 +152,7 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
             reasons.append(f"{path}: root package and repository checks")
             continue
 
-        if (
-            path in NO_PYTHON_TEST_FILES
-            or path.startswith(NO_PYTHON_TEST_PREFIXES)
-            or path.startswith(DOCUMENTATION_PREFIXES)
-        ):
+        if path in NO_PYTHON_TEST_FILES or path.startswith(NO_PYTHON_TEST_PREFIXES):
             reasons.append(f"{path}: no related Python tests")
             continue
 

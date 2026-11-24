@@ -74,6 +74,23 @@ def test_select_tests_does_not_repeat_tests_inside_selected_directory() -> None:
     assert selection.run_all is False
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "baton/docs/architecture.md",
+        "conductor/docs/api.md",
+        "musical/docs/guide.md",
+        "podium/docs/architecture.md",
+    ),
+)
+def test_unverified_documentation_runs_all_python_tests(path: str) -> None:
+    """Documentation without a confirmed mapping must not skip Python tests."""
+    selection = run_python_tests.select_tests((path,))
+
+    assert selection.paths == ()
+    assert selection.run_all is True
+
+
 def test_select_tests_checks_old_and_new_rename_paths() -> None:
     """A renamed file is classified from both paths when Git reports both."""
     selection = run_python_tests.select_tests(
