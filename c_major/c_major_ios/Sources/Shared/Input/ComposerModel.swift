@@ -20,6 +20,9 @@ final class ComposerModel: ObservableObject {
     /// The console this composer publishes into; nil only in tests that
     /// exercise draft handling alone.
     weak var console: SessionConsoleModel?
+    /// The input action and prompt depend on the console's active turn and
+    /// waiting request, so console updates must refresh composer views too.
+    private var consoleSubscription: AnyCancellable?
 
     /// The live draft. Persisted on every mutation (debounced).
     @Published var draft: Draft {
@@ -133,6 +136,9 @@ final class ComposerModel: ObservableObject {
         self.console = console
         self.networkSession = networkSession
         self.draft = draftStore.draft(serverID: server.id, sessionKey: sessionKey)
+        self.consoleSubscription = console?.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     deinit {

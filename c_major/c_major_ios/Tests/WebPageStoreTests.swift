@@ -340,8 +340,8 @@ final class WebPageStoreTests: XCTestCase {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
         XCTAssertEqual(store.effectiveBottomKeepClear, FloatingButtonLayout.bottomKeepClear)
 
-        // The console reports a pinned stack taller than the default
-        // band (queue bar + human-request banner + composer).
+        // The console reports bottom controls taller than the default band
+        // (queue bar plus composer).
         store.reportPinnedBottomControlsHeight(240)
         XCTAssertEqual(store.effectiveBottomKeepClear, 240)
 
@@ -411,10 +411,8 @@ final class FloatingButtonLayoutTests: XCTestCase {
     }
 
     func testRestPositionKeepsClearOfTheBottomControlBand() {
-        // A drag parked over the composer area (the console pins the
-        // input stack at the bottom, plus the human-request banner above
-        // it) must settle above that band — the resting button must not
-        // cover sending or human answering (design §4.4).
+        // A drag parked over the composer area must settle above the
+        // bottom controls so it cannot cover sending (design §4.4).
         let parked = FloatingButtonLayout.snapped(
             point: CGPoint(x: 370, y: bounds.maxY - 60), in: bounds
         )

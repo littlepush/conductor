@@ -546,7 +546,7 @@ struct ComposerActionButtons: View {
                     actionLabel(title: "Send", image: "paperplane.fill")
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isSending)
+                .disabled(model.isSending || !state.primaryEnabled)
                 // External keyboard: Command+Return sends; plain Return
                 // keeps inserting a newline (design §3.4).
                 .keyboardShortcut(.return, modifiers: .command)
@@ -557,7 +557,7 @@ struct ComposerActionButtons: View {
                     actionLabel(title: "Queue", image: "paperplane.fill")
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isSending)
+                .disabled(model.isSending || !state.primaryEnabled)
                 .keyboardShortcut(.return, modifiers: .command)
             case .stop:
                 Button(role: .destructive) {
@@ -575,7 +575,7 @@ struct ComposerActionButtons: View {
                     actionLabel(title: "Submit", image: "checkmark")
                 }
                 .buttonStyle(.plain)
-                .disabled(model.isSending)
+                .disabled(model.isSending || !state.primaryEnabled)
                 Button(role: .destructive) {
                     Task { await model.interrupt() }
                 } label: {
@@ -669,6 +669,8 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        view.accessibilityLabel = prompt
+        view.placeholder(tag: ComposerTextView.placeholderTag)?.text = prompt
         if view.text != text {
             // Programmatic text changes (draft restore, queue refill, a
             // picked skill, a cleared field): apply the text and move the

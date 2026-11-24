@@ -74,24 +74,32 @@ enum PrimaryAction: Equatable {
 
 struct InputState: Equatable {
     let primary: PrimaryAction
+    /// Whether the displayed primary action can run with the current draft.
+    let primaryEnabled: Bool
     /// Independent STOP button shown next to QUEUE.
     let showStop: Bool
     /// INTERRUPT button shown next to SUBMIT (cancels the waiting turn).
     let showInterrupt: Bool
     /// A verdict / agent question waits: the human-request entry is shown
-    /// (banner; iPhone pushes the answer page from it). The composer's own
-    /// actions keep following the running-turn rules in this state.
+    /// (banner; iPhone pushes the answer page from it). The ordinary draft
+    /// remains available as a queue input in this state.
     let humanEntryWaiting: Bool
     /// A declared text wait took the input over: the normal draft is frozen
     /// and attachments hidden; the text field carries the answer.
     let takeOver: Bool
 
+    /// Waiting questions keep the ordinary draft available for queueing.
+    /// The prompt makes that destination clear even before text is entered.
+    var draftPrompt: String {
+        humanEntryWaiting ? "Add to queue..." : "Message"
+    }
+
     /// Computes the state from the active turn, the waiting request and the
     /// composer's content. The exact matrix (design §3.4):
     /// - declared text wait (phase `input`, or no options) → SUBMIT +
     ///   INTERRUPT with the draft frozen;
-    /// - declared verdict wait or agent question → human entry; the running
-    ///   rules continue for the composer itself;
+    /// - declared verdict wait or agent question → human entry plus the
+    ///   queue draft, with no Stop action in the input area;
     /// - otherwise running turn → QUEUE/STOP by content;
     /// - otherwise → SEND/disabled.
     static func compute(
@@ -105,20 +113,20 @@ struct InputState: Equatable {
             if declaredTextWait {
                 return InputState(
                     primary: hasSendableContent ? .submit : .disabled,
+                    primaryEnabled: hasSendableContent,
                     showStop: false,
                     showInterrupt: true,
                     humanEntryWaiting: false,
                     takeOver: true
                 )
             }
-            // Verdict or agent question: entry stays; composer follows the
-            // running rules so the user can queue the next input meanwhile.
-            let running = InputState.compute(
-                activeTurn: activeTurn, waiting: nil, hasSendableContent: hasSendableContent
-            )
+            // Verdict or agent question: Answer owns the waiting request.
+            // The normal draft remains available as a queue input, while
+            // stopping the waiting turn is not presented as its main action.
             return InputState(
-                primary: running.primary,
-                showStop: running.showStop,
+                primary: .queue,
+                primaryEnabled: hasSendableContent,
+                showStop: false,
                 showInterrupt: false,
                 humanEntryWaiting: true,
                 takeOver: false
@@ -127,6 +135,7 @@ struct InputState: Equatable {
         if activeTurn != nil {
             return InputState(
                 primary: hasSendableContent ? .queue : .stop,
+                primaryEnabled: true,
                 // The separate STOP rides beside QUEUE only; without content
                 // the primary slot itself is STOP.
                 showStop: hasSendableContent,
@@ -137,6 +146,7 @@ struct InputState: Equatable {
         }
         return InputState(
             primary: hasSendableContent ? .send : .disabled,
+            primaryEnabled: hasSendableContent,
             showStop: false,
             showInterrupt: false,
             humanEntryWaiting: false,

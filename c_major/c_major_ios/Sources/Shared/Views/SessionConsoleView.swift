@@ -160,14 +160,13 @@ struct ConsoleBodyView: View {
     var body: some View {
         VStack(spacing: 0) {
             connectionBar
+            waitingRequestSummary
             // The timeline owns the only scroll container on this screen.
-            // The queue and the human-request banner sit pinned above the
-            // input area (design §3.2: the waiting request belongs to the
-            // input area, not to the reading flow) — nesting another
-            // ScrollView here would make the timeline's bottom detection
-            // measure the wrong viewport. The expanded queue deck is the
-            // one intentional overlay over the timeline (design plates
-            // 16–18: the panel grows upward over the reading area).
+            // The waiting summary stays below the session header and above
+            // the reading flow. The queue and composer remain pinned below
+            // the timeline. The expanded queue deck is the one intentional
+            // overlay over the timeline (design plates 16–18: the panel
+            // grows upward over the reading area).
             MessageTimelineView(
                 state: model.state,
                 collapsedGroups: model.collapsedGroups,
@@ -536,30 +535,15 @@ struct ConsoleBodyView: View {
         }
     }
 
-    /// The controls pinned to the bottom of the console: the queue area,
-    /// the human-request banner and the composer (design §3.2). Their
-    /// measured height feeds the web floating button's keep-clear band —
+    /// The controls pinned to the bottom of the console: the queue area and
+    /// the composer (design §3.2). Their measured height feeds the web
+    /// floating button's keep-clear band —
     /// a fixed band cannot guarantee the collapsed page's button stays
     /// clear of sending and human answering when this stack grows taller
     /// (design §4.4).
     private var pinnedControls: some View {
         VStack(spacing: 0) {
             queueArea
-            if let waiting = model.waiting {
-                HumanRequestBanner(
-                    turn: waiting.turn,
-                    request: waiting.request,
-                    busy: model.busyActions.contains(.answering),
-                    onVerdict: { option in
-                        Task {
-                            _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
-                        }
-                    },
-                    onOpenSheet: openHumanRequestSheet
-                )
-                .padding(.horizontal)
-                .padding(.bottom, 4)
-            }
             composerArea
         }
         .background(
@@ -573,6 +557,29 @@ struct ConsoleBodyView: View {
                     }
             }
         )
+    }
+
+    /// The current waiting request belongs directly below the session
+    /// header, before the timeline starts (design §4.4).
+    @ViewBuilder
+    private var waitingRequestSummary: some View {
+        if let waiting = model.waiting {
+            HumanRequestBanner(
+                turn: waiting.turn,
+                request: waiting.request,
+                busy: model.busyActions.contains(.answering),
+                onVerdict: { option in
+                    Task {
+                        _ = await model.submitHumanAnswer(
+                            .verdict(option), turnID: waiting.turn.turnID
+                        )
+                    }
+                },
+                onOpenSheet: openHumanRequestSheet
+            )
+            .padding(.horizontal)
+            .padding(.bottom, 4)
+        }
     }
 
     // MARK: - Artifact routing

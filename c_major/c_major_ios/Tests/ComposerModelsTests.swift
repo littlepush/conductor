@@ -24,6 +24,7 @@ final class ComposerModelsTests: XCTestCase {
     func testIdleEmptyContentDisablesSend() {
         let state = InputState.compute(activeTurn: nil, waiting: nil, hasSendableContent: false)
         XCTAssertEqual(state.primary, .disabled)
+        XCTAssertFalse(state.primaryEnabled)
         XCTAssertFalse(state.showStop)
     }
 
@@ -51,6 +52,7 @@ final class ComposerModelsTests: XCTestCase {
             hasSendableContent: true
         )
         XCTAssertEqual(state.primary, .submit)
+        XCTAssertTrue(state.primaryEnabled)
         XCTAssertTrue(state.showInterrupt)
         XCTAssertTrue(state.takeOver)
         XCTAssertFalse(state.humanEntryWaiting)
@@ -63,17 +65,21 @@ final class ComposerModelsTests: XCTestCase {
             hasSendableContent: false
         )
         XCTAssertEqual(state.primary, .disabled)
+        XCTAssertFalse(state.primaryEnabled)
         XCTAssertTrue(state.showInterrupt)
     }
 
-    func testDeclaredVerdictWaitShowsHumanEntryButKeepsRunningRules() {
+    func testDeclaredVerdictWaitShowsDisabledQueueWithoutDraft() {
         let state = InputState.compute(
             activeTurn: Fixtures.runningTurn(waitKind: "declared", waitJSON: #"{"kind":"verdict","title":"Approve?","description":"","options":["approve","reject"]}"#),
             waiting: declaredEnumWait,
             hasSendableContent: false
         )
-        XCTAssertEqual(state.primary, .stop, "the composer still follows the running rules")
+        XCTAssertEqual(state.primary, .queue)
+        XCTAssertFalse(state.primaryEnabled)
+        XCTAssertFalse(state.showStop)
         XCTAssertTrue(state.humanEntryWaiting)
+        XCTAssertEqual(state.draftPrompt, "Add to queue...")
         XCTAssertFalse(state.takeOver)
     }
 
@@ -84,8 +90,10 @@ final class ComposerModelsTests: XCTestCase {
             hasSendableContent: true
         )
         XCTAssertEqual(state.primary, .queue)
-        XCTAssertTrue(state.showStop)
+        XCTAssertTrue(state.primaryEnabled)
+        XCTAssertFalse(state.showStop)
         XCTAssertTrue(state.humanEntryWaiting)
+        XCTAssertEqual(state.draftPrompt, "Add to queue...")
         XCTAssertFalse(state.takeOver, "the normal draft stays available for queueing")
     }
 

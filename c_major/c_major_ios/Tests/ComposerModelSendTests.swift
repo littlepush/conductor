@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import c_major_ios
 
@@ -73,6 +74,20 @@ final class ComposerModelSendTests: XCTestCase {
             console: console,
             networkSession: MockURLProtocol.makeSession()
         )
+    }
+
+    func testConsoleChangeRefreshesComposerState() {
+        let console = makeConsole(publishDelayNanos: 0)
+        let composer = makeComposer(console: console)
+        var notifications = 0
+        let subscription = composer.objectWillChange.sink {
+            notifications += 1
+        }
+
+        console.reportActionError("probe")
+
+        XCTAssertGreaterThan(notifications, 0)
+        subscription.cancel()
     }
 
     func testSendWithNoMidFlightEditsClearsTextAndSentAttachments() async throws {

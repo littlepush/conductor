@@ -17,6 +17,7 @@ struct PhoneComposerView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
+        let inputState = model.inputState
         VStack(alignment: .leading, spacing: 6) {
             if model.isTakeOver {
                 takeoverHeader
@@ -41,7 +42,7 @@ struct PhoneComposerView: View {
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
                     prompt: model.isTakeOver
                         ? "Answer the waiting step"
-                        : "Message",
+                        : inputState.draftPrompt,
                     focused: $editorFocused,
                     restoreCursor: model.isTakeOver ? nil : model.textCursor,
                     onCursorChanged: { offset, composing in
@@ -207,6 +208,7 @@ struct PadComposerView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
+        let inputState = model.inputState
         VStack(alignment: .leading, spacing: 8) {
             if model.isTakeOver {
                 takeoverHeader
@@ -242,7 +244,9 @@ struct PadComposerView: View {
                     text: model.isTakeOver
                         ? Binding(get: { model.answerText }, set: { model.answerText = $0 })
                         : Binding(get: { model.draft.text }, set: { model.draft.text = $0 }),
-                    prompt: model.isTakeOver ? "Answer the waiting step" : "Message",
+                    prompt: model.isTakeOver
+                        ? "Answer the waiting step"
+                        : inputState.draftPrompt,
                     focused: $editorFocused,
                     restoreCursor: model.isTakeOver ? nil : model.textCursor,
                     onCursorChanged: { offset, composing in
