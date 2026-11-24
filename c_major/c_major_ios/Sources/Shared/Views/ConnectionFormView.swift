@@ -149,20 +149,23 @@ struct ConnectionFormView: View {
 
     private var formFields: some View {
         VStack(alignment: .leading, spacing: 20) {
-            CampusField(title: "Server name") {
-                TextField("Studio", text: $model.fields.name)
-                    .textFieldStyle(.plain)
-                    .textContentType(.organizationName)
-            }
+            CampusTextField(
+                title: "Server name",
+                text: $model.fields.name,
+                prompt: "Studio",
+                textContentType: .organizationName
+            )
 
-            CampusField(title: "Server address", monospaced: true) {
-                TextField("https://studio.example", text: $model.fields.address)
-                    .textFieldStyle(.plain)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textContentType(.URL)
-            }
+            CampusTextField(
+                title: "Server address",
+                monospaced: true,
+                text: $model.fields.address,
+                prompt: "https://studio.example",
+                keyboardType: .URL,
+                autocorrectionType: .no,
+                autocapitalizationType: UITextAutocapitalizationType.none,
+                textContentType: .URL
+            )
 
             VStack(alignment: .leading, spacing: 8) {
                 CampusSectionHeader(title: "Authentication")
@@ -204,13 +207,14 @@ struct ConnectionFormView: View {
         case .token, .accountToken:
             secretField(title: "API token", text: $model.fields.token, contentType: nil)
         case .basic:
-            CampusField(title: "Username") {
-                TextField("Username", text: $model.fields.username)
-                    .textFieldStyle(.plain)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .textContentType(.username)
-            }
+            CampusTextField(
+                title: "Username",
+                text: $model.fields.username,
+                prompt: "Username",
+                autocorrectionType: .no,
+                autocapitalizationType: UITextAutocapitalizationType.none,
+                textContentType: .username
+            )
             secretField(title: "Password", text: $model.fields.password, contentType: .password)
         }
     }
@@ -221,31 +225,17 @@ struct ConnectionFormView: View {
         text: Binding<String>,
         contentType: UITextContentType?
     ) -> some View {
-        CampusField(title: title, monospaced: title == "API token") {
-            HStack(spacing: 8) {
-                Group {
-                    if model.showSecret {
-                        TextField(title, text: text)
-                    } else {
-                        SecureField(title, text: text)
-                    }
-                }
-                .textFieldStyle(.plain)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textContentType(contentType)
-
-                Button {
-                    model.showSecret.toggle()
-                } label: {
-                    Image(systemName: model.showSecret ? "eye.slash" : "eye")
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(model.showSecret ? "Hide credential" : "Show credential")
-            }
-        }
+        CampusTextField(
+            title: title,
+            monospaced: title == "API token",
+            text: text,
+            prompt: title,
+            autocorrectionType: .no,
+            autocapitalizationType: UITextAutocapitalizationType.none,
+            textContentType: contentType,
+            isSecure: true,
+            revealsSecureText: $model.showSecret
+        )
     }
 
     @ViewBuilder

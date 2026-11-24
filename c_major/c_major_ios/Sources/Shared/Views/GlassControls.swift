@@ -320,6 +320,12 @@ struct CampusTextField: View {
     @Binding var text: String
     var prompt: String
     var errorMessage: String?
+    var keyboardType: UIKeyboardType
+    var autocorrectionType: UITextAutocorrectionType
+    var autocapitalizationType: UITextAutocapitalizationType
+    var textContentType: UITextContentType?
+    var isSecure: Bool
+    var revealsSecureText: Binding<Bool>?
 
     @Environment(\.skinPalette) private var palette
     @State private var isFocused = false
@@ -329,33 +335,75 @@ struct CampusTextField: View {
         monospaced: Bool = false,
         text: Binding<String>,
         prompt: String = "",
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        keyboardType: UIKeyboardType = .default,
+        autocorrectionType: UITextAutocorrectionType? = nil,
+        autocapitalizationType: UITextAutocapitalizationType? = nil,
+        textContentType: UITextContentType? = nil,
+        isSecure: Bool = false,
+        revealsSecureText: Binding<Bool>? = nil
     ) {
         self.title = title
         self.monospaced = monospaced
         _text = text
         self.prompt = prompt
         self.errorMessage = errorMessage
+        self.keyboardType = keyboardType
+        self.autocorrectionType = autocorrectionType ?? (monospaced ? .no : .default)
+        self.autocapitalizationType = autocapitalizationType
+            ?? (monospaced ? .none : .sentences)
+        self.textContentType = textContentType
+        self.isSecure = isSecure
+        self.revealsSecureText = revealsSecureText
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             CampusField(title: title, monospaced: monospaced, state: fieldState) {
-                CampusNativeTextField(
-                    title: title,
-                    prompt: prompt,
-                    monospaced: monospaced,
-                    textColor: UIColor(palette.color(.fieldText)),
-                    tintColor: UIColor(palette.color(.activeText)),
-                    text: $text,
-                    isFocused: $isFocused
-                )
+                HStack(spacing: 4) {
+                    CampusNativeTextField(
+                        title: title,
+                        prompt: prompt,
+                        monospaced: monospaced,
+                        textColor: UIColor(palette.color(.fieldText)),
+                        tintColor: UIColor(palette.color(.activeText)),
+                        keyboardType: keyboardType,
+                        autocorrectionType: autocorrectionType,
+                        autocapitalizationType: autocapitalizationType,
+                        textContentType: textContentType,
+                        isSecure: isSecure && !(revealsSecureText?.wrappedValue ?? false),
+                        text: $text,
+                        isFocused: $isFocused
+                    )
                     .frame(
                         maxWidth: .infinity,
                         minHeight: CampusControlMetrics.touchTarget,
                         alignment: .leading
                     )
                     .contentShape(Rectangle())
+
+                    if let revealsSecureText {
+                        Button {
+                            revealsSecureText.wrappedValue.toggle()
+                        } label: {
+                            Image(
+                                systemName: revealsSecureText.wrappedValue
+                                    ? "eye.slash" : "eye"
+                            )
+                            .frame(width: 32, height: 32)
+                        }
+                        .frame(
+                            width: CampusControlMetrics.touchTarget,
+                            height: CampusControlMetrics.touchTarget
+                        )
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            revealsSecureText.wrappedValue
+                                ? "Hide credential" : "Show credential"
+                        )
+                    }
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -381,6 +429,11 @@ private struct CampusNativeTextField: UIViewRepresentable {
     let monospaced: Bool
     let textColor: UIColor
     let tintColor: UIColor
+    let keyboardType: UIKeyboardType
+    let autocorrectionType: UITextAutocorrectionType
+    let autocapitalizationType: UITextAutocapitalizationType
+    let textContentType: UITextContentType?
+    let isSecure: Bool
     @Binding var text: String
     @Binding var isFocused: Bool
 
@@ -403,6 +456,9 @@ private struct CampusNativeTextField: UIViewRepresentable {
 
     func updateUIView(_ textField: UITextField, context: Context) {
         context.coordinator.parent = self
+        if textField.isSecureTextEntry != isSecure {
+            textField.isSecureTextEntry = isSecure
+        }
         if textField.text != text {
             textField.text = text
         }
@@ -410,8 +466,10 @@ private struct CampusNativeTextField: UIViewRepresentable {
         textField.textColor = textColor
         textField.tintColor = tintColor
         textField.accessibilityLabel = title
-        textField.autocorrectionType = monospaced ? .no : .default
-        textField.autocapitalizationType = monospaced ? .none : .sentences
+        textField.keyboardType = keyboardType
+        textField.autocorrectionType = autocorrectionType
+        textField.autocapitalizationType = autocapitalizationType
+        textField.textContentType = textContentType
         let baseFont = monospaced
             ? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
             : UIFont.systemFont(ofSize: 14, weight: .regular)

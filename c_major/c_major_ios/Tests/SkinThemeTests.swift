@@ -245,6 +245,58 @@ final class SkinThemeTests: XCTestCase {
         )
     }
 
+    func testConnectionFormUsesFullHeightNativeHitAreasForEveryField() throws {
+        let homePath = try XCTUnwrap(ProcessInfo.processInfo.environment["HOME"])
+        let directory = URL(fileURLWithPath: homePath, isDirectory: true)
+            .appendingPathComponent(".agents/tmp", isDirectory: true)
+            .appendingPathComponent("cmajor-skin-theme-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = ConnectionManager(
+            store: ConnectionStore(directory: directory),
+            credentials: CredentialStore(
+                service: "cc.impush.conductor.cmajor.skin-theme.\(UUID().uuidString)"
+            )
+        )
+
+        let firstLaunchFields = try nativeTextFields(
+            in: ConnectionFormView(mode: .firstLaunch, manager: manager)
+        )
+        assertNativeHitAreas(
+            firstLaunchFields,
+            expectedLabels: ["Server name", "Server address"]
+        )
+
+        let tokenFields = try nativeTextFields(
+            in: ConnectionFormView(
+                mode: .edit(connection(authKind: .token)),
+                manager: manager
+            )
+        )
+        assertNativeHitAreas(
+            tokenFields,
+            expectedLabels: ["Server name", "Server address", "API token"]
+        )
+        XCTAssertTrue(
+            try XCTUnwrap(tokenFields.first { $0.accessibilityLabel == "API token" })
+                .isSecureTextEntry
+        )
+
+        let basicFields = try nativeTextFields(
+            in: ConnectionFormView(
+                mode: .edit(connection(authKind: .basic)),
+                manager: manager
+            )
+        )
+        assertNativeHitAreas(
+            basicFields,
+            expectedLabels: ["Server name", "Server address", "Username", "Password"]
+        )
+        XCTAssertTrue(
+            try XCTUnwrap(basicFields.first { $0.accessibilityLabel == "Password" })
+                .isSecureTextEntry
+        )
+    }
+
     func testCampusSymbolsMatchTheNativeControlsBoard() {
         XCTAssertEqual(
             CampusSymbol.allCases.map(\.rawValue),
@@ -474,5 +526,85 @@ final class SkinThemeTests: XCTestCase {
             }
         }
         return nil
+    }
+
+    private func nativeTextFields<Content: View>(in content: Content) throws -> [UITextField] {
+        let rootView = NavigationStack { content }
+            .environment(\.skinPalette, SkinPalette(.silver))
+        let controller = UIHostingController(rootView: rootView)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        controller.loadViewIfNeeded()
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        window.makeKeyAndVisible()
+        defer {
+            controller.view.removeFromSuperview()
+            window.isHidden = true
+        }
+
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        return allSubviews(of: UITextField.self, in: controller.view)
+    }
+
+    private func assertNativeHitAreas(
+        _ fields: [UITextField],
+        expectedLabels: [String],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(
+            Set(fields.compactMap(\.accessibilityLabel)),
+            Set(expectedLabels),
+            file: file,
+            line: line
+        )
+        for field in fields {
+            XCTAssertGreaterThanOrEqual(
+                field.bounds.height,
+                CampusControlMetrics.touchTarget,
+                field.accessibilityLabel ?? "connection field",
+                file: file,
+                line: line
+            )
+            let horizontalCenter = field.bounds.midX
+            XCTAssertTrue(
+                field.point(inside: CGPoint(x: horizontalCenter, y: 1), with: nil),
+                field.accessibilityLabel ?? "connection field",
+                file: file,
+                line: line
+            )
+            XCTAssertTrue(
+                field.point(
+                    inside: CGPoint(x: horizontalCenter, y: field.bounds.height - 1),
+                    with: nil
+                ),
+                field.accessibilityLabel ?? "connection field",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    private func allSubviews<T: UIView>(of type: T.Type, in view: UIView) -> [T] {
+        var matches: [T] = []
+        if let match = view as? T {
+            matches.append(match)
+        }
+        for subview in view.subviews {
+            matches.append(contentsOf: allSubviews(of: type, in: subview))
+        }
+        return matches
+    }
+
+    private func connection(authKind: AuthKind) -> ServerConnection {
+        ServerConnection(
+            id: UUID(),
+            name: "Studio",
+            baseURL: "https://studio.example",
+            authKind: authKind,
+            username: authKind == .basic ? "admin" : "",
+            createdAt: Date(timeIntervalSince1970: 0)
+        )
     }
 }
