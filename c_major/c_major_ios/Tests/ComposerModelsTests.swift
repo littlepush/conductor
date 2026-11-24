@@ -149,6 +149,21 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(body.autoChooseEnabled, true)
     }
 
+    func testTemplateModeSendsAutoChooseWhenItIsOff() throws {
+        var draft = Draft()
+        draft.text = "run the plan"
+        draft.template = "demo"
+        draft.autoChooseEnabled = false
+
+        let templatedBody = try PublishBodyBuilder.buildForExistingSession(draft)
+        XCTAssertEqual(templatedBody.autoChooseEnabled, false)
+
+        draft.template = nil
+        draft.provider = "opencode"
+        let manualBody = try PublishBodyBuilder.buildForExistingSession(draft)
+        XCTAssertNil(manualBody.autoChooseEnabled)
+    }
+
     func testNewSessionRequiresWorkdirAndProvider() {
         var draft = Draft()
         draft.text = "start"

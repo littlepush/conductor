@@ -24,6 +24,7 @@ struct PadShellView: View {
     @StateObject private var listModelHolder = SessionListModelHolder()
 
     @State private var showingNewSession = false
+    @State private var showingSessionHistory = false
     @State private var showingServersSheet = false
     /// The artifact page the console routed to the shell (nil = none).
     @State private var artifactSheet: ArtifactSheet?
@@ -160,20 +161,33 @@ struct PadShellView: View {
             }
             .presentationDetents([.large, .medium])
         }
-        .sheet(isPresented: $showingNewSession) {
-            // The web's S1 open-session modal: NEW SESSION (creation) and
-            // OPEN HISTORY (every server session — the sidebar lists only
-            // opened ones) side by side as tabs.
-            PadOpenSessionSheet(
-                manager: manager,
-                palette: palette,
-                onOpenSession: { sessionID in
-                    onSelectSession(sessionID)
+        .sheet(isPresented: $showingSessionHistory) {
+            NavigationStack {
+                if let server = manager.activeServer {
+                    PadHistoryListView(
+                        server: server,
+                        credential: manager.credential(for: server),
+                        palette: palette,
+                        onOpen: { sessionID in
+                            showingSessionHistory = false
+                            onSelectSession(sessionID)
+                        }
+                    )
+                    .navigationTitle("Open session")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showingSessionHistory = false }
+                        }
+                    }
                 }
-            )
+            }
+            .preferredColorScheme(palette.preferredColorScheme)
+            .tint(palette.color(.accent))
         }
         .onReceive(NotificationCenter.default.publisher(for: .openCreatedSession)) { notification in
             guard let sessionID = notification.userInfo?["sessionID"] as? String else { return }
+            showingNewSession = false
             onSelectSession(sessionID)
         }
         .onAppear {
@@ -212,8 +226,18 @@ struct PadShellView: View {
     private var columns: some View {
         HStack(spacing: 0) {
             leftColumn
-            centerColumn
-            rightColumn
+            if showingNewSession, let server = manager.activeServer {
+                NewSessionView(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    draftStore: services.draftStore,
+                    uploader: services.uploader,
+                    onCancel: { showingNewSession = false }
+                )
+            } else {
+                centerColumn
+                rightColumn
+            }
         }
     }
 
@@ -234,7 +258,7 @@ struct PadShellView: View {
                     searchFocused = true
                 }
                 railButton("archivebox", "Open session") {
-                    showingNewSession = true
+                    showingSessionHistory = true
                 }
                 Spacer()
                 railButton("terminal", "Toggle the terminal panel") {
@@ -256,9 +280,11 @@ struct PadShellView: View {
                 preferences: preferences,
                 appearanceModel: appearanceModel,
                 onSelect: { sessionID in
+                    showingNewSession = false
                     onSelectSession(sessionID)
                 },
                 onNewSession: { showingNewSession = true },
+                onOpenSession: { showingSessionHistory = true },
                 onOpenServers: { showingServersSheet = true },
                 onToggleTerminal: { showingTerminalPanel.toggle() },
                 onOpenSettings: onOpenSettings,

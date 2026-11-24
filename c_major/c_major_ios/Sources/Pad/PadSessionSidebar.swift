@@ -16,6 +16,7 @@ struct PadSessionSidebar: View {
     @ObservedObject var appearanceModel: AppearanceModel
     let onSelect: (String) -> Void
     let onNewSession: () -> Void
+    let onOpenSession: () -> Void
     let onOpenServers: () -> Void
     let onToggleTerminal: () -> Void
     let onOpenSettings: () -> Void
@@ -208,7 +209,7 @@ struct PadSessionSidebar: View {
     }
 
     private var openSessionButton: some View {
-        Button(action: onNewSession) {
+        Button(action: onOpenSession) {
             HStack(spacing: 8) {
                 Image(systemName: "clock")
                 Text("Open session")

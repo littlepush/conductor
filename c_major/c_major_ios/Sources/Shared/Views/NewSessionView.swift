@@ -10,14 +10,17 @@ struct NewSessionView: View {
     let credential: PodiumCredential
     let draftStore: DraftStore
     let uploader: AttachmentUploader
+    var onCancel: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var composer: ComposerModel
     @StateObject private var model: NewSessionModel
     @State private var showingWorkdirPicker = false
     @State private var showingFilePicker = false
+    @State private var showingAttachments = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var createdSessionID: String?
+    @State private var editorFocused = false
 
     @Environment(\.skinPalette) private var palette
 
@@ -25,12 +28,14 @@ struct NewSessionView: View {
         server: ServerConnection,
         credential: PodiumCredential,
         draftStore: DraftStore,
-        uploader: AttachmentUploader
+        uploader: AttachmentUploader,
+        onCancel: (() -> Void)? = nil
     ) {
         self.server = server
         self.credential = credential
         self.draftStore = draftStore
         self.uploader = uploader
+        self.onCancel = onCancel
         let composer = ComposerModel(
             server: server,
             credential: credential,
@@ -49,73 +54,17 @@ struct NewSessionView: View {
     }
 
     var body: some View {
-        Form {
-            Section("Working directory") {
-                Button {
-                    showingWorkdirPicker = true
-                } label: {
-                    HStack {
-                        Text(composer.draft.workdir.isEmpty ? "Pick a directory" : composer.draft.workdir)
-                            .foregroundStyle(composer.draft.workdir.isEmpty ? palette.color(.textSecondary) : palette.color(.textPrimary))
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(palette.color(.textSecondary))
-                    }
-                }
-                .buttonStyle(.plain)
-            }
-            Section("Input") {
-                ComposerAttachmentRow(model: composer)
-                attachmentMenu
-                TextField("Message", text: Binding(
-                    get: { composer.draft.text },
-                    set: { composer.draft.text = $0 }
-                ), axis: .vertical)
-                .lineLimit(1...10)
-            }
-            Section {
-                selectorRow
-            } footer: {
-                if composer.draft.template != nil {
-                    Text("A template carries the provider and model — those pickers stay locked for this send.")
+        GeometryReader { geometry in
+            ScrollView {
+                if geometry.size.width >= 700 {
+                    padContent
+                } else {
+                    phoneContent
                 }
             }
-            if let error = model.loadError {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.err))
-                }
-            }
-            if let error = model.sendError {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.err))
-                }
-            }
-            Section {
-                Button {
-                    Task {
-                        createdSessionID = await model.send()
-                    }
-                } label: {
-                    if model.isSending {
-                        ProgressView().frame(maxWidth: .infinity)
-                    } else {
-                        Label("Send", systemImage: "arrow.up.circle.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.isSending || !composer.draft.hasSendableContent || composer.draft.isUploading)
-            } footer: {
-                Text("The session is created with this first send.")
-            }
+            .scrollIndicators(.hidden)
         }
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .navigationTitle("New session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .task {
@@ -128,6 +77,18 @@ struct NewSessionView: View {
             WorkdirPickerView(server: server, credential: credential) { path in
                 composer.draft.workdir = path
             }
+        }
+        .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
+            ComposerAttachmentList(
+                model: composer,
+                onAddFiles: {
+                    showingAttachments = false
+                    showingFilePicker = true
+                },
+                onClose: { showingAttachments = false }
+            )
+            .frame(idealWidth: 420, idealHeight: 430)
+            .presentationDetents([.medium, .large])
         }
         .fileImporter(
             isPresented: $showingFilePicker,
@@ -161,101 +122,243 @@ struct NewSessionView: View {
         }
     }
 
-    /// The five selectors in their fixed order; a selected template locks
-    /// the rest (values stay in the draft but do not ride on this request).
-    @ViewBuilder
-    private var selectorRow: some View {
-        Picker("TEMPLATE", selection: Binding(
-            get: { composer.draft.template ?? "" },
-            set: { composer.draft.template = $0.isEmpty ? nil : $0 }
-        )) {
-            Text("None").tag("")
-            ForEach(composer.templates) { template in
-                Text(template.name).tag(template.name)
-            }
+    private var phoneContent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            directoryField
+            MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
+            messageSection
+            statusMessages
+            sendExplanation
+            sendButton
         }
-        Picker("PROVIDER", selection: Binding(
-            get: { composer.draft.template != nil ? "" : (composer.draft.provider ?? "") },
-            set: { newValue in
-                guard composer.draft.template == nil else { return }
-                composer.draft.provider = newValue.isEmpty ? nil : newValue
-                if newValue.isEmpty {
-                    composer.draft.agent = nil
-                    composer.draft.thoughtLevel = nil
-                    composer.draft.model = nil
+        .padding(.horizontal, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 18)
+    }
+
+    private var padContent: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(server.name)   /   Sessions")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.color(.secondaryText))
+                    Text("New session")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(palette.color(.primaryText))
+                }
+                Spacer()
+                if let onCancel {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close new session")
                 }
             }
-        )) {
-            Text(composer.draft.template != nil ? "Locked" : "None").tag("")
-            ForEach(composer.providers.filter { $0.ok }) { provider in
-                Text(provider.provider).tag(provider.provider)
+            HStack(alignment: .top, spacing: 38) {
+                VStack(alignment: .leading, spacing: 28) {
+                    directoryField
+                    messageSection
+                        .frame(height: 200)
+                    statusMessages
+                    sendExplanation
+                    sendButton
+                        .frame(maxWidth: 180, alignment: .trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .frame(maxWidth: 390)
+                MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
+                    .padding(24)
+                    .frame(maxWidth: 520, minHeight: 500, alignment: .top)
+                    .background(
+                        palette.color(.navigationBackground),
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
             }
         }
-        .disabled(composer.draft.template != nil)
-        Picker("AGENT", selection: Binding(
-            get: { composer.draft.agent ?? "" },
-            set: { composer.draft.agent = $0.isEmpty ? nil : $0 }
-        )) {
-            Text("Auto").tag("")
-            ForEach(selectedProviderAgents) { agent in
-                Text(agent.id).tag(agent.id)
-            }
-        }
-        .disabled(composer.draft.provider == nil || composer.draft.template != nil)
-        Picker("THOUGHT", selection: Binding(
-            get: { composer.draft.thoughtLevel ?? "" },
-            set: { composer.draft.thoughtLevel = $0.isEmpty ? nil : $0 }
-        )) {
-            Text("Default").tag("")
-            ForEach(selectedProviderThoughtLevels) { level in
-                Text(level.value).tag(level.value)
-            }
-        }
-        .disabled(composer.draft.provider == nil || composer.draft.template != nil)
-        Picker("MODEL", selection: Binding(
-            get: { composer.draft.model ?? "" },
-            set: { composer.draft.model = $0.isEmpty ? nil : $0 }
-        )) {
-            Text("Default").tag("")
-            ForEach(selectedProviderModels) { entry in
-                Text(entry.id).tag(entry.id)
-            }
-        }
-        .disabled(composer.draft.provider == nil || composer.draft.template != nil)
-        if composer.draft.template != nil {
-            Toggle("AUTO CHOOSE", isOn: Binding(
-                get: { composer.draft.autoChooseEnabled },
-                set: { composer.draft.autoChooseEnabled = $0 }
-            ))
-        }
+        .frame(maxWidth: 950, alignment: .topLeading)
+        .padding(.horizontal, 26)
+        .padding(.vertical, 28)
+        .frame(maxWidth: .infinity, alignment: .top)
     }
 
-    private var selectedProviderAgents: [ProviderMetadata.AgentEntry] {
-        composer.providers.first { $0.provider == composer.draft.provider }?.primaryAgents ?? []
-    }
-
-    private var selectedProviderThoughtLevels: [ProviderMetadata.ThoughtLevelEntry] {
-        composer.providers.first { $0.provider == composer.draft.provider }?.thoughtLevels ?? []
-    }
-
-    private var selectedProviderModels: [ProviderMetadata.ModelEntry] {
-        composer.providers.first { $0.provider == composer.draft.provider }?.models ?? []
-    }
-
-    private var attachmentMenu: some View {
-        Menu {
+    private var directoryField: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Working directory")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.color(.secondaryText))
             Button {
-                showingFilePicker = true
+                showingWorkdirPicker = true
             } label: {
-                Label("Files", systemImage: "folder")
+                HStack(spacing: 8) {
+                    Text(composer.draft.workdir.isEmpty ? "Pick a directory" : composer.draft.workdir)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(composer.draft.workdir.isEmpty
+                            ? palette.color(.secondaryText)
+                            : palette.color(.fieldText))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10))
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(
+                    palette.color(.fieldBackground),
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
             }
-            PhotosPicker(selection: $photoSelection, matching: .images) {
-                Label("Photos", systemImage: "photo")
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var messageSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("First message")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.color(.primaryText))
+            ComposerSkillMenu(model: composer)
+            VStack(alignment: .leading, spacing: 0) {
+                ComposerTextView(
+                    text: Binding(
+                        get: { composer.draft.text },
+                        set: { composer.draft.text = $0 }
+                    ),
+                    prompt: "Describe the task",
+                    focused: $editorFocused,
+                    restoreCursor: composer.textCursor,
+                    onCursorChanged: { offset, composing in
+                        composer.textCursorChanged(offset, composing: composing)
+                    }
+                )
+                .frame(minHeight: 58)
+                HStack(spacing: 8) {
+                    attachmentMenu
+                    Button {
+                        insertSlash()
+                    } label: {
+                        Text("/")
+                            .font(.system(size: 18, design: .monospaced))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .accessibilityLabel("Insert a skill command")
+                    Spacer()
+                }
+            }
+            .padding(.horizontal, 4)
+            .background(
+                palette.color(.fieldBackground),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var statusMessages: some View {
+        if let error = model.loadError {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.failure))
+        }
+        if let error = model.sendError {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.failure))
+        }
+        if let error = composer.uploadError {
+            Label(error, systemImage: "paperclip")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.failure))
+        }
+    }
+
+    private var sendExplanation: some View {
+        Text("Sending the first message creates the session.")
+            .font(.system(size: 12))
+            .foregroundStyle(palette.color(.secondaryText))
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var sendButton: some View {
+        Button {
+            Task {
+                createdSessionID = await model.send()
             }
         } label: {
-            Label("Add attachment", systemImage: "plus.circle")
-                .font(.footnote)
+            Group {
+                if model.isSending {
+                    ProgressView()
+                } else {
+                    Text("Send")
+                        .font(.system(size: 14, weight: .medium))
+                }
+            }
+            .foregroundStyle(palette.color(.primaryActionText))
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(
+                palette.color(.primaryActionBottom),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
         }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .opacity(canSend ? 1 : 0.5)
+    }
+
+    private var canSend: Bool {
+        !model.isSending
+            && composer.draft.hasSendableContent
+            && !composer.draft.isUploading
+            && !composer.draft.workdir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (composer.draft.template != nil || composer.draft.provider != nil)
+    }
+
+    @ViewBuilder
+    private var attachmentMenu: some View {
+        if composer.draft.attachments.isEmpty {
+            Menu {
+                Button {
+                    showingFilePicker = true
+                } label: {
+                    Label("Files", systemImage: "folder")
+                }
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    Label("Photos", systemImage: "photo")
+                }
+            } label: {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 16))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Add attachment")
+        } else {
+            Button {
+                showingAttachments = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "paperclip")
+                    Text("\(composer.draft.attachments.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.color(.activeText))
+            .accessibilityLabel("Show \(composer.draft.attachments.count) attachments")
+        }
+    }
+
+    private func insertSlash() {
+        let cursor = composer.draft.cursor ?? (composer.draft.text as NSString).length
+        let text = composer.draft.text as NSString
+        composer.draft.text = text.replacingCharacters(in: NSRange(location: cursor, length: 0), with: "/")
+        composer.textCursorChanged(cursor + 1, composing: false)
+        editorFocused = true
     }
 
     private func importFileURL(_ url: URL) {

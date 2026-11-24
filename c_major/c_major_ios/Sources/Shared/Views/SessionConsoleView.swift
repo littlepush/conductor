@@ -140,8 +140,6 @@ struct ConsoleBodyView: View {
     @State private var showingTerminal = false
     /// The queue deck's expansion stage (design plates 16–18, iPhone).
     @State private var deckStage: QueueDeckStage = .collapsed
-    /// The iPad queue sheet (design plate 13: the modal "Queued messages").
-    @State private var showingQueueSheet = false
     /// The pushed artifact pages (iPhone). Nil = not showing.
     @State private var openArtifactTarget: ArtifactTarget?
     @State private var artifactsTurnID: String?
@@ -397,9 +395,6 @@ struct ConsoleBodyView: View {
                 )
             }
         }
-        .sheet(isPresented: $showingQueueSheet) {
-            queueSheet
-        }
     }
 
     // MARK: - Queue deck area
@@ -431,20 +426,25 @@ struct ConsoleBodyView: View {
                     QueueWithdrawnToast(prompt: withdrawn)
                         .padding(.horizontal)
                 }
-                if deckStage == .collapsed {
+                if isPad {
+                    PadQueueInlineList(
+                        items: model.state.queue,
+                        busyQueueIDs: busyQueueIDs,
+                        onRun: { item in Task { await model.runQueuedNow(item) } },
+                        onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
+                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
+                    )
+                    .padding(.horizontal, 12)
+                } else if deckStage == .collapsed {
                     QueueDeckBar(
                         items: model.state.queue,
                         busyQueueIDs: busyQueueIDs,
                         runStatus: model.queueRunStatus,
                         editingPrompt: model.editingQueuePrompt,
-                        chevronDown: isPad,
+                        chevronDown: false,
                         onExpand: {
-                            if isPad {
-                                showingQueueSheet = true
-                            } else {
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                    deckStage = .open
-                                }
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                deckStage = .open
                             }
                         },
                         onRetry: { Task { await model.retryFailedQueueRun() } }
@@ -494,41 +494,6 @@ struct ConsoleBodyView: View {
                     }
             }
         )
-    }
-
-    /// The iPad's queue sheet (design plate 13): the same cards in a modal
-    /// with a close button, instead of the iPhone's expanding deck.
-    private var queueSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(model.state.queue.enumerated()), id: \.element.id) { index, item in
-                        QueueCardView(
-                            item: item,
-                            position: index + 1,
-                            busy: busyQueueIDs.contains(item.queueID),
-                            onRun: { Task { await model.runQueuedNow(item) } },
-                            onEdit: { Task { await model.withdrawQueued(item, refill: true) } },
-                            onRemove: { Task { await model.withdrawQueued(item, refill: false) } }
-                        )
-                    }
-                }
-                .padding()
-            }
-            .navigationTitle("Queued messages")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingQueueSheet = false
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close the queue")
-                }
-            }
-        }
-        .presentationDetents([.large, .medium])
     }
 
     // MARK: - Artifact routing

@@ -445,12 +445,98 @@ struct QueueCardView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.footnote.weight(.medium))
-                .frame(width: 40, height: 32)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(destructive ? palette.color(.err) : palette.color(.textPrimary))
         .disabled(busy)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The iPad queue stays in the reading column instead of opening another
+/// sheet. Its compact rows keep the message order visible while leaving the
+/// composer in place below it.
+struct PadQueueInlineList: View {
+    let items: [QueueItem]
+    let busyQueueIDs: Set<String>
+    let onRun: (QueueItem) -> Void
+    let onEdit: (QueueItem) -> Void
+    let onRemove: (QueueItem) -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 14) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10))
+                Text("Queued")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                Text("\(items.count)")
+                    .font(.system(size: 11, design: .monospaced))
+                Spacer()
+                Text("Runs after the current turn")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.color(.secondaryText))
+            }
+            .foregroundStyle(palette.color(.primaryText))
+            .frame(minHeight: 36)
+
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                row(item, position: index + 1)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+    }
+
+    private func row(_ item: QueueItem, position: Int) -> some View {
+        HStack(spacing: 10) {
+            Text("q\(position)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(palette.color(.metadataText))
+                .frame(width: 24, alignment: .leading)
+            Text(item.promptText.isEmpty ? "(attachments only)" : item.promptText)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.primaryText))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            let attachmentCount = item.prompt.reduce(into: 0) { count, block in
+                if case .resourceLink = block { count += 1 }
+            }
+            if attachmentCount > 0 {
+                Label("\(attachmentCount)", systemImage: "paperclip")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(palette.color(.secondaryText))
+            }
+            action("play", label: "Run this queued item now", item: item, handler: onRun)
+            action("pencil", label: "Edit this queued item", item: item, handler: onEdit)
+            action("xmark", label: "Remove this queued item", item: item, handler: onRemove)
+        }
+        .frame(minHeight: 40)
+        .opacity(busyQueueIDs.contains(item.queueID) ? 0.5 : 1)
+    }
+
+    private func action(
+        _ image: String,
+        label: String,
+        item: QueueItem,
+        handler: @escaping (QueueItem) -> Void
+    ) -> some View {
+        Button {
+            handler(item)
+        } label: {
+            Image(systemName: image)
+                .font(.system(size: 11))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(palette.color(.activeText))
+        .disabled(busyQueueIDs.contains(item.queueID))
         .accessibilityLabel(label)
     }
 }

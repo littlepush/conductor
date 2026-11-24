@@ -4,6 +4,359 @@ import SwiftUI
 /// views compose these with their own layout; every rule stays in
 /// `ComposerModel`, never in the views.
 
+/// The full message-options editor used by the new-session page and the
+/// existing-session sheet. Manual provider values remain visible while a
+/// template is selected, but only the template can be changed until it is
+/// cleared. This mirrors what will be sent without discarding the manual
+/// values the user chose earlier.
+struct MessageOptionsView: View {
+    @ObservedObject var model: ComposerModel
+    var showsTitle = true
+    var showsDoneButton = false
+    var showsHelpText = true
+    var onDone: (() -> Void)?
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if showsTitle {
+                HStack {
+                    Text("Message options")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(palette.color(.primaryText))
+                    Spacer()
+                    if let onDone {
+                        Button(action: onDone) {
+                            Image(systemName: "xmark")
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close message options")
+                    }
+                }
+            }
+
+            optionMenu(
+                title: "Template",
+                value: model.draft.template,
+                placeholder: "None",
+                options: model.templates.map(\.name),
+                disabled: false
+            ) { model.draft.template = $0 }
+
+            if model.draft.template != nil {
+                Toggle(isOn: Binding(
+                    get: { model.draft.autoChooseEnabled },
+                    set: { model.draft.autoChooseEnabled = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Auto choose")
+                            .font(.system(size: 14))
+                            .foregroundStyle(palette.color(.primaryText))
+                        Text("Use automatic answers for this turn.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.color(.secondaryText))
+                    }
+                }
+                .tint(palette.color(.activeText))
+            }
+
+            if model.draft.template == nil {
+                optionMenu(
+                    title: "Provider",
+                    value: model.draft.provider,
+                    placeholder: "None",
+                    options: model.providers.filter(\.ok).map(\.provider),
+                    disabled: false
+                ) { provider in
+                    model.draft.provider = provider
+                    if provider == nil {
+                        model.draft.agent = nil
+                        model.draft.thoughtLevel = nil
+                        model.draft.model = nil
+                    }
+                }
+                optionMenu(
+                    title: "Agent",
+                    value: model.draft.agent,
+                    placeholder: "None",
+                    options: model.selectedProvider?.primaryAgents.map(\.id) ?? [],
+                    disabled: model.isSelectorDisabled(.agent)
+                ) { model.draft.agent = $0 }
+                optionMenu(
+                    title: "Thought",
+                    value: model.draft.thoughtLevel,
+                    placeholder: "Default",
+                    options: model.selectedProvider?.thoughtLevels?.map(\.value) ?? [],
+                    disabled: model.isSelectorDisabled(.thought)
+                ) { model.draft.thoughtLevel = $0 }
+                optionMenu(
+                    title: "Model",
+                    value: model.draft.model,
+                    placeholder: "Default",
+                    options: model.selectedProvider?.models?.map(\.id) ?? [],
+                    disabled: model.isSelectorDisabled(.model)
+                ) { model.draft.model = $0 }
+            } else {
+                templateValue(title: "Provider", value: model.draft.provider ?? "Auto choose")
+                templateValue(title: "Agent", value: model.draft.agent ?? "Auto choose")
+                templateValue(title: "Thought", value: model.draft.thoughtLevel ?? "Auto choose")
+                templateValue(title: "Model", value: model.draft.model ?? "Auto choose")
+            }
+
+            if showsHelpText {
+                if model.draft.template == nil {
+                    Text("Choose a template to let its steps provide these values.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.secondaryText))
+                } else {
+                    Text("Clear the template to choose a provider, agent, thought level or model.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.secondaryText))
+                }
+            }
+
+            if showsDoneButton, let onDone {
+                Spacer(minLength: 8)
+                Button("Done", action: onDone)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(palette.color(.primaryActionText))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(
+                        palette.color(.primaryActionBottom),
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
+            }
+        }
+        .task {
+            await model.loadPickersIfNeeded()
+        }
+    }
+
+    private func optionMenu(
+        title: String,
+        value: String?,
+        placeholder: String,
+        options: [String],
+        disabled: Bool,
+        onSelect: @escaping (String?) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(palette.color(.secondaryText))
+            Menu {
+                Button {
+                    onSelect(nil)
+                } label: {
+                    if value == nil {
+                        Label("None", systemImage: "checkmark")
+                    } else {
+                        Text("None")
+                    }
+                }
+                ForEach(options, id: \.self) { option in
+                    Button {
+                        onSelect(option)
+                    } label: {
+                        if option == value {
+                            Label(option, systemImage: "checkmark")
+                        } else {
+                            Text(option)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(value ?? placeholder)
+                        .font(.system(size: 13, design: .monospaced))
+                        .foregroundStyle(palette.color(.fieldText))
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.color(.secondaryText))
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .background(
+                    palette.color(.fieldBackground),
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.55 : 1)
+        }
+    }
+
+    private func templateValue(title: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .medium))
+                Text(value)
+                    .font(.system(size: 11))
+            }
+            .foregroundStyle(palette.color(.secondaryText))
+            Spacer()
+            Text("Template")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.color(.secondaryText))
+        }
+        .padding(.horizontal, 6)
+    }
+}
+
+/// The compact options row above the message field. It shows the current
+/// template or provider and opens the full editor without placing five
+/// menus inside the composer.
+struct ComposerOptionsSummary: View {
+    @ObservedObject var model: ComposerModel
+    let onOpen: () -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: model.draft.template == nil ? "shippingbox" : "square.stack.3d.up")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.color(.metadataText))
+            Text(model.draft.template ?? model.draft.provider ?? "Message options")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(palette.color(.secondaryText))
+                .lineLimit(1)
+            if model.draft.template != nil {
+                Toggle("Auto choose", isOn: Binding(
+                    get: { model.draft.autoChooseEnabled },
+                    set: { model.draft.autoChooseEnabled = $0 }
+                ))
+                .labelsHidden()
+                .controlSize(.mini)
+                .tint(palette.color(.activeText))
+                Text("Auto choose")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.color(.secondaryText))
+            }
+            Spacer(minLength: 0)
+            Button(action: onOpen) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 12))
+                    .frame(width: 44, height: 32)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.color(.secondaryText))
+            .accessibilityLabel("Open message options")
+        }
+        .frame(minHeight: 32)
+    }
+}
+
+/// The attachment list shown from the count in the composer. Uploading,
+/// failed and ready items keep their individual cancel or retry action.
+struct ComposerAttachmentList: View {
+    @ObservedObject var model: ComposerModel
+    let onAddFiles: () -> Void
+    let onClose: () -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Capsule()
+                .fill(palette.color(.metadataText))
+                .frame(width: 36, height: 4)
+                .frame(maxWidth: .infinity)
+            HStack {
+                Text("Attachments")
+                    .font(.system(size: 18, weight: .semibold))
+                Text("\(model.draft.attachments.count)")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(palette.color(.secondaryText))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                        .overlay(Circle().stroke(palette.color(.borderStrong), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close attachments")
+            }
+            if model.draft.attachments.isEmpty {
+                Text("No attachments selected.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ForEach(model.draft.attachments) { attachment in
+                    attachmentRow(attachment)
+                }
+            }
+            Button(action: onAddFiles) {
+                Label("Add Files", systemImage: "plus")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(
+                        palette.color(.fieldBackground),
+                        in: RoundedRectangle(cornerRadius: 22)
+                    )
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .foregroundStyle(palette.color(.primaryText))
+        .background(palette.color(.navigationBackground))
+    }
+
+    private func attachmentRow(_ attachment: DraftAttachment) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: attachment.name.lowercased().hasSuffix(".png") ? "photo" : "doc.text")
+                .foregroundStyle(palette.color(.secondaryText))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(attachment.name)
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                if let progress = model.progress(for: attachment) {
+                    Text("Uploading  \(Int(progress * 100))%")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.color(.secondaryText))
+                    ProgressView(value: progress)
+                        .tint(palette.color(.activeText))
+                } else if attachment.isUploaded {
+                    Text(attachment.size > 0 ? ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file) : "Ready")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.color(.secondaryText))
+                } else {
+                    Text("Upload failed")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.color(.failure))
+                }
+            }
+            Spacer()
+            Button {
+                if attachment.isPendingUpload, model.progress(for: attachment) == nil {
+                    model.startUpload(attachment)
+                } else {
+                    model.cancelAttachment(attachment)
+                }
+            } label: {
+                Image(systemName: attachment.isPendingUpload && model.progress(for: attachment) == nil ? "arrow.clockwise" : "xmark")
+                    .frame(width: 44, height: 44)
+                    .overlay(Circle().stroke(palette.color(.borderStrong), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                attachment.isPendingUpload && model.progress(for: attachment) == nil
+                    ? "Retry uploading \(attachment.name)"
+                    : "Remove \(attachment.name)"
+            )
+        }
+    }
+}
+
 /// One picker menu in the selector row (TEMPLATE, PROVIDER, AGENT, THOUGHT,
 /// MODEL — the design's fixed order).
 struct ComposerSelectorMenu: View {
@@ -173,35 +526,41 @@ struct ComposerAttachmentRow: View {
 /// and INTERRUPT buttons (design §3.4 table). One slot, state-driven.
 struct ComposerActionButtons: View {
     @ObservedObject var model: ComposerModel
+    @State private var confirmingStop = false
+
+    @Environment(\.skinPalette) private var palette
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
 
     var body: some View {
         let state = model.inputState
         HStack(spacing: 8) {
             if state.showStop {
                 Button(role: .destructive) {
-                    Task { await model.interrupt() }
+                    confirmingStop = true
                 } label: {
-                    Label("STOP", systemImage: "stop.fill")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Stop", image: "stop.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.failure))
                 .disabled(model.consoleStopping)
             }
             switch state.primary {
             case .disabled:
                 Button {} label: {
-                    Text("SEND").font(.caption.weight(.bold))
+                    actionLabel(title: "Send", image: "paperplane.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(true)
             case .send:
                 Button {
                     Task { await model.send() }
                 } label: {
-                    Label("SEND", systemImage: "arrow.up.circle.fill")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Send", image: "paperplane.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(model.isSending)
                 // External keyboard: Command+Return sends; plain Return
                 // keeps inserting a newline (design §3.4).
@@ -210,40 +569,71 @@ struct ComposerActionButtons: View {
                 Button {
                     Task { await model.send() }
                 } label: {
-                    Label("QUEUE", systemImage: "tray.and.arrow.down.fill")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Queue", image: "paperplane.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(model.isSending)
                 .keyboardShortcut(.return, modifiers: .command)
             case .stop:
                 Button(role: .destructive) {
-                    Task { await model.interrupt() }
+                    confirmingStop = true
                 } label: {
-                    Label("STOP", systemImage: "stop.fill")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Stop", image: "stop.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.failure))
                 .disabled(model.consoleStopping)
             case .submit:
                 Button {
                     Task { await model.submitAnswer() }
                 } label: {
-                    Label("SUBMIT", systemImage: "checkmark.circle.fill")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Submit", image: "checkmark")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .disabled(model.isSending)
                 Button(role: .destructive) {
                     Task { await model.interrupt() }
                 } label: {
-                    Label("INTERRUPT", systemImage: "stop.circle")
-                        .font(.caption.weight(.bold))
+                    actionLabel(title: "Interrupt", image: "stop.fill")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.failure))
                 .disabled(model.consoleStopping)
             }
         }
+        .confirmationDialog(
+            "Stop the current turn?",
+            isPresented: $confirmingStop,
+            titleVisibility: .visible
+        ) {
+            Button("Stop turn", role: .destructive) {
+                Task { await model.interrupt() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The current work will stop. Your draft and attachments will remain here.")
+        }
+    }
+
+    private func actionLabel(title: String, image: String) -> some View {
+        Group {
+            if isPhone {
+                Image(systemName: image)
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            } else {
+                Label(title, systemImage: image)
+                    .font(.system(size: 13, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+            }
+        }
+        .foregroundStyle(palette.color(.primaryActionText))
+        .background(
+            palette.color(.primaryActionBottom),
+            in: isPhone ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8))
+        )
+        .contentShape(Rectangle())
     }
 }
 
@@ -385,37 +775,62 @@ struct ComposerSkillMenu: View {
         if model.showsSkillMenu {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("Skills")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        if let provider = model.draft.provider {
+                            Text(provider)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(palette.color(.secondaryText))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
                     if model.visibleSkillItems.isEmpty {
-                        Text("No matching skills — the text stays as typed")
+                        Text("No matching skills")
                             .font(.footnote)
                             .foregroundStyle(palette.color(.textSecondary))
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        ForEach(model.visibleSkillItems) { candidate in
+                        ForEach(Array(model.visibleSkillItems.enumerated()), id: \.element.id) { index, candidate in
                             Button {
                                 model.pickSkill(candidate)
                             } label: {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("/\(candidate.name)")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(palette.color(.textPrimary))
-                                        .multilineTextAlignment(.leading)
-                                    if !candidate.description.isEmpty {
-                                        Text(candidate.description)
-                                            .font(.caption2)
-                                            .foregroundStyle(palette.color(.textSecondary))
-                                            .lineLimit(1)
+                                HStack(alignment: .top, spacing: 9) {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(index == 0
+                                            ? palette.color(.activeText)
+                                            : palette.color(.secondaryText))
+                                        .frame(width: 16, height: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack {
+                                            Text(candidate.name)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(palette.color(.textPrimary))
+                                            Spacer()
+                                            Text(candidate.source)
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(palette.color(.secondaryText))
+                                        }
+                                        if !candidate.description.isEmpty {
+                                            Text(candidate.description)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(palette.color(.textSecondary))
+                                                .lineLimit(1)
+                                        }
                                     }
-                                    Text(model.draft.provider == nil
-                                        ? "\(candidate.provider) · \(candidate.source)"
-                                        : candidate.source)
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.color(.textDim))
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 7)
+                                .background(
+                                    index == 0 ? palette.color(.selectedBackground) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .padding(.horizontal, 5)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -424,7 +839,7 @@ struct ComposerSkillMenu: View {
                 }
             }
             .frame(maxHeight: 190)
-            .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 10))
+            .background(palette.color(.navigationBackground), in: RoundedRectangle(cornerRadius: 10))
             .padding(.bottom, 2)
         }
     }

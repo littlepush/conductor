@@ -9,6 +9,8 @@ import SwiftUI
 struct PhoneComposerView: View {
     @ObservedObject var model: ComposerModel
     @State private var showingFilePicker = false
+    @State private var showingAttachments = false
+    @State private var showingMessageOptions = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var editorFocused = false
 
@@ -19,8 +21,9 @@ struct PhoneComposerView: View {
             if model.isTakeOver {
                 takeoverHeader
             } else {
-                ComposerAttachmentRow(model: model)
-                ComposerSelectorRow(model: model)
+                ComposerOptionsSummary(model: model) {
+                    showingMessageOptions = true
+                }
             }
             if let error = model.uploadError {
                 Text(error)
@@ -50,9 +53,18 @@ struct PhoneComposerView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background(palette.color(.bgPanel))
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(palette.color(.contentBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.07), radius: 8, y: 2)
+        )
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -70,6 +82,28 @@ struct PhoneComposerView: View {
             }
             photoSelection = []
         }
+        .sheet(isPresented: $showingMessageOptions) {
+            MessageOptionsView(
+                model: model,
+                showsDoneButton: true,
+                onDone: { showingMessageOptions = false }
+            )
+            .padding(18)
+            .background(palette.color(.navigationBackground).ignoresSafeArea())
+            .presentationDetents([.large])
+        }
+        .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
+            ComposerAttachmentList(
+                model: model,
+                onAddFiles: {
+                    showingAttachments = false
+                    showingFilePicker = true
+                },
+                onClose: { showingAttachments = false }
+            )
+            .frame(idealWidth: 400, idealHeight: 420)
+            .presentationDetents([.medium, .large])
+        }
     }
 
     private var takeoverHeader: some View {
@@ -83,28 +117,48 @@ struct PhoneComposerView: View {
         }
     }
 
-    /// Files, Photos or pasteboard — the three attachment sources.
+    /// With no files the button opens the source menu. Once files exist it
+    /// opens their status list; that list contains the Add Files action.
+    @ViewBuilder
     private var attachmentMenu: some View {
-        Menu {
-            Button {
-                showingFilePicker = true
+        if model.draft.attachments.isEmpty {
+            Menu {
+                Button {
+                    showingFilePicker = true
+                } label: {
+                    Label("Files", systemImage: "folder")
+                }
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    Label("Photos", systemImage: "photo")
+                }
+                Button {
+                    pasteFromPasteboard()
+                } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard")
+                }
             } label: {
-                Label("Files", systemImage: "folder")
+                Image(systemName: "paperclip")
+                    .font(.system(size: 16))
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(width: 44, height: 44)
             }
-            PhotosPicker(selection: $photoSelection, matching: .images) {
-                Label("Photos", systemImage: "photo")
-            }
+            .accessibilityLabel("Add attachment")
+        } else {
             Button {
-                pasteFromPasteboard()
+                showingAttachments = true
             } label: {
-                Label("Paste", systemImage: "doc.on.clipboard")
-            }
-        } label: {
-            Image(systemName: "plus.circle.fill")
-                .font(.title3)
+                HStack(spacing: 4) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 16))
+                    Text("\(model.draft.attachments.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+                .foregroundStyle(palette.color(.activeText))
                 .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show \(model.draft.attachments.count) attachments")
         }
-        .accessibilityLabel("Add attachment")
     }
 
     private func importFileURL(_ url: URL) {
@@ -145,6 +199,8 @@ struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
     var onOpenTerminal: (() -> Void)? = nil
     @State private var showingFilePicker = false
+    @State private var showingAttachments = false
+    @State private var showingMessageOptions = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var editorFocused = false
 
@@ -156,7 +212,9 @@ struct PadComposerView: View {
                 takeoverHeader
             } else {
                 HStack(spacing: 8) {
-                    ComposerSelectorRow(model: model)
+                    ComposerOptionsSummary(model: model) {
+                        showingMessageOptions = true
+                    }
                         .frame(maxWidth: .infinity)
                     if let onOpenTerminal {
                         Button(action: onOpenTerminal) {
@@ -169,7 +227,6 @@ struct PadComposerView: View {
                         .accessibilityLabel("Open the server terminal")
                     }
                 }
-                ComposerAttachmentRow(model: model)
             }
             if let error = model.uploadError {
                 Text(error)
@@ -198,7 +255,17 @@ struct PadComposerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(palette.color(.bgPanel))
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.color(.contentBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.06), radius: 7, y: 2)
+        )
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
         .fileImporter(
             isPresented: $showingFilePicker,
             allowedContentTypes: [.data],
@@ -216,6 +283,27 @@ struct PadComposerView: View {
             }
             photoSelection = []
         }
+        .sheet(isPresented: $showingMessageOptions) {
+            MessageOptionsView(
+                model: model,
+                showsDoneButton: true,
+                onDone: { showingMessageOptions = false }
+            )
+            .padding(24)
+            .frame(width: 520, height: 560)
+            .background(palette.color(.navigationBackground).ignoresSafeArea())
+        }
+        .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
+            ComposerAttachmentList(
+                model: model,
+                onAddFiles: {
+                    showingAttachments = false
+                    showingFilePicker = true
+                },
+                onClose: { showingAttachments = false }
+            )
+            .frame(width: 420, height: 430)
+        }
     }
 
     private var takeoverHeader: some View {
@@ -229,27 +317,46 @@ struct PadComposerView: View {
         }
     }
 
+    @ViewBuilder
     private var attachmentMenu: some View {
-        Menu {
-            Button {
-                showingFilePicker = true
+        if model.draft.attachments.isEmpty {
+            Menu {
+                Button {
+                    showingFilePicker = true
+                } label: {
+                    Label("Files", systemImage: "folder")
+                }
+                PhotosPicker(selection: $photoSelection, matching: .images) {
+                    Label("Photos", systemImage: "photo")
+                }
+                Button {
+                    pasteFromPasteboard()
+                } label: {
+                    Label("Paste", systemImage: "doc.on.clipboard")
+                }
             } label: {
-                Label("Files", systemImage: "folder")
+                Image(systemName: "paperclip")
+                    .font(.system(size: 16))
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(width: 44, height: 44)
             }
-            PhotosPicker(selection: $photoSelection, matching: .images) {
-                Label("Photos", systemImage: "photo")
-            }
+            .accessibilityLabel("Add attachment")
+        } else {
             Button {
-                pasteFromPasteboard()
+                showingAttachments = true
             } label: {
-                Label("Paste", systemImage: "doc.on.clipboard")
-            }
-        } label: {
-            Image(systemName: "plus.circle.fill")
-                .font(.title3)
+                HStack(spacing: 4) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 16))
+                    Text("\(model.draft.attachments.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                }
+                .foregroundStyle(palette.color(.activeText))
                 .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show \(model.draft.attachments.count) attachments")
         }
-        .accessibilityLabel("Add attachment")
     }
 
     private func importFileURL(_ url: URL) {
