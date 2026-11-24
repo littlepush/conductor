@@ -342,7 +342,8 @@ struct PadShellView: View {
                         savedReadingPosition: consoleHolder.readingPosition(for: selectedSessionID),
                         onReadingPositionChanged: { [consoleHolder] position in
                             consoleHolder.storeReadingPosition(position, for: selectedSessionID)
-                        }
+                        },
+                        workspaceWidth: shellWidth
                     )
                 }
                 .frame(width: contentWidth)

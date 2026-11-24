@@ -5,6 +5,33 @@ import XCTest
 /// optional supplement, free text for option-less questions, true
 /// multi-select choices, and the per-question `answers` array.
 final class HumanRequestAnswerTests: XCTestCase {
+    func testCompactPadSummaryUsesTheWorkspaceWidthPolicy() {
+        XCTAssertTrue(HumanRequestBannerLayout.usesCompactPadSummary(
+            isPad: true,
+            totalWidth: 600,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: false
+        ))
+        XCTAssertTrue(HumanRequestBannerLayout.usesCompactPadSummary(
+            isPad: true,
+            totalWidth: 1_194,
+            horizontalSizeClassIsCompact: true,
+            isVerdictPhase: false
+        ))
+        XCTAssertFalse(HumanRequestBannerLayout.usesCompactPadSummary(
+            isPad: true,
+            totalWidth: 900,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: false
+        ))
+        XCTAssertFalse(HumanRequestBannerLayout.usesCompactPadSummary(
+            isPad: true,
+            totalWidth: 600,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: true
+        ))
+    }
+
     private func question(
         options: [String], multiSelect: Bool? = nil
     ) -> RequestQuestion {

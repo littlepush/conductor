@@ -1,5 +1,21 @@
 import SwiftUI
 
+enum HumanRequestBannerLayout {
+    static func usesCompactPadSummary(
+        isPad: Bool,
+        totalWidth: CGFloat,
+        horizontalSizeClassIsCompact: Bool,
+        isVerdictPhase: Bool
+    ) -> Bool {
+        isPad
+            && !isVerdictPhase
+            && !PadShellMetrics.prefersThreeColumns(
+                totalWidth: totalWidth,
+                horizontalSizeClassIsCompact: horizontalSizeClassIsCompact
+            )
+    }
+}
+
 /// The waiting-request banner below the session header. Two forms:
 /// - declared verdict waits: the options are buttons right in the banner;
 /// - agent questions: a tap opens the answer sheet. A narrow iPad uses the
@@ -8,6 +24,7 @@ struct HumanRequestBanner: View {
     let turn: Turn
     let request: WaitingRequest
     let busy: Bool
+    let workspaceWidth: CGFloat
     let onVerdict: (String) -> Void
     let onOpenSheet: () -> Void
 
@@ -33,9 +50,12 @@ struct HumanRequestBanner: View {
     }
 
     private var usesCompactPadSummary: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
-            && horizontalSizeClass == .compact
-            && !(request.kind == "verdict" && request.isVerdictPhase)
+        HumanRequestBannerLayout.usesCompactPadSummary(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            totalWidth: workspaceWidth,
+            horizontalSizeClassIsCompact: horizontalSizeClass == .compact,
+            isVerdictPhase: request.kind == "verdict" && request.isVerdictPhase
+        )
     }
 
     private var compactPadSummary: some View {

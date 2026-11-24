@@ -64,16 +64,19 @@ struct SessionConsoleView: View {
     }
 
     var body: some View {
-        ConsoleBodyView(
-            server: server,
-            sessionID: sessionID,
-            credential: credential,
-            model: model,
-            composer: composer,
-            savedReadingPosition: savedReadingPosition,
-            onReadingPositionChanged: onReadingPositionChanged,
-            compactPadSettingsAction: compactPadSettingsAction
-        )
+        GeometryReader { geometry in
+            ConsoleBodyView(
+                server: server,
+                sessionID: sessionID,
+                credential: credential,
+                model: model,
+                composer: composer,
+                savedReadingPosition: savedReadingPosition,
+                onReadingPositionChanged: onReadingPositionChanged,
+                compactPadSettingsAction: compactPadSettingsAction,
+                workspaceWidth: geometry.size.width
+            )
+        }
     }
 }
 
@@ -103,6 +106,9 @@ struct ConsoleBodyView: View {
     /// Narrow iPad navigation adds Settings beside Files. When present,
     /// Terminal moves from the navigation bar into the iPad composer row.
     var compactPadSettingsAction: (() -> Void)? = nil
+    /// The full workspace width, before the iPad shell narrows the reading
+    /// column. It keeps the request banner on the shell's layout policy.
+    var workspaceWidth: CGFloat
 
     init(
         server: ServerConnection,
@@ -113,7 +119,8 @@ struct ConsoleBodyView: View {
         overlayRouting: ConsoleOverlayRouting? = nil,
         savedReadingPosition: TimelineReadingPosition? = nil,
         onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil,
-        compactPadSettingsAction: (() -> Void)? = nil
+        compactPadSettingsAction: (() -> Void)? = nil,
+        workspaceWidth: CGFloat
     ) {
         self.server = server
         self.sessionID = sessionID
@@ -124,6 +131,7 @@ struct ConsoleBodyView: View {
         self.savedReadingPosition = savedReadingPosition
         self.onReadingPositionChanged = onReadingPositionChanged
         self.compactPadSettingsAction = compactPadSettingsAction
+        self.workspaceWidth = workspaceWidth
     }
 
     /// One file the console wants to open in the content page: the request
@@ -568,6 +576,7 @@ struct ConsoleBodyView: View {
                 turn: waiting.turn,
                 request: waiting.request,
                 busy: model.busyActions.contains(.answering),
+                workspaceWidth: workspaceWidth,
                 onVerdict: { option in
                     Task {
                         _ = await model.submitHumanAnswer(
