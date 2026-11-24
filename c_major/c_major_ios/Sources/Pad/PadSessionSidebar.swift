@@ -17,17 +17,18 @@ struct PadSessionSidebar: View {
     let onSelect: (String) -> Void
     let onNewSession: () -> Void
     let onOpenServers: () -> Void
+    let onToggleTerminal: () -> Void
+    let onOpenSettings: () -> Void
     /// Collapses the column (web: the head's chevrons-left entry). The
     /// shell owns the animated switch and the persistence.
     let onCollapse: () -> Void
+    let terminalOpen: Bool
     /// The shell's selected session (nil = none open in the center column).
     let selectedSessionID: String?
     /// Raised to focus the filter field (Command+F).
     let searchFocus: FocusState<Bool>.Binding
 
     @StateObject private var listModelHolder = SessionListModelHolder()
-    /// The web's search icon swaps the SESSIONS title for the filter input.
-    @State private var filterOpen = false
     @State private var filterText = ""
     /// Web `expandOverride`: the user's expand/collapse choice for the
     /// server group. Nil = follow the connection (online expands).
@@ -48,10 +49,6 @@ struct PadSessionSidebar: View {
         return sortOpenedByLastInputDesc(narrowed)
     }
 
-    private var openedCount: Int {
-        listModel?.rows.filter { $0.openedAt != nil }.count ?? 0
-    }
-
     /// Web: the group starts expanded while the server is online and
     /// collapsed while offline; the user's toggle wins afterwards.
     private var groupExpanded: Bool {
@@ -62,20 +59,18 @@ struct PadSessionSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             head
             newSessionStrip
+            searchField
             if let server = manager.activeServer, let listModel {
                 groupsArea(server: server, listModel: listModel)
             } else {
                 noConnection
                 Spacer()
             }
+            bottomControls
         }
         .background(palette.color(.bgPanel))
         .onAppear {
             listModelHolder.bind(manager: manager)
-        }
-        .onChange(of: searchFocus.wrappedValue) { focused in
-            // Command+F opens the in-place filter when it is still closed.
-            if focused { filterOpen = true }
         }
     }
 
@@ -91,52 +86,18 @@ struct PadSessionSidebar: View {
         return SkinPalette(choice)
     }
 
-    // MARK: - Head (48, web `.head`)
+    // MARK: - Column header
 
     private var head: some View {
         HStack(spacing: 8) {
-            if filterOpen {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.color(.textDim))
-                TextField("Filter sessions…", text: $filterText)
-                    .focused(searchFocus)
-                    .font(WebFont.mono(11))
-                    .foregroundStyle(palette.color(.textPrimary))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
-                Spacer(minLength: 0)
-                headButton("xmark", "Close search") {
-                    filterText = ""
-                    filterOpen = false
-                    searchFocus.wrappedValue = false
-                }
-            } else {
-                Text("SESSIONS")
-                    .font(WebFont.mono(11, weight: .bold))
-                    .tracking(2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                Text("\(openedCount)")
-                    .font(WebFont.mono(10.5))
-                    .foregroundStyle(palette.color(.textDim))
-                Spacer(minLength: 0)
-                headButton("magnifyingglass", "Filter sessions") {
-                    filterOpen = true
-                }
-                headButton("chevron.left", "Collapse the session list") {
-                    onCollapse()
-                }
-                headButton("server.rack", "Manage servers") {
-                    onOpenServers()
-                }
+            ConductorIdentity(markSize: 20)
+            Spacer(minLength: 0)
+            headButton("sidebar.left", "Collapse the session list") {
+                onCollapse()
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 48)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
-        }
+        .frame(height: 64)
     }
 
     /// The head's square icon entries (web IconButton: dim glyph).
@@ -151,32 +112,56 @@ struct PadSessionSidebar: View {
         .accessibilityLabel(label)
     }
 
-    // MARK: - NEW SESSION strip (web `.newSession`)
+    // MARK: - Sessions and search
 
     private var newSessionStrip: some View {
-        Button {
-            if manager.activeServer != nil {
-                onNewSession()
+        HStack(spacing: 8) {
+            Text("Sessions")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.textPrimary))
+            Spacer()
+            Button {
+                if manager.activeServer != nil { onNewSession() }
+            } label: {
+                Image(systemName: "square.and.pencil")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                Text("NEW SESSION")
-                    .font(WebFont.mono(11, weight: .semibold))
-                    .tracking(2)
+            .buttonStyle(.plain)
+            .disabled(manager.activeServer == nil)
+            .accessibilityLabel("New session")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.textSecondary))
+            TextField("Find a session", text: $filterText)
+                .focused(searchFocus)
+                .font(.system(size: 13))
+                .foregroundStyle(palette.color(.textPrimary))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+            if !filterText.isEmpty {
+                Button {
+                    filterText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
-            .foregroundStyle(palette.color(.accent))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(manager.activeServer == nil)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(palette.color(.borderStrong)).frame(height: 1)
-        }
-        .accessibilityLabel("New session")
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(palette.color(.fieldBackground), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Groups area (web `.groups`)
@@ -210,6 +195,7 @@ struct PadSessionSidebar: View {
                         .padding(.top, 2)
                     }
                 }
+                openSessionButton
             }
             .padding(.top, 6)
             .padding(.horizontal, 10)
@@ -218,6 +204,106 @@ struct PadSessionSidebar: View {
         .refreshable {
             await listModel.reload()
         }
+        .scrollIndicators(.hidden)
+    }
+
+    private var openSessionButton: some View {
+        Button(action: onNewSession) {
+            HStack(spacing: 8) {
+                Image(systemName: "clock")
+                Text("Open session")
+                    .font(.system(size: 13))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+            }
+            .foregroundStyle(palette.color(.textSecondary))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open session history")
+    }
+
+    private var bottomControls: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onOpenServers) {
+                sidebarControl(
+                    image: "server.rack",
+                    title: manager.activeServer?.name ?? "Servers",
+                    trailing: listModel?.connected == true ? "Connected" : "Offline"
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Manage servers")
+
+            Button(action: onToggleTerminal) {
+                sidebarControl(
+                    image: "terminal",
+                    title: "Terminal",
+                    trailing: terminalOpen ? "Open" : nil
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Toggle the terminal panel")
+
+            HStack(spacing: 0) {
+                appearanceMenu
+                Button(action: onOpenSettings) {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open Settings")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+    }
+
+    private func sidebarControl(image: String, title: String, trailing: String?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: image)
+                .frame(width: 18)
+            Text(title)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if let trailing {
+                Text(trailing)
+                    .font(.caption2)
+                    .foregroundStyle(palette.color(.accent))
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(palette.color(.textPrimary))
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private var appearanceMenu: some View {
+        Menu {
+            ForEach(AppearanceChoice.allCases.filter { $0 != .custom }) { choice in
+                Button(choice.displayName) {
+                    appearanceModel.selectBuiltIn(choice)
+                }
+            }
+            if !appearanceModel.skins.isEmpty {
+                Divider()
+                ForEach(appearanceModel.skins) { skin in
+                    Button(skin.name) {
+                        appearanceModel.selectSkin(skin)
+                    }
+                }
+            }
+        } label: {
+            Label("Appearance", systemImage: "paintpalette")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.color(.textSecondary))
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .accessibilityLabel("Appearance")
     }
 
     /// A failed read stays visible; it never renders as "no sessions".
@@ -278,7 +364,7 @@ struct PadSessionSidebar: View {
                 .font(WebFont.mono(10.5, weight: .bold))
                 .tracking(1)
                 .foregroundStyle(palette.color(.textSecondary))
-            Text("The sidebar lists only opened sessions. Long-press a row to remove one from the list; use NEW SESSION \u{2192} OPEN HISTORY for every session on the server.")
+            Text("Opened sessions appear here. Use Open session to browse the full history.")
                 .font(WebFont.mono(9))
                 .foregroundStyle(palette.color(.textDim))
                 .multilineTextAlignment(.center)

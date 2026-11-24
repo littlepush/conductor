@@ -100,26 +100,47 @@ final class PadPreferencesTests: XCTestCase {
     }
 }
 
-/// The shell layout policy (design §3.3): the center column's width is
-/// computed against both bars expanded so collapsing never resizes it, the
-/// narrow-window threshold, and the drawer width cap.
+/// The Campus iPad workspace width rules, narrow-window threshold and drawer
+/// width cap.
 final class PadShellMetricsTests: XCTestCase {
-    func testCenterColumnWidthIsIndependentOfBarStates() {
-        // The policy takes only the total width — there is no bar-state
-        // input, so a collapse can never resize the content column.
-        let total: CGFloat = 1400
-        let expanded = PadShellMetrics.centerColumnWidth(totalWidth: total)
-        XCTAssertEqual(expanded, 800, "full-width shells cap the column at 800 pt")
-        XCTAssertEqual(
-            PadShellMetrics.centerColumnWidth(totalWidth: total),
-            PadShellMetrics.centerColumnWidth(totalWidth: total),
-            "the same width always produces the same column width"
+    func testStandardWidthUsesCampusColumnBoundaries() {
+        XCTAssertEqual(PadShellMetrics.leftBarExpanded, 200)
+        XCTAssertEqual(PadShellMetrics.rightBarExpanded, 238)
+
+        let frame = PadShellMetrics.readingFrame(
+            totalWidth: 1_194,
+            leftCollapsed: false,
+            rightCollapsed: false
         )
+        XCTAssertEqual(frame.minX, 200)
+        XCTAssertEqual(frame.width, 756)
+        XCTAssertEqual(frame.maxX, 956)
     }
 
-    func testCenterColumnWidthShrinksOnlyWithTheWindow() {
-        // 740 pt total: main area = 740 - 264 - 296 = 180 pt.
-        XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 740), 180)
+    func testReadingWidthAtNineHundredPointsIgnoresBarState() {
+        let states = [(false, false), (true, false), (false, true), (true, true)]
+        for (leftCollapsed, rightCollapsed) in states {
+            let frame = PadShellMetrics.readingFrame(
+                totalWidth: 900,
+                leftCollapsed: leftCollapsed,
+                rightCollapsed: rightCollapsed
+            )
+            XCTAssertEqual(frame.width, 462)
+        }
+    }
+
+    func testCollapsedBarsCenterReadingColumnBetweenRails() {
+        let frame = PadShellMetrics.readingFrame(
+            totalWidth: 900,
+            leftCollapsed: true,
+            rightCollapsed: true
+        )
+        XCTAssertEqual(frame.minX, 221)
+        XCTAssertEqual(frame.maxX, 683)
+    }
+
+    func testCenterColumnWidthShrinksOnlyWithWindow() {
+        XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 740), 302)
         XCTAssertEqual(PadShellMetrics.centerColumnWidth(totalWidth: 100), 0)
     }
 
@@ -127,6 +148,21 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertFalse(PadShellMetrics.prefersThreeColumns(totalWidth: 739))
         XCTAssertTrue(PadShellMetrics.prefersThreeColumns(totalWidth: 740))
         XCTAssertTrue(PadShellMetrics.prefersThreeColumns(totalWidth: 1366))
+    }
+
+    func testCompactSizeClassUsesPageNavigationAtEveryWidth() {
+        XCTAssertFalse(PadShellMetrics.prefersThreeColumns(
+            totalWidth: 1_194,
+            horizontalSizeClassIsCompact: true
+        ))
+        XCTAssertFalse(PadShellMetrics.prefersThreeColumns(
+            totalWidth: 600,
+            horizontalSizeClassIsCompact: false
+        ))
+        XCTAssertTrue(PadShellMetrics.prefersThreeColumns(
+            totalWidth: 900,
+            horizontalSizeClassIsCompact: false
+        ))
     }
 
     func testFileDrawerWidthCapsAt720AndKeepsLeftRailReachable() {

@@ -1,12 +1,9 @@
 import SwiftUI
 
-/// The iPad three-column shell (web S2): top bar, left session column
-/// (264 pt / 52 pt collapsed), central message and input column (max
-/// 800 pt), right TURN/FILES column (296 pt / 48 pt collapsed). The two
-/// collapse buttons animate in 180 ms; the state survives on this device
-/// across sessions and launches. Files open in the 720 pt drawer, the
-/// terminal in the bottom panel, and Settings as the full-screen S3
-/// overlay. With "Reduce Motion" on, the bar switches are instant.
+/// The Campus iPad workspace: a 200 pt session column, a centered reading
+/// column and a 238 pt inspector. Each column owns its header and tools.
+/// The side columns collapse to 52 pt and 48 pt without changing the reading
+/// width. Files, terminal and Settings keep their existing presentation.
 struct PadShellView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
@@ -92,13 +89,10 @@ struct PadShellView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            ZStack(alignment: .bottom) {
-                columns
-                if showingTerminalPanel, let server = manager.activeServer {
-                    terminalPanel(server: server)
-                }
+        ZStack(alignment: .bottom) {
+            columns
+            if showingTerminalPanel, let server = manager.activeServer {
+                terminalPanel(server: server)
             }
         }
         .background(palette.color(.bgBase))
@@ -217,92 +211,6 @@ struct PadShellView: View {
         }
     }
 
-    // MARK: - Top bar
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            ConductorIdentity(markSize: 20)
-            if let server = manager.activeServer {
-                Text("/ \(server.name)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
-            }
-            Spacer()
-            topBarButton(
-                systemImage: "terminal",
-                label: "Toggle the terminal panel",
-                active: showingTerminalPanel
-            ) {
-                showingTerminalPanel.toggle()
-            }
-            appearanceMenu
-            topBarButton(
-                systemImage: "gearshape",
-                label: "Open Settings",
-                active: false
-            ) {
-                showingSettings = true
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: PadShellMetrics.topBarHeight)
-        .background(palette.color(.bgPanel))
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-    }
-
-    private func topBarButton(
-        systemImage: String,
-        label: String,
-        active: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13))
-                .frame(width: 36, height: 36)
-                .foregroundStyle(active ? palette.color(.accent) : palette.color(.textSecondary))
-                .background(
-                    active ? palette.color(.accentSoft) : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    /// The quick appearance menu (web top bar's palette dropdown): the eight
-    /// built-ins plus any stored custom skins.
-    private var appearanceMenu: some View {
-        Menu {
-            ForEach(AppearanceChoice.allCases.filter { $0 != .custom }) { choice in
-                Button(choice.displayName) {
-                    appearanceModel.selectBuiltIn(choice)
-                }
-            }
-            if !appearanceModel.skins.isEmpty {
-                Divider()
-                ForEach(appearanceModel.skins) { skin in
-                    Button(skin.name) {
-                        appearanceModel.selectSkin(skin)
-                    }
-                }
-            }
-            Divider()
-            Button("More…") {
-                showingSettings = true
-            }
-        } label: {
-            Image(systemName: "paintpalette")
-                .font(.system(size: 13))
-                .frame(width: 36, height: 36)
-                .foregroundStyle(palette.color(.textSecondary))
-        }
-        .accessibilityLabel("Appearance")
-    }
-
     // MARK: - Three columns
 
     private var columns: some View {
@@ -316,53 +224,31 @@ struct PadShellView: View {
     @ViewBuilder
     private var leftColumn: some View {
         if preferences.leftBarCollapsed {
-            // Collapsed rail (web `.rail`, 52 wide): the 48 head with the
-            // centered expand chevron over a border-subtle line, the 31
-            // NEW SESSION "+" strip over a border-strong line, then the
-            // group dot and open count.
-            VStack(spacing: 0) {
-                Button {
+            VStack(spacing: 6) {
+                ConductorMark(size: 20)
+                    .padding(.bottom, 4)
+                railButton("sidebar.left", "Expand the session list") {
                     toggleLeftBar(false)
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14))
-                        .foregroundStyle(palette.color(.textDim))
-                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 48)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Expand the session list")
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+                railButton("plus", "New session") {
+                    if manager.activeServer != nil { showingNewSession = true }
                 }
-                Button {
-                    if manager.activeServer != nil {
-                        showingNewSession = true
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 14))
-                        .foregroundStyle(palette.color(.accent))
-                        .frame(width: PadShellMetrics.leftBarCollapsed, height: 31)
-                        .contentShape(Rectangle())
+                railButton("magnifyingglass", "Find a session") {
+                    toggleLeftBar(false)
+                    searchFocused = true
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("New session")
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(palette.color(.borderStrong)).frame(height: 1)
+                railButton("archivebox", "Open session") {
+                    showingNewSession = true
                 }
-                VStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(manager.activeServer != nil ? palette.color(.ok) : palette.color(.textDim))
-                            .frame(width: 8, height: 8)
-                        Text("\(listModel?.rows.count ?? 0)")
-                            .font(WebFont.mono(9.5))
-                            .foregroundStyle(palette.color(.textDim))
-                    }
-                }
-                .padding(.top, 12)
                 Spacer()
+                railButton("terminal", "Toggle the terminal panel") {
+                    showingTerminalPanel.toggle()
+                }
+                railButton("gearshape", "Open Settings") {
+                    showingSettings = true
+                }
             }
+            .padding(.vertical, 12)
             .frame(width: PadShellMetrics.leftBarCollapsed)
             .background(palette.color(.bgPanel))
             .overlay(alignment: .trailing) {
@@ -378,7 +264,10 @@ struct PadShellView: View {
                 },
                 onNewSession: { showingNewSession = true },
                 onOpenServers: { showingServersSheet = true },
+                onToggleTerminal: { showingTerminalPanel.toggle() },
+                onOpenSettings: { showingSettings = true },
                 onCollapse: { toggleLeftBar(true) },
+                terminalOpen: showingTerminalPanel,
                 selectedSessionID: selectedSessionID,
                 searchFocus: $searchFocused
             )
@@ -390,16 +279,32 @@ struct PadShellView: View {
         }
     }
 
+    private func railButton(
+        _ systemImage: String,
+        _ label: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15))
+                .foregroundStyle(palette.color(.textSecondary))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
     @ViewBuilder
     private var centerColumn: some View {
-        // The content width is fixed against both bars expanded, so
-        // collapsing a bar only adds whitespace and the reading position
-        // never moves (design §3.3).
+        // Side-column collapse changes the free space around this view, not
+        // its width. ZStack keeps it centered between the current edges.
         let contentWidth = PadShellMetrics.centerColumnWidth(totalWidth: shellWidth)
         ZStack {
             palette.color(.contentBackground)
             if let model = consoleHolder.model, let composer = consoleHolder.composer {
-                ScrollView(.horizontal) {
+                VStack(spacing: 0) {
+                    centerHeader(model: model)
                     ConsoleBodyView(
                         server: activeServerOrCrash,
                         sessionID: selectedSessionID ?? "",
@@ -412,9 +317,8 @@ struct PadShellView: View {
                             consoleHolder.storeReadingPosition(position, for: selectedSessionID)
                         }
                     )
-                    .frame(width: contentWidth)
                 }
-                .scrollDisabled(true)
+                .frame(width: contentWidth)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right")
@@ -424,9 +328,42 @@ struct PadShellView: View {
                         .font(.footnote)
                         .foregroundStyle(palette.color(.textSecondary))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topTrailing) {
+                    inspectorToggleButton
+                        .padding(.trailing, 8)
+                }
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func centerHeader(model: SessionConsoleModel) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let workdir = currentWorkdir {
+                    Label(workdir, systemImage: "folder")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .lineLimit(1)
+                }
+                Text(model.title ?? "Session")
+                    .campusTextStyle(.sessionTitle)
+                    .foregroundStyle(palette.color(.textPrimary))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            inspectorToggleButton
+        }
+        .padding(.leading, 24)
+        .padding(.trailing, 8)
+        .frame(minHeight: 68)
+    }
+
+    private var currentWorkdir: String? {
+        consoleHolder.model?.state.order
+            .compactMap { consoleHolder.model?.state.turns[$0]?.turn.workdir }
+            .first
     }
 
     @ViewBuilder
@@ -467,22 +404,21 @@ struct PadShellView: View {
             .overlay(alignment: .leading) {
                 Divider()
             }
-            .overlay(alignment: .topLeading) {
-                collapseRightButton
-            }
         }
     }
 
-    private var collapseRightButton: some View {
+    private var inspectorToggleButton: some View {
         Button {
-            toggleRightBar(true)
+            toggleRightBar(!preferences.rightBarCollapsed)
         } label: {
-            Image(systemName: "chevron.right")
-                .frame(width: 32, height: 32)
+            Image(systemName: "sidebar.right")
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Collapse the inspector")
-        .padding(.leading, 6)
+        .foregroundStyle(palette.color(.textSecondary))
+        .accessibilityLabel(
+            preferences.rightBarCollapsed ? "Expand the inspector" : "Collapse the inspector"
+        )
     }
 
     private func railStat(systemImage: String, value: Int, label: String) -> some View {

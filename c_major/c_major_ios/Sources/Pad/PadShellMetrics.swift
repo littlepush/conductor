@@ -1,20 +1,16 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
-/// The iPad shell's measurements and layout rules, matching the desktop web
-/// S2 spec (`designs/web/navigation.md`, `ConsoleShell.module.css`): the
-/// left bar is 264 pt and collapses to 52 pt, the right bar is 296 pt and
-/// collapses to 48 pt, the message column tops out at 800 pt, and the file
-/// drawer covers from the right at 720 pt. Bar switching animates in
-/// 180 ms (design §3.3); the web has no width transition, the native shell
-/// adds exactly this one.
+/// The iPad workspace measurements from the Campus iPad boards. At the
+/// standard 1,194 pt width, the column boundaries are x=200 and x=956.
+/// Collapsing a side column changes only the free space around the reading
+/// column; its width continues to use the two expanded column widths.
 enum PadShellMetrics {
-    static let topBarHeight: CGFloat = 50
-    /// The three column headers sit on one line below the top bar.
+    /// Each column owns its header. There is no workspace-wide top bar.
     static let columnHeaderHeight: CGFloat = 48
-    static let leftBarExpanded: CGFloat = 264
+    static let leftBarExpanded: CGFloat = 200
     static let leftBarCollapsed: CGFloat = 52
-    static let rightBarExpanded: CGFloat = 296
+    static let rightBarExpanded: CGFloat = 238
     static let rightBarCollapsed: CGFloat = 48
     static let contentMaxWidth: CGFloat = 800
     /// Bar collapse/expand duration in seconds (design: 180 ms).
@@ -35,6 +31,28 @@ enum PadShellMetrics {
         return min(contentMaxWidth, max(0, expandedMain))
     }
 
+    struct ReadingFrame: Equatable {
+        let minX: CGFloat
+        let width: CGFloat
+
+        var maxX: CGFloat { minX + width }
+    }
+
+    /// The reading column frame in workspace coordinates. Its fixed width is
+    /// centered between the currently visible side-column edges.
+    static func readingFrame(
+        totalWidth: CGFloat,
+        leftCollapsed: Bool,
+        rightCollapsed: Bool
+    ) -> ReadingFrame {
+        let leftWidth = leftCollapsed ? leftBarCollapsed : leftBarExpanded
+        let rightWidth = rightCollapsed ? rightBarCollapsed : rightBarExpanded
+        let availableWidth = max(0, totalWidth - leftWidth - rightWidth)
+        let width = min(centerColumnWidth(totalWidth: totalWidth), availableWidth)
+        let inset = max(0, (availableWidth - width) / 2)
+        return ReadingFrame(minX: leftWidth + inset, width: width)
+    }
+
     /// Minimum main-area width that still keeps the three columns readable.
     /// Below it (Split View slide-over, a tiny Stage Manager window) the
     /// shell hands over to the iPhone page navigation (design §3.3).
@@ -46,6 +64,15 @@ enum PadShellMetrics {
     /// policy only sees the pixel width.)
     static func prefersThreeColumns(totalWidth: CGFloat) -> Bool {
         totalWidth >= threeColumnMinimumTotalWidth
+    }
+
+    /// Compact horizontal size classes always use page navigation, even if
+    /// the reported window width is temporarily larger during rotation.
+    static func prefersThreeColumns(
+        totalWidth: CGFloat,
+        horizontalSizeClassIsCompact: Bool
+    ) -> Bool {
+        !horizontalSizeClassIsCompact && prefersThreeColumns(totalWidth: totalWidth)
     }
 
     /// The file drawer's on-screen width: 720 pt, capped by the shell width

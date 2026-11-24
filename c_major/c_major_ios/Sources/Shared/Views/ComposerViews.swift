@@ -143,6 +143,7 @@ struct PhoneComposerView: View {
 /// column uses (Phase 4 hosts it inside the three-column shell).
 struct PadComposerView: View {
     @ObservedObject var model: ComposerModel
+    var onOpenTerminal: (() -> Void)? = nil
     @State private var showingFilePicker = false
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var editorFocused = false
@@ -154,7 +155,20 @@ struct PadComposerView: View {
             if model.isTakeOver {
                 takeoverHeader
             } else {
-                ComposerSelectorRow(model: model)
+                HStack(spacing: 8) {
+                    ComposerSelectorRow(model: model)
+                        .frame(maxWidth: .infinity)
+                    if let onOpenTerminal {
+                        Button(action: onOpenTerminal) {
+                            Label("Terminal", systemImage: "terminal")
+                                .font(.system(size: 13))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .accessibilityLabel("Open the server terminal")
+                    }
+                }
                 ComposerAttachmentRow(model: model)
             }
             if let error = model.uploadError {

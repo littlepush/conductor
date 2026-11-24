@@ -26,6 +26,7 @@ struct SessionConsoleView: View {
     let server: ServerConnection
     let sessionID: String
     private let credential: PodiumCredential
+    private let compactPadSettingsAction: (() -> Void)?
 
     @StateObject private var model: SessionConsoleModel
     @StateObject private var composer: ComposerModel
@@ -35,11 +36,13 @@ struct SessionConsoleView: View {
         credential: PodiumCredential,
         sessionID: String,
         draftStore: DraftStore,
-        uploader: AttachmentUploader
+        uploader: AttachmentUploader,
+        compactPadSettingsAction: (() -> Void)? = nil
     ) {
         self.server = server
         self.sessionID = sessionID
         self.credential = credential
+        self.compactPadSettingsAction = compactPadSettingsAction
         let console = SessionConsoleModel(server: server, credential: credential, sessionID: sessionID)
         _model = StateObject(wrappedValue: console)
         _composer = StateObject(wrappedValue: ComposerModel(
@@ -58,7 +61,8 @@ struct SessionConsoleView: View {
             sessionID: sessionID,
             credential: credential,
             model: model,
-            composer: composer
+            composer: composer,
+            compactPadSettingsAction: compactPadSettingsAction
         )
     }
 }
@@ -86,6 +90,9 @@ struct ConsoleBodyView: View {
     /// Reports the reader's position while scrolling (iPad keeps it per
     /// session; nil on iPhone).
     var onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
+    /// Narrow iPad navigation adds Settings beside Files. When present,
+    /// Terminal moves from the navigation bar into the iPad composer row.
+    var compactPadSettingsAction: (() -> Void)? = nil
 
     init(
         server: ServerConnection,
@@ -95,7 +102,8 @@ struct ConsoleBodyView: View {
         composer: ComposerModel,
         overlayRouting: ConsoleOverlayRouting? = nil,
         savedReadingPosition: TimelineReadingPosition? = nil,
-        onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil
+        onReadingPositionChanged: ((TimelineReadingPosition) -> Void)? = nil,
+        compactPadSettingsAction: (() -> Void)? = nil
     ) {
         self.server = server
         self.sessionID = sessionID
@@ -105,6 +113,7 @@ struct ConsoleBodyView: View {
         self.overlayRouting = overlayRouting
         self.savedReadingPosition = savedReadingPosition
         self.onReadingPositionChanged = onReadingPositionChanged
+        self.compactPadSettingsAction = compactPadSettingsAction
     }
 
     /// One file the console wants to open in the content page: the request
@@ -226,12 +235,19 @@ struct ConsoleBodyView: View {
                         Image(systemName: "folder")
                     }
                     .accessibilityLabel("Files changed in this session")
-                    Button {
-                        showingTerminal = true
-                    } label: {
-                        Image(systemName: "terminal")
+                    if let compactPadSettingsAction {
+                        Button(action: compactPadSettingsAction) {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Open Settings")
+                    } else {
+                        Button {
+                            showingTerminal = true
+                        } label: {
+                            Image(systemName: "terminal")
+                        }
+                        .accessibilityLabel("Open the server terminal")
                     }
-                    .accessibilityLabel("Open the server terminal")
                 }
             }
         }
@@ -491,7 +507,10 @@ struct ConsoleBodyView: View {
     @ViewBuilder
     private var composerArea: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
-            PadComposerView(model: composer)
+            PadComposerView(
+                model: composer,
+                onOpenTerminal: compactPadSettingsAction == nil ? nil : { showingTerminal = true }
+            )
         } else {
             PhoneComposerView(model: composer)
         }

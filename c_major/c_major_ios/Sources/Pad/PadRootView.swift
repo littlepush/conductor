@@ -69,6 +69,7 @@ struct PadRootView: View {
                     PhoneRootView(
                         services: services,
                         initialSessionID: consoleSessionID,
+                        compactPadSettingsEnabled: true,
                         onConsoleSessionChange: { sessionID in
                             consoleSessionID = sessionID
                         }
@@ -103,7 +104,9 @@ struct PadRootView: View {
     /// class (Split View slide-over) or a width under the three-column
     /// minimum falls back to the iPhone navigation structure.
     private func useShell(width: CGFloat) -> Bool {
-        horizontalSizeClass != .compact
-            && PadShellMetrics.prefersThreeColumns(totalWidth: width)
+        PadShellMetrics.prefersThreeColumns(
+            totalWidth: width,
+            horizontalSizeClassIsCompact: horizontalSizeClass == .compact
+        )
     }
 }
