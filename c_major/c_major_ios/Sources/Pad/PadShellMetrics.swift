@@ -56,8 +56,8 @@ enum PadShellMetrics {
     }
 }
 
-/// Width rules for the iPad's first connection form. The 640 pt form width
-/// and 24 pt page inset match the existing iPad settings form layout.
+/// Width rules for the iPad's first connection form. The 640 pt maximum is
+/// specific to this screen; the 24 pt inset follows iPad settings spacing.
 enum PadFirstConnectionMetrics {
     static let contentMaxWidth: CGFloat = 640
     static let horizontalInset: CGFloat = 24
