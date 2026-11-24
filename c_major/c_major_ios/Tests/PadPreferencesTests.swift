@@ -140,6 +140,14 @@ final class PadShellMetricsTests: XCTestCase {
         XCTAssertEqual(PadShellMetrics.barAnimationDuration, 0.18, accuracy: 0.0001)
     }
 
+    func testFirstConnectionWidthUsesMaximumOnWideWindow() {
+        XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 1_366), 640)
+    }
+
+    func testFirstConnectionWidthKeepsInsetsOnNarrowWindow() {
+        XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 600), 552)
+        XCTAssertEqual(PadFirstConnectionMetrics.contentWidth(totalWidth: 40), 0)
+    }
 }
 
 // MARK: - Palette resolution (design §4.1)

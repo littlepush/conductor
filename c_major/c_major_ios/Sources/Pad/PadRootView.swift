@@ -37,10 +37,13 @@ struct PadRootView: View {
             Group {
                 if manager.servers.isEmpty {
                     // First launch (no saved connection yet): the connection
-                    // form directly, the same policy as the phone's RootView
-                    // — the three-column shell without a server is not the
-                    // first-run flow.
-                    ConnectionFormView(mode: .firstLaunch, manager: manager)
+                    // form stays centered at the iPad form width. A navigation
+                    // container presents the form's existing page title.
+                    NavigationStack {
+                        ConnectionFormView(mode: .firstLaunch, manager: manager)
+                            .frame(width: PadFirstConnectionMetrics.contentWidth(totalWidth: width))
+                            .frame(maxWidth: .infinity)
+                    }
                 } else if useShell(width: width) {
                     PadShellView(
                         manager: manager,

@@ -55,3 +55,15 @@ enum PadShellMetrics {
         min(fileDrawerWidth, max(0, shellWidth - leftBarCollapsed))
     }
 }
+
+/// Width rules for the iPad's first connection form. The 640 pt form width
+/// and 24 pt page inset match the existing iPad settings form layout.
+enum PadFirstConnectionMetrics {
+    static let contentMaxWidth: CGFloat = 640
+    static let horizontalInset: CGFloat = 24
+
+    /// Keeps the form centered and readable without clipping narrow windows.
+    static func contentWidth(totalWidth: CGFloat) -> CGFloat {
+        min(contentMaxWidth, max(0, totalWidth - (horizontalInset * 2)))
+    }
+}
