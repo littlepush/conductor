@@ -319,8 +319,10 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
 - 后端联调用本仓库的 podium：`uv run podium serve`。
 - 每阶段的范围与验收标准按设计文档第 7 节执行；重写前代码的 279 项模拟器
   测试数不是本次重写的验收结果。
-- 视觉验收：实际打开页面逐页对照 Glass 批次 PNG，确认显示与交互一致；
-  原生工程不做 Web 的像素阈值对比。
+- 视觉验收：唯一依据为仓库提交 `38a6ed84` 中
+  `designs/mobile/screens/campus/README.md` 记录的 Campus PNG、分组路径和
+  Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
+  不做 Web 的像素阈值对比。
 - 真机验收（整体验收必做，当前未执行，完成后在本节登记结果）：三种认证的
   REST 与 WebSocket（含 Basic 的 WS）、局域网 `http://` 直连与 HTTPS 证书
   错误处理、动态字体放大、VoiceOver、横竖屏与 iPad 分屏。

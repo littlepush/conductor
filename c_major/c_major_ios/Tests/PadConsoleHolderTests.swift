@@ -136,19 +136,9 @@ final class PadConsoleHolderTests: XCTestCase {
     }
 
     func testBrandResourcesShipInTheAppBundle() throws {
-        // The test host is the app bundle: the design fonts must be
-        // registered (Info.plist UIAppFonts), and the compiled app icon
-        // must be present in the bundle.
-        let inter = try XCTUnwrap(
-            UIFont(name: "Inter-Regular", size: 13),
-            "the Inter body font is missing from the app bundle"
-        )
-        let mono = try XCTUnwrap(
-            UIFont(name: "JetBrainsMono-Bold", size: 11),
-            "the JetBrains Mono face is missing from the app bundle"
-        )
-        XCTAssertEqual(inter.fontName, "Inter-Regular")
-        XCTAssertEqual(mono.fontName, "JetBrainsMono-Bold")
+        // Campus typography uses the native system and monospaced fonts.
+        // The test host is the app bundle, so only app-owned brand assets
+        // need explicit bundle checks here.
         let icon = try XCTUnwrap(
             Bundle.main.path(forResource: "AppIcon60x60@2x", ofType: "png"),
             "the compiled app icon is missing from the app bundle"
