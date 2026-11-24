@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// System symbols used by native Campus screens. The names stay in one
 /// place so iPhone and iPad use the same symbol for the same action.
@@ -38,6 +39,8 @@ enum CampusControlMetrics {
     static let fieldSurfaceHeight: CGFloat = 32
     static let segmentSurfaceHeight: CGFloat = 32
     static let segmentSelectionHeight: CGFloat = 28
+    static let segmentSelectionHorizontalInset: CGFloat = 2
+    static let segmentSelectionOutlineWidth: CGFloat = 1
     static let controlCornerRadius: CGFloat = 7
     static let segmentSelectionCornerRadius: CGFloat = 6
     static let disabledOpacity = 0.42
@@ -319,7 +322,7 @@ struct CampusTextField: View {
     var errorMessage: String?
 
     @Environment(\.skinPalette) private var palette
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
 
     init(
         title: String,
@@ -338,11 +341,25 @@ struct CampusTextField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             CampusField(title: title, monospaced: monospaced, state: fieldState) {
-                TextField(prompt, text: $text)
-                    .textFieldStyle(.plain)
-                    .focused($isFocused)
-                    .autocorrectionDisabled(monospaced)
-                    .textInputAutocapitalization(monospaced ? .never : .sentences)
+                CampusNativeTextField(
+                    title: title,
+                    prompt: prompt,
+                    monospaced: monospaced,
+                    textColor: UIColor(palette.color(.fieldText)),
+                    tintColor: UIColor(palette.color(.activeText)),
+                    text: $text,
+                    isFocused: $isFocused
+                )
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: CampusControlMetrics.touchTarget,
+                        alignment: .leading
+                    )
+                    .contentShape(Rectangle())
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                isFocused = true
             }
             if let errorMessage, !errorMessage.isEmpty {
                 Text(errorMessage)
@@ -355,6 +372,79 @@ struct CampusTextField: View {
     private var fieldState: CampusFieldState {
         if errorMessage?.isEmpty == false { return .error }
         return isFocused ? .focused : .normal
+    }
+}
+
+private struct CampusNativeTextField: UIViewRepresentable {
+    let title: String
+    let prompt: String
+    let monospaced: Bool
+    let textColor: UIColor
+    let tintColor: UIColor
+    @Binding var text: String
+    @Binding var isFocused: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> UITextField {
+        let textField = UITextField(frame: .zero)
+        textField.borderStyle = .none
+        textField.backgroundColor = .clear
+        textField.delegate = context.coordinator
+        textField.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.textChanged(_:)),
+            for: .editingChanged
+        )
+        return textField
+    }
+
+    func updateUIView(_ textField: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if textField.text != text {
+            textField.text = text
+        }
+        textField.placeholder = prompt
+        textField.textColor = textColor
+        textField.tintColor = tintColor
+        textField.accessibilityLabel = title
+        textField.autocorrectionType = monospaced ? .no : .default
+        textField.autocapitalizationType = monospaced ? .none : .sentences
+        let baseFont = monospaced
+            ? UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+            : UIFont.systemFont(ofSize: 14, weight: .regular)
+        textField.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: baseFont)
+        textField.adjustsFontForContentSizeCategory = true
+
+        if isFocused, !textField.isFirstResponder {
+            DispatchQueue.main.async {
+                textField.becomeFirstResponder()
+            }
+        } else if !isFocused, textField.isFirstResponder {
+            textField.resignFirstResponder()
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: CampusNativeTextField
+
+        init(parent: CampusNativeTextField) {
+            self.parent = parent
+        }
+
+        @objc func textChanged(_ sender: UITextField) {
+            parent.text = sender.text ?? ""
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            parent.isFocused = true
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            parent.isFocused = false
+        }
     }
 }
 
@@ -453,6 +543,20 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
                             style: .continuous
                         )
                             .fill(palette.color(.selectedBackground))
+                            .overlay {
+                                RoundedRectangle(
+                                    cornerRadius: CampusControlMetrics.segmentSelectionCornerRadius,
+                                    style: .continuous
+                                )
+                                .strokeBorder(
+                                    palette.color(.borderStrong),
+                                    lineWidth: CampusControlMetrics.segmentSelectionOutlineWidth
+                                )
+                            }
+                            .padding(
+                                .horizontal,
+                                CampusControlMetrics.segmentSelectionHorizontalInset
+                            )
                             .frame(height: selectionHeight)
                             .matchedGeometryEffect(id: "indicator", in: indicatorNamespace)
                     }

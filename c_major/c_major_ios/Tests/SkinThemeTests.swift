@@ -126,11 +126,123 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(CampusControlMetrics.fieldSurfaceHeight, 32)
         XCTAssertEqual(CampusControlMetrics.segmentSurfaceHeight, 32)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionHeight, 28)
+        XCTAssertEqual(CampusControlMetrics.segmentSelectionHorizontalInset, 2)
+        XCTAssertEqual(CampusControlMetrics.segmentSelectionOutlineWidth, 1)
         XCTAssertEqual(CampusControlMetrics.controlCornerRadius, 7)
         XCTAssertEqual(CampusControlMetrics.segmentSelectionCornerRadius, 6)
         XCTAssertLessThan(CampusControlMetrics.disabledOpacity, 1)
         XCTAssertLessThan(CampusControlMetrics.pressedOpacity, 1)
         XCTAssertLessThan(CampusControlMetrics.pressedScale, 1)
+    }
+
+    func testCampusSegmentedControlRendersInsetSelectionWithOutline() throws {
+        let selection = Binding<SegmentOption>(
+            get: { .none },
+            set: { _ in }
+        )
+        let view = CampusSegmentedControl(
+            options: SegmentOption.allCases,
+            title: \.title,
+            selection: selection
+        )
+        .environment(\.skinPalette, SkinPalette(.silver))
+        .frame(width: 300, height: CampusControlMetrics.touchTarget)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.uiImage)
+        let pixels = try renderedPixels(image)
+        let middleY = pixels.height / 2
+
+        assertPixel(
+            pixels,
+            x: 0,
+            y: middleY,
+            equals: "#EDF2F1",
+            message: "the track must remain visible before the inset selection"
+        )
+        assertPixel(
+            pixels,
+            x: 2,
+            y: middleY,
+            equals: "#9AA8A7",
+            message: "the selected segment must draw the Campus outline"
+        )
+        assertPixel(
+            pixels,
+            x: 4,
+            y: middleY,
+            equals: "#DEF0EB",
+            message: "the selected segment must keep its Campus fill"
+        )
+        XCTAssertEqual(
+            pixels.alpha(x: 150, y: 5),
+            0,
+            "the 32 pt track must stay centered in the 44 pt touch target"
+        )
+        assertPixel(
+            pixels,
+            x: 150,
+            y: 6,
+            equals: "#EDF2F1",
+            message: "the rendered track must begin at its measured height"
+        )
+        assertPixel(
+            pixels,
+            x: 50,
+            y: 7,
+            equals: "#EDF2F1",
+            message: "the 28 pt selection must stay inside the track"
+        )
+        assertPixel(
+            pixels,
+            x: 50,
+            y: 8,
+            equals: "#9AA8A7",
+            message: "the rendered selection must begin with its outline"
+        )
+    }
+
+    func testCampusTextFieldUsesAFullHeightNativeHitArea() throws {
+        let text = Binding<String>(
+            get: { "Studio" },
+            set: { _ in }
+        )
+        let rootView = CampusTextField(title: "Server name", text: text)
+            .environment(\.skinPalette, SkinPalette(.silver))
+            .frame(width: 303)
+        let controller = UIHostingController(rootView: rootView)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 303, height: 100))
+        controller.loadViewIfNeeded()
+        controller.view.frame = window.bounds
+        window.addSubview(controller.view)
+        window.makeKeyAndVisible()
+        defer {
+            controller.view.removeFromSuperview()
+            window.isHidden = true
+        }
+
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+
+        let textField = try XCTUnwrap(firstSubview(of: UITextField.self, in: controller.view))
+        XCTAssertGreaterThanOrEqual(
+            textField.bounds.height,
+            CampusControlMetrics.touchTarget,
+            "the native input must receive the complete 44 pt focus area"
+        )
+        let horizontalCenter = textField.bounds.midX
+        XCTAssertTrue(
+            textField.point(inside: CGPoint(x: horizontalCenter, y: 1), with: nil),
+            "the area above the visible field must accept input taps"
+        )
+        XCTAssertTrue(
+            textField.point(
+                inside: CGPoint(x: horizontalCenter, y: textField.bounds.height - 1),
+                with: nil
+            ),
+            "the area below the visible field must accept input taps"
+        )
     }
 
     func testCampusSymbolsMatchTheNativeControlsBoard() {
@@ -269,5 +381,98 @@ final class SkinThemeTests: XCTestCase {
         XCTAssertEqual(object?["name"] as? String, "Mine")
         XCTAssertEqual(object?["base_skin"] as? NSNull, NSNull(), "an absent base skin encodes as null")
         XCTAssertNotNil(object?["colors"] as? [String: Any])
+    }
+
+    private enum SegmentOption: String, CaseIterable, Identifiable {
+        case none
+        case token
+        case basic
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .none: "None"
+            case .token: "API token"
+            case .basic: "Basic"
+            }
+        }
+    }
+
+    private struct RenderedPixels {
+        let width: Int
+        let height: Int
+        let bytes: [UInt8]
+
+        func rgb(x: Int, y: Int) -> (UInt8, UInt8, UInt8) {
+            let index = ((y * width) + x) * 4
+            return (bytes[index], bytes[index + 1], bytes[index + 2])
+        }
+
+        func alpha(x: Int, y: Int) -> UInt8 {
+            let index = ((y * width) + x) * 4
+            return bytes[index + 3]
+        }
+    }
+
+    private func renderedPixels(_ image: UIImage) throws -> RenderedPixels {
+        let cgImage = try XCTUnwrap(image.cgImage)
+        let width = cgImage.width
+        let height = cgImage.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue
+            | CGImageAlphaInfo.premultipliedLast.rawValue
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &bytes,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )
+        )
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return RenderedPixels(width: width, height: height, bytes: bytes)
+    }
+
+    private func assertPixel(
+        _ pixels: RenderedPixels,
+        x: Int,
+        y: Int,
+        equals hex: String,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let expected = rgb(hex)
+        let actual = pixels.rgb(x: x, y: y)
+        XCTAssertEqual(actual.0, expected.0, accuracy: 2, message, file: file, line: line)
+        XCTAssertEqual(actual.1, expected.1, accuracy: 2, message, file: file, line: line)
+        XCTAssertEqual(actual.2, expected.2, accuracy: 2, message, file: file, line: line)
+    }
+
+    private func rgb(_ hex: String) -> (UInt8, UInt8, UInt8) {
+        let body = hex.dropFirst()
+        let value = UInt64(body, radix: 16) ?? 0
+        return (
+            UInt8((value >> 16) & 0xFF),
+            UInt8((value >> 8) & 0xFF),
+            UInt8(value & 0xFF)
+        )
+    }
+
+    private func firstSubview<T: UIView>(of type: T.Type, in view: UIView) -> T? {
+        if let match = view as? T {
+            return match
+        }
+        for subview in view.subviews {
+            if let match = firstSubview(of: type, in: subview) {
+                return match
+            }
+        }
+        return nil
     }
 }
