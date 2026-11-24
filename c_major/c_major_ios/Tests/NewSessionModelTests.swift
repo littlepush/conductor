@@ -278,9 +278,42 @@ final class NewSessionModelTests: XCTestCase {
         XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "/ho"), "/")
         XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "~/projects/con"), "~/projects")
         XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "~"), "~")
-        XCTAssertNil(WorkdirBrowserModel.completionParent(for: "projects"))
+        XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "projects"), ".")
         XCTAssertEqual(WorkdirBrowserModel.completionSegment(for: "~/projects/con"), "con")
         XCTAssertEqual(WorkdirBrowserModel.join(parent: "/", child: "home"), "/home")
+        XCTAssertEqual(WorkdirBrowserModel.join(parent: ".", child: "projects"), "projects")
+    }
+
+    func testWorkdirCompletionQueriesCurrentDirectoryForRelativePrefix() async throws {
+        MockURLProtocol.handler = { request in
+            let components = try XCTUnwrap(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(
+                components.queryItems?.first(where: { $0.name == "path" })?.value,
+                "."
+            )
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = """
+            {"path":"/srv/conductor","parent":"/srv","entries":[
+              {"name":"projects","type":"dir"},
+              {"name":"podium","type":"dir"}
+            ],"truncated":false}
+            """
+            return (response, Data(body.utf8))
+        }
+        let client = PodiumClient(
+            baseURL: URL(string: server.baseURL)!,
+            auth: PodiumCredential(authKind: .none),
+            session: MockURLProtocol.makeSession()
+        )
+        let browser = WorkdirBrowserModel(repository: SessionRepository(client: client))
+
+        await browser.complete(input: "projects")
+
+        XCTAssertEqual(browser.suggestions, ["projects"])
+        XCTAssertNil(browser.error)
     }
 
     func testSendFailureKeepsTheWholeDraft() async throws {

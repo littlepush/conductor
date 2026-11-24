@@ -227,7 +227,7 @@ final class WorkdirBrowserModel: ObservableObject {
     static func completionParent(for input: String) -> String? {
         if input.isEmpty { return "" }
         if input == "~" { return "~" }
-        guard let slash = input.lastIndex(of: "/") else { return nil }
+        guard let slash = input.lastIndex(of: "/") else { return "." }
         if slash == input.startIndex { return input.hasPrefix("/") ? "/" : nil }
         return String(input[..<slash])
     }
@@ -240,7 +240,9 @@ final class WorkdirBrowserModel: ObservableObject {
     }
 
     static func join(parent: String, child: String) -> String {
-        parent == "/" ? "/" + child : parent + "/" + child
+        if parent == "/" { return "/" + child }
+        if parent == "." { return child }
+        return parent + "/" + child
     }
 
     /// POSIX-joins a child entry onto the current directory. The server
