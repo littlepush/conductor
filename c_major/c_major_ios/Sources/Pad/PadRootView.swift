@@ -38,6 +38,16 @@ struct PadRootView: View {
         _preferences = ObservedObject(wrappedValue: services.padPreferences)
     }
 
+    private var rootPalette: SkinPalette {
+        if manager.servers.isEmpty {
+            return SkinPalette(.silver)
+        }
+        return preferences.palette(
+            for: manager.activeServer?.id,
+            customSkins: appearanceModel.skins
+        )
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -92,13 +102,11 @@ struct PadRootView: View {
                 }
             }
         }
-        // First launch (no server yet) has no stored appearance, so the
-        // default palette themes the connection form; the shell and the
-        // narrow-window container override it with the active server's
-        // palette for everything else.
-        .environment(\.skinPalette, preferences.palette(for: nil))
-        .preferredColorScheme(SkinPalette(AppearanceChoice.defaultValue).preferredColorScheme)
-        .tint(SkinPalette(AppearanceChoice.defaultValue).color(.accent))
+        // The first-connection board uses Campus. Once a server exists,
+        // every page follows its stored appearance.
+        .environment(\.skinPalette, rootPalette)
+        .preferredColorScheme(rootPalette.preferredColorScheme)
+        .tint(rootPalette.color(.accent))
         .environmentObject(services)
         .fullScreenCover(isPresented: $showingSettings) {
             SettingsShellView(

@@ -7,6 +7,7 @@ import UIKit
 struct ConnectionFormView: View {
     @StateObject private var model: ConnectionFormViewModel
     private let conductor: ConductorAccountStore?
+    private let onFirstLaunchBack: (() -> Void)?
     @State private var showingConductor = false
 
     @Environment(\.skinPalette) private var palette
@@ -15,6 +16,7 @@ struct ConnectionFormView: View {
         mode: ConnectionFormMode,
         manager: ConnectionManager,
         conductor: ConductorAccountStore? = nil,
+        onFirstLaunchBack: (() -> Void)? = nil,
         onSaved: @escaping () -> Void = {}
     ) {
         _model = StateObject(wrappedValue: ConnectionFormViewModel(
@@ -23,6 +25,7 @@ struct ConnectionFormView: View {
             onSaved: onSaved
         ))
         self.conductor = conductor
+        self.onFirstLaunchBack = onFirstLaunchBack
     }
 
     private var title: String {
@@ -49,7 +52,23 @@ struct ConnectionFormView: View {
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .connectionNavigationBarHidden(model.mode == .firstLaunch)
+        .toolbar {
+            if model.mode == .firstLaunch,
+               UIDevice.current.userInterfaceIdiom == .phone,
+               let onFirstLaunchBack {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onFirstLaunchBack) {
+                        Image(systemName: "chevron.left")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back to servers")
+                }
+            }
+        }
+        .connectionNavigationBarHidden(connectionNavigationBarIsHidden(
+            mode: model.mode,
+            deviceIdiom: UIDevice.current.userInterfaceIdiom
+        ))
         .onDisappear {
             model.cancel()
         }
@@ -103,9 +122,11 @@ struct ConnectionFormView: View {
     }
 
     private var singleColumnTopInset: CGFloat {
-        guard model.mode == .firstLaunch,
-              UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
-        return PadFirstConnectionMetrics.compactWindowTopInset
+        guard model.mode == .firstLaunch else { return 0 }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return PadFirstConnectionMetrics.compactWindowTopInset
+        }
+        return 0
     }
 
     private var splitFirstLaunch: some View {
@@ -398,6 +419,13 @@ private extension ConnectionTestStep {
         case .websocket: 2
         }
     }
+}
+
+func connectionNavigationBarIsHidden(
+    mode: ConnectionFormMode,
+    deviceIdiom: UIUserInterfaceIdiom
+) -> Bool {
+    mode == .firstLaunch && deviceIdiom == .pad
 }
 
 extension View {

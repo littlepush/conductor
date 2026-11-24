@@ -43,11 +43,16 @@ struct PhoneRootView: View {
         self.onConsoleSessionChange = onConsoleSessionChange
     }
 
-    /// The active server's palette. The finalized design themes the whole
-    /// phone chrome with the same Graphite/Silver appearance the iPad uses
-    /// (design §4.1) — one choice per server, stored on this device.
+    /// First connection uses the Campus board's light appearance. After a
+    /// server is saved, the whole phone uses that server's stored palette.
     private var palette: SkinPalette {
-        preferences.palette(for: manager.activeServer?.id, customSkins: appearanceModel.skins)
+        if manager.servers.isEmpty {
+            return SkinPalette(.silver)
+        }
+        return preferences.palette(
+            for: manager.activeServer?.id,
+            customSkins: appearanceModel.skins
+        )
     }
 
     var body: some View {

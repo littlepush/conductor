@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 /// The wide iPad session-history page from the Campus boards. It keeps the
@@ -9,7 +10,24 @@ struct PadOpenSessionWorkspace: View {
     let onOpen: (String) -> Void
 
     @StateObject private var holder = SessionListModelHolder()
+    @StateObject private var previewModel: PadOpenSessionPreviewModel
     @State private var selectedSessionID: String?
+
+    init(
+        manager: ConnectionManager,
+        server: ServerConnection,
+        credential: PodiumCredential,
+        palette: SkinPalette,
+        onOpen: @escaping (String) -> Void
+    ) {
+        self.manager = manager
+        self.palette = palette
+        self.onOpen = onOpen
+        _previewModel = StateObject(wrappedValue: PadOpenSessionPreviewModel(
+            server: server,
+            credential: credential
+        ))
+    }
 
     private var model: SessionListModel? { holder.model }
     private var isSearching: Bool {
@@ -49,6 +67,13 @@ struct PadOpenSessionWorkspace: View {
                 return
             }
             selectedSessionID = ids.first
+        }
+        .task(id: selectedRow?.id) {
+            guard let sessionID = selectedRow?.id else {
+                previewModel.clear()
+                return
+            }
+            await previewModel.load(sessionID: sessionID)
         }
     }
 
@@ -175,10 +200,11 @@ struct PadOpenSessionWorkspace: View {
 
                 CampusSectionHeader(title: "Last user message")
                     .padding(.top, 62)
-                Text("—")
+                Text(previewModel.messageText ?? (previewModel.isLoading ? "Loading…" : "—"))
                     .campusTextStyle(.body)
                     .foregroundStyle(palette.color(.secondaryText))
                     .padding(.top, 16)
+                    .lineLimit(6)
 
                 CampusSectionHeader(title: "Latest turn")
                     .padding(.top, 62)
@@ -231,6 +257,55 @@ struct PadOpenSessionWorkspace: View {
         case "failed": return palette.color(.failure)
         case "completed": return palette.color(.success)
         default: return palette.color(.secondaryText)
+        }
+    }
+}
+
+@MainActor
+final class PadOpenSessionPreviewModel: ObservableObject {
+    @Published private(set) var messageText: String?
+    @Published private(set) var isLoading = false
+
+    private let repository: SessionRepository
+    private var loadGeneration = 0
+
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        session: URLSession = .shared
+    ) {
+        let baseURL = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
+        repository = SessionRepository(client: PodiumClient(
+            baseURL: baseURL,
+            auth: credential,
+            timeout: 10,
+            session: session
+        ))
+    }
+
+    func clear() {
+        loadGeneration += 1
+        messageText = nil
+        isLoading = false
+    }
+
+    func load(sessionID: String) async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        messageText = nil
+        isLoading = true
+        defer {
+            if generation == loadGeneration {
+                isLoading = false
+            }
+        }
+        do {
+            let message = try await repository.latestUserMessage(sessionID: sessionID)
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            messageText = message?.text
+        } catch {
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            messageText = nil
         }
     }
 }

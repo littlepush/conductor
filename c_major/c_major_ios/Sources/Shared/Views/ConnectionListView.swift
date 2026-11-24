@@ -56,16 +56,16 @@ struct ConnectionListView: View {
         }
         .sheet(isPresented: $showingAddForm) {
             NavigationStack {
-                ConnectionFormView(mode: .create, manager: manager) {
+                ConnectionFormView(mode: .create, manager: manager, onSaved: {
                     showingAddForm = false
-                }
+                })
             }
         }
         .sheet(item: $editingServer) { server in
             NavigationStack {
-                ConnectionFormView(mode: .edit(server), manager: manager) {
+                ConnectionFormView(mode: .edit(server), manager: manager, onSaved: {
                     editingServer = nil
-                }
+                })
             }
         }
         .confirmationDialog(

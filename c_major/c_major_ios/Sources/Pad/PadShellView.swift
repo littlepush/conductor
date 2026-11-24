@@ -216,9 +216,11 @@ struct PadShellView: View {
                     uploader: services.uploader,
                     onCancel: { showingNewSession = false }
                 )
-            } else if showingSessionHistory, manager.activeServer != nil {
+            } else if showingSessionHistory, let server = manager.activeServer {
                 PadOpenSessionWorkspace(
                     manager: manager,
+                    server: server,
+                    credential: manager.credential(for: server),
                     palette: palette,
                     onOpen: { sessionID in
                         showingSessionHistory = false

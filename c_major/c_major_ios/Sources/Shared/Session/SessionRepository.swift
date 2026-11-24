@@ -118,6 +118,31 @@ struct SessionRepository: Sendable {
         return (page.items, page.total)
     }
 
+    /// Reads backward from the end of a session's message history and
+    /// returns the most recent input written by a person. Agent prompt
+    /// echoes can also carry `role=user`, so their origin is excluded.
+    func latestUserMessage(sessionID: String, pageSize: Int = 50) async throws -> MessageItem? {
+        let effectivePageSize = max(1, pageSize)
+        let probe = try await messagePage(sessionID: sessionID, limit: 1, offset: 0)
+        guard probe.total > 0 else { return nil }
+
+        var offset = max(0, probe.total - effectivePageSize)
+        while true {
+            let page = try await messagePage(
+                sessionID: sessionID,
+                limit: effectivePageSize,
+                offset: offset
+            )
+            if let message = page.items.last(where: { item in
+                item.role == "user" && (item.origin == "podium" || item.origin == "human")
+            }) {
+                return message
+            }
+            guard offset > 0 else { return nil }
+            offset = max(0, offset - effectivePageSize)
+        }
+    }
+
     /// `GET /api/sessions/{sid}/turns/{tid}/jobs` — one page of the turn's
     /// step jobs.
     func jobPage(sessionID: String, turnID: String, limit: Int, offset: Int) async throws -> (items: [Job], total: Int) {

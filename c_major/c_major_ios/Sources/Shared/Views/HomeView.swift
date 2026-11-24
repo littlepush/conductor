@@ -28,6 +28,7 @@ struct HomeView: View {
 /// whether connection records exist on this device.
 struct RootView: View {
     @ObservedObject var manager: ConnectionManager
+    @State private var showingServers = false
     /// The conductor account store, forwarded to the first-launch form's
     /// "Sign in to Conductor" entry.
     var conductor: ConductorAccountStore?
@@ -39,7 +40,19 @@ struct RootView: View {
 
     var body: some View {
         if manager.servers.isEmpty {
-            ConnectionFormView(mode: .firstLaunch, manager: manager, conductor: conductor)
+            ConnectionFormView(
+                mode: .firstLaunch,
+                manager: manager,
+                conductor: conductor,
+                onFirstLaunchBack: conductor.map { _ in
+                    { showingServers = true }
+                }
+            )
+            .navigationDestination(isPresented: $showingServers) {
+                if let conductor {
+                    ConnectionListView(manager: manager, conductor: conductor)
+                }
+            }
         } else {
             HomeView(
                 manager: manager,
