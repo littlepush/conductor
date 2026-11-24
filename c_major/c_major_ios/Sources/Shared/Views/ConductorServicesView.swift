@@ -16,6 +16,7 @@ struct ConductorServicesView: View {
     @State private var isLoading = true
     @State private var failureText: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         Group {
@@ -25,8 +26,11 @@ struct ConductorServicesView: View {
                 serviceList
             }
         }
-        .navigationTitle("Your services")
+        .background(palette.color(.contentBackground).ignoresSafeArea())
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .task {
             await refresh()
         }
@@ -40,40 +44,50 @@ struct ConductorServicesView: View {
     }
 
     private var serviceList: some View {
-        List {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+            Text("Your services")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.bottom, 30)
+
             if account.isExpired {
-                Section {
-                    Label {
-                        Text("Your session expired. Sign in again.")
-                    } icon: {
-                        Image(systemName: "clock.badge.exclamationmark")
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.orange)
-                }
+                Text("Your session expired. Sign in again.")
+                    .campusTextStyle(.control)
+                    .foregroundStyle(palette.color(.waiting))
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(palette.color(.waiting).opacity(0.18))
+                    )
+                    .padding(.bottom, 18)
             }
-            Section("Services") {
+
+            CampusSectionHeader(title: "Services")
+                .padding(.bottom, 8)
+            VStack(spacing: 8) {
                 ForEach(account.services) { service in
                     row(service)
                 }
             }
-            Section {
-                Text("Added services use your conductor account token.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+
+            Text("Added services use your conductor account token.")
+                .campusTextStyle(.caption)
+                .foregroundStyle(palette.color(.secondaryText))
+                .padding(.top, 20)
+
             if let failureText {
-                Section {
-                    Label {
-                        Text(failureText)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(.red)
-                }
+                CampusErrorBanner(title: failureText)
+                    .padding(.top, 20)
             }
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 100)
+            .frame(maxWidth: .infinity)
         }
-        .listRowBackground(account.isExpired ? Color.secondary.opacity(0.06) : nil)
+        .scrollIndicators(.hidden)
         .refreshable {
             await refresh()
         }
@@ -89,30 +103,44 @@ struct ConductorServicesView: View {
         let isAdded = manager.remoteServiceRecord(id: service.id) != nil
         HStack(spacing: 10) {
             Circle()
-                .fill(service.online ? Color.green : Color.secondary)
-                .frame(width: 9, height: 9)
+                .fill(service.online ? palette.color(.success) : palette.color(.metadataText))
+                .frame(width: 7, height: 7)
                 .accessibilityLabel(service.online ? "Online" : "Offline")
             VStack(alignment: .leading, spacing: 2) {
                 Text(service.name)
-                    .font(.subheadline.weight(.medium))
+                    .campusTextStyle(.control)
+                    .foregroundStyle(palette.color(.primaryText))
                 Text(lastConnectedText(service))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
             }
             Spacer()
             if isAdded {
                 Text("Added")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.success))
             } else {
-                Button("Add") {
+                Button {
                     add(service)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(palette.color(.primaryText))
+                        .frame(width: 44, height: 44)
+                        .overlay(Circle().stroke(palette.color(.metadataText), lineWidth: 1))
                 }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add \(service.name)")
             }
         }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.color(.controlBackground))
+        )
+        .opacity(account.isExpired ? 0.48 : 1)
+        .allowsHitTesting(!account.isExpired)
     }
 
     private func lastConnectedText(_ service: ConductorService) -> String {
@@ -124,20 +152,26 @@ struct ConductorServicesView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Your services")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.horizontal, 16)
             Spacer()
-            Image(systemName: "figure.conducting")
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text("No services yet")
-                .font(.headline)
-            Text("Sign in on a podium with the same account.\nYour services appear here once they connect.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 12) {
+                ConductorMark(size: 40)
+                Text("No services yet")
+                    .campusTextStyle(.control)
+                    .foregroundStyle(palette.color(.primaryText))
+                Text("Sign in on a podium with the same account.\nYour services appear here once they connect.")
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
             Spacer()
         }
-        .frame(maxWidth: .infinity)
+        .padding(.bottom, 70)
         .conductorBottomBar(title: "Done") {
             dismiss()
         }

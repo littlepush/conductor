@@ -36,13 +36,15 @@ struct PadRootView: View {
             let width = proxy.size.width
             Group {
                 if manager.servers.isEmpty {
-                    // First launch (no saved connection yet): the connection
-                    // form stays centered at the iPad form width. A navigation
-                    // container presents the form's existing page title.
+                    // The shared page chooses the regular iPad brand-and-form
+                    // layout or its narrow single-column form from this full
+                    // window width.
                     NavigationStack {
-                        ConnectionFormView(mode: .firstLaunch, manager: manager)
-                            .frame(width: PadFirstConnectionMetrics.contentWidth(totalWidth: width))
-                            .frame(maxWidth: .infinity)
+                        ConnectionFormView(
+                            mode: .firstLaunch,
+                            manager: manager,
+                            conductor: services.conductor
+                        )
                     }
                 } else if useShell(width: width) {
                     PadShellView(

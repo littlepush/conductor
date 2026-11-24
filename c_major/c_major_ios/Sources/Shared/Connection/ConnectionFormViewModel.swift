@@ -30,6 +30,10 @@ final class ConnectionFormViewModel: ObservableObject {
     @Published var fields = ConnectionFormFields()
     @Published var showSecret = false
     @Published var progress: ConnectionTestProgress = .idle
+    /// The step that failed most recently. The form keeps this after the
+    /// request finishes so it can show which earlier checks passed and
+    /// which later checks did not run.
+    @Published private(set) var failedStep: ConnectionTestStep?
     /// The failure to display, or nil. Every field stays untouched.
     @Published var failureText: String?
 
@@ -146,6 +150,7 @@ final class ConnectionFormViewModel: ObservableObject {
             return
         }
         failureText = nil
+        failedStep = nil
 
         // Input checks first, so obviously broken input never touches the
         // network. Address rules have their single implementation in
@@ -218,6 +223,9 @@ final class ConnectionFormViewModel: ObservableObject {
             progress = .idle
             return
         } catch {
+            if case .running(let step) = progress {
+                failedStep = step
+            }
             progress = .idle
             failureText = PodiumAPIError.map(error).errorDescription
             return

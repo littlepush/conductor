@@ -61,6 +61,10 @@ enum PadShellMetrics {
 enum PadFirstConnectionMetrics {
     static let contentMaxWidth: CGFloat = 640
     static let horizontalInset: CGFloat = 24
+    static let splitLayoutMinimumWidth: CGFloat = 900
+    static let splitHorizontalInset: CGFloat = 120
+    static let splitColumnGap: CGFloat = 70
+    static let splitFormWidth: CGFloat = 480
 
     /// Keeps the form centered and readable without clipping narrow windows.
     static func contentWidth(totalWidth: CGFloat) -> CGFloat {

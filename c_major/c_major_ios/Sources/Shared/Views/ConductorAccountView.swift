@@ -13,16 +13,21 @@ struct ConductorAccountView: View {
 
     @State private var isSigningOut = false
     @State private var failureText: String?
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        Form {
-            Section {
-                ConductorBrandRow()
-            }
-            .listRowBackground(Color.clear)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Conductor account")
+                    .campusTextStyle(.sessionTitle)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .padding(.bottom, 28)
 
-            if let stored = account.account {
-                Section {
+                ConductorBrandRow()
+                    .padding(.bottom, 48)
+
+                if let stored = account.account {
+                    VStack(alignment: .leading, spacing: 20) {
                     ConductorLabeledField(label: "Account") {
                         Text(stored.email)
                             .textSelection(.enabled)
@@ -30,42 +35,55 @@ struct ConductorAccountView: View {
                     ConductorLabeledField(label: "Token") {
                         Text("Expires \(stored.tokenExpiresAt, format: .dateTime.month(.abbreviated).day().year())")
                     }
+                    }
                 }
-            }
 
-            Section("Services") {
+                CampusSectionHeader(title: "Services")
+                    .padding(.top, 40)
+                    .padding(.bottom, 8)
+
                 NavigationLink {
                     ConductorServicesView(account: account, manager: manager)
                 } label: {
                     HStack {
                         Text("Your services")
+                            .campusTextStyle(.control)
                         Spacer()
                         Text("\(account.services.count) available")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .campusTextStyle(.caption)
+                            .foregroundStyle(palette.color(.secondaryText))
                     }
+                    .foregroundStyle(palette.color(.primaryText))
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.color(.controlBackground))
+                    )
                 }
-            }
+                .buttonStyle(.plain)
 
-            Section {
                 Text("Signing out revokes this device's token and removes its saved remote services.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .padding(.top, 26)
 
-            if let failureText {
-                Section {
-                    Label {
-                        Text(failureText)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(.red)
+                if let failureText {
+                    CampusErrorBanner(title: failureText)
+                        .padding(.top, 24)
                 }
             }
+            .frame(maxWidth: 540, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 100)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("Conductor account")
+        .scrollIndicators(.hidden)
+        .background(palette.color(.contentBackground).ignoresSafeArea())
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .conductorBottomBar(isBusy: isSigningOut, title: "Sign out") {
             Task { await signOut() }
         }

@@ -36,15 +36,9 @@ struct ConductorFlowView: View {
 /// figure and the service name.
 struct ConductorBrandRow: View {
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "figure.conducting")
-                .font(.system(size: 34))
-                .accessibilityHidden(true)
-            Text("Conductor")
-                .font(.title2.weight(.semibold))
-        }
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ConductorIdentity(markSize: 32)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -54,13 +48,10 @@ struct ConductorLabeledField<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        CampusField(title: label) {
             content
+                .textFieldStyle(.plain)
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -68,25 +59,43 @@ extension View {
     /// The pinned bottom primary action the conductor pages use (N1–N3:
     /// one full-width button at the bottom edge).
     func conductorBottomBar(isBusy: Bool = false, title: String, action: @escaping () -> Void) -> some View {
-        safeAreaInset(edge: .bottom) {
-            Button {
+        modifier(ConductorBottomBarModifier(
+            isBusy: isBusy,
+            title: title,
+            action: action
+        ))
+    }
+}
+
+private struct ConductorBottomBarModifier: ViewModifier {
+    let isBusy: Bool
+    let title: String
+    let action: () -> Void
+
+    @Environment(\.skinPalette) private var palette
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom) {
+            CampusButton(
+                title: title,
+                systemImage: actionSymbol,
+                style: .primary,
+                isLoading: isBusy
+            ) {
                 guard !isBusy else { return }
                 action()
-            } label: {
-                HStack {
-                    Spacer()
-                    if isBusy {
-                        ProgressView().padding(.trailing, 8)
-                    }
-                    Text(title)
-                    Spacer()
-                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
-            .disabled(isBusy)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
+            .background(palette.color(.contentBackground))
+        }
+    }
+
+    private var actionSymbol: String {
+        switch title {
+        case "Done": "checkmark"
+        case "Sign out": "rectangle.portrait.and.arrow.right"
+        default: "rectangle.portrait.and.arrow.forward"
         }
     }
 }

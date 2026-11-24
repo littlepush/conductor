@@ -1,27 +1,26 @@
 import Combine
 import SwiftUI
 
-/// The session home (design §3.2 "会话首页", mobile M2.14): opened sessions
-/// first, then the full history with server-side search (`?q=`), status
-/// badges straight from the server fields, pull-to-refresh and the
-/// new-session entry. The connection management entry stays here.
+/// The compact session entry page used by iPhone and narrow iPad windows.
+/// It shows only sessions currently opened on the server. Full history and
+/// server-side search live on the separate Open session page.
 struct SessionHomeView: View {
     @EnvironmentObject private var services: AppServices
     @ObservedObject var manager: ConnectionManager
     @StateObject private var listModelHolder = SessionListModelHolder()
     @State private var showingServers = false
     @State private var showingNewSession = false
-    /// The console session pushed from a row tap (programmatic navigation —
-    /// a `NavigationLink` would push without the container ever learning
-    /// which session opened).
+    @State private var showingHistory = false
     @State private var consoleSessionID: String?
-    /// Reports every row-tapped session upward (iPhone: unused; iPad narrow
-    /// window: the shell follows the session so widening reopens it).
     var onOpenSession: ((String) -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
 
     private var listModel: SessionListModel? { listModelHolder.model }
+
+    private var openedRows: [SessionListModel.Row] {
+        sortOpenedByLastInputDesc(listModel?.rows.filter { $0.openedAt != nil } ?? [])
+    }
 
     var body: some View {
         Group {
@@ -29,8 +28,64 @@ struct SessionHomeView: View {
                 content(server: server, listModel: listModel)
             } else {
                 Text("No connection selected. Open Servers to pick one.")
-                    .font(.footnote)
-                    .foregroundStyle(palette.color(.textSecondary))
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(palette.color(.contentBackground).ignoresSafeArea())
+        .navigationTitle("")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button {
+                    showingServers = true
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Manage servers")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if manager.activeServer != nil {
+                        showingNewSession = true
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 21, weight: .regular))
+                        .frame(width: 40, height: 40)
+                        .overlay(Circle().stroke(palette.color(.metadataText), lineWidth: 1))
+                }
+                .disabled(manager.activeServer == nil)
+                .accessibilityLabel("New session")
+            }
+        }
+        .sheet(isPresented: $showingServers) {
+            NavigationStack {
+                ConnectionListView(manager: manager, conductor: services.conductor)
+            }
+            .environment(\.skinPalette, palette)
+            .preferredColorScheme(palette.preferredColorScheme)
+        }
+        .navigationDestination(isPresented: $showingNewSession) {
+            if let server = manager.activeServer {
+                NewSessionView(
+                    server: server,
+                    credential: manager.credential(for: server),
+                    draftStore: services.draftStore,
+                    uploader: services.uploader
+                )
+            }
+        }
+        .navigationDestination(isPresented: $showingHistory) {
+            OpenSessionView(holder: listModelHolder) { sessionID in
+                showingHistory = false
+                DispatchQueue.main.async {
+                    openConsole(sessionID)
+                }
             }
         }
         .navigationDestination(item: $consoleSessionID) { sessionID in
@@ -44,42 +99,6 @@ struct SessionHomeView: View {
                 )
             }
         }
-        .navigationTitle(manager.activeServer?.name ?? "Conductor")
-        .navigationBarTitleDisplayModeOnPhone(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    if manager.activeServer != nil {
-                        showingNewSession = true
-                    }
-                } label: {
-                    Label("New session", systemImage: "plus")
-                }
-                .disabled(manager.activeServer == nil)
-            }
-            ToolbarItem(placement: .secondaryAction) {
-                Button {
-                    showingServers = true
-                } label: {
-                    Label("Servers", systemImage: "server.rack")
-                }
-            }
-        }
-        .sheet(isPresented: $showingServers) {
-            NavigationStack {
-                ConnectionListView(manager: manager, conductor: services.conductor)
-            }
-        }
-        .navigationDestination(isPresented: $showingNewSession) {
-            if let server = manager.activeServer {
-                NewSessionView(
-                    server: server,
-                    credential: manager.credential(for: server),
-                    draftStore: services.draftStore,
-                    uploader: services.uploader
-                )
-            }
-        }
         .onAppear {
             listModelHolder.bind(manager: manager)
         }
@@ -87,201 +106,352 @@ struct SessionHomeView: View {
 
     @ViewBuilder
     private func content(server: ServerConnection, listModel: SessionListModel) -> some View {
-        List {
-            Section {
-                TextField("Search all sessions", text: listModelHolder.searchBinding)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-            }
-            if let error = listModel.error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.err))
-                }
-            }
-            let opened = listModel.rows.filter { $0.openedAt != nil }
-            let rest = listModel.rows.filter { $0.openedAt == nil }
-            if !opened.isEmpty {
-                Section("Opened") {
-                    ForEach(opened) { row in
-                        rowView(row)
-                    }
-                }
-            }
-            Section(opened.isEmpty ? "Sessions" : "All sessions") {
-                if listModel.rows.isEmpty && !listModel.isLoading {
-                    Text(searchIsEmpty ? "No sessions match the search." : "No sessions yet. Create the first one.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.textSecondary))
-                }
-                ForEach(rest) { row in
-                    rowView(row)
-                }
-                // Keyed off the paging progress, not the row count: rows
-                // also carry the opened sessions pulled outside the pages,
-                // which do not count toward `total` — comparing counts
-                // would hide the button while unopened pages remain.
-                if listModel.canLoadMore {
-                    Button("Load more") {
-                        Task { await listModel.loadMore() }
-                    }
-                }
-            }
-            Section {
-                serverSummary(server, listModel: listModel)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Sessions")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+                .padding(.horizontal, 16)
+
+            if openedRows.isEmpty && !listModel.isLoading && listModel.error == nil {
+                emptyState
+            } else {
+                openedContent(listModel: listModel)
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            connectionBar(server: server, listModel: listModel)
+        }
+    }
+
+    private func openedContent(listModel: SessionListModel) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                findSessionButton
+                    .padding(.top, 16)
+                    .padding(.bottom, 28)
+
+                if let error = listModel.error {
+                    CampusErrorBanner(title: error)
+                        .padding(.bottom, 20)
+                }
+
+                if !openedRows.isEmpty {
+                    CampusSectionHeader(title: "Opened")
+                        .padding(.bottom, 10)
+                    VStack(spacing: 2) {
+                        ForEach(openedRows) { row in
+                            SessionEntryRow(row: row, showsStatus: true) {
+                                openConsole(row.session.sessionID)
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    showingHistory = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "archivebox")
+                            .font(.system(size: 15))
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open session")
+                                .campusTextStyle(.body)
+                            Text("Browse all sessions on \(manager.activeServer?.name ?? "the server")")
+                                .campusTextStyle(.caption)
+                                .foregroundStyle(palette.color(.secondaryText))
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(palette.color(.metadataText))
+                    }
+                    .foregroundStyle(palette.color(.primaryText))
+                    .frame(minHeight: 54)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 10)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 40)
+        }
+        .scrollIndicators(.hidden)
         .refreshable {
             await listModel.reload()
         }
-        .onDisappear {
-            // Keep the list model alive but stop its socket while away.
-            listModel.stop()
-        }
     }
 
-    private var searchIsEmpty: Bool {
-        !listModelHolder.searchBinding.wrappedValue.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    @ViewBuilder
-    private func rowView(_ row: SessionListModel.Row) -> some View {
-        if let server = manager.activeServer {
-            Button {
-                consoleSessionID = row.session.sessionID
-                onOpenSession?(row.session.sessionID)
-            } label: {
-                SessionRowView(row: row)
-                    .contentShape(Rectangle())
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: "archivebox")
+                .font(.system(size: 52, weight: .light))
+                .foregroundStyle(palette.color(.metadataText))
+            Text("No open sessions")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.primaryText))
+            Text("Start a session in a working directory, or reopen one from history.")
+                .campusTextStyle(.body)
+                .foregroundStyle(palette.color(.secondaryText))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+                .padding(.bottom, 22)
+            CampusButton(title: "New session", systemImage: "plus", style: .secondary) {
+                showingNewSession = true
             }
-            .buttonStyle(.plain)
-            .swipeActions(edge: .trailing) {
-                if row.openedAt != nil {
-                    Button(role: .destructive) {
-                        Task { await listModel?.removeFromOpened(row.session.sessionID) }
-                    } label: {
-                        Label("Close", systemImage: "xmark.circle")
-                    }
-                }
+            .frame(maxWidth: 260)
+            CampusButton(title: "Open session", systemImage: "folder", style: .secondary) {
+                showingHistory = true
             }
+            .frame(maxWidth: 260)
+            Spacer()
         }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func serverSummary(_ server: ServerConnection, listModel: SessionListModel) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(listModel.connected ? palette.color(.ok) : palette.color(.warn))
-                .frame(width: 8, height: 8)
+    private var findSessionButton: some View {
+        Button {
+            showingHistory = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                Text("Find a session")
+                Spacer()
+            }
+            .campusTextStyle(.caption)
+            .foregroundStyle(palette.color(.secondaryText))
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(palette.color(.fieldBackground))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func connectionBar(
+        server: ServerConnection,
+        listModel: SessionListModel
+    ) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "server.rack")
+                .foregroundStyle(palette.color(.secondaryText))
             VStack(alignment: .leading, spacing: 2) {
                 Text(server.name)
-                    .font(.footnote.weight(.medium))
-                Text(server.baseURL)
-                    .font(.caption2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                    .textSelection(.enabled)
+                    .campusTextStyle(.control)
+                    .foregroundStyle(palette.color(.primaryText))
+                Text(listModel.connected ? "Connected" : "Connecting")
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(
+                        listModel.connected ? palette.color(.success) : palette.color(.waiting)
+                    )
             }
             Spacer()
-            Button {
-                showingServers = true
-            } label: {
-                Text("Servers")
-                    .font(.footnote)
+            Text("Pull to refresh")
+                .campusTextStyle(.caption)
+                .foregroundStyle(palette.color(.secondaryText))
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 98)
+        .background(palette.color(.navigationBackground))
+    }
+
+    private func openConsole(_ sessionID: String) {
+        consoleSessionID = sessionID
+        onOpenSession?(sessionID)
+    }
+}
+
+/// Full session history and server-side search. It is a separate page so
+/// returning restores the compact page's opened list and position.
+private struct OpenSessionView: View {
+    @ObservedObject var holder: SessionListModelHolder
+    let onOpen: (String) -> Void
+
+    @Environment(\.skinPalette) private var palette
+    @FocusState private var searchFocused: Bool
+
+    private var model: SessionListModel? { holder.model }
+    private var historyRows: [SessionListModel.Row] {
+        model?.rows.filter { $0.openedAt == nil } ?? []
+    }
+    private var isSearching: Bool {
+        !holder.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Open session")
+                    .campusTextStyle(.sessionTitle)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .padding(.bottom, 28)
+
+                searchField
+                    .padding(.bottom, 34)
+
+                CampusSectionHeader(title: isSearching ? "Search results" : "Recent sessions")
+                    .padding(.bottom, 12)
+
+                if let error = model?.error {
+                    CampusErrorBanner(title: error)
+                        .padding(.bottom, 18)
+                }
+
+                if historyRows.isEmpty && model?.isLoading == false && model?.error == nil {
+                    emptySearchState
+                } else {
+                    VStack(spacing: 2) {
+                        ForEach(historyRows) { row in
+                            SessionEntryRow(row: row, showsStatus: false) {
+                                onOpen(row.session.sessionID)
+                            }
+                        }
+                    }
+                }
+
+                if model?.canLoadMore == true {
+                    CampusButton(title: "Load more", systemImage: "arrow.down", style: .quiet) {
+                        Task { await model?.loadMore() }
+                    }
+                    .padding(.top, 12)
+                }
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 48)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .background(palette.color(.contentBackground).ignoresSafeArea())
+        .navigationTitle("")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(palette.color(.secondaryText))
+            TextField("Search all sessions", text: holder.searchBinding)
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+            if isSearching {
+                Button {
+                    holder.searchBinding.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .campusTextStyle(.body)
+        .foregroundStyle(palette.color(.primaryText))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.color(.fieldBackground))
+        )
+    }
+
+    private var emptySearchState: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Text(isSearching ? "No sessions match “\(holder.search)”." : "No session history yet.")
+                .campusTextStyle(.caption)
+                .foregroundStyle(palette.color(.secondaryText))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+            if isSearching {
+                CampusButton(title: "Clear search", systemImage: "trash", style: .secondary) {
+                    holder.searchBinding.wrappedValue = ""
+                }
             }
         }
     }
 }
 
-/// One session row: title, status badge and the last-input time.
-struct SessionRowView: View {
+/// One entry row shared by the opened list and the history page.
+private struct SessionEntryRow: View {
     let row: SessionListModel.Row
+    let showsStatus: Bool
+    let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        HStack(spacing: 10) {
-            statusDot
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.session.title.isEmpty ? "(untitled)" : row.session.title)
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    if let provider = row.session.defaultProvider {
-                        Text(provider)
-                    } else if let template = row.session.firstTemplateName {
-                        Text(template)
-                    } else {
-                        Text("—")
-                    }
-                    Text("·")
-                    Text(lastInputText)
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "archivebox")
+                    .font(.system(size: 14))
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .frame(width: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.session.title.isEmpty ? "(untitled)" : row.session.title)
+                        .campusTextStyle(.body)
+                        .foregroundStyle(palette.color(.primaryText))
+                        .lineLimit(1)
+                    Text(metadata)
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.secondaryText))
+                        .lineLimit(1)
                 }
-                .font(.caption2)
-                .foregroundStyle(palette.color(.textSecondary))
+                Spacer(minLength: 8)
+                Text(showsStatus ? statusText : historyDate)
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(showsStatus ? statusColor : palette.color(.secondaryText))
             }
-            Spacer()
-            if row.openedAt != nil {
-                Image(systemName: "pin.fill")
-                    .font(.caption2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                    .accessibilityLabel("Opened")
-            }
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 2)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open session \(row.session.title)")
     }
 
-    @ViewBuilder
-    private var statusDot: some View {
-        let status = SessionRowStatus.of(row.session)
-        Circle()
-            .fill(color(of: status))
-            .frame(width: 9, height: 9)
-            .overlay {
-                if status == .waitingHuman {
-                    Circle().stroke(color(of: status), lineWidth: 1).opacity(0.6)
-                }
-            }
-            .accessibilityLabel(accessibility(of: status))
+    private var metadata: String {
+        let provider = sessionProviderLabel(row.session)
+        let directory = workdirShortName(row.session.defaultWorkdir ?? "")
+        return directory.isEmpty ? provider : "\(provider) / \(directory)"
     }
 
-    private func color(of status: SessionRowStatus) -> Color {
-        switch status {
-        case .waitingHuman: return palette.color(.warn)
-        case .running: return palette.color(.info)
-        case .failed: return palette.color(.err)
-        case .idle: return palette.color(.ok)
-        case .noTurns: return palette.color(.textSecondary)
+    private var statusText: String {
+        switch SessionRowStatus.of(row.session) {
+        case .waitingHuman: "Waiting"
+        case .running: "Running"
+        case .failed: "Failed"
+        case .idle: "Completed"
+        case .noTurns: "Ready"
         }
     }
 
-    private func accessibility(of status: SessionRowStatus) -> String {
-        switch status {
-        case .waitingHuman: return "Waiting for you"
-        case .running: return "Running"
-        case .failed: return "Failed"
-        case .idle: return "Idle"
-        case .noTurns: return "No turns yet"
+    private var statusColor: Color {
+        switch SessionRowStatus.of(row.session) {
+        case .waitingHuman: palette.color(.waiting)
+        case .running: palette.color(.activeText)
+        case .failed: palette.color(.failure)
+        case .idle, .noTurns: palette.color(.success)
         }
     }
 
-    private var lastInputText: String {
-        let time = row.session.lastTurnCreatedAt ?? row.session.createdAt
-        // Show the date part only; exact times live in the console.
-        return String(time.prefix(10))
+    private var historyDate: String {
+        let timestamp = row.session.lastTurnCreatedAt ?? row.session.updatedAt
+        guard let date = PodiumTimestamp.parse(timestamp) else { return "" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 }
 
-/// Holds the `SessionListModel` for the home screen across renders, bound
-/// to the active server. A class wrapper keeps `@StateObject` semantics
-/// while the server can change.
-///
-/// The holder owns the binding lifecycle: it follows the manager's own
-/// change notifications (so a server switch rebinds even when no view
-/// re-enters `onAppear`), forwards the list model's change notifications
-/// (so the views see row and error updates), starts plus reloads every
-/// freshly bound model (so a rebound model connects without waiting for a
-/// view-level `.task` that only runs once), and restarts a model the page
-/// stopped on disappearing when the user comes back.
+/// Keeps the session list model alive while compact pages are pushed and
+/// rebinds it when the active server changes.
 @MainActor
 final class SessionListModelHolder: ObservableObject {
     @Published private(set) var model: SessionListModel?
@@ -289,15 +459,12 @@ final class SessionListModelHolder: ObservableObject {
     private var boundServerID: UUID?
     private var managerSubscription: AnyCancellable?
     private var modelSubscription: AnyCancellable?
-    /// Injectable so tests route requests through a mock protocol.
     private let session: URLSession
 
     init(session: URLSession = .shared) {
         self.session = session
     }
 
-    /// The search field binding: writes flow into the list model, which
-    /// debounces and reloads with the server-side `q` filter.
     var searchBinding: Binding<String> {
         Binding(
             get: { self.search },
@@ -310,9 +477,6 @@ final class SessionListModelHolder: ObservableObject {
 
     func bind(manager: ConnectionManager) {
         if managerSubscription == nil {
-            // `objectWillChange` fires before the manager's properties land,
-            // so the callback still reads the previous active server; the
-            // rebind therefore runs on the next tick, after the write.
             managerSubscription = manager.objectWillChange.sink { [weak self, weak manager] _ in
                 guard let self, let manager else { return }
                 DispatchQueue.main.async { [weak self] in
@@ -328,12 +492,13 @@ final class SessionListModelHolder: ObservableObject {
         if model == nil || boundServerID != server.id {
             model?.stop()
             let newModel = SessionListModel(
-                server: server, credential: manager.credential(for: server), session: session
+                server: server,
+                credential: manager.credential(for: server),
+                session: session
             )
             model = newModel
             boundServerID = server.id
-            // Row, error and status updates reach the views through this
-            // forwarding — the model is nested, so SwiftUI alone never sees it.
+            search = ""
             modelSubscription = newModel.objectWillChange.sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
@@ -341,11 +506,6 @@ final class SessionListModelHolder: ObservableObject {
             Task { await newModel.reload() }
             return
         }
-        // Same server as before: make sure the model is live again. The
-        // home page stops its model on disappear, and returning must
-        // restart the subscription — otherwise list changes that happened
-        // while away never show up. `start()` is a no-op when the
-        // subscription is already running; the reload refreshes the rows.
         model?.start()
         Task { await model?.reload() }
     }

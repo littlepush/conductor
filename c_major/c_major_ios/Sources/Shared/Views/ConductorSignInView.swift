@@ -21,6 +21,7 @@ struct ConductorSignInView: View {
     @State private var password: String
     @State private var isBusy = false
     @State private var failureText: String?
+    @Environment(\.skinPalette) private var palette
 
     init(
         account: ConductorAccountStore,
@@ -44,13 +45,17 @@ struct ConductorSignInView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                ConductorBrandRow()
-            }
-            .listRowBackground(Color.clear)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Sign in to Conductor")
+                    .campusTextStyle(.sessionTitle)
+                    .foregroundStyle(palette.color(.primaryText))
+                    .padding(.bottom, 28)
 
-            Section {
+                ConductorBrandRow()
+                    .padding(.bottom, 48)
+
+                VStack(alignment: .leading, spacing: 20) {
                 ConductorLabeledField(label: "Server") {
                     TextField("https://conductor.example.com", text: $server)
                         .keyboardType(.URL)
@@ -69,35 +74,41 @@ struct ConductorSignInView: View {
                     SecureField("Password", text: $password)
                         .textContentType(.password)
                 }
-            }
+                }
 
-            Section {
                 Text("Your account token is stored in the device Keychain.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .padding(.top, 30)
 
-            Section {
                 if let registerURL {
                     Link("No account yet? Create one on the conductor website.", destination: registerURL)
-                        .font(.footnote.weight(.medium))
-                        .tint(.orange)
+                        .campusTextStyle(.control)
+                        .foregroundStyle(palette.color(.activeText))
+                        .padding(.top, 16)
+                } else {
+                    Text("No account yet? Enter the Conductor server to open its account website.")
+                        .campusTextStyle(.control)
+                        .foregroundStyle(palette.color(.activeText))
+                        .padding(.top, 16)
                 }
-            }
 
-            if let failureText {
-                Section {
-                    Label {
-                        Text(failureText)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(.red)
+                if let failureText {
+                    CampusErrorBanner(title: failureText)
+                        .padding(.top, 24)
                 }
             }
+            .frame(maxWidth: 540, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 100)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("Sign in to Conductor")
+        .scrollIndicators(.hidden)
+        .background(palette.color(.contentBackground).ignoresSafeArea())
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .conductorBottomBar(isBusy: isBusy, title: "Sign in") {
             Task { await signIn() }
         }

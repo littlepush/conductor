@@ -143,6 +143,38 @@ final class ConnectionFormViewModelTests: XCTestCase {
         XCTAssertEqual(model.fields, typed, "a failing run keeps the input exactly as typed")
         XCTAssertTrue(manager.servers.isEmpty, "no record is written after a failed test")
         XCTAssertEqual(model.progress, .idle)
+        XCTAssertEqual(model.failedStep, .health)
+    }
+
+    func testUnauthorizedRequestRecordsTheCredentialStepForTheResultList() async {
+        MockURLProtocol.handler = { request in
+            let status: Int
+            let body: String
+            switch request.url?.path {
+            case "/api/health":
+                status = 200
+                body = #"{"status": "ok", "version": "0.1.0", "protocol": 1, "baton_version": "1.0.0"}"#
+            case "/api/opened-sessions":
+                status = 401
+                body = #"{"error":{"code":"unauthorized","message":"invalid credential"}}"#
+            default:
+                throw URLError(.unsupportedURL)
+            }
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, Data(body.utf8))
+        }
+        let model = ConnectionFormViewModel(mode: .create, manager: manager, tester: makeTester())
+        model.fields = makeFields()
+
+        await model.testAndSave()
+
+        XCTAssertEqual(model.progress, .idle)
+        XCTAssertEqual(model.failedStep, .credentials)
+        XCTAssertNotNil(model.failureText)
+        XCTAssertTrue(manager.servers.isEmpty)
     }
 
     func testEditKeepsIdentityAndStoredCredentialWhenBlank() async throws {
