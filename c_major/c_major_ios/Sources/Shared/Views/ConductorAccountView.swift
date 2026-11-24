@@ -10,6 +10,7 @@ import SwiftUI
 struct ConductorAccountView: View {
     @ObservedObject var account: ConductorAccountStore
     @ObservedObject var manager: ConnectionManager
+    let onSignInAgain: () -> Void
 
     @State private var isSigningOut = false
     @State private var failureText: String?
@@ -43,7 +44,11 @@ struct ConductorAccountView: View {
                     .padding(.bottom, 8)
 
                 NavigationLink {
-                    ConductorServicesView(account: account, manager: manager)
+                    ConductorServicesView(
+                        account: account,
+                        manager: manager,
+                        onSignInAgain: onSignInAgain
+                    )
                 } label: {
                     HStack {
                         Text("Your services")

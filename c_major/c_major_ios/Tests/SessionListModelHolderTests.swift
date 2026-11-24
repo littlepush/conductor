@@ -169,5 +169,9 @@ final class SessionListModelHolderTests: XCTestCase {
 
         holder.searchBinding.wrappedValue = "build"
         XCTAssertEqual(holder.model?.searchText, "build", "the search flows into the list model")
+
+        holder.clearSearch()
+        XCTAssertEqual(holder.search, "")
+        XCTAssertEqual(holder.model?.searchText, "", "leaving the search page clears its model query")
     }
 }

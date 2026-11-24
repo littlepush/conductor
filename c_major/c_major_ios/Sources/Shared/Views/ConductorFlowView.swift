@@ -1,25 +1,37 @@
 import SwiftUI
 
-/// Routes the conductor account flow (design §8, N series boards): the
-/// sign-in page while the device has no usable account token, the account
-/// page once signed in. The same destination serves both entry points
-/// (pushed from the connection list, or presented from the first-launch
-/// form), and the swap after signing in — or after the token expired —
-/// happens by state alone.
+/// Routes the conductor account flow (design §8, N series boards): a
+/// device without an account starts at sign-in, while a stored account
+/// keeps its account and service pages available after expiry. The user
+/// can then choose "Sign in again" from the expired service list.
 struct ConductorFlowView: View {
     @ObservedObject var account: ConductorAccountStore
     @ObservedObject var manager: ConnectionManager
     /// Presented as a sheet (first-launch entry), a Done button closes it;
     /// pushed entries navigate back instead.
     var showsDoneButton = false
+    @State private var signInRequested = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Group {
-            if account.needsSignIn {
+            if Self.shouldShowSignIn(
+                accountExists: account.account != nil,
+                isExpired: account.isExpired,
+                signInRequested: signInRequested
+            ) {
                 ConductorSignInView(account: account, manager: manager)
             } else {
-                ConductorAccountView(account: account, manager: manager)
+                ConductorAccountView(
+                    account: account,
+                    manager: manager,
+                    onSignInAgain: { signInRequested = true }
+                )
+            }
+        }
+        .onChange(of: account.isExpired) { _, isExpired in
+            if !isExpired {
+                signInRequested = false
             }
         }
         .toolbar {
@@ -29,6 +41,17 @@ struct ConductorFlowView: View {
                 }
             }
         }
+    }
+
+    /// An expired account stays available so its retained services can be
+    /// shown. The sign-in form replaces it only after the user chooses
+    /// "Sign in again". A device with no account always starts at sign-in.
+    static func shouldShowSignIn(
+        accountExists: Bool,
+        isExpired: Bool,
+        signInRequested: Bool
+    ) -> Bool {
+        !accountExists || (isExpired && signInRequested)
     }
 }
 

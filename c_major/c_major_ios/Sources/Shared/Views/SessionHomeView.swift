@@ -81,7 +81,7 @@ struct SessionHomeView: View {
             }
         }
         .navigationDestination(isPresented: $showingHistory) {
-            OpenSessionView(holder: listModelHolder) { sessionID in
+            OpenSessionView(manager: manager) { sessionID in
                 showingHistory = false
                 DispatchQueue.main.async {
                     openConsole(sessionID)
@@ -101,6 +101,9 @@ struct SessionHomeView: View {
         }
         .onAppear {
             listModelHolder.bind(manager: manager)
+        }
+        .onDisappear {
+            listModelHolder.stop()
         }
     }
 
@@ -268,15 +271,16 @@ struct SessionHomeView: View {
 /// Full session history and server-side search. It is a separate page so
 /// returning restores the compact page's opened list and position.
 private struct OpenSessionView: View {
-    @ObservedObject var holder: SessionListModelHolder
+    @ObservedObject var manager: ConnectionManager
     let onOpen: (String) -> Void
 
+    @StateObject private var holder = SessionListModelHolder()
     @Environment(\.skinPalette) private var palette
     @FocusState private var searchFocused: Bool
 
     private var model: SessionListModel? { holder.model }
     private var historyRows: [SessionListModel.Row] {
-        model?.rows.filter { $0.openedAt == nil } ?? []
+        sessionRowsForOpenPage(model?.rows ?? [], isSearching: isSearching)
     }
     private var isSearching: Bool {
         !holder.search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -331,6 +335,13 @@ private struct OpenSessionView: View {
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbarBackground(palette.color(.contentBackground), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .onAppear {
+            holder.bind(manager: manager)
+        }
+        .onDisappear {
+            holder.clearSearch()
+            holder.stop()
+        }
     }
 
     private var searchField: some View {
@@ -379,6 +390,16 @@ private struct OpenSessionView: View {
             }
         }
     }
+}
+
+/// The recent list excludes sessions already open on the server. Search
+/// results include every server match because the field promises to
+/// search all sessions.
+func sessionRowsForOpenPage(
+    _ rows: [SessionListModel.Row],
+    isSearching: Bool
+) -> [SessionListModel.Row] {
+    isSearching ? rows : rows.filter { $0.openedAt == nil }
 }
 
 /// One entry row shared by the opened list and the history page.
@@ -473,6 +494,15 @@ final class SessionListModelHolder: ObservableObject {
                 self.model?.searchText = newValue
             }
         )
+    }
+
+    func clearSearch() {
+        search = ""
+        model?.searchText = ""
+    }
+
+    func stop() {
+        model?.stop()
     }
 
     func bind(manager: ConnectionManager) {

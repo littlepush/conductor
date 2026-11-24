@@ -10,6 +10,7 @@ import SwiftUI
 struct ConductorServicesView: View {
     @ObservedObject var account: ConductorAccountStore
     @ObservedObject var manager: ConnectionManager
+    let onSignInAgain: () -> Void
 
     /// Starts true so the empty state never flashes before the first load
     /// completes (the task kicks off on appear).
@@ -92,8 +93,9 @@ struct ConductorServicesView: View {
             await refresh()
         }
         .conductorBottomBar(title: account.isExpired ? "Sign in again" : "Done") {
-            // Both actions leave the page; with an expired session the
-            // flow root behind shows the sign-in form (needsSignIn).
+            if account.isExpired {
+                onSignInAgain()
+            }
             dismiss()
         }
     }
