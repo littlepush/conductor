@@ -12,8 +12,10 @@ struct ArtifactsPage: View {
     /// model), so running jobs mark their artifacts "Pending".
     let artifacts: [ArtifactItem]
     let jobStatus: (String) -> String?
+    var showsCloseButton = false
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -35,6 +37,16 @@ struct ArtifactsPage: View {
         .listStyle(.plain)
         .navigationTitle("Artifacts")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar {
+            if showsCloseButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(action: dismiss.callAsFunction) {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close artifact list")
+                }
+            }
+        }
     }
 
     private func row(_ artifact: ArtifactItem) -> some View {
@@ -94,11 +106,13 @@ struct ArtifactPreviewPage: View {
     let sessionID: String
     let turnID: String
     let name: String
+    let showsCloseButton: Bool
 
     @State private var phase: LoadPhase = .loading
     @State private var artifact: ArtifactItem?
 
     @Environment(\.skinPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
 
     private enum LoadPhase: Equatable {
         case loading
@@ -116,13 +130,15 @@ struct ArtifactPreviewPage: View {
         credential: PodiumCredential,
         sessionID: String,
         turnID: String,
-        name: String
+        name: String,
+        showsCloseButton: Bool = false
     ) {
         self.server = server
         self.credential = credential
         self.sessionID = sessionID
         self.turnID = turnID
         self.name = name
+        self.showsCloseButton = showsCloseButton
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         client = PodiumClient(baseURL: base, auth: credential, timeout: 30)
     }
@@ -132,10 +148,19 @@ struct ArtifactPreviewPage: View {
             VStack(alignment: .leading, spacing: 16) {
                 Label("Artifact", systemImage: "cylinder")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.color(.warn))
+                    .foregroundStyle(palette.color(.accent))
                 Text(name)
                     .font(.title2.monospaced().weight(.semibold))
                     .textSelection(.enabled)
+                if let artifact {
+                    HStack(spacing: 12) {
+                        Text("Turn \(displayTurnNumber)")
+                        Text("/")
+                        Text(artifact.jobID)
+                    }
+                    .font(.caption.monospaced())
+                    .foregroundStyle(palette.color(.textSecondary))
+                }
                 content
             }
             .padding(.horizontal)
@@ -144,6 +169,16 @@ struct ArtifactPreviewPage: View {
         }
         .navigationTitle("Artifact preview")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar {
+            if showsCloseButton {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(action: dismiss.callAsFunction) {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("Close artifact preview")
+                }
+            }
+        }
         .task { await load() }
     }
 
@@ -230,6 +265,11 @@ struct ArtifactPreviewPage: View {
         .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private var displayTurnNumber: String {
+        let digits = turnID.suffix(2)
+        return digits.allSatisfy(\.isNumber) ? String(digits) : turnID
+    }
+
     private func load() async {
         phase = .loading
         do {
@@ -259,12 +299,7 @@ struct MarkdownTextBlock: View {
 
     var body: some View {
         Group {
-            if let rendered = try? AttributedString(
-                markdown: text,
-                options: AttributedString.MarkdownParsingOptions(
-                    interpretedSyntax: .inlineOnlyPreservingWhitespace
-                )
-            ) {
+            if let rendered = try? AttributedString(markdown: text) {
                 Text(rendered)
             } else {
                 Text(text)

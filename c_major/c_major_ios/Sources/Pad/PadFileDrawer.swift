@@ -48,7 +48,7 @@ struct PadFileDrawer: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             // Soft scrim (web: scrim-soft); tapping it closes.
-            Color.black.opacity(0.4)
+            Color.black.opacity(0.18)
                 .ignoresSafeArea()
                 .onTapGesture {
                     onClose()
@@ -115,11 +115,18 @@ struct PadFileDrawer: View {
     /// beside it so the browse button hides (design §3.3).
     private var contentColumn: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(contentTarget.request.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.head)
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(contentTarget.request.displayDirectory)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Text(contentTarget.request.displayName)
+                        .font(.title3.monospaced().weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
                 Spacer()
                 Button {
                     onClose()
@@ -131,7 +138,8 @@ struct PadFileDrawer: View {
                 .accessibilityLabel("Close")
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: PadShellMetrics.columnHeaderHeight)
+            .padding(.vertical, 12)
+            .frame(minHeight: 76)
             Divider()
             FileContentView(
                 server: server,

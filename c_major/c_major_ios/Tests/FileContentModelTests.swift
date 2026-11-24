@@ -6,6 +6,12 @@ import XCTest
 /// newly picked file.
 @MainActor
 final class FileContentModelTests: XCTestCase {
+    func testNumberedSourcePreservesBlankAndTrailingLines() {
+        let source = NumberedSourceView(text: "first\n\nthird\n")
+
+        XCTAssertEqual(source.lines, ["first", "", "third", ""])
+    }
+
     override func setUpWithError() throws {
         MockURLProtocol.reset()
     }

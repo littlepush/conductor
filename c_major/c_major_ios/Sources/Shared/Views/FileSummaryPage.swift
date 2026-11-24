@@ -153,12 +153,7 @@ struct MarkdownPreviewView: View {
     var body: some View {
         ScrollView {
             Group {
-                if let rendered = try? AttributedString(
-                    markdown: text,
-                    options: AttributedString.MarkdownParsingOptions(
-                        interpretedSyntax: .inlineOnlyPreservingWhitespace
-                    )
-                ) {
+                if let rendered = try? AttributedString(markdown: text) {
                     Text(rendered)
                 } else {
                     Text(text)

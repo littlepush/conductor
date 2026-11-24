@@ -146,7 +146,8 @@ struct PadShellView: View {
                             artifacts: consoleHolder.model?.artifacts(forTurn: turnID) ?? [],
                             jobStatus: { jobID in
                                 consoleHolder.model?.jobStatus(jobID: jobID, turnID: turnID)
-                            }
+                            },
+                            showsCloseButton: true
                         )
                     case .preview(let turnID, let name):
                         ArtifactPreviewPage(
@@ -154,12 +155,15 @@ struct PadShellView: View {
                             credential: activeCredential,
                             sessionID: selectedSessionID ?? "",
                             turnID: turnID,
-                            name: name
+                            name: name,
+                            showsCloseButton: true
                         )
                     }
                 }
             }
-            .presentationDetents([.large, .medium])
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(16)
         }
         .sheet(isPresented: $showingSessionHistory) {
             NavigationStack {
@@ -474,26 +478,11 @@ struct PadShellView: View {
 
     @ViewBuilder
     private func terminalPanel(server: ServerConnection) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal")
-                Text("Terminal — \(server.name)")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                Button {
-                    showingTerminalPanel = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close the terminal panel")
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 36)
-            Divider()
-            TerminalPage(server: server, credential: manager.credential(for: server))
-        }
+        TerminalPage(
+            server: server,
+            credential: manager.credential(for: server),
+            onClose: { showingTerminalPanel = false }
+        )
         .frame(height: PadShellMetrics.terminalPanelHeight)
         .background(palette.color(.bgElevated))
         .overlay(alignment: .top) {

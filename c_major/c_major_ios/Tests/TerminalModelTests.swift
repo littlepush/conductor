@@ -6,6 +6,12 @@ import XCTest
 /// input stays retryable (review finding: the command must not be lost).
 @MainActor
 final class TerminalModelTests: XCTestCase {
+    func testControlKeyEncodesLettersAndLeavesOtherKeysUnchanged() {
+        XCTAssertEqual(TerminalControlKey.encode("c"), "\u{03}")
+        XCTAssertEqual(TerminalControlKey.encode("Z"), "\u{1A}")
+        XCTAssertEqual(TerminalControlKey.encode("\u{1B}[A"), "\u{1B}[A")
+    }
+
     /// A transport whose send always fails — a connection dropping exactly
     /// at submit time. `receive` delivers one hello frame, then hangs until
     /// cancelled.

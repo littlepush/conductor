@@ -10,23 +10,183 @@ import UIKit
 struct TerminalPage: View {
     let server: ServerConnection
     let credential: PodiumCredential
+    let onClose: (() -> Void)?
 
-    @StateObject private var model: TerminalModel
-    @State private var inputText = ""
-    @State private var sending = false
-    @FocusState private var inputFocused: Bool
+    @StateObject private var workspace: TerminalWorkspaceModel
 
     @Environment(\.skinPalette) private var palette
 
-    init(server: ServerConnection, credential: PodiumCredential) {
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        onClose: (() -> Void)? = nil
+    ) {
         self.server = server
         self.credential = credential
-        _model = StateObject(wrappedValue: TerminalModel(server: server, credential: credential))
+        self.onClose = onClose
+        _workspace = StateObject(
+            wrappedValue: TerminalWorkspaceModel(server: server, credential: credential)
+        )
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            serverBar
+            terminalTabs
+            if let tab = workspace.selectedTab {
+                TerminalSessionView(server: server, tab: tab)
+                    .id(tab.id)
+            } else {
+                ContentUnavailableView {
+                    Label("No terminal is open", systemImage: "terminal")
+                } actions: {
+                    Button("Open terminal") { workspace.openTerminal() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        }
+        .navigationTitle("Terminal")
+        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .task {
+            workspace.openInitialTerminal()
+        }
+        .onDisappear {
+            workspace.closeAll()
+        }
+    }
+
+    private var terminalTabs: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "terminal")
+                .font(.caption.weight(.semibold))
+            Text(server.displayName)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+            ForEach(workspace.tabs) { tab in
+                Button {
+                    workspace.select(tab.id)
+                } label: {
+                    Text(tab.title)
+                        .font(.caption.monospaced())
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(
+                            workspace.selectedID == tab.id ? palette.color(.selectedBackground) : .clear,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+            Button {
+                workspace.openTerminal()
+            } label: {
+                Image(systemName: "plus")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Open another terminal")
+            Spacer()
+            if let selectedID = workspace.selectedID {
+                Button {
+                    if let onClose {
+                        onClose()
+                    } else {
+                        workspace.close(selectedID)
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(onClose == nil ? "Close the selected terminal" : "Close the terminal panel")
+            }
+        }
+        .padding(.horizontal, 12)
+        .background(palette.color(.bgPanel))
+    }
+}
+
+/// Owns the terminal tabs for one visible terminal page. Each tab has its
+/// own connection and output buffer, so opening a second shell does not
+/// replace or disconnect the first one.
+@MainActor
+final class TerminalWorkspaceModel: ObservableObject {
+    final class Tab: ObservableObject, Identifiable {
+        let id: UUID
+        let title: String
+        let model: TerminalModel
+        @Published var inputText = ""
+
+        init(id: UUID, title: String, model: TerminalModel) {
+            self.id = id
+            self.title = title
+            self.model = model
+        }
+    }
+
+    @Published private(set) var tabs: [Tab] = []
+    @Published private(set) var selectedID: UUID?
+
+    private let server: ServerConnection
+    private let credential: PodiumCredential
+    private var nextNumber = 1
+
+    init(server: ServerConnection, credential: PodiumCredential) {
+        self.server = server
+        self.credential = credential
+    }
+
+    var selectedTab: Tab? {
+        tabs.first(where: { $0.id == selectedID })
+    }
+
+    func openInitialTerminal() {
+        guard tabs.isEmpty else { return }
+        openTerminal()
+    }
+
+    func openTerminal() {
+        let model = TerminalModel(server: server, credential: credential)
+        let tab = Tab(id: UUID(), title: "sh \(nextNumber)", model: model)
+        nextNumber += 1
+        tabs.append(tab)
+        selectedID = tab.id
+        model.open()
+    }
+
+    func select(_ id: UUID) {
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        selectedID = id
+    }
+
+    func close(_ id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        tabs[index].model.close()
+        tabs.remove(at: index)
+        if selectedID == id {
+            selectedID = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id
+        }
+    }
+
+    func closeAll() {
+        tabs.forEach { $0.model.close() }
+        tabs.removeAll()
+        selectedID = nil
+    }
+}
+
+private struct TerminalSessionView: View {
+    let server: ServerConnection
+    @ObservedObject var tab: TerminalWorkspaceModel.Tab
+
+    @State private var sending = false
+    @State private var controlEnabled = false
+    @FocusState private var inputFocused: Bool
+
+    @Environment(\.skinPalette) private var palette
+
+    private var model: TerminalModel { tab.model }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            identityBar
             switch model.phase {
             case .connecting:
                 VStack(spacing: 10) {
@@ -37,12 +197,6 @@ struct TerminalPage: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed, .ended, .live:
-                // Everything but the handshake keeps the output on screen:
-                // an exit line explains a clean end (design plate 28), a
-                // failure keeps its explanation above the reopen action —
-                // what was shown is never hidden (design §3: failures keep
-                // displayed content), and reopening always starts a fresh
-                // PTY.
                 TerminalOutputView(
                     attributed: model.attributedOutput,
                     revision: model.outputRevision,
@@ -52,22 +206,13 @@ struct TerminalPage: View {
                     }
                 )
                 .overlay(alignment: .bottom) {
-                    if !isLive {
-                        reopenOverlay
-                    }
+                    if !isLive { reopenOverlay }
                 }
                 if isLive {
                     inputBar
+                    terminalKeys
                 }
             }
-        }
-        .navigationTitle("Terminal")
-        .navigationBarTitleDisplayModeOnPhone(.inline)
-        .task {
-            model.open()
-        }
-        .onDisappear {
-            model.close()
         }
     }
 
@@ -76,9 +221,24 @@ struct TerminalPage: View {
         return false
     }
 
-    /// The exited/dropped session's way back (design: every connection is a
-    /// new terminal — reopening starts a fresh one), with the failure
-    /// explanation kept visible above it.
+    private var identityBar: some View {
+        HStack(spacing: 10) {
+            Text("local")
+            Text("/")
+            if case .live(let pid) = model.phase, let pid {
+                Text("PTY \(pid)")
+            } else {
+                Text("PTY —")
+            }
+            Spacer()
+        }
+        .font(.caption2.monospaced())
+        .foregroundStyle(palette.color(.textSecondary))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(palette.color(.bgPanel))
+    }
+
     private var reopenOverlay: some View {
         VStack(alignment: .leading, spacing: 8) {
             if case .failed(let message) = model.phase {
@@ -99,39 +259,10 @@ struct TerminalPage: View {
                     .padding(.vertical, 10)
                     .background(.thinMaterial, in: Capsule())
             }
-            .accessibilityLabel("Open a new terminal")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 12)
-        .padding(.bottom, 12)
+        .padding(12)
     }
 
-    /// The server identity stays visible for the whole session — the design
-    /// requires that terminal operations visibly act on the selected server.
-    private var serverBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "terminal")
-                .font(.footnote.weight(.semibold))
-            Text(server.displayName)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            if case .live(let pid) = model.phase, let pid {
-                Text("PTY \(pid)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(palette.color(.textSecondary))
-            }
-            Spacer()
-        }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(palette.color(.bgPanel))
-    }
-
-    /// The input line: text field plus send; return sends, so multi-line
-    /// input rides through paste. A failed delivery keeps the text in the
-    /// field and explains the failure right above it — the command is
-    /// retryable (review finding: a send dropped at submit time must not
-    /// silently lose the input).
     private var inputBar: some View {
         VStack(spacing: 6) {
             if let error = model.sendError {
@@ -142,7 +273,7 @@ struct TerminalPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 8) {
-                TextField("Command", text: $inputText)
+                TextField("Command", text: $tab.inputText)
                     .textFieldStyle(.plain)
                     .font(.system(.footnote, design: .monospaced))
                     .autocorrectionDisabled()
@@ -157,7 +288,7 @@ struct TerminalPage: View {
                 } label: {
                     Image(systemName: "return")
                 }
-                .disabled(inputText.isEmpty || sending)
+                .disabled(tab.inputText.isEmpty || sending)
                 .accessibilityLabel("Send the command")
             }
         }
@@ -166,8 +297,48 @@ struct TerminalPage: View {
         .background(palette.color(.bgPanel))
     }
 
+    private var terminalKeys: some View {
+        HStack(spacing: 4) {
+            keyButton("esc", text: "\u{1B}")
+            keyButton("tab", text: "\t")
+            Button {
+                controlEnabled.toggle()
+            } label: {
+                Text("ctrl")
+                    .font(.caption.monospaced())
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .background(
+                        controlEnabled ? palette.color(.selectedBackground) : .clear,
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+            keyButton("`", text: "`")
+            keyButton("↑", text: "\u{1B}[A")
+            keyButton("↓", text: "\u{1B}[B")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func keyButton(_ label: String, text: String) -> some View {
+        Button {
+            let value = controlEnabled ? TerminalControlKey.encode(text) : text
+            controlEnabled = false
+            Task { _ = await model.send(value) }
+        } label: {
+            Text(label)
+                .font(.caption.monospaced())
+                .frame(maxWidth: .infinity, minHeight: 32)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func submit() {
-        let text = inputText
+        let text = tab.inputText
         guard !text.isEmpty, !sending else { return }
         sending = true
         Task {
@@ -177,8 +348,16 @@ struct TerminalPage: View {
             // Clear exactly what was sent. The field stays editable while
             // the send is in flight, so text typed meanwhile must survive
             // (review finding: an unconditional clear wipes it).
-            inputText = TerminalInput.remainingAfterSend(current: inputText, sent: text)
+            tab.inputText = TerminalInput.remainingAfterSend(current: tab.inputText, sent: text)
         }
+    }
+}
+
+enum TerminalControlKey {
+    static func encode(_ text: String) -> String {
+        guard let scalar = text.lowercased().unicodeScalars.first,
+              scalar.value >= 97, scalar.value <= 122 else { return text }
+        return String(UnicodeScalar(scalar.value - 96)!)
     }
 }
 

@@ -29,15 +29,38 @@ struct WebOverlayView: View {
     @ObservedObject var store: WebPageStore
 
     var body: some View {
-        ZStack {
-            if store.isCollapsed, store.activePage != nil {
-                collapsedOverlay
-            } else if let page = store.activePage {
-                WebPageContainer(store: store, page: page)
-                    .transition(.opacity)
+        GeometryReader { geometry in
+            ZStack {
+                if store.isCollapsed, store.activePage != nil {
+                    collapsedOverlay
+                } else if let page = store.activePage {
+                    expandedOverlay(page: page, size: geometry.size)
+                        .transition(.opacity)
+                }
             }
         }
         .animation(.easeInOut(duration: 0.18), value: store.isCollapsed)
+        .animation(.easeInOut(duration: 0.2), value: store.isFullScreen)
+    }
+
+    private func expandedOverlay(page: WebPageState, size: CGSize) -> some View {
+        let paired = WebReaderLayout.usesPairedLayout(
+            width: size.width,
+            fullScreen: store.isFullScreen
+        )
+        let width = WebReaderLayout.readerWidth(
+            totalWidth: size.width,
+            fullScreen: store.isFullScreen
+        )
+        return HStack(spacing: 0) {
+            if paired {
+                Spacer(minLength: 0)
+                    .allowsHitTesting(false)
+            }
+            WebPageContainer(store: store, page: page, showsExpandAction: paired || store.isFullScreen)
+                .frame(width: width)
+                .shadow(color: .black.opacity(paired ? 0.12 : 0), radius: 12, x: -3)
+        }
     }
 
     /// The full-screen geometry reader that hosts the floating button.
@@ -88,6 +111,7 @@ struct WebOverlayView: View {
 struct WebPageContainer: View {
     let store: WebPageStore
     let page: WebPageState
+    let showsExpandAction: Bool
 
     @State private var showingSwitcher = false
 
@@ -104,6 +128,7 @@ struct WebPageContainer: View {
             } else {
                 PooledWebView(store: store, pageID: page.id)
             }
+            bottomBar
         }
         // The background must reach into the safe-area insets, or the
         // underlying app's bars peek out above and below the container.
@@ -114,38 +139,85 @@ struct WebPageContainer: View {
     }
 
     private var titleBar: some View {
-        HStack(spacing: 4) {
-            Button {
-                showingSwitcher = true
-            } label: {
-                Image(systemName: "square.on.square")
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Switch between web pages")
-
-            Text(page.displayTitle)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel("Web page \(page.displayTitle)")
-
-            Button {
-                store.collapse()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Collapse the page to a floating button")
-
+        HStack(spacing: 8) {
             Button {
                 store.close(id: page.id)
             } label: {
                 Image(systemName: "xmark")
                     .frame(width: 44, height: 44)
+                    .background(.thinMaterial, in: Circle())
             }
             .accessibilityLabel("Close the page")
+
+            Image(systemName: "lock.fill")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(page.url.host ?? page.displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                if page.displayTitle != page.url.host {
+                    Text(page.displayTitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            if showsExpandAction {
+                Button {
+                    store.toggleFullScreen()
+                } label: {
+                    Image(systemName: store.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(store.isFullScreen ? "Show beside the session" : "Fill the window")
+            }
+
+            Button {
+                store.collapse()
+            } label: {
+                Label("Minimize", systemImage: "rectangle.bottomthird.inset.filled")
+                    .font(.caption.weight(.medium))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Collapse the page to a floating button")
         }
         .padding(.horizontal, 8)
+        .background(.regularMaterial)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 14) {
+            Button(action: store.goBack) {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .disabled(!page.canGoBack)
+            .accessibilityLabel("Go back")
+            Button(action: store.goForward) {
+                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+            }
+            .disabled(!page.canGoForward)
+            .accessibilityLabel("Go forward")
+            Spacer()
+            Button {
+                showingSwitcher = true
+            } label: {
+                Label("\(store.pages.count) web page\(store.pages.count == 1 ? "" : "s")", systemImage: "square.on.square")
+                    .font(.caption)
+                    .frame(minHeight: 44)
+            }
+            Spacer()
+            Button(action: store.reloadActive) {
+                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Reload the page")
+        }
+        .padding(.horizontal, 8)
+        .background(.regularMaterial)
     }
 
     private func errorView(_ message: String) -> some View {

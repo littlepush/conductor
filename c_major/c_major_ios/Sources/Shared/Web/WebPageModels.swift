@@ -32,11 +32,33 @@ struct WebPageState: Identifiable, Equatable {
     var errorMessage: String? = nil
     /// Bumped on retry; the representable reloads when it sees a new value.
     var reloadToken: Int = 0
+    /// Navigation availability reported by the pooled web view. Keeping it
+    /// with the page makes the bottom toolbar update when pages switch.
+    var canGoBack = false
+    var canGoForward = false
 
     /// The label the page switcher and the title bar show.
     var displayTitle: String {
         if let title, !title.isEmpty { return title }
         return url.host ?? url.absoluteString
+    }
+}
+
+/// Responsive layout for the web reader. Regular iPad windows keep the
+/// session visible beside the page; compact windows and an explicitly
+/// expanded page use the full available width.
+enum WebReaderLayout {
+    static let pairedMinimumWidth: CGFloat = 900
+
+    static func usesPairedLayout(width: CGFloat, fullScreen: Bool) -> Bool {
+        width >= pairedMinimumWidth && !fullScreen
+    }
+
+    static func readerWidth(totalWidth: CGFloat, fullScreen: Bool) -> CGFloat {
+        guard usesPairedLayout(width: totalWidth, fullScreen: fullScreen) else {
+            return totalWidth
+        }
+        return max(520, totalWidth * 0.5)
     }
 }
 

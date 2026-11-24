@@ -67,12 +67,22 @@ struct FileContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            content
-        }
-        .safeAreaInset(edge: .bottom) {
-            if !model.supportedModes.isEmpty {
-                modeSwitch
+            if !model.isDirectoryTarget, usesPushedLayout {
+                Text(model.request.displayDirectory)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if usesPushedLayout, model.supportedModes.count > 1 {
+                modeSwitch
+            } else if !usesPushedLayout, !model.isDirectoryTarget {
+                drawerControls
+            }
+            content
         }
         .navigationTitle(model.request.displayName)
         .navigationBarTitleDisplayModeOnPhone(.inline)
@@ -91,6 +101,15 @@ struct FileContentView: View {
                         .accessibilityLabel("Browse files")
                     }
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    startDownload()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .disabled(download.isBusy || model.isDirectoryTarget)
+                .accessibilityLabel("Download and share the file")
             }
         }
         .task(id: request) {
@@ -234,13 +253,7 @@ struct FileContentView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        Text(content.content ?? "")
-                            .font(.system(.footnote, design: .monospaced))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .padding()
-                    }
+                    NumberedSourceView(text: content.content ?? "")
                     if content.truncated {
                         Label("The file is longer than the preview limit (2 MiB). Download for the full content.", systemImage: "scissors")
                             .font(.caption)
@@ -299,9 +312,43 @@ struct FileContentView: View {
             }
         }
         .pickerStyle(.segmented)
-        .padding(.horizontal)
+        .frame(maxWidth: 360)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.color(.contentBackground))
+    }
+
+    private var drawerControls: some View {
+        HStack(spacing: 12) {
+            if model.supportedModes.count > 1 {
+                Picker("View", selection: $model.mode) {
+                    ForEach(model.supportedModes, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 230)
+            }
+            Spacer()
+            Button {
+                startDownload()
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(download.isBusy)
+            .accessibilityLabel("Download and share the file")
+        }
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(palette.color(.bgPanel))
+        .background(palette.color(.contentBackground))
+    }
+
+    private var usesPushedLayout: Bool {
+        if case .push = browseButtonStyle { return true }
+        return false
     }
 
     /// The download controls: progress while running, cancel while running,
@@ -309,41 +356,37 @@ struct FileContentView: View {
     /// above the bar; the original page and the retry stay available.
     @ViewBuilder
     private var downloadBar: some View {
-        VStack(spacing: 6) {
-            if case .failed(let message) = download.phase {
+        switch download.phase {
+        case .idle, .finished:
+            EmptyView()
+        case .failed(let message):
+            VStack(spacing: 6) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(palette.color(.err))
                     .lineLimit(2)
-            }
-            HStack(spacing: 12) {
-                switch download.phase {
-                case .downloading(let fraction):
-                    ProgressView(value: min(max(fraction, 0), 1))
-                    Button("Cancel") {
-                        download.cancel()
-                    }
-                    .font(.subheadline)
-                default:
-                    if download.isBusy {
-                        ProgressView()
-                    } else {
-                        Button {
-                            startDownload()
-                        } label: {
-                            Label("Download", systemImage: "square.and.arrow.down")
-                                .font(.subheadline.weight(.medium))
-                        }
-                        .buttonStyle(.bordered)
-                    }
+                Button("Retry") {
+                    startDownload()
                 }
+                .buttonStyle(.bordered)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+        case .downloading(let fraction):
+            HStack(spacing: 12) {
+                ProgressView(value: min(max(fraction, 0), 1))
+                Button("Cancel") { download.cancel() }
+                    .font(.subheadline)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal)
-        .padding(.bottom, 8)
     }
 
     private func startDownload() {
@@ -351,6 +394,45 @@ struct FileContentView: View {
             return
         }
         download.start(request: request, fallbackName: model.request.displayName)
+    }
+}
+
+/// Monospaced source with a stable line-number column. The text scrolls in
+/// both directions as one unit, so numbers and source never drift apart.
+struct NumberedSourceView: View {
+    let text: String
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        ScrollView([.horizontal, .vertical]) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("\(index + 1)")
+                            .foregroundStyle(palette.color(.textDim))
+                            .frame(minWidth: numberWidth, alignment: .trailing)
+                        Text(line.isEmpty ? " " : line)
+                            .foregroundStyle(palette.color(.textPrimary))
+                            .textSelection(.enabled)
+                    }
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .frame(minHeight: 26, alignment: .leading)
+                }
+            }
+            .padding(16)
+        }
+        .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+    }
+
+    var lines: [String] {
+        text.components(separatedBy: "\n")
+    }
+
+    private var numberWidth: CGFloat {
+        CGFloat(max(2, String(lines.count).count) * 8)
     }
 }
 

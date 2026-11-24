@@ -29,6 +29,19 @@ struct FileRequest: Equatable, Hashable {
         }
     }
 
+    /// The compact path shown above the file name. It is relative to the
+    /// browsing root when possible, matching the file tree beside it.
+    var displayDirectory: String {
+        let directory = (relativePath as NSString).deletingLastPathComponent
+        if !directory.isEmpty, directory != "." { return directory }
+        switch source {
+        case .workdir(_, let root):
+            return FileTargets.basename(root)
+        case .attachment:
+            return "Attachments"
+        }
+    }
+
     /// Builds the request for an absolute server path, splitting it against
     /// the turn workdir per api.md §13.4: inside → session endpoints,
     /// outside → the file's own directory as a workdir root.

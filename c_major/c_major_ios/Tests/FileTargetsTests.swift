@@ -5,6 +5,22 @@ import XCTest
 /// blocklist filter, the markdown-link parsing and the root splitting
 /// (api.md §13.4; the same rules as the web's `lib/filePaths.ts`).
 final class FileTargetsTests: XCTestCase {
+    func testFileRequestShowsACompactDirectory() {
+        let nested = FileRequest(
+            source: .workdir(sessionID: "s1", root: "/work/project"),
+            relativePath: "src/payment/core.py",
+            displayName: "core.py"
+        )
+        let rootFile = FileRequest(
+            source: .workdir(sessionID: "s1", root: "/work/project"),
+            relativePath: "README.md",
+            displayName: "README.md"
+        )
+
+        XCTAssertEqual(nested.displayDirectory, "src/payment")
+        XCTAssertEqual(rootFile.displayDirectory, "project")
+    }
+
     // MARK: - Plausibility filter
 
     func testAcceptsOrdinaryAbsolutePaths() {

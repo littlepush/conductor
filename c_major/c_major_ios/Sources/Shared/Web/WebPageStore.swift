@@ -20,6 +20,7 @@ enum WebPageEvent {
     case committed(url: URL?, title: String?)
     case finished(title: String?)
     case failed(message: String)
+    case navigationState(canGoBack: Bool, canGoForward: Bool)
 }
 
 /// One pooled `WKWebView` entry: the instance plus the delegate object
@@ -76,10 +77,12 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         store?.handleEvent(.committed(url: webView.url, title: webView.title), pageID: pageID)
+        reportNavigationState(webView)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         store?.handleEvent(.finished(title: webView.title), pageID: pageID)
+        reportNavigationState(webView)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -101,6 +104,13 @@ final class WebPageEventBridge: NSObject, WKNavigationDelegate, WKUIDelegate {
             && (error as NSError).domain == NSURLErrorDomain
         if isCancelled { return }
         store?.handleEvent(.failed(message: error.localizedDescription), pageID: pageID)
+    }
+
+    private func reportNavigationState(_ webView: WKWebView) {
+        store?.handleEvent(
+            .navigationState(canGoBack: webView.canGoBack, canGoForward: webView.canGoForward),
+            pageID: pageID
+        )
     }
 
     /// A new-window request (`target="_blank"`) is a new link: it gets
@@ -144,6 +154,9 @@ final class WebPageStore: ObservableObject {
     /// True when the container is hidden and only the floating button
     /// shows. The active page stays set so restore reopens it.
     @Published var isCollapsed = false
+    /// Regular-width readers open beside the app by default. This flag is
+    /// set only when the user asks the reader to fill the window.
+    @Published var isFullScreen = false
     /// The floating button's center in window coordinates; nil until the
     /// overlay places it the first time.
     @Published var floatingButtonPoint: CGPoint? = nil
@@ -189,6 +202,7 @@ final class WebPageStore: ObservableObject {
             activePageID = pages.last?.id
             if activePageID == nil {
                 isCollapsed = false
+                isFullScreen = false
             }
         }
     }
@@ -207,6 +221,30 @@ final class WebPageStore: ObservableObject {
     func expand() {
         guard activePageID != nil else { return }
         isCollapsed = false
+    }
+
+    func toggleFullScreen() {
+        guard activePageID != nil else { return }
+        isFullScreen.toggle()
+    }
+
+    func goBack() {
+        guard let id = activePageID, let webView = pool[id]?.webView, webView.canGoBack else { return }
+        webView.goBack()
+    }
+
+    func goForward() {
+        guard let id = activePageID, let webView = pool[id]?.webView, webView.canGoForward else { return }
+        webView.goForward()
+    }
+
+    func reloadActive() {
+        guard let id = activePageID else { return }
+        if let webView = pool[id]?.webView {
+            webView.reload()
+        } else {
+            retryActive()
+        }
     }
 
     /// Retries the active page's failed navigation: clears the error and
@@ -342,6 +380,9 @@ final class WebPageStore: ObservableObject {
         case .failed(let message):
             pages[index].isLoading = false
             pages[index].errorMessage = message
+        case .navigationState(let canGoBack, let canGoForward):
+            pages[index].canGoBack = canGoBack
+            pages[index].canGoForward = canGoForward
         }
     }
 

@@ -12,6 +12,14 @@ final class WebPageStoreTests: XCTestCase {
     private let aURL = URL(string: "https://example.org/a")!
     private let bURL = URL(string: "https://example.org/b")!
 
+    func testRegularWidthUsesPairedReaderUntilExpanded() {
+        XCTAssertTrue(WebReaderLayout.usesPairedLayout(width: 1194, fullScreen: false))
+        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 1194, fullScreen: false), 597)
+        XCTAssertFalse(WebReaderLayout.usesPairedLayout(width: 1194, fullScreen: true))
+        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 1194, fullScreen: true), 1194)
+        XCTAssertEqual(WebReaderLayout.readerWidth(totalWidth: 600, fullScreen: false), 600)
+    }
+
     // MARK: - Opening
 
     func testOpenCreatesPageActivatesAndExpands() {
@@ -22,6 +30,29 @@ final class WebPageStoreTests: XCTestCase {
         XCTAssertEqual(store.pages[0].url, aURL)
         XCTAssertEqual(store.activePageID, store.pages[0].id)
         XCTAssertFalse(store.isCollapsed)
+    }
+
+    func testFullScreenChoiceTogglesOnlyWhileAPageIsOpen() {
+        let store = WebPageStore()
+        store.toggleFullScreen()
+        XCTAssertFalse(store.isFullScreen)
+
+        store.open(url: aURL)
+        store.toggleFullScreen()
+        XCTAssertTrue(store.isFullScreen)
+        store.toggleFullScreen()
+        XCTAssertFalse(store.isFullScreen)
+    }
+
+    func testNavigationStateBelongsToEachPage() {
+        let store = WebPageStore()
+        store.open(url: aURL)
+        let id = store.pages[0].id
+
+        store.handleEvent(.navigationState(canGoBack: true, canGoForward: false), pageID: id)
+
+        XCTAssertTrue(store.pages[0].canGoBack)
+        XCTAssertFalse(store.pages[0].canGoForward)
     }
 
     func testSecondLinkAppendsAndActivatesWithoutReplacingTheFirst() {
@@ -64,12 +95,14 @@ final class WebPageStoreTests: XCTestCase {
     func testClosingTheLastPageLeavesNoActivePageOrButton() {
         let store = WebPageStore()
         store.open(url: aURL)
+        store.toggleFullScreen()
         let aID = store.pages[0].id
 
         store.close(id: aID)
         XCTAssertTrue(store.pages.isEmpty)
         XCTAssertNil(store.activePageID)
         XCTAssertFalse(store.isCollapsed, "no pages means no floating button either")
+        XCTAssertFalse(store.isFullScreen, "a later page must return to the default reader width")
     }
 
     func testClosingAnInactivePageKeepsTheActiveOne() {
