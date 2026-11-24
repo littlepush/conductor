@@ -20,6 +20,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `screens/` | 36 张定稿图（390×844，规范图两张为 1560 宽） |
+| [`screens/campus/`](screens/campus/README.md) | 校园风原生 iPhone 与 iPad 设计稿，含页面、组件和交互状态，共 568 张；清单可按画板名查图 |
 | `native/` | 原生 iPhone 客户端（c_major_ios）新增画板的定稿图（N 开头，402×874） |
 
 ## 令牌与规范
