@@ -559,15 +559,26 @@ npm run visual:self
 
 ## Mobile 前端（/m 路由树）
 
-设计稿：`designs/mobile/`（36 张定稿图 + 清单）；规划：`.opencode/plans/mobile-frontend-plan.md`（工作区）。要点：同一工程双路由树（web 原地不动，mobile 走 `#/m/*`，入口按 UA 自动分流，`conductor.platformPref` 存手动偏好）；store 与数据层单源共享，仅外壳分层（`src/mobile/`）；执行台消息流 / TURN/FILES / 文件查看 / 终端 / 设置详情 / StepInspector 直接复用 web 组件。mobile 视觉基线：定稿图先跑 `node visual/prepare-mobile-benchmarks.mjs` 裁掉 iOS 系统区（顶 44 / 底 60），再 `npm run visual`（视口 390×740）；定稿图重导出后需重跑裁剪脚本。已入库目标：M2.14（HOME，偏差线 15.9%）、M3.4（纵向流水线，偏差线 6.2%），依据见 `visual/manifest.mjs` 注释。
+早期移动 Web 实现参考的 36 张 M 系列图片已经过期并从
+`designs/mobile/` 删除。`visual/mobile-benchmarks/` 仍保留 34 张当时生成的
+历史裁剪图；视觉检查当前只读取 M2.14（HOME）和 M3.4（模板编辑器）两张，
+相应允许差异分别为 15.9% 和 6.2%。这两个用例只检查已有移动 Web 页面没有
+发生意外变化，不代表当前原生 iPhone 或 iPad 设计，也不得用于新的像素调整。
+旧图片的生成脚本已经删除，历史裁剪图不再从 `designs/mobile/` 重新生成。
 
-### Mobile 遗留项（M0-M7 收尾时在案）
+移动 Web 与桌面 Web 位于同一工程：mobile 使用 `#/m/*` 路由，入口按 UA 自动
+选择，`conductor.platformPref` 保存手动选择；store 与数据访问共用，页面外层
+位于 `src/mobile/`；消息列表、TURN/FILES、文件查看、终端、设置详情和
+StepInspector 复用 Web 组件。原规划仍见
+`.opencode/plans/mobile-frontend-plan.md`。
+
+### Mobile 遗留项
 
 - 🎙 语音输入：按钮占位，录音转写链路待接 web 同款实现；
 - 模板级设置抽屉（六组字段）：复用 web TemplateSettingsDrawer 待接入画布页；
 - 画布双指平移手势（pinch 缩放已实现）；HOME 顶栏 >_ 终端入口；
-- 密度分 key（`conductor.density.mobile`，设计稿 M3.1 定稿）：mobile 布局当前不依赖 `--row-height`，待真正需要时再拆；
-- 像素精调：M2.14 偏差清单①②（字号口径 / 在途圆点口径）与更多页面进 visual 矩阵。
+- 密度使用独立键 `conductor.density.mobile`；mobile 布局当前不依赖 `--row-height`，需要时再单独处理；
+- M2.14 的已知字号和状态点差异仅保留为历史回归记录；新的视觉调整必须先取得当前设计稿。
 
 
 ## StepResponse Consume（Issue #183）

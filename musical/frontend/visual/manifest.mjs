@@ -809,9 +809,9 @@ export const TARGETS = [
     // bounds. The 4.41% limit stays within the allowed 1pp margin.
     budget: 0.0441,
   },
-  // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
-  // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），
-  // 基准 = visual/mobile-benchmarks/ 的裁剪版 ----------
+  // Retained mobile Web regression snapshots. The obsolete source images and
+  // their crop script were removed; these checked-in 390 x 740 snapshots are
+  // not design sources and must not be regenerated from designs/mobile.
   {
     name: "M2.14",
     kind: "page",
@@ -820,12 +820,11 @@ export const TARGETS = [
     viewport: { width: 390, height: 740 },
     benchmark: "musical/frontend/visual/mobile-benchmarks/M2.14-session-list.png",
     budget: 0.01,
-    // 偏差清单（M1 首轮定标，2026-11-05）：实测 15.36%，冻结偏差线 15.9%（+0.5pp 余量）。
-    // 构成：① 条目字号口径——定稿图条目标题/副行视觉度量约 14/11px，实现取字阶表
-    // 11.5/8.5px（令牌不允许另起新值），字形宽度系统性差；② 在途圆点取 web
-    // sessionDot 口径（running = warn 橙）vs 定稿图画绿色；③ 底部包围盒差 73px
-    // ——条目行高累计短于定稿（同字号口径），列表收尾偏高，M7 走查统一精调。
-    // 上调须走新的偏差清单，不得直接改数值。
+    // Historical calibration from 2026-11-05 measured 15.36%; the 15.9%
+    // allowance includes 0.5 percentage points. Known differences are text
+    // sizing, the running status color, and a 73 px bottom-bound difference.
+    // Keep this case for regression checks only; new UI work needs a current
+    // approved design instead of changing this allowance.
     deviation: 0.159,
     bboxTolerance: 80,
   },
@@ -837,10 +836,10 @@ export const TARGETS = [
     viewport: { width: 390, height: 740 },
     benchmark: "musical/frontend/visual/mobile-benchmarks/M3.4-template-editor.png",
     budget: 0.01,
-    // 偏差清单（M7 首轮定标，2026-11-05）：实测 5.695%，冻结偏差线 6.2%
-    //（+0.5pp 余量）。纵向流水线为 mobile 专属实现（拓扑序渲染 + 条件
-    // 胶囊），与自由画布定稿图是语义对应而非逐像素对应：节点卡布局/
-    // 间距按 mobile 字阶实现，定稿图的画布网格底与自由坐标不适用。
+    // Historical calibration from 2026-11-05 measured 5.695%; the 6.2%
+    // allowance includes 0.5 percentage points. The mobile flow uses ordered
+    // cards rather than the former free-position canvas. Keep this case for
+    // regression checks only; new UI work needs a current approved design.
     deviation: 0.062,
     bboxTolerance: 80,
   },
