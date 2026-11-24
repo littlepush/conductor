@@ -97,6 +97,9 @@ struct HumanRequestSheet: View {
     @State private var selections: [Set<String>]
     /// Free-text per question (and the single-question answer text).
     @State private var texts: [String]
+    /// The answer page shows one question at a time. Moving backward and
+    /// forward keeps the entries for every question in these state arrays.
+    @State private var currentQuestionIndex = 0
     /// True while a submit or decline request is in flight; the buttons
     /// lock so one tap sends one request.
     @State private var isSubmitting = false
@@ -126,60 +129,80 @@ struct HumanRequestSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if request.isMultiQuestion {
-                    ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
-                        Section {
-                            questionContent(question, index: index)
-                        } header: {
-                            Text(question.header.isEmpty ? "Question \(index + 1)" : question.header)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if request.isMultiQuestion {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Question \(currentQuestionIndex + 1) of \(questions.count)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.color(.accent))
+                            if !currentQuestion.header.isEmpty {
+                                Text(currentQuestion.header)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(palette.color(.textSecondary))
+                            }
                         }
                     }
-                } else {
-                    Section {
-                        questionContent(singleQuestion, index: 0)
-                    } header: {
-                        Text(request.title.isEmpty ? "Question" : request.title)
-                    } footer: {
-                        if !request.description.isEmpty {
-                            Text(request.description)
-                        }
-                    }
-                }
-                if let submitError {
-                    Section {
+
+                    questionContent(currentQuestion, index: currentQuestionIndex)
+
+                    if let submitError {
                         Label(submitError, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(palette.color(.err))
                     }
                 }
-                if request.kind == "question" {
-                    Section {
-                        Button(role: .destructive) {
-                            Task { await decline() }
-                        } label: {
-                            Label("Decline — continue with the recommended answer", systemImage: "hand.raised")
-                        }
-                        .disabled(isSubmitting)
-                    } footer: {
-                        Text("Declining tells the agent to proceed with its recommended answer.")
-                    }
-                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 20)
             }
             .navigationTitle("Human request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Submit") {
-                        Task { await submit() }
-                    }
-                    .disabled(isSubmitting || !isComplete)
+                    Button("Close") { dismiss() }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                answerActions
+            }
         }
+    }
+
+    private var answerActions: some View {
+        HStack(spacing: 12) {
+            if request.kind == "question" {
+                Button(request.isMultiQuestion ? "Decline batch" : "Decline", role: .destructive) {
+                    Task { await decline() }
+                }
+                .disabled(isSubmitting)
+            }
+
+            Spacer(minLength: 8)
+
+            if currentQuestionIndex > 0 {
+                Button("Previous") {
+                    currentQuestionIndex -= 1
+                }
+                .disabled(isSubmitting)
+            }
+
+            if currentQuestionIndex < questions.count - 1 {
+                Button("Next question") {
+                    currentQuestionIndex += 1
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSubmitting || !isCurrentQuestionComplete)
+            } else {
+                Button(request.isMultiQuestion ? "Submit answers" : "Submit answer") {
+                    Task { await submit() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSubmitting || !isComplete)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
     }
 
     private func submit() async {
@@ -212,8 +235,8 @@ struct HumanRequestSheet: View {
         HumanRequestAnswer.questions(of: request)
     }
 
-    private var singleQuestion: RequestQuestion {
-        questions[0]
+    private var currentQuestion: RequestQuestion {
+        questions[currentQuestionIndex]
     }
 
     /// Every question needs a choice or a text entry before submit. The
@@ -228,38 +251,60 @@ struct HumanRequestSheet: View {
         }
     }
 
+    private var isCurrentQuestionComplete: Bool {
+        guard selections.indices.contains(currentQuestionIndex),
+              texts.indices.contains(currentQuestionIndex) else {
+            return false
+        }
+        return !selections[currentQuestionIndex].isEmpty
+            || !texts[currentQuestionIndex].trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     @ViewBuilder
     private func questionContent(_ question: RequestQuestion, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !request.isMultiQuestion, !request.title.isEmpty {
+                Text(request.title)
+                    .font(.title3.weight(.semibold))
+            }
             Text(question.question)
                 .font(.subheadline)
-            // Single choice only (design §4.2: the client draws no
-            // multi-select controls — a historical `multiSelect = true`
-            // question keeps its array wire shape with the one picked
-            // option, nothing more).
+                .foregroundStyle(palette.color(.textSecondary))
+            if !question.options.isEmpty {
+                Text(question.multiSelect == true ? "Select all that apply" : "Select one or write an answer")
+                    .font(.caption)
+                    .foregroundStyle(palette.color(.textSecondary))
+            }
             ForEach(question.options, id: \.self) { option in
                 Button {
-                    selections[index] = [option]
+                    selections[index] = HumanRequestAnswer.selection(
+                        afterTapping: option,
+                        for: question,
+                        current: selections[index]
+                    )
                 } label: {
                     optionLabel(question: question, option: option, selected: selections[index].contains(option))
                 }
                 .buttonStyle(.plain)
             }
-            // Free text: for option-less questions the answer itself, for
-            // option questions an optional supplement.
+
+            Text(question.options.isEmpty ? "Your answer" : "Additional context (optional)")
+                .font(.subheadline.weight(.semibold))
+                .padding(.top, 12)
             TextField(
-                question.options.isEmpty ? "Your answer" : "Optional supplement",
+                question.options.isEmpty ? "Write your answer" : "Add context or write your own answer",
                 text: Binding(get: { texts[index] }, set: { texts[index] = $0 }),
                 axis: .vertical
             )
             .textFieldStyle(.roundedBorder)
+            .lineLimit(3...6)
         }
         .padding(.vertical, 2)
     }
 
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+            Image(systemName: selectionSymbol(for: question, selected: selected))
                 .foregroundStyle(selected ? palette.color(.accent) : palette.color(.textSecondary))
             VStack(alignment: .leading, spacing: 2) {
                 Text(option)
@@ -272,7 +317,18 @@ struct HumanRequestSheet: View {
             Spacer()
         }
         .contentShape(Rectangle())
-        .padding(.vertical, 2)
+        .padding(8)
+        .background(
+            selected ? palette.color(.accent).opacity(0.10) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 10)
+        )
+    }
+
+    private func selectionSymbol(for question: RequestQuestion, selected: Bool) -> String {
+        if question.multiSelect == true {
+            return selected ? "checkmark.square.fill" : "square"
+        }
+        return selected ? "largecircle.fill.circle" : "circle"
     }
 
     private func buildBody() -> PublishModels.HumanInputBody {
@@ -309,20 +365,37 @@ enum HumanRequestAnswer {
         (questions.map { _ in [] }, questions.map { _ in "" })
     }
 
-    /// `selections` holds one entry per question (the picked option, if
-    /// any); `texts` holds the per-question free text. A historical
-    /// `multiSelect = true` question submits `.multiple` with the single
-    /// picked option — the protocol shape for that question kind, without
-    /// re-introducing multi-select UI.
+    /// Applies one option tap according to the question declaration. A
+    /// single-choice question replaces its earlier choice. A multi-select
+    /// question adds an unselected option or removes a selected option.
+    static func selection(
+        afterTapping option: String,
+        for question: RequestQuestion,
+        current: Set<String>
+    ) -> Set<String> {
+        guard question.multiSelect == true else { return [option] }
+        var updated = current
+        if updated.contains(option) {
+            updated.remove(option)
+        } else {
+            updated.insert(option)
+        }
+        return updated
+    }
+
+    /// `selections` and `texts` hold one entry per question. Multi-select
+    /// choices are written in the question's declared option order so the
+    /// same selection always produces the same request body.
     static func buildBody(
         questions: [RequestQuestion],
         selections: [Set<String>],
         texts: [String]
     ) -> PublishModels.HumanInputBody {
         func choiceValue(for question: RequestQuestion, _ picked: Set<String>) -> PublishModels.HumanInputBody.AgentChoiceValue? {
-            guard let option = picked.first else { return nil }
+            let ordered = question.options.filter { picked.contains($0) }
+            guard let option = ordered.first else { return nil }
             return question.multiSelect == true
-                ? .multiple([option])
+                ? .multiple(ordered)
                 : .single(option)
         }
         if questions.count >= 2 {
