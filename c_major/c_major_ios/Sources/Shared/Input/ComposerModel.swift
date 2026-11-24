@@ -83,6 +83,19 @@ final class ComposerModel: ObservableObject {
         draft.provider.flatMap { name in providers.first { $0.provider == name } }
     }
 
+    /// Changes the provider and clears selections that belong to the
+    /// previous provider. Choosing the current provider again keeps its
+    /// dependent selections unchanged.
+    func selectProvider(_ provider: String?) {
+        guard draft.provider != provider else { return }
+        var updated = draft
+        updated.provider = provider
+        updated.agent = nil
+        updated.thoughtLevel = nil
+        updated.model = nil
+        draft = updated
+    }
+
     /// Selector disable rules (the web composer's): a selected template
     /// locks the other four selectors, while the TEMPLATE menu itself stays
     /// usable so the selection can change or clear to None; without a

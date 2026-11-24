@@ -231,6 +231,56 @@ final class NewSessionModelTests: XCTestCase {
         XCTAssertEqual(blocks.first?["text"] as? String, "first input", "the first turn rides as prompt blocks")
         // The blank draft record is gone after a successful first send.
         XCTAssertEqual(draftStore.draft(serverID: server.id, sessionKey: DraftStore.blankKey), Draft())
+        XCTAssertEqual(composer.draft, Draft(), "the in-memory draft is cleared before the page disappears")
+        composer.persistNow()
+        XCTAssertEqual(
+            draftStore.draft(serverID: server.id, sessionKey: DraftStore.blankKey),
+            Draft(),
+            "a final page save cannot recreate the sent draft"
+        )
+    }
+
+    func testWorkdirCompletionUsesTheTypedParentAndFiltersTheLastSegment() async throws {
+        MockURLProtocol.handler = { request in
+            let components = try XCTUnwrap(URLComponents(url: request.url!, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(components.path, "/api/fs")
+            XCTAssertEqual(
+                components.queryItems?.first(where: { $0.name == "path" })?.value,
+                "~/projects"
+            )
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = """
+            {"path":"/Users/test/projects","parent":"/Users/test","entries":[
+              {"name":"conductor","type":"dir"},
+              {"name":"docs","type":"dir"},
+              {"name":"Config","type":"dir"}
+            ],"truncated":false}
+            """
+            return (response, Data(body.utf8))
+        }
+        let client = PodiumClient(
+            baseURL: URL(string: server.baseURL)!,
+            auth: PodiumCredential(authKind: .none),
+            session: MockURLProtocol.makeSession()
+        )
+        let browser = WorkdirBrowserModel(repository: SessionRepository(client: client))
+
+        await browser.complete(input: "~/projects/con")
+
+        XCTAssertEqual(browser.suggestions, ["~/projects/conductor", "~/projects/Config"])
+        XCTAssertNil(browser.error)
+    }
+
+    func testWorkdirCompletionPathHelpers() {
+        XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "/ho"), "/")
+        XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "~/projects/con"), "~/projects")
+        XCTAssertEqual(WorkdirBrowserModel.completionParent(for: "~"), "~")
+        XCTAssertNil(WorkdirBrowserModel.completionParent(for: "projects"))
+        XCTAssertEqual(WorkdirBrowserModel.completionSegment(for: "~/projects/con"), "con")
+        XCTAssertEqual(WorkdirBrowserModel.join(parent: "/", child: "home"), "/home")
     }
 
     func testSendFailureKeepsTheWholeDraft() async throws {

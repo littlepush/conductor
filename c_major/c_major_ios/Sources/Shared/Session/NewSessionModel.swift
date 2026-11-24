@@ -139,6 +139,10 @@ final class NewSessionModel: ObservableObject {
                 return nil
             }
             draftStore.clear(serverID: server.id, sessionKey: DraftStore.blankKey)
+            // Keep the in-memory composer empty too. The page disappears
+            // immediately after this return, and its final save must not
+            // recreate the draft that was just sent.
+            composer.draft = Draft()
             sendError = nil
             return sessionID
         } catch let error as PodiumAPIError where error.isTimeout {
@@ -159,10 +163,12 @@ final class WorkdirBrowserModel: ObservableObject {
     @Published private(set) var currentPath: String
     @Published private(set) var parentPath: String?
     @Published private(set) var entries: [FSDirectoryResponse.Entry] = []
+    @Published private(set) var suggestions: [String] = []
     @Published private(set) var isLoading = false
     @Published private(set) var error: String?
 
     private let repository: SessionRepository
+    private var completionInput = ""
 
     init(repository: SessionRepository) {
         self.repository = repository
@@ -182,6 +188,59 @@ final class WorkdirBrowserModel: ObservableObject {
         } catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? "Listing the directory failed."
         }
+    }
+
+    /// Lists the input's parent directory and returns only child paths that
+    /// start with the final typed segment. The typed spelling is preserved,
+    /// including `~`, while the server applies its normal path resolution.
+    func complete(input: String) async {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        completionInput = trimmed
+        guard let parent = Self.completionParent(for: trimmed) else {
+            suggestions = []
+            error = nil
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let response = try await repository.listDirectory(path: parent)
+            guard completionInput == trimmed else { return }
+            let prefix = Self.completionSegment(for: trimmed)
+            let displayParent = parent.isEmpty ? "~" : parent
+            suggestions = response.entries
+                .filter { $0.type == "dir" }
+                .filter { prefix.isEmpty || $0.name.lowercased().hasPrefix(prefix) }
+                .map { Self.join(parent: displayParent, child: $0.name) }
+            error = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard completionInput == trimmed else { return }
+            suggestions = []
+            self.error = (error as? LocalizedError)?.errorDescription
+                ?? "Listing the directory failed."
+        }
+    }
+
+    /// The directory that contains the incomplete final path segment.
+    static func completionParent(for input: String) -> String? {
+        if input.isEmpty { return "" }
+        if input == "~" { return "~" }
+        guard let slash = input.lastIndex(of: "/") else { return nil }
+        if slash == input.startIndex { return input.hasPrefix("/") ? "/" : nil }
+        return String(input[..<slash])
+    }
+
+    /// Lowercased final segment used to filter the server's child entries.
+    static func completionSegment(for input: String) -> String {
+        if input == "~" { return "" }
+        guard let slash = input.lastIndex(of: "/") else { return input.lowercased() }
+        return String(input[input.index(after: slash)...]).lowercased()
+    }
+
+    static func join(parent: String, child: String) -> String {
+        parent == "/" ? "/" + child : parent + "/" + child
     }
 
     /// POSIX-joins a child entry onto the current directory. The server

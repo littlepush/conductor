@@ -71,10 +71,16 @@ struct NewSessionView: View {
             await model.loadPickers()
         }
         .onDisappear {
-            composer.persistNow()
+            if createdSessionID == nil {
+                composer.persistNow()
+            }
         }
         .sheet(isPresented: $showingWorkdirPicker) {
-            WorkdirPickerView(server: server, credential: credential) { path in
+            WorkdirPickerView(
+                server: server,
+                credential: credential,
+                initialPath: composer.draft.workdir
+            ) { path in
                 composer.draft.workdir = path
             }
         }
@@ -380,13 +386,21 @@ struct WorkdirPickerView: View {
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser: WorkdirBrowserModel
+    @State private var pathText: String
+    @FocusState private var pathFocused: Bool
 
     @Environment(\.skinPalette) private var palette
 
-    init(server: ServerConnection, credential: PodiumCredential, onChoose: @escaping (String) -> Void) {
+    init(
+        server: ServerConnection,
+        credential: PodiumCredential,
+        initialPath: String,
+        onChoose: @escaping (String) -> Void
+    ) {
         self.server = server
         self.credential = credential
         self.onChoose = onChoose
+        _pathText = State(initialValue: initialPath)
         let base = URL(string: server.baseURL) ?? URL(string: "http://invalid.local")!
         _browser = StateObject(wrappedValue: WorkdirBrowserModel(
             repository: SessionRepository(client: PodiumClient(baseURL: base, auth: credential, timeout: 10))
@@ -395,60 +409,128 @@ struct WorkdirPickerView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let parent = browser.parentPath {
-                    Button {
-                        Task { await browser.load(path: parent) }
-                    } label: {
-                        Label("Parent directory", systemImage: "arrow.up")
-                            .font(.footnote)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Path")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.color(.secondaryText))
+                    HStack(spacing: 8) {
+                        TextField("~/projects/conductor", text: $pathText)
+                            .font(.system(size: 14, design: .monospaced))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($pathFocused)
+                            .submitLabel(.done)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.color(.secondaryText))
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 48)
+                    .background(
+                        palette.color(.fieldBackground),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(palette.color(.borderStrong), lineWidth: 1)
                     }
                 }
-                ForEach(browser.entries) { entry in
-                    Button {
-                        Task { await browser.load(path: browser.path(forChild: entry)) }
-                    } label: {
-                        Label(entry.name, systemImage: "folder")
+                .padding(.horizontal, 16)
+                .padding(.top, 22)
+
+                Text("Suggested directories")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(palette.color(.primaryText))
+                    .padding(.horizontal, 16)
+                    .padding(.top, 46)
+                    .padding(.bottom, 14)
+
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(browser.suggestions, id: \.self) { path in
+                            Button {
+                                pathText = path
+                                pathFocused = true
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(palette.color(.secondaryText))
+                                    Text(path)
+                                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(palette.color(.primaryText))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(palette.color(.secondaryText))
+                                }
+                                .frame(minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if browser.suggestions.isEmpty, !browser.isLoading, browser.error == nil {
+                            Text(pathText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? "Enter a path to see directory suggestions."
+                                : "No matching directories.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.color(.secondaryText))
+                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                        }
+                        if let error = browser.error {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.color(.failure))
+                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                        }
                     }
+                    .padding(.horizontal, 16)
                 }
-                if browser.entries.isEmpty && !browser.isLoading {
-                    Text("No sub-directories here.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.textSecondary))
-                }
-                if let error = browser.error {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(palette.color(.err))
-                }
+                .scrollIndicators(.hidden)
             }
             .overlay {
                 if browser.isLoading {
                     ProgressView()
                 }
             }
-            .navigationTitle(
-                browser.currentPath.isEmpty
-                    ? "Home"
-                    : ((browser.currentPath as NSString).lastPathComponent.isEmpty
-                        ? browser.currentPath
-                        : (browser.currentPath as NSString).lastPathComponent)
-            )
+            .navigationTitle("Working directory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Use this directory") {
-                        onChoose(browser.currentPath)
-                        dismiss()
-                    }
-                    .disabled(browser.currentPath.isEmpty)
-                }
             }
-            .task {
-                await browser.load(path: "")
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    onChoose(pathText.trimmingCharacters(in: .whitespacesAndNewlines))
+                    dismiss()
+                } label: {
+                    Label("Use this directory", systemImage: "folder")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(
+                            palette.color(.fieldBackground),
+                            in: RoundedRectangle(cornerRadius: 24)
+                        )
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.primaryText))
+                .disabled(pathText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .opacity(pathText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(palette.color(.contentBackground))
+            }
+            .task(id: pathText) {
+                do {
+                    try await Task.sleep(nanoseconds: 180_000_000)
+                } catch {
+                    return
+                }
+                await browser.complete(input: pathText)
             }
         }
     }

@@ -112,4 +112,33 @@ final class ComposerPickersTests: XCTestCase {
         XCTAssertTrue(composer.isSelectorDisabled(.thought))
         XCTAssertTrue(composer.isSelectorDisabled(.model))
     }
+
+    func testChangingProviderClearsDependentSelections() {
+        let composer = makeComposer()
+        composer.draft.provider = "opencode"
+        composer.draft.agent = "build"
+        composer.draft.thoughtLevel = "high"
+        composer.draft.model = "opencode/k2"
+
+        composer.selectProvider("codex")
+
+        XCTAssertEqual(composer.draft.provider, "codex")
+        XCTAssertNil(composer.draft.agent)
+        XCTAssertNil(composer.draft.thoughtLevel)
+        XCTAssertNil(composer.draft.model)
+    }
+
+    func testChoosingCurrentProviderKeepsDependentSelections() {
+        let composer = makeComposer()
+        composer.draft.provider = "opencode"
+        composer.draft.agent = "build"
+        composer.draft.thoughtLevel = "high"
+        composer.draft.model = "opencode/k2"
+
+        composer.selectProvider("opencode")
+
+        XCTAssertEqual(composer.draft.agent, "build")
+        XCTAssertEqual(composer.draft.thoughtLevel, "high")
+        XCTAssertEqual(composer.draft.model, "opencode/k2")
+    }
 }

@@ -69,14 +69,7 @@ struct MessageOptionsView: View {
                     placeholder: "None",
                     options: model.providers.filter(\.ok).map(\.provider),
                     disabled: false
-                ) { provider in
-                    model.draft.provider = provider
-                    if provider == nil {
-                        model.draft.agent = nil
-                        model.draft.thoughtLevel = nil
-                        model.draft.model = nil
-                    }
-                }
+                ) { model.selectProvider($0) }
                 optionMenu(
                     title: "Agent",
                     value: model.draft.agent,
@@ -99,10 +92,10 @@ struct MessageOptionsView: View {
                     disabled: model.isSelectorDisabled(.model)
                 ) { model.draft.model = $0 }
             } else {
-                templateValue(title: "Provider", value: model.draft.provider ?? "Auto choose")
-                templateValue(title: "Agent", value: model.draft.agent ?? "Auto choose")
-                templateValue(title: "Thought", value: model.draft.thoughtLevel ?? "Auto choose")
-                templateValue(title: "Model", value: model.draft.model ?? "Auto choose")
+                templateValue(title: "Provider")
+                templateValue(title: "Agent")
+                templateValue(title: "Thought")
+                templateValue(title: "Model")
             }
 
             if showsHelpText {
@@ -193,12 +186,12 @@ struct MessageOptionsView: View {
         }
     }
 
-    private func templateValue(title: String, value: String) -> some View {
+    private func templateValue(title: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
-                Text(value)
+                Text("Auto choose")
                     .font(.system(size: 11))
             }
             .foregroundStyle(palette.color(.secondaryText))
@@ -425,15 +418,7 @@ struct ComposerSelectorRow: View {
                     placeholder: "None",
                     options: model.providers.filter { $0.ok }.map { $0.provider },
                     disabled: model.isSelectorDisabled(.provider)
-                ) { provider in
-                    model.draft.provider = provider
-                    if provider == nil {
-                        // The three dependent selections die with the provider.
-                        model.draft.agent = nil
-                        model.draft.thoughtLevel = nil
-                        model.draft.model = nil
-                    }
-                }
+                ) { model.selectProvider($0) }
                 ComposerSelectorMenu(
                     title: "AGENT",
                     value: model.draft.agent,

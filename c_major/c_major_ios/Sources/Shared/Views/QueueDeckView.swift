@@ -461,6 +461,8 @@ struct QueueCardView: View {
 struct PadQueueInlineList: View {
     let items: [QueueItem]
     let busyQueueIDs: Set<String>
+    let runStatus: SessionConsoleModel.QueueRunStatus
+    let onRetry: () -> Void
     let onRun: (QueueItem) -> Void
     let onEdit: (QueueItem) -> Void
     let onRemove: (QueueItem) -> Void
@@ -512,7 +514,16 @@ struct PadQueueInlineList: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(palette.color(.secondaryText))
             }
-            action("play", label: "Run this queued item now", item: item, handler: onRun)
+            if case .failed(_, let queueID) = runStatus, queueID == item.queueID {
+                action(
+                    "arrow.clockwise",
+                    label: "Retry this queued item",
+                    item: item,
+                    handler: { _ in onRetry() }
+                )
+            } else {
+                action("play", label: "Run this queued item now", item: item, handler: onRun)
+            }
             action("pencil", label: "Edit this queued item", item: item, handler: onEdit)
             action("xmark", label: "Remove this queued item", item: item, handler: onRemove)
         }

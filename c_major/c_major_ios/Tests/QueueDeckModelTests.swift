@@ -200,6 +200,29 @@ final class QueueDeckModelTests: XCTestCase {
         model.stop()
     }
 
+    func testRetryFailedQueueRunUsesTheFailedItem() async throws {
+        Self.mockQueue = ["q_1", "q_2"]
+        installHandler(runSucceeds: false)
+        let model = makeModel(transport: makeTransport())
+        model.start()
+        try await waitUntil { model.phase == .live }
+        try await waitUntil { model.state.queue.count == 2 }
+
+        let item = try XCTUnwrap(model.state.queue.last)
+        await model.runQueuedNow(item)
+        guard case .failed = model.queueRunStatus else {
+            return XCTFail("expected a failed run before retry")
+        }
+
+        installHandler(runSucceeds: true)
+        await model.retryFailedQueueRun()
+
+        guard case .started = model.queueRunStatus else {
+            return XCTFail("expected the retry to start, got \(model.queueRunStatus)")
+        }
+        model.stop()
+    }
+
     func testQueueLabelUsesTheCurrentPosition() async throws {
         Self.mockQueue = ["q_1", "q_2"]
         let model = try await startedModel(queueCount: 2)

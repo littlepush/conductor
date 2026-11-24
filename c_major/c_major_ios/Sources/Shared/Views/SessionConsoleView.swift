@@ -430,6 +430,8 @@ struct ConsoleBodyView: View {
                     PadQueueInlineList(
                         items: model.state.queue,
                         busyQueueIDs: busyQueueIDs,
+                        runStatus: model.queueRunStatus,
+                        onRetry: { Task { await model.retryFailedQueueRun() } },
                         onRun: { item in Task { await model.runQueuedNow(item) } },
                         onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
                         onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
