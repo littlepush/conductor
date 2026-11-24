@@ -134,6 +134,9 @@ struct ConsoleBodyView: View {
     }
 
     @State private var showingHumanSheet = false
+    /// Unsubmitted answers remain here when the answer page closes. A new
+    /// waiting request gets a different key and therefore a blank draft.
+    @State private var humanAnswerDraft: HumanRequestDraft?
     /// The pushed file content page (iPhone). Nil = not showing.
     @State private var openFile: OpenFile?
     @State private var showingFiles = false
@@ -376,6 +379,9 @@ struct ConsoleBodyView: View {
         .onChange(of: model.waitingKey) {
             composer.syncTakeOver(with: model)
         }
+        .onChange(of: currentHumanRequestDraftKey) {
+            handleHumanRequestChange()
+        }
         .onChange(of: model.refillCandidate) { candidate in
             guard let candidate else { return }
             composer.consumeRefill(candidate)
@@ -383,16 +389,27 @@ struct ConsoleBodyView: View {
         }
         .sheet(isPresented: $showingHumanSheet) {
             if let waiting = model.waiting {
+                let key = humanRequestDraftKey(for: waiting)
                 HumanRequestSheet(
                     turn: waiting.turn,
                     request: waiting.request,
+                    draft: humanAnswerDraftBinding(for: waiting),
                     onSubmit: { body in
-                        await model.submitHumanAnswer(body, turnID: waiting.turn.turnID)
+                        let accepted = await model.submitHumanAnswer(
+                            body, turnID: waiting.turn.turnID
+                        )
+                        if accepted { humanAnswerDraft = nil }
+                        return accepted
                     },
                     onDecline: {
-                        await model.submitHumanAnswer(.decline, turnID: waiting.turn.turnID)
+                        let accepted = await model.submitHumanAnswer(
+                            .decline, turnID: waiting.turn.turnID
+                        )
+                        if accepted { humanAnswerDraft = nil }
+                        return accepted
                     }
                 )
+                .id(key)
             }
         }
     }
@@ -404,6 +421,66 @@ struct ConsoleBodyView: View {
             if case .queueAction(let id) = action { return id }
             return nil
         })
+    }
+
+    private var currentHumanRequestDraftKey: HumanRequestDraftKey? {
+        model.waiting.map(humanRequestDraftKey(for:))
+    }
+
+    private func humanRequestDraftKey(
+        for waiting: (turn: Turn, request: WaitingRequest)
+    ) -> HumanRequestDraftKey {
+        HumanRequestDraftKey(
+            turnID: waiting.turn.turnID,
+            waitKind: waiting.turn.waitKind,
+            request: waiting.request
+        )
+    }
+
+    private func preparedHumanAnswerDraft(
+        for waiting: (turn: Turn, request: WaitingRequest)
+    ) -> HumanRequestDraft {
+        let questions = HumanRequestAnswer.questions(of: waiting.request)
+        return HumanRequestDraft.prepared(
+            key: humanRequestDraftKey(for: waiting),
+            questions: questions,
+            existing: humanAnswerDraft
+        )
+    }
+
+    private func humanAnswerDraftBinding(
+        for waiting: (turn: Turn, request: WaitingRequest)
+    ) -> Binding<HumanRequestDraft> {
+        let questions = HumanRequestAnswer.questions(of: waiting.request)
+        let key = humanRequestDraftKey(for: waiting)
+        return Binding(
+            get: {
+                HumanRequestDraft.prepared(
+                    key: key,
+                    questions: questions,
+                    existing: humanAnswerDraft
+                )
+            },
+            set: { humanAnswerDraft = $0 }
+        )
+    }
+
+    private func openHumanRequestSheet() {
+        guard let waiting = model.waiting else { return }
+        humanAnswerDraft = preparedHumanAnswerDraft(for: waiting)
+        showingHumanSheet = true
+    }
+
+    private func handleHumanRequestChange() {
+        guard let waiting = model.waiting else {
+            humanAnswerDraft = nil
+            showingHumanSheet = false
+            return
+        }
+        let prepared = preparedHumanAnswerDraft(for: waiting)
+        if humanAnswerDraft?.key != prepared.key || showingHumanSheet {
+            humanAnswerDraft = prepared
+        }
     }
 
     private func collapseDeck() {
@@ -478,7 +555,7 @@ struct ConsoleBodyView: View {
                             _ = await model.submitHumanAnswer(.verdict(option), turnID: waiting.turn.turnID)
                         }
                     },
-                    onOpenSheet: { showingHumanSheet = true }
+                    onOpenSheet: openHumanRequestSheet
                 )
                 .padding(.horizontal)
                 .padding(.bottom, 4)

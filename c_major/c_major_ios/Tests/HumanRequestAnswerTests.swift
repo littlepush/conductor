@@ -144,6 +144,89 @@ final class HumanRequestAnswerTests: XCTestCase {
         XCTAssertTrue(entries.texts.allSatisfy(\.isEmpty))
     }
 
+    func testDraftIsKeptForTheSameRequestAndResetForANewRequest() {
+        let firstRequest = WaitingRequest(
+            kind: "question", title: "Review", description: "",
+            options: [], questions: [question(options: ["a"]), question(options: ["b"])],
+            inputs: nil, phase: nil, requestID: "hr_1"
+        )
+        let questions = HumanRequestAnswer.questions(of: firstRequest)
+        let firstKey = HumanRequestDraftKey(
+            turnID: "tn_1", waitKind: "agent_question", request: firstRequest
+        )
+        var draft = HumanRequestDraft.prepared(
+            key: firstKey, questions: questions, existing: nil
+        )
+        draft.currentQuestionIndex = 1
+        draft.selections[0] = ["a"]
+        draft.texts[1] = "kept text"
+
+        let reopened = HumanRequestDraft.prepared(
+            key: firstKey, questions: questions, existing: draft
+        )
+        XCTAssertEqual(reopened, draft)
+
+        let secondRequest = WaitingRequest(
+            kind: "question", title: "Review", description: "",
+            options: [], questions: [question(options: ["a"]), question(options: ["b"])],
+            inputs: nil, phase: nil, requestID: "hr_2"
+        )
+        let secondKey = HumanRequestDraftKey(
+            turnID: "tn_1", waitKind: "agent_question", request: secondRequest
+        )
+        let reset = HumanRequestDraft.prepared(
+            key: secondKey,
+            questions: HumanRequestAnswer.questions(of: secondRequest),
+            existing: draft
+        )
+        XCTAssertEqual(reset.currentQuestionIndex, 0)
+        XCTAssertTrue(reset.selections.allSatisfy(\.isEmpty))
+        XCTAssertTrue(reset.texts.allSatisfy(\.isEmpty))
+    }
+
+    func testPermissionQuestionRequiresADeclaredOption() {
+        let permission = question(options: ["Allow", "Deny"])
+
+        XCTAssertFalse(HumanRequestAnswer.isQuestionComplete(
+            question: permission,
+            selection: [],
+            text: "allow for this command",
+            allowsTextOnly: false
+        ))
+        XCTAssertTrue(HumanRequestAnswer.isQuestionComplete(
+            question: permission,
+            selection: ["Allow"],
+            text: "",
+            allowsTextOnly: false
+        ))
+        XCTAssertTrue(HumanRequestAnswer.isQuestionComplete(
+            question: permission,
+            selection: [],
+            text: "a custom answer",
+            allowsTextOnly: true
+        ))
+    }
+
+    func testLegacyRequestContentChangesTheDraftKeyWithoutARequestID() {
+        let first = WaitingRequest(
+            kind: "question", title: "First", description: "Pick one",
+            options: ["a"], questions: nil, inputs: nil, phase: nil, requestID: nil
+        )
+        let second = WaitingRequest(
+            kind: "question", title: "Second", description: "Pick another",
+            options: ["b"], questions: nil, inputs: nil, phase: nil, requestID: nil
+        )
+
+        XCTAssertNotEqual(
+            HumanRequestDraftKey(
+                turnID: "tn_1", waitKind: "agent_question", request: first
+            ),
+            HumanRequestDraftKey(
+                turnID: "tn_1", waitKind: "agent_question", request: second
+            )
+        )
+    }
+
     func testDeclaredVerdictPhaseAndRequestBody() throws {
         let verdict = WaitingRequest(
             kind: "verdict", title: "Choose", description: "",

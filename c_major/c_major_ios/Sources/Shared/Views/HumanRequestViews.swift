@@ -79,6 +79,54 @@ struct HumanRequestBanner: View {
     }
 }
 
+/// Identifies one waiting request while its answer is still editable. The
+/// request body is part of the identity so older servers without a
+/// `request_id` still start a new draft when the question changes.
+struct HumanRequestDraftKey: Hashable {
+    let turnID: String
+    let waitKind: String
+    let requestSignature: String
+
+    init(turnID: String, waitKind: String?, request: WaitingRequest) {
+        self.turnID = turnID
+        self.waitKind = waitKind ?? ""
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let encoded = (try? encoder.encode(request)) ?? Data()
+        requestSignature = String(decoding: encoded, as: UTF8.self)
+    }
+}
+
+/// Unsubmitted entries for one waiting request. The console owns this value
+/// so closing and reopening the answer page does not discard user input.
+struct HumanRequestDraft: Equatable {
+    let key: HumanRequestDraftKey
+    var selections: [Set<String>]
+    var texts: [String]
+    var currentQuestionIndex: Int
+
+    static func prepared(
+        key: HumanRequestDraftKey,
+        questions: [RequestQuestion],
+        existing: HumanRequestDraft?
+    ) -> HumanRequestDraft {
+        if let existing,
+           existing.key == key,
+           existing.selections.count == questions.count,
+           existing.texts.count == questions.count,
+           questions.indices.contains(existing.currentQuestionIndex) {
+            return existing
+        }
+        let entries = HumanRequestAnswer.initialEntries(for: questions)
+        return HumanRequestDraft(
+            key: key,
+            selections: entries.selections,
+            texts: entries.texts,
+            currentQuestionIndex: 0
+        )
+    }
+}
+
 /// The full answer page for agent questions: per-question entries (api.md
 /// §4.2f), single or multi select with option descriptions, per-question
 /// free text, decline, and the single-question free-text answer path.
@@ -93,13 +141,8 @@ struct HumanRequestSheet: View {
     let onDecline: () async -> Bool
     @Environment(\.dismiss) private var dismiss
 
-    /// Selected options per question index (single questions hold one).
-    @State private var selections: [Set<String>]
-    /// Free-text per question (and the single-question answer text).
-    @State private var texts: [String]
-    /// The answer page shows one question at a time. Moving backward and
-    /// forward keeps the entries for every question in these state arrays.
-    @State private var currentQuestionIndex = 0
+    /// The console retains this value while the same request is waiting.
+    @Binding private var draft: HumanRequestDraft
     /// True while a submit or decline request is in flight; the buttons
     /// lock so one tap sends one request.
     @State private var isSubmitting = false
@@ -111,20 +154,15 @@ struct HumanRequestSheet: View {
     init(
         turn: Turn,
         request: WaitingRequest,
+        draft: Binding<HumanRequestDraft>,
         onSubmit: @escaping (PublishModels.HumanInputBody) async -> Bool,
         onDecline: @escaping () async -> Bool
     ) {
         self.turn = turn
         self.request = request
+        _draft = draft
         self.onSubmit = onSubmit
         self.onDecline = onDecline
-        // The per-question arrays start filled: the first body evaluation
-        // (the Submit button's state, the question rows) can run before
-        // onAppear ever fires, and indexing into empty arrays would crash.
-        let questions = HumanRequestAnswer.questions(of: request)
-        let entries = HumanRequestAnswer.initialEntries(for: questions)
-        _selections = State(initialValue: entries.selections)
-        _texts = State(initialValue: entries.texts)
     }
 
     var body: some View {
@@ -133,7 +171,7 @@ struct HumanRequestSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     if request.isMultiQuestion {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Question \(currentQuestionIndex + 1) of \(questions.count)")
+                            Text("Question \(draft.currentQuestionIndex + 1) of \(questions.count)")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.color(.accent))
                             if !currentQuestion.header.isEmpty {
@@ -144,7 +182,7 @@ struct HumanRequestSheet: View {
                         }
                     }
 
-                    questionContent(currentQuestion, index: currentQuestionIndex)
+                    questionContent(currentQuestion, index: draft.currentQuestionIndex)
 
                     if let submitError {
                         Label(submitError, systemImage: "exclamationmark.triangle.fill")
@@ -179,16 +217,16 @@ struct HumanRequestSheet: View {
 
             Spacer(minLength: 8)
 
-            if currentQuestionIndex > 0 {
+            if draft.currentQuestionIndex > 0 {
                 Button("Previous") {
-                    currentQuestionIndex -= 1
+                    draft.currentQuestionIndex -= 1
                 }
                 .disabled(isSubmitting)
             }
 
-            if currentQuestionIndex < questions.count - 1 {
+            if draft.currentQuestionIndex < questions.count - 1 {
                 Button("Next question") {
-                    currentQuestionIndex += 1
+                    draft.currentQuestionIndex += 1
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isSubmitting || !isCurrentQuestionComplete)
@@ -236,28 +274,38 @@ struct HumanRequestSheet: View {
     }
 
     private var currentQuestion: RequestQuestion {
-        questions[currentQuestionIndex]
+        questions[draft.currentQuestionIndex]
     }
 
     /// Every question needs a choice or a text entry before submit. The
     /// count check guards the rendering order — the arrays are initialized
     /// filled, but this stays safe if a question list ever changed in place.
     private var isComplete: Bool {
-        guard selections.count == questions.count, texts.count == questions.count else {
+        guard draft.selections.count == questions.count,
+              draft.texts.count == questions.count else {
             return false
         }
         return questions.enumerated().allSatisfy { index, question in
-            !selections[index].isEmpty || !texts[index].trimmingCharacters(in: .whitespaces).isEmpty
+            HumanRequestAnswer.isQuestionComplete(
+                question: question,
+                selection: draft.selections[index],
+                text: draft.texts[index],
+                allowsTextOnly: request.kind == "question"
+            )
         }
     }
 
     private var isCurrentQuestionComplete: Bool {
-        guard selections.indices.contains(currentQuestionIndex),
-              texts.indices.contains(currentQuestionIndex) else {
+        guard draft.selections.indices.contains(draft.currentQuestionIndex),
+              draft.texts.indices.contains(draft.currentQuestionIndex) else {
             return false
         }
-        return !selections[currentQuestionIndex].isEmpty
-            || !texts[currentQuestionIndex].trimmingCharacters(in: .whitespaces).isEmpty
+        return HumanRequestAnswer.isQuestionComplete(
+            question: currentQuestion,
+            selection: draft.selections[draft.currentQuestionIndex],
+            text: draft.texts[draft.currentQuestionIndex],
+            allowsTextOnly: request.kind == "question"
+        )
     }
 
     @ViewBuilder
@@ -271,19 +319,23 @@ struct HumanRequestSheet: View {
                 .font(.subheadline)
                 .foregroundStyle(palette.color(.textSecondary))
             if !question.options.isEmpty {
-                Text(question.multiSelect == true ? "Select all that apply" : "Select one or write an answer")
+                Text(selectionInstruction(for: question))
                     .font(.caption)
                     .foregroundStyle(palette.color(.textSecondary))
             }
             ForEach(question.options, id: \.self) { option in
                 Button {
-                    selections[index] = HumanRequestAnswer.selection(
+                    draft.selections[index] = HumanRequestAnswer.selection(
                         afterTapping: option,
                         for: question,
-                        current: selections[index]
+                        current: draft.selections[index]
                     )
                 } label: {
-                    optionLabel(question: question, option: option, selected: selections[index].contains(option))
+                    optionLabel(
+                        question: question,
+                        option: option,
+                        selected: draft.selections[index].contains(option)
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -292,14 +344,26 @@ struct HumanRequestSheet: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.top, 12)
             TextField(
-                question.options.isEmpty ? "Write your answer" : "Add context or write your own answer",
-                text: Binding(get: { texts[index] }, set: { texts[index] = $0 }),
+                answerPlaceholder(for: question),
+                text: Binding(get: { draft.texts[index] }, set: { draft.texts[index] = $0 }),
                 axis: .vertical
             )
             .textFieldStyle(.roundedBorder)
             .lineLimit(3...6)
         }
         .padding(.vertical, 2)
+    }
+
+    private func selectionInstruction(for question: RequestQuestion) -> String {
+        if question.multiSelect == true { return "Select all that apply" }
+        return request.kind == "question" ? "Select one or write an answer" : "Select one"
+    }
+
+    private func answerPlaceholder(for question: RequestQuestion) -> String {
+        if question.options.isEmpty { return "Write your answer" }
+        return request.kind == "question"
+            ? "Add context or write your own answer"
+            : "Add context"
     }
 
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
@@ -333,7 +397,7 @@ struct HumanRequestSheet: View {
 
     private func buildBody() -> PublishModels.HumanInputBody {
         HumanRequestAnswer.buildBody(
-            questions: questions, selections: selections, texts: texts
+            questions: questions, selections: draft.selections, texts: draft.texts
         )
     }
 }
@@ -381,6 +445,20 @@ enum HumanRequestAnswer {
             updated.insert(option)
         }
         return updated
+    }
+
+    /// A selected option always completes a question. Text by itself is
+    /// accepted only for question requests; permission requests must use
+    /// one of their declared options.
+    static func isQuestionComplete(
+        question: RequestQuestion,
+        selection: Set<String>,
+        text: String,
+        allowsTextOnly: Bool
+    ) -> Bool {
+        if !selection.isEmpty { return true }
+        return allowsTextOnly
+            && !text.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// `selections` and `texts` hold one entry per question. Multi-select
