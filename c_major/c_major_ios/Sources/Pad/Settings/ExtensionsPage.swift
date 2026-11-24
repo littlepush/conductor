@@ -6,6 +6,7 @@ import SwiftUI
 struct ExtensionsPage: View {
     @ObservedObject var manager: ConnectionManager
     @Binding var detailTitle: String?
+    @Binding var agentsDrafts: [String: String]
     @StateObject private var model: ExtensionsModel
 
     /// The expanded sub-page; nil shows the hub.
@@ -26,11 +27,15 @@ struct ExtensionsPage: View {
     }
 
     @State private var area: Area?
-    @State private var agentsDrafts: [String: String] = [:]
 
-    init(manager: ConnectionManager, detailTitle: Binding<String?>) {
+    init(
+        manager: ConnectionManager,
+        detailTitle: Binding<String?>,
+        agentsDrafts: Binding<[String: String]>
+    ) {
         self.manager = manager
         _detailTitle = detailTitle
+        _agentsDrafts = agentsDrafts
         _model = StateObject(wrappedValue: ExtensionsModel(manager: manager))
     }
 
@@ -55,10 +60,6 @@ struct ExtensionsPage: View {
         }
         .onChange(of: area, initial: true) { _, newArea in
             detailTitle = newArea?.title
-        }
-        .onChange(of: manager.activeServer?.id) { _, _ in
-            agentsDrafts = [:]
-            area = nil
         }
     }
 
@@ -416,6 +417,11 @@ private struct AgentsMDBlock: View {
         .onChange(of: selectedTab) { _, newTab in
             loadTab(newTab)
         }
+        .onChange(of: text) { _, _ in
+            if let loadedTab {
+                persistDraft(for: loadedTab)
+            }
+        }
         .onChange(of: model.agentsMD) { _, _ in
             if loadedTab == nil {
                 loadTab(selectedTab)
@@ -440,14 +446,16 @@ private struct AgentsMDBlock: View {
             persistDraft(for: loadedTab)
         }
         if let agentsMD = model.agentsMD {
+            let nextText: String
             if let draft = drafts[tab] {
-                text = draft
+                nextText = draft
             } else if tab == "global" {
-                text = agentsMD.global.content
+                nextText = agentsMD.global.content
             } else {
-                text = agentsMD.providers[tab]?.content ?? ""
+                nextText = agentsMD.providers[tab]?.content ?? ""
             }
             loadedTab = tab
+            text = nextText
         }
     }
 

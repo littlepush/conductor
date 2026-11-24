@@ -278,4 +278,24 @@ final class SettingsModelsTests: XCTestCase {
             ]
         )
     }
+
+    func testAgentsMDDraftsStayWithTheirServer() {
+        let firstServer = UUID()
+        let secondServer = UUID()
+        var drafts = AgentsMDDraftCollection()
+
+        drafts.setDrafts(["global": "first edit"], for: firstServer)
+        drafts.setDrafts(["global": "second edit"], for: secondServer)
+
+        XCTAssertTrue(drafts.hasUnsavedChanges)
+        XCTAssertEqual(drafts.drafts(for: firstServer), ["global": "first edit"])
+        XCTAssertEqual(drafts.drafts(for: secondServer), ["global": "second edit"])
+
+        drafts.setDrafts([:], for: firstServer)
+        XCTAssertEqual(drafts.drafts(for: firstServer), [:])
+        XCTAssertTrue(drafts.hasUnsavedChanges)
+
+        drafts.setDrafts([:], for: secondServer)
+        XCTAssertFalse(drafts.hasUnsavedChanges)
+    }
 }

@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Unsaved AGENTS.md sections grouped by server. Empty text remains a valid
+/// draft because clearing a non-empty saved section is itself an edit.
+struct AgentsMDDraftCollection: Equatable {
+    private var values: [UUID: [String: String]] = [:]
+
+    var hasUnsavedChanges: Bool { !values.isEmpty }
+
+    func drafts(for serverID: UUID) -> [String: String] {
+        values[serverID] ?? [:]
+    }
+
+    mutating func setDrafts(_ drafts: [String: String], for serverID: UUID) {
+        if drafts.isEmpty {
+            values[serverID] = nil
+        } else {
+            values[serverID] = drafts
+        }
+    }
+}
+
 /// The Settings overlay (settings/01–29 of the 2026-11 boards): a
 /// full-screen page. Regular width shows the identity sidebar beside the
 /// selected section. Compact iPad windows show the section list first and
@@ -59,6 +79,8 @@ struct SettingsShellView: View {
     @Binding var section: Section
     @State private var compactPath: [Section] = []
     @State private var detailTitle: String?
+    @State private var agentsMDDrafts = AgentsMDDraftCollection()
+    @State private var confirmingDiscardAndClose = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -85,6 +107,19 @@ struct SettingsShellView: View {
         .environment(\.skinPalette, palette)
         .onChange(of: section) { _, _ in
             detailTitle = nil
+        }
+        .interactiveDismissDisabled(agentsMDDrafts.hasUnsavedChanges)
+        .confirmationDialog(
+            "Discard unsaved AGENTS.md changes?",
+            isPresented: $confirmingDiscardAndClose,
+            titleVisibility: .visible
+        ) {
+            Button("Discard changes and close", role: .destructive) {
+                dismiss()
+            }
+            Button("Keep Settings open", role: .cancel) {}
+        } message: {
+            Text("Closing Settings now loses the AGENTS.md changes that have not been saved.")
         }
     }
 
@@ -115,7 +150,7 @@ struct SettingsShellView: View {
                     .foregroundStyle(palette.color(.textPrimary))
                 Spacer()
                 GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close Settings") {
-                    dismiss()
+                    requestDismiss()
                 }
             }
             .padding(.horizontal, 20)
@@ -150,7 +185,7 @@ struct SettingsShellView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        dismiss()
+                        requestDismiss()
                     } label: {
                         Image(systemName: "xmark")
                     }
@@ -245,7 +280,7 @@ struct SettingsShellView: View {
             systemImage: "chevron.left",
             style: .secondary
         ) {
-            dismiss()
+            requestDismiss()
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
@@ -268,7 +303,7 @@ struct SettingsShellView: View {
                 }
                 Spacer()
                 GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close Settings") {
-                    dismiss()
+                    requestDismiss()
                 }
             }
             .padding(.horizontal, 24)
@@ -302,9 +337,35 @@ struct SettingsShellView: View {
         case .statistics:
             StatisticsPage(manager: manager)
         case .extensions:
-            ExtensionsPage(manager: manager, detailTitle: $detailTitle)
+            ExtensionsPage(
+                manager: manager,
+                detailTitle: $detailTitle,
+                agentsDrafts: agentsDraftsBinding(for: manager.activeServer?.id)
+            )
+            .id(manager.activeServer?.id)
         case .about:
             AboutPage(manager: manager)
+        }
+    }
+
+    private func agentsDraftsBinding(for serverID: UUID?) -> Binding<[String: String]> {
+        Binding(
+            get: {
+                guard let serverID else { return [:] }
+                return agentsMDDrafts.drafts(for: serverID)
+            },
+            set: { drafts in
+                guard let serverID else { return }
+                agentsMDDrafts.setDrafts(drafts, for: serverID)
+            }
+        )
+    }
+
+    private func requestDismiss() {
+        if agentsMDDrafts.hasUnsavedChanges {
+            confirmingDiscardAndClose = true
+        } else {
+            dismiss()
         }
     }
 }
