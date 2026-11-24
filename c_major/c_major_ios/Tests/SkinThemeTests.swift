@@ -67,20 +67,84 @@ final class SkinThemeTests: XCTestCase {
     func testCampusControlColorsMatchTheComponentBoards() {
         let night = SkinPalette(.graphite)
         XCTAssertEqual(night.color(.contentBackground), SkinPalette.color(fromHex: "#20272B"))
+        XCTAssertEqual(night.color(.navigationBackground), SkinPalette.color(fromHex: "#202225"))
+        XCTAssertEqual(night.color(.inspectorBackground), SkinPalette.color(fromHex: "#202224"))
         XCTAssertEqual(night.color(.controlBackground), SkinPalette.color(fromHex: "#26292B"))
+        XCTAssertEqual(night.color(.codeBackground), SkinPalette.color(fromHex: "#101314"))
         XCTAssertEqual(night.color(.fieldBackground), SkinPalette.color(fromHex: "#2A363B"))
         XCTAssertEqual(night.color(.selectedBackground), SkinPalette.color(fromHex: "#34383A"))
+        XCTAssertEqual(night.color(.primaryText), SkinPalette.color(fromHex: "#EBEDEB"))
+        XCTAssertEqual(night.color(.secondaryText), SkinPalette.color(fromHex: "#C0C4C4"))
+        XCTAssertEqual(night.color(.metadataText), SkinPalette.color(fromHex: "#9FA6A6"))
+        XCTAssertEqual(night.color(.fieldText), SkinPalette.color(fromHex: "#E9F1F1"))
         XCTAssertEqual(night.color(.primaryActionTop), SkinPalette.color(fromHex: "#52716F"))
         XCTAssertEqual(night.color(.primaryActionBottom), SkinPalette.color(fromHex: "#476866"))
+        XCTAssertEqual(night.color(.primaryActionText), SkinPalette.color(fromHex: "#E9F1F1"))
+        XCTAssertEqual(night.color(.activeText), SkinPalette.color(fromHex: "#FF9B75"))
+        XCTAssertEqual(night.color(.waiting), SkinPalette.color(fromHex: "#EFBB79"))
+        XCTAssertEqual(night.color(.success), SkinPalette.color(fromHex: "#A4B9A5"))
+        XCTAssertEqual(night.color(.failure), SkinPalette.color(fromHex: "#F0A5A5"))
         XCTAssertEqual(night.color(.brandAccent), SkinPalette.color(fromHex: "#ED956F"))
 
         let campus = SkinPalette(.silver)
+        XCTAssertEqual(campus.color(.contentBackground), SkinPalette.color(fromHex: "#FFFFFF"))
+        XCTAssertEqual(campus.color(.navigationBackground), SkinPalette.color(fromHex: "#F8F9FC"))
+        XCTAssertEqual(campus.color(.inspectorBackground), SkinPalette.color(fromHex: "#F4F6FA"))
         XCTAssertEqual(campus.color(.controlBackground), SkinPalette.color(fromHex: "#F8F9F9"))
+        XCTAssertEqual(campus.color(.codeBackground), SkinPalette.color(fromHex: "#E9EFEE"))
         XCTAssertEqual(campus.color(.fieldBackground), SkinPalette.color(fromHex: "#EDF2F1"))
         XCTAssertEqual(campus.color(.selectedBackground), SkinPalette.color(fromHex: "#DEF0EB"))
+        XCTAssertEqual(campus.color(.primaryText), SkinPalette.color(fromHex: "#23242B"))
+        XCTAssertEqual(campus.color(.secondaryText), SkinPalette.color(fromHex: "#555A62"))
+        XCTAssertEqual(campus.color(.metadataText), SkinPalette.color(fromHex: "#585D64"))
+        XCTAssertEqual(campus.color(.fieldText), SkinPalette.color(fromHex: "#32444B"))
         XCTAssertEqual(campus.color(.primaryActionTop), SkinPalette.color(fromHex: "#ECF6F5"))
         XCTAssertEqual(campus.color(.primaryActionBottom), SkinPalette.color(fromHex: "#E2F0F1"))
+        XCTAssertEqual(campus.color(.primaryActionText), SkinPalette.color(fromHex: "#007D75"))
+        XCTAssertEqual(campus.color(.activeText), SkinPalette.color(fromHex: "#007D75"))
+        XCTAssertEqual(campus.color(.waiting), SkinPalette.color(fromHex: "#865A25"))
+        XCTAssertEqual(campus.color(.success), SkinPalette.color(fromHex: "#307966"))
+        XCTAssertEqual(campus.color(.failure), SkinPalette.color(fromHex: "#AA454B"))
         XCTAssertEqual(campus.color(.brandAccent), SkinPalette.color(fromHex: "#AE4B29"))
+    }
+
+    func testCampusTypographyMatchesTheNativeTypeGuide() {
+        XCTAssertEqual(CampusTypography.sessionTitle.size, 23)
+        XCTAssertEqual(CampusTypography.sessionTitle.lineHeight, 28)
+        XCTAssertEqual(CampusTypography.body.size, 15)
+        XCTAssertEqual(CampusTypography.body.lineHeight, 21)
+        XCTAssertEqual(CampusTypography.command.size, 13)
+        XCTAssertEqual(CampusTypography.command.lineHeight, 18)
+        XCTAssertEqual(CampusTypography.metadata.size, 12)
+        XCTAssertEqual(CampusTypography.metadata.lineHeight, 17)
+    }
+
+    func testCampusControlMeasurementsMatchTheComponentBoards() {
+        XCTAssertEqual(CampusControlMetrics.touchTarget, 44)
+        XCTAssertEqual(CampusControlMetrics.symbolSize, 20)
+        XCTAssertEqual(CampusControlMetrics.buttonSurfaceHeight, 35)
+        XCTAssertEqual(CampusControlMetrics.fieldSurfaceHeight, 32)
+        XCTAssertEqual(CampusControlMetrics.segmentSurfaceHeight, 32)
+        XCTAssertEqual(CampusControlMetrics.segmentSelectionHeight, 28)
+        XCTAssertEqual(CampusControlMetrics.controlCornerRadius, 7)
+        XCTAssertEqual(CampusControlMetrics.segmentSelectionCornerRadius, 6)
+        XCTAssertLessThan(CampusControlMetrics.disabledOpacity, 1)
+        XCTAssertLessThan(CampusControlMetrics.pressedOpacity, 1)
+        XCTAssertLessThan(CampusControlMetrics.pressedScale, 1)
+    }
+
+    func testCampusSymbolsMatchTheNativeControlsBoard() {
+        XCTAssertEqual(
+            CampusSymbol.allCases.map(\.rawValue),
+            [
+                "sidebar.left", "sidebar.right", "plus", "magnifyingglass",
+                "archivebox", "terminal", "folder", "gearshape", "doc.text",
+                "photo", "paperclip", "square.and.arrow.down",
+                "arrow.triangle.branch", "cpu", "brain", "hand.raised",
+                "play.fill", "pencil", "xmark", "stop.fill", "checkmark",
+                "clock", "arrow.clockwise", "slider.horizontal.3",
+            ]
+        )
     }
 
     func testTerminalSpotValues() {

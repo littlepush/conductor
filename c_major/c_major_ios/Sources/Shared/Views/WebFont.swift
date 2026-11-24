@@ -12,7 +12,7 @@ enum CampusTypography {
     case control
     case caption
 
-    fileprivate var size: CGFloat {
+    var size: CGFloat {
         switch self {
         case .sessionTitle: 23
         case .body: 15
@@ -23,7 +23,7 @@ enum CampusTypography {
         }
     }
 
-    fileprivate var lineHeight: CGFloat {
+    var lineHeight: CGFloat {
         switch self {
         case .sessionTitle: 28
         case .body: 21
@@ -34,7 +34,7 @@ enum CampusTypography {
         }
     }
 
-    fileprivate var weight: Font.Weight {
+    var weight: Font.Weight {
         switch self {
         case .sessionTitle: .semibold
         case .body, .command, .metadata, .caption: .regular
@@ -42,14 +42,14 @@ enum CampusTypography {
         }
     }
 
-    fileprivate var design: Font.Design {
+    var design: Font.Design {
         switch self {
         case .command, .metadata: .monospaced
         case .sessionTitle, .body, .control, .caption: .default
         }
     }
 
-    fileprivate var relativeStyle: Font.TextStyle {
+    var relativeStyle: Font.TextStyle {
         switch self {
         case .sessionTitle: .title2
         case .body: .body
@@ -106,10 +106,11 @@ enum NativeFont {
         } else {
             uiFont = .systemFont(ofSize: size, weight: uiWeight(weight))
         }
-        return .custom(uiFont.fontName, size: size, relativeTo: relativeStyle(for: size))
+        let metrics = UIFontMetrics(forTextStyle: uiTextStyle(for: size))
+        return Font(metrics.scaledFont(for: uiFont))
     }
 
-    private static func relativeStyle(for size: CGFloat) -> Font.TextStyle {
+    private static func uiTextStyle(for size: CGFloat) -> UIFont.TextStyle {
         if size >= 20 { return .title2 }
         if size >= 14 { return .body }
         if size >= 12 { return .footnote }

@@ -29,6 +29,22 @@ enum CampusSymbol: String, CaseIterable, Sendable {
     case options = "slider.horizontal.3"
 }
 
+/// Measurements shared by the Campus controls. The component PNGs draw a
+/// 35 pt button and 32 pt field surface inside a 44 pt touch target.
+enum CampusControlMetrics {
+    static let touchTarget: CGFloat = 44
+    static let symbolSize: CGFloat = 20
+    static let buttonSurfaceHeight: CGFloat = 35
+    static let fieldSurfaceHeight: CGFloat = 32
+    static let segmentSurfaceHeight: CGFloat = 32
+    static let segmentSelectionHeight: CGFloat = 28
+    static let controlCornerRadius: CGFloat = 7
+    static let segmentSelectionCornerRadius: CGFloat = 6
+    static let disabledOpacity = 0.42
+    static let pressedOpacity = 0.78
+    static let pressedScale = 0.985
+}
+
 // MARK: - Buttons
 
 /// A Campus text button. The 44 pt minimum height is the touch target; the
@@ -91,21 +107,34 @@ private struct CampusButtonStyle: ButtonStyle {
     let palette: SkinPalette
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .callout) private var surfaceHeight =
+        CampusControlMetrics.buttonSurfaceHeight
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minHeight: 44)
+            .frame(minHeight: CampusControlMetrics.touchTarget)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(
+                    cornerRadius: CampusControlMetrics.controlCornerRadius,
+                    style: .continuous
+                )
                     .fill(background)
+                    .frame(height: surfaceHeight)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(
+                    cornerRadius: CampusControlMetrics.controlCornerRadius,
+                    style: .continuous
+                )
                     .strokeBorder(borderColor, lineWidth: style == .quiet ? 0 : 1)
+                    .frame(height: surfaceHeight)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
             .opacity(opacity(isPressed: configuration.isPressed))
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .scaleEffect(
+                configuration.isPressed && !reduceMotion
+                    ? CampusControlMetrics.pressedScale : 1
+            )
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 
@@ -131,8 +160,8 @@ private struct CampusButtonStyle: ButtonStyle {
     }
 
     private func opacity(isPressed: Bool) -> Double {
-        guard isEnabled else { return 0.42 }
-        return isPressed ? 0.78 : 1
+        guard isEnabled else { return CampusControlMetrics.disabledOpacity }
+        return isPressed ? CampusControlMetrics.pressedOpacity : 1
     }
 }
 
@@ -155,7 +184,7 @@ struct CampusButtonBackground: View {
 struct CampusIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
-    var fontSize: CGFloat = 20
+    var fontSize: CGFloat = CampusControlMetrics.symbolSize
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
@@ -163,7 +192,7 @@ struct CampusIconButton: View {
     init(
         systemImage: String,
         accessibilityLabel: String,
-        fontSize: CGFloat = 20,
+        fontSize: CGFloat = CampusControlMetrics.symbolSize,
         action: @escaping () -> Void
     ) {
         self.systemImage = systemImage
@@ -175,7 +204,7 @@ struct CampusIconButton: View {
     init(
         symbol: CampusSymbol,
         accessibilityLabel: String,
-        fontSize: CGFloat = 20,
+        fontSize: CGFloat = CampusControlMetrics.symbolSize,
         action: @escaping () -> Void
     ) {
         self.init(
@@ -191,7 +220,10 @@ struct CampusIconButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize, weight: .regular))
                 .foregroundStyle(palette.color(.primaryText))
-                .frame(width: 44, height: 44)
+                .frame(
+                    width: CampusControlMetrics.touchTarget,
+                    height: CampusControlMetrics.touchTarget
+                )
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(palette.color(.controlBackground))
@@ -233,6 +265,8 @@ struct CampusField<Content: View>: View {
     @ViewBuilder let content: Content
 
     @Environment(\.skinPalette) private var palette
+    @ScaledMetric(relativeTo: .body) private var surfaceHeight =
+        CampusControlMetrics.fieldSurfaceHeight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -240,18 +274,26 @@ struct CampusField<Content: View>: View {
                 .campusTextStyle(.caption)
                 .foregroundStyle(labelColor)
             content
-                .font(.system(size: 14, design: monospaced ? .monospaced : .default))
+                .font(monospaced ? NativeFont.mono(14) : NativeFont.body(14))
                 .foregroundStyle(palette.color(.fieldText))
                 .padding(.horizontal, 12)
-                .frame(minHeight: 44, alignment: .leading)
+                .frame(minHeight: CampusControlMetrics.touchTarget, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(
+                        cornerRadius: CampusControlMetrics.controlCornerRadius,
+                        style: .continuous
+                    )
                         .fill(palette.color(.fieldBackground))
+                        .frame(height: surfaceHeight)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(
+                        cornerRadius: CampusControlMetrics.controlCornerRadius,
+                        style: .continuous
+                    )
                         .strokeBorder(borderColor, lineWidth: state == .normal ? 0 : 1)
+                        .frame(height: surfaceHeight)
                 )
         }
     }
@@ -323,7 +365,7 @@ private struct CampusSelectableRowModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(minHeight: 44)
+            .frame(minHeight: CampusControlMetrics.touchTarget)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(isSelected ? palette.color(.selectedBackground) : Color.clear)
@@ -348,7 +390,7 @@ struct CampusSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 15, weight: .semibold))
+            .font(NativeFont.body(15, weight: .semibold))
             .foregroundStyle(palette.color(.primaryText))
     }
 }
@@ -360,6 +402,10 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
 
     @Environment(\.skinPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var surfaceHeight =
+        CampusControlMetrics.segmentSurfaceHeight
+    @ScaledMetric(relativeTo: .footnote) private var selectionHeight =
+        CampusControlMetrics.segmentSelectionHeight
     @Namespace private var indicatorNamespace
 
     var body: some View {
@@ -368,10 +414,14 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
                 segment(option)
             }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: CampusControlMetrics.touchTarget)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.controlCornerRadius,
+                style: .continuous
+            )
                 .fill(palette.color(.fieldBackground))
+                .frame(height: surfaceHeight)
         )
     }
 
@@ -388,16 +438,22 @@ struct CampusSegmentedControl<Option: Identifiable & Hashable>: View {
             }
         } label: {
             Text(title(option))
-                .font(.system(size: 13, weight: selected ? .medium : .regular))
+                .font(NativeFont.body(13, weight: selected ? .medium : .regular))
                 .foregroundStyle(
                     selected ? palette.color(.activeText) : palette.color(.secondaryText)
                 )
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: CampusControlMetrics.touchTarget
+                )
                 .background {
                     if selected {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(
+                            cornerRadius: CampusControlMetrics.segmentSelectionCornerRadius,
+                            style: .continuous
+                        )
                             .fill(palette.color(.selectedBackground))
-                            .padding(3)
+                            .frame(height: selectionHeight)
                             .matchedGeometryEffect(id: "indicator", in: indicatorNamespace)
                     }
                 }
@@ -420,11 +476,11 @@ struct CampusErrorBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(NativeFont.body(14, weight: .semibold))
                 .foregroundStyle(palette.color(.failure))
             if let detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 13))
+                    .font(NativeFont.body(13))
                     .foregroundStyle(palette.color(.secondaryText))
             }
         }

@@ -50,7 +50,7 @@ struct ConductorIdentity: View {
         HStack(spacing: max(10, markSize * 0.45)) {
             ConductorMark(size: markSize)
             Text("Conductor")
-                .font(.system(size: markSize * 0.75, weight: .semibold))
+                .font(NativeFont.body(markSize * 0.75, weight: .semibold))
                 .foregroundStyle(palette.color(.primaryText))
         }
         .accessibilityElement(children: .ignore)
