@@ -119,7 +119,14 @@ enum ConsoleRowBuilder {
         }
         var all = messages + live + tools + requests
         if let response = entry.turn.response, entry.turn.status == "completed" {
-            all.append(.finalResponse(entry.turn))
+            let responseText = response.trimmingCharacters(in: .whitespacesAndNewlines)
+            let alreadyShown = entry.messages.contains {
+                $0.role == "assistant"
+                    && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == responseText
+            }
+            if !responseText.isEmpty, !alreadyShown {
+                all.append(.finalResponse(entry.turn))
+            }
         }
         // Stable sort by time: equal timestamps keep the builder's
         // insertion order (messages in server id order, then live, tools,

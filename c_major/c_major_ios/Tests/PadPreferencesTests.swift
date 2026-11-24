@@ -187,14 +187,14 @@ final class PadShellMetricsTests: XCTestCase {
 }
 
 final class PadInspectorSelectionTests: XCTestCase {
-    func testSelectionRetainsTabAndExpandedTurnsWhenPanelIsRecreated() {
+    func testSelectionRetainsTabAndTurnWhenPanelIsRecreated() {
         var selection = PadInspectorSelection()
         selection.tab = .files
-        selection.expandedTurnIDs = ["tn_1", "tn_2"]
+        selection.selectedTurnID = "tn_2"
 
         let restoredSelection = selection
         XCTAssertEqual(restoredSelection.tab, .files)
-        XCTAssertEqual(restoredSelection.expandedTurnIDs, ["tn_1", "tn_2"])
+        XCTAssertEqual(restoredSelection.selectedTurnID, "tn_2")
     }
 }
 

@@ -15,6 +15,8 @@ struct ConsoleOverlayRouting {
     let openArtifact: (String, String) -> Void
     /// Opens a turn's artifact list (turn id).
     let openArtifacts: (String) -> Void
+    /// Selects one turn in the iPad inspector.
+    let selectTurn: (String) -> Void
 }
 
 /// The message console (design §3.2 "消息执行台"): session header, timeline,
@@ -143,6 +145,9 @@ struct ConsoleBodyView: View {
     /// The pushed artifact pages (iPhone). Nil = not showing.
     @State private var openArtifactTarget: ArtifactTarget?
     @State private var artifactsTurnID: String?
+    /// The iPhone turn detail page. iPad routes the same selection into its
+    /// inspector instead of pushing this page.
+    @State private var turnDetailsTurnID: String?
 
     /// One artifact the console wants to preview: the owning turn and the
     /// artifact name (the page refetches the current value).
@@ -190,6 +195,9 @@ struct ConsoleBodyView: View {
                 },
                 onOpenArtifacts: { turnID in
                     routeArtifactsList(turnID: turnID)
+                },
+                onOpenTurnDetails: { turnID in
+                    routeTurnDetails(turnID: turnID)
                 },
                 savedReadingPosition: savedReadingPosition,
                 onReadingPositionChanged: onReadingPositionChanged
@@ -243,6 +251,15 @@ struct ConsoleBodyView: View {
                         Image(systemName: "folder")
                     }
                     .accessibilityLabel("Files changed in this session")
+                    if let turnID = currentTurnID {
+                        Button {
+                            routeTurnDetails(turnID: turnID)
+                        } label: {
+                            Text("Turn details")
+                                .campusTextStyle(.caption)
+                        }
+                        .accessibilityLabel("Open turn details")
+                    }
                     if let compactPadSettingsAction {
                         Button(action: compactPadSettingsAction) {
                             Image(systemName: "gearshape")
@@ -256,6 +273,28 @@ struct ConsoleBodyView: View {
                         }
                         .accessibilityLabel("Open the server terminal")
                     }
+                }
+            }
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { overlayRouting == nil && turnDetailsTurnID != nil },
+            set: { if !$0 { turnDetailsTurnID = nil } }
+        )) {
+            if let turnID = turnDetailsTurnID,
+               let entry = model.state.turns[turnID] {
+                TurnDetailsView(
+                    entry: entry,
+                    turnNumber: TurnPresentation.number(for: turnID, in: model.state),
+                    artifacts: model.artifacts(forTurn: turnID),
+                    onOpenArtifact: { name in
+                        openArtifactTarget = ArtifactTarget(turnID: turnID, name: name)
+                    }
+                )
+                .task(id: "details-artifacts-\(turnID)-\(model.artifactsLoadKey(for: entry))") {
+                    await model.loadArtifactsIfStale(
+                        turnID: turnID,
+                        loadKey: model.artifactsLoadKey(for: entry)
+                    )
                 }
             }
         }
@@ -508,6 +547,18 @@ struct ConsoleBodyView: View {
         } else {
             artifactsTurnID = turnID
         }
+    }
+
+    private func routeTurnDetails(turnID: String) {
+        if let routing = overlayRouting {
+            routing.selectTurn(turnID)
+        } else {
+            turnDetailsTurnID = turnID
+        }
+    }
+
+    private var currentTurnID: String? {
+        TurnPresentation.selectedTurnID(in: model.state, requested: nil)
     }
 
     /// The composer, device-selected. The Pad container hosts it in the

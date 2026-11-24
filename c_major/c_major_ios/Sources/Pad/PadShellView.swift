@@ -391,6 +391,19 @@ struct PadShellView: View {
                 state: consoleHolder.model?.state ?? TimelineState(),
                 turnCount: turnCount,
                 fileCount: fileCount,
+                artifactsByTurn: consoleHolder.model?.artifactsByTurn ?? [:],
+                artifactsLoadKey: { entry in
+                    consoleHolder.model?.artifactsLoadKey(for: entry) ?? entry.turn.status
+                },
+                onLoadArtifacts: { turnID, loadKey in
+                    await consoleHolder.model?.loadArtifactsIfStale(
+                        turnID: turnID,
+                        loadKey: loadKey
+                    )
+                },
+                onOpenArtifact: { turnID, name in
+                    artifactSheet = .preview(turnID: turnID, name: name)
+                },
                 onOpenAbsolutePath: { path in
                     openDrawerForAbsolutePath(path)
                 },
@@ -487,6 +500,11 @@ struct PadShellView: View {
             },
             openArtifacts: { turnID in
                 artifactSheet = .list(turnID: turnID)
+            },
+            selectTurn: { turnID in
+                inspectorSelection.tab = .turns
+                inspectorSelection.selectedTurnID = turnID
+                toggleRightBar(false)
             }
         )
     }

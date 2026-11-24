@@ -452,7 +452,7 @@ struct SessionItem: Codable, Equatable, Identifiable, Sendable {
 /// One template artifact of a turn (api.md §4.2c). The list endpoint and
 /// the single-artifact endpoint return the same shape; `content` is the
 /// stored text (structured artifacts store their JSON serialization).
-struct ArtifactItem: Codable, Equatable, Identifiable, Sendable {
+struct ArtifactItem: Decodable, Equatable, Identifiable, Sendable {
     let turnID: String
     let sessionID: String
     let name: String
@@ -462,8 +462,8 @@ struct ArtifactItem: Codable, Equatable, Identifiable, Sendable {
     let format: JSONValue?
     let updateMode: String
     let consume: String
-    /// Bumped on every write of the same name.
-    let version: Int
+    /// Fresh identifier written every time the same name is updated.
+    let version: String
     let content: String?
     let createdAt: String
     /// Set on artifacts carried over from an earlier resumed turn.
@@ -479,6 +479,26 @@ struct ArtifactItem: Codable, Equatable, Identifiable, Sendable {
         case consume, version, content
         case createdAt = "created_at"
         case sourceTurnID = "source_turn_id"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        turnID = try container.decode(String.self, forKey: .turnID)
+        sessionID = try container.decode(String.self, forKey: .sessionID)
+        name = try container.decode(String.self, forKey: .name)
+        jobID = try container.decode(String.self, forKey: .jobID)
+        formatted = try container.decode(Bool.self, forKey: .formatted)
+        format = try container.decodeIfPresent(JSONValue.self, forKey: .format)
+        updateMode = try container.decode(String.self, forKey: .updateMode)
+        consume = try container.decode(String.self, forKey: .consume)
+        if let storedVersion = try? container.decode(String.self, forKey: .version) {
+            version = storedVersion
+        } else {
+            version = String(try container.decode(Int.self, forKey: .version))
+        }
+        content = try container.decodeIfPresent(String.self, forKey: .content)
+        createdAt = try container.decode(String.self, forKey: .createdAt)
+        sourceTurnID = try container.decodeIfPresent(String.self, forKey: .sourceTurnID)
     }
 
     var id: String { "\(turnID)/\(name)" }

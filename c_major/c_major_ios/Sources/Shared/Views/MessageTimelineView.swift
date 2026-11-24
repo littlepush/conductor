@@ -56,6 +56,9 @@ struct MessageTimelineView: View {
     var onOpenArtifact: ((String, String) -> Void)? = nil
     /// Opens a turn's artifact list page (turn id).
     var onOpenArtifacts: ((String) -> Void)? = nil
+    /// Opens or selects one turn's details. On iPhone this pushes a page;
+    /// on iPad it updates the inspector.
+    var onOpenTurnDetails: ((String) -> Void)? = nil
     /// The position to restore on the first fill (iPad window switch).
     /// Nil or `atBottom` restores the normal bottom-follow behavior.
     var savedReadingPosition: TimelineReadingPosition? = nil
@@ -74,6 +77,10 @@ struct MessageTimelineView: View {
     @State private var isNearBottom = true
     @State private var unreadTail = false
     @State private var lastContentSignature = 0
+    /// Earlier turns start folded to one line. Explicit choices take
+    /// priority over the default so the current turn can also be folded.
+    @State private var expandedTurnIDs: Set<String> = []
+    @State private var collapsedTurnIDs: Set<String> = []
     /// The first-fill settle runs once, when the measurements for the
     /// current content exist — not on the first content-signature change,
     /// which never fires when the console data is already complete (the
@@ -93,9 +100,9 @@ struct MessageTimelineView: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                             .padding(.top, 40)
                     }
-                    ForEach(state.order, id: \.self) { turnID in
+                    ForEach(Array(state.order.enumerated()), id: \.element) { index, turnID in
                         if let entry = state.turns[turnID] {
-                            turnSection(entry)
+                            turnSection(entry, number: index + 1)
                                 .id(turnID)
                         }
                     }
@@ -284,44 +291,67 @@ struct MessageTimelineView: View {
     }
 
     @ViewBuilder
-    private func turnSection(_ entry: TurnEntry) -> some View {
+    private func turnSection(_ entry: TurnEntry, number: Int) -> some View {
+        let expanded = isTurnExpanded(entry.turn.turnID)
         VStack(alignment: .leading, spacing: 10) {
             measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "header")) {
-                TurnHeaderView(entry: entry)
+                TurnHeaderView(
+                    entry: entry,
+                    number: number,
+                    expanded: expanded,
+                    onToggle: { toggleTurn(entry.turn.turnID) },
+                    onSelect: { onOpenTurnDetails?(entry.turn.turnID) }
+                )
             }
-            artifactsHeaderRow(entry)
-            let groups = ConsoleRowBuilder.groups(for: entry)
-            ForEach(groups) { group in
-                if group.isMain {
-                    ForEach(group.rows) { row in
-                        measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
-                            rowView(row, workdir: entry.turn.workdir)
-                        }
-                    }
-                    artifactChips(entry: entry, jobID: nil)
-                } else {
+            if expanded {
+                artifactsHeaderRow(entry)
+                let groups = ConsoleRowBuilder.groups(for: entry)
+                ForEach(groups) { group in
                     let key = ConsoleRowBuilder.collapseKey(turnID: entry.turn.turnID, group: group)
+                    let job = group.jobID.flatMap { jobID in
+                        entry.jobs.first { $0.jobID == jobID }
+                    }
                     VStack(alignment: .leading, spacing: 8) {
-                        measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "group-\(group.id)")) {
-                            Button {
-                                onToggleGroup(key)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: collapsedGroups.contains(key) ? "chevron.right" : "chevron.down")
-                                        .font(.caption.weight(.semibold))
-                                    Text(group.displayName)
-                                        .font(.subheadline.weight(.semibold))
-                                    Text("\(group.rows.count) items")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.color(.textSecondary))
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
+                        if let job {
+                            measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "job-\(job.jobID)")) {
+                                JobHeaderView(
+                                    job: job,
+                                    number: (entry.jobs.firstIndex { $0.jobID == job.jobID } ?? 0) + 1
+                                )
                             }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(palette.color(.textPrimary))
                         }
-                        if !collapsedGroups.contains(key) {
+                        if group.isMain {
+                            ForEach(group.rows) { row in
+                                measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
+                                    rowView(row, workdir: entry.turn.workdir)
+                                }
+                            }
+                            artifactChips(entry: entry, jobID: group.jobID)
+                        } else {
+                            measuredRow(anchorID(turnID: entry.turn.turnID, rowID: "group-\(group.id)")) {
+                                Button {
+                                    onToggleGroup(key)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: collapsedGroups.contains(key)
+                                            ? "chevron.right" : "chevron.down")
+                                            .font(.caption.weight(.semibold))
+                                        Image(systemName: "shippingbox")
+                                            .font(.caption)
+                                        Text(group.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text("\(group.rows.count) items")
+                                            .font(.caption)
+                                            .foregroundStyle(palette.color(.textSecondary))
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(palette.color(.textPrimary))
+                            }
+                        }
+                        if !group.isMain, !collapsedGroups.contains(key) {
                             VStack(alignment: .leading, spacing: 8) {
                                 ForEach(group.rows) { row in
                                     measuredRow(anchorID(turnID: entry.turn.turnID, rowID: row.id)) {
@@ -333,8 +363,11 @@ struct MessageTimelineView: View {
                             .padding(.leading, 14)
                         }
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Sub-agent \(group.subagent ?? "")")
+                    .padding(group.isMain ? 0 : 10)
+                    .background(group.isMain
+                        ? Color.clear
+                        : palette.color(.bgElevated),
+                        in: RoundedRectangle(cornerRadius: 10))
                 }
             }
         }
@@ -347,6 +380,22 @@ struct MessageTimelineView: View {
                 entry.turn.turnID,
                 artifactsLoadKey?(entry) ?? entry.turn.status
             )
+        }
+    }
+
+    private func isTurnExpanded(_ turnID: String) -> Bool {
+        if expandedTurnIDs.contains(turnID) { return true }
+        if collapsedTurnIDs.contains(turnID) { return false }
+        return turnID == state.order.last
+    }
+
+    private func toggleTurn(_ turnID: String) {
+        if isTurnExpanded(turnID) {
+            expandedTurnIDs.remove(turnID)
+            collapsedTurnIDs.insert(turnID)
+        } else {
+            collapsedTurnIDs.remove(turnID)
+            expandedTurnIDs.insert(turnID)
         }
     }
 
@@ -445,69 +494,146 @@ private struct TimelineRowFrameKey: PreferenceKey {
     }
 }
 
-/// Turn header: STEP n/m for orchestrated turns, provider or template,
-/// status, and the stop/error line for failures.
+/// One turn row. Earlier turns stay on this single line until opened; the
+/// current turn expands below it into jobs, tools, and messages.
 struct TurnHeaderView: View {
     let entry: TurnEntry
+    let number: Int
+    let expanded: Bool
+    let onToggle: () -> Void
+    let onSelect: () -> Void
 
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                if let template = entry.turn.templateName, entry.turn.stepsTotal ?? 1 > 1 {
-                    Text(template)
-                        .font(.subheadline.weight(.semibold))
-                } else if let provider = entry.turn.provider {
-                    Text(provider)
-                        .font(.subheadline.weight(.semibold))
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Button(action: onToggle) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(palette.color(.textSecondary))
+                            .frame(width: 24, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Collapse Turn \(number)" : "Expand Turn \(number)")
+                    Button(action: onSelect) {
+                        HStack(spacing: 8) {
+                            Text(String(format: "Turn %02d", number))
+                                .campusTextStyle(.control)
+                                .foregroundStyle(statusColor)
+                            if let title = promptTitle {
+                                Text(title)
+                                    .campusTextStyle(.control)
+                                    .foregroundStyle(palette.color(.textPrimary))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            if entry.turn.isActive {
+                                Text(TurnPresentation.statusLabel(entry.turn.status))
+                                    .campusTextStyle(.metadata)
+                                    .foregroundStyle(statusColor)
+                            } else {
+                                Text(TurnPresentation.duration(
+                                    startedAt: entry.turn.startedAt,
+                                    createdAt: entry.turn.createdAt,
+                                    finishedAt: entry.turn.finishedAt,
+                                    now: context.date
+                                ))
+                                .campusTextStyle(.metadata)
+                                .foregroundStyle(palette.color(.textSecondary))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Show Turn \(number) details")
                 }
-                if let steps = entry.turn.stepsTotal, steps > 1 {
-                    Text("Steps \(executedSteps)/\(steps)")
-                        .font(.caption)
-                        .foregroundStyle(palette.color(.textSecondary))
+                if entry.turn.status == "failed" || entry.turn.status == "incomplete" {
+                    Label {
+                        Text(entry.turn.errorMessage ?? entry.turn.errorCode ?? "The turn ended with an error.")
+                            .font(.footnote)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                    }
+                    .foregroundStyle(palette.color(.failure))
+                    .padding(.leading, 18)
                 }
-                Spacer()
-                Text(entry.turn.createdAt)
-                    .font(.caption2)
-                    .foregroundStyle(palette.color(.textSecondary))
-                    .lineLimit(1)
-            }
-            if entry.turn.status == "failed" || entry.turn.status == "incomplete" {
-                Label {
-                    Text(entry.turn.errorMessage ?? entry.turn.errorCode ?? "The turn ended with an error.")
-                        .font(.footnote)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                }
-                .foregroundStyle(palette.color(.err))
             }
         }
     }
 
-    /// Distinct executed step count: deduplicated `step_id` over top-level
-    /// step jobs (api.md §4.2b numerator rule).
-    private var executedSteps: Int {
-        Set(entry.jobs.filter { $0.kind == "step" }.compactMap { $0.stepID }).count
+    private var promptTitle: String? {
+        entry.messages.first { $0.role == "user" && $0.origin == "podium" }?
+            .text.split(separator: "\n", maxSplits: 1).first.map(String.init)
     }
 
     private var statusColor: Color {
         switch entry.turn.status {
-        case "completed": return palette.color(.ok)
-        case "failed", "incomplete": return palette.color(.err)
-        case "cancelled", "terminated": return palette.color(.warn)
-        case "pending", "running": return entry.turn.waitKind != nil ? palette.color(.warn) : palette.color(.info)
+        case "completed": return palette.color(.success)
+        case "failed", "incomplete": return palette.color(.failure)
+        case "cancelled", "terminated": return palette.color(.waiting)
+        case "pending", "running": return entry.turn.waitKind != nil
+            ? palette.color(.waiting)
+            : palette.color(.activeText)
         default: return palette.color(.textSecondary)
         }
     }
 }
 
-/// One closed message. User input reads as a highlighted card with tappable
-/// attachment chips; assistant text renders its markdown so file-shaped
-/// links open the content page (api.md §13.4); reasoning as secondary text.
+/// A job line between its turn and the messages it produced.
+struct JobHeaderView: View {
+    let job: Job
+    let number: Int
+
+    @Environment(\.skinPalette) private var palette
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 7) {
+                Text(String(format: "Job %02d", number))
+                    .campusTextStyle(.metadata)
+                    .foregroundStyle(statusColor)
+                Text(job.agent ?? job.provider ?? job.stepID ?? job.kind)
+                    .campusTextStyle(.command)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if job.status == "running" || job.status == "pending" {
+                    Label(
+                        TurnPresentation.statusLabel(job.status),
+                        systemImage: "waveform.path.ecg"
+                    )
+                    .labelStyle(.titleAndIcon)
+                    .campusTextStyle(.metadata)
+                    .foregroundStyle(statusColor)
+                } else {
+                    Text(TurnPresentation.duration(
+                        startedAt: job.startedAt,
+                        createdAt: job.createdAt,
+                        finishedAt: job.finishedAt,
+                        now: context.date
+                    ))
+                    .campusTextStyle(.metadata)
+                    .foregroundStyle(palette.color(.textSecondary))
+                }
+            }
+        }
+    }
+
+    private var statusColor: Color {
+        switch job.status {
+        case "completed": return palette.color(.success)
+        case "failed", "error": return palette.color(.failure)
+        case "waiting_human": return palette.color(.waiting)
+        case "running", "pending": return palette.color(.activeText)
+        default: return palette.color(.textSecondary)
+        }
+    }
+}
+
+/// One closed message. User input keeps the original request readable;
+/// assistant text renders markdown, and reasoning uses the secondary style.
 struct MessageRowView: View {
     let message: MessageItem
     /// The owning turn's workdir, so message file links resolve against it.
@@ -522,20 +648,17 @@ struct MessageRowView: View {
         switch message.role {
         case "user":
             VStack(alignment: .leading, spacing: 4) {
-                if message.origin == "human" {
-                    Label("Your answer", systemImage: "person.crop.circle")
-                        .font(.caption)
-                        .foregroundStyle(palette.color(.textSecondary))
-                }
+                Text(message.origin == "human" ? "Your answer" : "User request")
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.textSecondary))
                 if !message.attachments.isEmpty {
                     attachmentChips
                 }
                 Text(message.text)
+                    .campusTextStyle(.body)
                     .textSelection(.enabled)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(palette.color(.accentSoft), in: RoundedRectangle(cornerRadius: 10))
         case "reasoning":
             VStack(alignment: .leading, spacing: 2) {
                 Label("Thinking", systemImage: "brain")
@@ -644,6 +767,8 @@ struct LiveMessageRowView: View {
             } else {
                 Text(live.text.isEmpty ? " " : live.text)
                     .textSelection(.enabled)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.16), value: live.text)
             }
             HStack(spacing: 4) {
                 ProgressView()
@@ -657,9 +782,8 @@ struct LiveMessageRowView: View {
     }
 }
 
-/// Compact tool call row: icon, name, status chip, and — for file-changing
-/// actions — one chip per file target that opens the content page (api.md
-/// §13.4: timeline tool rows are one of the three file entries).
+/// Tool call row: activity or completion mark, action, target, and elapsed
+/// time. File-changing targets remain buttons into the content page.
 struct ToolCallRowView: View {
     let tool: ToolCallRecord
     let onOpenFile: (FileOpenAction) -> Void
@@ -675,26 +799,40 @@ struct ToolCallRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "wrench.and.screwdriver")
-                    .font(.footnote)
-                    .foregroundStyle(palette.color(.textSecondary))
-                Text(tool.title ?? tool.name ?? tool.kind ?? "Tool call")
-                    .font(.subheadline)
-                    .lineLimit(1)
-                Spacer()
-                Text(tool.status)
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(statusColor.opacity(0.15), in: Capsule())
-                    .foregroundStyle(statusColor)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                HStack(spacing: 8) {
+                    if tool.isTerminal {
+                        Image(systemName: TurnPresentation.statusSymbol(tool.status))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(statusColor)
+                            .frame(width: 11)
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(statusColor)
+                            .frame(width: 11)
+                    }
+                    Text(tool.title ?? tool.name ?? tool.kind ?? "Tool call")
+                        .campusTextStyle(.command)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(tool.isTerminal
+                        ? TurnPresentation.duration(
+                            startedAt: tool.startedAt,
+                            createdAt: tool.startedAt ?? tool.endedAt ?? "",
+                            finishedAt: tool.endedAt,
+                            now: context.date
+                        )
+                        : "Active")
+                        .campusTextStyle(.metadata)
+                        .foregroundStyle(tool.isTerminal
+                            ? palette.color(.textSecondary)
+                            : statusColor)
+                }
             }
             targetChips
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 10)
-        .background(palette.color(.bgElevated), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
@@ -707,11 +845,12 @@ struct ToolCallRowView: View {
                         onOpenFile(.toolTarget(target, tool: tool))
                     } label: {
                         Label(FileTargets.basename(target), systemImage: "doc.text")
-                            .font(.caption2)
+                            .campusTextStyle(.metadata)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(palette.color(.textSecondary))
                 }
             }
         }

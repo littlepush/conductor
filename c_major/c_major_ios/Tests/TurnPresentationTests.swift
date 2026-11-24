@@ -1,0 +1,58 @@
+import XCTest
+@testable import c_major_ios
+
+final class TurnPresentationTests: XCTestCase {
+    func testSelectionUsesRequestedThenActiveThenLatestTurn() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_1"))
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_2"))
+
+        XCTAssertEqual(TurnPresentation.selectedTurnID(in: state, requested: "tn_1"), "tn_1")
+        XCTAssertEqual(TurnPresentation.selectedTurnID(in: state, requested: "missing"), "tn_2")
+
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(
+            id: "tn_2",
+            createdAt: "2026-11-01T10:05:00.000Z"
+        ))
+        XCTAssertEqual(TurnPresentation.selectedTurnID(in: state, requested: nil), "tn_2")
+    }
+
+    func testTurnLabelsFollowSessionOrder() {
+        var state = TimelineState()
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_2", createdAt: "2026-11-01T10:05:00.000Z"))
+        TimelineReducer.upsertTurn(&state, Fixtures.completedTurn(id: "tn_1", createdAt: "2026-11-01T10:00:00.000Z"))
+
+        XCTAssertEqual(TurnPresentation.turnLabel(for: "tn_1", in: state), "Turn 01")
+        XCTAssertEqual(TurnPresentation.turnLabel(for: "tn_2", in: state), "Turn 02")
+    }
+
+    func testDurationsUseStartAndFinishTimes() throws {
+        let now = try XCTUnwrap(PodiumTimestamp.parse("2026-11-01T10:01:00.000Z"))
+        let seconds = TurnPresentation.elapsedSeconds(
+            startedAt: "2026-11-01T10:00:45.500Z",
+            createdAt: "2026-11-01T10:00:00.000Z",
+            finishedAt: nil,
+            now: now
+        )
+
+        XCTAssertEqual(seconds, 14.5)
+        XCTAssertEqual(TurnPresentation.clockDuration(seconds), "00:14")
+        XCTAssertEqual(TurnPresentation.shortDuration(seconds), "14s")
+    }
+
+    func testUsageSupportsDocumentedProviderKeyVariants() {
+        let turn = Fixtures.turn("""
+        {"turn_id": "tn_1", "session_id": "cs_1", "provider": "opencode", "agent": null,
+         "thought_level": null, "model": null, "workdir": "/tmp", "status": "completed",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null,
+         "finished_at": null, "usage": {"input_tokens": 12400, "output_tokens": 1400},
+         "response": null, "resumed_from": null, "wait_kind": null,
+         "waiting_request": null, "steps_total": 1}
+        """)
+
+        XCTAssertEqual(TurnPresentation.inputUsage(turn.usage), "12.4k")
+        XCTAssertEqual(TurnPresentation.outputUsage(turn.usage), "1.4k")
+        XCTAssertEqual(TurnPresentation.inputUsage(nil), "—")
+    }
+}

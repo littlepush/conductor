@@ -29,7 +29,7 @@ final class ArtifactEndpointsTests: XCTestCase {
             {"items": [
               {"turn_id": "tn_2", "session_id": "cs_1", "name": "plan", "job_id": "jb_9",
                "formatted": true, "format": {"type": "markdown"}, "update_mode": "overwrite",
-               "consume": "always", "version": 3, "content": "# Plan",
+               "consume": "always", "version": "01JCVTQF8P4K0Z3M7S2N6R9BHD", "content": "# Plan",
                "created_at": "2026-11-01T10:00:00.000Z", "source_turn_id": null,
                "consumed_at": "2026-11-01T11:00:00.000Z"}
             ], "total": 1}
@@ -41,7 +41,7 @@ final class ArtifactEndpointsTests: XCTestCase {
         let artifact = try XCTUnwrap(items.first)
         XCTAssertEqual(artifact.name, "plan")
         XCTAssertEqual(artifact.jobID, "jb_9")
-        XCTAssertEqual(artifact.version, 3)
+        XCTAssertEqual(artifact.version, "01JCVTQF8P4K0Z3M7S2N6R9BHD")
         XCTAssertEqual(artifact.previewText, "# Plan")
         XCTAssertEqual(artifact.updateMode, "overwrite")
         XCTAssertEqual(artifact.consume, "always")

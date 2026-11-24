@@ -7,20 +7,24 @@ enum PadInspectorTab: String, CaseIterable {
 
 struct PadInspectorSelection: Equatable {
     var tab: PadInspectorTab = .turns
-    var expandedTurnIDs: Set<String> = []
+    var selectedTurnID: String?
 }
 
-/// The right column (web S2 inspector): TURN and FILES tabs. TURN is the
-/// turn accordion, newest first, each turn expandable into its step jobs;
-/// FILES is the session's file-change summary. Rows that name a file open
-/// the shell's file drawer. Collapsed, the column becomes a 48 pt rail with
-/// the expand button and the two counts (web: icon + count groups).
+/// The right iPad column. TURN follows the active turn and shows the same
+/// facts as the iPhone details page; selecting another turn in the timeline
+/// moves it here. FILES remains the session file-change summary.
 struct PadInspectorPanel: View {
     let state: TimelineState
     let turnCount: Int
     let fileCount: Int
+    let artifactsByTurn: [String: [ArtifactItem]]
+    let artifactsLoadKey: (TurnEntry) -> String
+    let onLoadArtifacts: (String, String) async -> Void
+    let onOpenArtifact: (String, String) -> Void
     let onOpenAbsolutePath: (String) -> Void
     @Binding var selection: PadInspectorSelection
+
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -34,154 +38,59 @@ struct PadInspectorPanel: View {
     }
 
     private var tabRow: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(PadInspectorTab.allCases, id: \.self) { candidate in
                 Button {
                     selection.tab = candidate
                 } label: {
-                    Text(candidate == .turns ? "TURN" : "FILES")
-                        .font(.caption.weight(selection.tab == candidate ? .bold : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            selection.tab == candidate
-                                ? Color.accentColor.opacity(0.15)
-                                : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
+                    Text(candidate == .turns ? "Turn" : "Files")
+                        .campusTextStyle(.caption)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(selection.tab == candidate
+                            ? palette.color(.selectedBackground)
+                            : Color.clear)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(selection.tab == candidate ? Color.accentColor : Color.secondary)
+                .foregroundStyle(selection.tab == candidate
+                    ? palette.color(.textPrimary)
+                    : palette.color(.textSecondary))
             }
-            Spacer()
         }
+        .padding(3)
+        .background(palette.color(.controlBackground), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16)
         .frame(minHeight: PadShellMetrics.columnHeaderHeight)
-        .padding(.horizontal, 10)
     }
 
     // MARK: - TURN
 
     private var turnList: some View {
-        List {
-            if state.order.isEmpty {
-                Text("No turns yet.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            // Newest first (web parity); `order` is oldest first.
-            ForEach(state.order.reversed(), id: \.self) { turnID in
-                if let entry = state.turns[turnID] {
-                    turnRow(entry)
-                }
-            }
-        }
-        .listStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func turnRow(_ entry: TurnEntry) -> some View {
-        let expanded = selection.expandedTurnIDs.contains(entry.turn.turnID)
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                if expanded {
-                    selection.expandedTurnIDs.remove(entry.turn.turnID)
-                } else {
-                    selection.expandedTurnIDs.insert(entry.turn.turnID)
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14)
-                    Circle()
-                        .fill(statusColor(entry.turn.status))
-                        .frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(turnTitle(entry))
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        Text(turnSubtitle(entry))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+        Group {
+            if let turnID = TurnPresentation.selectedTurnID(
+                in: state,
+                requested: selection.selectedTurnID
+            ), let entry = state.turns[turnID] {
+                TurnDetailsView(
+                    entry: entry,
+                    turnNumber: TurnPresentation.number(for: turnID, in: state),
+                    artifacts: artifactsByTurn[turnID] ?? [],
+                    showsExecution: true,
+                    onOpenArtifact: { name in onOpenArtifact(turnID, name) }
+                )
+                .task(id: "inspector-artifacts-\(turnID)-\(artifactsLoadKey(entry))") {
+                    if selection.selectedTurnID != turnID {
+                        selection.selectedTurnID = turnID
                     }
-                    Spacer()
-                    if entry.turn.waitingRequest != nil || entry.turn.waitKind != nil {
-                        Image(systemName: "person.badge.clock")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+                    await onLoadArtifacts(turnID, artifactsLoadKey(entry))
                 }
+            } else {
+                Text("Select a turn to see its details.")
+                    .campusTextStyle(.caption)
+                    .foregroundStyle(palette.color(.textSecondary))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
             }
-            .buttonStyle(.plain)
-            if expanded {
-                // Step jobs in run order, each with its status.
-                ForEach(entry.jobs) { job in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(statusColor(job.status))
-                            .frame(width: 7, height: 7)
-                        Text(jobTitle(job, entry: entry))
-                            .font(.caption)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(job.status)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.leading, 22)
-                }
-                if entry.jobs.isEmpty {
-                    Text("No step jobs recorded.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 22)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func turnTitle(_ entry: TurnEntry) -> String {
-        if let template = entry.turn.templateName {
-            return template
-        }
-        if let provider = entry.turn.provider {
-            return provider
-        }
-        return "Turn"
-    }
-
-    private func turnSubtitle(_ entry: TurnEntry) -> String {
-        var parts: [String] = []
-        if let stepTotal = entry.turn.stepsTotal, stepTotal > 0 {
-            parts.append("\(entry.jobs.count)/\(stepTotal) steps")
-        } else if !entry.jobs.isEmpty {
-            parts.append("\(entry.jobs.count) step\(entry.jobs.count == 1 ? "" : "s")")
-        }
-        if let agent = entry.turn.agent {
-            parts.append(agent)
-        }
-        parts.append(String(entry.turn.createdAt.prefix(16).replacingOccurrences(of: "T", with: " ")))
-        return parts.joined(separator: " · ")
-    }
-
-    private func jobTitle(_ job: Job, entry: TurnEntry) -> String {
-        if let stepID = job.stepID {
-            return stepID
-        }
-        return job.kind
-    }
-
-    private func statusColor(_ status: String) -> Color {
-        switch status {
-        case "completed": return .green
-        case "running", "pending": return .blue
-        case "waiting_human": return .orange
-        case "failed", "error": return .red
-        case "cancelled", "incomplete", "terminated": return .secondary
-        default: return .secondary
         }
     }
 

@@ -106,4 +106,24 @@ final class ConsoleRowBuilderTests: XCTestCase {
             "equal timestamps keep the user, assistant, final order"
         )
     }
+
+    func testFinalResponseIsNotRepeatedWhenAssistantAlreadyShowsIt() {
+        let turn = Fixtures.turn("""
+        {"turn_id": "tn_1", "session_id": "cs_1", "provider": "opencode", "agent": null,
+         "thought_level": null, "model": null, "workdir": "/tmp", "status": "completed",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null,
+         "finished_at": "2026-11-01T10:00:02.000Z", "usage": null,
+         "response": "The work is complete.", "resumed_from": null,
+         "wait_kind": null, "waiting_request": null, "steps_total": 1}
+        """)
+        var entry = TurnEntry(turn: turn)
+        entry.messages = [Fixtures.messageItem(
+            id: 1,
+            text: "The work is complete.",
+            role: "assistant"
+        )]
+
+        XCTAssertEqual(ConsoleRowBuilder.rows(for: entry).count, 1)
+    }
 }

@@ -344,7 +344,7 @@ struct SessionRepository: Sendable {
     /// artifacts, sorted by name. Preview only; artifacts have no download
     /// or share path by design.
     func artifacts(sessionID: String, turnID: String) async throws -> [ArtifactItem] {
-        struct Paged: Codable {
+        struct Paged: Decodable {
             let items: [ArtifactItem]
         }
         let page = try await client.get(
