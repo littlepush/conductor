@@ -94,7 +94,7 @@ enum TurnPresentation {
         if value >= 1_000_000 {
             return compactNumber(value / 1_000_000, suffix: "m")
         }
-        if value >= 1_000 {
+        if value >= 10_000 {
             return compactNumber(value / 1_000, suffix: "k")
         }
         return String(Int(value.rounded()))

@@ -12,6 +12,25 @@ struct TimelineReadingPosition: Equatable, Sendable {
     /// True when the reader sat on the tail; restoring then just follows
     /// the bottom like a fresh open would.
     let atBottom: Bool
+
+    /// Returns the row nearest the viewport top from the rows above it or
+    /// within the accepted tolerance. Equal positions use the row id so the
+    /// result never depends on dictionary traversal order.
+    static func nearestAnchor(
+        in rowFrames: [String: CGRect], viewportMinY: CGFloat, tolerance: CGFloat
+    ) -> String? {
+        var candidate: String?
+        var candidateMinY = -CGFloat.infinity
+        for (anchor, frame) in rowFrames
+        where frame.minY <= viewportMinY + tolerance {
+            if frame.minY > candidateMinY
+                || (frame.minY == candidateMinY && anchor < (candidate ?? anchor)) {
+                candidate = anchor
+                candidateMinY = frame.minY
+            }
+        }
+        return candidate
+    }
 }
 
 /// The message timeline shared by both devices: turns in order, each with
@@ -228,17 +247,12 @@ struct MessageTimelineView: View {
     /// materialize in the lazy stack.
     private func reportReadingPosition() {
         guard let onReadingPositionChanged else { return }
-        var candidate: String?
-        var candidateMinY = CGFloat.infinity
-        for (anchor, frame) in rowFrames
-        where frame.minY <= viewportFrame.minY + Self.anchorTolerance {
-            if candidate == nil || frame.minY > candidateMinY {
-                candidate = anchor
-                candidateMinY = frame.minY
-            }
-        }
         onReadingPositionChanged(TimelineReadingPosition(
-            anchorRowID: candidate,
+            anchorRowID: TimelineReadingPosition.nearestAnchor(
+                in: rowFrames,
+                viewportMinY: viewportFrame.minY,
+                tolerance: Self.anchorTolerance
+            ),
             atBottom: isNearBottom
         ))
     }
@@ -416,7 +430,8 @@ struct MessageTimelineView: View {
         }
     }
 
-    /// The producing job's artifact chips (design plate 01: "plan v1").
+    /// The producing job's artifact chips. The API version is an opaque
+    /// update identifier, so it is not presented as a numeric revision.
     /// Nil job id (the main agent's plain rows) never carries chips —
     /// artifacts always belong to a job.
     private func artifactChips(entry: TurnEntry, jobID: String?) -> some View {
@@ -430,7 +445,7 @@ struct MessageTimelineView: View {
                         Button {
                             onOpenArtifact?(entry.turn.turnID, artifact.name)
                         } label: {
-                            Label("\(artifact.name) v\(artifact.version)", systemImage: "cylinder")
+                            Label(artifact.name, systemImage: "cylinder")
                                 .font(.caption2)
                                 .lineLimit(1)
                         }
@@ -513,7 +528,7 @@ struct TurnHeaderView: View {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(palette.color(.textSecondary))
-                            .frame(width: 24, height: 32)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)

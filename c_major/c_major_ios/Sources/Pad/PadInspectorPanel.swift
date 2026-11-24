@@ -7,6 +7,8 @@ enum PadInspectorTab: String, CaseIterable {
 
 struct PadInspectorSelection: Equatable {
     var tab: PadInspectorTab = .turns
+    /// Nil follows the current turn. A value records an explicit timeline
+    /// selection until that turn is no longer present.
     var selectedTurnID: String?
 }
 
@@ -79,9 +81,6 @@ struct PadInspectorPanel: View {
                     onOpenArtifact: { name in onOpenArtifact(turnID, name) }
                 )
                 .task(id: "inspector-artifacts-\(turnID)-\(artifactsLoadKey(entry))") {
-                    if selection.selectedTurnID != turnID {
-                        selection.selectedTurnID = turnID
-                    }
                     await onLoadArtifacts(turnID, artifactsLoadKey(entry))
                 }
             } else {

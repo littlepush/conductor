@@ -1,6 +1,25 @@
 import XCTest
 @testable import c_major_ios
 
+final class TimelineReadingPositionTests: XCTestCase {
+    func testNearestAnchorDoesNotDependOnDictionaryOrder() {
+        let frames = [
+            "first": CGRect(x: 0, y: 20, width: 100, height: 20),
+            "nearest": CGRect(x: 0, y: 92, width: 100, height: 20),
+            "below": CGRect(x: 0, y: 150, width: 100, height: 20),
+        ]
+
+        XCTAssertEqual(
+            TimelineReadingPosition.nearestAnchor(
+                in: frames,
+                viewportMinY: 100,
+                tolerance: 40
+            ),
+            "nearest"
+        )
+    }
+}
+
 /// The Pad console holder's per-session reading positions (design §3.6:
 /// scroll positions stay per session; the width switch rebuilds the
 /// timeline view and restores from the holder).

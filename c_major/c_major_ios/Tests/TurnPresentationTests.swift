@@ -15,6 +15,9 @@ final class TurnPresentationTests: XCTestCase {
             createdAt: "2026-11-01T10:05:00.000Z"
         ))
         XCTAssertEqual(TurnPresentation.selectedTurnID(in: state, requested: nil), "tn_2")
+
+        TimelineReducer.upsertTurn(&state, Fixtures.runningTurn(id: "tn_3"))
+        XCTAssertEqual(TurnPresentation.selectedTurnID(in: state, requested: nil), "tn_3")
     }
 
     func testTurnLabelsFollowSessionOrder() {
@@ -52,7 +55,7 @@ final class TurnPresentationTests: XCTestCase {
         """)
 
         XCTAssertEqual(TurnPresentation.inputUsage(turn.usage), "12.4k")
-        XCTAssertEqual(TurnPresentation.outputUsage(turn.usage), "1.4k")
+        XCTAssertEqual(TurnPresentation.outputUsage(turn.usage), "1400")
         XCTAssertEqual(TurnPresentation.inputUsage(nil), "—")
     }
 }
