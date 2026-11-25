@@ -207,7 +207,7 @@ function validateAgentStep(
   includeSettings: boolean,
   path: TemplateFilePath,
 ): TemplateFileParseResult | null {
-  const hasCandidates = hasOwn(step, "providers");
+  const hasCandidates = hasOwn(step, "providers") && step.providers !== null;
   const singularFields = STEP_PROVIDER_FIELDS.filter((key) =>
     hasOwn(step, key),
   );
@@ -273,6 +273,7 @@ function validateFormatter(
 ): TemplateFileParseResult | null {
   if (!hasOwn(body, "formatter")) return null;
   const path = ["body", "formatter"];
+  if (body.formatter === null) return null;
   if (!isRecord(body.formatter)) {
     return fail("provider_config", "Expected formatter to be an object.", path);
   }
@@ -336,8 +337,9 @@ function validateBody(
       if (stepError) return stepError;
       continue;
     }
-    const providerField = [...STEP_PROVIDER_FIELDS, "providers"].find((key) =>
-      hasOwn(rawStep, key),
+    const providerField = [...STEP_PROVIDER_FIELDS, "providers"].find(
+      (key) =>
+        hasOwn(rawStep, key) && (key !== "providers" || rawStep[key] !== null),
     );
     if (providerField !== undefined) {
       return fail(
@@ -450,7 +452,7 @@ function removeProviderSettings(body: JsonRecord): void {
       }
     }
   }
-  if (hasOwn(body, "formatter")) body.formatter = {};
+  if (hasOwn(body, "formatter") && body.formatter !== null) body.formatter = {};
 }
 
 /** Build a portable file object from the detail response without changing the source objects. */
@@ -652,6 +654,7 @@ export function applyTemplateProviderSelections(
     }
     const usedIndexes = new Set<number>();
     const usedProviders = new Set<string>();
+    let previousSourceIndex = -1;
     for (const row of selection.rows) {
       if (
         !expectedRows.has(row.source_index) ||
@@ -674,8 +677,18 @@ export function applyTemplateProviderSelections(
           requirement.path,
         );
       }
+      if (
+        requirement.mode === "candidates" &&
+        row.source_index <= previousSourceIndex
+      ) {
+        return selectionFail(
+          "Retained provider candidates must keep their original order.",
+          requirement.path,
+        );
+      }
       usedIndexes.add(row.source_index);
       usedProviders.add(row.provider);
+      previousSourceIndex = row.source_index;
     }
     const bodySteps = body.steps as JsonRecord;
     const sourceSteps = file.body.steps as JsonRecord;

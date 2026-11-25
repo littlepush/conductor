@@ -94,6 +94,53 @@ describe("templateFile export", () => {
     expect(expectOk(templateFileText(file))).toEqual(file);
   });
 
+  it("treats providers null as an undeclared candidate list", () => {
+    const original = source();
+    const check = (
+      original.body.steps as Record<string, Record<string, unknown>>
+    ).check;
+    check.providers = null;
+
+    const included = createTemplateFile(original, true);
+    expect(expectOk(templateFileText(included))).toEqual(included);
+    expect(collectTemplateProviderRequirements(included)[0]).toMatchObject({
+      kind: "step",
+      step_id: "check",
+      mode: "single",
+      rows: [{ source_index: 0, provider: "alpha" }],
+    });
+
+    const excluded = createTemplateFile(original, false);
+    const excludedCheck = (
+      excluded.body.steps as Record<string, Record<string, unknown>>
+    ).check;
+    expect(excludedCheck.providers).toBeNull();
+    expect(excludedCheck).not.toHaveProperty("provider");
+    expect(expectOk(templateFileText(excluded))).toEqual(excluded);
+    expect(collectTemplateProviderRequirements(excluded)[0]).toMatchObject({
+      kind: "step",
+      step_id: "check",
+      mode: "single",
+      rows: [{ source_index: 0, provider: null }],
+    });
+  });
+
+  it("preserves formatter null as an unconfigured formatter", () => {
+    const original = source();
+    original.body.formatter = null;
+
+    for (const includeProviderSettings of [true, false]) {
+      const file = createTemplateFile(original, includeProviderSettings);
+      expect(file.body.formatter).toBeNull();
+      expect(expectOk(templateFileText(file))).toEqual(file);
+      expect(
+        collectTemplateProviderRequirements(file).some(
+          (requirement) => requirement.kind === "formatter",
+        ),
+      ).toBe(false);
+    }
+  });
+
   it("creates safe suggested names without changing the template name", () => {
     expect(templateFileName("review/provider: template")).toBe(
       "review_provider_ template.template.json",
@@ -260,6 +307,37 @@ describe("templateFile provider conversion", () => {
     expect(applyTemplateProviderSelections(file, [])).toMatchObject({
       kind: "error",
       error: { message: "Complete every provider selection before importing." },
+    });
+  });
+
+  it("rejects candidate selections that change the original order", () => {
+    const file = createTemplateFile(source(), false);
+    const result = applyTemplateProviderSelections(file, [
+      {
+        kind: "step",
+        step_id: "check",
+        mode: "single",
+        rows: [{ source_index: 0, provider: "local-a" }],
+      },
+      {
+        kind: "step",
+        step_id: "compare",
+        mode: "candidates",
+        rows: [
+          { source_index: 1, provider: "local-b" },
+          { source_index: 0, provider: "local-c" },
+        ],
+      },
+      { kind: "formatter", provider: null },
+    ]);
+
+    expect(result).toEqual({
+      kind: "error",
+      error: {
+        code: "provider_selection",
+        message: "Retained provider candidates must keep their original order.",
+        path: ["body", "steps", "compare"],
+      },
     });
   });
 });
