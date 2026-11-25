@@ -6,6 +6,17 @@ import XCTest
 /// newly picked file.
 @MainActor
 final class FileContentModelTests: XCTestCase {
+    func testUnchangedPageInputIsNotAppliedAgainAfterTreeSelection() {
+        let input = FileContentPageInput(request: makeRequest("a.txt"), diffText: nil)
+        var tracker = FileContentInputTracker()
+
+        XCTAssertTrue(tracker.receive(input))
+        XCTAssertFalse(tracker.receive(input))
+        XCTAssertTrue(tracker.receive(FileContentPageInput(
+            request: makeRequest("b.txt"), diffText: nil
+        )))
+    }
+
     func testNumberedSourcePreservesBlankAndTrailingLines() {
         let source = NumberedSourceView(text: "first\n\nthird\n")
 

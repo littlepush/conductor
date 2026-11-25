@@ -21,6 +21,28 @@ final class FileTargetsTests: XCTestCase {
         XCTAssertEqual(rootFile.displayDirectory, "project")
     }
 
+    func testFileTreeStartsInTheSelectedFilesDirectory() {
+        let nested = FileRequest(
+            source: .workdir(sessionID: "s1", root: "/work/project"),
+            relativePath: "src/payment/core.py",
+            displayName: "core.py"
+        )
+        let rootFile = FileRequest(
+            source: .workdir(sessionID: "s1", root: "/work/project"),
+            relativePath: "README.md",
+            displayName: "README.md"
+        )
+        let directory = FileRequest(
+            source: .workdir(sessionID: "s1", root: "/work/project"),
+            relativePath: "src/payment/",
+            displayName: "payment"
+        )
+
+        XCTAssertEqual(FileTreePath.startingDirectory(for: nested), "src/payment")
+        XCTAssertEqual(FileTreePath.startingDirectory(for: rootFile), "")
+        XCTAssertEqual(FileTreePath.startingDirectory(for: directory), "src/payment")
+    }
+
     // MARK: - Plausibility filter
 
     func testAcceptsOrdinaryAbsolutePaths() {

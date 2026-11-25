@@ -1,5 +1,20 @@
 import SwiftUI
 
+struct FileContentPageInput: Equatable, Hashable {
+    let request: FileRequest
+    let diffText: String?
+}
+
+struct FileContentInputTracker: Equatable {
+    private(set) var receivedInput: FileContentPageInput?
+
+    mutating func receive(_ input: FileContentPageInput) -> Bool {
+        guard receivedInput != input else { return false }
+        receivedInput = input
+        return true
+    }
+}
+
 /// The file content page (design §3.5): the content fills the available
 /// width, the "Browse files" action pushes the standalone tree page, and the
 /// bottom switch offers SOURCE / DIFF / PREVIEW for the modes the file
@@ -35,6 +50,7 @@ struct FileContentView: View {
     /// reaches the body. The model instance survives view re-creations of
     /// this identity; a changed target goes through `reconfigure`.
     @StateObject private var model: FileContentModel
+    @State private var inputTracker = FileContentInputTracker()
     @State private var showingTree = false
     @State private var showingShare = false
 
@@ -119,13 +135,17 @@ struct FileContentView: View {
                 .accessibilityLabel("Download and share the file")
             }
         }
-        .task(id: request) {
-            // The task id is the plain parameter, so it changes whenever a
-            // re-created page instance carries another target — including
-            // the drawer's tree hand-over. The model is reconfigured and
-            // reloaded through one path.
-            model.reconfigure(to: request, newDiffText: diffText)
-            await model.load()
+        .task(id: pageInput) {
+            // A task can start again when the tree page is popped. Only a
+            // changed input from the parent replaces the file picked inside
+            // this page.
+            let changedInput = inputTracker.receive(pageInput)
+            if changedInput {
+                model.reconfigure(to: request, newDiffText: diffText)
+            }
+            if changedInput || model.phase == .loading {
+                await model.load()
+            }
         }
         .modifier(TreeDestinationModifier(
             showingTree: $showingTree,
@@ -157,6 +177,10 @@ struct FileContentView: View {
     private func switchTo(_ picked: FileRequest, diffText: String?) {
         model.reconfigure(to: picked, newDiffText: diffText)
         Task { await model.load() }
+    }
+
+    private var pageInput: FileContentPageInput {
+        FileContentPageInput(request: request, diffText: diffText)
     }
 
     // MARK: - Content

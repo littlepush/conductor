@@ -32,6 +32,8 @@ struct ArtifactsPage: View {
                             )
                             .font(.caption2.monospaced())
                             .foregroundStyle(palette.color(.textSecondary))
+                            .frame(minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Return to turn \(displayTurnNumber)")

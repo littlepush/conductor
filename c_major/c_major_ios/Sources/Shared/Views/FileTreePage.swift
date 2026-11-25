@@ -17,6 +17,7 @@ struct FileTreePage: View {
         FileTreeListView(
             repository: repository,
             request: request,
+            initialPath: FileTreePath.startingDirectory(for: request),
             onSelect: onSelect,
             onOpenAbsolutePath: { _, _ in }
         )
@@ -47,12 +48,26 @@ struct FileTreeListView: View {
     /// plain tree but kept so both hosts render identically.
     let onOpenAbsolutePath: (String, String?) -> Void
 
-    @State private var currentPath = ""
+    @State private var currentPath: String
     @State private var listing: FSBrowseResponse?
     @State private var loadError: String?
     @State private var loading = false
 
     @Environment(\.skinPalette) private var palette
+
+    init(
+        repository: SessionRepository,
+        request: FileRequest,
+        initialPath: String = "",
+        onSelect: @escaping (FileRequest) -> Void,
+        onOpenAbsolutePath: @escaping (String, String?) -> Void
+    ) {
+        self.repository = repository
+        self.request = request
+        self.onSelect = onSelect
+        self.onOpenAbsolutePath = onOpenAbsolutePath
+        _currentPath = State(initialValue: initialPath)
+    }
 
     var body: some View {
         List {
@@ -196,5 +211,22 @@ struct FileTreeListView: View {
             loadError = (error as? LocalizedError)?.errorDescription ?? "Listing the directory failed."
         }
         loading = false
+    }
+}
+
+enum FileTreePath {
+    static func startingDirectory(for request: FileRequest) -> String {
+        var path = request.relativePath
+        guard !path.isEmpty else { return "" }
+
+        let targetsDirectory = path.hasSuffix("/")
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        guard !path.isEmpty else { return "" }
+        if targetsDirectory { return path }
+
+        let directory = (path as NSString).deletingLastPathComponent
+        return directory == "." ? "" : directory
     }
 }
