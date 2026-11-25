@@ -168,78 +168,11 @@ struct ConsoleBodyView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsPhoneSessionHeader {
-                phoneSessionHeader
+            if isPad, showingHumanSheet, let waiting = model.waiting {
+                humanRequestAnswerView(for: waiting)
+            } else {
+                standardConsoleContent
             }
-            connectionBar
-            waitingRequestSummary
-            // The timeline owns the only scroll container on this screen.
-            // The waiting summary stays below the session header and above
-            // the reading flow. The queue and composer remain pinned below
-            // the timeline. The expanded queue deck is the one intentional
-            // overlay over the timeline (design plates 16–18: the panel
-            // grows upward over the reading area).
-            MessageTimelineView(
-                state: model.state,
-                collapsedGroups: model.collapsedGroups,
-                onToggleGroup: { key in
-                    if model.collapsedGroups.contains(key) {
-                        model.collapsedGroups.remove(key)
-                    } else {
-                        model.collapsedGroups.insert(key)
-                    }
-                },
-                onOpenFile: { action in
-                    handleFileAction(action)
-                },
-                onOpenWebLink: { url in
-                    services.webPages.open(url: url)
-                },
-                artifactsByTurn: model.artifactsByTurn,
-                artifactsLoadKey: { entry in
-                    model.artifactsLoadKey(for: entry)
-                },
-                onLoadArtifacts: { turnID, loadKey in
-                    await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
-                },
-                onOpenArtifact: { turnID, name in
-                    routeArtifactPreview(turnID: turnID, name: name)
-                },
-                onOpenArtifacts: { turnID in
-                    routeArtifactsList(turnID: turnID)
-                },
-                onOpenTurnDetails: { turnID in
-                    routeTurnDetails(turnID: turnID)
-                },
-                savedReadingPosition: savedReadingPosition,
-                onReadingPositionChanged: onReadingPositionChanged
-            )
-            .overlay(alignment: .bottom) {
-                if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
-                    QueueDeckPanel(
-                        items: model.state.queue,
-                        busyQueueIDs: busyQueueIDs,
-                        stage: deckStage,
-                        onStageChange: { newStage in
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                deckStage = newStage
-                            }
-                        },
-                        onCollapse: collapseDeck,
-                        onRun: { item in Task { await model.runQueuedNow(item) } },
-                        onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
-                        onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
-                    )
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            if let error = model.loadError {
-                loadErrorView(error)
-                    .padding(.horizontal)
-                    .padding(.bottom, 4)
-            }
-            pinnedControls
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
@@ -400,31 +333,106 @@ struct ConsoleBodyView: View {
             composer.consumeRefill(candidate)
             model.refillCandidate = nil
         }
-        .sheet(isPresented: $showingHumanSheet) {
+        .fullScreenCover(isPresented: phoneHumanAnswerPresentation) {
             if let waiting = model.waiting {
-                let key = humanRequestDraftKey(for: waiting)
-                HumanRequestSheet(
-                    turn: waiting.turn,
-                    request: waiting.request,
-                    draft: humanAnswerDraftBinding(for: waiting),
-                    onSubmit: { body in
-                        let accepted = await model.submitHumanAnswer(
-                            body, turnID: waiting.turn.turnID
-                        )
-                        if accepted { humanAnswerDraft = nil }
-                        return accepted
-                    },
-                    onDecline: {
-                        let accepted = await model.submitHumanAnswer(
-                            .decline, turnID: waiting.turn.turnID
-                        )
-                        if accepted { humanAnswerDraft = nil }
-                        return accepted
-                    }
-                )
-                .id(key)
+                humanRequestAnswerView(for: waiting)
             }
         }
+    }
+
+    @ViewBuilder
+    private var standardConsoleContent: some View {
+        if showsPhoneSessionHeader {
+            phoneSessionHeader
+        }
+        connectionBar
+        waitingRequestSummary
+        // The timeline owns the only scroll container on this screen. The
+        // waiting summary stays below the session header and above the
+        // reading flow. The queue and composer remain pinned below it.
+        MessageTimelineView(
+            state: model.state,
+            collapsedGroups: model.collapsedGroups,
+            onToggleGroup: { key in
+                if model.collapsedGroups.contains(key) {
+                    model.collapsedGroups.remove(key)
+                } else {
+                    model.collapsedGroups.insert(key)
+                }
+            },
+            onOpenFile: handleFileAction,
+            onOpenWebLink: { url in services.webPages.open(url: url) },
+            artifactsByTurn: model.artifactsByTurn,
+            artifactsLoadKey: { entry in model.artifactsLoadKey(for: entry) },
+            onLoadArtifacts: { turnID, loadKey in
+                await model.loadArtifactsIfStale(turnID: turnID, loadKey: loadKey)
+            },
+            onOpenArtifact: routeArtifactPreview,
+            onOpenArtifacts: routeArtifactsList,
+            onOpenTurnDetails: routeTurnDetails,
+            savedReadingPosition: savedReadingPosition,
+            onReadingPositionChanged: onReadingPositionChanged
+        )
+        .overlay(alignment: .bottom) {
+            if !isPad, !model.state.queue.isEmpty, deckStage != .collapsed {
+                QueueDeckPanel(
+                    items: model.state.queue,
+                    busyQueueIDs: busyQueueIDs,
+                    stage: deckStage,
+                    onStageChange: { newStage in
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                            deckStage = newStage
+                        }
+                    },
+                    onCollapse: collapseDeck,
+                    onRun: { item in Task { await model.runQueuedNow(item) } },
+                    onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },
+                    onRemove: { item in Task { await model.withdrawQueued(item, refill: false) } }
+                )
+                .padding(.horizontal, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        if let error = model.loadError {
+            loadErrorView(error)
+                .padding(.horizontal)
+                .padding(.bottom, 4)
+        }
+        pinnedControls
+    }
+
+    private var phoneHumanAnswerPresentation: Binding<Bool> {
+        Binding(
+            get: { !isPad && showingHumanSheet },
+            set: { if !$0 { showingHumanSheet = false } }
+        )
+    }
+
+    private func humanRequestAnswerView(
+        for waiting: (turn: Turn, request: WaitingRequest)
+    ) -> some View {
+        let key = humanRequestDraftKey(for: waiting)
+        return HumanRequestSheet(
+            turn: waiting.turn,
+            request: waiting.request,
+            draft: humanAnswerDraftBinding(for: waiting),
+            onSubmit: { body in
+                let accepted = await model.submitHumanAnswer(
+                    body, turnID: waiting.turn.turnID
+                )
+                if accepted { humanAnswerDraft = nil }
+                return accepted
+            },
+            onDecline: {
+                let accepted = await model.submitHumanAnswer(
+                    .decline, turnID: waiting.turn.turnID
+                )
+                if accepted { humanAnswerDraft = nil }
+                return accepted
+            },
+            onClose: { showingHumanSheet = false }
+        )
+        .id(key)
     }
 
     // MARK: - Queue deck area

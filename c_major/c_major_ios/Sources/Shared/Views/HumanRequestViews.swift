@@ -107,17 +107,38 @@ struct HumanRequestBanner: View {
                 // Declared verdict wait: one button per option. Declared
                 // text waits never reach this banner (the input area takes
                 // over); agent questions open the answer sheet below.
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(request.options, id: \.self) { option in
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: 8),
+                        count: min(request.options.count, 2)
+                    ),
+                    spacing: 8
+                ) {
+                    ForEach(Array(request.options.enumerated()), id: \.element) { index, option in
                         Button {
                             onVerdict(option)
                         } label: {
                             Text(option)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 10)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(
+                                    index == 0
+                                        ? palette.color(.primaryActionText)
+                                        : palette.color(.primaryText)
+                                )
+                                .frame(maxWidth: .infinity, minHeight: 44)
                                 .padding(.horizontal, 12)
+                                .background(
+                                    index == 0
+                                        ? palette.color(.primaryActionTop)
+                                        : palette.color(.controlBackground),
+                                    in: RoundedRectangle(cornerRadius: 7)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7)
+                                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
+                                )
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
                         .disabled(busy)
                     }
                 }
@@ -194,7 +215,7 @@ struct HumanRequestSheet: View {
     let request: WaitingRequest
     let onSubmit: (PublishModels.HumanInputBody) async -> Bool
     let onDecline: () async -> Bool
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
 
     /// The console retains this value while the same request is waiting.
     @Binding private var draft: HumanRequestDraft
@@ -211,62 +232,108 @@ struct HumanRequestSheet: View {
         request: WaitingRequest,
         draft: Binding<HumanRequestDraft>,
         onSubmit: @escaping (PublishModels.HumanInputBody) async -> Bool,
-        onDecline: @escaping () async -> Bool
+        onDecline: @escaping () async -> Bool,
+        onClose: @escaping () -> Void
     ) {
         self.turn = turn
         self.request = request
         _draft = draft
         self.onSubmit = onSubmit
         self.onDecline = onDecline
+        self.onClose = onClose
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if request.isMultiQuestion {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Question \(draft.currentQuestionIndex + 1) of \(questions.count)")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.color(.accent))
-                            if !currentQuestion.header.isEmpty {
-                                Text(currentQuestion.header)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(palette.color(.textSecondary))
-                            }
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                requestHeader
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        questionContent(currentQuestion, index: draft.currentQuestionIndex)
+
+                        if let submitError {
+                            Label(submitError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(palette.color(.err))
                         }
                     }
-
-                    questionContent(currentQuestion, index: draft.currentQuestionIndex)
-
-                    if let submitError {
-                        Label(submitError, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(palette.color(.err))
-                    }
+                    .frame(maxWidth: contentMaxWidth)
+                    .padding(.horizontal, contentHorizontalPadding)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 20)
-            }
-            .navigationTitle("Human request")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
                 answerActions
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .background(palette.color(.contentBackground))
         }
+    }
+
+    private var requestHeader: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Human request")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Close", action: onClose)
+                    .foregroundStyle(palette.color(.activeText))
+                    .frame(minWidth: 44, minHeight: 32)
+            }
+            HStack(spacing: 12) {
+                if request.isMultiQuestion {
+                    Text("Question \(draft.currentQuestionIndex + 1) of \(questions.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.color(.activeText))
+                }
+                if !requestMetadata.isEmpty {
+                    Text(requestMetadata)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(palette.color(.metadataText))
+                }
+            }
+        }
+        .padding(.horizontal, headerHorizontalPadding)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+        .background(palette.color(.selectedBackground))
+    }
+
+    private var requestMetadata: String {
+        [request.requestID, turn.agent]
+            .compactMap { value in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
+            .joined(separator: "  /  ")
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    private var headerHorizontalPadding: CGFloat {
+        isPad ? 28 : 16
+    }
+
+    private var contentHorizontalPadding: CGFloat {
+        isPad ? 38 : 16
+    }
+
+    /// Campus uses a 632 pt answer column in the 756 pt iPad workspace.
+    /// The 38 pt minimum inset gives the 600 pt layout its measured width.
+    private var contentMaxWidth: CGFloat? {
+        isPad ? 632 : nil
     }
 
     private var answerActions: some View {
         HStack(spacing: 12) {
             if request.kind == "question" {
-                Button(request.isMultiQuestion ? "Decline batch" : "Decline", role: .destructive) {
+                Button(request.isMultiQuestion ? "Decline batch" : "Decline") {
                     Task { await decline() }
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.activeText))
+                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isSubmitting)
             }
 
@@ -276,26 +343,58 @@ struct HumanRequestSheet: View {
                 Button("Previous") {
                     draft.currentQuestionIndex -= 1
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.activeText))
+                .frame(minWidth: 44, minHeight: 44)
                 .disabled(isSubmitting)
             }
 
             if draft.currentQuestionIndex < questions.count - 1 {
-                Button("Next question") {
+                primaryAction(
+                    "Next question",
+                    disabled: isSubmitting || !isCurrentQuestionComplete
+                ) {
                     draft.currentQuestionIndex += 1
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(isSubmitting || !isCurrentQuestionComplete)
             } else {
-                Button(request.isMultiQuestion ? "Submit answers" : "Submit answer") {
+                primaryAction(
+                    request.isMultiQuestion ? "Submit answers" : "Submit answer",
+                    disabled: isSubmitting || !isComplete
+                ) {
                     Task { await submit() }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(isSubmitting || !isComplete)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .frame(maxWidth: 700)
+        .frame(maxWidth: .infinity)
+        .background(palette.color(.navigationBackground))
+    }
+
+    private func primaryAction(
+        _ title: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.color(.primaryActionText))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(
+                    palette.color(.primaryActionTop),
+                    in: RoundedRectangle(cornerRadius: 7)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7)
+                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .opacity(disabled ? 0.45 : 1)
+        .disabled(disabled)
     }
 
     private func submit() async {
@@ -304,7 +403,7 @@ struct HumanRequestSheet: View {
         defer { isSubmitting = false }
         let success = await onSubmit(buildBody())
         if success {
-            dismiss()
+            onClose()
         } else {
             // Keep every selection and text; the console surfaces the
             // server's reason in its own bar as well.
@@ -318,7 +417,7 @@ struct HumanRequestSheet: View {
         defer { isSubmitting = false }
         let success = await onDecline()
         if success {
-            dismiss()
+            onClose()
         } else {
             submitError = "Declining did not go through. Try again."
         }
@@ -366,8 +465,8 @@ struct HumanRequestSheet: View {
     @ViewBuilder
     private func questionContent(_ question: RequestQuestion, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !request.isMultiQuestion, !request.title.isEmpty {
-                Text(request.title)
+            if !questionTitle.isEmpty {
+                Text(questionTitle)
                     .font(.title3.weight(.semibold))
             }
             Text(question.question)
@@ -403,10 +502,23 @@ struct HumanRequestSheet: View {
                 text: Binding(get: { draft.texts[index] }, set: { draft.texts[index] = $0 }),
                 axis: .vertical
             )
-            .textFieldStyle(.roundedBorder)
-            .lineLimit(3...6)
+            .textFieldStyle(.plain)
+            .lineLimit(1...6)
+            .padding(12)
+            .frame(minHeight: 66, alignment: .topLeading)
+            .background(
+                palette.color(.fieldBackground),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
         }
         .padding(.vertical, 2)
+    }
+
+    private var questionTitle: String {
+        if !currentQuestion.header.isEmpty {
+            return currentQuestion.header
+        }
+        return request.isMultiQuestion ? "" : request.title
     }
 
     private func selectionInstruction(for question: RequestQuestion) -> String {
@@ -424,7 +536,9 @@ struct HumanRequestSheet: View {
     private func optionLabel(question: RequestQuestion, option: String, selected: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: selectionSymbol(for: question, selected: selected))
-                .foregroundStyle(selected ? palette.color(.accent) : palette.color(.textSecondary))
+                .foregroundStyle(
+                    selected ? palette.color(.activeText) : palette.color(.textSecondary)
+                )
             VStack(alignment: .leading, spacing: 2) {
                 Text(option)
                 if let detail = question.detail(for: option) {
@@ -438,7 +552,7 @@ struct HumanRequestSheet: View {
         .contentShape(Rectangle())
         .padding(8)
         .background(
-            selected ? palette.color(.accent).opacity(0.10) : Color.clear,
+            selected ? palette.color(.selectedBackground) : Color.clear,
             in: RoundedRectangle(cornerRadius: 10)
         )
     }

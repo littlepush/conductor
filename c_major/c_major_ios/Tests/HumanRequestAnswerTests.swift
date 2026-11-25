@@ -88,6 +88,32 @@ final class HumanRequestAnswerTests: XCTestCase {
         XCTAssertEqual(object["choice"] as? [String], ["a", "c"])
     }
 
+    func testMultiSelectQuestionWithOneChoiceStillUsesAnArray() throws {
+        let body = HumanRequestAnswer.buildBody(
+            questions: [question(options: ["a", "b", "c"], multiSelect: true)],
+            selections: [["b"]],
+            texts: [""]
+        )
+
+        let json = try JSONEncoder().encode(body)
+        let object = try JSONSerialization.jsonObject(with: json) as! [String: Any]
+        XCTAssertEqual(object["choice"] as? [String], ["b"])
+        XCTAssertNil(object["choice"] as? String)
+    }
+
+    func testMultiSelectQuestionKeepsItsSupplement() throws {
+        let body = HumanRequestAnswer.buildBody(
+            questions: [question(options: ["a", "b", "c"], multiSelect: true)],
+            selections: [["c", "a"]],
+            texts: ["check both paths"]
+        )
+
+        let json = try JSONEncoder().encode(body)
+        let object = try JSONSerialization.jsonObject(with: json) as! [String: Any]
+        XCTAssertEqual(object["choice"] as? [String], ["a", "c"])
+        XCTAssertEqual(object["text"] as? String, "check both paths")
+    }
+
     func testMultiSelectAddsSeveralChoicesAndTogglesAChoiceOff() {
         let question = question(options: ["a", "b", "c"], multiSelect: true)
         var selection: Set<String> = []
@@ -142,6 +168,37 @@ final class HumanRequestAnswerTests: XCTestCase {
         XCTAssertEqual(entries[0]["choice"] as? String, "Reject")
         XCTAssertEqual(entries[1]["choice"] as? [String], ["a", "b"])
         XCTAssertEqual(entries[2]["text"] as? String, "because of x")
+    }
+
+    func testMultiQuestionUsesTheChangedFirstAnswerAndFinalMultiSelection() throws {
+        let questions = [
+            question(options: ["Keep", "Move"]),
+            question(options: ["balance", "refund", "replay"], multiSelect: true),
+            question(options: []),
+        ]
+        var firstSelection: Set<String> = ["Keep"]
+        firstSelection = HumanRequestAnswer.selection(
+            afterTapping: "Move", for: questions[0], current: firstSelection
+        )
+        var secondSelection: Set<String> = ["refund", "replay"]
+        secondSelection = HumanRequestAnswer.selection(
+            afterTapping: "replay", for: questions[1], current: secondSelection
+        )
+        secondSelection = HumanRequestAnswer.selection(
+            afterTapping: "balance", for: questions[1], current: secondSelection
+        )
+
+        let body = HumanRequestAnswer.buildBody(
+            questions: questions,
+            selections: [firstSelection, secondSelection, []],
+            texts: ["", "", "pause when totals differ"]
+        )
+        guard case .agentAnswers(let answers) = body else {
+            return XCTFail("expected agentAnswers, got \(body)")
+        }
+        XCTAssertEqual(answers[0].choice, .single("Move"))
+        XCTAssertEqual(answers[1].choice, .multiple(["balance", "refund"]))
+        XCTAssertEqual(answers[2].text, "pause when totals differ")
     }
 
     func testQuestionSynthesisAndInitialEntriesStayAligned() {
@@ -271,7 +328,14 @@ final class HumanRequestAnswerTests: XCTestCase {
 
         let json = try JSONEncoder().encode(PublishModels.HumanInputBody.verdict("Revise"))
         let object = try JSONSerialization.jsonObject(with: json) as! [String: Any]
+        XCTAssertEqual(object.count, 1)
         XCTAssertEqual(object["verdict"] as? String, "Revise")
         XCTAssertNil(object["text"])
+
+        let textJSON = try JSONEncoder().encode(PublishModels.HumanInputBody.text("Explain"))
+        let textObject = try JSONSerialization.jsonObject(with: textJSON) as! [String: Any]
+        XCTAssertEqual(textObject.count, 1)
+        XCTAssertEqual(textObject["text"] as? String, "Explain")
+        XCTAssertNil(textObject["verdict"])
     }
 }
