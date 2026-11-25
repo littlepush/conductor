@@ -88,6 +88,14 @@ enum TurnPresentation {
         }
     }
 
+    /// Jobs use the stored step path as their identity. The list number and
+    /// iteration are separate values and must not be inferred from that path.
+    static func jobTitle(_ job: Job, number: Int) -> String {
+        let path = job.stepID.flatMap { $0.isEmpty ? nil : $0 } ?? job.jobID
+        let iteration = job.iteration.flatMap { $0 > 1 ? " · i\($0)" : nil } ?? ""
+        return "#\(number) \(path)\(iteration)"
+    }
+
     private static func usageValue(_ usage: TurnUsage?, keys: [String]) -> String {
         guard let values = usage?.values else { return "—" }
         guard let value = keys.compactMap({ values[$0] }).first else { return "—" }
@@ -214,19 +222,21 @@ struct TurnDetailsView: View {
                     .foregroundStyle(palette.color(.textSecondary))
             } else {
                 ForEach(Array(entry.jobs.enumerated()), id: \.element.id) { index, job in
-                    HStack(spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
                         Image(systemName: TurnPresentation.statusSymbol(job.status))
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(statusColor(job.status))
                             .frame(width: 10)
-                        if showsExecution {
-                            Text(String(format: "%02d", index + 1))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(TurnPresentation.jobTitle(job, number: index + 1))
+                                .campusTextStyle(.command)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(job.kind)
                                 .campusTextStyle(.metadata)
                                 .foregroundStyle(palette.color(.textDim))
                         }
-                        Text(job.agent ?? job.provider ?? job.stepID ?? job.kind)
-                            .campusTextStyle(.command)
-                            .lineLimit(1)
+                        .layoutPriority(1)
                         Spacer(minLength: 4)
                         Text(job.status == "running" || job.status == "pending"
                             ? TurnPresentation.statusLabel(job.status)

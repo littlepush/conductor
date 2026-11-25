@@ -253,6 +253,7 @@ struct Job: Decodable, Equatable, Identifiable, Sendable {
     let sessionID: String
     let kind: String
     let stepID: String?
+    let iteration: Int?
     let seq: Int?
     let provider: String?
     let agent: String?
@@ -279,7 +280,7 @@ struct Job: Decodable, Equatable, Identifiable, Sendable {
         case sessionID = "session_id"
         case kind
         case stepID = "step_id"
-        case seq, provider, agent, status
+        case iteration, seq, provider, agent, status
         case errorCode = "error_code"
         case errorMessage = "error_message"
         case createdAt = "created_at"
@@ -300,6 +301,7 @@ struct Job: Decodable, Equatable, Identifiable, Sendable {
         sessionID = try container.decode(String.self, forKey: .sessionID)
         kind = try container.decode(String.self, forKey: .kind)
         stepID = try container.decodeIfPresent(String.self, forKey: .stepID)
+        iteration = try container.decodeIfPresent(Int.self, forKey: .iteration)
         seq = try container.decodeIfPresent(Int.self, forKey: .seq)
         provider = try container.decodeIfPresent(String.self, forKey: .provider)
         agent = try container.decodeIfPresent(String.self, forKey: .agent)
