@@ -110,11 +110,11 @@
 
 原生 iPhone / iPad 客户端（`c_major/`，工程说明见
 [`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）的唯一设计文档是
-`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是仓库提交
-`38a6ed84` 中的
-[`designs/mobile/screens/campus/README.md`](../mobile/screens/campus/README.md)。旧 Glass 导出批次
-和本目录 S 系列都不用于原生客户端验收。S 系列仍是 Web 的实现与验收
-依据。
+`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是当前分支的
+[`designs/mobile/screens/campus/README.md`](../mobile/screens/campus/README.md)
+及其 PNG。提交 `38a6ed84` 是这些 PNG 的导入记录，只用于确认文件未被替换。
+旧 Glass 导出批次和本目录 S 系列都不用于原生客户端验收。S 系列仍是 Web
+的实现与验收依据。
 
 Campus 索引中与 iPad 相关的分组如下：
 

@@ -8,8 +8,8 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 客户端的功能实现来自 GitLab work item #290 和 #288；按最新 Campus 定稿进行的
 界面与交互重做属于 work item #296，568 项视觉验收仍在进行。唯一设计文档是
 `$HOME/.agents/plans/conductor-native-ios-design.md`，设计调整只改该文件与
-对应 GitLab 任务；唯一视觉依据是仓库提交 `38a6ed84` 中登记的 Campus 定稿，
-见下文「页面对应关系」。
+对应 GitLab 任务；唯一视觉依据是当前分支登记的 Campus 定稿，见下文
+「页面对应关系」。提交 `38a6ed84` 只用于确认 Campus PNG 未被替换。
 
 ## 实现与验收状态
 
@@ -154,9 +154,10 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
 
 ## 页面对应关系
 
-唯一视觉依据是仓库提交 `38a6ed84` 中的
-`designs/mobile/screens/campus/README.md`。每个验收对象必须用索引中的分组、
-PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用旧 Glass 导出目录。
+唯一视觉依据是当前分支的 `designs/mobile/screens/campus/README.md` 及其 PNG。
+提交 `38a6ed84` 是 PNG 的导入记录，只用于确认文件未被替换。每个验收对象必须
+用索引中的分组、PNG 相对路径、尺寸和 Penpot 画板 ID 一起确定；不能再使用
+旧 Glass 导出目录。
 
 本轮三种窗口尺寸对应以下 Campus 定稿：
 
@@ -348,10 +349,10 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
 - 后端联调用本仓库的 podium：`uv run podium serve`。
 - 本次 Campus 重做的范围与验收顺序按设计文档第 5 节执行；第 6 节记录
   视觉来源、验收分类、已比较项目和差异。测试通过不能代替整页视觉比较。
-- 视觉验收：唯一依据为仓库提交 `38a6ed84` 中
+- 视觉验收：唯一依据为当前分支
   `designs/mobile/screens/campus/README.md` 记录的 Campus PNG、分组路径和
-  Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
-  不做 Web 的像素阈值对比。
+  Penpot 画板 ID。提交 `38a6ed84` 只用于确认 PNG 未被替换。实际从应用入口
+  打开页面，逐页确认显示与交互；原生工程不做 Web 的像素阈值对比。
 - 2026-11-25 模拟器复查：iPhone 17 Pro（402 × 874 pt）与 iPad Pro 11-inch
   4th generation（1194 × 834 pt）各运行 603 项测试，均无失败。截图按相同
   页面状态比较：402 pt 使用 Connection / Test passed，1194 pt 使用 First

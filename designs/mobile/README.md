@@ -14,10 +14,11 @@ M3.4 两个回归用例继续使用；这些裁剪图只用于检查已有 Web �
 
 原生 iPhone / iPad 客户端（`c_major/`，工程说明见
 [`c_major/c_major_ios/README.md`](../../c_major/c_major_ios/README.md)）的唯一设计文档是
-`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是仓库提交
-`38a6ed84` 中的 [Campus 索引](screens/campus/README.md)。旧 Glass 导出批次与
-已删除的 M、N 系列都不用于原生客户端验收。移动 Web 的两个现有回归用例
-只读取仓库中保存的历史裁剪图，不再从本目录生成图片。
+`$HOME/.agents/plans/conductor-native-ios-design.md`，唯一视觉来源是当前分支的
+[Campus 索引与 PNG](screens/campus/README.md)。提交 `38a6ed84` 是这些 PNG 的
+导入记录，只用于确认文件未被替换。旧 Glass 导出批次与已删除的 M、N 系列
+都不用于原生客户端验收。移动 Web 的两个现有回归用例只读取仓库中保存的
+历史裁剪图，不再从本目录生成图片。
 原生 iPad 的工作区、输入与终端、设置和共用设计系统范围见
 [`designs/web/README.md`](../web/README.md) 的「原生 iPad 客户端的定稿来源」。
 
