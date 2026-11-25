@@ -4,9 +4,13 @@
   max-height: calc(100vh - 80px);
 }
 
-.fileErrorModal,
-.readyModal {
+.fileErrorModal {
   width: 540px;
+}
+
+.readyModal {
+  width: 760px;
+  max-height: calc(100vh - 80px);
 }
 
 .wizardHeading {
@@ -15,7 +19,7 @@
   align-items: center;
   min-height: 24px;
   gap: var(--space-lg);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 10px;
   color: var(--text-dim);
 }
@@ -49,6 +53,114 @@
 .wizardScroll {
   height: min(430px, calc(100vh - 310px));
   margin-top: var(--space-lg);
+}
+
+.reviewScroll {
+  height: min(430px, calc(100vh - 310px));
+  margin-top: var(--space-lg);
+}
+
+.reviewState {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  padding-right: var(--space-10);
+}
+
+.nameField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.reviewSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.reviewSection h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.reviewTable {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--bg-inset);
+  font-family: var(--font-body);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.reviewRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(220px, 2fr);
+  gap: var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.reviewRow:last-child {
+  border-bottom: 0;
+}
+
+.reviewRow strong {
+  color: var(--text-primary);
+}
+
+.validationSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.validationErrors,
+.validationWarnings,
+.validationPassed,
+.validationUnavailable {
+  display: flex;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-panel);
+}
+
+.validationErrors,
+.validationWarnings {
+  flex-direction: column;
+}
+
+.validationErrors {
+  border: 1px solid var(--err);
+  color: var(--err);
+}
+
+.validationWarnings {
+  border: 1px solid var(--warn);
+  color: var(--warn);
+}
+
+.validationPassed {
+  align-items: center;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-inset);
+  color: var(--ok);
+}
+
+.validationUnavailable {
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--err);
+  color: var(--err);
 }
 
 .providerPage {
@@ -85,7 +197,7 @@
   padding: 3px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-chip);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 9.5px;
   color: var(--text-secondary);
 }
@@ -116,7 +228,7 @@
 
 .candidateNumber {
   padding-top: 18px;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 11px;
   font-weight: 700;
   color: var(--accent);
@@ -128,7 +240,7 @@
   flex-direction: column;
   gap: var(--space-6);
   min-width: 0;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 10.5px;
   color: var(--text-secondary);
 }
@@ -181,7 +293,7 @@
   gap: var(--space-sm);
   background: var(--bg-inset);
   border-radius: var(--radius-panel);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 9.5px;
   color: var(--text-secondary);
 }
@@ -258,7 +370,7 @@
   border: 1px solid var(--err);
   border-radius: var(--radius-panel);
   background: var(--bg-inset);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   color: var(--text-primary);
 }
 
@@ -267,7 +379,7 @@
 }
 
 .fileMeta {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 9.5px;
   color: var(--text-dim);
 }
@@ -308,8 +420,14 @@
   }
 
   .metadataError,
-  .noProviders {
+  .noProviders,
+  .validationUnavailable {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .reviewRow {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
   }
 }

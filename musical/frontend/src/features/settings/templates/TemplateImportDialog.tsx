@@ -1,13 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../../../components/Button";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
+import { Input } from "../../../components/Input";
 import { Modal } from "../../../components/Modal";
 import { ScrollViewport } from "../../../components/ScrollViewport";
 import { Select, type SelectOption } from "../../../components/Select";
 import { fetchMetadata } from "../../../lib/api/providers";
+import { saveTemplate } from "../../../lib/api/templates";
 import { ApiError } from "../../../lib/api/request";
 import type { MetadataEnvelope, ServerEntry } from "../../../lib/api/types";
 import { queryKeys } from "../../../lib/query";
@@ -20,6 +22,7 @@ import {
   type TemplateProviderRequirement,
   type TemplateProviderSelection,
 } from "./templateFile";
+import { useTemplateValidation } from "./useTemplateValidation";
 import styles from "./TemplateImportDialog.module.css";
 
 const TEMPLATE_DEFAULT_VALUE = "__template_default__";
@@ -64,7 +67,7 @@ interface TemplateImportDialogProps {
   server: ServerEntry | null;
   onCancel: () => void;
   onChooseAnotherFile: () => void;
-  onReady: (content: TemplateImportContent) => void;
+  onImported: (serverId: string) => void;
 }
 
 function requirementKey(requirement: TemplateProviderRequirement): string {
@@ -187,7 +190,7 @@ export function TemplateImportDialog({
   server,
   onCancel,
   onChooseAnotherFile,
-  onReady,
+  onImported,
 }: TemplateImportDialogProps) {
   const queryClient = useQueryClient();
   const file = draft?.kind === "file" ? draft.file : null;
@@ -207,6 +210,27 @@ export function TemplateImportDialog({
       const result = applyTemplateProviderSelections(file, []);
       return result.kind === "ok" ? result.content : null;
     });
+  const [templateName, setTemplateName] = useState(() =>
+    file && typeof file.body.name === "string" ? file.body.name : "",
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [nameConflict, setNameConflict] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const pendingSaveRef = useRef<{
+    key: string;
+    requestId: string;
+  } | null>(null);
+
+  const reviewBody = useMemo(
+    () => (readyContent ? { ...readyContent.body, name: templateName } : null),
+    [readyContent, templateName],
+  );
+  const validation = useTemplateValidation(
+    server,
+    reviewBody,
+    readyContent !== null,
+  );
 
   const metadataQuery = useQuery({
     queryKey: queryKeys.metadata(server?.id ?? "", undefined),
@@ -390,7 +414,65 @@ export function TemplateImportDialog({
       return;
     }
     setReadyContent(result.content);
-    onReady(result.content);
+  };
+
+  const changeTemplateName = (name: string) => {
+    setTemplateName(name);
+    setNameConflict(false);
+    setSaveError(null);
+    pendingSaveRef.current = null;
+  };
+
+  const importTemplate = async () => {
+    if (!server || !readyContent || !reviewBody || saving) return;
+    let report = validation.report;
+    if (validation.reportBody !== validation.serializedBody) {
+      report = await validation.refresh();
+    }
+    if (report === null || report.errors.length > 0) return;
+
+    const payloadKey = JSON.stringify({
+      body: reviewBody,
+      canvas: readyContent.canvas,
+    });
+    if (pendingSaveRef.current?.key !== payloadKey) {
+      pendingSaveRef.current = {
+        key: payloadKey,
+        requestId: crypto.randomUUID(),
+      };
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    setNameConflict(false);
+    try {
+      await saveTemplate(server, {
+        request_id: pendingSaveRef.current.requestId,
+        original_name: null,
+        original: null,
+        body: reviewBody,
+        canvas: readyContent.canvas,
+      });
+      pendingSaveRef.current = null;
+      onImported(server.id);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        pendingSaveRef.current = null;
+        if (error.status === 409 && error.code === "template_exists") {
+          setNameConflict(true);
+          setSaveError(
+            "A template with this name already exists. Choose another name.",
+          );
+          requestAnimationFrame(() => nameInputRef.current?.focus());
+        } else {
+          setSaveError(`${error.code} · ${error.message}`);
+        }
+      } else {
+        setSaveError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const refreshProviders = async () => {
@@ -410,44 +492,168 @@ export function TemplateImportDialog({
   };
 
   if (readyContent) {
+    const validationCurrent =
+      validation.reportBody === validation.serializedBody;
+    const validationErrors = validationCurrent
+      ? (validation.report?.errors ?? [])
+      : [];
+    const validationWarnings = validationCurrent
+      ? (validation.report?.warnings ?? [])
+      : [];
+    const canImport =
+      validationCurrent &&
+      validation.report !== null &&
+      validationErrors.length === 0 &&
+      !nameConflict &&
+      !validation.pending &&
+      !saving;
+
     return (
       <Modal
         open
-        onClose={onCancel}
+        onClose={() => {
+          if (!saving) onCancel();
+        }}
         title="Import template"
         className={styles.readyModal}
         footer={
-          <>
+          <div className={styles.wizardFooter}>
             <Button
               variant="ghost"
+              disabled={saving}
               onClick={() => {
                 if (requirements.length === 0) onChooseAnotherFile();
                 else {
                   setReadyContent(null);
                   setPageIndex(requirements.length - 1);
+                  setSaveError(null);
+                  setNameConflict(false);
+                  pendingSaveRef.current = null;
                 }
               }}
             >
               Back
             </Button>
-            <Button variant="ghost" onClick={onCancel}>
+            <span className={styles.footerSpacer} />
+            <Button variant="ghost" disabled={saving} onClick={onCancel}>
               Cancel
             </Button>
-          </>
+            <Button disabled={!canImport} onClick={() => void importTemplate()}>
+              {saving ? "Importing…" : "Import"}
+            </Button>
+          </div>
         }
       >
-        <div className={styles.readyState}>
+        <div className={styles.wizardHeading}>
           <span className={styles.fileName}>{draft.fileName}</span>
           <span className={styles.targetServer}>
             Target server · {server?.name ?? "—"}
           </span>
-          <strong>
-            {requirements.length === 0
-              ? "No provider choices are required."
-              : "Provider selections complete."}
-          </strong>
-          <p>The template is ready for review.</p>
+          <span className={styles.progressLabel}>Review</span>
         </div>
+        <div className={styles.progressTrack}>
+          <span className={styles.progressValue} style={{ width: "100%" }} />
+        </div>
+        <ScrollViewport className={styles.reviewScroll}>
+          <div className={styles.reviewState}>
+            <label className={styles.nameField}>
+              <span className={styles.fieldLabel}>TEMPLATE NAME</span>
+              <Input
+                ref={nameInputRef}
+                value={templateName}
+                disabled={saving}
+                error={nameConflict ? saveError : null}
+                errorPrefix=""
+                ariaLabel="Template name"
+                onChange={changeTemplateName}
+              />
+            </label>
+
+            <section className={styles.reviewSection}>
+              <h2>Provider selections</h2>
+              <div className={styles.reviewTable}>
+                {requirements.length === 0 && (
+                  <span>No provider choices are required.</span>
+                )}
+                {requirements.map((requirement) => {
+                  const item = selectionDrafts.get(requirementKey(requirement));
+                  const target =
+                    item?.kind === "formatter"
+                      ? item.provider === null
+                        ? "Use template default"
+                        : (item.provider ?? "—")
+                      : item?.kind === "step"
+                        ? item.rows
+                            .map((row) => row.provider ?? "—")
+                            .join(" → ")
+                        : "—";
+                  return (
+                    <div
+                      className={styles.reviewRow}
+                      key={requirementKey(requirement)}
+                    >
+                      <strong>
+                        {requirement.kind === "formatter"
+                          ? "Template formatter"
+                          : requirement.step_id}
+                      </strong>
+                      <span>{target}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className={styles.validationSection}>
+              {validation.pending && <span>Validating template…</span>}
+              {validation.unavailable && !validation.pending && (
+                <div className={styles.validationUnavailable} role="alert">
+                  <span>Could not validate the template.</span>
+                  <Button onClick={() => void validation.refresh()}>
+                    Retry
+                  </Button>
+                </div>
+              )}
+              {validationErrors.length > 0 && (
+                <div className={styles.validationErrors} role="alert">
+                  <strong>
+                    {validationErrors.length}{" "}
+                    {validationErrors.length === 1 ? "error" : "errors"}
+                  </strong>
+                  {validationErrors.map((message, index) => (
+                    <span key={index}>{message}</span>
+                  ))}
+                </div>
+              )}
+              {validationWarnings.length > 0 && (
+                <div className={styles.validationWarnings}>
+                  <strong>
+                    {validationWarnings.length}{" "}
+                    {validationWarnings.length === 1 ? "warning" : "warnings"}
+                  </strong>
+                  {validationWarnings.map((message, index) => (
+                    <span key={index}>{message}</span>
+                  ))}
+                </div>
+              )}
+              {validationCurrent &&
+                validation.report !== null &&
+                validationErrors.length === 0 && (
+                  <div className={styles.validationPassed}>
+                    <Icon name="check" size={11} />
+                    Template body passed validation ·{" "}
+                    {readyContent.canvas ? "canvas included" : "no canvas"}
+                  </div>
+                )}
+            </section>
+
+            {saveError && !nameConflict && (
+              <div className={styles.selectionError} role="alert">
+                {saveError}
+              </div>
+            )}
+          </div>
+        </ScrollViewport>
       </Modal>
     );
   }

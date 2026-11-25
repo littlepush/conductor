@@ -15,6 +15,8 @@ import {
   deleteTemplate,
   getTemplate,
   listTemplates,
+  saveTemplate,
+  validateTemplateBody,
 } from "../../lib/api/templates";
 import type { ServerEntry, Template } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
@@ -32,6 +34,8 @@ vi.mock("../../lib/api/templates", () => ({
   deleteTemplate: vi.fn(),
   getTemplate: vi.fn(),
   listTemplates: vi.fn(),
+  saveTemplate: vi.fn(),
+  validateTemplateBody: vi.fn(),
 }));
 
 vi.mock(
@@ -105,6 +109,11 @@ describe("TemplatesPage import and export entries", () => {
       });
     vi.mocked(getTemplate).mockReset().mockResolvedValue(TEMPLATE);
     vi.mocked(deleteTemplate).mockReset();
+    vi.mocked(validateTemplateBody).mockReset().mockResolvedValue({
+      errors: [],
+      warnings: [],
+    });
+    vi.mocked(saveTemplate).mockReset().mockResolvedValue(TEMPLATE);
     vi.mocked(downloadTemplateFile).mockReset();
   });
 
@@ -222,6 +231,48 @@ describe("TemplatesPage import and export entries", () => {
     });
 
     expect(screen.queryByText("No provider choices are required.")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("creates the imported template and refreshes the target server list", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: /IMPORT/ });
+    const input = screen.getByLabelText(
+      "Choose template JSON file",
+    ) as HTMLInputElement;
+    const file = {
+      name: "human-only.json",
+      arrayBuffer: async () =>
+        new TextEncoder().encode(
+          JSON.stringify({
+            format_version: 1,
+            include_provider_settings: false,
+            body: {
+              name: "human-only",
+              entry: "approval",
+              steps: {
+                approval: {
+                  type: "human",
+                  routing: [{ when: true, to: "end" }],
+                },
+              },
+            },
+            canvas: null,
+          }),
+        ).buffer,
+    };
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+    fireEvent.change(input);
+
+    const importButton = await screen.findByRole("button", { name: "Import" });
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listTemplates).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

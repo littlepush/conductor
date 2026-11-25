@@ -18,7 +18,6 @@ import {
   createTemplateFile,
   downloadTemplateFile,
   readTemplateFile,
-  type TemplateImportContent,
 } from "../../features/settings/templates/templateFile";
 import {
   deleteTemplate,
@@ -124,8 +123,6 @@ export function TemplatesPage() {
   const [importDraft, setImportDraft] = useState<TemplateImportDraft | null>(
     null,
   );
-  const [importContent, setImportContent] =
-    useState<TemplateImportContent | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importIdRef = useRef(0);
   const [dialogServerId, setDialogServerId] = useState(
@@ -144,7 +141,6 @@ export function TemplatesPage() {
   if (dialogServerId !== (activeServer?.id ?? null)) {
     setDialogServerId(activeServer?.id ?? null);
     setImportDraft(null);
-    setImportContent(null);
     setExportingName(null);
     setExportError(null);
   }
@@ -222,7 +218,6 @@ export function TemplatesPage() {
     importIdRef.current += 1;
     const id = importIdRef.current;
     const serverId = activeServer.id;
-    setImportContent(null);
     const result = await readTemplateFile(selected);
     if (
       useServersStore.getState().activeServerId !== serverId ||
@@ -429,14 +424,15 @@ export function TemplatesPage() {
           server={activeServer}
           onCancel={() => {
             setImportDraft(null);
-            setImportContent(null);
           }}
           onChooseAnotherFile={chooseImportFile}
-          onReady={(content) => setImportContent(content)}
+          onImported={(serverId) => {
+            void queryClient.invalidateQueries({
+              queryKey: queryKeys.templates(serverId),
+            });
+            setImportDraft(null);
+          }}
         />
-      )}
-      {importContent && (
-        <span className={styles.importReadyMarker} data-template-import-ready />
       )}
     </div>
   );

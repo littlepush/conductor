@@ -9,6 +9,7 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchMetadata } from "../../../lib/api/providers";
+import { saveTemplate, validateTemplateBody } from "../../../lib/api/templates";
 import { ApiError } from "../../../lib/api/request";
 import type { MetadataEnvelope, ServerEntry } from "../../../lib/api/types";
 import { queryKeys } from "../../../lib/query";
@@ -20,6 +21,11 @@ import type { TemplateFile } from "./templateFile";
 
 vi.mock("../../../lib/api/providers", () => ({
   fetchMetadata: vi.fn(),
+}));
+
+vi.mock("../../../lib/api/templates", () => ({
+  saveTemplate: vi.fn(),
+  validateTemplateBody: vi.fn(),
 }));
 
 const SERVER: ServerEntry = {
@@ -81,7 +87,10 @@ function fileDraft(file: TemplateFile = FILE): TemplateImportDraft {
   };
 }
 
-function renderDialog(draft: TemplateImportDraft, onReady = vi.fn()) {
+function renderDialog(
+  draft: TemplateImportDraft,
+  onImported = vi.fn().mockResolvedValue(undefined),
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -92,16 +101,28 @@ function renderDialog(draft: TemplateImportDraft, onReady = vi.fn()) {
         server={SERVER}
         onCancel={() => undefined}
         onChooseAnotherFile={() => undefined}
-        onReady={onReady}
+        onImported={onImported}
       />
     </QueryClientProvider>,
   );
-  return { ...result, client, onReady };
+  return { ...result, client, onImported };
 }
 
 describe("TemplateImportDialog", () => {
   beforeEach(() => {
     vi.mocked(fetchMetadata).mockReset();
+    vi.mocked(validateTemplateBody).mockReset().mockResolvedValue({
+      errors: [],
+      warnings: [],
+    });
+    vi.mocked(saveTemplate).mockReset().mockResolvedValue({
+      name: "review",
+      body: FILE.body,
+      canvas: FILE.canvas,
+      created_at: "2026-11-25T00:00:00Z",
+      updated_at: "2026-11-25T00:00:00Z",
+      warnings: [],
+    });
   });
 
   it("shows a file error before requesting provider metadata", () => {
@@ -127,8 +148,7 @@ describe("TemplateImportDialog", () => {
       data: metadata(["opencode", "kimi"]),
       cache: "hit",
     });
-    const onReady = vi.fn();
-    renderDialog(fileDraft(), onReady);
+    renderDialog(fileDraft());
 
     expect(await screen.findByText("2 providers available")).toBeTruthy();
     const selects = screen.getAllByRole("combobox");
@@ -141,19 +161,27 @@ describe("TemplateImportDialog", () => {
     fireEvent.click(screen.getByRole("option", { name: "kimi" }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
-    const content = onReady.mock.calls[0][0];
-    expect(content.body.steps.review.providers).toEqual([
-      {
-        provider: "opencode",
-        agent: "reviewer",
-        model: "gpt-5",
-        thought_level: "high",
-      },
-      { provider: "kimi" },
-    ]);
-    expect(content.canvas).toEqual(FILE.canvas);
-    expect(screen.getByText("Provider selections complete.")).toBeTruthy();
+    expect(await screen.findByText("Review")).toBeTruthy();
+    await waitFor(() =>
+      expect(validateTemplateBody).toHaveBeenCalledWith(
+        SERVER,
+        expect.objectContaining({
+          steps: {
+            review: expect.objectContaining({
+              providers: [
+                {
+                  provider: "opencode",
+                  agent: "reviewer",
+                  model: "gpt-5",
+                  thought_level: "high",
+                },
+                { provider: "kimi" },
+              ],
+            }),
+          },
+        }),
+      ),
+    );
   });
 
   it("lets the user remove a candidate while retaining source order", async () => {
@@ -161,8 +189,7 @@ describe("TemplateImportDialog", () => {
       data: metadata(["opencode"]),
       cache: "hit",
     });
-    const onReady = vi.fn();
-    renderDialog(fileDraft(), onReady);
+    renderDialog(fileDraft());
 
     await screen.findByText("1 providers available");
     fireEvent.click(
@@ -170,15 +197,26 @@ describe("TemplateImportDialog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
-    expect(onReady.mock.calls[0][0].body.steps.review.providers).toEqual([
-      {
-        provider: "opencode",
-        agent: "reviewer",
-        model: "gpt-5",
-        thought_level: "high",
-      },
-    ]);
+    expect(await screen.findByText("Review")).toBeTruthy();
+    await waitFor(() =>
+      expect(validateTemplateBody).toHaveBeenCalledWith(
+        SERVER,
+        expect.objectContaining({
+          steps: {
+            review: expect.objectContaining({
+              providers: [
+                {
+                  provider: "opencode",
+                  agent: "reviewer",
+                  model: "gpt-5",
+                  thought_level: "high",
+                },
+              ],
+            }),
+          },
+        }),
+      ),
+    );
   });
 
   it("returns to an earlier page when its provider becomes unavailable", async () => {
@@ -205,8 +243,7 @@ describe("TemplateImportDialog", () => {
       data: metadata(["opencode", "kimi"]),
       cache: "hit",
     });
-    const onReady = vi.fn();
-    const { client } = renderDialog(fileDraft(file), onReady);
+    const { client, onImported } = renderDialog(fileDraft(file));
 
     expect(await screen.findByText("2 providers available")).toBeTruthy();
     expect(screen.getByText("Provider 1 of 2")).toBeTruthy();
@@ -222,7 +259,7 @@ describe("TemplateImportDialog", () => {
     expect(await screen.findByText("1 providers available")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
-    expect(onReady).not.toHaveBeenCalled();
+    expect(onImported).not.toHaveBeenCalled();
     expect(screen.getByText("Provider 1 of 2")).toBeTruthy();
     expect(
       screen.getByText(
@@ -278,5 +315,134 @@ describe("TemplateImportDialog", () => {
 
     expect(screen.getByText("No provider choices are required.")).toBeTruthy();
     expect(fetchMetadata).not.toHaveBeenCalled();
+  });
+
+  it("validates the final name and creates a new template when warnings are present", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "human-only",
+        entry: "approval",
+        steps: {
+          approval: { type: "human", routing: [{ when: true, to: "end" }] },
+        },
+      },
+      canvas: { version: 3, nodes: [] },
+    };
+    vi.mocked(validateTemplateBody).mockResolvedValue({
+      errors: [],
+      warnings: ["The approval step is not reachable from the entry step."],
+    });
+    const onImported = vi.fn().mockResolvedValue(undefined);
+    renderDialog(fileDraft(file), onImported);
+
+    const nameInput = screen.getByRole("textbox", { name: "Template name" });
+    fireEvent.change(nameInput, { target: { value: "human-copy" } });
+
+    await waitFor(() =>
+      expect(validateTemplateBody).toHaveBeenLastCalledWith(
+        SERVER,
+        expect.objectContaining({ name: "human-copy" }),
+      ),
+    );
+    expect(screen.getByText("1 warning")).toBeTruthy();
+    const importButton = screen.getByRole("button", { name: "Import" });
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(1));
+    expect(saveTemplate).toHaveBeenCalledWith(SERVER, {
+      request_id: expect.any(String),
+      original_name: null,
+      original: null,
+      body: expect.objectContaining({ name: "human-copy" }),
+      canvas: file.canvas,
+    });
+    expect(onImported).toHaveBeenCalledWith(SERVER.id);
+  });
+
+  it("keeps Import disabled while template validation reports errors", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "invalid-template",
+        entry: "missing",
+        steps: {
+          approval: { type: "human", routing: [{ when: true, to: "end" }] },
+        },
+      },
+      canvas: null,
+    };
+    vi.mocked(validateTemplateBody).mockResolvedValue({
+      errors: ["entry must reference an existing step"],
+      warnings: [],
+    });
+    renderDialog(fileDraft(file));
+
+    expect(await screen.findByText("1 error")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(saveTemplate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the review open and focuses the name after a name conflict", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "human-only",
+        entry: "approval",
+        steps: {
+          approval: { type: "human", routing: [{ when: true, to: "end" }] },
+        },
+      },
+      canvas: null,
+    };
+    vi.mocked(saveTemplate)
+      .mockRejectedValueOnce(
+        new ApiError(409, "template_exists", "Template already exists."),
+      )
+      .mockResolvedValueOnce({
+        name: "human-copy",
+        body: { ...file.body, name: "human-copy" },
+        canvas: null,
+        created_at: "2026-11-25T00:00:00Z",
+        updated_at: "2026-11-25T00:00:00Z",
+        warnings: [],
+      });
+    const onImported = vi.fn().mockResolvedValue(undefined);
+    renderDialog(fileDraft(file), onImported);
+
+    const importButton = screen.getByRole("button", { name: "Import" });
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    const conflict = await screen.findByText(
+      "A template with this name already exists. Choose another name.",
+    );
+    expect(conflict).toBeTruthy();
+    const nameInput = screen.getByRole("textbox", { name: "Template name" });
+    await waitFor(() => expect(document.activeElement).toBe(nameInput));
+    const firstRequestId = vi.mocked(saveTemplate).mock.calls[0][1].request_id;
+
+    fireEvent.change(nameInput, { target: { value: "human-copy" } });
+    await waitFor(() =>
+      expect(validateTemplateBody).toHaveBeenLastCalledWith(
+        SERVER,
+        expect.objectContaining({ name: "human-copy" }),
+      ),
+    );
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(saveTemplate).mock.calls[1][1].request_id).not.toBe(
+      firstRequestId,
+    );
+    expect(onImported).toHaveBeenCalledWith(SERVER.id);
   });
 });
