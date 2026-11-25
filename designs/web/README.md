@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 64 张页面定稿图，每张对应设计稿里的一个页面（S 开头） |
+| `screens/` | 67 张页面定稿图，每张对应设计稿里的一个页面或页面状态（S 开头） |
 | `components/` | 24 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -70,8 +70,11 @@
 | `S3.8.1-settings-mcp-editor.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 | `S3.9-settings-debug.png` | 设置：Debug（work item #271）——Web 界面静态目录临时切换：当前目录、目录输入、SAVE / RESET、只读启动目录与临时设置说明文 |
 | `S3.9.1-debug-states.png` | 设置：Debug 页四种状态（SAVED 成功轻提示 / CANDIDATES 目录候选 / SUBMITTING 提交中 / SAVE FAILED 错误保留输入） |
-| `S4-site-home.png` | conductor 网站首页：顶栏（logo + CONDUCTOR + Sign in / Create account）、主标题、说明、双按钮入口与三张能力卡（单账号 / 代理 web 控制台 / API 与 WebSocket），底部署名行 |
-| `S4.1-site-login.png` | conductor 网站登录页：居中登录卡（Email、Password、Sign in、指向注册的链接）与卡下会话说明 |
+| `S4-site-home.png` | conductor 产品首页：paper 配色、模板编辑与任务执行定稿截图、能力说明和六个平台下载目录 |
+| `S4.1-site-login.png` | conductor 网站登录页：Google、GitHub、自定义 OIDC 三个登录按钮与邮箱密码表单 |
+| `S4.1-site-login-password.png` | conductor 网站登录页：第三方登录全部关闭，只显示邮箱密码表单 |
+| `S4.1-site-login-one-provider.png` | conductor 网站登录页：只启用一个第三方登录提供方 |
+| `S4.1-site-login-error.png` | conductor 网站登录页：第三方登录选项加载失败，保留邮箱密码表单与 Retry |
 | `S4.2-site-register.png` | conductor 网站注册页：注册卡（Email、Password 与 12–128 字符提示、Create account、指向登录的链接） |
 | `S4.3-site-services.png` | conductor 网站服务列表（已登录）：顶栏邮箱 + Sign out、SERVICES 标题与计数、NAME / STATUS / LAST SEEN 列、两行服务（在线 studio 可打开，离线 build-box 禁用）、行尾删除入口与页脚说明 |
 | `S4.3.1-site-services-empty.png` | conductor 网站服务列表空状态：logo、No services yet 与两条引导说明 |
@@ -266,15 +269,18 @@ ID 如下：
 | --- | --- | --- |
 | S4 / Site home | `370e516b-7936-80c2-8008-fc7b3bb8f357` | [S4-site-home.png](screens/S4-site-home.png) |
 | S4.1 / Login | `370e516b-7936-80c2-8008-fc7b5295a56b` | [S4.1-site-login.png](screens/S4.1-site-login.png) |
+| S4.1.1 / Login · Password only | `6e8fd131-8b31-809b-8009-00062630516c` | [S4.1-site-login-password.png](screens/S4.1-site-login-password.png) |
+| S4.1.2 / Login · One provider | `6e8fd131-8b31-809b-8009-000626341396` | [S4.1-site-login-one-provider.png](screens/S4.1-site-login-one-provider.png) |
+| S4.1.3 / Login · Provider error | `6e8fd131-8b31-809b-8009-000626376f9c` | [S4.1-site-login-error.png](screens/S4.1-site-login-error.png) |
 | S4.2 / Register | `370e516b-7936-80c2-8008-fc7b531e521c` | [S4.2-site-register.png](screens/S4.2-site-register.png) |
 | S4.3 / Services | `370e516b-7936-80c2-8008-fc7b6c0ace4e` | [S4.3-site-services.png](screens/S4.3-site-services.png) |
 | S4.3.1 / Services empty | `370e516b-7936-80c2-8008-fc7b6cae23dd` | [S4.3.1-site-services-empty.png](screens/S4.3.1-site-services-empty.png) |
 | S4.3.2 / Delete service confirm | `370e516b-7936-80c2-8008-fc7b8e2ae20b` | [S4.3.2-site-delete-confirm.png](screens/S4.3.2-site-delete-confirm.png) |
 | S4.4 / Device authorization | `d0445282-5e97-80a7-8008-fd2e6a5a696a` | [S4.4-site-device-authorization.png](screens/S4.4-site-device-authorization.png) |
 
-导出方式与既有约定一致：定稿 SVG 在 Chromium 里按 1 倍清晰度栅格化（1440 × 900，
-画板尺寸即图片尺寸），字体按 `design-tokens.md` 内嵌 Inter 与 JetBrains Mono。
-S4 系列画板与定稿图已于 2026-11-23 完成对齐（见下方「画板口径」）；页面规格见
+导出方式与既有约定一致：Penpot 画板按 1 倍清晰度导出，首页为 1440 × 2200，
+登录主图与三张状态图为 1440 × 900。字体使用 Inter 与 JetBrains Mono。
+S4 首页和登录画板与定稿图已于 2026-11-25 更新；页面规格见
 [design-spec.md](design-spec.md)「S4 conductor 网站」，控件去向见
 [navigation.md](navigation.md)「S4 conductor 网站」，复用组件见
 [components.md](components.md)「Conductor 网站组件」。
