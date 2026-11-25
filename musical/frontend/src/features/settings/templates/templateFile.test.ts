@@ -464,6 +464,18 @@ describe("templateFile parsing", () => {
       },
     });
 
+    const mixedNull = structuredClone(base);
+    (
+      mixedNull.body.steps as Record<string, Record<string, unknown>>
+    ).compare.agent = null;
+    expect(parseTemplateFile(JSON.stringify(mixedNull))).toMatchObject({
+      kind: "error",
+      error: {
+        code: "provider_config",
+        path: ["body", "steps", "compare", "agent"],
+      },
+    });
+
     const candidate = structuredClone(base);
     (
       candidate.body.steps as Record<string, Record<string, unknown>>
