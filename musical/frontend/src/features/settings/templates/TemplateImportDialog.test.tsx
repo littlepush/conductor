@@ -1,10 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fetchMetadata } from "../../../lib/api/providers";
 import { ApiError } from "../../../lib/api/request";
 import type { MetadataEnvelope, ServerEntry } from "../../../lib/api/types";
+import { queryKeys } from "../../../lib/query";
 import {
   TemplateImportDialog,
   type TemplateImportDraft,
@@ -172,6 +179,56 @@ describe("TemplateImportDialog", () => {
         thought_level: "high",
       },
     ]);
+  });
+
+  it("returns to an earlier page when its provider becomes unavailable", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: true,
+      body: {
+        name: "multi-step",
+        entry: "review",
+        steps: {
+          review: {
+            provider: "opencode",
+            routing: [{ when: true, to: "publish" }],
+          },
+          publish: {
+            provider: "kimi",
+            routing: [{ when: true, to: "end" }],
+          },
+        },
+      },
+      canvas: null,
+    };
+    vi.mocked(fetchMetadata).mockResolvedValue({
+      data: metadata(["opencode", "kimi"]),
+      cache: "hit",
+    });
+    const onReady = vi.fn();
+    const { client } = renderDialog(fileDraft(file), onReady);
+
+    expect(await screen.findByText("2 providers available")).toBeTruthy();
+    expect(screen.getByText("Provider 1 of 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Provider 2 of 2")).toBeTruthy();
+
+    act(() => {
+      client.setQueryData(
+        queryKeys.metadata(SERVER.id, undefined),
+        metadata(["kimi"]),
+      );
+    });
+    expect(await screen.findByText("1 providers available")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(onReady).not.toHaveBeenCalled();
+    expect(screen.getByText("Provider 1 of 2")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "A selected provider is no longer available. Choose an available provider before continuing.",
+      ),
+    ).toBeTruthy();
   });
 
   it("uses a plain request for Retry and refresh=true only for Refresh providers", async () => {

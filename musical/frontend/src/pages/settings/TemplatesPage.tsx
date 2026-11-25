@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -132,6 +132,15 @@ export function TemplatesPage() {
     activeServer?.id ?? null,
   );
 
+  useEffect(
+    () =>
+      useServersStore.subscribe((state, previousState) => {
+        if (state.activeServerId !== previousState.activeServerId)
+          importIdRef.current += 1;
+      }),
+    [],
+  );
+
   if (dialogServerId !== (activeServer?.id ?? null)) {
     setDialogServerId(activeServer?.id ?? null);
     setImportDraft(null);
@@ -215,7 +224,11 @@ export function TemplatesPage() {
     const serverId = activeServer.id;
     setImportContent(null);
     const result = await readTemplateFile(selected);
-    if (activeServer.id !== serverId || importIdRef.current !== id) return;
+    if (
+      useServersStore.getState().activeServerId !== serverId ||
+      importIdRef.current !== id
+    )
+      return;
     setImportDraft(
       result.kind === "ok"
         ? {

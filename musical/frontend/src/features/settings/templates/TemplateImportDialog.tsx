@@ -159,6 +159,29 @@ function selectionsFromDrafts(
   return selections;
 }
 
+function requirementIsComplete(
+  requirement: TemplateProviderRequirement,
+  draft: RequirementDraft | null | undefined,
+  availableProviders: Set<string>,
+): boolean {
+  if (!draft || draft.kind !== requirement.kind) return false;
+  if (requirement.kind === "formatter") {
+    return (
+      draft.kind === "formatter" &&
+      draft.provider !== undefined &&
+      (draft.provider === null || availableProviders.has(draft.provider))
+    );
+  }
+  return (
+    draft.kind === "step" &&
+    draft.rows.length > 0 &&
+    draft.rows.every(
+      (row) =>
+        row.provider !== undefined && availableProviders.has(row.provider),
+    )
+  );
+}
+
 export function TemplateImportDialog({
   draft,
   server,
@@ -335,27 +358,27 @@ export function TemplateImportDialog({
     return options;
   };
 
-  const currentComplete = (() => {
-    if (!currentRequirement || !currentDraft) return false;
-    if (currentRequirement.kind === "formatter") {
-      return (
-        currentDraft.kind === "formatter" &&
-        currentDraft.provider !== undefined &&
-        (currentDraft.provider === null ||
-          availableSet.has(currentDraft.provider))
-      );
-    }
-    return (
-      currentDraft.kind === "step" &&
-      currentDraft.rows.length > 0 &&
-      currentDraft.rows.every(
-        (row) => row.provider !== undefined && availableSet.has(row.provider),
-      )
-    );
-  })();
+  const currentComplete = currentRequirement
+    ? requirementIsComplete(currentRequirement, currentDraft, availableSet)
+    : false;
 
   const finishSelections = () => {
     if (!file) return;
+    const invalidPageIndex = requirements.findIndex(
+      (requirement) =>
+        !requirementIsComplete(
+          requirement,
+          selectionDrafts.get(requirementKey(requirement)),
+          availableSet,
+        ),
+    );
+    if (invalidPageIndex >= 0) {
+      setPageIndex(invalidPageIndex);
+      setSelectionError(
+        "A selected provider is no longer available. Choose an available provider before continuing.",
+      );
+      return;
+    }
     const selections = selectionsFromDrafts(requirements, selectionDrafts);
     if (!selections) {
       setSelectionError("Complete every provider selection before continuing.");

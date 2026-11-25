@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -50,6 +51,13 @@ const SERVER: ServerEntry = {
   baseUrl: "http://127.0.0.1:4590",
   auth: { type: "none" },
   createdAt: "2026-11-25T00:00:00Z",
+};
+
+const SECOND_SERVER: ServerEntry = {
+  ...SERVER,
+  id: "srv_second",
+  name: "SECOND",
+  baseUrl: "http://127.0.0.1:4591",
 };
 
 const TEMPLATE: Template = {
@@ -156,5 +164,64 @@ describe("TemplatesPage import and export entries", () => {
       await screen.findByText("Choose a valid template JSON file."),
     ).toBeTruthy();
     expect(screen.getByText("The file is not valid JSON.")).toBeTruthy();
+  });
+
+  it("discards a file read that finishes after the active server changes", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: /IMPORT/ });
+    const input = screen.getByLabelText(
+      "Choose template JSON file",
+    ) as HTMLInputElement;
+    let resolveRead: ((value: ArrayBuffer) => void) | undefined;
+    const read = new Promise<ArrayBuffer>((resolve) => {
+      resolveRead = resolve;
+    });
+    const file = {
+      name: "human-only.json",
+      arrayBuffer: () => read,
+    };
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+
+    fireEvent.change(input);
+    act(() => {
+      useServersStore.setState({
+        servers: [SERVER, SECOND_SERVER],
+        activeServerId: SECOND_SERVER.id,
+      });
+    });
+    act(() => {
+      useServersStore.setState({
+        servers: [SERVER, SECOND_SERVER],
+        activeServerId: SERVER.id,
+      });
+    });
+    await act(async () => {
+      resolveRead?.(
+        new TextEncoder().encode(
+          JSON.stringify({
+            format_version: 1,
+            include_provider_settings: false,
+            body: {
+              name: "human-only",
+              entry: "approval",
+              steps: {
+                approval: {
+                  type: "human",
+                  routing: [{ when: true, to: "end" }],
+                },
+              },
+            },
+            canvas: null,
+          }),
+        ).buffer,
+      );
+      await read;
+    });
+
+    expect(screen.queryByText("No provider choices are required.")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
