@@ -81,11 +81,20 @@ struct StoragePage: View {
                 title: "Delete everything local",
                 systemImage: nil,
                 role: .destructive,
+                style: .quiet,
                 fillsWidth: true
             ) {
                 subPage = .everything
             }
             .frame(width: 212)
+            .background {
+                RoundedRectangle(
+                    cornerRadius: CampusControlMetrics.controlCornerRadius,
+                    style: .continuous
+                )
+                .fill(palette.color(.failure).opacity(0.10))
+                .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+            }
             .padding(.top, 122)
 
             if let failureText {
