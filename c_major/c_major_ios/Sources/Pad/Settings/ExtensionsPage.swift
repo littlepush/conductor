@@ -68,58 +68,54 @@ struct ExtensionsPage: View {
     // MARK: Hub (settings/17)
 
     private var hub: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 24) {
             hubRow(
                 icon: "arrow.triangle.2.circlepath",
                 title: "Sync",
                 subtitle: "Publish extension changes to the configured providers.",
                 action: .button(
                     title: model.syncBusy ? "Syncing…" : "Sync now",
-                    systemImage: "arrow.triangle.2.circlepath",
                     style: .primary
                 ) {
                     Task { await model.triggerSync() }
                 },
                 onTap: { area = .sync }
             )
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
             hubRow(
                 icon: "doc.text",
                 title: "AGENTS.md",
                 subtitle: "Global instructions and provider-specific sections.",
-                action: .button(title: "Edit", systemImage: "square.and-pencil", style: .secondary) {
+                action: .button(title: "Edit", style: .secondary) {
                     area = .agentsMD
                 },
                 onTap: { area = .agentsMD }
             )
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
+            .padding(.bottom, 40)
             hubRow(
                 icon: "rectangle.stack",
                 title: "MCP servers",
                 subtitle: "Shared server definitions and provider overrides.",
-                action: .button(title: "Manage", systemImage: "square.and.pencil", style: .secondary) {
+                action: .button(title: "Manage", style: .secondary) {
                     area = .mcp
                 },
                 onTap: { area = .mcp }
             )
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
             hubRow(
                 icon: "square.stack.3d.up",
                 title: "Skills",
                 subtitle: "Single-file skills and their SKILL.md content.",
-                action: .button(title: "Manage", systemImage: "square.and.pencil", style: .secondary) {
+                action: .button(title: "Manage", style: .secondary) {
                     area = .skills
                 },
                 onTap: { area = .skills }
             )
         }
-        .padding(.top, 8)
+        .padding(.top, -2)
     }
 
     private enum HubAction {
         case button(
             title: String,
-            systemImage: String,
             style: CampusButton.Style,
             action: () -> Void
         )
@@ -155,13 +151,15 @@ struct ExtensionsPage: View {
             .buttonStyle(.plain)
             .accessibilityLabel(title)
             switch action {
-            case .button(let title, let systemImage, let style, let buttonAction):
+            case .button(let title, let style, let buttonAction):
                 CampusButton(
                     title: title,
-                    systemImage: systemImage,
+                    systemImage: nil,
                     style: style,
+                    fillsWidth: true,
                     action: buttonAction
                 )
+                .frame(width: 142)
                 .disabled(model.syncBusy && title == "Syncing…")
             }
         }

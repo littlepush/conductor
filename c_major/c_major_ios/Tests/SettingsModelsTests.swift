@@ -279,6 +279,36 @@ final class SettingsModelsTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testSettingsUsesMeasuredCampusLayout() {
+        XCTAssertEqual(SettingsLayoutMetrics.sidebarWidth, 224)
+        XCTAssertEqual(SettingsLayoutMetrics.contentInset, 32)
+        XCTAssertEqual(SettingsLayoutMetrics.contentWidth, 882)
+        XCTAssertEqual(SettingsLayoutMetrics.sectionTopInset, 32)
+        XCTAssertEqual(SettingsLayoutMetrics.categoryRowHeight, 46)
+        XCTAssertEqual(SettingsLayoutMetrics.categorySurfaceHeight, 40)
+        XCTAssertEqual(SettingsLayoutMetrics.appearanceCardWidth, 294)
+        XCTAssertEqual(SettingsLayoutMetrics.appearanceCardHeight, 121)
+        XCTAssertEqual(SettingsLayoutMetrics.statisticsWidth, 872)
+    }
+
+    @MainActor
+    func testSettingsUsesCampusCategorySymbols() {
+        XCTAssertEqual(
+            SettingsShellView.Section.allCases.map(\.systemImage),
+            [
+                "paintpalette",
+                "server.rack",
+                "archivebox",
+                "cpu",
+                "square.stack.3d.up",
+                "archivebox",
+                "waveform.path.ecg",
+                "questionmark.bubble",
+            ]
+        )
+    }
+
     func testAgentsMDDraftsStayWithTheirServer() {
         let firstServer = UUID()
         let secondServer = UUID()

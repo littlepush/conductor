@@ -98,6 +98,7 @@ struct CampusButton: View {
     var style: Style = .secondary
     var surfaceShape: SurfaceShape = .roundedRectangle
     var isLoading: Bool = false
+    var fillsWidth: Bool = false
     let action: () -> Void
 
     @Environment(\.skinPalette) private var palette
@@ -123,7 +124,7 @@ struct CampusButton: View {
                     .foregroundStyle(labelColor)
             }
             .padding(.horizontal, horizontalPadding)
-            .frame(maxWidth: style == .primary ? .infinity : nil)
+            .frame(maxWidth: style == .primary || fillsWidth ? .infinity : nil)
         }
         .buttonStyle(CampusButtonStyle(
             style: style,

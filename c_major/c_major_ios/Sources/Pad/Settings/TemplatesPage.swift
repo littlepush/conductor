@@ -19,7 +19,7 @@ struct TemplatesPage: View {
                 Spacer()
                 GlassPillButton(
                     title: "New template",
-                    systemImage: "plus",
+                    systemImage: nil,
                     style: .primary
                 ) {
                     creatingTemplate = true
@@ -70,14 +70,9 @@ struct TemplatesPage: View {
     @Environment(\.skinPalette) private var palette
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(templates) { record in
                 row(record)
-                if record.id != templates.last?.id {
-                    Rectangle()
-                        .fill(palette.color(.borderSubtle))
-                        .frame(height: 1)
-                }
             }
         }
     }

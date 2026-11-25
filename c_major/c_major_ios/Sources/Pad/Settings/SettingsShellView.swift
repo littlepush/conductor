@@ -1,5 +1,17 @@
 import SwiftUI
 
+enum SettingsLayoutMetrics {
+    static let sidebarWidth: CGFloat = 224
+    static let contentInset: CGFloat = 32
+    static let contentWidth: CGFloat = 882
+    static let sectionTopInset: CGFloat = 32
+    static let categoryRowHeight: CGFloat = 46
+    static let categorySurfaceHeight: CGFloat = 40
+    static let appearanceCardWidth: CGFloat = 294
+    static let appearanceCardHeight: CGFloat = 121
+    static let statisticsWidth: CGFloat = 872
+}
+
 /// Unsaved AGENTS.md sections grouped by server. Empty text remains a valid
 /// draft because clearing a non-empty saved section is itself an edit.
 struct AgentsMDDraftCollection: Equatable {
@@ -66,12 +78,12 @@ struct SettingsShellView: View {
             switch self {
             case .appearance: return "paintpalette"
             case .servers: return "server.rack"
-            case .templates: return "doc.text"
-            case .providers: return "gearshape.circle"
+            case .templates: return "archivebox"
+            case .providers: return "cpu"
             case .extensions: return "square.stack.3d.up"
             case .storage: return "archivebox"
-            case .statistics: return "chart.bar"
-            case .about: return "message"
+            case .statistics: return "waveform.path.ecg"
+            case .about: return "questionmark.bubble"
             }
         }
     }
@@ -200,13 +212,13 @@ struct SettingsShellView: View {
         VStack(alignment: .leading, spacing: 0) {
             brand
                 .padding(.horizontal, 20)
-                .padding(.top, 20)
+                .padding(.top, 12)
             Text("Settings")
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(palette.color(.textPrimary))
                 .padding(.horizontal, 20)
-                .padding(.top, 28)
-                .padding(.bottom, 12)
+                .padding(.top, 40)
+                .padding(.bottom, 24)
             VStack(spacing: 2) {
                 ForEach(Section.allCases) { candidate in
                     row(candidate)
@@ -217,7 +229,7 @@ struct SettingsShellView: View {
             serverFooter
             backButton
         }
-        .frame(width: PadShellMetrics.settingsNavWidth)
+        .frame(width: SettingsLayoutMetrics.sidebarWidth)
         .background(palette.color(.bgPanel))
     }
 
@@ -233,6 +245,7 @@ struct SettingsShellView: View {
             rowLabel(candidate, selected: selected)
         }
         .buttonStyle(.plain)
+        .frame(height: SettingsLayoutMetrics.categoryRowHeight)
     }
 
     private func rowLabel(_ candidate: Section, selected: Bool) -> some View {
@@ -250,7 +263,13 @@ struct SettingsShellView: View {
                 .foregroundStyle(palette.color(.textDim))
         }
         .padding(.horizontal, 10)
-        .campusSelectableRow(isSelected: selected, cornerRadius: 8)
+        .frame(height: SettingsLayoutMetrics.categorySurfaceHeight)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? palette.color(.selectedBackground) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var serverFooter: some View {
@@ -277,14 +296,15 @@ struct SettingsShellView: View {
     private var backButton: some View {
         CampusButton(
             title: "Back to session",
-            systemImage: "chevron.left",
-            style: .secondary
+            systemImage: nil,
+            style: .secondary,
+            fillsWidth: true
         ) {
             requestDismiss()
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 16)
-        .padding(.bottom, 24)
+        .padding(.bottom, 13)
         .keyboardShortcut(.cancelAction)
     }
 
@@ -295,24 +315,41 @@ struct SettingsShellView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(detailTitle == nil ? "Settings" : "Settings / \(section.title)")
-                        .font(.system(size: 13))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(palette.color(.textSecondary))
                     Text(detailTitle ?? section.title)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 22, weight: .bold))
                         .foregroundStyle(palette.color(.textPrimary))
                 }
                 Spacer()
-                GlassIconButton(systemImage: "xmark", accessibilityLabel: "Close Settings") {
+                Button {
                     requestDismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .frame(width: CampusControlMetrics.touchTarget, height: CampusControlMetrics.touchTarget)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Settings")
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, SettingsLayoutMetrics.contentInset)
             .padding(.top, 20)
             sectionContent(for: section)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.horizontal, 24)
+                .frame(
+                    maxWidth: SettingsLayoutMetrics.contentWidth,
+                    maxHeight: .infinity,
+                    alignment: .topLeading
+                )
+                .padding(.top, sectionTopInset(for: section))
+                .padding(.horizontal, SettingsLayoutMetrics.contentInset)
                 .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func sectionTopInset(for section: Section) -> CGFloat {
+        section == .statistics ? 0 : SettingsLayoutMetrics.sectionTopInset
     }
 
     @ViewBuilder

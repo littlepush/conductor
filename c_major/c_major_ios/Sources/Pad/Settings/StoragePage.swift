@@ -2,9 +2,8 @@ import SwiftUI
 
 /// The Storage section (settings/25–26 of the 2026-11 boards): this
 /// device's local data with per-item clear actions and a full clear. The
-/// usage numbers are computed from the local stores (design §6.1/§6.2);
-/// server data is never touched and is labeled as the Statistics section's
-/// subject, not here.
+/// actions only change device-owned stores; server data remains under the
+/// server's own settings and statistics pages.
 struct StoragePage: View {
     let services: AppServices
     @ObservedObject var preferences: PadPreferencesStore
@@ -52,47 +51,42 @@ struct StoragePage: View {
                     .foregroundStyle(palette.color(.textSecondary))
             }
             .padding(.top, 8)
+            .padding(.bottom, 19)
 
             row(
                 title: "Recent workdirs",
                 subtitle: "Saved directory suggestions on this device.",
-                detail: recentWorkdirsDetail,
-                clearLabel: "Clear",
-                systemImage: "trash"
+                clearLabel: "Clear"
             ) {
                 clearRecentWorkdirs()
             }
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
 
             row(
                 title: "Appearance",
-                subtitle: "Local skin choices and saved sidebar positions.",
-                detail: appearanceDetail,
-                clearLabel: "Clear",
-                systemImage: "trash"
+                subtitle: "Saved skin choice on this device.",
+                clearLabel: "Clear"
             ) {
                 clearAppearance()
             }
-            Rectangle().fill(palette.color(.borderSubtle)).frame(height: 1)
 
             row(
                 title: "Connections",
                 subtitle: "Server addresses and Keychain credentials.",
-                detail: connectionsDetail,
-                clearLabel: "Clear",
-                systemImage: "trash"
+                clearLabel: "Clear"
             ) {
                 clearConnections()
             }
 
             GlassPillButton(
                 title: "Delete everything local",
-                systemImage: "trash",
-                role: .destructive
+                systemImage: nil,
+                role: .destructive,
+                fillsWidth: true
             ) {
                 subPage = .everything
             }
-            .padding(.top, 16)
+            .frame(width: 212)
+            .padding(.top, 122)
 
             if let failureText {
                 GlassErrorBanner(title: failureText)
@@ -101,30 +95,12 @@ struct StoragePage: View {
         }
     }
 
-    // MARK: - Computed local usage (design §6.2)
-
-    private var recentWorkdirsDetail: String {
-        let count = recentWorkdirs.entries.count
-        return "\(count) saved suggestion\(count == 1 ? "" : "s")"
-    }
-
-    private var appearanceDetail: String {
-        "\(LocalStorageMeter.formatted(bytes: LocalStorageMeter.fileSize(at: preferences.fileLocation)))"
-    }
-
-    private var connectionsDetail: String {
-        let bytes = LocalStorageMeter.fileSize(at: manager.store.fileLocation)
-        return "\(manager.servers.count) record\(manager.servers.count == 1 ? "" : "s") · \(LocalStorageMeter.formatted(bytes: bytes)) + Keychain"
-    }
-
     // MARK: - Clear actions
 
     private func row(
         title: String,
         subtitle: String,
-        detail: String,
         clearLabel: String,
-        systemImage: String,
         onClear: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: 14) {
@@ -135,14 +111,17 @@ struct StoragePage: View {
                 Text(subtitle)
                     .font(.system(size: 13))
                     .foregroundStyle(palette.color(.textSecondary))
-                Text(detail)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(palette.color(.textDim))
             }
             Spacer()
-            GlassPillButton(title: clearLabel, systemImage: systemImage, action: onClear)
+            GlassPillButton(
+                title: clearLabel,
+                systemImage: nil,
+                fillsWidth: true,
+                action: onClear
+            )
+            .frame(width: 80)
         }
-        .padding(.vertical, 14)
+        .frame(minHeight: CampusControlMetrics.touchTarget)
     }
 
     private func clearRecentWorkdirs() {

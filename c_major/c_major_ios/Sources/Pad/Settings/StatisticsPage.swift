@@ -44,6 +44,7 @@ struct StatisticsPage: View {
                 }
             }
             .padding(.top, 8)
+            .frame(maxWidth: SettingsLayoutMetrics.statisticsWidth, alignment: .leading)
         }
         .task(id: window.days) {
             await load(days: window.days)
@@ -64,14 +65,15 @@ struct StatisticsPage: View {
                     }
                 )
             )
-            .frame(width: 200)
+            .frame(width: 248)
+            .offset(y: 17)
             .disabled(manager.activeServer == nil)
         }
     }
 
     @ViewBuilder
     private func statsView(_ stats: StatsResponse) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 9) {
             // The three summary cards (settings/27).
             HStack(spacing: 16) {
                 metricCard(title: "Tokens", value: stats.tokens.available ? shortNumber(stats.tokens.total) : "—")
@@ -80,28 +82,36 @@ struct StatisticsPage: View {
             }
             HStack(alignment: .top, spacing: 40) {
                 if !stats.providerShare.isEmpty {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 27) {
                         GlassSectionHeader(title: "Provider share")
-                        ForEach(stats.providerShare, id: \.provider) { share in
-                            shareRow(share)
+                        VStack(alignment: .leading, spacing: 27) {
+                            ForEach(Array(stats.providerShare.enumerated()), id: \.element.provider) { index, share in
+                                shareRow(share, highlighted: index == 0)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 30)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !stats.outcomes.isEmpty {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 27) {
                         GlassSectionHeader(title: "Turn outcomes")
-                        ForEach(stats.outcomes, id: \.status) { outcome in
-                            HStack {
-                                Text(outcome.status)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(palette.color(.textPrimary))
-                                Spacer()
-                                Text("\(outcome.count)")
-                                    .font(.system(size: 13.5, design: .monospaced))
-                                    .foregroundStyle(palette.color(.textSecondary))
+                        VStack(alignment: .leading, spacing: 27) {
+                            ForEach(stats.outcomes, id: \.status) { outcome in
+                                HStack {
+                                    Text(outcome.status.capitalized)
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(palette.color(.textPrimary))
+                                    Spacer()
+                                    Text("\(outcome.count)")
+                                        .font(.system(size: 13.5, design: .monospaced))
+                                        .foregroundStyle(palette.color(.textSecondary))
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 30)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -111,8 +121,12 @@ struct StatisticsPage: View {
                     GlassSectionHeader(title: "Daily activity")
                     dailyChart(stats.dailyTurns)
                 }
+                .padding(.top, 65)
             }
         }
+        .frame(width: 852, alignment: .leading)
+        .padding(.top, 32)
+        .offset(y: -22)
     }
 
     private func metricCard(title: String, value: String) -> some View {
@@ -124,12 +138,12 @@ struct StatisticsPage: View {
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(palette.color(.textPrimary))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
         .padding(16)
         .background(GlassCardBackground(palette: palette))
     }
 
-    private func shareRow(_ share: StatsResponse.ProviderShare) -> some View {
+    private func shareRow(_ share: StatsResponse.ProviderShare, highlighted: Bool) -> some View {
         HStack(spacing: 12) {
             Text(share.provider)
                 .font(.system(size: 13.5, design: .monospaced))
@@ -143,7 +157,7 @@ struct StatisticsPage: View {
                         .fill(palette.color(.textDim).opacity(0.35))
                         .frame(height: 2)
                     Rectangle()
-                        .fill(palette.color(.accent))
+                        .fill(palette.color(highlighted ? .selectedBackground : .metadataText))
                         .frame(width: geo.size.width * CGFloat(share.pct) / 100, height: 3)
                 }
             }
@@ -156,23 +170,23 @@ struct StatisticsPage: View {
     }
 
     /// The daily columns (settings/27): equal-width bars, the most recent
-    /// day highlighted in the accent color, the others in the dim gray.
+    /// day highlighted with the selected fill, the others in metadata gray.
     private func dailyChart(_ days: [StatsResponse.DailyTurn]) -> some View {
         let maxCount = max(days.map { $0.count }.max() ?? 1, 1)
-        return HStack(alignment: .bottom, spacing: 18) {
+        return HStack(alignment: .bottom, spacing: 92) {
             ForEach(Array(days.enumerated()), id: \.element.date) { index, day in
                 VStack {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(
                             index == days.count - 1
-                                ? palette.color(.accent)
-                                : palette.color(.textDim).opacity(0.55)
+                                ? palette.color(.selectedBackground)
+                                : palette.color(.metadataText).opacity(0.75)
                         )
-                        .frame(width: 28, height: max(8, CGFloat(day.count) / CGFloat(maxCount) * 120))
+                        .frame(width: 28, height: max(8, CGFloat(day.count) / CGFloat(maxCount) * 60))
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(width: 748, alignment: .leading)
         .frame(height: 130, alignment: .bottom)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Daily turns, most recent day \(days.last?.count ?? 0)")

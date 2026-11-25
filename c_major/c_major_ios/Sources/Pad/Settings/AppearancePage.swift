@@ -16,7 +16,7 @@ struct AppearancePage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 50) {
                 if let server = manager.activeServer {
                     baseCards(serverID: server.id)
                     builtInSkins(serverID: server.id)
@@ -80,6 +80,11 @@ struct AppearancePage: View {
                     )
                 }
             }
+            .frame(
+                width: SettingsLayoutMetrics.appearanceCardWidth * 2 + 16,
+                alignment: .leading
+            )
+            .padding(.top, 10)
         }
     }
 
@@ -92,7 +97,7 @@ struct AppearancePage: View {
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 4),
                 alignment: .leading,
-                spacing: 14
+                spacing: 26
             ) {
                 ForEach(AppearanceChoice.skinChoices) { skin in
                     SkinSwatchRow(
@@ -125,15 +130,16 @@ struct AppearancePage: View {
             }
             GlassPillButton(
                 title: "Add custom skin",
-                systemImage: "plus",
+                systemImage: nil,
                 style: .primary,
                 isLoading: model.isSaving
             ) {
                 creatingSkin = true
             }
-            .frame(width: 180)
+            .frame(width: 150)
             .disabled(manager.activeServer == nil)
         }
+        .padding(.top, 19)
     }
 
     private func customSkinRow(_ skin: CustomSkin, selected: Bool) -> some View {
@@ -165,9 +171,7 @@ struct AppearancePage: View {
                     Text("Edit")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(palette.color(.textPrimary))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(GlassPillBackground(palette: palette))
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit \(skin.name)")
@@ -221,6 +225,11 @@ private struct BaseAppearanceCard: View {
                 .padding(.bottom, 12)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(
+                width: SettingsLayoutMetrics.appearanceCardWidth,
+                height: SettingsLayoutMetrics.appearanceCardHeight,
+                alignment: .topLeading
+            )
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .fill(preview.color(.bgBase))
@@ -261,6 +270,7 @@ private struct BaseAppearanceCard: View {
             }
         }
         .padding(10)
+        .frame(height: 67, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 8)
                 .fill(preview.color(.bgPanel))
@@ -313,7 +323,7 @@ private struct SkinSwatchRow: View {
     private var swatchShape: some View {
         RoundedRectangle(cornerRadius: 6)
             .fill(swatch.color(.bgBase))
-            .frame(width: 44, height: 30)
+            .frame(width: 44, height: 34)
             .overlay(
                 VStack(spacing: 3) {
                     Capsule().fill(swatch.color(.accent)).frame(width: 26, height: 3)

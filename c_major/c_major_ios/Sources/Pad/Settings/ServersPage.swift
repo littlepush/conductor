@@ -85,21 +85,16 @@ struct ServersPage: View {
                 Spacer()
                 GlassPillButton(
                     title: "Add server",
-                    systemImage: "plus",
+                    systemImage: nil,
                     style: .primary
                 ) {
                     subPage = .add
                 }
                 .frame(width: 150)
             }
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 26) {
                 ForEach(manager.servers) { server in
                     row(server)
-                    if server.id != manager.servers.last?.id {
-                        Rectangle()
-                            .fill(palette.color(.borderSubtle))
-                            .frame(height: 1)
-                    }
                 }
             }
             if manager.servers.isEmpty {
@@ -146,7 +141,8 @@ struct ServersPage: View {
                 .foregroundStyle(palette.color(.textSecondary))
             CampusButton(
                 title: isActive ? "Active" : "Use server",
-                systemImage: isActive ? "checkmark" : nil
+                systemImage: nil,
+                fillsWidth: true
             ) {
                 if !isActive {
                     select(server)
@@ -419,14 +415,14 @@ struct ProvidersPage: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
                     GlassSectionHeader(title: "Provider metadata")
-                    Text("Refresh collects installed models, agents and skills on the server.")
+                    Text("Refresh collects installed models, agents and skills on \(manager.activeServer?.displayName ?? "the server").")
                         .font(.system(size: 13))
                         .foregroundStyle(palette.color(.textSecondary))
                 }
                 Spacer()
                 CampusButton(
                     title: "Refresh",
-                    systemImage: "arrow.clockwise",
+                    systemImage: nil,
                     style: .primary
                 ) {
                     Task { await load(refresh: true) }
@@ -497,8 +493,8 @@ struct ProvidersPage: View {
     private func optionCounts(_ provider: ProviderMetadata) -> String {
         let models = provider.models?.count ?? 0
         let agents = provider.agents?.count ?? 0
-        let thoughts = provider.thoughtLevels?.count ?? 0
-        return "\(models) / \(agents) / \(thoughts)"
+        let skills = provider.skills?.count ?? 0
+        return "\(models) / \(agents) / \(skills)"
     }
 
     /// `refresh=true` triggers the server's background re-collect and still
