@@ -135,7 +135,9 @@ musical/
 1. `Include provider settings` 默认不选中。保持默认时，单项 provider 配置会从文件中
    删除，多候选只保留数量与顺序；导入者必须为每项选择当前服务器可用的 provider。
 2. 选中后会保留模板中的 provider、agent、model 和 thought level，导入时仍逐页确认。
-   文件永远不包含账号、凭证、服务器地址、provider 安装配置或 metadata。
+   导出文件结构不会额外写入账号凭证、服务器地址、provider 安装配置或 metadata。
+   模板正文与画布按原样保留；如果作者在其中写入敏感内容，导出不会检查或删除，
+   分享前需要自行检查。
 3. 点击 Export 下载 `<template name>.template.json`。文件包含完整模板正文与已保存画布；
    模板名取 JSON 正文，不取下载文件名。
 
