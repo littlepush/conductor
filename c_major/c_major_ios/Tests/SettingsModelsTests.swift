@@ -290,6 +290,20 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(SettingsLayoutMetrics.appearanceCardWidth, 294)
         XCTAssertEqual(SettingsLayoutMetrics.appearanceCardHeight, 121)
         XCTAssertEqual(SettingsLayoutMetrics.statisticsWidth, 872)
+        XCTAssertEqual(SettingsLayoutMetrics.statisticsCardHeight, 102)
+    }
+
+    func testStatisticsChartUsesMeasuredWidthsForBothPeriods() {
+        let sevenDays = StatisticsChartLayout.measured(for: 7)
+        XCTAssertEqual(sevenDays.barWidth, 28)
+        XCTAssertEqual(sevenDays.spacing, 92)
+        XCTAssertEqual(sevenDays.width(for: 7), 748)
+
+        let thirtyDays = StatisticsChartLayout.measured(for: 30)
+        XCTAssertEqual(thirtyDays.barWidth, 14)
+        XCTAssertEqual(thirtyDays.spacing, 14)
+        XCTAssertEqual(thirtyDays.width(for: 30), 826)
+        XCTAssertLessThanOrEqual(thirtyDays.width(for: 30), 852)
     }
 
     @MainActor

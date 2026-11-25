@@ -10,6 +10,7 @@ enum SettingsLayoutMetrics {
     static let appearanceCardWidth: CGFloat = 294
     static let appearanceCardHeight: CGFloat = 121
     static let statisticsWidth: CGFloat = 872
+    static let statisticsCardHeight: CGFloat = 102
 }
 
 /// Unsaved AGENTS.md sections grouped by server. Empty text remains a valid

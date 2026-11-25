@@ -1,5 +1,22 @@
 import SwiftUI
 
+struct StatisticsChartLayout: Equatable {
+    let barWidth: CGFloat
+    let spacing: CGFloat
+
+    func width(for dayCount: Int) -> CGFloat {
+        guard dayCount > 0 else { return 0 }
+        return CGFloat(dayCount) * barWidth + CGFloat(dayCount - 1) * spacing
+    }
+
+    static func measured(for dayCount: Int) -> StatisticsChartLayout {
+        if dayCount <= 7 {
+            return StatisticsChartLayout(barWidth: 28, spacing: 92)
+        }
+        return StatisticsChartLayout(barWidth: 14, spacing: 14)
+    }
+}
+
 /// The Statistics section (settings/27–28 of the 2026-11 boards): the
 /// server name with the 7/30-day window switch, the three summary cards,
 /// the provider share bars, the turn outcomes and the daily activity
@@ -138,8 +155,13 @@ struct StatisticsPage: View {
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .foregroundStyle(palette.color(.textPrimary))
         }
-        .frame(maxWidth: .infinity, minHeight: 102, alignment: .topLeading)
         .padding(16)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: SettingsLayoutMetrics.statisticsCardHeight,
+            maxHeight: SettingsLayoutMetrics.statisticsCardHeight,
+            alignment: .topLeading
+        )
         .background(GlassCardBackground(palette: palette))
     }
 
@@ -173,7 +195,8 @@ struct StatisticsPage: View {
     /// day highlighted with the selected fill, the others in metadata gray.
     private func dailyChart(_ days: [StatsResponse.DailyTurn]) -> some View {
         let maxCount = max(days.map { $0.count }.max() ?? 1, 1)
-        return HStack(alignment: .bottom, spacing: 92) {
+        let layout = StatisticsChartLayout.measured(for: days.count)
+        return HStack(alignment: .bottom, spacing: layout.spacing) {
             ForEach(Array(days.enumerated()), id: \.element.date) { index, day in
                 VStack {
                     RoundedRectangle(cornerRadius: 2)
@@ -182,11 +205,14 @@ struct StatisticsPage: View {
                                 ? palette.color(.selectedBackground)
                                 : palette.color(.metadataText).opacity(0.75)
                         )
-                        .frame(width: 28, height: max(8, CGFloat(day.count) / CGFloat(maxCount) * 60))
+                        .frame(
+                            width: layout.barWidth,
+                            height: max(8, CGFloat(day.count) / CGFloat(maxCount) * 60)
+                        )
                 }
             }
         }
-        .frame(width: 748, alignment: .leading)
+        .frame(width: layout.width(for: days.count), alignment: .leading)
         .frame(height: 130, alignment: .bottom)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Daily turns, most recent day \(days.last?.count ?? 0)")
