@@ -54,6 +54,7 @@ def _page_handler(filename: str):
 ASSET_CONTENT_TYPES = {
     ".css": "text/css",
     ".js": "text/javascript",
+    ".png": "image/png",
     ".woff2": "font/woff2",
 }
 

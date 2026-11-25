@@ -13,7 +13,7 @@ import pytest
 from aiohttp.test_utils import TestClient
 
 PAGE_EXPECTS = {
-    "/": "Your podium, anywhere.",
+    "/": "One template.",
     "/login": "Sign in",
     "/register": "Create account",
     "/services": "Services",
@@ -44,6 +44,9 @@ async def test_site_assets_are_served(client: TestClient) -> None:
     for tail, content_type in (
         ("site.css", "text/css"),
         ("site.js", "text/javascript"),
+        ("assets/conductor-logo.png", "image/png"),
+        ("assets/template-editor.png", "image/png"),
+        ("assets/task-execution.png", "image/png"),
         ("fonts/inter-latin-400-normal.woff2", "font/woff2"),
     ):
         response = await client.get(f"/site/{tail}")
