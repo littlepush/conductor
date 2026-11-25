@@ -315,6 +315,9 @@ struct PadShellView: View {
                 },
                 onOpenArtifact: { name in
                     artifactSheet = .preview(turnID: turnID, name: name)
+                },
+                onReturnToTurn: {
+                    artifactWorkspaceTurnID = nil
                 }
             )
         }

@@ -35,6 +35,7 @@ struct FileContentView: View {
     /// reaches the body. The model instance survives view re-creations of
     /// this identity; a changed target goes through `reconfigure`.
     @StateObject private var model: FileContentModel
+    @State private var showingTree = false
     @State private var showingShare = false
 
     @Environment(\.skinPalette) private var palette
@@ -93,6 +94,21 @@ struct FileContentView: View {
         .navigationTitle(usesPushedLayout ? "" : model.request.displayName)
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbar {
+            if browseButtonStyle == .push {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Attachments do not have a directory tree. Files opened
+                    // from a tool row or file summary keep this route back to
+                    // nearby files.
+                    if !model.isAttachment {
+                        Button {
+                            showingTree = true
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .accessibilityLabel("Browse files")
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     startDownload()
@@ -111,6 +127,16 @@ struct FileContentView: View {
             model.reconfigure(to: request, newDiffText: diffText)
             await model.load()
         }
+        .modifier(TreeDestinationModifier(
+            showingTree: $showingTree,
+            enabled: browseButtonStyle == .push,
+            client: client,
+            request: model.request,
+            onSelect: { picked in
+                showingTree = false
+                switchTo(picked, diffText: nil)
+            }
+        ))
         .sheet(isPresented: $showingShare) {
             if case .finished(let url) = download.phase {
                 ShareSheet(items: [url]) {
@@ -418,5 +444,29 @@ struct NumberedSourceView: View {
 
     private var numberWidth: CGFloat {
         CGFloat(max(2, String(lines.count).count) * 8)
+    }
+}
+
+/// Adds the standalone tree only to pushed file pages. The iPad drawer
+/// already displays the tree beside the file content.
+private struct TreeDestinationModifier: ViewModifier {
+    @Binding var showingTree: Bool
+    let enabled: Bool
+    let client: PodiumClient
+    let request: FileRequest
+    let onSelect: (FileRequest) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.navigationDestination(isPresented: $showingTree) {
+                FileTreePage(
+                    repository: SessionRepository(client: client),
+                    request: request,
+                    onSelect: onSelect
+                )
+            }
+        } else {
+            content
+        }
     }
 }

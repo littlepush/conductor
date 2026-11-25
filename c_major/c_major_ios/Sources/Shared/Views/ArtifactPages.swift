@@ -14,6 +14,7 @@ struct ArtifactsPage: View {
     let jobStatus: (String) -> String?
     var showsCloseButton = false
     var onOpenArtifact: ((String) -> Void)? = nil
+    var onReturnToTurn: (() -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
     @Environment(\.dismiss) private var dismiss
@@ -23,9 +24,22 @@ struct ArtifactsPage: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 if isPad {
-                    Text("\(server.displayName)  /  Turn \(displayTurnNumber)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(palette.color(.textSecondary))
+                    if let onReturnToTurn {
+                        Button(action: onReturnToTurn) {
+                            Label(
+                                "\(server.displayName)  /  Turn \(displayTurnNumber)",
+                                systemImage: "chevron.backward"
+                            )
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.color(.textSecondary))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Return to turn \(displayTurnNumber)")
+                    } else {
+                        Text("\(server.displayName)  /  Turn \(displayTurnNumber)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.color(.textSecondary))
+                    }
                 }
                 Text("Artifacts")
                     .font(.title3.weight(.semibold))
