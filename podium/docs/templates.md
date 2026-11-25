@@ -131,8 +131,9 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 
 Web 界面可以把一个已保存模板导出为 UTF-8 JSON 文件，也可以从同一格式创建模板。
 除格式标记外，文件只保存模板正文与画布，不会额外写入服务器地址、账号凭证、
-provider 安装配置或 metadata。模板正文与画布按原样保留；作者写入其中的敏感内容
-不会被检查或删除，分享前需要自行检查。下载文件的媒体类型为 `application/json`，
+provider 安装配置或 metadata。除下表规定的 provider 配置转换外，模板正文的其他字段
+与画布保持不变；作者写入这些内容的敏感信息不会被检查或删除，分享前需要自行检查。
+下载文件的媒体类型为 `application/json`，
 建议文件名为 `<name>.template.json`；导入接受扩展名不区分大小写的 `.json` 文件。
 
 文件顶层只允许以下四个必填字段。文件格式版本与模板 DSL、画布版本分别管理。
@@ -141,7 +142,7 @@ provider 安装配置或 metadata。模板正文与画布按原样保留；作�
 | --- | --- | --- |
 | `format_version` | 整数 | 当前固定为 `1`；其他值不能导入 |
 | `include_provider_settings` | 布尔值 | `true` 表示文件保留 provider 配置；`false` 表示导入时重新选择 |
-| `body` | 对象 | 完整模板正文；`name` 是非空字符串，`entry` 是字符串，`steps` 是非空对象，其余字段遵循本规范 |
+| `body` | 对象 | 按本节 provider 配置转换规则生成的模板正文；`name` 是非空字符串，`entry` 是字符串，`steps` 是非空对象，其余字段遵循本规范 |
 | `canvas` | 对象或 null | 模板画布原值；`null` 表示没有已保存画布，结构见 api.md §11.5 |
 
 `include_provider_settings` 决定文件中 provider 配置的写法：

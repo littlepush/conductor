@@ -92,8 +92,9 @@ Templates 标题行右侧依次放 `IMPORT` ghost 按钮与 `NEW TEMPLATE` prima
 Export 打开标准 Modal，标题为 `Export template`。正文显示模板名与
 `Include provider settings` 复选框，复选框默认不选中；辅助说明明确包含的字段是
 provider、agent、model 和 thought level。导出文件结构不会额外写入账号凭证、
-服务器地址、provider 安装配置或 metadata；模板正文与画布仍按原样导出，作者写入
-其中的敏感内容不会被检查或删除，分享前需要自行检查。
+服务器地址、provider 安装配置或 metadata。除未勾选时删除或替换约定的 provider
+配置字段外，模板正文的其他字段与画布保持不变；作者写入这些内容的敏感信息不会被
+检查或删除，分享前需要自行检查。
 底部右对齐 Cancel / Export，读取期间禁用关闭和重复提交；读取失败在弹窗内显示，
 保留当前选项供重试。
 
