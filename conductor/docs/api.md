@@ -9,7 +9,8 @@
 | podium 连接器架构 | [podium/docs/architecture.md §11](../../podium/docs/architecture.md) |
 
 本文件描述 conductor service 对外的一切行为：网站页面与代理路由、账号 API、
-设备授权流程、SQLite 数据形态、请求次数限制、`/connect/v1` 出站隧道与帧协议。
+外部登录、设备授权流程、SQLite 数据形态、请求次数限制、`/connect/v1` 出站
+隧道与帧协议。
 podium 侧的登录命令、持久化设置与重连行为由 podium 的文档拥有，本文件只在
 协议交界处引用它们。
 
@@ -52,7 +53,7 @@ podium 侧的登录命令、持久化设置与重连行为由 podium 的文档�
   | 404 | `not_found` | 资源不存在；**其他账号的资源与本账号不存在不可区分** |
   | 409 | `conflict` | 邮箱已注册、设备码已使用、已有授权 |
   | 429 | `too_many_requests` | 请求次数超限；带 `Retry-After`（剩余秒数，至少 1） |
-  | 502 | `upstream_error` / `protocol_error` | 本机转发失败、帧协议违约（代理路径） |
+  | 502 | `upstream_error` / `protocol_error` | 身份提供方暂时不可用、本机转发失败、帧协议违约（代理路径） |
   | 503 | `service_offline` / `busy` | 服务离线、并发已满 |
   | 504 | `upstream_timeout` | 转发阶段超时 |
 
@@ -65,7 +66,7 @@ podium 侧的登录命令、持久化设置与重连行为由 podium 的文档�
 
 | 凭证 | 形态 | 有效期 | 适用 |
 |---|---|---|---|
-| 网站会话 | 宿主 Cookie `conductor_session`，HttpOnly / Secure / SameSite=Lax / Path=/ | 签发后 7 天，固定过期、访问不延长 | 网站页面、账号 API、代理路径 |
+| 网站会话 | 宿主 Cookie `conductor_session`，HttpOnly / Secure / SameSite=Lax / Path=/ | 密码或外部登录签发后 7 天，固定过期、访问不延长 | 网站页面、账号 API、代理路径 |
 | iOS 账号令牌 | `Authorization: Bearer <token>` | 签发后 30 天，固定过期 | 账号 API（`/me`、`/services`）、代理路径 |
 | podium 设备令牌 | `Authorization: Bearer <token>` | 撤销或删除设备前一直有效 | `/connect/v1`、`DELETE /api/conductor/devices/{device_id}`（设备自删） |
 
@@ -91,7 +92,7 @@ Origin。iOS 与 podium 的 Bearer 请求不带 Cookie，不受此规则影响�
 | 路径 | 页面 | 说明 |
 |---|---|---|
 | `/` | 产品首页 | 介绍 + 登录/注册入口 |
-| `/login`、`/register` | 账号页 | 支持 `?next=` 回跳原页面 |
+| `/login`、`/register` | 账号页 | 登录页按配置列出外部登录方式；两页支持 `?next=` 回跳原页面 |
 | `/services` | 服务列表 | 页面自行调 `GET /api/conductor/me`，401 时跳 `/login?next=` |
 | `/activate?code=<user_code>` | 设备授权确认 | 未登录先登录；批准必须走 POST，不用 GET 完成授权 |
 | `/site/{asset}` | 页面资源 | css / js / 字体；仅限站点目录内文件，越界与不存在均 404 |
@@ -165,6 +166,87 @@ Origin。iOS 与 podium 的 Bearer 请求不带 Cookie，不受此规则影响�
   再次登录会建立新设备与新服务编号，旧服务不转给新账号。
 - 账号与服务归属以 conductor 数据库为准，podium 自报的编号不参与判定。
 
+### 3.1 外部登录 API
+
+路径前缀为 `/api/conductor/auth`，提供方 ID 只允许 `google`、`github`、
+`oidc`。三个提供方分别配置；默认全部关闭。所有响应均带
+`Cache-Control: no-store`，回调重定向还带 `Referrer-Policy: no-referrer`。
+
+| 方法与地址 | 输入 | 成功响应 | 失败 |
+|---|---|---|---|
+| `GET /providers` | 无；无需认证 | 200 `{"providers":[{"id":"...","display_name":"..."},...]}`；按 Google、GitHub、OIDC 排序，只列出已启用项 | 无已启用项时仍为 200，数组为空 |
+| `POST /{provider}/start` | 同源浏览器请求；JSON 对象只可含可选的 `next:string` | 200 `{"authorization_url":"..."}` + 10 分钟浏览器绑定 Cookie | 400 输入错误、403 Origin 缺失或不符、404 提供方未知或未启用、429、502 身份提供方暂时不可用 |
+| `GET /{provider}/callback` | 查询串中一个 `state`，并且一个 `code` 或一个 `error`；可含一个 `iss` | 成功时签发网站会话，并以 303 返回已保存的站内地址 | 提供方未知或未启用时 404；已识别请求的其它失败以 303 返回登录页；无法识别请求时返回 `/login?error=expired` |
+
+提供方清单与 OIDC 发起请求示例：
+
+```json
+{"providers":[{"id":"oidc","display_name":"Team SSO"}]}
+```
+
+```http
+POST /api/conductor/auth/oidc/start
+Origin: https://conductor.example
+Content-Type: application/json
+
+{"next":"/services"}
+```
+
+`next` 只接受 `/services` 或
+`/activate?code=<8 位有效 user_code 字符>`。未提供时使用 `/services`；其它
+字符串、附加查询参数和外站地址也会改用 `/services`。`next` 不是字符串或请求
+中出现未定义字段时返回 400。登录页不得把回调查询串中的地址直接用于跳转。
+
+每次 start 为 state、PKCE verifier 和浏览器绑定值分别生成 32 字节随机数，使用
+base64url 无填充编码后都是 43 个字符；OIDC 还生成同样格式的独立 nonce。临时
+Cookie 名为 `__Host-conductor_login_<state>`，值为浏览器绑定文本；属性为
+Path=/、Secure、HttpOnly、SameSite=Lax、无 Domain、Max-Age=600。state 与
+Cookie 在数据库中只存 SHA-256 摘要。Cookie 名含 state，因此同一浏览器的多个
+标签可分别完成登录。请求消费后用相同属性删除 Cookie。
+
+回调同时核对路径中的提供方 ID、state、浏览器绑定摘要、有效期，以及发起时保存
+的 issuer 和 client_id。匹配记录在单一事务中读取并删除，然后才向身份提供方
+换取令牌。过期、绑定不符或重复回调都不能签发会话；外部请求中途失败后必须重新
+发起登录。
+
+授权请求都使用授权码模式与 S256 PKCE。Google 与自定义 OIDC 的 scope 为
+`openid email`，并使用 nonce；GitHub 的 scope 为 `user:email`。三种方式使用
+各自的精确回调地址：
+
+| 提供方 | 回调地址 |
+|---|---|
+| Google | `<public-url>/api/conductor/auth/google/callback` |
+| GitHub | `<public-url>/api/conductor/auth/github/callback` |
+| 自定义 OIDC | `<public-url>/api/conductor/auth/oidc/callback` |
+
+Google 与自定义 OIDC 通过 discovery 取得授权、令牌和 JWKS 地址，并验证签名、
+issuer、audience、有效期与 nonce。自定义 OIDC 的 discovery 地址为
+`<issuer 去掉末尾斜线>/.well-known/openid-configuration`。GitHub 使用数字用户
+ID 作为 subject；首次创建账号时从邮箱接口选择 primary 且 verified 的邮箱。
+外部 access token、ID token 和授权码都不写入数据库，也不返回给浏览器。
+
+首次成功登录按已验证的 `(issuer, subject)` 查找本地账号。已有对应关系时保留
+原本的本地邮箱。没有对应关系时，提供方必须给出通过现有邮箱格式检查的已验证
+邮箱；服务端在一个事务中创建 `users` 与 `external_identities`。如果该邮箱已经
+属于另一个本地账号，服务端不自动连接两个账号，而是返回 `account_exists`，用户
+需改用该邮箱已有的登录方式。外部登录只签发网站会话，不签发 iOS 账号令牌。
+
+已识别请求的失败会以 303 返回 `/login?error=<code>&next=<saved-path>`。登录页
+只按下表显示固定英文文案，未知错误码不显示 URL 提供的文本：
+
+| error | 登录页文案 |
+|---|---|
+| `cancelled` | `Sign-in was cancelled.` |
+| `expired` | `Sign-in expired. Try again.` |
+| `email_required` | `A verified email address is required.` |
+| `account_exists` | `Use your existing sign-in method for this email.` |
+| `provider_error` | `Sign-in failed. Try again.` |
+
+身份提供方返回 `access_denied` 时使用 `cancelled`；其它提供方错误使用
+`provider_error`。无法确认请求的回调不接受查询串中的 `next`，不签发会话，
+统一返回 `/login?error=expired`。关闭提供方后，该提供方尚未完成的回调也返回
+404，不换取令牌。
+
 ## 4. podium 设备授权
 
 流程：podium 申请授权码对 → 用户在已登录的浏览器打开验证链接确认 →
@@ -197,7 +279,7 @@ podium 轮询拿到一次性批准载荷。`device_code` 是 32 字节随机值�
 |---|---|---|
 | `register_ip` | IP | 每 1 小时 5 次 |
 | `login_email` | 规范化邮箱 | 每 15 分钟 10 次（网站登录与 iOS 换令牌合计） |
-| `login_ip` | IP | 每 15 分钟 60 次（两项合计） |
+| `login_ip` | IP | 每 15 分钟 60 次（网站密码登录、iOS 换令牌与外部登录发起合计） |
 | `device_create_ip` | IP | 每 10 分钟 5 次 |
 | `device_info_ip` | IP | 每 10 分钟 20 次 |
 | `device_poll_code` | 设备码 | 每 3 秒 1 次 |
@@ -225,18 +307,27 @@ podium 轮询拿到一次性批准载荷。`device_code` 是 32 字节随机值�
 | `devices` | `id TEXT PRIMARY KEY`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`token_hash BLOB NOT NULL UNIQUE`；`name TEXT NOT NULL`；`created_at TEXT NOT NULL` | podium 身份与显示名 |
 | `services` | `id TEXT PRIMARY KEY`；`device_id TEXT NOT NULL UNIQUE REFERENCES devices(id) ON DELETE CASCADE`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`name TEXT NOT NULL`；`created_at TEXT NOT NULL`；`last_seen_at TEXT`（可空，从未连接为 NULL） | 一台 podium 一个服务；在线状态只由活跃连接决定 |
 | `rate_limits` | `scope TEXT NOT NULL`；`subject_hash BLOB NOT NULL`；`window_started_at TEXT NOT NULL`；`attempts INTEGER NOT NULL`；`PRIMARY KEY(scope, subject_hash)` | §5 的固定窗口计数 |
+| `external_identities` | `issuer TEXT NOT NULL COLLATE BINARY`；`subject TEXT NOT NULL COLLATE BINARY`；`user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE`；`created_at TEXT NOT NULL`；`PRIMARY KEY(issuer, subject)` | 外部身份与本地账号的固定对应关系 |
+| `external_login_requests` | `state_hash BLOB NOT NULL PRIMARY KEY CHECK(length(state_hash) = 32)`；`browser_hash BLOB NOT NULL CHECK(length(browser_hash) = 32)`；`provider TEXT NOT NULL CHECK(provider IN ('google','github','oidc'))`；`issuer TEXT NOT NULL`；`client_id TEXT NOT NULL`；`verifier TEXT NOT NULL CHECK(length(verifier) = 43)`；`nonce TEXT CHECK(nonce IS NULL OR length(nonce) = 43)`；`next_path TEXT NOT NULL`；`expires_at TEXT NOT NULL` | 有效期 10 分钟的一次性外部登录请求；GitHub 的 nonce 为 NULL |
 
 索引（建表语句中的同名索引）：`idx_services_user ON services(user_id,
 name, id)`、`idx_devices_user ON devices(user_id)`、
 `idx_web_sessions_user ON web_sessions(user_id)`、`idx_app_tokens_user ON
-app_tokens(user_id)`。
+app_tokens(user_id)`、`idx_external_identities_user ON
+external_identities(user_id)`、`idx_external_login_requests_expires ON
+external_login_requests(expires_at)`。
 
 `schema_version` 以键值对记录在 `meta` 表，单调递增；升级规则（迁移在单
 事务内执行、升级前先备份文件、拒绝打开更高版本的数据库）见
 [conductor/README.md](../README.md)「Unattended upgrade behavior」。
 
-事务边界：设备码批准消费、设备 + 服务创建、请求计数（含过期行清理）都在
-单事务内执行；schema 创建 / 迁移也在单事务内（升级前先备份文件）。
+当前 `schema_version` 为 2。版本 2 新增外部身份与一次性登录请求。外部登录首次
+创建账号时将 32 字节随机数编码成不可见的随机密码，并按现有 scrypt 规则保存
+摘要；随机密码原文不显示也不保存。
+
+事务边界：设备码批准消费、设备 + 服务创建、外部登录请求消费、外部账号首次
+创建、请求计数（含过期行清理）都在单事务内执行；schema 创建 / 迁移也在单事务
+内执行（升级前先备份文件）。创建新的外部登录请求时删除已过期请求。
 
 ## 7. 出站隧道 `/connect/v1`（`WS`，设备令牌 Bearer）
 

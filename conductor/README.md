@@ -6,8 +6,10 @@ the local network (the plan and design standard: `$HOME/.agents/plans/conductor-
 
 ## What it does
 
-- Account registration and login with scrypt-hashed passwords; the browser
-  session cookie (`conductor_session`, HttpOnly / Secure / SameSite=Lax).
+- Account registration and password login with scrypt-hashed passwords, plus
+  optional Google, GitHub and private OIDC browser sign-in. All successful
+  methods issue the same browser session cookie (`conductor_session`,
+  HttpOnly / Secure / SameSite=Lax).
 - iOS app tokens (bearer, 30-day fixed expiry) and their revocation.
 - Podium device authorization: device codes, user codes, browser approval,
   one-time polling that creates the device and its single service.
@@ -41,7 +43,7 @@ the account APIs.
 | Path | Page |
 |---|---|
 | `/` | Product home (intro + sign-in / register entries) |
-| `/login`, `/register` | Account pages; honor `?next=` to return to the original page |
+| `/login`, `/register` | Account pages; login lists enabled external providers and both pages honor `?next=` |
 | `/services` | Signed-in service list (session checked by the page; 401 jumps to `/login?next=`) |
 | `/activate?code=...` | Podium device authorization confirmation |
 | `/site/{asset}` | Page assets (css, js, fonts) |
@@ -139,6 +141,63 @@ origins must use HTTPS, and the service refuses to start with a plain-HTTP
 public URL for any other host. Plain HTTP is allowed for loopback hosts
 (localhost / 127.x / ::1) where local development terminates TLS elsewhere.
 
+### External sign-in configuration
+
+Google, GitHub and private OIDC have independent environment-variable
+switches. All three switches default to `false`, so a password-only deployment
+does not need any provider variables.
+
+| Switch | Required when the switch is `true` | Optional |
+|---|---|---|
+| `CONDUCTOR_SERVICE_GOOGLE_ENABLED` | `CONDUCTOR_SERVICE_GOOGLE_CLIENT_ID`, `CONDUCTOR_SERVICE_GOOGLE_CLIENT_SECRET` | none |
+| `CONDUCTOR_SERVICE_GITHUB_ENABLED` | `CONDUCTOR_SERVICE_GITHUB_CLIENT_ID`, `CONDUCTOR_SERVICE_GITHUB_CLIENT_SECRET` | none |
+| `CONDUCTOR_SERVICE_OIDC_ENABLED` | `CONDUCTOR_SERVICE_OIDC_ISSUER`, `CONDUCTOR_SERVICE_OIDC_CLIENT_ID`, `CONDUCTOR_SERVICE_OIDC_CLIENT_SECRET` | `CONDUCTOR_SERVICE_OIDC_DISPLAY_NAME` (default `SSO`) |
+
+An explicit switch accepts only `true` or `false`, ignoring surrounding
+whitespace and letter case. When a switch is false or omitted, the service
+ignores the other variables in that group. When it is true, every required
+value must be non-empty. The OIDC issuer must be an absolute HTTPS URL without
+user information, a query or a fragment; paths are allowed. The optional
+display name is trimmed and must contain 1–64 characters without control
+characters.
+
+Register the exact callback URI for every enabled client:
+
+| Provider | Callback URI |
+|---|---|
+| Google | `<public-url>/api/conductor/auth/google/callback` |
+| GitHub | `<public-url>/api/conductor/auth/github/callback` |
+| Private OIDC | `<public-url>/api/conductor/auth/oidc/callback` |
+
+Password-only example (no external provider variables are set):
+
+```bash
+uv run conductor-service
+```
+
+Private OIDC-only example using placeholder values:
+
+```bash
+export CONDUCTOR_SERVICE_PUBLIC_URL=https://conductor.example
+export CONDUCTOR_SERVICE_OIDC_ENABLED=true
+export CONDUCTOR_SERVICE_OIDC_ISSUER=https://id.example/realms/team
+export CONDUCTOR_SERVICE_OIDC_CLIENT_ID=replace-with-client-id
+export CONDUCTOR_SERVICE_OIDC_CLIENT_SECRET=replace-with-client-secret
+export CONDUCTOR_SERVICE_OIDC_DISPLAY_NAME="Team SSO"
+uv run conductor-service
+```
+
+For that example, register
+`https://conductor.example/api/conductor/auth/oidc/callback` with the OIDC
+provider. The service discovers metadata at
+`https://id.example/realms/team/.well-known/openid-configuration`.
+
+External sign-in can create a local account on the first successful login, but
+only when the provider supplies a verified email address. Later logins use the
+provider's stable issuer and subject identifier. An existing local account with
+the same email is never linked automatically; the user must use the sign-in
+method already associated with that email.
+
 ## Test
 
 ```bash
@@ -157,6 +216,8 @@ document §4–§7). The endpoint groups in brief:
   `DELETE /app-tokens/current`, `POST /device-codes`,
   `GET /device-codes/{user_code}`, `POST /device-codes/approve`,
   `POST /device-codes/poll`, `DELETE /devices/{device_id}`;
+- external browser sign-in under `/api/conductor/auth/*`: `GET /providers`,
+  `POST /{provider}/start`, `GET /{provider}/callback`;
 - the proxied service paths `/p/{service_id}/web/`, `/p/{service_id}/api/...`,
   `/p/{service_id}/ws/client`, `/p/{service_id}/ws/terminal`;
 - the podium outbound tunnel `WS /connect/v1`.
