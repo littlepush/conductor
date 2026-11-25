@@ -83,6 +83,41 @@ S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage /
 - **字体混排（2026-11-11 原则推广到 S3 全页面，源自 Issue #83）**：mono 只留给代码与数据值——服务器名、URL、版本号、延迟、计数数值、时间戳、模板名、provider 名、百分比等；表格列头与数据列同宽对齐，保持 mono；按钮文字是控件的一部分，保持 mono；状态徽章保持 mono。叙述性文字一律 body 字体：页面标题、页面标题行计数、区块级区头及区头计数。
 - 设计稿字体说明：Penpot 内 body 字体以 Inter Tight 呈现（Penpot 字体库可用的同族展示变体），实现取 `--font-body`（Inter），视觉一致。
 
+### S3.2 Template 导入与导出
+
+Templates 标题行右侧依次放 `IMPORT` ghost 按钮与 `NEW TEMPLATE` primary 按钮。
+列表每行的操作顺序固定为 Edit、Delete、Export；Export 使用下载图标，悬停提示与
+无障碍名称为 `export <template name>`。空列表仍显示 IMPORT 与 NEW TEMPLATE。
+
+Export 打开标准 Modal，标题为 `Export template`。正文显示模板名与
+`Include provider settings` 复选框，复选框默认不选中；辅助说明明确包含的字段是
+provider、agent、model 和 thought level，并明确凭证与服务器配置永不导出。
+底部右对齐 Cancel / Export，读取期间禁用关闭和重复提交；读取失败在弹窗内显示，
+保留当前选项供重试。
+
+Import 使用同一个 Modal 位置完成文件错误、provider 选择和确认：
+
+- 文件错误状态显示文件名、`Choose a valid template JSON file.`、字段路径和具体原因，
+  提供 Cancel / Choose another file；再次选择相同文件也必须触发读取。
+- provider 选择页顶部显示文件名、目标服务器、`Provider n of m` 与进度条。一个
+  agent 步骤占一页，同一步骤的候选按原顺序排在同一页，显式 formatter 排在最后。
+  底部操作固定为 Back、Cancel、Next；必选项未完成时禁用 Next。
+- provider 行同时显示来源、目标 Select、原覆盖值摘要和匹配状态。同名且可用时预选；
+  改选后摘要改为 `Use provider defaults`。同一步骤不能重复选择同一 provider；多候选
+  可以从末尾或中间删除，但至少保留一项，剩余顺序不变。formatter 额外提供
+  `Use template default`。
+- provider metadata 加载、失败、采集中、可用与空列表都在内容区显示。Retry 只重新
+  读取缓存；仅在没有可用 provider 且未采集时显示 `Refresh providers`。收到当前
+  服务器的 metadata 更新后刷新选项，已失效的选择显示错误并阻止确认。
+- 确认页进度文案为 `Review`，名称输入框可编辑；下方列出每个步骤的最终 provider、
+  服务端 errors / warnings 与画布是否包含。errors 阻止 Import，warnings 不阻止。
+  409 重名错误显示在名称输入框，保留全部选择并把焦点移到名称。
+
+Modal 打开后焦点限制在弹窗内；关闭后回到原 Import 或 Export 按钮。创建请求进行中
+禁止关闭和重复提交。传输结果不明确时锁定名称、provider 选择、Back 和 Cancel，只允许
+用同一内容重试。窄屏沿用相同步骤和按钮顺序，正文使用 `ScrollViewport`，底部操作始终
+可见；390px 定稿图中的候选卡与提示文字允许换行，不增加横向滚动。
+
 ### S3.7 Statistics 图表几何与响应式
 
 S3.7 的完整定稿图为 `S3.7-settings-statistics.png`（1440 × 1100），
