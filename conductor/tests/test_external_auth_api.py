@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 
 from conductor_service.config import Config, OAuthClientConfig, OIDCClientConfig
-from conductor_service.external_providers import ExternalIdentity, GitHubProvider
+from conductor_service.external_providers import (
+    GOOGLE_ISSUER,
+    ExternalIdentity,
+    ExternalProviderError,
+    GitHubProvider,
+    OIDCProvider,
+)
 from conductor_service.server import create_app
 from helpers import PUBLIC_URL, cookie_headers, session_cookie
 
@@ -44,6 +51,19 @@ async def _start_github(client: TestClient, next_path: str = "/services"):
     state = parse_qs(urlsplit(body["authorization_url"]).query)["state"][0]
     cookie_name = f"__Host-conductor_login_{state}"
     return response, state, cookie_name, response.cookies[cookie_name].value
+
+
+async def _start_google(client: TestClient):
+    response = await client.post(
+        "/api/conductor/auth/google/start",
+        json={"next": "/services"},
+        headers={"Origin": PUBLIC_URL},
+    )
+    assert response.status == 200
+    body = await response.json()
+    state = parse_qs(urlsplit(body["authorization_url"]).query)["state"][0]
+    cookie_name = f"__Host-conductor_login_{state}"
+    return state, cookie_name, response.cookies[cookie_name].value
 
 
 @pytest.mark.asyncio
@@ -160,6 +180,73 @@ async def test_callback_creates_account_session_and_rejects_replay(
     assert replay.status == 303
     assert replay.headers["Location"] == "/login?error=expired"
     assert session_cookie(replay) is None
+
+
+@pytest.mark.asyncio
+async def test_google_callback_creates_account_session(
+    external_client: TestClient, monkeypatch
+) -> None:
+    """Google state, nonce and compatible issuer complete a successful callback."""
+
+    async def authorization_url(self, *, state, challenge, nonce):
+        assert self.provider_id == "google"
+        assert len(challenge) == 43
+        assert nonce is not None and len(nonce) == 43
+        return f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode({'state': state})}"
+
+    async def exchange_identity(self, *, code, verifier, nonce):
+        assert self.provider_id == "google"
+        assert code == "google-code"
+        assert len(verifier) == 43
+        assert nonce is not None and len(nonce) == 43
+        return ExternalIdentity(
+            issuer=GOOGLE_ISSUER,
+            subject="google-subject",
+            email="google-user@example.com",
+        )
+
+    monkeypatch.setattr(OIDCProvider, "authorization_url", authorization_url)
+    monkeypatch.setattr(OIDCProvider, "exchange_identity", exchange_identity)
+    state, cookie_name, cookie_value = await _start_google(external_client)
+    response = await external_client.get(
+        f"/api/conductor/auth/google/callback?state={state}&code=google-code"
+        "&iss=accounts.google.com",
+        headers={"Cookie": f"{cookie_name}={cookie_value}"},
+        allow_redirects=False,
+    )
+    assert response.status == 303
+    assert response.headers["Location"] == "/services"
+    cookie = session_cookie(response)
+    assert cookie is not None
+    me = await external_client.get("/api/conductor/me", headers=cookie_headers(cookie))
+    assert (await me.json())["user"]["email"] == "google-user@example.com"
+
+
+@pytest.mark.asyncio
+async def test_google_pkce_failure_does_not_issue_session(
+    external_client: TestClient, monkeypatch
+) -> None:
+    """A provider PKCE rejection returns to login without issuing a session."""
+
+    async def authorization_url(self, *, state, challenge, nonce):
+        return f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode({'state': state})}"
+
+    async def exchange_identity(self, *, code, verifier, nonce):
+        raise ExternalProviderError("PKCE verifier does not match")
+
+    monkeypatch.setattr(OIDCProvider, "authorization_url", authorization_url)
+    monkeypatch.setattr(OIDCProvider, "exchange_identity", exchange_identity)
+    state, cookie_name, cookie_value = await _start_google(external_client)
+    response = await external_client.get(
+        f"/api/conductor/auth/google/callback?state={state}&code=google-code",
+        headers={"Cookie": f"{cookie_name}={cookie_value}"},
+        allow_redirects=False,
+    )
+    assert parse_qs(urlsplit(response.headers["Location"]).query) == {
+        "error": ["provider_error"],
+        "next": ["/services"],
+    }
+    assert session_cookie(response) is None
 
 
 @pytest.mark.asyncio
@@ -290,3 +377,39 @@ async def test_existing_identity_does_not_request_email_again(
         )
         assert response.headers["Location"] == "/services"
         assert session_cookie(response) is not None
+
+
+@pytest.mark.asyncio
+async def test_parallel_browser_tabs_complete_independent_logins(
+    external_client: TestClient, monkeypatch
+) -> None:
+    """Two started tabs can complete their bound requests independently."""
+
+    async def exchange_identity(self, *, code, verifier, nonce):
+        await asyncio.sleep(0)
+        return ExternalIdentity(
+            issuer="https://github.com",
+            subject=f"subject-{code}",
+            email=f"{code}@example.com",
+        )
+
+    monkeypatch.setattr(GitHubProvider, "exchange_identity", exchange_identity)
+    starts = [await _start_github(external_client) for _ in range(2)]
+
+    async def finish(index: int):
+        _, state, cookie_name, cookie_value = starts[index]
+        return await external_client.get(
+            f"/api/conductor/auth/github/callback?state={state}&code=tab-{index}",
+            headers={"Cookie": f"{cookie_name}={cookie_value}"},
+            allow_redirects=False,
+        )
+
+    responses = await asyncio.gather(finish(1), finish(0))
+    assert [response.status for response in responses] == [303, 303]
+    assert [response.headers["Location"] for response in responses] == [
+        "/services",
+        "/services",
+    ]
+    cookies = [session_cookie(response) for response in responses]
+    assert all(cookie is not None for cookie in cookies)
+    assert len(set(cookies)) == 2

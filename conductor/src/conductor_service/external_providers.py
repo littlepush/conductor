@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -441,7 +442,10 @@ def _numeric_claim(claims: dict[str, Any], name: str) -> float:
     value = claims.get(name)
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ExternalProviderError(f"OIDC ID token {name} claim is invalid")
-    return float(value)
+    numeric_value = float(value)
+    if not math.isfinite(numeric_value):
+        raise ExternalProviderError(f"OIDC ID token {name} claim is invalid")
+    return numeric_value
 
 
 def _verified_email(claims: dict[str, Any]) -> str | None:
@@ -495,7 +499,14 @@ async def _request_json(
     try:
         async with (
             aiohttp.ClientSession(timeout=timeout) as session,
-            session.request(method, url, data=data, headers=headers, params=params) as response,
+            session.request(
+                method,
+                url,
+                data=data,
+                headers=headers,
+                params=params,
+                allow_redirects=False,
+            ) as response,
         ):
             if response.status < 200 or response.status >= 300:
                 raise ExternalProviderError("external provider returned an error")

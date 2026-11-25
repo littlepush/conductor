@@ -6,12 +6,15 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from joserfc import jwk, jwt
 
 from conductor_service.external_providers import (
     ExternalProviderError,
     GitHubProvider,
     OIDCProvider,
+    _request_json,
     _validate_id_token_claims,
     pkce_challenge,
 )
@@ -49,6 +52,32 @@ def test_pkce_challenge_uses_sha256_base64url_without_padding() -> None:
     """PKCE uses the RFC 7636 S256 example value."""
     verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
     assert pkce_challenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+
+
+@pytest.mark.asyncio
+async def test_provider_request_does_not_follow_redirects() -> None:
+    """Provider requests reject redirects before sending data to another address."""
+    target_requests = 0
+
+    async def redirect(request: web.Request) -> web.Response:
+        raise web.HTTPTemporaryRedirect(location="/target")
+
+    async def target(request: web.Request) -> web.Response:
+        nonlocal target_requests
+        target_requests += 1
+        return web.json_response({"unexpected": True})
+
+    app = web.Application()
+    app.router.add_post("/redirect", redirect)
+    app.router.add_post("/target", target)
+    async with TestServer(app) as server:
+        with pytest.raises(ExternalProviderError, match="returned an error"):
+            await _request_json(
+                "POST",
+                str(server.make_url("/redirect")),
+                data={"client_secret": "must-not-be-forwarded"},
+            )
+    assert target_requests == 0
 
 
 @pytest.mark.asyncio
@@ -124,6 +153,30 @@ async def test_oidc_exchange_verifies_id_token_and_uses_verified_email(monkeypat
         "code_verifier": "v" * 43,
     }
     assert token_call[2]["headers"]["Authorization"].startswith("Basic ")
+
+
+@pytest.mark.asyncio
+async def test_oidc_exchange_rejects_pkce_mismatch(monkeypatch) -> None:
+    """A token endpoint PKCE rejection stops before any identity is accepted."""
+    key_requests = 0
+
+    async def request_json(method, url, **kwargs):
+        nonlocal key_requests
+        if url.endswith("openid-configuration"):
+            return _metadata()
+        if url.endswith("/token"):
+            assert kwargs["data"]["code_verifier"] == "wrong-verifier"
+            raise ExternalProviderError("PKCE verifier does not match")
+        if url.endswith("/keys"):
+            key_requests += 1
+        raise AssertionError(url)
+
+    monkeypatch.setattr("conductor_service.external_providers._request_json", request_json)
+    with pytest.raises(ExternalProviderError, match="PKCE"):
+        await _provider().exchange_identity(
+            code="authorization-code", verifier="wrong-verifier", nonce="nonce-value"
+        )
+    assert key_requests == 0
 
 
 @pytest.mark.asyncio
@@ -272,6 +325,29 @@ def test_oidc_claim_validation_rejects_mismatches(change: dict, message: str) ->
     }
     claims.update(change)
     with pytest.raises(ExternalProviderError, match=message):
+        _validate_id_token_claims(
+            claims,
+            client_id="client-id",
+            nonce="nonce-value",
+            issuer_matches=lambda issuer: issuer == ISSUER,
+        )
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_oidc_claim_validation_rejects_non_finite_times(claim: str, value: float) -> None:
+    """Every OIDC time claim must be a finite JSON number."""
+    now = int(time.time())
+    claims = {
+        "iss": ISSUER,
+        "sub": "subject-1",
+        "aud": "client-id",
+        "exp": now + 300,
+        "iat": now,
+        "nonce": "nonce-value",
+    }
+    claims[claim] = value
+    with pytest.raises(ExternalProviderError, match=f"{claim} claim is invalid"):
         _validate_id_token_claims(
             claims,
             client_id="client-id",
