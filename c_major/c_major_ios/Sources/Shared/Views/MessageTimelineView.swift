@@ -1,14 +1,15 @@
 import SwiftUI
 
 /// Measured spacing from the Campus live-session boards. The disclosure
-/// control keeps a 44 pt tap area, while its visible layout width stays
-/// narrow enough to align the turn label with the design.
+/// control and the details control keep separate tap areas.
 enum CampusSessionLayoutMetrics {
     static let phoneTimelineInset: CGFloat = 20
     static let padTimelineInset: CGFloat = 32
     static let expandedTurnInset: CGFloat = 16
-    static let phoneDisclosureLayoutWidth: CGFloat = 20
-    static let padDisclosureLayoutWidth: CGFloat = 12
+    static let disclosureTargetWidth: CGFloat = 44
+    static let phoneTurnHeaderLeadingOffset: CGFloat = -20
+    static let padTurnHeaderLeadingOffset: CGFloat = -31
+    static let padDisclosureIconOffset: CGFloat = 8
     static let phoneDetailsInset: CGFloat = 24
     static let padInspectorInset: CGFloat = 20
 
@@ -16,8 +17,24 @@ enum CampusSessionLayoutMetrics {
         isPad ? padTimelineInset : phoneTimelineInset
     }
 
-    static func disclosureLayoutWidth(isPad: Bool) -> CGFloat {
-        isPad ? padDisclosureLayoutWidth : phoneDisclosureLayoutWidth
+    static func turnHeaderLeadingOffset(isPad: Bool) -> CGFloat {
+        isPad ? padTurnHeaderLeadingOffset : phoneTurnHeaderLeadingOffset
+    }
+
+    static func disclosureIconOffset(isPad: Bool) -> CGFloat {
+        isPad ? padDisclosureIconOffset : 0
+    }
+
+    static func disclosureLeadingPosition(isPad: Bool) -> CGFloat {
+        timelineInset(isPad: isPad) + turnHeaderLeadingOffset(isPad: isPad)
+    }
+
+    static func disclosureTrailingPosition(isPad: Bool) -> CGFloat {
+        disclosureLeadingPosition(isPad: isPad) + disclosureTargetWidth
+    }
+
+    static func detailsLeadingPosition(isPad: Bool) -> CGFloat {
+        disclosureTrailingPosition(isPad: isPad)
     }
 }
 
@@ -547,9 +564,7 @@ struct TurnHeaderView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        let disclosureLayoutWidth = CampusSessionLayoutMetrics.disclosureLayoutWidth(
-            isPad: UIDevice.current.userInterfaceIdiom == .pad
-        )
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 0) {
@@ -557,12 +572,15 @@ struct TurnHeaderView: View {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(palette.color(.textSecondary))
-                            .frame(width: 44, height: 44)
+                            .offset(x: CampusSessionLayoutMetrics.disclosureIconOffset(isPad: isPad))
+                            .frame(
+                                width: CampusSessionLayoutMetrics.disclosureTargetWidth,
+                                height: 44
+                            )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(expanded ? "Collapse Turn \(number)" : "Expand Turn \(number)")
-                    .padding(.trailing, -(44 - disclosureLayoutWidth))
                     Button(action: onSelect) {
                         HStack(spacing: 8) {
                             Text(String(format: "Turn %02d", number))
@@ -590,11 +608,13 @@ struct TurnHeaderView: View {
                                 .foregroundStyle(palette.color(.textSecondary))
                             }
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Show Turn \(number) details")
                 }
+                .padding(.leading, CampusSessionLayoutMetrics.turnHeaderLeadingOffset(isPad: isPad))
                 if entry.turn.status == "failed" || entry.turn.status == "incomplete" {
                     Label {
                         Text(entry.turn.errorMessage ?? entry.turn.errorCode ?? "The turn ended with an error.")
