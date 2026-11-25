@@ -67,7 +67,7 @@ interface TemplateImportDialogProps {
   server: ServerEntry | null;
   onCancel: () => void;
   onChooseAnotherFile: () => void;
-  onImported: (serverId: string) => void;
+  onImported: (serverId: string, importId: number) => void;
 }
 
 function requirementKey(requirement: TemplateProviderRequirement): string {
@@ -216,6 +216,7 @@ export function TemplateImportDialog({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [nameConflict, setNameConflict] = useState(false);
+  const [requestResultUnknown, setRequestResultUnknown] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const pendingSaveRef = useRef<{
     key: string;
@@ -417,6 +418,7 @@ export function TemplateImportDialog({
   };
 
   const changeTemplateName = (name: string) => {
+    if (requestResultUnknown) return;
     setTemplateName(name);
     setNameConflict(false);
     setSaveError(null);
@@ -425,6 +427,22 @@ export function TemplateImportDialog({
 
   const importTemplate = async () => {
     if (!server || !readyContent || !reviewBody || saving) return;
+    const invalidRequirementIndex = requirements.findIndex(
+      (requirement) =>
+        !requirementIsComplete(
+          requirement,
+          selectionDrafts.get(requirementKey(requirement)),
+          availableSet,
+        ),
+    );
+    if (!requestResultUnknown && invalidRequirementIndex >= 0) {
+      setPageIndex(invalidRequirementIndex);
+      setReadyContent(null);
+      setSelectionError(
+        "A selected provider is no longer available. Choose an available provider before continuing.",
+      );
+      return;
+    }
     let report = validation.report;
     if (validation.reportBody !== validation.serializedBody) {
       report = await validation.refresh();
@@ -454,10 +472,11 @@ export function TemplateImportDialog({
         canvas: readyContent.canvas,
       });
       pendingSaveRef.current = null;
-      onImported(server.id);
+      onImported(server.id, draft.id);
     } catch (error) {
       if (error instanceof ApiError) {
         pendingSaveRef.current = null;
+        setRequestResultUnknown(false);
         if (error.status === 409 && error.code === "template_exists") {
           setNameConflict(true);
           setSaveError(
@@ -468,7 +487,12 @@ export function TemplateImportDialog({
           setSaveError(`${error.code} · ${error.message}`);
         }
       } else {
-        setSaveError(error instanceof Error ? error.message : String(error));
+        setRequestResultUnknown(true);
+        setSaveError(
+          `The import request result is unknown. Retry without changing the template. ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
       }
     } finally {
       setSaving(false);
@@ -492,6 +516,15 @@ export function TemplateImportDialog({
   };
 
   if (readyContent) {
+    const invalidRequirementIndex = requirements.findIndex(
+      (requirement) =>
+        !requirementIsComplete(
+          requirement,
+          selectionDrafts.get(requirementKey(requirement)),
+          availableSet,
+        ),
+    );
+    const providersStillAvailable = invalidRequirementIndex < 0;
     const validationCurrent =
       validation.reportBody === validation.serializedBody;
     const validationErrors = validationCurrent
@@ -504,6 +537,7 @@ export function TemplateImportDialog({
       validationCurrent &&
       validation.report !== null &&
       validationErrors.length === 0 &&
+      (providersStillAvailable || requestResultUnknown) &&
       !nameConflict &&
       !validation.pending &&
       !saving;
@@ -512,7 +546,7 @@ export function TemplateImportDialog({
       <Modal
         open
         onClose={() => {
-          if (!saving) onCancel();
+          if (!saving && !requestResultUnknown) onCancel();
         }}
         title="Import template"
         className={styles.readyModal}
@@ -520,12 +554,21 @@ export function TemplateImportDialog({
           <div className={styles.wizardFooter}>
             <Button
               variant="ghost"
-              disabled={saving}
+              disabled={saving || requestResultUnknown}
               onClick={() => {
                 if (requirements.length === 0) onChooseAnotherFile();
                 else {
                   setReadyContent(null);
-                  setPageIndex(requirements.length - 1);
+                  setPageIndex(
+                    invalidRequirementIndex >= 0
+                      ? invalidRequirementIndex
+                      : requirements.length - 1,
+                  );
+                  setSelectionError(
+                    invalidRequirementIndex >= 0
+                      ? "A selected provider is no longer available. Choose an available provider before continuing."
+                      : null,
+                  );
                   setSaveError(null);
                   setNameConflict(false);
                   pendingSaveRef.current = null;
@@ -535,7 +578,11 @@ export function TemplateImportDialog({
               Back
             </Button>
             <span className={styles.footerSpacer} />
-            <Button variant="ghost" disabled={saving} onClick={onCancel}>
+            <Button
+              variant="ghost"
+              disabled={saving || requestResultUnknown}
+              onClick={onCancel}
+            >
               Cancel
             </Button>
             <Button disabled={!canImport} onClick={() => void importTemplate()}>
@@ -561,7 +608,7 @@ export function TemplateImportDialog({
               <Input
                 ref={nameInputRef}
                 value={templateName}
-                disabled={saving}
+                disabled={saving || requestResultUnknown}
                 error={nameConflict ? saveError : null}
                 errorPrefix=""
                 ariaLabel="Template name"
@@ -605,6 +652,15 @@ export function TemplateImportDialog({
             </section>
 
             <section className={styles.validationSection}>
+              {!providersStillAvailable && !requestResultUnknown && (
+                <div className={styles.validationErrors} role="alert">
+                  <strong>Provider selection changed</strong>
+                  <span>
+                    A selected provider is no longer available. Go back and
+                    choose an available provider before importing.
+                  </span>
+                </div>
+              )}
               {validation.pending && <span>Validating template…</span>}
               {validation.unavailable && !validation.pending && (
                 <div className={styles.validationUnavailable} role="alert">

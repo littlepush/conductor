@@ -426,11 +426,15 @@ export function TemplatesPage() {
             setImportDraft(null);
           }}
           onChooseAnotherFile={chooseImportFile}
-          onImported={(serverId) => {
+          onImported={(serverId, importId) => {
             void queryClient.invalidateQueries({
               queryKey: queryKeys.templates(serverId),
             });
-            setImportDraft(null);
+            setImportDraft((current) =>
+              current?.id === importId && current.serverId === serverId
+                ? null
+                : current,
+            );
           }}
         />
       )}

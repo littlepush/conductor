@@ -268,6 +268,41 @@ describe("TemplateImportDialog", () => {
     ).toBeTruthy();
   });
 
+  it("blocks Import when a selected provider becomes unavailable on the review page", async () => {
+    vi.mocked(fetchMetadata).mockResolvedValue({
+      data: metadata(["opencode", "kimi"]),
+      cache: "hit",
+    });
+    const { client } = renderDialog(fileDraft());
+
+    expect(await screen.findByText("2 providers available")).toBeTruthy();
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.click(selects[1]);
+    fireEvent.click(screen.getByRole("option", { name: "kimi" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Review")).toBeTruthy();
+
+    act(() => {
+      client.setQueryData(
+        queryKeys.metadata(SERVER.id, undefined),
+        metadata(["opencode"]),
+      );
+    });
+
+    expect(await screen.findByText("Provider selection changed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Import" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByText("Provider 1 of 1")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "A selected provider is no longer available. Choose an available provider before continuing.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("uses a plain request for Retry and refresh=true only for Refresh providers", async () => {
     vi.mocked(fetchMetadata)
       .mockRejectedValueOnce(
@@ -359,7 +394,7 @@ describe("TemplateImportDialog", () => {
       body: expect.objectContaining({ name: "human-copy" }),
       canvas: file.canvas,
     });
-    expect(onImported).toHaveBeenCalledWith(SERVER.id);
+    expect(onImported).toHaveBeenCalledWith(SERVER.id, 1);
   });
 
   it("keeps Import disabled while template validation reports errors", async () => {
@@ -443,6 +478,58 @@ describe("TemplateImportDialog", () => {
     expect(vi.mocked(saveTemplate).mock.calls[1][1].request_id).not.toBe(
       firstRequestId,
     );
-    expect(onImported).toHaveBeenCalledWith(SERVER.id);
+    expect(onImported).toHaveBeenCalledWith(SERVER.id, 1);
+  });
+
+  it("retries an unknown request result with the same content and request ID", async () => {
+    const file: TemplateFile = {
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "human-only",
+        entry: "approval",
+        steps: {
+          approval: { type: "human", routing: [{ when: true, to: "end" }] },
+        },
+      },
+      canvas: null,
+    };
+    vi.mocked(saveTemplate)
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        name: "human-only",
+        body: file.body,
+        canvas: null,
+        created_at: "2026-11-25T00:00:00Z",
+        updated_at: "2026-11-25T00:00:00Z",
+        warnings: [],
+      });
+    const onImported = vi.fn();
+    renderDialog(fileDraft(file), onImported);
+
+    const importButton = screen.getByRole("button", { name: "Import" });
+    await waitFor(() => expect(importButton).toHaveProperty("disabled", false));
+    fireEvent.click(importButton);
+
+    expect(
+      await screen.findByText(/The import request result is unknown/),
+    ).toBeTruthy();
+    const nameInput = screen.getByRole("textbox", { name: "Template name" });
+    expect(nameInput).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Back" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+
+    fireEvent.click(importButton);
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(2));
+    const requests = vi.mocked(saveTemplate).mock.calls.map((call) => call[1]);
+    expect(requests[1].request_id).toBe(requests[0].request_id);
+    expect(requests[1].body).toEqual(requests[0].body);
+    expect(onImported).toHaveBeenCalledWith(SERVER.id, 1);
   });
 });

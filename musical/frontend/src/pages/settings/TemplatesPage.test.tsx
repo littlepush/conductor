@@ -275,4 +275,84 @@ describe("TemplatesPage import and export entries", () => {
     await waitFor(() => expect(listTemplates).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("does not close a new server import when an earlier server request succeeds", async () => {
+    let resolveOldSave: ((template: Template) => void) | undefined;
+    vi.mocked(saveTemplate).mockImplementationOnce(
+      () =>
+        new Promise<Template>((resolve) => {
+          resolveOldSave = resolve;
+        }),
+    );
+    renderPage();
+    await screen.findByRole("button", { name: /IMPORT/ });
+    const firstInput = screen.getByLabelText(
+      "Choose template JSON file",
+    ) as HTMLInputElement;
+    const fileBody = (name: string) => ({
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name,
+        entry: "approval",
+        steps: {
+          approval: {
+            type: "human",
+            routing: [{ when: true, to: "end" }],
+          },
+        },
+      },
+      canvas: null,
+    });
+    Object.defineProperty(firstInput, "files", {
+      configurable: true,
+      value: [
+        {
+          name: "first.json",
+          arrayBuffer: async () =>
+            new TextEncoder().encode(JSON.stringify(fileBody("first"))).buffer,
+        },
+      ],
+    });
+    fireEvent.change(firstInput);
+
+    const firstImport = await screen.findByRole("button", { name: "Import" });
+    await waitFor(() => expect(firstImport).toHaveProperty("disabled", false));
+    fireEvent.click(firstImport);
+    await waitFor(() => expect(saveTemplate).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      useServersStore.setState({
+        servers: [SERVER, SECOND_SERVER],
+        activeServerId: SECOND_SERVER.id,
+      });
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const secondInput = screen.getByLabelText(
+      "Choose template JSON file",
+    ) as HTMLInputElement;
+    Object.defineProperty(secondInput, "files", {
+      configurable: true,
+      value: [
+        {
+          name: "second.json",
+          arrayBuffer: async () =>
+            new TextEncoder().encode(JSON.stringify(fileBody("second"))).buffer,
+        },
+      ],
+    });
+    fireEvent.change(secondInput);
+    expect(await screen.findByText("Target server · SECOND")).toBeTruthy();
+
+    await act(async () => {
+      resolveOldSave?.(TEMPLATE);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Target server · SECOND")).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Template name" }),
+    ).toHaveProperty("value", "second");
+  });
 });
