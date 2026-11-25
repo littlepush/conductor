@@ -33,12 +33,25 @@ interface SelectProps {
   prefix?: React.ReactNode;
   /** 强制 focus 视觉态（accent 描边）：像素对比的 fixture 态复刻设计稿「打开中」形态用。 */
   forceFocus?: boolean;
+  /** Open above the field inside a short scroll viewport such as a modal wizard. */
+  forceDropUp?: boolean;
   /** 附加到外层容器的类名（flex 布局场景下外层才是布局子项，宽高等分写这里）。 */
   className?: string;
   style?: React.CSSProperties;
 }
 
-export function Select({ value, options, onChange, disabled = false, placeholder, prefix, forceFocus = false, className, style }: SelectProps) {
+export function Select({
+  value,
+  options,
+  onChange,
+  disabled = false,
+  placeholder,
+  prefix,
+  forceFocus = false,
+  forceDropUp = false,
+  className,
+  style,
+}: SelectProps) {
   const [open, setOpen] = useState(false);
   const [dropUp, setDropUp] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -64,8 +77,13 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     if (!rect) return;
     // 分组头每条约 20px（走查批 G17 MODELS 分组下拉），计入面板高度估算；
     // 面板最高 10 行（SELECT_PANEL_MAX_HEIGHT），超出部分滚动，估算值封顶
-    const groupHeads = new Set(options.map((o) => o.group).filter((g) => g !== undefined)).size;
-    const estimate = Math.min(options.length * 26 + groupHeads * 20 + 16, SELECT_PANEL_MAX_HEIGHT);
+    const groupHeads = new Set(
+      options.map((o) => o.group).filter((g) => g !== undefined),
+    ).size;
+    const estimate = Math.min(
+      options.length * 26 + groupHeads * 20 + 16,
+      SELECT_PANEL_MAX_HEIGHT,
+    );
     setDropUp(rect.bottom + estimate > window.innerHeight);
   }, [open, options]);
 
@@ -83,7 +101,11 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     .join(" ");
 
   return (
-    <div ref={rootRef} className={className} style={{ position: "relative", ...style }}>
+    <div
+      ref={rootRef}
+      className={className}
+      style={{ position: "relative", ...style }}
+    >
       <div
         ref={fieldRef}
         className={fieldClasses}
@@ -94,14 +116,19 @@ export function Select({ value, options, onChange, disabled = false, placeholder
           if (!effectivelyDisabled) setOpen((v) => !v);
         }}
       >
-        <span className={`${styles.value} ${current ? "" : styles.placeholder}`}>
+        <span
+          className={`${styles.value} ${current ? "" : styles.placeholder}`}
+        >
           {prefix}
           {current ? current.label : (placeholder ?? "—")}
         </span>
         <Icon name="chevron-down" size={11} />
       </div>
       {open && (
-        <div className={`${styles.panel} overlay-scroll ${dropUp ? styles.panelUp : ""}`} role="listbox">
+        <div
+          className={`${styles.panel} overlay-scroll ${dropUp || forceDropUp ? styles.panelUp : ""}`}
+          role="listbox"
+        >
           {options.map((option, index) => {
             const selected = option.value === value;
             const itemClasses = [
@@ -112,13 +139,19 @@ export function Select({ value, options, onChange, disabled = false, placeholder
               .filter(Boolean)
               .join(" ");
             // 分组头：相邻条目组名相同只渲染一次（走查批 G17 MODELS 分组下拉）
-            const showGroup = option.group !== undefined && options[index - 1]?.group !== option.group;
+            const showGroup =
+              option.group !== undefined &&
+              options[index - 1]?.group !== option.group;
             return (
               <div key={option.value}>
                 {showGroup && (
                   <div className={styles.groupHead} role="presentation">
                     <span className={styles.groupName}>{option.group}</span>
-                    {option.groupNote && <span className={styles.groupNote}>{option.groupNote}</span>}
+                    {option.groupNote && (
+                      <span className={styles.groupNote}>
+                        {option.groupNote}
+                      </span>
+                    )}
                     <span className={styles.groupSpacer} />
                   </div>
                 )}
@@ -136,7 +169,9 @@ export function Select({ value, options, onChange, disabled = false, placeholder
                   }}
                 >
                   <span className={styles.itemLabel}>{option.label}</span>
-                  {option.hint && <span className={styles.itemHint}>{option.hint}</span>}
+                  {option.hint && (
+                    <span className={styles.itemHint}>{option.hint}</span>
+                  )}
                   {selected && <Icon name="check" size={10} />}
                 </div>
               </div>

@@ -1,0 +1,315 @@
+/* S3.2.2 and S3.2.4 Penpot boards define the import wizard geometry. */
+.wizardModal {
+  width: 760px;
+  max-height: calc(100vh - 80px);
+}
+
+.fileErrorModal,
+.readyModal {
+  width: 540px;
+}
+
+.wizardHeading {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  gap: var(--space-lg);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.fileName {
+  color: var(--text-secondary);
+}
+
+.targetServer {
+  color: var(--text-dim);
+}
+
+.progressLabel {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.progressTrack {
+  height: 3px;
+  margin-top: var(--space-sm);
+  background: var(--border-subtle);
+}
+
+.progressValue {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+/* The S3.2.2 board keeps wizard actions visible below a 430px content area. */
+.wizardScroll {
+  height: min(430px, calc(100vh - 310px));
+  margin-top: var(--space-lg);
+}
+
+.providerPage {
+  padding-right: var(--space-10);
+}
+
+.providerPage h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--text-primary);
+}
+
+.pageHelp,
+.readyState p,
+.fileError p,
+.formatterCard p {
+  margin: var(--space-xs) 0 0;
+  font-family: var(--font-body);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.pageBadges {
+  display: flex;
+  gap: var(--space-10);
+  margin-top: var(--space-md);
+}
+
+.pageBadges span,
+.matched {
+  padding: 3px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-chip);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+}
+
+.pageBadges span:first-child,
+.matched {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.candidateList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  margin-top: var(--space-md);
+}
+
+.candidate,
+.formatterCard {
+  display: grid;
+  grid-template-columns: 24px 150px minmax(220px, 1fr) 118px;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.candidateNumber {
+  padding-top: 18px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.sourceColumn,
+.providerColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.fieldLabel {
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.rowAction {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-6);
+  padding-top: 14px;
+}
+
+.overrideSummary {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-body);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.overrideSummary strong {
+  color: var(--err);
+  font-weight: 400;
+}
+
+.formatterCard {
+  grid-template-columns: 160px minmax(240px, 1fr);
+  margin-top: var(--space-md);
+}
+
+.formatterCard p {
+  grid-column: 1 / -1;
+}
+
+.metadataStatus {
+  margin-top: var(--space-md);
+  padding: var(--space-sm);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  background: var(--bg-inset);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+}
+
+.metadataStatus > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.metadataError,
+.noProviders {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.metadataError strong {
+  color: var(--err);
+}
+
+.metadataError span,
+.noProviders span {
+  flex: 1;
+}
+
+.selectionError {
+  margin-top: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--err);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--err);
+}
+
+.wizardFooter {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+}
+
+.footerSpacer {
+  flex: 1;
+}
+
+.fileError,
+.readyState {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.fileError strong,
+.readyState strong {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.fileError > strong {
+  color: var(--err);
+}
+
+.errorBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--err);
+  border-radius: var(--radius-panel);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.errorBox span:first-child {
+  color: var(--err);
+}
+
+.fileMeta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+@media (max-width: 640px) {
+  .wizardModal,
+  .fileErrorModal,
+  .readyModal {
+    width: calc(100vw - 32px);
+  }
+
+  .wizardHeading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+
+  .progressLabel {
+    margin-left: 0;
+  }
+
+  .candidate,
+  .formatterCard {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .sourceColumn,
+  .providerColumn,
+  .rowAction,
+  .overrideSummary,
+  .formatterCard p {
+    grid-column: 2;
+  }
+
+  .rowAction {
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+
+  .metadataError,
+  .noProviders {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
