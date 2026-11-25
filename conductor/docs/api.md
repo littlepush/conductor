@@ -34,8 +34,9 @@ podium 侧的登录命令、持久化设置与重连行为由 podium 的文档�
   与 `/connect/v1` 转发的是 podium 的静态资源、任意 HTTP 请求 / 响应体与
   WebSocket 消息（§2.2、§7），数据形态由上游内容决定，不受 JSON 规则约束。
 - 账号 API 在**有**请求体或响应体时，两者都是 JSON。定义了请求字段的接
-  口**不接受未列出的字段**（收到即 400），列出的字段必须存在且类型正确
-  （字符串字段收到非字符串也是 400）。请求字段标注「无」的**写入接口**
+  口**不接受未列出的字段**（收到即 400）。除接口明确标为可选的字段外，列出
+  的字段必须存在且类型正确（字符串字段收到非字符串也是 400）。请求字段标注
+  「无」的**写入接口**
   （`POST /logout` 与两个 `DELETE`）不定义任何请求字段：不带请求体或带
   空 JSON 对象 `{}` 均可受理，附带的请求体一旦出现任何字段（或不是 JSON
   对象）即返回 400。**读取接口（GET）不读取请求体**——附带的请求体被
@@ -219,10 +220,20 @@ Cookie 在数据库中只存 SHA-256 摘要。Cookie 名含 state，因此同一
 | GitHub | `<public-url>/api/conductor/auth/github/callback` |
 | 自定义 OIDC | `<public-url>/api/conductor/auth/oidc/callback` |
 
-Google 与自定义 OIDC 通过 discovery 取得授权、令牌和 JWKS 地址，并验证签名、
-issuer、audience、有效期与 nonce。自定义 OIDC 的 discovery 地址为
-`<issuer 去掉末尾斜线>/.well-known/openid-configuration`。GitHub 使用数字用户
-ID 作为 subject；首次创建账号时从邮箱接口选择 primary 且 verified 的邮箱。
+Google 与自定义 OIDC 通过 discovery 取得授权、令牌和 JWKS 地址。ID Token 只
+接受 RS256，并使用 discovery 返回的 JWKS 验证签名；`kid` 未知时重新读取一次
+JWKS。验证要求非空 `sub`、匹配的 `iss`、`aud` 包含 client_id，以及 nonce 与
+本次请求相同。`aud` 有多个值时必须提供 `azp`，只要提供了 `azp`，其值就必须等于
+client_id。`exp` 与 `iat` 必须是有限数值，`nbf` 存在时也必须是有限数值；检查
+过期时间、未来签发时间和生效时间时允许 60 秒时钟偏差。
+
+自定义 OIDC 的 discovery 地址为
+`<issuer 去掉末尾斜线>/.well-known/openid-configuration`。首次创建账号时，先
+使用 ID Token 中 `email_verified` 为布尔值 `true` 的有效邮箱；没有这样的邮箱
+时，仅在 discovery 提供 HTTPS userinfo_endpoint 且令牌响应含 access token 的
+情况下请求 userinfo。userinfo 的 `sub` 必须与 ID Token 完全一致，其中的邮箱也
+必须有效且 `email_verified` 为布尔值 `true`，否则不能创建账号。GitHub 使用数字
+用户 ID 作为 subject；首次创建账号时从邮箱接口选择 primary 且 verified 的邮箱。
 外部 access token、ID token 和授权码都不写入数据库，也不返回给浏览器。
 
 首次成功登录按已验证的 `(issuer, subject)` 查找本地账号。已有对应关系时保留
