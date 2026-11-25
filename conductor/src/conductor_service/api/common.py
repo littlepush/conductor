@@ -19,11 +19,12 @@ import aiosqlite
 from aiohttp import web
 
 from conductor_service.config import Config
-from conductor_service.ids import normalize_email, now_ts
+from conductor_service.ids import SECONDS_PER_DAY, format_epoch, normalize_email, now_epoch, now_ts
 from conductor_service.keys import KEY_STORE
-from conductor_service.security import sha256_digest
+from conductor_service.security import new_web_session_token, sha256_digest
 
 SESSION_COOKIE_NAME = "conductor_session"
+WEB_SESSION_DAYS = 7
 
 
 def peer_ip(request: web.Request) -> str:
@@ -63,6 +64,21 @@ def clear_session_cookie(response: web.Response) -> None:
         samesite="Lax",
         max_age=0,
     )
+
+
+async def issue_web_session(
+    request: web.Request, user_id: str, response: web.Response
+) -> web.Response:
+    """Create a seven-day browser session and attach its host-only cookie."""
+    token = new_web_session_token()
+    await request.app[KEY_STORE].create_web_session(
+        user_id=user_id,
+        token_hash=sha256_digest(token),
+        created_at=now_ts(),
+        expires_at=format_epoch(now_epoch() + WEB_SESSION_DAYS * SECONDS_PER_DAY),
+    )
+    attach_session_cookie(response, token)
+    return response
 
 
 def bearer_token(request: web.Request) -> str | None:

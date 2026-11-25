@@ -24,6 +24,7 @@ Usage examples:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -53,6 +54,18 @@ class ExternalAccountResult:
     status: Literal["created", "existing", "account_exists"]
     user_id: str | None
     email: str
+
+
+@dataclass(frozen=True)
+class ExternalLoginRequest:
+    """A consumed external authorization request."""
+
+    provider: str
+    issuer: str
+    client_id: str
+    verifier: str
+    nonce: str | None
+    next_path: str
 
 
 class Store:
@@ -163,6 +176,90 @@ class Store:
                     )
                     result = ExternalAccountResult(status="created", user_id=user_id, email=email)
         return result
+
+    # ---- external login requests ----
+
+    async def create_external_login_request(
+        self,
+        *,
+        state_hash: bytes,
+        browser_hash: bytes,
+        provider: str,
+        issuer: str,
+        client_id: str,
+        verifier: str,
+        nonce: str | None,
+        next_path: str,
+        now: str,
+        expires_at: str,
+    ) -> None:
+        """Store one authorization request after deleting expired requests."""
+        async with self._transaction() as txn:
+            await txn.execute("DELETE FROM external_login_requests WHERE expires_at <= ?", (now,))
+            await txn.execute(
+                "INSERT INTO external_login_requests("
+                "state_hash, browser_hash, provider, issuer, client_id, verifier, nonce,"
+                " next_path, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    state_hash,
+                    browser_hash,
+                    provider,
+                    issuer,
+                    client_id,
+                    verifier,
+                    nonce,
+                    next_path,
+                    expires_at,
+                ),
+            )
+
+    async def consume_external_login_request(
+        self,
+        *,
+        state_hash: bytes,
+        browser_hash: bytes,
+        provider: str,
+        issuer: str,
+        client_id: str,
+        now: str,
+    ) -> ExternalLoginRequest | None:
+        """Delete and return one matching unexpired authorization request.
+
+        A request from another browser or provider does not consume the row.
+        Expired rows and rows invalidated by a configuration change are deleted.
+        """
+        async with self._transaction() as txn:
+            async with txn.execute(
+                "SELECT browser_hash, provider, issuer, client_id, verifier, nonce,"
+                " next_path, expires_at FROM external_login_requests WHERE state_hash = ?",
+                (state_hash,),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                return None
+            configuration_matches = (
+                row["provider"] == provider
+                and row["issuer"] == issuer
+                and row["client_id"] == client_id
+            )
+            if row["expires_at"] <= now or not configuration_matches:
+                await txn.execute(
+                    "DELETE FROM external_login_requests WHERE state_hash = ?", (state_hash,)
+                )
+                return None
+            if not hmac.compare_digest(row["browser_hash"], browser_hash):
+                return None
+            await txn.execute(
+                "DELETE FROM external_login_requests WHERE state_hash = ?", (state_hash,)
+            )
+            return ExternalLoginRequest(
+                provider=row["provider"],
+                issuer=row["issuer"],
+                client_id=row["client_id"],
+                verifier=row["verifier"],
+                nonce=row["nonce"],
+                next_path=row["next_path"],
+            )
 
     # ---- web sessions ----
 

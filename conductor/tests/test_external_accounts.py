@@ -244,3 +244,122 @@ async def test_identity_insert_failure_rolls_back_new_user(service_config) -> No
         assert await store.get_user_by_email("rollback@example.com") is None
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_external_login_request_is_consumed_once(service_config) -> None:
+    """A matching browser can consume a request once and receives its saved fields."""
+    db, store = await _open_store(service_config)
+    try:
+        await store.create_external_login_request(
+            state_hash=b"s" * 32,
+            browser_hash=b"b" * 32,
+            provider="oidc",
+            issuer=ISSUER,
+            client_id="client",
+            verifier="v" * 43,
+            nonce="n" * 43,
+            next_path="/services",
+            now="2026-01-01T00:00:00.000Z",
+            expires_at="2026-01-01T00:10:00.000Z",
+        )
+
+        consumed = await store.consume_external_login_request(
+            state_hash=b"s" * 32,
+            browser_hash=b"b" * 32,
+            provider="oidc",
+            issuer=ISSUER,
+            client_id="client",
+            now="2026-01-01T00:05:00.000Z",
+        )
+        assert consumed is not None
+        assert consumed.verifier == "v" * 43
+        assert consumed.nonce == "n" * 43
+        assert consumed.next_path == "/services"
+        assert (
+            await store.consume_external_login_request(
+                state_hash=b"s" * 32,
+                browser_hash=b"b" * 32,
+                provider="oidc",
+                issuer=ISSUER,
+                client_id="client",
+                now="2026-01-01T00:05:00.000Z",
+            )
+            is None
+        )
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_wrong_browser_does_not_consume_external_login_request(service_config) -> None:
+    """A binding mismatch leaves the request available to the browser that started it."""
+    db, store = await _open_store(service_config)
+    try:
+        await store.create_external_login_request(
+            state_hash=b"s" * 32,
+            browser_hash=b"b" * 32,
+            provider="github",
+            issuer="https://github.com",
+            client_id="client",
+            verifier="v" * 43,
+            nonce=None,
+            next_path="/services",
+            now="2026-01-01T00:00:00.000Z",
+            expires_at="2026-01-01T00:10:00.000Z",
+        )
+        rejected = await store.consume_external_login_request(
+            state_hash=b"s" * 32,
+            browser_hash=b"x" * 32,
+            provider="github",
+            issuer="https://github.com",
+            client_id="client",
+            now="2026-01-01T00:05:00.000Z",
+        )
+        assert rejected is None
+        accepted = await store.consume_external_login_request(
+            state_hash=b"s" * 32,
+            browser_hash=b"b" * 32,
+            provider="github",
+            issuer="https://github.com",
+            client_id="client",
+            now="2026-01-01T00:05:00.000Z",
+        )
+        assert accepted is not None
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_expired_external_login_requests_are_removed_on_create(service_config) -> None:
+    """Creating a request deletes expired rows in the same transaction."""
+    db, store = await _open_store(service_config)
+    try:
+        values = {
+            "browser_hash": b"b" * 32,
+            "provider": "google",
+            "issuer": "https://accounts.google.com",
+            "client_id": "client",
+            "verifier": "v" * 43,
+            "nonce": "n" * 43,
+            "next_path": "/services",
+        }
+        await store.create_external_login_request(
+            state_hash=b"x" * 32,
+            now="2026-01-01T00:00:00.000Z",
+            expires_at="2026-01-01T00:01:00.000Z",
+            **values,
+        )
+        await store.create_external_login_request(
+            state_hash=b"y" * 32,
+            now="2026-01-01T00:02:00.000Z",
+            expires_at="2026-01-01T00:12:00.000Z",
+            **values,
+        )
+        async with db.connection.execute(
+            "SELECT state_hash FROM external_login_requests"
+        ) as cursor:
+            rows = await cursor.fetchall()
+            assert [row["state_hash"] for row in rows] == [b"y" * 32]
+    finally:
+        await db.close()

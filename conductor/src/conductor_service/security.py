@@ -92,6 +92,11 @@ def new_external_account_password() -> str:
     return _urlsafe_token(_TOKEN_BYTES)
 
 
+def new_external_login_token() -> str:
+    """A 32-byte URL-safe value for external login state, binding, PKCE or nonce."""
+    return _urlsafe_token(_TOKEN_BYTES)
+
+
 def new_app_token() -> str:
     """An iOS account credential (stored as SHA-256 digest, 30-day expiry)."""
     return _urlsafe_token(_TOKEN_BYTES)

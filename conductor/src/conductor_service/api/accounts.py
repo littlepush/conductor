@@ -21,10 +21,10 @@ import asyncio
 from aiohttp import web
 
 from conductor_service.api.common import (
-    attach_session_cookie,
     clear_session_cookie,
     current_web_or_bearer_user,
     current_web_user,
+    issue_web_session,
     peer_ip,
     session_token,
     subject_email,
@@ -36,18 +36,15 @@ from conductor_service.errors import (
     too_many_requests,
     unauthorized,
 )
-from conductor_service.ids import SECONDS_PER_DAY, format_epoch, new_uuid, now_epoch, now_ts
+from conductor_service.ids import new_uuid, now_ts
 from conductor_service.keys import KEY_RATE_LIMITER, KEY_STORE
 from conductor_service.security import (
     hash_password,
-    new_web_session_token,
     sha256_digest,
     verify_password,
     verify_unknown_user,
 )
 from conductor_service.validation import is_valid_email, is_valid_password
-
-WEB_SESSION_DAYS = 7
 
 _ACCOUNT_FIELDS = {"email": str, "password": str}
 
@@ -137,13 +134,5 @@ async def _start_web_session(
     request: web.Request, user_id: str, email: str, *, status: int
 ) -> web.Response:
     """Create the session row, build the user payload response, attach the cookie."""
-    token = new_web_session_token()
-    await request.app[KEY_STORE].create_web_session(
-        user_id=user_id,
-        token_hash=sha256_digest(token),
-        created_at=now_ts(),
-        expires_at=format_epoch(now_epoch() + WEB_SESSION_DAYS * SECONDS_PER_DAY),
-    )
     response = web.json_response({"user": {"id": user_id, "email": email}}, status=status)
-    attach_session_cookie(response, token)
-    return response
+    return await issue_web_session(request, user_id, response)
