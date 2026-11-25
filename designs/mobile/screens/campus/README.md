@@ -33,16 +33,17 @@
 | iphone | 8 | 12 | 103 | 123 | 1 项通过，122 项待比较，0 项有差异 |
 | ipad-workspace | 11 | 8 | 98 | 117 | 2 项通过，115 项待比较，0 项有差异 |
 | ipad-input-terminal | 11 | 0 | 26 | 37 | 0 项通过，37 项待比较，0 项有差异 |
-| ipad-settings | 0 | 0 | 29 | 29 | 0 项通过，29 项待比较，0 项有差异 |
+| ipad-settings | 0 | 0 | 29 | 29 | 6 项通过，23 项待比较，0 项有差异 |
 | message-options | 4 | 4 | 68 | 76 | 0 项通过，76 项待比较，0 项有差异 |
 | in-app-browser | 12 | 0 | 88 | 100 | 0 项通过，100 项待比较，0 项有差异 |
 | design-system | 56 | 23 | 7 | 86 | 0 项通过，86 项待比较，0 项有差异 |
-| **合计** | **102** | **47** | **419** | **568** | **3 项通过，565 项待比较，0 项有差异** |
+| **合计** | **102** | **47** | **419** | **568** | **9 项通过，559 项待比较，0 项有差异** |
 
 优先复查的三张整页图是 `iphone/03-iphone/connection-test-passed.png`、
 `ipad-workspace/04-ipad/first-connection.png` 和
-`ipad-workspace/04-ipad/split-view-compact-ipad.png`，三张均通过。其余
-565 项仍待保存各自的产品截图并比较。逐项要求和已有证据在
+`ipad-workspace/04-ipad/split-view-compact-ipad.png`，三张均通过。另有
+Appearance、Templates、Extensions、7 天 Statistics、30 天 Statistics 和
+About 六张 iPad 设置页通过。其余 559 项仍待保存各自的产品截图并比较。逐项要求和已有证据在
 `$HOME/.agents/plans/conductor-native-ios-design.md` 第 6 节。
 系统状态栏、系统键盘、Home 指示条和系统字体渲染差异应单独记录，不能用来
 忽略应用的字号、字重、行高、安全区域或遮挡问题。
