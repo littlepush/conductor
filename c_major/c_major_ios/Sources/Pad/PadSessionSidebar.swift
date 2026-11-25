@@ -248,17 +248,13 @@ struct PadSessionSidebar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Toggle the terminal panel")
 
-            HStack(spacing: 0) {
-                appearanceMenu
-                Button(action: onOpenSettings) {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open Settings")
+            appearanceMenu
+
+            Button(action: onOpenSettings) {
+                sidebarControl(image: "gearshape", title: "Settings", trailing: nil)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Settings")
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 4)
@@ -299,10 +295,10 @@ struct PadSessionSidebar: View {
                 }
             }
         } label: {
-            Label("Appearance", systemImage: "paintpalette")
-                .font(.system(size: 12))
-                .foregroundStyle(palette.color(.textSecondary))
-                .frame(maxWidth: .infinity, minHeight: 44)
+            // The design stacks the footer entries as full-width rows, one
+            // item per row; a side-by-side split squeezed both labels and
+            // made them wrap.
+            sidebarControl(image: "paintpalette", title: "Appearance", trailing: nil)
         }
         .accessibilityLabel("Appearance")
     }

@@ -32,7 +32,7 @@ struct PhoneComposerView: View {
                     .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
@@ -142,7 +142,11 @@ struct PhoneComposerView: View {
                 Image(systemName: "paperclip")
                     .font(.system(size: 16))
                     .foregroundStyle(palette.color(.secondaryText))
-                    .frame(width: 44, height: 44)
+                    // The design hugs the paperclip against the input text.
+                    // The visible frame is narrow; the tap area stays 44 pt
+                    // wide by extending 8 pt into the container padding.
+                    .frame(width: 28, height: 44)
+                    .contentShape(.interaction, ComposerLeadingHitShape())
             }
             .accessibilityLabel("Add attachment")
         } else {
@@ -156,7 +160,8 @@ struct PhoneComposerView: View {
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 }
                 .foregroundStyle(palette.color(.activeText))
-                .frame(width: 44, height: 44)
+                .frame(width: 28, height: 44)
+                .contentShape(.interaction, ComposerLeadingHitShape())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Show \(model.draft.attachments.count) attachments")
@@ -237,7 +242,7 @@ struct PadComposerView: View {
                     .foregroundStyle(palette.color(.err))
             }
             ComposerSkillMenu(model: model)
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 if !model.isTakeOver {
                     attachmentMenu
                 }
@@ -344,7 +349,11 @@ struct PadComposerView: View {
                 Image(systemName: "paperclip")
                     .font(.system(size: 16))
                     .foregroundStyle(palette.color(.secondaryText))
-                    .frame(width: 44, height: 44)
+                    // The design hugs the paperclip against the input text.
+                    // The visible frame is narrow; the tap area stays 44 pt
+                    // wide by extending 8 pt into the container padding.
+                    .frame(width: 28, height: 44)
+                    .contentShape(.interaction, ComposerLeadingHitShape())
             }
             .accessibilityLabel("Add attachment")
         } else {
@@ -358,7 +367,8 @@ struct PadComposerView: View {
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 }
                 .foregroundStyle(palette.color(.activeText))
-                .frame(width: 44, height: 44)
+                .frame(width: 28, height: 44)
+                .contentShape(.interaction, ComposerLeadingHitShape())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Show \(model.draft.attachments.count) attachments")

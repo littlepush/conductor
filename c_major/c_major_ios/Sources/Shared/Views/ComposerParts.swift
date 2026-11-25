@@ -25,6 +25,22 @@ struct ComposerOptionsHitShape: Shape {
     }
 }
 
+/// A 44 pt-wide tap area around the 28 pt-wide paperclip: it reaches 8 pt
+/// into the container's leading padding and 8 pt toward the text field, so
+/// the touch target stays at 44 pt while the visible icon hugs the input.
+struct ComposerLeadingHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(
+            CGRect(
+                x: rect.minX - 8,
+                y: rect.minY,
+                width: rect.width + 16,
+                height: rect.height
+            )
+        )
+    }
+}
+
 /// Shared building blocks of the input area. The Phone and Pad composer
 /// views compose these with their own layout; every rule stays in
 /// `ComposerModel`, never in the views.
