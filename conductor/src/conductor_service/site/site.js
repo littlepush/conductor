@@ -155,17 +155,23 @@ async function initExternalAuth() {
   let providerCooldownTimer = null;
 
   function showStatus(text, { boxed = false, retryable = false } = {}) {
+    const lines = Array.isArray(text) ? text : [text];
     section.hidden = false;
     status.hidden = false;
     status.classList.toggle("external-auth-status-boxed", boxed);
-    message.textContent = text;
+    message.replaceChildren();
+    for (const line of lines) {
+      const item = document.createElement("span");
+      item.textContent = line;
+      message.appendChild(item);
+    }
     retry.hidden = !retryable;
   }
 
   function clearStatus() {
     status.hidden = true;
     status.classList.remove("external-auth-status-boxed");
-    message.textContent = "";
+    message.replaceChildren();
     retry.hidden = true;
   }
 
@@ -269,7 +275,10 @@ async function initExternalAuth() {
       document.body.dataset.loginState = "provider-error";
       buttons.replaceChildren();
       divider.hidden = true;
-      showStatus("Sign-in options could not be loaded.", { boxed: true, retryable: true });
+      const errors = callbackMessage
+        ? [callbackMessage, "Sign-in options could not be loaded."]
+        : ["Sign-in options could not be loaded."];
+      showStatus(errors, { boxed: true, retryable: true });
     } finally {
       retry.disabled = false;
     }

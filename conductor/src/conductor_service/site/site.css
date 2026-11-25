@@ -1111,11 +1111,12 @@ body[data-page="login"] .auth-switch {
 
 .external-provider-button {
   width: 100%;
-  height: var(--space-44);
+  min-width: 0;
+  min-height: var(--space-44);
   display: grid;
-  grid-template-columns: 30px 1fr 30px;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
   align-items: center;
-  padding: 0 var(--space-sm);
+  padding: var(--space-10) var(--space-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
@@ -1157,6 +1158,9 @@ body[data-page="login"] .auth-switch {
 }
 
 .external-provider-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
   text-align: center;
 }
 
@@ -1182,6 +1186,11 @@ body[data-page="login"] .auth-switch {
   background: var(--err-soft);
   border: 1px solid var(--err);
   border-radius: var(--radius-panel);
+}
+
+.external-auth-messages {
+  display: grid;
+  gap: var(--space-6);
 }
 
 .external-auth-retry {
