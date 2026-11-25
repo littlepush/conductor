@@ -308,6 +308,7 @@ struct ConsoleBodyView: View {
         }
         .task {
             model.start()
+            composer.restoreSelectorsIfNeeded(from: model.latestTurn)
             composer.syncTakeOver(with: model)
         }
         .onDisappear {
@@ -325,6 +326,9 @@ struct ConsoleBodyView: View {
         }
         .onChange(of: model.waitingKey) {
             composer.syncTakeOver(with: model)
+        }
+        .onChange(of: model.latestTurnID) {
+            composer.restoreSelectorsIfNeeded(from: model.latestTurn)
         }
         .onChange(of: currentHumanRequestDraftKey) {
             handleHumanRequestChange()

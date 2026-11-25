@@ -244,7 +244,7 @@ final class ComposerModelsTests: XCTestCase {
            {"type": "resource_link", "uri": "file:///uploads/sessions/s/a.png", "name": "a.png"},
            {"type": "text", "text": "first line"},
            {"type": "text", "text": "second line"}],
-         "conductor_template": {"name": "demo"}, "preferred": false}
+         "conductor_template": {"name": "demo"}, "auto_choose_enabled": true, "preferred": false}
         """)
         let draft = PublishBodyBuilder.refillDraft(from: item)
         XCTAssertEqual(draft.text, "first line\nsecond line")
@@ -252,7 +252,35 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(draft.attachments.first?.uploadedURI, "file:///uploads/sessions/s/a.png", "the server uri rides again — no re-upload")
         XCTAssertEqual(draft.workdir, "/proj")
         XCTAssertEqual(draft.template, "demo")
+        XCTAssertTrue(draft.autoChooseEnabled)
         XCTAssertEqual(draft.provider, "opencode")
         XCTAssertEqual(draft.model, "opencode/k2")
+    }
+
+    func testRefillDraftMergesExistingInputAndDefaultsMissingAutomaticAnswersToOff() {
+        let existingAttachment = DraftAttachment(
+            id: UUID(), name: "existing.txt", size: 1,
+            localFileName: nil, uploadedURI: "file:///uploads/existing.txt"
+        )
+        var current = Draft()
+        current.text = "Unsent input"
+        current.provider = "codex"
+        current.attachments = [existingAttachment]
+        current.autoChooseEnabled = true
+        let item = Fixtures.queueItem("""
+        {"queue_id": "qu_1", "session_id": "cs_1", "created_at": "2026-11-01T10:00:00.000Z",
+         "provider": null, "agent": null, "thought_level": null, "model": null, "workdir": "/proj",
+         "prompt": [
+           {"type": "resource_link", "uri": "file:///uploads/queued.txt", "name": "queued.txt"},
+           {"type": "text", "text": "Queued input"}],
+         "conductor_template": null, "preferred": false}
+        """)
+
+        let merged = PublishBodyBuilder.refillDraft(from: item, merging: current)
+
+        XCTAssertEqual(merged.text, "Unsent input\nQueued input")
+        XCTAssertEqual(merged.attachments.map(\.name), ["existing.txt", "queued.txt"])
+        XCTAssertEqual(merged.provider, "codex")
+        XCTAssertFalse(merged.autoChooseEnabled)
     }
 }

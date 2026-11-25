@@ -240,20 +240,20 @@ enum PublishBodyBuilder {
         return body
     }
 
-    /// Restores a draft's text and attachments from a queued item's prompt
-    /// blocks (the documented edit path: withdraw → refill → edit → publish
-    /// again). Attachments keep their server uri — republishing references
-    /// the same uploaded files without re-uploading.
-    static func refillDraft(from item: QueueItem) -> Draft {
-        var draft = Draft()
+    /// Merges a queued item's content and options into the current input
+    /// after a successful withdraw. Existing text and attachments remain;
+    /// queued attachments keep their server URI and need no re-upload.
+    static func refillDraft(from item: QueueItem, merging current: Draft = Draft()) -> Draft {
+        var draft = current
         var textParts: [String] = []
+        var queuedAttachments: [DraftAttachment] = []
         for block in item.prompt {
             switch block {
             case .text(let text):
                 textParts.append(text)
             case .resourceLink(let uri, let name):
                 let fileName = name ?? (uri as NSString).lastPathComponent
-                draft.attachments.append(DraftAttachment(
+                queuedAttachments.append(DraftAttachment(
                     id: UUID(),
                     name: fileName,
                     size: 0,
@@ -262,13 +262,21 @@ enum PublishBodyBuilder {
                 ))
             }
         }
-        draft.text = textParts.joined(separator: "\n")
-        draft.workdir = item.workdir
-        draft.template = item.conductorTemplate?.name
-        draft.provider = item.provider
-        draft.agent = item.agent
-        draft.thoughtLevel = item.thoughtLevel
-        draft.model = item.model
+        let queuedText = textParts.joined(separator: "\n")
+        if !queuedText.isEmpty {
+            draft.text = draft.text.isEmpty ? queuedText : "\(draft.text)\n\(queuedText)"
+        }
+        draft.attachments.append(contentsOf: queuedAttachments)
+        if !item.workdir.isEmpty {
+            draft.workdir = item.workdir
+        }
+        draft.template = item.conductorTemplate?.name ?? draft.template
+        draft.provider = item.provider ?? draft.provider
+        draft.agent = item.agent ?? draft.agent
+        draft.thoughtLevel = item.thoughtLevel ?? draft.thoughtLevel
+        draft.model = item.model ?? draft.model
+        draft.autoChooseEnabled = item.autoChooseEnabled ?? false
+        draft.cursor = nil
         return draft
     }
 }

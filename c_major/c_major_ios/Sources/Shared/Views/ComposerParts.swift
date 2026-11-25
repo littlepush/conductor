@@ -84,7 +84,7 @@ struct MessageOptionsView: View {
                 placeholder: "None",
                 options: model.templates.map(\.name),
                 disabled: false
-            ) { model.draft.template = $0 }
+            ) { model.selectTemplate($0) }
 
             if model.draft.template != nil {
                 Toggle(isOn: Binding(
@@ -469,7 +469,7 @@ struct ComposerSelectorRow: View {
                     placeholder: "None",
                     options: model.templates.map { $0.name },
                     disabled: model.isSelectorDisabled(.template)
-                ) { model.draft.template = $0 }
+                ) { model.selectTemplate($0) }
                 ComposerSelectorMenu(
                     title: "PROVIDER",
                     value: model.draft.provider,
@@ -483,21 +483,21 @@ struct ComposerSelectorRow: View {
                     placeholder: "Auto",
                     options: model.selectedProvider?.primaryAgents.map { $0.id } ?? [],
                     disabled: model.isSelectorDisabled(.agent)
-                ) { model.draft.agent = $0 }
+                ) { model.selectAgent($0) }
                 ComposerSelectorMenu(
                     title: "THOUGHT",
                     value: model.draft.thoughtLevel,
                     placeholder: "Default",
                     options: model.selectedProvider?.thoughtLevels?.map { $0.value } ?? [],
                     disabled: model.isSelectorDisabled(.thought)
-                ) { model.draft.thoughtLevel = $0 }
+                ) { model.selectThoughtLevel($0) }
                 ComposerSelectorMenu(
                     title: "MODEL",
                     value: model.draft.model,
                     placeholder: "Default",
                     options: model.selectedProvider?.models?.map { $0.id } ?? [],
                     disabled: model.isSelectorDisabled(.model)
-                ) { model.draft.model = $0 }
+                ) { model.selectModel($0) }
                 if model.draft.template != nil {
                     Toggle(isOn: Binding(
                         get: { model.draft.autoChooseEnabled },

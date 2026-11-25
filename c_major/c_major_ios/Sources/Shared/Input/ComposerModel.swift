@@ -58,6 +58,9 @@ final class ComposerModel: ObservableObject {
     @Published private(set) var templates: [TemplateSummary] = []
     @Published private(set) var providers: [ProviderMetadata] = []
     private var pickersLoaded = false
+    /// Once a turn has initialized the selectors, or the user has changed
+    /// one, a later history response must not replace that decision.
+    private var initialSelectorsResolved = false
 
     /// Loads the template list and the provider metadata once. A failed
     /// load leaves the flag unset, so the next open retries both requests;
@@ -90,6 +93,7 @@ final class ComposerModel: ObservableObject {
     /// previous provider. Choosing the current provider again keeps its
     /// dependent selections unchanged.
     func selectProvider(_ provider: String?) {
+        initialSelectorsResolved = true
         guard draft.provider != provider else { return }
         var updated = draft
         updated.provider = provider
@@ -97,6 +101,51 @@ final class ComposerModel: ObservableObject {
         updated.thoughtLevel = nil
         updated.model = nil
         draft = updated
+    }
+
+    /// Changes the template. Automatic answers belong to one template
+    /// selection and always return to off when that selection changes.
+    func selectTemplate(_ template: String?) {
+        initialSelectorsResolved = true
+        guard draft.template != template else { return }
+        var updated = draft
+        updated.template = template
+        updated.autoChooseEnabled = false
+        draft = updated
+    }
+
+    func selectAgent(_ agent: String?) {
+        initialSelectorsResolved = true
+        draft.agent = agent
+    }
+
+    func selectThoughtLevel(_ thoughtLevel: String?) {
+        initialSelectorsResolved = true
+        draft.thoughtLevel = thoughtLevel
+    }
+
+    func selectModel(_ model: String?) {
+        initialSelectorsResolved = true
+        draft.model = model
+    }
+
+    /// Initializes an existing session from its newest turn when no local
+    /// selector has been saved or changed. A resolved empty selection is
+    /// preserved, so a delayed history response cannot undo a user choice.
+    func restoreSelectorsIfNeeded(from turn: Turn?) {
+        guard !initialSelectorsResolved, let turn else { return }
+        initialSelectorsResolved = true
+        guard draft.areSelectorsEmpty else { return }
+        var updated = draft
+        updated.template = turn.templateName
+        updated.provider = turn.provider
+        updated.agent = turn.agent
+        updated.thoughtLevel = turn.thoughtLevel
+        updated.model = turn.model
+        updated.autoChooseEnabled = false
+        if updated != draft {
+            draft = updated
+        }
     }
 
     /// Selector disable rules (the web composer's): a selected template
@@ -323,8 +372,14 @@ final class ComposerModel: ObservableObject {
               let query = SkillCandidates.slashQuery(text: draft.text, cursor: cursor),
               let result = SkillCandidates.insert(name: candidate.name, text: draft.text, cursor: cursor)
         else { return }
-        draft.text = result.text
-        draft.cursor = result.cursor
+        var updated = draft
+        updated.text = result.text
+        updated.cursor = result.cursor
+        if updated.provider == nil {
+            updated.provider = candidate.provider
+        }
+        draft = updated
+        initialSelectorsResolved = true
         dismissedTokenStart = query.tokenStart
     }
 
@@ -440,7 +495,8 @@ final class ComposerModel: ObservableObject {
     /// Consumes a queue refill handed over by the console (withdraw →
     /// refill → edit → publish again).
     func consumeRefill(_ item: QueueItem) {
-        draft = PublishBodyBuilder.refillDraft(from: item)
+        initialSelectorsResolved = true
+        draft = PublishBodyBuilder.refillDraft(from: item, merging: draft)
         persistNow()
     }
 }

@@ -370,6 +370,9 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
     let workdir: String
     let prompt: [PromptBlock]
     let conductorTemplate: QueueTemplate?
+    /// Automatic answers selected when this queued publish was created.
+    /// Older servers may omit the field; refill treats that as false.
+    let autoChooseEnabled: Bool?
     /// Mutable only for the local `prefer` action (the run-now mark); the
     /// server sends the flag in the item snapshot otherwise.
     var preferred: Bool
@@ -386,6 +389,7 @@ struct QueueItem: Codable, Equatable, Identifiable, Sendable {
         case thoughtLevel = "thought_level"
         case model, workdir, prompt
         case conductorTemplate = "conductor_template"
+        case autoChooseEnabled = "auto_choose_enabled"
         case preferred
     }
 

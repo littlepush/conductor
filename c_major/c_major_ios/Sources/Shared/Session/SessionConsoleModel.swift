@@ -440,6 +440,14 @@ final class SessionConsoleModel: ObservableObject {
 
     var activeTurn: Turn? { state.activeTurnEntry?.turn }
 
+    /// Newest turn whose publish options may initialize an empty composer.
+    var latestTurn: Turn? {
+        state.order.last.flatMap { state.turns[$0]?.turn }
+    }
+
+    /// View observation key for the one-time composer initialization.
+    var latestTurnID: String? { latestTurn?.turnID }
+
     /// The waiting request and its turn, when a human answer is expected.
     var waiting: (turn: Turn, request: WaitingRequest)? {
         state.waitingTurnEntry.map { ($0.turn, $0.turn.waitingRequest!) }

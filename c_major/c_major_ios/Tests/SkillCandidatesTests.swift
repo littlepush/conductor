@@ -220,11 +220,30 @@ final class SkillCandidatesTests: XCTestCase {
         composer.pickSkill(composer.visibleSkillItems[0])
         XCTAssertEqual(composer.draft.text, "/deploy ")
         XCTAssertEqual(composer.draft.cursor, 8)
+        XCTAssertEqual(composer.draft.provider, "codex")
         XCTAssertFalse(composer.showsSkillMenu)
         // A new token typed afterwards opens the panel again.
         composer.draft.text = "/deploy /re"
         composer.textCursorChanged(11, composing: false)
         XCTAssertTrue(composer.showsSkillMenu)
+    }
+
+    func testPickingSkillKeepsAnExistingProvider() async {
+        installPickerHandler(
+            providersJSON: #"{"provider": "codex", "ok": true, "agents": [], "thought_levels": [], "models": [], "skills": [{"id": "1", "name": "deploy", "description": "ship it", "source": "built-in"}]}"#
+        )
+        let composer = makeComposer()
+        await composer.loadPickersIfNeeded()
+        composer.draft.provider = "opencode"
+        composer.draft.text = "/de"
+        composer.textCursorChanged(3, composing: false)
+
+        let candidate = SkillCandidates.Candidate(
+            id: "1", name: "deploy", description: "ship it", source: "built-in", provider: "codex"
+        )
+        composer.pickSkill(candidate)
+
+        XCTAssertEqual(composer.draft.provider, "opencode")
     }
 
     func testComposerFiltersCandidatesByTheTypedQuery() async {

@@ -141,4 +141,59 @@ final class ComposerPickersTests: XCTestCase {
         XCTAssertEqual(composer.draft.thoughtLevel, "high")
         XCTAssertEqual(composer.draft.model, "opencode/k2")
     }
+
+    func testChangingTemplateTurnsOffAutomaticAnswers() {
+        let composer = makeComposer()
+        composer.draft.template = "review"
+        composer.draft.autoChooseEnabled = true
+
+        composer.selectTemplate("develop")
+
+        XCTAssertEqual(composer.draft.template, "develop")
+        XCTAssertFalse(composer.draft.autoChooseEnabled)
+    }
+
+    func testChoosingCurrentTemplateKeepsAutomaticAnswers() {
+        let composer = makeComposer()
+        composer.draft.template = "review"
+        composer.draft.autoChooseEnabled = true
+
+        composer.selectTemplate("review")
+
+        XCTAssertTrue(composer.draft.autoChooseEnabled)
+    }
+
+    func testNewestTurnInitializesEmptySelectorsOnce() {
+        let composer = makeComposer()
+        let turn = Fixtures.turn("""
+        {"turn_id": "tn_1", "session_id": "cs_1", "provider": "opencode", "agent": "build",
+         "thought_level": "high", "model": "opencode/k2", "workdir": "/tmp", "status": "completed",
+         "stop_reason": null, "error_code": null, "error_message": null,
+         "created_at": "2026-11-01T10:00:00.000Z", "started_at": null, "finished_at": null,
+         "usage": null, "response": "done", "resumed_from": null, "wait_kind": null,
+         "waiting_request": null, "steps_total": 1, "template_name": "FixProblem"}
+        """)
+
+        composer.restoreSelectorsIfNeeded(from: turn)
+
+        XCTAssertEqual(composer.draft.template, "FixProblem")
+        XCTAssertEqual(composer.draft.provider, "opencode")
+        XCTAssertEqual(composer.draft.agent, "build")
+        XCTAssertEqual(composer.draft.thoughtLevel, "high")
+        XCTAssertEqual(composer.draft.model, "opencode/k2")
+        XCTAssertFalse(composer.draft.autoChooseEnabled)
+    }
+
+    func testDelayedTurnDoesNotReplaceUserSelectionOrResolvedNone() {
+        let turn = Fixtures.completedTurn()
+        let selectedComposer = makeComposer()
+        selectedComposer.selectProvider("codex")
+        selectedComposer.restoreSelectorsIfNeeded(from: turn)
+        XCTAssertEqual(selectedComposer.draft.provider, "codex")
+
+        let noneComposer = makeComposer()
+        noneComposer.selectTemplate(nil)
+        noneComposer.restoreSelectorsIfNeeded(from: turn)
+        XCTAssertTrue(noneComposer.draft.areSelectorsEmpty)
+    }
 }
