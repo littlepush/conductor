@@ -380,34 +380,47 @@ WEB ROOT 区块，沿用 S3 页面骨架（标题行与首块内容之间不设�
   Toast、目录补全），不新增设计变量；画板扫描值无对应 token 的按数值规则保留 px 并注明来源，
   实测差异留档 `musical/frontend/visual/calibration/s39-debug/README.md`。
 
-## S4 conductor 网站（work item 288）
+## S4 conductor 网站（work items 288、302）
 
 conductor 服务自己的页面（首页、登录、注册、服务列表），画板登记与导出说明见
 [README.md](README.md)「Conductor 网站（S4 系列）」，控件去向见
 [navigation.md](navigation.md)「S4 conductor 网站」。与 S1–S3 的 musical 控制台不同，
 这些页面由 conductor 服务端直接提供。
 
-- **取值**：颜色、字体、圆角、间距全部取 `design-tokens.md` 既有变量，不新增值。
-  网站固定使用 terminal 皮肤取值（`bg-base` 页面底、`bg-panel` 卡与行、`bg-inset`
-  输入框、`border-subtle` 默认描边、`text-primary/secondary/dim` 文字、`accent`
-  主操作、`err` 危险操作），不提供换肤入口。
-- **顶栏**（1440 宽页面高 50）：左 = logo mark（accent 单色，18 × 18 圆角 chip 形态，
-  画板中为简化矢量；实现取标准 `C / Logo Mark` 资源）+ CONDUCTOR（mono 14/700/
-  字距 2.5/`text-primary`）；右 = 页面动作（文字链接 mono 10.5/700 或按钮）。顶栏
-  下缘 1px `border-subtle` 分隔线。
-- **首页（S4）**：主标题 mono 36/700/`text-primary` 居中（画板标注值）；说明两行
-  Inter 13/行高 1.6/`text-secondary`，居中，最大 640；按钮区 = primary「Create
-  account」150 × 34 + ghost「Sign in」110 × 34，间距 16，整体居中；三张能力卡
-  373 × 200、`bg-panel` r8、内边距 24，卡头 mono 10.5/700/字距 1/`text-secondary`
-  全大写，卡文 Inter 13/1.6/`text-secondary`，卡底路线行 mono 9.5/`text-dim`；
-  底部署名行 mono 9.5/`text-dim` 居中。卡片不承载跳转。
-- **认证卡（S4.1 / S4.2）**：400 宽居中卡，`bg-panel` r8，内边距 28；标题
-  mono 20/700/`text-primary`；字段行沿用「设置类表单行」堆叠规范——标签 body 11
-  `text-dim`，输入框 34 高、`bg-inset` r4、`border-subtle` 描边，值 mono 11
-  `text-primary`（Password 用圆点遮罩，画板值字体为 JetBrains Mono）；提交按钮
-  34 高通栏 accent 实心，文字 mono 12/700 深色；卡底链接 Inter 12 `accent` 居中；
-  卡外说明文 mono 9.5/`text-dim` 居中。注册卡 Password 下提示「Use 12–128
-  characters.」（mono 9.5/`text-dim`）。
+- **取值**：颜色、字体、圆角、间距全部取 `design-tokens.md`，不新增变量。首页 S4 与
+  登录页 S4.1 固定使用 paper；首页中的深色能力横条单独使用 terminal 的对应颜色。
+  注册、服务列表、设备授权确认等其他 S4 页面继续使用 terminal。
+- **首页与登录顶栏**：1440 宽时高 82，最大内容宽 1312，两侧各留 64；左端为 40 × 40
+  标志与 CONDUCTOR 字标。首页中部是 Product、Templates、Task flow、Download，右端是
+  Sign in 与 Get Conductor；登录页右端只显示 Create account。内容宽度低于 1200 时两侧
+  留 32，低于 600 时留 16；低于 1024 时首页导航另起一行并允许换行。其他 S4 页面继续
+  使用原有 50 高顶栏、18 × 18 标志与右侧页面操作。
+- **首页首屏（S4）**：1440 × 2200 定稿图为尺寸来源。首屏左列 430，列间距 70；主标题
+  “One template. Every agent. One result.” 使用 Inter 600、61px、行高 1.04、字距
+  -3px，中间一行取 `accent`。右列显示 `S3.3-template-editor.png` 的网站资源副本，图下按
+  Plan、Review、Build、Approve、Deliver 排列。标题下方提供 macOS 下载和 Templates
+  定位链接，提供方列表仅作说明。
+- **首页任务与下载**：模板说明之后，任务区左列使用 `S2.2-console-completed.png` 的网站
+  资源副本，右列说明执行记录、人工输入和产物。其后是深色能力横条。下载目录按 macOS、
+  Linux、Windows、iOS、iPadOS、Android 排列；只有 macOS arm64 DMG 与 Linux x86_64
+  是链接并显示下载箭头，其他平台没有链接、箭头或键盘焦点。页脚保留品牌与分隔线。
+- **首页窄屏**：内容宽度低于 1024 时，首屏按标题、操作、模板图排列；任务说明与任务图
+  相邻排列；下载目录为三列。低于 600 时，两侧留 16，流程步骤换行，任务区改为单列，
+  能力条目纵向排列，下载目录改为两列。图片随容器缩放，页面不得横向溢出。
+- **登录卡（S4.1）**：桌面为 400 宽居中卡，`bg-panel` r8、`border-subtle` 描边；小屏
+  最大宽度为视口减 32。标题 Sign in 使用 Inter 26/600。已启用的 Google、GitHub、
+  自定义 OIDC 按此顺序显示在密码表单之前；按钮通栏且至少 44 高，左侧 22px 标记，
+  中间为 Continue with {display name}，右侧为跳转箭头。按钮组存在时显示 “or” 分隔线，
+  零项启用时同时省略按钮组和分隔线。Email、Password 与 Sign in 均为 44 高，输入框取
+  `bg-elevated`，提交按钮取 `text-primary` 底与 `bg-panel` 字。
+- **登录状态图与窄屏**：S4.1 主图显示三个提供方；S4.1.1 只显示密码表单；S4.1.2 显示
+  单个提供方；S4.1.3 显示 “Sign-in options could not be loaded.”、Retry 和仍可使用的
+  密码表单。第三方回调错误显示在按钮组下方并由 `aria-live` 播报。发起请求期间按钮禁用；
+  429 显示剩余等待秒数后恢复。低于 600 时顶栏标志缩为 34，卡片内边距取 24，卡片离顶
+  32；长的自定义名称可换行，不能挤出按钮。
+- **注册认证卡（S4.2）**：继续使用原有 400 宽 terminal 卡片。标题 mono 20/700；输入框
+  34 高，提交按钮 34 高，卡底链接 Inter 12 `accent`。Password 下显示 “Use 12–128
+  characters.”。
 - **服务列表（S4.3）**：标题行按「S3 页面骨架与标题行」——SERVICES（body 15/700/
   字距 2/全大写）+ accent 计数；列头 NAME / STATUS / LAST SEEN（mono 9.5/700/
   字距 1/`text-dim`）；服务行 1160 × 48、`bg-panel` r3：名称 mono 11/600

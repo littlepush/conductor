@@ -236,28 +236,46 @@ Settings 左侧导航有 DEBUG 入口（ABOUT 之前），移动端无入口；�
 
 ## S4 conductor 网站
 
-S4 系列是 conductor 服务自己的网站（非 musical 控制台）。顶栏所有页面同一规格：
-左 = logo mark（accent 色 chip 形态）+ CONDUCTOR（mono 14/700/字距 2.5）；右 = 页面动作。
-底色固定 terminal 皮肤 `bg-base`，不提供换肤。画板登记见 [README.md](README.md)
-「Conductor 网站（S4 系列）」。
+S4 系列是 conductor 服务自己的网站（非 musical 控制台）。首页和登录页使用 paper 与
+82 高顶栏；其他 S4 页面继续使用 terminal 与原有 50 高顶栏。所有页面都不提供换肤。
+画板登记见 [README.md](README.md)「Conductor 网站（S4 系列）」。
 
 ### S4 首页（/）
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| Sign in（右上） | 页面：S4.1 登录 |
-| Create account（右上与主按钮区） | 页面：S4.2 注册 |
-| 主按钮区 Create account / Sign in | 同右上两个入口，仅放大为 34 高主按钮 / ghost 按钮 |
-| 能力卡 ×3 | 无跳转：单账号（`GET /api/conductor/services`）、代理 web 控制台（`/p/{service_id}/web/`）、API 与 WebSocket（`/p/{service_id}/api/` 与 `/ws`）；路线行是 mono 说明文字，不是链接 |
+| Logo / Product | 定位：`#product`，回到页首产品说明 |
+| Templates | 定位：`#templates`，显示模板编辑图与 Plan、Review、Build、Approve、Deliver |
+| Task flow | 定位：`#task-flow`，显示任务执行图与三项说明 |
+| Download / Get Conductor | 定位：`#download`，显示六个平台目录 |
+| Sign in | 页面：`/login` |
+| Download for macOS | 下载：v0.9.1 macOS arm64 DMG；与下载目录的 macOS 链接相同 |
+| Explore templates | 定位：`#templates` |
+| macOS / Linux 下载项 | 下载：macOS arm64 DMG 或 Linux x86_64 tar.gz；可用键盘访问并有清晰焦点 |
+| Windows / iOS / iPadOS / Android 项 | 状态：只显示平台与设备说明；没有链接、箭头或键盘焦点 |
+| 模板图 / 任务执行图 / 能力横条 | 状态：展示内容，不触发导航 |
 
 ### S4.1 登录（/login）
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
+| 页面加载 | 动作：GET `/api/conductor/auth/providers`；按 Google、GitHub、自定义 OIDC 顺序显示已启用项 |
+| Continue with Google / GitHub / {display name} | 动作：POST `/api/conductor/auth/{provider}/start`，请求带经过检查的 `next`；成功后当前标签打开返回的授权地址 |
+| 提供方按钮请求中 | 状态：整组按钮禁用并设置 `aria-busy=true`；普通失败恢复按钮并显示错误；429 显示剩余秒数，计时结束后恢复 |
+| 提供方清单加载失败 | 状态：显示 “Sign-in options could not be loaded.” 与 Retry；密码表单仍可用 |
+| Retry | 动作：重新 GET `/api/conductor/auth/providers`；请求期间禁用 |
+| Google 回调 | 路径：GET `/api/conductor/auth/google/callback`；成功后进入已保存的站内返回地址 |
+| GitHub 回调 | 路径：GET `/api/conductor/auth/github/callback`；成功后进入已保存的站内返回地址 |
+| 自定义 OIDC 回调 | 路径：GET `/api/conductor/auth/oidc/callback`；成功后进入已保存的站内返回地址 |
+| 回调取消或失败 | 页面：303 回 `/login?error=…&next=…`；固定英文提示由 `aria-live` 播报，用户可改用密码或再次选择提供方 |
 | Email / Password 输入框 | 状态：Email 已填 / Password 圆点遮罩；错误时 `err` 描边 + 字段下方 `code · message`（401 密码错误、429 显示 `Retry-After` 剩余秒数） |
-| Sign in 按钮 | 动作：POST /api/conductor/login；成功设置会话 Cookie 并进 S4.3；429 期间按钮禁用 |
+| Sign in 按钮 | 动作：POST `/api/conductor/login`；成功设置会话 Cookie 并进入 `next`；429 期间按钮禁用 |
 | Create account（右上与卡底链接） | 页面：S4.2 注册 |
 | 卡下说明文 | 状态：会话固定 7 天过期，过期后重新登录签发新会话 |
+
+登录与注册只接受 `/services` 或 `/activate?code=<8 位有效 user_code>` 作为 `next`。无值、
+站外地址、其他本站地址或附加参数都改为 `/services`。登录与注册互链保留这个经过检查的值；
+从设备确认入口登录成功后回到原设备确认页，仍须由用户点击批准。
 
 ### S4.2 注册（/register）
 
@@ -314,6 +332,7 @@ podium 侧生成，只带 `user_code`（`device_code` 不出本机）。页面�
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-26 | 更新 S4 首页与 S4.1 登录规范：首页改为 paper 产品页，登记 Product、Templates、Task flow、Download、两个安装包链接及六个平台目录；登录页登记 Google、GitHub、自定义 OIDC 的清单、发起、回调、错误、Retry 和 `next` 返回规则。注册、服务列表与设备授权确认继续使用原有规格 | work item 302 第二版首页与外部登录设计 |
 | 2026-11-23 | 审查返工（第四轮）：**画板与定稿图完成对齐**。penpot-backend 连接池被泄漏连接占满（57/60 active，数据库侧全部空闲）导致服务整段不可用，经授权重启后恢复；bot 账号（archerclaw）经 PushLab 统一登录进入 Conductor — iPhone 文件并接通 MCP 插件。四处画板改动落库：① 06 · Conductor site 新建「S4.4 / Device authorization」画板（9120,0，1440×900，内容与定稿图一致；旧登记 ID `370e516b-…fc7b52e80569` 实为 S4.1 内 nav link 形状，画板表已改为新 ID `d0445282-5e97-80a7-8008-fd2e6a5a696a`）；② ST1 画板重建为五态（1940×400，五组菜单与 `connection_status` 对应关系不变）；③ N2 画板 Sign out 说明文改为 revokes 口径；④ S4 系六张画板顶栏 logo 换为简化矢量 chip，S4.3.1 空状态 logo 同步替换。导出图无需变化（与既有定稿图一致），三份 README 的「待同步」注记已翻转为已同步 | work item 288 任务 A 代码审查结论（第四轮）+ penpot-backend 诊断与用户授权记录 |
 | 2026-11-23 | 审查返工（第三轮）：S4.4 定稿图按干净源重出并通过走查（logo 与字标不再重叠、Access 授权范围两行说明可见、Authorize device 主按钮与 Cancel 均可读）。**画板同步仍被 Penpot 服务端故障阻塞**：自建实例 `get-profile` 接口对所有会话一律 30 秒超时后返回 500，OIDC 登录入口同样 500，登录页与插件页均无法加载，MCP 配对无法建立；需运维侧恢复 Penpot 服务后按已登记的画板清单与导出图 1:1 重建（S4.4、stand 五态、N2 说明文、网站 logo） | work item 288 任务 A 代码审查结论（第三轮）+ penpot.impush.cc 实例健康检查 |
 | 2026-11-23 | 审查返工（第二轮）：补 stand 五态口径（新增「远程开启 · 未登录」，账号行 `Conductor: Sign-in required`，对应本机接口 `login_required`）；iOS 账号页 Sign out 说明改为「撤销当前令牌并移除本机远程服务记录」（§6 口径）；新增「S4.4 设备授权确认」页面清单行、控件去向表与规格条目（设备名取数已定案：确认页专用只读查询 `GET /api/conductor/device-codes/{user_code}`，已写入设计方案 §6，见设计文档修订）。**画板改稿与导出图重出待 Penpot 配对恢复**：S4.4 画板未建、stand 画板仍为三态、N2 说明文未改、网站 logo 尺寸未修，均已在上表与各 README 登记「待补」 | work item 288 任务 A 代码审查结论（两轮） |

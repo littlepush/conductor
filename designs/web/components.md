@@ -439,17 +439,33 @@ SEND，空闲有草稿为 SEND，执行中空草稿为 STOP，执行中有草稿
   [Messages drawer](screens/S2.11.5-visual-narrow-messages.png)、
   [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png)。
 
-## Conductor 网站组件（S4，work item 288）
+## Conductor 网站组件（S4，work items 288、302）
 
-S4 四个页面（首页 / 登录 / 注册 / 服务列表）不新增独立组件定稿图，全部复用既有控件
-与形态（同 S3.9 Debug 页的处理）；颜色、字体、圆角、间距均取自 design-tokens.md，
-没有新增值。页面私有形态的构成与尺寸在 [design-spec.md](design-spec.md)
-「S4 conductor 网站」中逐条定义：
+S4 页面不新增独立组件定稿图。颜色、字体、圆角、间距均取自 `design-tokens.md`，
+没有新增变量。首页和登录页的页面专用组成与尺寸在 [design-spec.md](design-spec.md)
+「S4 conductor 网站」中定义：
 
-- **Site header（网站顶栏）**：logo mark（accent 单色 18 chip）+ CONDUCTOR 字标 +
-  右侧动作区；所有 S4 页面同规格。
-- **Auth card（认证卡）**：登录 / 注册共用的 400 宽卡片（标题、Email、Password、
-  通栏提交按钮、卡底链接）；字段行复用「设置类表单行」的 Input 与 Field 规格。
+- **Site header（网站顶栏）**：首页与登录页使用 40px 标志、CONDUCTOR 字标和 82 高顶栏；
+  首页中部含四个定位链接，右端含 Sign in 与 Get Conductor。其他 S4 页面继续使用
+  18px logo mark 与 50 高顶栏。
+- **Product shot（产品图）**：首页分别使用模板编辑与已完成任务的定稿截图。图片随容器
+  等比缩放，r8，使用 paper 文字色混合出的轻阴影；替代图不得改成只含文字的说明卡。
+- **Download item（下载项）**：六项共享同一网格。可下载项是链接并在右上显示 accent 箭头；
+  未提供安装包的项是普通容器，没有 hover、焦点和箭头。
+- **Auth card（认证卡）**：登录与注册均为 400 宽。登录卡使用 paper、44 高输入和提交按钮，
+  并可加入提供方按钮组；注册卡继续使用 terminal 与原有 34 高控件。
+- **External provider button（第三方登录按钮）**：通栏、至少 44 高、r4，三列为 30px 标记、
+  居中文字、30px 箭头。默认 `bg-elevated` + `border-strong`；hover 改为 `accent` 描边；
+  键盘焦点为 2px `accent` 外框，外移 2px；请求中与 429 等待时整组 `disabled`，透明度
+  0.55。标记是 22px 圆形 `bg-inset`；Google 显示 G、GitHub 显示 GH、自定义 OIDC
+  显示 SSO。自定义名称使用纯文本，可换行。
+- **External provider states（第三方登录状态）**：零项时按钮组与 “or” 同时隐藏；单项和三项
+  按钮间距为 10；清单加载失败时用 `err-soft` 底、`err` 描边的 r4 信息框显示错误与 Retry，
+  密码表单不禁用。普通发起错误和回调错误使用 `err` 文字，位于按钮组下方。Retry 是
+  `accent` 文字按钮，hover 加下划线，键盘焦点与提供方按钮相同。所有状态消息通过
+  `aria-live=polite` 播报。
+- **Auth divider（认证分隔线）**：仅在至少一个提供方可用时显示。左右各一条
+  `border-subtle` 细线，中间为 11px `text-dim` 的 “or”。
 - **Service row（服务行）**：名称 / 状态点 / 上次连接 / Open Web / 删除图标一行，
   在线与离线两态、空值占位与禁用按钮形态见 design-spec「S4 conductor 网站」。
 - **空状态（S4.3.1）**：logo mark + 标题 + 两行引导，无独立组件画板。

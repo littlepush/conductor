@@ -367,11 +367,18 @@ S2.11 系列不新增颜色、字体、圆角或常用间距。Visual 在全部�
 2. 栏覆盖层必须盖住内容区内部所有元素（≤ 20），保证悬停展宽时面板完整可见。
 3. 移动端页面（mobile/）内部的层级独立取值，不使用本表。
 
-## 七、S4 conductor 网站的取值约定（work item 288）
+## 七、S4 conductor 网站的取值约定（work items 288、302）
 
-S4 系列页面是 conductor 服务端直接提供的网站（首页 / 登录 / 注册 / 服务列表 /
-设备授权确认），与 musical 控制台是两个产品面，但**不新增任何变量**：颜色固定取
-「一、1」terminal 皮肤的 16 个取值（网站不提供换肤入口），字体、字阶、圆角、间距
-直接复用本文件对应值。页面规格见 design-spec.md「S4 conductor 网站」，控件去向见
-navigation.md「S4 conductor 网站」，复用控件清单与定稿图索引见 README.md
-「Conductor 网站（S4 系列）」。
+S4 系列页面由 conductor 服务端直接提供，不提供换肤入口，也不新增设计变量。首页 S4
+与登录页 S4.1 固定使用「一、1」paper 的 16 个颜色变量；首页能力横条按定稿图在自身范围内
+使用 terminal 的 `bg-base`、`border-strong`、`text-primary`、`text-secondary` 与
+`accent`。注册、服务列表和设备授权确认等其他 S4 页面继续使用 terminal，不随首页与
+登录页改变。
+
+首页与登录页继续复用本文件的字体、字阶、圆角和间距。首页主标题使用 Inter 600；步骤编号、
+图注和提供方标记使用 JetBrains Mono。登录页标题与提供方按钮文字使用 Inter，数据输入使用
+JetBrains Mono。定稿图明确标出的 82px 顶栏、40px 首页标志、61px 首页主标题、430px
+首屏文字列、70px 列间距、400px 登录卡、44px 登录控件和 22px 提供方标记属于页面数值，
+来源写在 `design-spec.md` 对应条目中。页面规格见 `design-spec.md`「S4 conductor 网站」，
+控件去向见 `navigation.md`「S4 conductor 网站」，组件状态与定稿图索引分别见
+`components.md`「Conductor 网站组件」和 `README.md`「Conductor 网站（S4 系列）」。
