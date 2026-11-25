@@ -173,6 +173,7 @@ final class PadShellMetricsTests: XCTestCase {
 
     func testFileDrawerWidthCapsAt720AndKeepsLeftRailReachable() {
         XCTAssertEqual(PadShellMetrics.fileDrawerWidth(shellWidth: 1400), 720)
+        XCTAssertEqual(PadShellMetrics.fileDrawerTreeWidth, 200)
         // 740 pt shell: 740 - 52 = 688 pt drawer.
         XCTAssertEqual(PadShellMetrics.fileDrawerWidth(shellWidth: 740), 688)
         XCTAssertEqual(PadShellMetrics.fileDrawerWidth(shellWidth: 40), 0)

@@ -12,6 +12,33 @@ final class FileContentModelTests: XCTestCase {
         XCTAssertEqual(source.lines, ["first", "", "third", ""])
     }
 
+    func testMarkdownParserPreservesBlockStructure() {
+        let source = """
+        # Release notes
+
+        First line
+        continues here.
+
+        1. Prepare
+        - Verify
+
+        ```swift
+        let ready = true
+        ```
+        """
+
+        XCTAssertEqual(
+            CampusMarkdownParser.parse(source),
+            [
+                .heading(level: 1, text: "Release notes"),
+                .paragraph("First line continues here."),
+                .listItem(marker: "1.", text: "Prepare"),
+                .listItem(marker: "•", text: "Verify"),
+                .code("let ready = true"),
+            ]
+        )
+    }
+
     override func setUpWithError() throws {
         MockURLProtocol.reset()
     }

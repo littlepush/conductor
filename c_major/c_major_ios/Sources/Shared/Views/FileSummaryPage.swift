@@ -152,17 +152,8 @@ struct MarkdownPreviewView: View {
 
     var body: some View {
         ScrollView {
-            Group {
-                if let rendered = try? AttributedString(markdown: text) {
-                    Text(rendered)
-                } else {
-                    Text(text)
-                        .font(.system(.footnote, design: .monospaced))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-            .padding()
+            CampusMarkdownView(text: text)
+                .padding()
         }
         .environment(\.openURL, OpenURLAction { url in
             if FileTargets.filePathFromHref(url.absoluteString) != nil {
@@ -171,5 +162,148 @@ struct MarkdownPreviewView: View {
             }
             return .systemAction
         })
+    }
+}
+
+/// Renders the block structure that SwiftUI's single Markdown `Text` drops:
+/// headings, paragraphs, lists and code blocks keep separate lines while
+/// inline emphasis and links still use Foundation's Markdown parser.
+struct CampusMarkdownView: View {
+    let text: String
+
+    private var blocks: [CampusMarkdownBlock] {
+        CampusMarkdownParser.parse(text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: CampusMarkdownBlock) -> some View {
+        switch block {
+        case .heading(let level, let content):
+            inlineText(content)
+                .font(headingFont(level))
+        case .paragraph(let content):
+            inlineText(content)
+                .font(.body)
+        case .listItem(let marker, let content):
+            HStack(alignment: .top, spacing: 8) {
+                Text(marker)
+                    .font(.body.monospaced())
+                inlineText(content)
+                    .font(.body)
+            }
+        case .code(let content):
+            Text(content)
+                .font(.system(.footnote, design: .monospaced))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func inlineText(_ content: String) -> Text {
+        if let rendered = try? AttributedString(markdown: content) {
+            return Text(rendered)
+        }
+        return Text(content)
+    }
+
+    private func headingFont(_ level: Int) -> Font {
+        switch level {
+        case 1: return .title2.weight(.semibold)
+        case 2: return .headline.weight(.semibold)
+        default: return .subheadline.weight(.semibold)
+        }
+    }
+}
+
+enum CampusMarkdownBlock: Equatable {
+    case heading(level: Int, text: String)
+    case paragraph(String)
+    case listItem(marker: String, text: String)
+    case code(String)
+}
+
+enum CampusMarkdownParser {
+    static func parse(_ source: String) -> [CampusMarkdownBlock] {
+        var blocks: [CampusMarkdownBlock] = []
+        var paragraph: [String] = []
+        var code: [String] = []
+        var readingCode = false
+
+        func flushParagraph() {
+            guard !paragraph.isEmpty else { return }
+            blocks.append(.paragraph(paragraph.joined(separator: " ")))
+            paragraph.removeAll()
+        }
+
+        func flushCode() {
+            guard !code.isEmpty else { return }
+            blocks.append(.code(code.joined(separator: "\n")))
+            code.removeAll()
+        }
+
+        for rawLine in source.components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if readingCode {
+                    flushCode()
+                } else {
+                    flushParagraph()
+                }
+                readingCode.toggle()
+                continue
+            }
+            if readingCode {
+                code.append(rawLine)
+                continue
+            }
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+            if let heading = heading(from: trimmed) {
+                flushParagraph()
+                blocks.append(.heading(level: heading.level, text: heading.text))
+                continue
+            }
+            if let item = listItem(from: trimmed) {
+                flushParagraph()
+                blocks.append(.listItem(marker: item.marker, text: item.text))
+                continue
+            }
+            paragraph.append(trimmed)
+        }
+        flushParagraph()
+        flushCode()
+        return blocks
+    }
+
+    private static func heading(from line: String) -> (level: Int, text: String)? {
+        let prefix = line.prefix(while: { $0 == "#" })
+        guard 1...6 ~= prefix.count else { return nil }
+        let remainder = line.dropFirst(prefix.count)
+        guard remainder.first == " " else { return nil }
+        return (prefix.count, String(remainder.dropFirst()))
+    }
+
+    private static func listItem(from line: String) -> (marker: String, text: String)? {
+        if line.hasPrefix("- ") || line.hasPrefix("* ") {
+            return ("•", String(line.dropFirst(2)))
+        }
+        let digits = line.prefix(while: \.isNumber)
+        guard !digits.isEmpty else { return nil }
+        let suffix = line.dropFirst(digits.count)
+        guard suffix.hasPrefix(". ") else { return nil }
+        return ("\(digits).", String(suffix.dropFirst(2)))
     }
 }

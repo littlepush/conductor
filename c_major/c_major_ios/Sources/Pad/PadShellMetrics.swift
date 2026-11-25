@@ -17,6 +17,8 @@ enum PadShellMetrics {
     static let barAnimationDuration: TimeInterval = 0.18
     /// The file drawer's width (web S2.6); capped by the shell width.
     static let fileDrawerWidth: CGFloat = 720
+    /// The Campus file drawer reserves 200 pt for the tree.
+    static let fileDrawerTreeWidth: CGFloat = 200
     /// The bottom terminal panel's height (web S2.12).
     static let terminalPanelHeight: CGFloat = 280
     /// The settings left navigation's width (web S3).

@@ -23,8 +23,42 @@ struct CMajorApp: App {
             // devices — and the iPad's narrow-window fallback — share one
             // web page set (design §4.4).
             .overlay {
-                WebOverlayView(store: services.webPages)
+                WebOverlayHost(services: services)
             }
         }
+    }
+}
+
+/// Supplies the window-level web reader with the active server's palette.
+/// The phone and iPad roots set their palette inside their own subtrees, so
+/// a sibling overlay cannot inherit it directly.
+private struct WebOverlayHost: View {
+    @ObservedObject private var manager: ConnectionManager
+    @ObservedObject private var preferences: PadPreferencesStore
+    @ObservedObject private var appearanceModel: AppearanceModel
+    let store: WebPageStore
+
+    init(services: AppServices) {
+        _manager = ObservedObject(wrappedValue: services.manager)
+        _preferences = ObservedObject(wrappedValue: services.padPreferences)
+        _appearanceModel = ObservedObject(wrappedValue: services.appearanceModel)
+        store = services.webPages
+    }
+
+    var body: some View {
+        WebOverlayView(store: store)
+            .environment(\.skinPalette, palette)
+            .preferredColorScheme(palette.preferredColorScheme)
+            .tint(palette.color(.accent))
+    }
+
+    private var palette: SkinPalette {
+        if manager.servers.isEmpty {
+            return SkinPalette(.silver)
+        }
+        return preferences.palette(
+            for: manager.activeServer?.id,
+            customSkins: appearanceModel.skins
+        )
     }
 }

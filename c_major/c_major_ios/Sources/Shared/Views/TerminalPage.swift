@@ -31,6 +31,16 @@ struct TerminalPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !isPad {
+                Text("Terminal")
+                    .font(.title3.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 2)
+            }
+            if !isPad, let tab = workspace.selectedTab {
+                TerminalIdentityBar(tab: tab)
+            }
             terminalTabs
             if let tab = workspace.selectedTab {
                 TerminalSessionView(server: server, tab: tab)
@@ -44,7 +54,7 @@ struct TerminalPage: View {
                 }
             }
         }
-        .navigationTitle("Terminal")
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .task {
             workspace.openInitialTerminal()
@@ -59,7 +69,7 @@ struct TerminalPage: View {
             Image(systemName: "terminal")
                 .font(.caption.weight(.semibold))
             Text(server.displayName)
-                .font(.subheadline.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(1)
             ForEach(workspace.tabs) { tab in
                 Button {
@@ -84,6 +94,9 @@ struct TerminalPage: View {
             }
             .accessibilityLabel("Open another terminal")
             Spacer()
+            if isPad, let tab = workspace.selectedTab {
+                TerminalPIDLabel(tab: tab)
+            }
             if let selectedID = workspace.selectedID {
                 Button {
                     if let onClose {
@@ -100,6 +113,54 @@ struct TerminalPage: View {
         }
         .padding(.horizontal, 12)
         .background(palette.color(.bgPanel))
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+}
+
+private struct TerminalIdentityBar: View {
+    @ObservedObject var tab: TerminalWorkspaceModel.Tab
+    @Environment(\.skinPalette) private var palette
+
+    init(tab: TerminalWorkspaceModel.Tab) {
+        self.tab = tab
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("local")
+            Text("/")
+            TerminalPIDLabel(tab: tab)
+            Spacer()
+        }
+        .font(.caption2.monospaced())
+        .foregroundStyle(palette.color(.textSecondary))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background(palette.color(.bgPanel))
+    }
+}
+
+private struct TerminalPIDLabel: View {
+    @ObservedObject var tab: TerminalWorkspaceModel.Tab
+    @ObservedObject private var model: TerminalModel
+
+    init(tab: TerminalWorkspaceModel.Tab) {
+        self.tab = tab
+        _model = ObservedObject(wrappedValue: tab.model)
+    }
+
+    var body: some View {
+        Group {
+            if case .live(let pid) = model.phase, let pid {
+                Text("PTY \(pid)")
+            } else {
+                Text("PTY —")
+            }
+        }
+        .font(.caption2.monospaced())
     }
 }
 
@@ -191,7 +252,6 @@ private struct TerminalSessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            identityBar
             switch model.phase {
             case .connecting:
                 VStack(spacing: 10) {
@@ -203,19 +263,35 @@ private struct TerminalSessionView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed, .ended, .live:
                 TerminalOutputView(
-                    attributed: model.attributedOutput,
-                    revision: model.outputRevision,
+                    attributed: displayedOutput,
+                    revision: displayedRevision,
                     truncationOffset: model.truncationOffset,
                     onGridChange: { cols, rows in
                         model.resize(cols: cols, rows: rows)
                     }
                 )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if isLive { inputFocused = true }
+                }
                 .overlay(alignment: .bottom) {
-                    if !isLive { reopenOverlay }
+                    if !isLive {
+                        reopenOverlay
+                    } else if let error = model.sendError {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(palette.color(.err))
+                            .lineLimit(2)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.color(.bgPanel))
+                    }
                 }
                 if isLive {
-                    inputBar
-                    terminalKeys
+                    hiddenInput
+                    if !isPad, !inputFocused {
+                        terminalKeys
+                    }
                 }
             }
         }
@@ -226,22 +302,8 @@ private struct TerminalSessionView: View {
         return false
     }
 
-    private var identityBar: some View {
-        HStack(spacing: 10) {
-            Text("local")
-            Text("/")
-            if case .live(let pid) = model.phase, let pid {
-                Text("PTY \(pid)")
-            } else {
-                Text("PTY —")
-            }
-            Spacer()
-        }
-        .font(.caption2.monospaced())
-        .foregroundStyle(palette.color(.textSecondary))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(palette.color(.bgPanel))
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
     }
 
     private var reopenOverlay: some View {
@@ -268,42 +330,39 @@ private struct TerminalSessionView: View {
         .padding(12)
     }
 
-    private var inputBar: some View {
-        VStack(spacing: 6) {
-            if let error = model.sendError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(palette.color(.err))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 8) {
-                TextField("Command", text: $tab.inputText)
-                    .textFieldStyle(.plain)
-                    .font(.system(.footnote, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .focused($inputFocused)
-                    .submitLabel(.send)
-                    .onSubmit {
-                        submit()
-                    }
-                Button {
-                    submit()
-                } label: {
-                    Image(systemName: "return")
-                        .frame(
-                            width: TerminalControlLayout.minimumTouchSize,
-                            height: TerminalControlLayout.minimumTouchSize
-                        )
-                }
-                .disabled(tab.inputText.isEmpty || sending)
-                .accessibilityLabel("Send the command")
-            }
+    private var hiddenInput: some View {
+        TextField("Terminal command", text: $tab.inputText)
+            .textFieldStyle(.plain)
+            .font(.system(.footnote, design: .monospaced))
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+            .focused($inputFocused)
+            .submitLabel(.send)
+            .onSubmit { submit() }
+            .frame(height: 1)
+            .opacity(0.01)
+            .accessibilityLabel("Terminal command")
+    }
+
+    private var displayedOutput: NSAttributedString {
+        let output = NSMutableAttributedString(attributedString: model.attributedOutput)
+        guard isLive else { return output }
+        let font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        if !tab.inputText.isEmpty {
+            output.append(NSAttributedString(
+                string: tab.inputText,
+                attributes: [.font: font, .foregroundColor: UIColor.label]
+            ))
         }
-        .padding(.horizontal)
-        .padding(.vertical, 10)
-        .background(palette.color(.bgPanel))
+        output.append(NSAttributedString(
+            string: "▌",
+            attributes: [.font: font, .foregroundColor: UIColor(palette.color(.accent))]
+        ))
+        return output
+    }
+
+    private var displayedRevision: Int {
+        model.outputRevision &* 31 &+ tab.inputText.hashValue
     }
 
     private var terminalKeys: some View {

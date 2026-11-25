@@ -108,7 +108,7 @@ struct PadFileDrawer: View {
                 }
             )
         }
-        .frame(width: 260)
+        .frame(width: PadShellMetrics.fileDrawerTreeWidth)
     }
 
     /// The content pane: the same page the iPhone pushes, with the tree

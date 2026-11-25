@@ -35,7 +35,6 @@ struct FileContentView: View {
     /// reaches the body. The model instance survives view re-creations of
     /// this identity; a changed target goes through `reconfigure`.
     @StateObject private var model: FileContentModel
-    @State private var showingTree = false
     @State private var showingShare = false
 
     @Environment(\.skinPalette) private var palette
@@ -67,6 +66,13 @@ struct FileContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if usesPushedLayout {
+                Text(model.request.displayName)
+                    .font(.title3.monospaced().weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
+            }
             if !model.isDirectoryTarget, usesPushedLayout {
                 Text(model.request.displayDirectory)
                     .font(.caption2.monospaced())
@@ -84,24 +90,9 @@ struct FileContentView: View {
             }
             content
         }
-        .navigationTitle(model.request.displayName)
+        .navigationTitle(usesPushedLayout ? "" : model.request.displayName)
         .navigationBarTitleDisplayModeOnPhone(.inline)
         .toolbar {
-            if browseButtonStyle == .push {
-                ToolbarItem(placement: .topBarTrailing) {
-                    // The tree is its own pushed page (design: the tree never
-                    // shares the screen with the content). Attachments have no
-                    // directory to browse.
-                    if !model.isAttachment {
-                        Button {
-                            showingTree = true
-                        } label: {
-                            Image(systemName: "folder")
-                        }
-                        .accessibilityLabel("Browse files")
-                    }
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     startDownload()
@@ -120,17 +111,6 @@ struct FileContentView: View {
             model.reconfigure(to: request, newDiffText: diffText)
             await model.load()
         }
-        .modifier(TreeDestinationModifier(
-            showingTree: $showingTree,
-            enabled: browseButtonStyle == .push,
-            client: client,
-            request: model.request,
-            onSelect: { picked in
-                // Back to this page with the new file replacing the old.
-                showingTree = false
-                switchTo(picked, diffText: nil)
-            }
-        ))
         .sheet(isPresented: $showingShare) {
             if case .finished(let url) = download.phase {
                 ShareSheet(items: [url]) {
@@ -396,7 +376,6 @@ struct FileContentView: View {
         download.start(request: request, fallbackName: model.request.displayName)
     }
 }
-
 /// Monospaced source with a stable line-number column. The text scrolls in
 /// both directions as one unit, so numbers and source never drift apart.
 struct NumberedSourceView: View {
@@ -405,22 +384,28 @@ struct NumberedSourceView: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        ScrollView([.horizontal, .vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    HStack(alignment: .top, spacing: 12) {
-                        Text("\(index + 1)")
-                            .foregroundStyle(palette.color(.textDim))
-                            .frame(minWidth: numberWidth, alignment: .trailing)
-                        Text(line.isEmpty ? " " : line)
-                            .foregroundStyle(palette.color(.textPrimary))
-                            .textSelection(.enabled)
+        GeometryReader { geometry in
+            ScrollView([.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        HStack(alignment: .top, spacing: 12) {
+                            Text("\(index + 1)")
+                                .foregroundStyle(palette.color(.textDim))
+                                .frame(minWidth: numberWidth, alignment: .trailing)
+                            Text(line.isEmpty ? " " : line)
+                                .foregroundStyle(palette.color(.textPrimary))
+                                .textSelection(.enabled)
+                        }
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .frame(minHeight: 26, alignment: .leading)
                     }
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
-                    .frame(minHeight: 26, alignment: .leading)
                 }
+                .frame(
+                    minWidth: max(0, geometry.size.width - 32),
+                    alignment: .leading
+                )
+                .padding(16)
             }
-            .padding(16)
         }
         .background(palette.color(.bgInset), in: RoundedRectangle(cornerRadius: 8))
         .padding(.horizontal, 16)
@@ -433,30 +418,5 @@ struct NumberedSourceView: View {
 
     private var numberWidth: CGFloat {
         CGFloat(max(2, String(lines.count).count) * 8)
-    }
-}
-
-/// The pushed page's tree destination, attached only when the content page
-/// owns the browse button. The drawer variant hides both, because its tree
-/// sits beside the content on the same screen (design §3.3).
-private struct TreeDestinationModifier: ViewModifier {
-    @Binding var showingTree: Bool
-    let enabled: Bool
-    let client: PodiumClient
-    let request: FileRequest
-    let onSelect: (FileRequest) -> Void
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.navigationDestination(isPresented: $showingTree) {
-                FileTreePage(
-                    repository: SessionRepository(client: client),
-                    request: request,
-                    onSelect: onSelect
-                )
-            }
-        } else {
-            content
-        }
     }
 }

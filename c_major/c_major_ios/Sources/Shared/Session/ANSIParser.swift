@@ -318,5 +318,5 @@ enum ANSIAttributed {
 
     /// The reversed-video fallback when no background was set: the output
     /// surface's own color.
-    static let defaultSurface = UIColor(white: 0.07, alpha: 1)
+    static let defaultSurface = UIColor.systemBackground
 }

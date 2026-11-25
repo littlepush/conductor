@@ -127,6 +127,7 @@ struct WebPageContainer: View {
     let showsExpandAction: Bool
 
     @State private var showingSwitcher = false
+    @Environment(\.skinPalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
@@ -145,7 +146,7 @@ struct WebPageContainer: View {
         }
         // The background must reach into the safe-area insets, or the
         // underlying app's bars peek out above and below the container.
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .background(palette.color(.contentBackground).ignoresSafeArea())
         .sheet(isPresented: $showingSwitcher) {
             WebPageSwitcherSheet(store: store, currentPageID: page.id)
         }
@@ -158,7 +159,7 @@ struct WebPageContainer: View {
             } label: {
                 Image(systemName: "xmark")
                     .frame(width: 44, height: 44)
-                    .background(.thinMaterial, in: Circle())
+                    .background(palette.color(.selectedBackground), in: Circle())
             }
             .accessibilityLabel("Close the page")
 
@@ -200,7 +201,7 @@ struct WebPageContainer: View {
             .accessibilityLabel("Collapse the page to a floating button")
         }
         .padding(.horizontal, 8)
-        .background(.regularMaterial)
+        .background(palette.color(.bgPanel))
     }
 
     private var bottomBar: some View {
@@ -230,7 +231,7 @@ struct WebPageContainer: View {
             .accessibilityLabel("Reload the page")
         }
         .padding(.horizontal, 8)
-        .background(.regularMaterial)
+        .background(palette.color(.bgPanel))
     }
 
     private func errorView(_ message: String) -> some View {

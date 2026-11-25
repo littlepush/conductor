@@ -308,5 +308,5 @@ final class TerminalModel: ObservableObject {
         return input
     }
 
-    static let defaultOutputColor = UIColor(white: 0.82, alpha: 1)
+    static let defaultOutputColor = UIColor.label
 }

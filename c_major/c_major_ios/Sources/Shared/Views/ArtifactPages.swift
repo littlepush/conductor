@@ -13,30 +13,48 @@ struct ArtifactsPage: View {
     let artifacts: [ArtifactItem]
     let jobStatus: (String) -> String?
     var showsCloseButton = false
+    var onOpenArtifact: ((String) -> Void)? = nil
 
     @Environment(\.skinPalette) private var palette
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedArtifactName: String?
 
     var body: some View {
-        List {
-            if artifacts.isEmpty {
-                Text("This turn has no artifacts yet. Template steps publish their named results here.")
-                    .font(.footnote)
-                    .foregroundStyle(palette.color(.textSecondary))
-            } else {
-                Section {
-                    ForEach(artifacts) { artifact in
-                        row(artifact)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if isPad {
+                    Text("\(server.displayName)  /  Turn \(displayTurnNumber)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(palette.color(.textSecondary))
+                }
+                Text("Artifacts")
+                    .font(.title3.weight(.semibold))
+            }
+            .padding(.horizontal, isPad ? 26 : 16)
+            .padding(.top, isPad ? 12 : 0)
+            .padding(.bottom, 24)
+
+            List {
+                if artifacts.isEmpty {
+                    Text("This turn has no artifacts yet. Template steps publish their named results here.")
+                        .font(.footnote)
+                        .foregroundStyle(palette.color(.textSecondary))
+                } else {
+                    Section {
+                        ForEach(artifacts) { artifact in
+                            row(artifact)
+                        }
+                    } header: {
+                        Text("Turn \(displayTurnNumber)")
+                            .font(.caption)
                     }
-                } header: {
-                    Text("Turn \(displayTurnNumber)")
-                        .font(.caption)
                 }
             }
+            .listStyle(.plain)
         }
-        .listStyle(.plain)
-        .navigationTitle("Artifacts")
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar(isPad ? .hidden : .visible, for: .navigationBar)
         .toolbar {
             if showsCloseButton {
                 ToolbarItem(placement: .cancellationAction) {
@@ -47,44 +65,61 @@ struct ArtifactsPage: View {
                 }
             }
         }
-    }
-
-    private func row(_ artifact: ArtifactItem) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "cylinder")
-                .foregroundStyle(palette.color(.textSecondary))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(artifact.name)
-                    .font(.subheadline.weight(.semibold))
-                HStack(spacing: 6) {
-                    Text(artifact.jobID)
-                        .font(.caption)
-                        .foregroundStyle(palette.color(.textSecondary))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if jobStatus(artifact.jobID) == "running" || artifact.previewText == nil {
-                        Text("Pending")
-                            .font(.caption)
-                            .foregroundStyle(palette.color(.warn))
-                    }
-                }
-            }
-            Spacer()
-            NavigationLink {
+        .navigationDestination(isPresented: Binding(
+            get: { onOpenArtifact == nil && selectedArtifactName != nil },
+            set: { if !$0 { selectedArtifactName = nil } }
+        )) {
+            if let name = selectedArtifactName {
                 ArtifactPreviewPage(
                     server: server,
                     credential: credential,
                     sessionID: sessionID,
                     turnID: turnID,
-                    name: artifact.name
+                    name: name
                 )
-            } label: {
+            }
+        }
+    }
+
+    private func row(_ artifact: ArtifactItem) -> some View {
+        Button {
+            if let onOpenArtifact {
+                onOpenArtifact(artifact.name)
+            } else {
+                selectedArtifactName = artifact.name
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "cylinder")
+                    .foregroundStyle(palette.color(.textSecondary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(artifact.name)
+                        .font(.subheadline.monospaced().weight(.semibold))
+                    HStack(spacing: 6) {
+                        Text(artifact.jobID)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(palette.color(.textSecondary))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if jobStatus(artifact.jobID) == "running" || artifact.previewText == nil {
+                            Text("Pending")
+                                .font(.caption)
+                                .foregroundStyle(palette.color(.warn))
+                        }
+                    }
+                }
+                Spacer()
                 Image(systemName: "eye")
                     .font(.subheadline)
                     .foregroundStyle(palette.color(.textSecondary))
             }
-            .accessibilityLabel("Preview \(artifact.name)")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Preview \(artifact.name)")
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
     }
 
     /// The turn's position label ("Turn 02") when the id ends in a number;
@@ -94,7 +129,6 @@ struct ArtifactsPage: View {
         return digits.allSatisfy(\.isNumber) ? String(digits) : turnID
     }
 }
-
 /// One artifact's preview (design plates 57/58): the name header with the
 /// turn/job line, the content (markdown rendered, otherwise verbatim), and
 /// the update-mode / consume facts. No download, no share, no diff — the
@@ -146,9 +180,23 @@ struct ArtifactPreviewPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Label("Artifact", systemImage: "cylinder")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.color(.accent))
+                if !isPad {
+                    Text("Artifact preview")
+                        .font(.title3.weight(.semibold))
+                        .padding(.bottom, 12)
+                }
+                HStack {
+                    Label("Artifact", systemImage: "cylinder")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.color(.accent))
+                    Spacer()
+                    if isPad, showsCloseButton {
+                        Button(action: dismiss.callAsFunction) {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Close artifact preview")
+                    }
+                }
                 Text(name)
                     .font(.title2.monospaced().weight(.semibold))
                     .textSelection(.enabled)
@@ -167,10 +215,11 @@ struct ArtifactPreviewPage: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
-        .navigationTitle("Artifact preview")
+        .navigationTitle("")
         .navigationBarTitleDisplayModeOnPhone(.inline)
+        .toolbar(isPad ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            if showsCloseButton {
+            if showsCloseButton, !isPad {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(action: dismiss.callAsFunction) {
                         Image(systemName: "xmark")
@@ -180,6 +229,10 @@ struct ArtifactPreviewPage: View {
             }
         }
         .task { await load() }
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
     }
 
     @ViewBuilder
@@ -222,7 +275,7 @@ struct ArtifactPreviewPage: View {
                 if let text = artifact.previewText {
                     Group {
                         if artifact.rendersAsMarkdown {
-                            MarkdownTextBlock(text: text)
+                            CampusMarkdownView(text: text)
                         } else {
                             Text(text)
                                 .font(.system(.footnote, design: .monospaced))
@@ -289,22 +342,5 @@ struct ArtifactPreviewPage: View {
         } catch {
             phase = .failed((error as? LocalizedError)?.errorDescription ?? "Reading the artifact failed.")
         }
-    }
-}
-
-/// Markdown rendered inline inside the preview page (no nested scroll
-/// container — the page owns the one scroll).
-struct MarkdownTextBlock: View {
-    let text: String
-
-    var body: some View {
-        Group {
-            if let rendered = try? AttributedString(markdown: text) {
-                Text(rendered)
-            } else {
-                Text(text)
-            }
-        }
-        .textSelection(.enabled)
     }
 }

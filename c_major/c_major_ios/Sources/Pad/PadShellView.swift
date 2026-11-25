@@ -26,18 +26,19 @@ struct PadShellView: View {
     @State private var showingNewSession = false
     @State private var showingSessionHistory = false
     @State private var showingServersSheet = false
-    /// The artifact page the console routed to the shell (nil = none).
+    /// The artifact preview the console routed to a modal page.
     @State private var artifactSheet: ArtifactSheet?
+    /// The artifact list replaces the center and inspector while the session
+    /// list stays visible, matching the Campus workspace.
+    @State private var artifactWorkspaceTurnID: String?
 
     /// The artifact previews the shell presents as sheets (the console's
     /// overlay routing target — the console column has no NavigationStack).
     enum ArtifactSheet: Identifiable {
-        case list(turnID: String)
         case preview(turnID: String, name: String)
 
         var id: String {
             switch self {
-            case .list(let turnID): return "artifacts-\(turnID)"
             case .preview(let turnID, let name): return "artifact-\(turnID)/\(name)"
             }
         }
@@ -137,18 +138,6 @@ struct PadShellView: View {
             NavigationStack {
                 Group {
                     switch sheet {
-                    case .list(let turnID):
-                        ArtifactsPage(
-                            server: activeServerOrCrash,
-                            credential: activeCredential,
-                            sessionID: selectedSessionID ?? "",
-                            turnID: turnID,
-                            artifacts: consoleHolder.model?.artifacts(forTurn: turnID) ?? [],
-                            jobStatus: { jobID in
-                                consoleHolder.model?.jobStatus(jobID: jobID, turnID: turnID)
-                            },
-                            showsCloseButton: true
-                        )
                     case .preview(let turnID, let name):
                         ArtifactPreviewPage(
                             server: activeServerOrCrash,
@@ -183,7 +172,8 @@ struct PadShellView: View {
                 services: services
             )
         }
-        .onChange(of: selectedSessionID) { sessionID in
+        .onChange(of: selectedSessionID) { _, sessionID in
+            artifactWorkspaceTurnID = nil
             consoleHolder.bind(
                 server: manager.activeServer,
                 sessionID: sessionID,
@@ -207,7 +197,9 @@ struct PadShellView: View {
     private var columns: some View {
         HStack(spacing: 0) {
             leftColumn
-            if showingNewSession, let server = manager.activeServer {
+            if let turnID = artifactWorkspaceTurnID, manager.activeServer != nil {
+                artifactsWorkspace(turnID: turnID)
+            } else if showingNewSession, let server = manager.activeServer {
                 NewSessionView(
                     server: server,
                     credential: manager.credential(for: server),
@@ -245,6 +237,7 @@ struct PadShellView: View {
                 }
                 railButton("plus", "New session") {
                     if manager.activeServer != nil {
+                        artifactWorkspaceTurnID = nil
                         showingSessionHistory = false
                         showingNewSession = true
                     }
@@ -254,6 +247,7 @@ struct PadShellView: View {
                     searchFocused = true
                 }
                 railButton("archivebox", "Open session") {
+                    artifactWorkspaceTurnID = nil
                     showingNewSession = false
                     showingSessionHistory = true
                 }
@@ -277,15 +271,18 @@ struct PadShellView: View {
                 preferences: preferences,
                 appearanceModel: appearanceModel,
                 onSelect: { sessionID in
+                    artifactWorkspaceTurnID = nil
                     showingNewSession = false
                     showingSessionHistory = false
                     onSelectSession(sessionID)
                 },
                 onNewSession: {
+                    artifactWorkspaceTurnID = nil
                     showingSessionHistory = false
                     showingNewSession = true
                 },
                 onOpenSession: {
+                    artifactWorkspaceTurnID = nil
                     showingNewSession = false
                     showingSessionHistory = true
                 },
@@ -303,6 +300,26 @@ struct PadShellView: View {
                 Divider()
             }
         }
+    }
+
+    private func artifactsWorkspace(turnID: String) -> some View {
+        NavigationStack {
+            ArtifactsPage(
+                server: activeServerOrCrash,
+                credential: activeCredential,
+                sessionID: selectedSessionID ?? "",
+                turnID: turnID,
+                artifacts: consoleHolder.model?.artifacts(forTurn: turnID) ?? [],
+                jobStatus: { jobID in
+                    consoleHolder.model?.jobStatus(jobID: jobID, turnID: turnID)
+                },
+                onOpenArtifact: { name in
+                    artifactSheet = .preview(turnID: turnID, name: name)
+                }
+            )
+        }
+        .frame(maxWidth: .infinity)
+        .background(palette.color(.contentBackground))
     }
 
     private func railButton(
@@ -502,7 +519,7 @@ struct PadShellView: View {
     /// The console's overlay routing: file entries open the drawer, the
     /// FILES summary is the right column's tab, the terminal is the bottom
     /// panel. Files opened from FILES rows keep their session context.
-    /// Artifacts are preview pages — the shell shows them as sheets.
+    /// The artifact list replaces the workspace; one preview is modal.
     private var routing: ConsoleOverlayRouting {
         ConsoleOverlayRouting(
             openFile: { request, diffText in
@@ -520,7 +537,7 @@ struct PadShellView: View {
                 artifactSheet = .preview(turnID: turnID, name: name)
             },
             openArtifacts: { turnID in
-                artifactSheet = .list(turnID: turnID)
+                artifactWorkspaceTurnID = turnID
             },
             selectTurn: { turnID in
                 inspectorSelection.tab = .turns

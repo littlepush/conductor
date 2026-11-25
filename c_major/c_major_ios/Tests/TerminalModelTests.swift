@@ -8,6 +8,7 @@ import XCTest
 final class TerminalModelTests: XCTestCase {
     func testTerminalControlsUseTheMinimumTouchSize() {
         XCTAssertEqual(TerminalControlLayout.minimumTouchSize, 44)
+        XCTAssertEqual(TerminalModel.defaultOutputColor, UIColor.label)
     }
 
     func testControlKeyEncodesLettersAndLeavesOtherKeysUnchanged() {
