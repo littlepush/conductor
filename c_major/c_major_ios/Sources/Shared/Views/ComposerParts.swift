@@ -6,9 +6,23 @@ enum ComposerLayout {
     static let phoneHeight: CGFloat = 78
     static let padHeight: CGFloat = 73
     static let optionsHeight: CGFloat = 26
+    static let optionsHitHeight: CGFloat = 44
     static let textMinimumHeight: CGFloat = 44
     static let textMaximumHeight: CGFloat = 160
     static let padActionSurfaceHeight: CGFloat = 32
+}
+
+struct ComposerOptionsHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(
+            CGRect(
+                x: rect.minX,
+                y: rect.maxY - ComposerLayout.optionsHitHeight,
+                width: rect.width,
+                height: ComposerLayout.optionsHitHeight
+            )
+        )
+    }
 }
 
 /// Shared building blocks of the input area. The Phone and Pad composer
@@ -226,6 +240,9 @@ struct ComposerOptionsSummary: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            Image(systemName: model.draft.template == nil ? "shippingbox" : "square.stack.3d.up")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.color(.metadataText))
             Text(model.draft.template ?? model.draft.provider ?? "Message options")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(palette.color(.secondaryText))
@@ -246,9 +263,12 @@ struct ComposerOptionsSummary: View {
             Button(action: onOpen) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 12))
-                    .frame(width: 44, height: 44)
+                    .frame(width: 44, height: ComposerLayout.optionsHeight)
             }
             .buttonStyle(.plain)
+            // Keep the visible button inside the 26 pt row. Its interaction
+            // shape grows upward to 44 pt, away from the text editor below.
+            .contentShape(.interaction, ComposerOptionsHitShape())
             .foregroundStyle(palette.color(.secondaryText))
             .accessibilityLabel("Open message options")
         }

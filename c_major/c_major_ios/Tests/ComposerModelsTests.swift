@@ -26,6 +26,7 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(ComposerLayout.padWidthInset, 20)
         XCTAssertEqual(ComposerLayout.phoneHeight, 78)
         XCTAssertEqual(ComposerLayout.padHeight, 73)
+        XCTAssertEqual(ComposerLayout.optionsHitHeight, 44)
         XCTAssertEqual(
             ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 8,
             ComposerLayout.phoneHeight
@@ -35,6 +36,11 @@ final class ComposerModelsTests: XCTestCase {
             ComposerLayout.padHeight
         )
         XCTAssertEqual(ComposerLayout.padActionSurfaceHeight, 32)
+        let hitBounds = ComposerOptionsHitShape()
+            .path(in: CGRect(x: 0, y: 0, width: 44, height: ComposerLayout.optionsHeight))
+            .boundingRect
+        XCTAssertEqual(hitBounds.height, ComposerLayout.optionsHitHeight)
+        XCTAssertEqual(hitBounds.maxY, ComposerLayout.optionsHeight)
     }
 
     func testIdleEmptyContentDisablesSend() {
