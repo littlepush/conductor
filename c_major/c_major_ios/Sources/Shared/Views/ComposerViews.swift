@@ -92,7 +92,7 @@ struct PhoneComposerView: View {
                 usesFullWidthDoneButton: true,
                 onDone: { showingMessageOptions = false }
             )
-            .padding(.horizontal, 10)
+            .padding(.horizontal, ComposerLayout.phoneOptionsHorizontalPadding)
             .padding(.vertical, 18)
             .background(palette.color(.navigationBackground).ignoresSafeArea())
             .presentationDetents([.height(ComposerLayout.phoneOptionsDetentHeight)])

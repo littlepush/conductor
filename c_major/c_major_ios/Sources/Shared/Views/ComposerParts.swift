@@ -16,6 +16,12 @@ enum ComposerLayout {
     static let trailingOptionsControlWidth: CGFloat = 14
     static let optionsRowTrailingInset: CGFloat = 18
     static let phoneDoneButtonOffset: CGFloat = 22
+    /// The iPhone design starts the sheet content 18 pt from the screen edge.
+    /// SwiftUI's phone sheet supplies 8 pt before laying out this content, so
+    /// the view adds the remaining 10 pt.
+    static let phoneOptionsScreenInset: CGFloat = 18
+    static let phoneSheetContentInset: CGFloat = 8
+    static let phoneOptionsHorizontalPadding = phoneOptionsScreenInset - phoneSheetContentInset
     /// The 640 pt detent plus the 16 pt sheet chrome produces the
     /// 656 pt sheet in the 402 × 874 iPhone design.
     static let phoneOptionsDetentHeight: CGFloat = 640
