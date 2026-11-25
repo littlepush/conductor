@@ -7,6 +7,7 @@ enum SettingsLayoutMetrics {
     static let sectionTopInset: CGFloat = 32
     static let categoryRowHeight: CGFloat = 46
     static let categorySurfaceHeight: CGFloat = 40
+    static let secondaryActionSurfaceHeight: CGFloat = 34
     static let appearanceCardWidth: CGFloat = 294
     static let appearanceCardHeight: CGFloat = 121
     static let statisticsWidth: CGFloat = 872
@@ -310,10 +311,11 @@ struct SettingsShellView: View {
                 style: .continuous
             )
             .fill(palette.color(.secondaryActionBackground))
-            .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+            .frame(height: SettingsLayoutMetrics.secondaryActionSurfaceHeight)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 13)
+        .padding(.leading, 16)
+        .padding(.trailing, 18)
+        .padding(.bottom, 12)
         .keyboardShortcut(.cancelAction)
     }
 

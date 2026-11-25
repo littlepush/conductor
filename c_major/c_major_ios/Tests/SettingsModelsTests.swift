@@ -287,6 +287,7 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(SettingsLayoutMetrics.sectionTopInset, 32)
         XCTAssertEqual(SettingsLayoutMetrics.categoryRowHeight, 46)
         XCTAssertEqual(SettingsLayoutMetrics.categorySurfaceHeight, 40)
+        XCTAssertEqual(SettingsLayoutMetrics.secondaryActionSurfaceHeight, 34)
         XCTAssertEqual(SettingsLayoutMetrics.appearanceCardWidth, 294)
         XCTAssertEqual(SettingsLayoutMetrics.appearanceCardHeight, 121)
         XCTAssertEqual(SettingsLayoutMetrics.statisticsWidth, 872)
@@ -304,6 +305,14 @@ final class SettingsModelsTests: XCTestCase {
         XCTAssertEqual(thirtyDays.spacing, 14)
         XCTAssertEqual(thirtyDays.width(for: 30), 826)
         XCTAssertLessThanOrEqual(thirtyDays.width(for: 30), 852)
+    }
+
+    func testStorageUsesMeasuredCampusLayout() {
+        XCTAssertEqual(StorageLayoutMetrics.headerBottomInset, 47)
+        XCTAssertEqual(StorageLayoutMetrics.rowTopInset, 50)
+        XCTAssertEqual(StorageLayoutMetrics.clearButtonWidth, 112)
+        XCTAssertEqual(StorageLayoutMetrics.clearButtonTrailingInset, 26)
+        XCTAssertEqual(StorageLayoutMetrics.deleteButtonTopInset, 105)
     }
 
     @MainActor

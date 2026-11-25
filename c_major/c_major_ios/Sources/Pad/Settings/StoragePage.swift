@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum StorageLayoutMetrics {
+    static let headerBottomInset: CGFloat = 47
+    static let rowTopInset: CGFloat = 50
+    static let clearButtonWidth: CGFloat = 112
+    static let clearButtonTrailingInset: CGFloat = 26
+    static let deleteButtonTopInset: CGFloat = 105
+}
+
 /// The Storage section (settings/25–26 of the 2026-11 boards): this
 /// device's local data with per-item clear actions and a full clear. The
 /// actions only change device-owned stores; server data remains under the
@@ -43,7 +51,7 @@ struct StoragePage: View {
     @Environment(\.skinPalette) private var palette
 
     private var listPage: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 GlassSectionHeader(title: "On this iPad")
                 Text("Manage the data kept on this device.")
@@ -51,7 +59,7 @@ struct StoragePage: View {
                     .foregroundStyle(palette.color(.textSecondary))
             }
             .padding(.top, 8)
-            .padding(.bottom, 19)
+            .padding(.bottom, StorageLayoutMetrics.headerBottomInset)
 
             row(
                 title: "Recent workdirs",
@@ -68,6 +76,7 @@ struct StoragePage: View {
             ) {
                 clearAppearance()
             }
+            .padding(.top, StorageLayoutMetrics.rowTopInset)
 
             row(
                 title: "Connections",
@@ -76,6 +85,7 @@ struct StoragePage: View {
             ) {
                 clearConnections()
             }
+            .padding(.top, StorageLayoutMetrics.rowTopInset)
 
             GlassPillButton(
                 title: "Delete everything local",
@@ -93,9 +103,9 @@ struct StoragePage: View {
                     style: .continuous
                 )
                 .fill(palette.color(.failure).opacity(0.10))
-                .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+                .frame(height: SettingsLayoutMetrics.secondaryActionSurfaceHeight)
             }
-            .padding(.top, 122)
+            .padding(.top, StorageLayoutMetrics.deleteButtonTopInset)
 
             if let failureText {
                 GlassErrorBanner(title: failureText)
@@ -129,16 +139,17 @@ struct StoragePage: View {
                 fillsWidth: true,
                 action: onClear
             )
-            .frame(width: 80)
+            .frame(width: StorageLayoutMetrics.clearButtonWidth)
             .background {
                 RoundedRectangle(
                     cornerRadius: CampusControlMetrics.controlCornerRadius,
                     style: .continuous
                 )
                 .fill(palette.color(.secondaryActionBackground))
-                .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+                .frame(height: SettingsLayoutMetrics.secondaryActionSurfaceHeight)
             }
         }
+        .padding(.trailing, StorageLayoutMetrics.clearButtonTrailingInset)
         .frame(minHeight: CampusControlMetrics.touchTarget)
     }
 
