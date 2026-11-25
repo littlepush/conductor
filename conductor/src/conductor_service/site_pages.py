@@ -41,6 +41,8 @@ def _page_handler(filename: str):
         # no-cache: the pages are tiny and a fix must be visible on the next reload.
         response = web.FileResponse(SITE_DIR / filename)
         response.headers["Cache-Control"] = "no-cache"
+        if filename == "login.html":
+            response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     return handler

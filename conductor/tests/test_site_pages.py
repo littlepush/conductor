@@ -75,3 +75,27 @@ async def test_page_responses_are_cache_guarded(client: TestClient) -> None:
     """HTML answers carry no-cache so a fix is visible on the next reload."""
     response = await client.get("/")
     assert response.headers["Cache-Control"] == "no-cache"
+
+
+@pytest.mark.asyncio
+async def test_login_page_contains_external_sign_in_controls(client: TestClient) -> None:
+    """The login page exposes the dynamic provider region without hiding the password form."""
+    response = await client.get("/login")
+    body = await response.text()
+
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert 'id="external-provider-buttons"' in body
+    assert 'id="external-auth-status" aria-live="polite"' in body
+    assert 'id="external-auth-retry"' in body
+    assert 'id="auth-divider"' in body
+    assert 'id="auth-form"' in body
+    assert body.count('data-auth-link="register"') == 2
+
+
+@pytest.mark.asyncio
+async def test_register_page_marks_login_links_for_next_parameter(client: TestClient) -> None:
+    """Both links back to login can receive the validated return target in site.js."""
+    response = await client.get("/register")
+    body = await response.text()
+
+    assert body.count('data-auth-link="login"') == 2

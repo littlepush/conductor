@@ -42,13 +42,12 @@ function retryAfterSeconds(headers) {
   return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }
 
-/** Only site-relative targets pass; "//x", absolute URLs and backslash forms
- * (browsers treat "\" as "/" in navigation targets) are refused. */
+const ACTIVATION_NEXT_PATTERN = /^\/activate\?code=[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
+
+/** External and password sign-in share the server's documented return targets. */
 function safeNext(raw) {
-  return typeof raw === "string" &&
-    raw.startsWith("/") &&
-    !raw.startsWith("//") &&
-    !raw.includes("\\")
+  return raw === "/services" ||
+    (typeof raw === "string" && ACTIVATION_NEXT_PATTERN.test(raw))
     ? raw
     : "/services";
 }
@@ -60,6 +59,16 @@ function nextPage() {
 function goToLogin() {
   const current = window.location.pathname + window.location.search;
   window.location.assign(`/login?next=${encodeURIComponent(current)}`);
+}
+
+/** Keep the login/register link on the same validated return target. */
+function syncAuthLinks() {
+  const rawNext = new URLSearchParams(window.location.search).get("next");
+  if (rawNext === null) return;
+  const next = safeNext(rawNext);
+  for (const link of document.querySelectorAll("[data-auth-link]")) {
+    link.href = `/${link.dataset.authLink}?next=${encodeURIComponent(next)}`;
+  }
 }
 
 function setFieldError(inputId, errorId, message) {
@@ -93,10 +102,190 @@ function formatLastSeen(value) {
 
 /* ---- login / register (S4.1 / S4.2) ---- */
 
+const EXTERNAL_CALLBACK_ERRORS = {
+  cancelled: "Sign-in was cancelled.",
+  expired: "Sign-in expired. Try again.",
+  email_required: "A verified email address is required.",
+  account_exists: "Use your existing sign-in method for this email.",
+  provider_error: "Sign-in failed. Try again.",
+};
+
+const EXTERNAL_PROVIDER_IDS = new Set(["google", "github", "oidc"]);
+
+function externalCallbackMessage() {
+  const code = new URLSearchParams(window.location.search).get("error");
+  return Object.hasOwn(EXTERNAL_CALLBACK_ERRORS, code) ? EXTERNAL_CALLBACK_ERRORS[code] : "";
+}
+
+function externalProviders(body) {
+  if (!body || !Array.isArray(body.providers)) return null;
+  const seen = new Set();
+  const providers = [];
+  for (const item of body.providers) {
+    if (
+      !item ||
+      typeof item !== "object" ||
+      !EXTERNAL_PROVIDER_IDS.has(item.id) ||
+      seen.has(item.id) ||
+      typeof item.display_name !== "string" ||
+      item.display_name.length === 0
+    ) {
+      return null;
+    }
+    seen.add(item.id);
+    providers.push({ id: item.id, displayName: item.display_name });
+  }
+  return providers;
+}
+
+function providerIconLabel(providerId) {
+  if (providerId === "github") return "GH";
+  if (providerId === "oidc") return "SSO";
+  return "G";
+}
+
+async function initExternalAuth() {
+  const section = document.getElementById("external-auth");
+  const buttons = document.getElementById("external-provider-buttons");
+  const divider = document.getElementById("auth-divider");
+  const status = document.getElementById("external-auth-status");
+  const message = document.getElementById("external-auth-message");
+  const retry = document.getElementById("external-auth-retry");
+  const callbackMessage = externalCallbackMessage();
+  let providerCooldownTimer = null;
+
+  function showStatus(text, { boxed = false, retryable = false } = {}) {
+    section.hidden = false;
+    status.hidden = false;
+    status.classList.toggle("external-auth-status-boxed", boxed);
+    message.textContent = text;
+    retry.hidden = !retryable;
+  }
+
+  function clearStatus() {
+    status.hidden = true;
+    status.classList.remove("external-auth-status-boxed");
+    message.textContent = "";
+    retry.hidden = true;
+  }
+
+  function setButtonsDisabled(disabled) {
+    section.setAttribute("aria-busy", String(disabled));
+    for (const button of buttons.querySelectorAll("button")) button.disabled = disabled;
+  }
+
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && providerCooldownTimer === null) setButtonsDisabled(false);
+  });
+
+  function startProviderCooldown(seconds, body) {
+    let remaining = seconds;
+    const show = () =>
+      showStatus(`${errorText(body, "Sign-in could not be started.")} (retry in ${remaining}s)`);
+    show();
+    providerCooldownTimer = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearInterval(providerCooldownTimer);
+        providerCooldownTimer = null;
+        setButtonsDisabled(false);
+        clearStatus();
+        return;
+      }
+      show();
+    }, 1000);
+  }
+
+  async function startProvider(providerId) {
+    if (providerCooldownTimer !== null) return;
+    clearStatus();
+    setButtonsDisabled(true);
+    try {
+      const { status: responseStatus, body, headers } = await postJson(
+        `/api/conductor/auth/${providerId}/start`,
+        { next: nextPage() },
+      );
+      if (
+        responseStatus === 200 &&
+        body &&
+        typeof body.authorization_url === "string" &&
+        body.authorization_url.length > 0
+      ) {
+        window.location.assign(body.authorization_url);
+        return;
+      }
+      if (responseStatus === 429) {
+        startProviderCooldown(retryAfterSeconds(headers), body);
+        return;
+      }
+      setButtonsDisabled(false);
+      showStatus(errorText(body, "Sign-in could not be started. Try again."));
+    } catch {
+      setButtonsDisabled(false);
+      showStatus("Sign-in could not be started. Check the connection and try again.");
+    }
+  }
+
+  function renderProviders(providers) {
+    buttons.replaceChildren();
+    for (const provider of providers) {
+      const button = document.createElement("button");
+      button.className = "external-provider-button";
+      button.type = "button";
+
+      const icon = document.createElement("span");
+      icon.className = "external-provider-icon";
+      icon.textContent = providerIconLabel(provider.id);
+
+      const label = document.createElement("span");
+      label.className = "external-provider-label";
+      label.textContent = `Continue with ${provider.displayName}`;
+
+      const arrow = document.createElement("span");
+      arrow.className = "external-provider-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "↗";
+
+      button.append(icon, label, arrow);
+      button.addEventListener("click", () => startProvider(provider.id));
+      buttons.appendChild(button);
+    }
+  }
+
+  async function loadProviders() {
+    retry.disabled = true;
+    try {
+      const result = await api("/api/conductor/auth/providers");
+      const providers = result.status === 200 ? externalProviders(result.body) : null;
+      if (providers === null) throw new Error("invalid provider list");
+      renderProviders(providers);
+      document.body.dataset.loginState =
+        providers.length === 0 ? "password" : providers.length === 1 ? "one-provider" : "providers";
+      divider.hidden = providers.length === 0;
+      section.hidden = providers.length === 0 && callbackMessage.length === 0;
+      if (callbackMessage) showStatus(callbackMessage);
+      else clearStatus();
+    } catch {
+      document.body.dataset.loginState = "provider-error";
+      buttons.replaceChildren();
+      divider.hidden = true;
+      showStatus("Sign-in options could not be loaded.", { boxed: true, retryable: true });
+    } finally {
+      retry.disabled = false;
+    }
+  }
+
+  retry.addEventListener("click", loadProviders);
+  if (callbackMessage) showStatus(callbackMessage);
+  await loadProviders();
+}
+
 async function initAuthForm(kind) {
   const form = document.getElementById("auth-form");
   const submit = document.getElementById("submit");
   let cooldownTimer = null; // running 429 countdown; the button stays disabled meanwhile
+
+  syncAuthLinks();
 
   // S4.1: during the 429 wait the submit button stays disabled and the error
   // line counts the remaining seconds down to zero.
@@ -430,7 +619,10 @@ async function initActivatePage() {
 
 document.addEventListener("DOMContentLoaded", () => {
   const page = document.body.dataset.page;
-  if (page === "login") initAuthForm("login");
+  if (page === "login") {
+    initExternalAuth();
+    initAuthForm("login");
+  }
   if (page === "register") initAuthForm("register");
   if (page === "services") initServicesPage();
   if (page === "activate") initActivatePage();
