@@ -576,6 +576,7 @@ function copyMatchingFields(source: JsonRecord, target: JsonRecord): void {
   for (const key of STEP_PROVIDER_FIELDS) {
     if (hasOwn(source, key)) target[key] = cloneJson(source[key]);
   }
+  if (source.providers === null) target.providers = null;
 }
 
 /** Apply all choices to a new body. Matching provider names retain overrides; changed names use provider defaults. */

@@ -109,6 +109,28 @@ describe("templateFile export", () => {
       mode: "single",
       rows: [{ source_index: 0, provider: "alpha" }],
     });
+    const applied = applyTemplateProviderSelections(included, [
+      {
+        kind: "step",
+        step_id: "check",
+        mode: "single",
+        rows: [{ source_index: 0, provider: "alpha" }],
+      },
+      {
+        kind: "step",
+        step_id: "compare",
+        mode: "candidates",
+        rows: [
+          { source_index: 0, provider: "beta" },
+          { source_index: 1, provider: "gamma" },
+        ],
+      },
+      { kind: "formatter", provider: "gamma" },
+    ]);
+    expect(applied).toEqual({
+      kind: "ok",
+      content: { body: original.body, canvas: original.canvas },
+    });
 
     const excluded = createTemplateFile(original, false);
     const excludedCheck = (
