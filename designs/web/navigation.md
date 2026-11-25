@@ -282,7 +282,7 @@ S4 系列是 conductor 服务自己的网站（非 musical 控制台）。首页
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | Email / Password 输入框 | 状态：Password 提示 12–128 字符；409 邮箱已存在、400 长度不合法按字段错误显示 |
-| Create account 按钮 | 动作：POST /api/conductor/register；成功即设置会话 Cookie 并进 S4.3 |
+| Create account 按钮 | 动作：POST `/api/conductor/register`；成功后设置会话 Cookie 并进入经过检查的 `next`（`/services` 或原设备确认页） |
 | Sign in（右上与卡底链接） | 页面：S4.1 登录 |
 | 卡下说明文 | 状态：一个邮箱一个账号，保存在这台 conductor 实例上 |
 
