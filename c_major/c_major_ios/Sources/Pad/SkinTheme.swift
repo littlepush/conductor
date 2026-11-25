@@ -80,6 +80,7 @@ enum CampusColorRole: CaseIterable, Sendable {
     case navigationBackground
     case inspectorBackground
     case controlBackground
+    case secondaryActionBackground
     case codeBackground
     case fieldBackground
     case selectedBackground
@@ -221,6 +222,7 @@ struct SkinPalette: Equatable, Sendable {
         case .navigationBackground: color(.bgPanel)
         case .inspectorBackground: color(.bgElevated)
         case .controlBackground: color(.bgElevated)
+        case .secondaryActionBackground: color(.bgElevated)
         case .codeBackground, .fieldBackground: color(.bgInset)
         case .selectedBackground: color(.accentSoft)
         case .primaryText, .fieldText, .primaryActionText: color(.textPrimary)
@@ -242,6 +244,7 @@ struct SkinPalette: Equatable, Sendable {
         .navigationBackground: "#202225",
         .inspectorBackground: "#202224",
         .controlBackground: "#26292B",
+        .secondaryActionBackground: "#26292B",
         .codeBackground: "#101314",
         .fieldBackground: "#2A363B",
         .selectedBackground: "#34383A",
@@ -264,6 +267,7 @@ struct SkinPalette: Equatable, Sendable {
         .navigationBackground: "#F8F9FC",
         .inspectorBackground: "#F4F6FA",
         .controlBackground: "#F8F9F9",
+        .secondaryActionBackground: "#F1F6F5",
         .codeBackground: "#E9EFEE",
         .fieldBackground: "#EDF2F1",
         .selectedBackground: "#DEF0EB",

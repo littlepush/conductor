@@ -298,12 +298,20 @@ struct SettingsShellView: View {
         CampusButton(
             title: "Back to session",
             systemImage: nil,
-            style: .secondary,
+            style: .quiet,
             fillsWidth: true
         ) {
             requestDismiss()
         }
         .frame(maxWidth: .infinity)
+        .background {
+            RoundedRectangle(
+                cornerRadius: CampusControlMetrics.controlCornerRadius,
+                style: .continuous
+            )
+            .fill(palette.color(.secondaryActionBackground))
+            .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+        }
         .padding(.horizontal, 16)
         .padding(.bottom, 13)
         .keyboardShortcut(.cancelAction)

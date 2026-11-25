@@ -46,6 +46,8 @@ Appearance、Templates、Extensions、Storage、7 天 Statistics、30 天 Statis
 和 About 七张 iPad 设置页，以及 iPhone Open session 通过。其余 557 项仍待保存
 相同状态的产品截图并比较。逐项要求和已有证据在
 `$HOME/.agents/plans/conductor-native-ios-design.md` 第 6 节。
+Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已按本目录定稿
+修正并从正常入口重新截图比较。
 系统状态栏、系统键盘、Home 指示条和系统字体渲染差异应单独记录，不能用来
 忽略应用的字号、字重、行高、安全区域或遮挡问题。
 

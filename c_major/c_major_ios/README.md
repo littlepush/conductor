@@ -146,8 +146,9 @@ Conductor 的原生 iOS 客户端：连 podium 的 REST 与 WebSocket，在 iPho
   测试覆盖账号存储、地址规则、前缀拼接与登录切换流程；真机验收仍未执行。
 - **进行中：Campus 界面与交互验收（work item #296）**——三张首要整页图、
   7 张 iPad 设置页及 iPhone Open session 已通过；Campus 索引当前为 11 项
-  通过、557 项待比较、0 项已知未解决应用差异。Storage 的危险操作按钮已按
-  Campus 浅红填充修正并重新截图比较。
+  通过、557 项待比较、0 项已知未解决应用差异。Storage 的三个 Clear 和
+  Back to session 已按 Campus 浅色无描边填充修正，危险操作按钮已改为
+  浅红填充，并已重新截图比较。
   逐项要求、已修正差异和产品截图路径见设计文档第 5、6 节。
 
 ## 页面对应关系

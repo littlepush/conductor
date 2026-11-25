@@ -125,10 +125,19 @@ struct StoragePage: View {
             GlassPillButton(
                 title: clearLabel,
                 systemImage: nil,
+                style: .quiet,
                 fillsWidth: true,
                 action: onClear
             )
             .frame(width: 80)
+            .background {
+                RoundedRectangle(
+                    cornerRadius: CampusControlMetrics.controlCornerRadius,
+                    style: .continuous
+                )
+                .fill(palette.color(.secondaryActionBackground))
+                .frame(height: CampusControlMetrics.buttonSurfaceHeight)
+            }
         }
         .frame(minHeight: CampusControlMetrics.touchTarget)
     }
