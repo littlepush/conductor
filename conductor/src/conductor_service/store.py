@@ -1,13 +1,13 @@
 """The repository layer: the only module that touches SQL (design doc §5).
 
 Covers every read and write the account APIs need: users (scrypt salt and
-digest), web sessions and app tokens (digest lookup with fixed expiry,
-expired rows deleted inside the write transaction that mints a new one),
-device codes (pending -> approved -> consumed, consumed rows deleted in the
-same transaction that creates the device and its service), devices and
-services (one podium per device, cascade deletion), and the fixed-window
-rate counters (count inside one transaction, earlier-window rows deleted in
-the same transaction).
+digest), external identities (exact lookup and first-account creation), web
+sessions and app tokens (digest lookup with fixed expiry, expired rows deleted
+inside the write transaction that mints a new one), device codes (pending ->
+approved -> consumed, consumed rows deleted in the same transaction that
+creates the device and its service), devices and services (one podium per
+device, cascade deletion), and the fixed-window rate counters (count inside
+one transaction, earlier-window rows deleted in the same transaction).
 
 Business rules that span tables (approve transitions, one-time consumption,
 device + service creation) run as one BEGIN IMMEDIATE..COMMIT group on the
@@ -23,8 +23,10 @@ Usage examples:
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from dataclasses import dataclass
+from typing import Literal
 
 import aiosqlite
 
@@ -42,11 +44,21 @@ class ConsumedDevice:
     service_id: str
 
 
+@dataclass(frozen=True)
+class ExternalAccountResult:
+    """The local-account result for one verified external identity."""
+
+    status: Literal["created", "existing", "account_exists"]
+    user_id: str | None
+    email: str
+
+
 class Store:
     """All SQL access for the conductor service."""
 
     def __init__(self, db: Database) -> None:
         self._db = db
+        self._external_account_lock = asyncio.Lock()
 
     # ---- users ----
 
@@ -71,6 +83,82 @@ class Store:
             (email,),
         ) as cursor:
             return await cursor.fetchone()
+
+    async def get_user_by_external_identity(
+        self, issuer: str, subject: str
+    ) -> aiosqlite.Row | None:
+        """The local account linked to an exact external issuer and subject."""
+        async with self._db.connection.execute(
+            "SELECT u.id, u.email, u.created_at FROM external_identities i"
+            " JOIN users u ON u.id = i.user_id"
+            " WHERE i.issuer = ? AND i.subject = ?",
+            (issuer, subject),
+        ) as cursor:
+            return await cursor.fetchone()
+
+    async def find_or_create_external_user(
+        self,
+        *,
+        issuer: str,
+        subject: str,
+        email: str,
+        user_id: str,
+        password_salt: bytes,
+        password_hash: bytes,
+        created_at: str,
+    ) -> ExternalAccountResult:
+        """Find an external identity or create its user and link in one transaction.
+
+        The caller supplies an already validated and normalized email plus
+        credentials derived from a random password. An existing identity
+        always keeps its current local email. A matching email without this
+        identity returns ``account_exists`` and is never linked automatically.
+        """
+        async with self._external_account_lock:
+            txn = self._db.txn_connection
+            await txn.execute("BEGIN IMMEDIATE")
+            try:
+                async with txn.execute(
+                    "SELECT u.id, u.email FROM external_identities i"
+                    " JOIN users u ON u.id = i.user_id"
+                    " WHERE i.issuer = ? AND i.subject = ?",
+                    (issuer, subject),
+                ) as cursor:
+                    identity_user = await cursor.fetchone()
+                if identity_user is not None:
+                    result = ExternalAccountResult(
+                        status="existing",
+                        user_id=identity_user["id"],
+                        email=identity_user["email"],
+                    )
+                else:
+                    async with txn.execute(
+                        "SELECT id FROM users WHERE email = ?", (email,)
+                    ) as cursor:
+                        email_user = await cursor.fetchone()
+                    if email_user is not None:
+                        result = ExternalAccountResult(
+                            status="account_exists", user_id=None, email=email
+                        )
+                    else:
+                        await txn.execute(
+                            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+                            " VALUES (?, ?, ?, ?, ?)",
+                            (user_id, email, password_salt, password_hash, created_at),
+                        )
+                        await txn.execute(
+                            "INSERT INTO external_identities(issuer, subject, user_id, created_at)"
+                            " VALUES (?, ?, ?, ?)",
+                            (issuer, subject, user_id, created_at),
+                        )
+                        result = ExternalAccountResult(
+                            status="created", user_id=user_id, email=email
+                        )
+            except BaseException:
+                await txn.execute("ROLLBACK")
+                raise
+            await txn.execute("COMMIT")
+            return result
 
     # ---- web sessions ----
 

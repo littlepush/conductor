@@ -3,8 +3,8 @@ restore after a failed verification, the automatic post-upgrade checks, and
 the guarantee that an upgrade keeps browser sessions, app tokens, device
 tokens and service ids working unchanged.
 
-The current schema is version 1, so the upgrade tests patch a synthetic
-version 2 into the database module (one harmless extra table) — the same
+The current schema is version 2, so the upgrade tests patch a synthetic
+version 3 into the database module (one harmless extra table) — the same
 technique the rollback test in test_db_schema.py uses. The podium side of
 the upgrade story (reconnect from persisted authorization) is covered by
 the podium connector tests; the conductor side proves here that the same
@@ -48,7 +48,7 @@ from helpers import (
 from proxy_fakes import FakeTunnelClient
 
 # The synthetic next version the upgrade tests move to: one extra table.
-V2_MIGRATIONS = {2: ("CREATE TABLE upgrade_probe (id TEXT PRIMARY KEY)",)}
+V3_MIGRATIONS = {3: ("CREATE TABLE upgrade_probe (id TEXT PRIMARY KEY)",)}
 
 
 @pytest.mark.asyncio
@@ -64,20 +64,20 @@ async def test_upgrade_backs_up_before_migrating(service_config, monkeypatch) ->
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     db = Database(service_config.db_path)
     await db.connect()
     try:
-        assert await db.init_schema() == 1  # this startup upgraded from version 1
-        assert await read_schema_version(service_config.db_path) == 2
+        assert await db.init_schema() == 2  # this startup upgraded from version 2
+        assert await read_schema_version(service_config.db_path) == 3
     finally:
         await db.close()
 
     backup = pre_upgrade_backup_path(service_config.db_path)
     assert backup.is_file()
-    assert await read_schema_version(backup) == 1
+    assert await read_schema_version(backup) == 2
     async with aiosqlite.connect(backup) as conn:
         async with conn.execute("SELECT email FROM users") as cursor:
             assert (await cursor.fetchone())[0] == "backup@example.com"
@@ -96,7 +96,7 @@ async def test_no_backup_without_an_upgrade(service_config) -> None:
     try:
         assert await db.init_schema() is None
         assert not pre_upgrade_backup_path(service_config.db_path).exists()
-        assert await db.init_schema() == 1
+        assert await db.init_schema() == 2
         assert not pre_upgrade_backup_path(service_config.db_path).exists()
     finally:
         await db.close()
@@ -139,8 +139,8 @@ async def test_interrupted_upgrade_keeps_the_old_version_and_retries(
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     db = Database(service_config.db_path)
     await db.connect()
@@ -155,7 +155,7 @@ async def test_interrupted_upgrade_keeps_the_old_version_and_retries(
 
     # The interrupted upgrade left the database at its old version, data
     # intact, with the pre-upgrade backup already written.
-    assert await read_schema_version(service_config.db_path) == 1
+    assert await read_schema_version(service_config.db_path) == 2
     async with aiosqlite.connect(service_config.db_path) as conn:
         async with conn.execute("SELECT COUNT(*) FROM users") as cursor:
             assert (await cursor.fetchone())[0] == 1
@@ -163,14 +163,14 @@ async def test_interrupted_upgrade_keeps_the_old_version_and_retries(
             await conn.execute("SELECT COUNT(*) FROM upgrade_probe")
     backup = pre_upgrade_backup_path(service_config.db_path)
     assert backup.is_file()
-    assert await read_schema_version(backup) == 1
+    assert await read_schema_version(backup) == 2
 
     # The next startup completes the same upgrade.
     db = Database(service_config.db_path)
     await db.connect()
     try:
-        assert await db.init_schema() == 1
-        assert await read_schema_version(service_config.db_path) == 2
+        assert await db.init_schema() == 2
+        assert await read_schema_version(service_config.db_path) == 3
     finally:
         await db.close()
 
@@ -198,14 +198,14 @@ async def test_upgrade_preserves_sessions_tokens_and_service_identity(
         device_token = payload["device_token"]
         service_id = payload["service_id"]
 
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     async with TestClient(TestServer(create_app(service_config))) as client:
-        # The upgrade happened: the file moved to version 2, the backup holds version 1.
-        assert await read_schema_version(service_config.db_path) == 2
+        # The upgrade happened: the file moved to version 3, the backup holds version 2.
+        assert await read_schema_version(service_config.db_path) == 3
         backup = pre_upgrade_backup_path(service_config.db_path)
-        assert backup.is_file() and await read_schema_version(backup) == 1
+        assert backup.is_file() and await read_schema_version(backup) == 2
 
         # The old browser session still names the same account.
         response = await client.get("/api/conductor/me", headers=cookie_headers(cookie))
@@ -344,16 +344,16 @@ async def test_serve_completes_an_upgrade_and_stays_up(service_config, monkeypat
     async with TestClient(TestServer(create_app(service_config))) as client:
         _status, body, _cookie = await register_user(client, email="upgrade@example.com")
         user_id = body["user"]["id"]
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     ready = asyncio.Event()
     task = asyncio.create_task(serve(service_config, ready=ready))
     try:
         await asyncio.wait_for(ready.wait(), 10)
-        assert await read_schema_version(service_config.db_path) == 2
+        assert await read_schema_version(service_config.db_path) == 3
         backup = pre_upgrade_backup_path(service_config.db_path)
-        assert backup.is_file() and await read_schema_version(backup) == 1
+        assert backup.is_file() and await read_schema_version(backup) == 2
         async with (
             aiosqlite.connect(service_config.db_path) as conn,
             conn.execute("SELECT id FROM users") as cursor,
@@ -370,8 +370,8 @@ async def test_serve_verification_failure_restores_the_backup(service_config, mo
     """Failed post-upgrade checks stop the process and put the old file back (design doc §9)."""
     async with TestClient(TestServer(create_app(service_config))) as client:
         await register_user(client, email="restore@example.com")
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     async def failing_verification(
         db_path: Path, db: Database, base_url: str, public_url: str
@@ -385,7 +385,7 @@ async def test_serve_verification_failure_restores_the_backup(service_config, mo
 
     # The database is back at the pre-upgrade state: the previous program
     # version can open it, and the account data is intact.
-    assert await read_schema_version(service_config.db_path) == 1
+    assert await read_schema_version(service_config.db_path) == 2
     async with aiosqlite.connect(service_config.db_path) as conn:
         async with conn.execute("SELECT email FROM users") as cursor:
             assert (await cursor.fetchone())[0] == "restore@example.com"
@@ -402,20 +402,20 @@ async def test_serve_migration_failure_stops_without_serving(service_config, mon
     """A failing migration stops the startup with the database unchanged (design doc §9)."""
     async with TestClient(TestServer(create_app(service_config))) as client:
         await register_user(client, email="failed@example.com")
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
     monkeypatch.setattr(
         db_module,
         "_MIGRATIONS",
-        {2: ("CREATE TABLE migration_probe (id TEXT PRIMARY KEY)", "THIS IS NOT VALID SQL")},
+        {3: ("CREATE TABLE migration_probe (id TEXT PRIMARY KEY)", "THIS IS NOT VALID SQL")},
     )
 
     with pytest.raises(sqlite3.OperationalError):
         await serve(service_config)
 
-    assert await read_schema_version(service_config.db_path) == 1
+    assert await read_schema_version(service_config.db_path) == 2
     # The backup was written before the migration ran; the account data survived.
     backup = pre_upgrade_backup_path(service_config.db_path)
-    assert backup.is_file() and await read_schema_version(backup) == 1
+    assert backup.is_file() and await read_schema_version(backup) == 2
     async with (
         aiosqlite.connect(service_config.db_path) as conn,
         conn.execute("SELECT email FROM users") as cursor,
@@ -441,12 +441,12 @@ async def test_restore_first_merges_the_discarded_wal(service_config, monkeypatc
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
     db = Database(service_config.db_path)
     await db.connect()
     try:
-        await db.init_schema()  # upgrade to version 2, so a restore has something to undo
+        await db.init_schema()  # upgrade to version 3, so a restore has something to undo
     finally:
         await db.close()
 
@@ -486,11 +486,11 @@ async def test_real_address_opens_only_after_verification_passes(
     db = Database(service_config.db_path)
     await db.connect()
     try:
-        await db.init_schema()  # a version 1 file, so this startup upgrades
+        await db.init_schema()  # a version 2 file, so this startup upgrades
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     # A fixed port outside the ephemeral range, so the loopback verification
     # listener (port 0) can never collide with it.
@@ -559,8 +559,8 @@ async def test_bind_failure_after_verification_restores_the_backup(
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
 
     # Occupy the real address so the post-verification bind fails while the
     # checks themselves run to completion against the loopback listener.
@@ -583,7 +583,7 @@ async def test_bind_failure_after_verification_restores_the_backup(
         await blocker.wait_closed()
     assert "opening the service address failed" in "; ".join(info.value.failures)
     # The database is back at the pre-upgrade state with its data intact.
-    assert await read_schema_version(service_config.db_path) == 1
+    assert await read_schema_version(service_config.db_path) == 2
     async with (
         aiosqlite.connect(service_config.db_path) as conn,
         conn.execute("SELECT email FROM users") as cursor,
@@ -612,8 +612,8 @@ async def test_unregistered_migration_version_stops_the_startup(
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", {})  # version 2 claimed, never registered
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", {})  # version 3 claimed, never registered
 
     db = Database(service_config.db_path)
     await db.connect()
@@ -624,7 +624,7 @@ async def test_unregistered_migration_version_stops_the_startup(
         await db.close()
     # The old version and its data survive, and not even the backup file
     # was created.
-    assert await read_schema_version(service_config.db_path) == 1
+    assert await read_schema_version(service_config.db_path) == 2
     assert not pre_upgrade_backup_path(service_config.db_path).exists()
 
 
@@ -641,12 +641,12 @@ async def test_restore_copy_failure_leaves_the_live_files(service_config, monkey
         )
     finally:
         await db.close()
-    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 2)
-    monkeypatch.setattr(db_module, "_MIGRATIONS", V2_MIGRATIONS)
+    monkeypatch.setattr(db_module, "SCHEMA_VERSION", 3)
+    monkeypatch.setattr(db_module, "_MIGRATIONS", V3_MIGRATIONS)
     db = Database(service_config.db_path)
     await db.connect()
     try:
-        await db.init_schema()  # upgrade to version 2, so a restore has something to undo
+        await db.init_schema()  # upgrade to version 3, so a restore has something to undo
     finally:
         await db.close()
 
@@ -662,7 +662,7 @@ async def test_restore_copy_failure_leaves_the_live_files(service_config, monkey
     with pytest.raises(OSError, match="simulated copy failure"):
         restore_database_backup(service_config.db_path, backup)
     # The live file is untouched and still readable at the migrated version.
-    assert await read_schema_version(service_config.db_path) == 2
+    assert await read_schema_version(service_config.db_path) == 3
     assert not Path(str(service_config.db_path) + ".restore-staging").exists()
 
 

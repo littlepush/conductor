@@ -10,7 +10,8 @@ write can never land inside another operation's open BEGIN..COMMIT window.
 The schema version is recorded in the meta table and only ever moves forward
 (design doc §9: monotonic ``schema_version``, the whole startup schema step
 inside one transaction, a newer database refuses to start on an older
-program). Version 1 is the initial shape. Every init_schema run — creation,
+program). Version 1 is the initial shape and version 2 adds external sign-in
+identities and one-time login requests. Every init_schema run — creation,
 migration statements, the idempotent full-schema top-up and the version
 write — executes inside exactly one BEGIN IMMEDIATE..COMMIT, so a mid-way
 failure or process interruption rolls back completely and the next startup
@@ -27,7 +28,7 @@ when the post-upgrade checks fail.
 Usage examples:
     db = Database(path)
     await db.connect()
-    await db.init_schema()   # creates v1 or migrates forward, refuses newer
+    await db.init_schema()   # creates v2 or migrates forward, refuses newer
     ...
     await db.close()
 """
@@ -41,7 +42,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # The pre-upgrade backup file sits next to the database: <db>.pre-upgrade.
 PRE_UPGRADE_BACKUP_SUFFIX = ".pre-upgrade"
@@ -50,7 +51,7 @@ PRE_UPGRADE_BACKUP_SUFFIX = ".pre-upgrade"
 # swapped onto the database file with one atomic rename.
 RESTORE_STAGING_SUFFIX = ".restore-staging"
 
-_SCHEMA_SQL = """
+_BASE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -131,10 +132,38 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 );
 """
 
-# Future schema changes register one entry per version here: the key is the
-# version produced by the statements, and each entry runs in exactly one
-# transaction (design doc §9). Version 1 needs no entries.
-_MIGRATIONS: dict[int, tuple[str, ...]] = {}
+
+_EXTERNAL_AUTH_SCHEMA_SQL = """
+-- An external subject belongs to one local account. BINARY comparison keeps
+-- issuer and subject identifiers byte-for-byte case-sensitive.
+CREATE TABLE IF NOT EXISTS external_identities (
+    issuer     TEXT NOT NULL COLLATE BINARY,
+    subject    TEXT NOT NULL COLLATE BINARY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(issuer, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_external_identities_user
+    ON external_identities(user_id);
+
+-- Short-lived authorization requests. Only digests of the state and browser
+-- binding values are stored; nonce is absent for GitHub OAuth.
+CREATE TABLE IF NOT EXISTS external_login_requests (
+    state_hash   BLOB NOT NULL PRIMARY KEY CHECK(length(state_hash) = 32),
+    browser_hash BLOB NOT NULL CHECK(length(browser_hash) = 32),
+    provider     TEXT NOT NULL CHECK(provider IN ('google','github','oidc')),
+    issuer       TEXT NOT NULL,
+    client_id    TEXT NOT NULL,
+    verifier     TEXT NOT NULL CHECK(length(verifier) = 43),
+    nonce        TEXT CHECK(nonce IS NULL OR length(nonce) = 43),
+    next_path    TEXT NOT NULL,
+    expires_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_external_login_requests_expires
+    ON external_login_requests(expires_at);
+"""
+
+_SCHEMA_SQL = _BASE_SCHEMA_SQL + _EXTERNAL_AUTH_SCHEMA_SQL
 
 
 def _split_sql_statements(script: str) -> list[str]:
@@ -150,6 +179,13 @@ def _split_sql_statements(script: str) -> list[str]:
     """
     lines = [line for line in script.splitlines() if not line.strip().startswith("--")]
     return [statement.strip() for statement in "\n".join(lines).split(";") if statement.strip()]
+
+
+# Each entry upgrades the preceding schema version to its key. Fresh files
+# and migrated files share the same external authentication definitions.
+_MIGRATIONS: dict[int, tuple[str, ...]] = {
+    2: tuple(_split_sql_statements(_EXTERNAL_AUTH_SCHEMA_SQL)),
+}
 
 
 class SchemaTooNewError(RuntimeError):
@@ -285,7 +321,7 @@ class Database:
         self._txn_conn.row_factory = aiosqlite.Row
 
     async def init_schema(self) -> int | None:
-        """Create v1 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9).
+        """Create v2 on a fresh file, run pending migrations forward, refuse a newer file (design doc §9).
 
         Returns the schema version found before the run (None on a fresh file).
         An upgrade (that version sits below this program's) backs the file up

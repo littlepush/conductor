@@ -87,6 +87,11 @@ def new_web_session_token() -> str:
     return _urlsafe_token(_TOKEN_BYTES)
 
 
+def new_external_account_password() -> str:
+    """A random password stored only as a digest for an external-only account."""
+    return _urlsafe_token(_TOKEN_BYTES)
+
+
 def new_app_token() -> str:
     """An iOS account credential (stored as SHA-256 digest, 30-day expiry)."""
     return _urlsafe_token(_TOKEN_BYTES)
