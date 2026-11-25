@@ -1,5 +1,16 @@
 import SwiftUI
 
+enum ComposerLayout {
+    static let phoneWidthInset: CGFloat = 10
+    static let padWidthInset: CGFloat = 20
+    static let phoneHeight: CGFloat = 78
+    static let padHeight: CGFloat = 73
+    static let optionsHeight: CGFloat = 26
+    static let textMinimumHeight: CGFloat = 44
+    static let textMaximumHeight: CGFloat = 160
+    static let padActionSurfaceHeight: CGFloat = 32
+}
+
 /// Shared building blocks of the input area. The Phone and Pad composer
 /// views compose these with their own layout; every rule stays in
 /// `ComposerModel`, never in the views.
@@ -214,10 +225,7 @@ struct ComposerOptionsSummary: View {
     @Environment(\.skinPalette) private var palette
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.draft.template == nil ? "shippingbox" : "square.stack.3d.up")
-                .font(.system(size: 11))
-                .foregroundStyle(palette.color(.metadataText))
+        HStack(spacing: 8) {
             Text(model.draft.template ?? model.draft.provider ?? "Message options")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(palette.color(.secondaryText))
@@ -238,13 +246,13 @@ struct ComposerOptionsSummary: View {
             Button(action: onOpen) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 12))
-                    .frame(width: 44, height: 32)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .foregroundStyle(palette.color(.secondaryText))
             .accessibilityLabel("Open message options")
         }
-        .frame(minHeight: 32)
+        .frame(height: ComposerLayout.optionsHeight)
     }
 }
 
@@ -259,10 +267,12 @@ struct ComposerAttachmentList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Capsule()
-                .fill(palette.color(.metadataText))
-                .frame(width: 36, height: 4)
-                .frame(maxWidth: .infinity)
+            if isPhone {
+                Capsule()
+                    .fill(palette.color(.metadataText))
+                    .frame(width: 36, height: 4)
+                    .frame(maxWidth: .infinity)
+            }
             HStack {
                 Text("Attachments")
                     .font(.system(size: 18, weight: .semibold))
@@ -273,7 +283,11 @@ struct ComposerAttachmentList: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .frame(width: 44, height: 44)
-                        .overlay(Circle().stroke(palette.color(.borderStrong), lineWidth: 1))
+                        .overlay {
+                            if isPhone {
+                                Circle().stroke(palette.color(.borderStrong), lineWidth: 1)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close attachments")
@@ -294,7 +308,7 @@ struct ComposerAttachmentList: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(
                         palette.color(.fieldBackground),
-                        in: RoundedRectangle(cornerRadius: 22)
+                        in: RoundedRectangle(cornerRadius: isPhone ? 22 : 7)
                     )
             }
             .buttonStyle(.plain)
@@ -302,6 +316,10 @@ struct ComposerAttachmentList: View {
         .padding(16)
         .foregroundStyle(palette.color(.primaryText))
         .background(palette.color(.navigationBackground))
+    }
+
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private func attachmentRow(_ attachment: DraftAttachment) -> some View {
@@ -338,7 +356,11 @@ struct ComposerAttachmentList: View {
             } label: {
                 Image(systemName: attachment.isPendingUpload && model.progress(for: attachment) == nil ? "arrow.clockwise" : "xmark")
                     .frame(width: 44, height: 44)
-                    .overlay(Circle().stroke(palette.color(.borderStrong), lineWidth: 1))
+                    .overlay {
+                        if isPhone {
+                            Circle().stroke(palette.color(.borderStrong), lineWidth: 1)
+                        }
+                    }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(
@@ -607,17 +629,23 @@ struct ComposerActionButtons: View {
                     .font(.system(size: 16, weight: .semibold))
                     .frame(width: 44, height: 44)
             } else {
-                Label(title, systemImage: image)
+                Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .padding(.horizontal, 12)
+                    .frame(minHeight: ComposerLayout.padActionSurfaceHeight)
+                    .background(
+                        palette.color(.primaryActionBottom),
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
                     .frame(minHeight: 44)
             }
         }
         .foregroundStyle(palette.color(.primaryActionText))
-        .background(
-            palette.color(.primaryActionBottom),
-            in: isPhone ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8))
-        )
+        .background {
+            if isPhone {
+                Circle().fill(palette.color(.primaryActionBottom))
+            }
+        }
         .contentShape(Rectangle())
     }
 }
@@ -640,8 +668,6 @@ struct ComposerTextView: UIViewRepresentable {
     var onCursorChanged: (Int?, Bool) -> Void
 
     /// Height where the editor stops growing and starts scrolling.
-    private static let maxHeight: CGFloat = 160
-
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
         view.font = .preferredFont(forTextStyle: .body)
@@ -689,7 +715,7 @@ struct ComposerTextView: UIViewRepresentable {
         // appearance switches.
         view.placeholder(tag: ComposerTextView.placeholderTag)?.textColor =
             UIColor(context.environment.skinPalette.color(.textDim))
-        let grows = view.contentSize.height > Self.maxHeight
+        let grows = view.contentSize.height > ComposerLayout.textMaximumHeight
         if view.isScrollEnabled != grows {
             view.isScrollEnabled = grows
         }
@@ -701,6 +727,24 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     static let placeholderTag = 7_351
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: UITextView,
+        context: Context
+    ) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let measured = uiView.sizeThatFits(
+            CGSize(width: width, height: .greatestFiniteMagnitude)
+        )
+        return CGSize(
+            width: width,
+            height: min(
+                max(measured.height, ComposerLayout.textMinimumHeight),
+                ComposerLayout.textMaximumHeight
+            )
+        )
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -720,7 +764,7 @@ struct ComposerTextView: UIViewRepresentable {
             guard !suppressDelegateReports else { return }
             parent.text = view.text
             reportCursor(view)
-            let grows = view.contentSize.height > ComposerTextView.maxHeight
+            let grows = view.contentSize.height > ComposerLayout.textMaximumHeight
             if view.isScrollEnabled != grows {
                 view.isScrollEnabled = grows
             }

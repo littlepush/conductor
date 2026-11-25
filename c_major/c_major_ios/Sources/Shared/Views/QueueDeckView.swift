@@ -288,9 +288,6 @@ struct QueueDeckPanel: View {
             Capsule()
                 .fill(palette.color(.textSecondary).opacity(0.45))
                 .frame(width: 40, height: 5)
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(palette.color(.textSecondary))
             Spacer()
         }
         .padding(.vertical, 8)
@@ -462,6 +459,8 @@ struct PadQueueInlineList: View {
     let items: [QueueItem]
     let busyQueueIDs: Set<String>
     let runStatus: SessionConsoleModel.QueueRunStatus
+    let expanded: Bool
+    let onToggle: () -> Void
     let onRetry: () -> Void
     let onRun: (QueueItem) -> Void
     let onEdit: (QueueItem) -> Void
@@ -471,23 +470,30 @@ struct PadQueueInlineList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 14) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10))
-                Text("Queued")
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                Text("\(items.count)")
-                    .font(.system(size: 11, design: .monospaced))
-                Spacer()
-                Text("Runs after the current turn")
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.color(.secondaryText))
+            Button(action: onToggle) {
+                HStack(spacing: 14) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10))
+                    Text("Queued")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    Text("\(items.count)")
+                        .font(.system(size: 11, design: .monospaced))
+                    Spacer()
+                    Text("Runs after the current turn")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.color(.secondaryText))
+                }
+                .foregroundStyle(palette.color(.primaryText))
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(palette.color(.primaryText))
-            .frame(minHeight: 36)
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "Collapse queued messages" : "Expand queued messages")
 
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                row(item, position: index + 1)
+            if expanded {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    row(item, position: index + 1)
+                }
             }
         }
         .padding(.horizontal, 8)

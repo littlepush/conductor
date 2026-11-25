@@ -521,6 +521,12 @@ struct ConsoleBodyView: View {
                         items: model.state.queue,
                         busyQueueIDs: busyQueueIDs,
                         runStatus: model.queueRunStatus,
+                        expanded: deckStage != .collapsed,
+                        onToggle: {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                deckStage = deckStage == .collapsed ? .open : .collapsed
+                            }
+                        },
                         onRetry: { Task { await model.retryFailedQueueRun() } },
                         onRun: { item in Task { await model.runQueuedNow(item) } },
                         onEdit: { item in Task { await model.withdrawQueued(item, refill: true) } },

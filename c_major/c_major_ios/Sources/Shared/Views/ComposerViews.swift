@@ -18,7 +18,7 @@ struct PhoneComposerView: View {
 
     var body: some View {
         let inputState = model.inputState
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             if model.isTakeOver {
                 takeoverHeader
             } else {
@@ -54,17 +54,18 @@ struct PhoneComposerView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
+        .frame(minHeight: ComposerLayout.phoneHeight)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(palette.color(.contentBackground))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(palette.color(.borderSubtle), lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.07), radius: 8, y: 2)
         )
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ComposerLayout.phoneWidthInset)
         .padding(.bottom, 8)
         .fileImporter(
             isPresented: $showingFilePicker,
@@ -209,7 +210,7 @@ struct PadComposerView: View {
 
     var body: some View {
         let inputState = model.inputState
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             if model.isTakeOver {
                 takeoverHeader
             } else {
@@ -257,8 +258,9 @@ struct PadComposerView: View {
                 ComposerActionButtons(model: model)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 1.5)
+        .frame(minHeight: ComposerLayout.padHeight)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(palette.color(.contentBackground))
@@ -268,7 +270,7 @@ struct PadComposerView: View {
                 )
                 .shadow(color: .black.opacity(0.06), radius: 7, y: 2)
         )
-        .padding(.horizontal, 8)
+        .padding(.horizontal, ComposerLayout.padWidthInset)
         .padding(.bottom, 8)
         .fileImporter(
             isPresented: $showingFilePicker,

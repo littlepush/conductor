@@ -1,10 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// The blank-draft page (design §3.2 "新建会话", mobile M1/M2.4): workdir
-/// picker sheet, the five selectors, attachments, and the send that creates
-/// the session on first use. The last-selected memory fills the selectors
-/// once when the page opens; first send creates the session.
+/// The blank-draft page: working-directory picker, message options,
+/// attachments, and the first message that creates the session. The most
+/// recent selections fill the options once when the page opens.
 struct NewSessionView: View {
     let server: ServerConnection
     let credential: PodiumCredential
@@ -69,8 +68,7 @@ struct NewSessionView: View {
             .scrollIndicators(.hidden)
         }
         .background(palette.color(.contentBackground).ignoresSafeArea())
-        .navigationTitle("New session")
-        .navigationBarTitleDisplayModeOnPhone(.inline)
+        .navigationBarHidden(true)
         .task {
             await model.loadPickers()
         }
@@ -135,16 +133,38 @@ struct NewSessionView: View {
 
     private var phoneContent: some View {
         VStack(alignment: .leading, spacing: 16) {
+            phoneHeader
             directoryField
             MessageOptionsView(model: composer, showsTitle: true, showsHelpText: false)
             messageSection
             statusMessages
             sendExplanation
-            sendButton
+            phoneSendButton
         }
         .padding(.horizontal, 16)
-        .padding(.top, 18)
+        .padding(.top, 0)
         .padding(.bottom, 18)
+    }
+
+    private var phoneHeader: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button(action: cancel) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to sessions")
+                Spacer()
+                Text(server.displayName)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(palette.color(.secondaryText))
+            }
+            Text("Working directory")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(palette.color(.primaryText))
+        }
     }
 
     private var padContent: some View {
@@ -175,7 +195,7 @@ struct NewSessionView: View {
                         .frame(height: 200)
                     statusMessages
                     sendExplanation
-                    sendButton
+                    padSendButton
                         .frame(maxWidth: 180, alignment: .trailing)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -295,11 +315,34 @@ struct NewSessionView: View {
             .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private var sendButton: some View {
-        Button {
-            Task {
-                createdSessionID = await model.send()
+    private var phoneSendButton: some View {
+        HStack {
+            Spacer()
+            Button {
+                send()
+            } label: {
+                Group {
+                    if model.isSending {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 19, weight: .medium))
+                    }
+                }
+                .foregroundStyle(palette.color(.primaryActionText))
+                .frame(width: 48, height: 48)
+                .background(palette.color(.primaryActionBottom), in: Circle())
             }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .opacity(canSend ? 1 : 0.5)
+            .accessibilityLabel("Send first message")
+        }
+    }
+
+    private var padSendButton: some View {
+        Button {
+            send()
         } label: {
             Group {
                 if model.isSending {
@@ -319,6 +362,20 @@ struct NewSessionView: View {
         .buttonStyle(.plain)
         .disabled(!canSend)
         .opacity(canSend ? 1 : 0.5)
+    }
+
+    private func send() {
+        Task {
+            createdSessionID = await model.send()
+        }
+    }
+
+    private func cancel() {
+        if let onCancel {
+            onCancel()
+        } else {
+            dismiss()
+        }
     }
 
     private var canSend: Bool {

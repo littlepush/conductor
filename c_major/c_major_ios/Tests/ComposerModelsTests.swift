@@ -21,6 +21,22 @@ final class ComposerModelsTests: XCTestCase {
 
     // MARK: - Input state matrix
 
+    func testComposerUsesMeasuredCampusDimensions() {
+        XCTAssertEqual(ComposerLayout.phoneWidthInset, 10)
+        XCTAssertEqual(ComposerLayout.padWidthInset, 20)
+        XCTAssertEqual(ComposerLayout.phoneHeight, 78)
+        XCTAssertEqual(ComposerLayout.padHeight, 73)
+        XCTAssertEqual(
+            ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 8,
+            ComposerLayout.phoneHeight
+        )
+        XCTAssertEqual(
+            ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 3,
+            ComposerLayout.padHeight
+        )
+        XCTAssertEqual(ComposerLayout.padActionSurfaceHeight, 32)
+    }
+
     func testIdleEmptyContentDisablesSend() {
         let state = InputState.compute(activeTurn: nil, waiting: nil, hasSendableContent: false)
         XCTAssertEqual(state.primary, .disabled)
