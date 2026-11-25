@@ -52,6 +52,35 @@ function source(): TemplateFileSource {
   };
 }
 
+function documentedSource(): TemplateFileSource {
+  return {
+    body: {
+      name: "review",
+      entry: "check",
+      steps: {
+        check: {
+          provider: "alpha",
+          agent: "reviewer",
+          model: null,
+          thought_level: "high",
+          config: "Review the proposed change.",
+          routing: [{ when: true, to: "compare" }],
+        },
+        compare: {
+          providers: [
+            { provider: "beta", agent: null, model: "large" },
+            { provider: "gamma", thought_level: null },
+          ],
+          config: "Compare the reviews.",
+          routing: [{ when: true, to: "end" }],
+        },
+      },
+      formatter: { provider: "gamma", agent: null },
+    },
+    canvas: null,
+  };
+}
+
 function expectOk(text: string): TemplateFile {
   const parsed = parseTemplateFile(text);
   expect(parsed.kind).toBe("ok");
@@ -60,6 +89,39 @@ function expectOk(text: string): TemplateFile {
 }
 
 describe("templateFile export", () => {
+  it("matches the documented file examples for both export modes", () => {
+    const included = createTemplateFile(documentedSource(), true);
+    expect(included).toEqual({
+      format_version: 1,
+      include_provider_settings: true,
+      body: documentedSource().body,
+      canvas: null,
+    });
+
+    const excluded = createTemplateFile(documentedSource(), false);
+    expect(excluded).toEqual({
+      format_version: 1,
+      include_provider_settings: false,
+      body: {
+        name: "review",
+        entry: "check",
+        steps: {
+          check: {
+            config: "Review the proposed change.",
+            routing: [{ when: true, to: "compare" }],
+          },
+          compare: {
+            providers: [{}, {}],
+            config: "Compare the reviews.",
+            routing: [{ when: true, to: "end" }],
+          },
+        },
+        formatter: {},
+      },
+      canvas: null,
+    });
+  });
+
   it("keeps the complete body and canvas when provider settings are included", () => {
     const original = source();
     const file = createTemplateFile(original, true);

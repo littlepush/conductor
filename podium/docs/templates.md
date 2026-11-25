@@ -169,7 +169,42 @@ provider 配置对象。`include_provider_settings=true` 时，每个 agent 步�
 配置。错误包含对应 JSON 字段路径。模板名称、路由、引用、产物和画布等业务规则
 继续由 api.md §11.4 与 §11.1 的现有写入检查处理，不在文件读取模块重复实现。
 
-下面是未包含 provider 配置的完整文件。两个空对象保留原模板的两个候选位置：
+下面两个完整文件使用相同的源模板，并由 Web 转换测试固定。第一个文件保留
+单项配置、多候选配置和 formatter 配置：
+
+```json
+{
+  "format_version": 1,
+  "include_provider_settings": true,
+  "body": {
+    "name": "review",
+    "entry": "check",
+    "steps": {
+      "check": {
+        "provider": "alpha",
+        "agent": "reviewer",
+        "model": null,
+        "thought_level": "high",
+        "config": "Review the proposed change.",
+        "routing": [{"when": true, "to": "compare"}]
+      },
+      "compare": {
+        "providers": [
+          {"provider": "beta", "agent": null, "model": "large"},
+          {"provider": "gamma", "thought_level": null}
+        ],
+        "config": "Compare the reviews.",
+        "routing": [{"when": true, "to": "end"}]
+      }
+    },
+    "formatter": {"provider": "gamma", "agent": null}
+  },
+  "canvas": null
+}
+```
+
+第二个文件来自相同源模板，但不包含 provider 配置。单项字段被删除，两个空对象
+保留原模板的两个候选位置，空 formatter 对象表示导入时需要确认 formatter：
 
 ```json
 {
@@ -181,10 +216,15 @@ provider 配置对象。`include_provider_settings=true` 时，每个 agent 步�
     "steps": {
       "check": {
         "config": "Review the proposed change.",
+        "routing": [{"when": true, "to": "compare"}]
+      },
+      "compare": {
         "providers": [{}, {}],
+        "config": "Compare the reviews.",
         "routing": [{"when": true, "to": "end"}]
       }
-    }
+    },
+    "formatter": {}
   },
   "canvas": null
 }
