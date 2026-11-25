@@ -60,7 +60,8 @@ struct ConnectionFormView: View {
             if let conductor {
                 ConductorFlowView(
                     account: conductor,
-                    manager: model.manager
+                    manager: model.manager,
+                    suggestedServerBaseURL: model.fields.address
                 )
             }
         }

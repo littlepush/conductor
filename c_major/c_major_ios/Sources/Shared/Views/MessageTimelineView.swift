@@ -12,6 +12,10 @@ enum CampusSessionLayoutMetrics {
     static let padDisclosureIconOffset: CGFloat = 8
     static let phoneDetailsInset: CGFloat = 24
     static let padInspectorInset: CGFloat = 20
+    static let compactPadHeaderHorizontalInset: CGFloat = 24
+    static let compactPadBannerHorizontalInset: CGFloat = 22
+    static let compactPadWindowTopInset: CGFloat = 44
+    static let compactPadBannerTopInset: CGFloat = 11
 
     static func timelineInset(isPad: Bool) -> CGFloat {
         isPad ? padTimelineInset : phoneTimelineInset

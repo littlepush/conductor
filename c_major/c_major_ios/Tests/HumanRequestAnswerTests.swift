@@ -6,6 +6,8 @@ import XCTest
 /// multi-select choices, and the per-question `answers` array.
 final class HumanRequestAnswerTests: XCTestCase {
     func testCompactPadSummaryUsesTheWorkspaceWidthPolicy() {
+        XCTAssertEqual(HumanRequestBannerLayout.compactPadHeight, 50)
+        XCTAssertEqual(HumanRequestBannerLayout.compactPadButtonWidth, 88)
         XCTAssertTrue(HumanRequestBannerLayout.usesCompactPadSummary(
             isPad: true,
             totalWidth: 600,

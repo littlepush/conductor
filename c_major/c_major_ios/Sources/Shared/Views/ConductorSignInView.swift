@@ -3,11 +3,12 @@ import UIKit
 
 /// The conductor sign-in page (N1/N1.1): email and password are exchanged
 /// for an account token (`POST /api/conductor/app-tokens`); the token is
-/// stored in the device Keychain only. The conductor server address is
-/// required — a deployment-specific origin the app cannot guess — so the
-/// form carries a Server field above the account fields and pre-fills it
-/// from a previously saved account. The register link opens the conductor
-/// website; the app has no in-app registration.
+/// stored in the device Keychain only. The conductor server address comes
+/// from the preceding connection form or a previously saved account. The
+/// Campus sign-in state therefore shows only the account fields. A Server
+/// field remains available when neither source has an address, so the flow
+/// never sends credentials to an inferred destination. The register link
+/// opens the conductor website; the app has no in-app registration.
 struct ConductorSignInView: View {
     @ObservedObject var account: ConductorAccountStore
     /// The manager the flow writes through; a sign-in that replaces a
@@ -28,13 +29,18 @@ struct ConductorSignInView: View {
     init(
         account: ConductorAccountStore,
         manager: ConnectionManager,
+        suggestedServerBaseURL: String? = nil,
         onSignedIn: (() -> Void)? = nil
     ) {
         self.account = account
         self.manager = manager
         self.onSignedIn = onSignedIn
-        // Re-sign-in (expired token) starts from the saved server address.
-        _server = State(initialValue: account.account?.serverBaseURL ?? "")
+        // Re-sign-in starts from the saved origin. First sign-in reuses the
+        // address the user already entered on the connection page.
+        _server = State(initialValue: Self.initialServerBaseURL(
+            savedServerBaseURL: account.account?.serverBaseURL,
+            suggestedServerBaseURL: suggestedServerBaseURL
+        ))
         _email = State(initialValue: account.account?.email ?? "")
         _password = State(initialValue: "")
     }
@@ -62,53 +68,55 @@ struct ConductorSignInView: View {
                     ConductorBrandRow()
                         .padding(.bottom, isPhone ? 42 : 48)
 
-                VStack(alignment: .leading, spacing: 20) {
-                    CampusTextField(
-                        title: "Server",
-                        monospaced: true,
-                        text: $server,
-                        prompt: "https://conductor.example.com",
-                        keyboardType: .URL,
-                        autocorrectionType: .no,
-                        autocapitalizationType: UITextAutocapitalizationType.none,
-                        textContentType: .URL
-                    )
-                    CampusTextField(
-                        title: "Email",
-                        text: $email,
-                        prompt: "ada@example.com",
-                        keyboardType: .emailAddress,
-                        autocorrectionType: .no,
-                        autocapitalizationType: UITextAutocapitalizationType.none,
-                        textContentType: .emailAddress
-                    )
-                    CampusTextField(
-                        title: "Password",
-                        text: $password,
-                        prompt: "Password",
-                        autocorrectionType: .no,
-                        autocapitalizationType: UITextAutocapitalizationType.none,
-                        textContentType: .password,
-                        isSecure: true
-                    )
-                }
+                    VStack(alignment: .leading, spacing: 20) {
+                        if Self.shouldShowServerField(serverBaseURL: server) {
+                            CampusTextField(
+                                title: "Server",
+                                monospaced: true,
+                                text: $server,
+                                prompt: "https://conductor.example.com",
+                                keyboardType: .URL,
+                                autocorrectionType: .no,
+                                autocapitalizationType: UITextAutocapitalizationType.none,
+                                textContentType: .URL
+                            )
+                        }
+                        CampusTextField(
+                            title: "Email",
+                            text: $email,
+                            prompt: "ada@example.com",
+                            keyboardType: .emailAddress,
+                            autocorrectionType: .no,
+                            autocapitalizationType: UITextAutocapitalizationType.none,
+                            textContentType: .emailAddress
+                        )
+                        CampusTextField(
+                            title: "Password",
+                            text: $password,
+                            prompt: "Password",
+                            autocorrectionType: .no,
+                            autocapitalizationType: UITextAutocapitalizationType.none,
+                            textContentType: .password,
+                            isSecure: true
+                        )
+                    }
 
-                Text("Your account token is stored in the device Keychain.")
-                    .campusTextStyle(.caption)
-                    .foregroundStyle(palette.color(.secondaryText))
-                    .padding(.top, 30)
+                    Text("Your account token is stored in the device Keychain.")
+                        .campusTextStyle(.caption)
+                        .foregroundStyle(palette.color(.secondaryText))
+                        .padding(.top, 30)
 
-                if let registerURL {
-                    Link("No account yet? Create one on the conductor website.", destination: registerURL)
-                        .campusTextStyle(.control)
-                        .foregroundStyle(palette.color(.activeText))
-                        .padding(.top, 16)
-                } else {
-                    Text("No account yet? Enter the Conductor server to open its account website.")
-                        .campusTextStyle(.control)
-                        .foregroundStyle(palette.color(.activeText))
-                        .padding(.top, 16)
-                }
+                    if let registerURL {
+                        Link("No account yet? Create one on the conductor website.", destination: registerURL)
+                            .campusTextStyle(.control)
+                            .foregroundStyle(palette.color(.activeText))
+                            .padding(.top, 16)
+                    } else {
+                        Text("No account yet? Enter the Conductor server to open its account website.")
+                            .campusTextStyle(.control)
+                            .foregroundStyle(palette.color(.activeText))
+                            .padding(.top, 16)
+                    }
 
                     if let failureText {
                         CampusErrorBanner(title: failureText)
@@ -142,6 +150,17 @@ struct ConductorSignInView: View {
 
     private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    static func initialServerBaseURL(
+        savedServerBaseURL: String?,
+        suggestedServerBaseURL: String?
+    ) -> String {
+        savedServerBaseURL ?? suggestedServerBaseURL ?? ""
+    }
+
+    static func shouldShowServerField(serverBaseURL: String) -> Bool {
+        serverBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func signIn() async {

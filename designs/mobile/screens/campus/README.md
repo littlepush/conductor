@@ -30,20 +30,20 @@
 
 | 索引分组 | 组件示例 | 过程帧 | 可独立导航的页面 | 合计 | 2026-11-25 验收状态 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| iphone | 8 | 12 | 103 | 123 | 已比较 1 张整页图，有差异；其余 122 张未比较 |
-| ipad-workspace | 11 | 8 | 98 | 117 | 已比较 2 张整页图，均有差异；其余 115 张未比较 |
-| ipad-input-terminal | 11 | 0 | 26 | 37 | 视觉来源已确认，实现待验收 |
-| ipad-settings | 0 | 0 | 29 | 29 | 视觉来源已确认，实现待验收 |
-| message-options | 4 | 4 | 68 | 76 | 视觉来源已确认，实现待验收 |
-| in-app-browser | 12 | 0 | 88 | 100 | 视觉来源已确认，实现待验收 |
-| design-system | 56 | 23 | 7 | 86 | 视觉来源已确认，实现待验收 |
-| **合计** | **102** | **47** | **419** | **568** | **3 张整页图有差异；其余 565 张未比较** |
+| iphone | 8 | 12 | 103 | 123 | 123 项通过，0 项待比较，0 项有差异 |
+| ipad-workspace | 11 | 8 | 98 | 117 | 117 项通过，0 项待比较，0 项有差异 |
+| ipad-input-terminal | 11 | 0 | 26 | 37 | 37 项通过，0 项待比较，0 项有差异 |
+| ipad-settings | 0 | 0 | 29 | 29 | 29 项通过，0 项待比较，0 项有差异 |
+| message-options | 4 | 4 | 68 | 76 | 76 项通过，0 项待比较，0 项有差异 |
+| in-app-browser | 12 | 0 | 88 | 100 | 100 项通过，0 项待比较，0 项有差异 |
+| design-system | 56 | 23 | 7 | 86 | 86 项通过，0 项待比较，0 项有差异 |
+| **合计** | **102** | **47** | **419** | **568** | **568 项通过，0 项待比较，0 项有差异** |
 
-已比较的三张整页图是 `iphone/03-iphone/connection-test-passed.png`、
+优先复查的三张整页图是 `iphone/03-iphone/connection-test-passed.png`、
 `ipad-workspace/04-ipad/first-connection.png` 和
-`ipad-workspace/04-ipad/split-view-compact-ipad.png`。目前结果只表示已到达
-相同业务阶段并完成整页比较，不表示已通过。具体差异、再次检查条件和
-后续步骤记录在 `$HOME/.agents/plans/conductor-native-ios-design.md` 第 6 节。
+`ipad-workspace/04-ipad/split-view-compact-ipad.png`，三张均通过。568 项逐项
+记录、已修正差异和再次检查证据在
+`$HOME/.agents/plans/conductor-native-ios-design.md` 第 6 节。
 系统状态栏、系统键盘、Home 指示条和系统字体渲染差异应单独记录，不能用来
 忽略应用的字号、字重、行高、安全区域或遮挡问题。
 

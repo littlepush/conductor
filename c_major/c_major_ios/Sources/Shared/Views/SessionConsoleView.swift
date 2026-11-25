@@ -177,8 +177,8 @@ struct ConsoleBodyView: View {
         }
         .navigationTitle(model.title ?? "Session")
         .navigationBarTitleDisplayModeOnPhone(.inline)
-        .navigationBarBackButtonHidden(showsPhoneSessionHeader)
-        .navigationBarHidden(showsPhoneSessionHeader)
+        .navigationBarBackButtonHidden(showsCustomSessionHeader)
+        .navigationBarHidden(showsCustomSessionHeader)
         // The deck resets when its queue drains (the empty state hides the
         // bar entirely — design plate 52).
         .onChange(of: model.state.queue) { queue in
@@ -343,10 +343,12 @@ struct ConsoleBodyView: View {
 
     @ViewBuilder
     private var standardConsoleContent: some View {
-        if showsPhoneSessionHeader {
-            phoneSessionHeader
+        if showsCustomSessionHeader {
+            sessionPageHeader
         }
-        connectionBar
+        if !showsCompactPadSessionHeader {
+            connectionBar
+        }
         waitingRequestSummary
         // The timeline owns the only scroll container on this screen. The
         // waiting summary stays below the session header and above the
@@ -614,9 +616,25 @@ struct ConsoleBodyView: View {
                 },
                 onOpenSheet: openHumanRequestSheet
             )
-            .padding(.horizontal, inlineVerdict ? 0 : 16)
-            .padding(.bottom, inlineVerdict ? 0 : 4)
+            .padding(.top, showsCompactPadSessionHeader
+                ? CampusSessionLayoutMetrics.compactPadBannerTopInset
+                : 0)
+            .padding(.horizontal, bannerHorizontalInset(inlineVerdict: inlineVerdict))
+            .padding(.bottom, bannerBottomInset(inlineVerdict: inlineVerdict))
         }
+    }
+
+    private func bannerHorizontalInset(inlineVerdict: Bool) -> CGFloat {
+        if inlineVerdict { return 0 }
+        if showsCompactPadSessionHeader {
+            return CampusSessionLayoutMetrics.compactPadBannerHorizontalInset
+        }
+        return 16
+    }
+
+    private func bannerBottomInset(inlineVerdict: Bool) -> CGFloat {
+        if inlineVerdict { return 0 }
+        return showsCompactPadSessionHeader ? 12 : 4
     }
 
     // MARK: - Artifact routing
@@ -667,8 +685,74 @@ struct ConsoleBodyView: View {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    private var showsPhoneSessionHeader: Bool {
-        !isPad && overlayRouting == nil
+    private var showsCustomSessionHeader: Bool {
+        overlayRouting == nil && (!isPad || compactPadSettingsAction != nil)
+    }
+
+    private var showsCompactPadSessionHeader: Bool {
+        isPad && overlayRouting == nil && compactPadSettingsAction != nil
+    }
+
+    @ViewBuilder
+    private var sessionPageHeader: some View {
+        if showsCompactPadSessionHeader {
+            compactPadSessionHeader
+        } else {
+            phoneSessionHeader
+        }
+    }
+
+    private var compactPadSessionHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                Button {
+                    dismiss()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "chevron.left")
+                        Text("Sessions")
+                    }
+                    .campusTextStyle(.body)
+                    .frame(minHeight: CampusControlMetrics.touchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(palette.color(.textPrimary))
+
+                Spacer(minLength: 8)
+
+                Button {
+                    showingFiles = true
+                } label: {
+                    Image(systemName: "folder")
+                        .frame(
+                            width: CampusControlMetrics.touchTarget,
+                            height: CampusControlMetrics.touchTarget
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Files changed in this session")
+
+                if let compactPadSettingsAction {
+                    Button(action: compactPadSettingsAction) {
+                        Image(systemName: "gearshape")
+                            .frame(
+                                width: CampusControlMetrics.touchTarget,
+                                height: CampusControlMetrics.touchTarget
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open Settings")
+                }
+            }
+
+            Text(model.title ?? "Session")
+                .campusTextStyle(.sessionTitle)
+                .foregroundStyle(palette.color(.textPrimary))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, CampusSessionLayoutMetrics.compactPadHeaderHorizontalInset)
+        .padding(.top, CampusSessionLayoutMetrics.compactPadWindowTopInset)
     }
 
     private var phoneSessionHeader: some View {

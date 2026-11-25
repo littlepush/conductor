@@ -67,6 +67,27 @@ final class EntryPageViewTests: XCTestCase {
         ))
     }
 
+    func testConductorSignInReusesKnownServerWithoutAddingAField() {
+        XCTAssertEqual(
+            ConductorSignInView.initialServerBaseURL(
+                savedServerBaseURL: "https://saved.example.com",
+                suggestedServerBaseURL: "https://typed.example.com"
+            ),
+            "https://saved.example.com"
+        )
+        XCTAssertEqual(
+            ConductorSignInView.initialServerBaseURL(
+                savedServerBaseURL: nil,
+                suggestedServerBaseURL: "https://typed.example.com"
+            ),
+            "https://typed.example.com"
+        )
+        XCTAssertFalse(ConductorSignInView.shouldShowServerField(
+            serverBaseURL: "https://typed.example.com"
+        ))
+        XCTAssertTrue(ConductorSignInView.shouldShowServerField(serverBaseURL: "  "))
+    }
+
     func testLatestUserMessageSearchesOlderPagesAndSkipsAgentEchoes() async throws {
         installMessageHistory()
         let message = try await repository().latestUserMessage(sessionID: "cs_1", pageSize: 2)

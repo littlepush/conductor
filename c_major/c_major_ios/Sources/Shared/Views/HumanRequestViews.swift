@@ -1,6 +1,9 @@
 import SwiftUI
 
 enum HumanRequestBannerLayout {
+    static let compactPadHeight: CGFloat = 50
+    static let compactPadButtonWidth: CGFloat = 88
+
     static func usesCompactPadSummary(
         isPad: Bool,
         totalWidth: CGFloat,
@@ -58,21 +61,25 @@ struct HumanRequestBanner: View {
                 .frame(maxWidth: .infinity, minHeight: 75)
                 .background(palette.color(.selectedBackground))
         } else {
-            Group {
-                if usesCompactPadSummary {
-                    compactPadSummary
-                } else {
-                    detailedSummary
-                }
+            if usesCompactPadSummary {
+                compactPadSummary
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: HumanRequestBannerLayout.compactPadHeight)
+                    .background(
+                        palette.color(.waiting).opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: 12)
+                    )
+            } else {
+                detailedSummary
+                    .padding(12)
+                    // The palette has no soft warn token, so the wash and
+                    // border keep their original opacity over the warn color.
+                    .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
+                    )
             }
-            .padding(12)
-            // The palette has no soft warn token, so the wash and its border
-            // keep their original opacity over the warn color.
-            .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
-            )
         }
     }
 
@@ -123,17 +130,28 @@ struct HumanRequestBanner: View {
 
     private var compactPadSummary: some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.bubble.fill")
-                .foregroundStyle(palette.color(.warn))
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(palette.color(.waiting))
             Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.color(.textPrimary))
                 .lineLimit(1)
             Spacer(minLength: 8)
             Button(action: onOpenSheet) {
                 Text("Answer")
-                    .frame(minWidth: 72, minHeight: 44)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(palette.color(.activeText))
+                    .frame(width: HumanRequestBannerLayout.compactPadButtonWidth, height: 34)
+                    .background(
+                        palette.color(.selectedBackground),
+                        in: RoundedRectangle(cornerRadius: 9)
+                    )
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
+            .frame(width: HumanRequestBannerLayout.compactPadButtonWidth)
+            .frame(minHeight: CampusControlMetrics.touchTarget)
+            .contentShape(Rectangle())
             .disabled(busy)
         }
     }

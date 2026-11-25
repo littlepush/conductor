@@ -74,5 +74,9 @@ final class TurnPresentationTests: XCTestCase {
         XCTAssertEqual(CampusSessionLayoutMetrics.detailsLeadingPosition(isPad: true), 45)
         XCTAssertEqual(CampusSessionLayoutMetrics.phoneDetailsInset, 24)
         XCTAssertEqual(CampusSessionLayoutMetrics.padInspectorInset, 20)
+        XCTAssertEqual(CampusSessionLayoutMetrics.compactPadHeaderHorizontalInset, 24)
+        XCTAssertEqual(CampusSessionLayoutMetrics.compactPadBannerHorizontalInset, 22)
+        XCTAssertEqual(CampusSessionLayoutMetrics.compactPadWindowTopInset, 44)
+        XCTAssertEqual(CampusSessionLayoutMetrics.compactPadBannerTopInset, 11)
     }
 }
