@@ -14,6 +14,24 @@ enum HumanRequestBannerLayout {
                 horizontalSizeClassIsCompact: horizontalSizeClassIsCompact
             )
     }
+
+    static func usesInlineVerdictSummary(
+        isPad: Bool,
+        totalWidth: CGFloat,
+        horizontalSizeClassIsCompact: Bool,
+        isVerdictPhase: Bool
+    ) -> Bool {
+        isPad
+            && isVerdictPhase
+            && PadShellMetrics.prefersThreeColumns(
+                totalWidth: totalWidth,
+                horizontalSizeClassIsCompact: horizontalSizeClassIsCompact
+            )
+    }
+}
+
+enum HumanRequestAnswerLayout {
+    static let optionMinimumTapHeight: CGFloat = 44
 }
 
 /// The waiting-request banner below the session header. Two forms:
@@ -31,22 +49,31 @@ struct HumanRequestBanner: View {
     @Environment(\.skinPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @ViewBuilder
     var body: some View {
-        Group {
-            if usesCompactPadSummary {
-                compactPadSummary
-            } else {
-                detailedSummary
+        if usesInlineVerdictSummary {
+            inlineVerdictSummary
+                .padding(.horizontal, 24)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 75)
+                .background(palette.color(.selectedBackground))
+        } else {
+            Group {
+                if usesCompactPadSummary {
+                    compactPadSummary
+                } else {
+                    detailedSummary
+                }
             }
+            .padding(12)
+            // The palette has no soft warn token, so the wash and its border
+            // keep their original opacity over the warn color.
+            .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
+            )
         }
-        .padding(12)
-        // The palette has no soft warn token, so the wash and its border
-        // keep their original opacity over the warn color.
-        .background(palette.color(.warn).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(palette.color(.warn).opacity(0.35), lineWidth: 1)
-        )
     }
 
     private var usesCompactPadSummary: Bool {
@@ -56,6 +83,42 @@ struct HumanRequestBanner: View {
             horizontalSizeClassIsCompact: horizontalSizeClass == .compact,
             isVerdictPhase: request.kind == "verdict" && request.isVerdictPhase
         )
+    }
+
+    private var usesInlineVerdictSummary: Bool {
+        HumanRequestBannerLayout.usesInlineVerdictSummary(
+            isPad: UIDevice.current.userInterfaceIdiom == .pad,
+            totalWidth: workspaceWidth,
+            horizontalSizeClassIsCompact: horizontalSizeClass == .compact,
+            isVerdictPhase: request.kind == "verdict" && request.isVerdictPhase
+        )
+    }
+
+    private var inlineVerdictSummary: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.bubble.fill")
+                        .foregroundStyle(palette.color(.warn))
+                    Text(request.title.isEmpty ? "Waiting for your answer" : request.title)
+                        .font(.subheadline.weight(.semibold))
+                    if let requestID = request.requestID, !requestID.isEmpty {
+                        Text(requestID)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(palette.color(.metadataText))
+                    }
+                }
+                if !request.description.isEmpty {
+                    Text(request.description)
+                        .font(.footnote)
+                        .foregroundStyle(palette.color(.textSecondary))
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            verdictButtons(inline: true)
+        }
     }
 
     private var compactPadSummary: some View {
@@ -107,41 +170,7 @@ struct HumanRequestBanner: View {
                 // Declared verdict wait: one button per option. Declared
                 // text waits never reach this banner (the input area takes
                 // over); agent questions open the answer sheet below.
-                LazyVGrid(
-                    columns: Array(
-                        repeating: GridItem(.flexible(), spacing: 8),
-                        count: min(request.options.count, 2)
-                    ),
-                    spacing: 8
-                ) {
-                    ForEach(Array(request.options.enumerated()), id: \.element) { index, option in
-                        Button {
-                            onVerdict(option)
-                        } label: {
-                            Text(option)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(
-                                    index == 0
-                                        ? palette.color(.primaryActionText)
-                                        : palette.color(.primaryText)
-                                )
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .padding(.horizontal, 12)
-                                .background(
-                                    index == 0
-                                        ? palette.color(.primaryActionTop)
-                                        : palette.color(.controlBackground),
-                                    in: RoundedRectangle(cornerRadius: 7)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .stroke(palette.color(.borderSubtle), lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(busy)
-                    }
-                }
+                verdictButtons(inline: false)
             } else {
                 Button(action: onOpenSheet) {
                     Label("Answer", systemImage: "text.bubble")
@@ -152,6 +181,48 @@ struct HumanRequestBanner: View {
                 .disabled(busy)
             }
         }
+    }
+
+    private func verdictButtons(inline: Bool) -> some View {
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: 8),
+                count: min(request.options.count, 2)
+            ),
+            spacing: 8
+        ) {
+            ForEach(Array(request.options.enumerated()), id: \.element) { index, option in
+                Button {
+                    onVerdict(option)
+                } label: {
+                    Text(option)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(
+                            index == 0
+                                ? palette.color(.primaryActionText)
+                                : palette.color(.primaryText)
+                        )
+                        .frame(maxWidth: .infinity, minHeight: inline ? 34 : 44)
+                        .padding(.horizontal, 12)
+                        .background(
+                            index == 0
+                                ? palette.color(.primaryActionTop)
+                                : palette.color(.controlBackground),
+                            in: RoundedRectangle(cornerRadius: 7)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7)
+                                .stroke(palette.color(.borderSubtle), lineWidth: 1)
+                        )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+            }
+        }
+        // Campus iPad uses two 104 pt controls with an 8 pt gap.
+        .frame(width: inline ? 216 : nil)
     }
 }
 
@@ -551,6 +622,7 @@ struct HumanRequestSheet: View {
         }
         .contentShape(Rectangle())
         .padding(8)
+        .frame(minHeight: HumanRequestAnswerLayout.optionMinimumTapHeight)
         .background(
             selected ? palette.color(.selectedBackground) : Color.clear,
             in: RoundedRectangle(cornerRadius: 10)

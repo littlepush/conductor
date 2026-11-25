@@ -96,6 +96,7 @@ struct ConsoleBodyView: View {
 
     @Environment(\.skinPalette) private var palette
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Drawer-equivalent routing (iPad). Nil = push pages (iPhone).
     var overlayRouting: ConsoleOverlayRouting?
@@ -592,6 +593,13 @@ struct ConsoleBodyView: View {
     @ViewBuilder
     private var waitingRequestSummary: some View {
         if let waiting = model.waiting, composer.inputState.humanEntryWaiting {
+            let inlineVerdict = HumanRequestBannerLayout.usesInlineVerdictSummary(
+                isPad: isPad,
+                totalWidth: workspaceWidth,
+                horizontalSizeClassIsCompact: horizontalSizeClass == .compact,
+                isVerdictPhase: waiting.request.kind == "verdict"
+                    && waiting.request.isVerdictPhase
+            )
             HumanRequestBanner(
                 turn: waiting.turn,
                 request: waiting.request,
@@ -606,8 +614,8 @@ struct ConsoleBodyView: View {
                 },
                 onOpenSheet: openHumanRequestSheet
             )
-            .padding(.horizontal)
-            .padding(.bottom, 4)
+            .padding(.horizontal, inlineVerdict ? 0 : 16)
+            .padding(.bottom, inlineVerdict ? 0 : 4)
         }
     }
 

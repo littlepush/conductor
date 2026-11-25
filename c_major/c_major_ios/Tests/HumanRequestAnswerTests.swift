@@ -32,6 +32,34 @@ final class HumanRequestAnswerTests: XCTestCase {
         ))
     }
 
+    func testVerdictSummaryUsesTheInlineCampusLayoutOnlyOnWidePad() {
+        XCTAssertTrue(HumanRequestBannerLayout.usesInlineVerdictSummary(
+            isPad: true,
+            totalWidth: 1_194,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: true
+        ))
+        XCTAssertFalse(HumanRequestBannerLayout.usesInlineVerdictSummary(
+            isPad: true,
+            totalWidth: 600,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: true
+        ))
+        XCTAssertFalse(HumanRequestBannerLayout.usesInlineVerdictSummary(
+            isPad: false,
+            totalWidth: 1_194,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: true
+        ))
+        XCTAssertFalse(HumanRequestBannerLayout.usesInlineVerdictSummary(
+            isPad: true,
+            totalWidth: 1_194,
+            horizontalSizeClassIsCompact: false,
+            isVerdictPhase: false
+        ))
+        XCTAssertEqual(HumanRequestAnswerLayout.optionMinimumTapHeight, 44)
+    }
+
     private func question(
         options: [String], multiSelect: Bool? = nil
     ) -> RequestQuestion {
