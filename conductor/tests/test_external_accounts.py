@@ -182,6 +182,46 @@ async def test_concurrent_identities_with_same_email_create_one_account(service_
 
 
 @pytest.mark.asyncio
+async def test_external_accounts_and_web_sessions_share_transaction_lock(service_config) -> None:
+    """Concurrent external accounts and password sessions serialize on one connection."""
+    _, salt, digest = _credentials()
+    db, store = await _open_store(service_config)
+    try:
+        assert await store.create_user(
+            "password-user", "password@example.com", salt, digest, CREATED_AT
+        )
+        operations = []
+        for index in range(10):
+            operations.extend(
+                (
+                    store.find_or_create_external_user(
+                        issuer=ISSUER,
+                        subject=f"mixed-subject-{index}",
+                        email=f"mixed-{index}@example.com",
+                        user_id=f"mixed-user-{index}",
+                        password_salt=salt,
+                        password_hash=digest,
+                        created_at=CREATED_AT,
+                    ),
+                    store.create_web_session(
+                        user_id="password-user",
+                        token_hash=index.to_bytes(32),
+                        created_at=CREATED_AT,
+                        expires_at="2026-01-08T00:00:00.000Z",
+                    ),
+                )
+            )
+
+        results = await asyncio.gather(*operations)
+
+        assert all(result.status == "created" for result in results[::2])
+        async with db.connection.execute("SELECT COUNT(*) FROM web_sessions") as cursor:
+            assert (await cursor.fetchone())[0] == 10
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
 async def test_identity_insert_failure_rolls_back_new_user(service_config) -> None:
     """The user insert is removed when the matching identity insert fails."""
     _, salt, digest = _credentials()

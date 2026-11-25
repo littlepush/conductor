@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
 
@@ -58,7 +60,20 @@ class Store:
 
     def __init__(self, db: Database) -> None:
         self._db = db
-        self._external_account_lock = asyncio.Lock()
+        self._transaction_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Run one explicit transaction at a time on the shared transaction connection."""
+        async with self._transaction_lock:
+            txn = self._db.txn_connection
+            await txn.execute("BEGIN IMMEDIATE")
+            try:
+                yield txn
+            except BaseException:
+                await txn.execute("ROLLBACK")
+                raise
+            await txn.execute("COMMIT")
 
     # ---- users ----
 
@@ -114,51 +129,40 @@ class Store:
         always keeps its current local email. A matching email without this
         identity returns ``account_exists`` and is never linked automatically.
         """
-        async with self._external_account_lock:
-            txn = self._db.txn_connection
-            await txn.execute("BEGIN IMMEDIATE")
-            try:
-                async with txn.execute(
-                    "SELECT u.id, u.email FROM external_identities i"
-                    " JOIN users u ON u.id = i.user_id"
-                    " WHERE i.issuer = ? AND i.subject = ?",
-                    (issuer, subject),
-                ) as cursor:
-                    identity_user = await cursor.fetchone()
-                if identity_user is not None:
+        async with self._transaction() as txn:
+            async with txn.execute(
+                "SELECT u.id, u.email FROM external_identities i"
+                " JOIN users u ON u.id = i.user_id"
+                " WHERE i.issuer = ? AND i.subject = ?",
+                (issuer, subject),
+            ) as cursor:
+                identity_user = await cursor.fetchone()
+            if identity_user is not None:
+                result = ExternalAccountResult(
+                    status="existing",
+                    user_id=identity_user["id"],
+                    email=identity_user["email"],
+                )
+            else:
+                async with txn.execute("SELECT id FROM users WHERE email = ?", (email,)) as cursor:
+                    email_user = await cursor.fetchone()
+                if email_user is not None:
                     result = ExternalAccountResult(
-                        status="existing",
-                        user_id=identity_user["id"],
-                        email=identity_user["email"],
+                        status="account_exists", user_id=None, email=email
                     )
                 else:
-                    async with txn.execute(
-                        "SELECT id FROM users WHERE email = ?", (email,)
-                    ) as cursor:
-                        email_user = await cursor.fetchone()
-                    if email_user is not None:
-                        result = ExternalAccountResult(
-                            status="account_exists", user_id=None, email=email
-                        )
-                    else:
-                        await txn.execute(
-                            "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
-                            " VALUES (?, ?, ?, ?, ?)",
-                            (user_id, email, password_salt, password_hash, created_at),
-                        )
-                        await txn.execute(
-                            "INSERT INTO external_identities(issuer, subject, user_id, created_at)"
-                            " VALUES (?, ?, ?, ?)",
-                            (issuer, subject, user_id, created_at),
-                        )
-                        result = ExternalAccountResult(
-                            status="created", user_id=user_id, email=email
-                        )
-            except BaseException:
-                await txn.execute("ROLLBACK")
-                raise
-            await txn.execute("COMMIT")
-            return result
+                    await txn.execute(
+                        "INSERT INTO users(id, email, password_salt, password_hash, created_at)"
+                        " VALUES (?, ?, ?, ?, ?)",
+                        (user_id, email, password_salt, password_hash, created_at),
+                    )
+                    await txn.execute(
+                        "INSERT INTO external_identities(issuer, subject, user_id, created_at)"
+                        " VALUES (?, ?, ?, ?)",
+                        (issuer, subject, user_id, created_at),
+                    )
+                    result = ExternalAccountResult(status="created", user_id=user_id, email=email)
+        return result
 
     # ---- web sessions ----
 
@@ -166,19 +170,13 @@ class Store:
         self, user_id: str, token_hash: bytes, created_at: str, expires_at: str
     ) -> None:
         """Mint a browser session; expired sessions are deleted in the same transaction (design doc §5)."""
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             await txn.execute("DELETE FROM web_sessions WHERE expires_at <= ?", (created_at,))
             await txn.execute(
                 "INSERT INTO web_sessions(id_hash, user_id, created_at, expires_at)"
                 " VALUES (?, ?, ?, ?)",
                 (token_hash, user_id, created_at, expires_at),
             )
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
 
     async def get_user_by_web_session(self, token_hash: bytes, now: str) -> aiosqlite.Row | None:
         """The account behind an unexpired session cookie (authentication read, design doc §5)."""
@@ -202,19 +200,13 @@ class Store:
         self, user_id: str, token_hash: bytes, created_at: str, expires_at: str
     ) -> None:
         """Mint an iOS token; expired tokens are deleted in the same transaction (design doc §5)."""
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             await txn.execute("DELETE FROM app_tokens WHERE expires_at <= ?", (created_at,))
             await txn.execute(
                 "INSERT INTO app_tokens(token_hash, user_id, created_at, expires_at)"
                 " VALUES (?, ?, ?, ?)",
                 (token_hash, user_id, created_at, expires_at),
             )
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
 
     async def get_user_by_app_token(self, token_hash: bytes, now: str) -> aiosqlite.Row | None:
         """The account behind an unexpired iOS bearer token (authentication read)."""
@@ -244,9 +236,7 @@ class Store:
         expires_at: str,
     ) -> None:
         """Register an authorization request; expired codes are deleted in the same transaction."""
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             await txn.execute("DELETE FROM device_codes WHERE expires_at <= ?", (created_at,))
             await txn.execute(
                 "INSERT INTO device_codes"
@@ -254,10 +244,6 @@ class Store:
                 " VALUES (?, ?, ?, 'pending', NULL, ?, ?)",
                 (code_hash, user_code_hash, device_name, created_at, expires_at),
             )
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
 
     async def get_pending_device_code(
         self, user_code_hash: bytes, now: str
@@ -277,9 +263,7 @@ class Store:
         can never both succeed; a lost race is reported as "used".
         """
         outcome = "unknown"
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             async with txn.execute(
                 "SELECT status, expires_at FROM device_codes WHERE user_code_hash = ?",
                 (user_code_hash,),
@@ -297,10 +281,6 @@ class Store:
                         (user_id, user_code_hash),
                     )
                     outcome = "ok"
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
         return outcome
 
     async def get_device_code(self, code_hash: bytes, now: str) -> aiosqlite.Row | None:
@@ -330,9 +310,7 @@ class Store:
         (the caller answers 404; the user starts a new authorization).
         """
         consumed: ConsumedDevice | None = None
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             async with txn.execute(
                 "SELECT device_name, user_id FROM device_codes"
                 " WHERE code_hash = ? AND status = 'approved' AND expires_at > ?",
@@ -365,10 +343,6 @@ class Store:
                         device_id=device_id,
                         service_id=service_id,
                     )
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
         return consumed
 
     # ---- devices and services ----
@@ -420,9 +394,7 @@ class Store:
         connect again (design doc §5).
         """
         service_id: str | None = None
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             async with txn.execute(
                 "SELECT id FROM services WHERE device_id = ?", (device_id,)
             ) as cursor:
@@ -430,10 +402,6 @@ class Store:
             if row is not None:
                 service_id = row["id"]
             await txn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
         return service_id
 
     async def list_services_for_user(self, user_id: str) -> list[aiosqlite.Row]:
@@ -458,9 +426,7 @@ class Store:
         arrival, successful or not (design doc §6).
         """
         allowed = False
-        txn = self._db.txn_connection
-        await txn.execute("BEGIN IMMEDIATE")
-        try:
+        async with self._transaction() as txn:
             await txn.execute(
                 "DELETE FROM rate_limits WHERE scope = ? AND window_started_at < ?",
                 (scope, window_started_at),
@@ -485,8 +451,4 @@ class Store:
                     (scope, subject_hash),
                 )
                 allowed = True
-        except BaseException:
-            await txn.execute("ROLLBACK")
-            raise
-        await txn.execute("COMMIT")
         return allowed

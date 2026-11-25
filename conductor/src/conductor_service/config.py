@@ -239,6 +239,8 @@ def validate_oidc_issuer(issuer: str) -> None:
         parts.scheme != "https"
         or not hostname
         or any(character.isspace() for character in issuer)
+        or "?" in issuer
+        or "#" in issuer
         or parts.username is not None
         or parts.password is not None
         or parts.query
