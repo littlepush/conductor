@@ -88,11 +88,16 @@ struct PhoneComposerView: View {
             MessageOptionsView(
                 model: model,
                 showsDoneButton: true,
+                titleFontSize: 17,
+                usesFullWidthDoneButton: true,
                 onDone: { showingMessageOptions = false }
             )
-            .padding(18)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 18)
             .background(palette.color(.navigationBackground).ignoresSafeArea())
-            .presentationDetents([.large])
+            .presentationDetents([.height(ComposerLayout.phoneOptionsDetentHeight)])
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(20)
         }
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
             ComposerAttachmentList(
@@ -295,14 +300,30 @@ struct PadComposerView: View {
             photoSelection = []
         }
         .sheet(isPresented: $showingMessageOptions) {
-            MessageOptionsView(
-                model: model,
-                showsDoneButton: true,
-                onDone: { showingMessageOptions = false }
+            HStack(alignment: .top, spacing: 0) {
+                Color.clear
+                    .frame(width: ComposerLayout.padOptionsLeadingClearWidth)
+                MessageOptionsView(
+                    model: model,
+                    showsDoneButton: true,
+                    titleFontSize: 19,
+                    onDone: { showingMessageOptions = false }
+                )
+                .padding(24)
+                .frame(
+                    width: ComposerLayout.padOptionsPanelWidth,
+                    height: ComposerLayout.padOptionsPanelHeight
+                )
+                .background(palette.color(.navigationBackground))
+            }
+            .frame(
+                width: ComposerLayout.padOptionsSheetWidth,
+                height: ComposerLayout.padOptionsSheetHeight,
+                alignment: .topLeading
             )
-            .padding(24)
-            .frame(width: 520, height: 560)
-            .background(palette.color(.navigationBackground).ignoresSafeArea())
+            .presentationBackground(.clear)
+            .presentationDragIndicator(.visible)
+            .presentationCornerRadius(0)
         }
         .popover(isPresented: $showingAttachments, arrowEdge: .bottom) {
             ComposerAttachmentList(

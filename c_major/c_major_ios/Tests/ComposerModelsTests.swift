@@ -27,6 +27,18 @@ final class ComposerModelsTests: XCTestCase {
         XCTAssertEqual(ComposerLayout.phoneHeight, 78)
         XCTAssertEqual(ComposerLayout.padHeight, 73)
         XCTAssertEqual(ComposerLayout.optionsHitHeight, 44)
+        XCTAssertEqual(ComposerLayout.compactToggleWidth, 22)
+        XCTAssertEqual(ComposerLayout.compactToggleHeight, 12)
+        XCTAssertEqual(ComposerLayout.optionFieldHeight, 32)
+        XCTAssertEqual(ComposerLayout.trailingOptionsControlWidth, 14)
+        XCTAssertEqual(ComposerLayout.optionsRowTrailingInset, 18)
+        XCTAssertEqual(ComposerLayout.phoneDoneButtonOffset, 22)
+        XCTAssertEqual(ComposerLayout.phoneOptionsDetentHeight, 640)
+        XCTAssertEqual(ComposerLayout.padOptionsPanelWidth, 520)
+        XCTAssertEqual(ComposerLayout.padOptionsPanelHeight, 560)
+        XCTAssertEqual(ComposerLayout.padOptionsSheetWidth, 614)
+        XCTAssertEqual(ComposerLayout.padOptionsSheetHeight, 616)
+        XCTAssertEqual(ComposerLayout.padOptionsLeadingClearWidth, 94)
         XCTAssertEqual(
             ComposerLayout.optionsHeight + ComposerLayout.textMinimumHeight + 8,
             ComposerLayout.phoneHeight
@@ -41,6 +53,24 @@ final class ComposerModelsTests: XCTestCase {
             .boundingRect
         XCTAssertEqual(hitBounds.height, ComposerLayout.optionsHitHeight)
         XCTAssertEqual(hitBounds.maxY, ComposerLayout.optionsHeight)
+        let toggleHitBounds = ComposerCompactToggleHitShape()
+            .path(in: CGRect(
+                x: 0, y: 0,
+                width: ComposerLayout.compactToggleWidth,
+                height: ComposerLayout.optionsHeight
+            ))
+            .boundingRect
+        XCTAssertEqual(toggleHitBounds.width, ComposerLayout.optionsHitHeight)
+        XCTAssertEqual(toggleHitBounds.height, ComposerLayout.optionsHitHeight)
+        let trailingHitBounds = ComposerTrailingOptionsHitShape()
+            .path(in: CGRect(
+                x: 0, y: 0,
+                width: ComposerLayout.trailingOptionsControlWidth,
+                height: ComposerLayout.optionsHeight
+            ))
+            .boundingRect
+        XCTAssertEqual(trailingHitBounds.width, ComposerLayout.optionsHitHeight)
+        XCTAssertEqual(trailingHitBounds.maxX, ComposerLayout.trailingOptionsControlWidth)
     }
 
     func testIdleEmptyContentDisablesSend() {
@@ -280,7 +310,38 @@ final class ComposerModelsTests: XCTestCase {
 
         XCTAssertEqual(merged.text, "Unsent input\nQueued input")
         XCTAssertEqual(merged.attachments.map(\.name), ["existing.txt", "queued.txt"])
-        XCTAssertEqual(merged.provider, "codex")
+        XCTAssertNil(merged.template)
+        XCTAssertNil(merged.provider)
+        XCTAssertNil(merged.agent)
+        XCTAssertNil(merged.thoughtLevel)
+        XCTAssertNil(merged.model)
+        XCTAssertEqual(merged.workdir, "/proj")
         XCTAssertFalse(merged.autoChooseEnabled)
+    }
+
+    func testManualQueueItemClearsCurrentTemplateBeforeRepublish() throws {
+        var current = Draft()
+        current.text = "Unsent input"
+        current.template = "FixProblem"
+        current.autoChooseEnabled = true
+        let item = Fixtures.queueItem("""
+        {"queue_id": "qu_1", "session_id": "cs_1", "created_at": "2026-11-01T10:00:00.000Z",
+         "provider": "opencode", "agent": "build", "thought_level": "high",
+         "model": "opencode/k2", "workdir": "/proj",
+         "prompt": [{"type": "text", "text": "Queued input"}],
+         "conductor_template": null, "auto_choose_enabled": false, "preferred": false}
+        """)
+
+        let merged = PublishBodyBuilder.refillDraft(from: item, merging: current)
+        let body = try PublishBodyBuilder.buildForExistingSession(merged)
+
+        XCTAssertNil(merged.template)
+        XCTAssertEqual(merged.provider, "opencode")
+        XCTAssertEqual(body.provider, "opencode")
+        XCTAssertEqual(body.agent, "build")
+        XCTAssertEqual(body.thoughtLevel, "high")
+        XCTAssertEqual(body.model, "opencode/k2")
+        XCTAssertNil(body.conductorTemplate)
+        XCTAssertNil(body.autoChooseEnabled)
     }
 }

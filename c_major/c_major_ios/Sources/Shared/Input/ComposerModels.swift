@@ -267,14 +267,12 @@ enum PublishBodyBuilder {
             draft.text = draft.text.isEmpty ? queuedText : "\(draft.text)\n\(queuedText)"
         }
         draft.attachments.append(contentsOf: queuedAttachments)
-        if !item.workdir.isEmpty {
-            draft.workdir = item.workdir
-        }
-        draft.template = item.conductorTemplate?.name ?? draft.template
-        draft.provider = item.provider ?? draft.provider
-        draft.agent = item.agent ?? draft.agent
-        draft.thoughtLevel = item.thoughtLevel ?? draft.thoughtLevel
-        draft.model = item.model ?? draft.model
+        draft.workdir = item.workdir
+        draft.template = item.conductorTemplate?.name
+        draft.provider = item.provider
+        draft.agent = item.agent
+        draft.thoughtLevel = item.thoughtLevel
+        draft.model = item.model
         draft.autoChooseEnabled = item.autoChooseEnabled ?? false
         draft.cursor = nil
         return draft

@@ -10,6 +10,22 @@ enum ComposerLayout {
     static let textMinimumHeight: CGFloat = 44
     static let textMaximumHeight: CGFloat = 160
     static let padActionSurfaceHeight: CGFloat = 32
+    static let compactToggleWidth: CGFloat = 22
+    static let compactToggleHeight: CGFloat = 12
+    static let optionFieldHeight: CGFloat = 32
+    static let trailingOptionsControlWidth: CGFloat = 14
+    static let optionsRowTrailingInset: CGFloat = 18
+    static let phoneDoneButtonOffset: CGFloat = 22
+    /// The 640 pt detent plus the 16 pt sheet chrome produces the
+    /// 656 pt sheet in the 402 × 874 iPhone design.
+    static let phoneOptionsDetentHeight: CGFloat = 640
+    /// The iPad design places a 520 × 560 panel in a 614 × 616 clear sheet.
+    /// The leading clear area shifts the panel 47 pt right of screen center.
+    static let padOptionsPanelWidth: CGFloat = 520
+    static let padOptionsPanelHeight: CGFloat = 560
+    static let padOptionsSheetWidth: CGFloat = 614
+    static let padOptionsSheetHeight: CGFloat = 616
+    static let padOptionsLeadingClearWidth: CGFloat = 94
 }
 
 struct ComposerOptionsHitShape: Shape {
@@ -22,6 +38,85 @@ struct ComposerOptionsHitShape: Shape {
                 height: ComposerLayout.optionsHitHeight
             )
         )
+    }
+}
+
+/// A 44 pt target around the compact 22 × 12 pt switch. The target grows
+/// upward so it does not cover the message editor below the options row.
+struct ComposerCompactToggleHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(
+            CGRect(
+                x: rect.midX - ComposerLayout.optionsHitHeight / 2,
+                y: rect.maxY - ComposerLayout.optionsHitHeight,
+                width: ComposerLayout.optionsHitHeight,
+                height: ComposerLayout.optionsHitHeight
+            )
+        )
+    }
+}
+
+/// The visible trailing icon stays 14 pt wide while its 44 pt target grows
+/// toward the other controls, keeping the icon next to the composer's edge.
+struct ComposerTrailingOptionsHitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(
+            CGRect(
+                x: rect.maxX - ComposerLayout.optionsHitHeight,
+                y: rect.maxY - ComposerLayout.optionsHitHeight,
+                width: ComposerLayout.optionsHitHeight,
+                height: ComposerLayout.optionsHitHeight
+            )
+        )
+    }
+}
+
+private struct ComposerCompactToggleStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.skinPalette) private var palette
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            ZStack {
+                Capsule()
+                    .fill(
+                        configuration.isOn
+                            ? palette.color(.activeText)
+                            : palette.color(.secondaryText).opacity(0.34)
+                    )
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 10, height: 10)
+                    .offset(x: configuration.isOn ? 5 : -5)
+            }
+            .frame(
+                width: ComposerLayout.compactToggleWidth,
+                height: ComposerLayout.compactToggleHeight
+            )
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The design's compact automatic-answer switch with a separate 44 pt
+/// interaction target and explicit accessibility state.
+struct ComposerAutoChooseToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Auto choose", isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(ComposerCompactToggleStyle())
+            .frame(
+                width: ComposerLayout.compactToggleWidth,
+                height: ComposerLayout.optionsHeight
+            )
+            .contentShape(.interaction, ComposerCompactToggleHitShape())
+            .accessibilityLabel("Auto choose")
+            .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 
@@ -55,6 +150,8 @@ struct MessageOptionsView: View {
     var showsTitle = true
     var showsDoneButton = false
     var showsHelpText = true
+    var titleFontSize: CGFloat = 20
+    var usesFullWidthDoneButton = false
     var onDone: (() -> Void)?
 
     @Environment(\.skinPalette) private var palette
@@ -64,15 +161,19 @@ struct MessageOptionsView: View {
             if showsTitle {
                 HStack {
                     Text("Message options")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(palette.color(.primaryText))
                     Spacer()
                     if let onDone {
                         Button(action: onDone) {
                             Image(systemName: "xmark")
-                                .frame(width: 44, height: 44)
+                                .frame(
+                                    width: ComposerLayout.trailingOptionsControlWidth,
+                                    height: 44
+                                )
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.interaction, ComposerTrailingOptionsHitShape())
                         .accessibilityLabel("Close message options")
                     }
                 }
@@ -87,10 +188,7 @@ struct MessageOptionsView: View {
             ) { model.selectTemplate($0) }
 
             if model.draft.template != nil {
-                Toggle(isOn: Binding(
-                    get: { model.draft.autoChooseEnabled },
-                    set: { model.draft.autoChooseEnabled = $0 }
-                )) {
+                HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Auto choose")
                             .font(.system(size: 14))
@@ -99,8 +197,14 @@ struct MessageOptionsView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(palette.color(.secondaryText))
                     }
+                    Spacer()
+                    ComposerAutoChooseToggle(isOn: Binding(
+                        get: { model.draft.autoChooseEnabled },
+                        set: { model.draft.autoChooseEnabled = $0 }
+                    ))
                 }
-                .tint(palette.color(.activeText))
+                .frame(height: 42)
+                .padding(.trailing, ComposerLayout.optionsRowTrailingInset)
             }
 
             if model.draft.template == nil {
@@ -133,10 +237,10 @@ struct MessageOptionsView: View {
                     disabled: model.isSelectorDisabled(.model)
                 ) { model.draft.model = $0 }
             } else {
-                templateValue(title: "Provider")
-                templateValue(title: "Agent")
-                templateValue(title: "Thought")
-                templateValue(title: "Model")
+                templateValue(title: "Provider", value: model.draft.provider, placeholder: "None")
+                templateValue(title: "Agent", value: model.draft.agent, placeholder: "None")
+                templateValue(title: "Thought", value: model.draft.thoughtLevel, placeholder: "Default")
+                templateValue(title: "Model", value: model.draft.model, placeholder: "Default")
             }
 
             if showsHelpText {
@@ -153,15 +257,25 @@ struct MessageOptionsView: View {
 
             if showsDoneButton, let onDone {
                 Spacer(minLength: 8)
-                Button("Done", action: onDone)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(palette.color(.primaryActionText))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(
-                        palette.color(.primaryActionBottom),
-                        in: RoundedRectangle(cornerRadius: 8)
-                    )
+                HStack {
+                    if !usesFullWidthDoneButton {
+                        Spacer()
+                    }
+                    Button("Done", action: onDone)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.color(.primaryActionText))
+                        .frame(
+                            maxWidth: usesFullWidthDoneButton ? .infinity : nil,
+                            minHeight: usesFullWidthDoneButton ? 44 : 34
+                        )
+                        .frame(width: usesFullWidthDoneButton ? nil : 132)
+                        .background(
+                            palette.color(.primaryActionBottom),
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                        .offset(y: usesFullWidthDoneButton ? ComposerLayout.phoneDoneButtonOffset : 0)
+                }
             }
         }
         .task {
@@ -214,7 +328,7 @@ struct MessageOptionsView: View {
                         .foregroundStyle(palette.color(.secondaryText))
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 38)
+                .frame(height: ComposerLayout.optionFieldHeight)
                 .background(
                     palette.color(.fieldBackground),
                     in: RoundedRectangle(cornerRadius: 7)
@@ -227,12 +341,12 @@ struct MessageOptionsView: View {
         }
     }
 
-    private func templateValue(title: String) -> some View {
+    private func templateValue(title: String, value: String?, placeholder: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
-                Text("Auto choose")
+                Text(value ?? placeholder)
                     .font(.system(size: 11))
             }
             .foregroundStyle(palette.color(.secondaryText))
@@ -259,18 +373,22 @@ struct ComposerOptionsSummary: View {
             Image(systemName: model.draft.template == nil ? "shippingbox" : "square.stack.3d.up")
                 .font(.system(size: 11))
                 .foregroundStyle(palette.color(.metadataText))
-            Text(model.draft.template ?? model.draft.provider ?? "Message options")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(palette.color(.secondaryText))
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(model.draft.template ?? model.draft.provider ?? "Message options")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(palette.color(.secondaryText))
+                    .lineLimit(1)
+                if model.draft.template != nil {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .medium))
+                        .foregroundStyle(palette.color(.metadataText))
+                }
+            }
             if model.draft.template != nil {
-                Toggle("Auto choose", isOn: Binding(
+                ComposerAutoChooseToggle(isOn: Binding(
                     get: { model.draft.autoChooseEnabled },
                     set: { model.draft.autoChooseEnabled = $0 }
                 ))
-                .labelsHidden()
-                .controlSize(.mini)
-                .tint(palette.color(.activeText))
                 Text("Auto choose")
                     .font(.system(size: 11))
                     .foregroundStyle(palette.color(.secondaryText))
@@ -279,12 +397,15 @@ struct ComposerOptionsSummary: View {
             Button(action: onOpen) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 12))
-                    .frame(width: 44, height: ComposerLayout.optionsHeight)
+                    .frame(
+                        width: ComposerLayout.trailingOptionsControlWidth,
+                        height: ComposerLayout.optionsHeight
+                    )
             }
             .buttonStyle(.plain)
             // Keep the visible button inside the 26 pt row. Its interaction
             // shape grows upward to 44 pt, away from the text editor below.
-            .contentShape(.interaction, ComposerOptionsHitShape())
+            .contentShape(.interaction, ComposerTrailingOptionsHitShape())
             .foregroundStyle(palette.color(.secondaryText))
             .accessibilityLabel("Open message options")
         }
