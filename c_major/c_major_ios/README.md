@@ -346,15 +346,21 @@ xcodebuild -project c_major_ios.xcodeproj -scheme c_major_ios \
   `designs/mobile/screens/campus/README.md` 记录的 Campus PNG、分组路径和
   Penpot 画板 ID。实际从应用入口打开页面，逐页确认显示与交互；原生工程
   不做 Web 的像素阈值对比。
-- 2026-11-25 模拟器复查：iPhone 16 Pro（402 × 874 pt）与 iPad Pro 11-inch
-  4th generation（1194 × 834 pt）各运行 577 项测试，均无失败。截图按相同
+- 2026-11-25 模拟器复查：iPhone 17 Pro（402 × 874 pt）与 iPad Pro 11-inch
+  4th generation（1194 × 834 pt）各运行 603 项测试，均无失败。截图按相同
   页面状态比较：402 pt 使用 Connection / Test passed，1194 pt 使用 First
   connection 的三项测试通过状态，600 pt 使用 Split View / compact iPad
   的待回答请求状态。402 pt 包含三项测试结果和底部按钮；1194 pt 保留品牌栏、
   表单卡、三项测试结果和底部按钮；600 pt 显示单栏会话、待回答请求、输入区与
   Terminal 入口。另用 600 pt 首次连接页确认 iPadOS 27 窗口按钮不遮挡
-  连接页标题。三张整页图的当前结果均是「有差异」，不得记为已验收；
-  600 pt 宽度判断的 23 项相关测试已通过。
+  连接页标题。402 pt 与 1194 pt 的结构和控件状态通过再次检查；600 pt 的主题
+  已修正，但页头、等待摘要样式和正文结构仍与定稿不同。原尺寸截图与测试日志
+  保存在 `$HOME/.agents/tmp/native-ios-step11.cOP7zf/`；600 pt 宽度判断的
+  23 项相关测试已通过。
+- 2026-11-25 真机输入复查：在 iPad Pro 11-inch 4th generation（iPadOS
+  27.2.1）打开设置验证触摸，拖动会话列表确认滚动，并启用键盘捕获后在会话
+  搜索框输入筛选文字。测试文字已清除，键盘捕获已关闭。此项只覆盖触摸、拖动
+  与键盘输入，不代表下列网络、辅助功能及设备形态已完成验收。
 - 真机验收（整体验收必做，当前未执行，完成后在本节登记结果）：三种认证的
   REST 与 WebSocket（含 Basic 的 WS）、局域网 `http://` 直连与 HTTPS 证书
   错误处理、动态字体放大、VoiceOver、横竖屏与 iPad 分屏。
