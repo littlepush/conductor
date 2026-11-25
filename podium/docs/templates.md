@@ -127,6 +127,109 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 - **切换接续说明**：切到下一家时，podium 在其提示词的独立英文文本块（`# Continuation Note`）中列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，并给出可直接查询的只读接口地址（turn 详情、前任 job 详情、本 turn 消息、工具快照、事件顺序翻页），要求下一家先核对 podium 记录与工作目录再继续原目标，401 不重试。原任务文本仍是第一个文本块（baton 技能词识别只看第一块）；接续说明计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按 `prompt_assembly_error` 失败、不截断。podium 不把前任的完整历史复制进提示词，也不把仅收到接续说明视为步骤成功。
 - **入口身份**：编排 turn 的入口 provider 与跨编排身份（§7.4）在发布时取入口 agent 步骤的**第一个候选**（旧写法仍取 `provider`）；执行中切到后面几家不改写已写入的 turn provider，下次发布同一模板解析出同一身份，不额外拼接跨编排背景。
 
+### 2.4 模板 JSON 文件
+
+Web 界面可以把一个已保存模板导出为 UTF-8 JSON 文件，也可以从同一格式创建模板。
+除格式标记外，文件只保存模板正文与画布，不会额外写入服务器地址、账号凭证、
+provider 安装配置或 metadata。除下表规定的 provider 配置转换外，模板正文的其他字段
+与画布保持不变；作者写入这些内容的敏感信息不会被检查或删除，分享前需要自行检查。
+下载文件的媒体类型为 `application/json`，
+建议文件名为 `<name>.template.json`；导入接受扩展名不区分大小写的 `.json` 文件。
+
+文件顶层只允许以下四个必填字段。文件格式版本与模板 DSL、画布版本分别管理。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `format_version` | 整数 | 当前固定为 `1`；其他值不能导入 |
+| `include_provider_settings` | 布尔值 | `true` 表示文件保留 provider 配置；`false` 表示导入时重新选择 |
+| `body` | 对象 | 按本节 provider 配置转换规则生成的模板正文；`name` 是非空字符串，`entry` 是字符串，`steps` 是非空对象，其余字段遵循本规范 |
+| `canvas` | 对象或 null | 模板画布原值；`null` 表示没有已保存画布，结构见 api.md §11.5 |
+
+`include_provider_settings` 决定文件中 provider 配置的写法：
+
+| 模板位置 | 值为 `true` | 值为 `false` | 导入后的写法 |
+| --- | --- | --- | --- |
+| agent 步骤的单项配置 | 保留 `provider`、`agent`、`model`、`thought_level` | 删除这四个字段 | 必须选择一个 provider；选回同名 provider 时保留原覆盖值，改选时只写新的 `provider` |
+| agent 步骤的 `providers` | 保留候选顺序与每项配置 | 每项替换为 `{}`，保留数量与顺序 | 按原顺序为保留的候选选择 provider；同名时保留该项覆盖值，改选时只写新的 `provider` |
+| 显式 `formatter` 对象 | 保留 `provider` 与可选 `agent` | 替换为 `{}` | 选择 provider，或选择 `Use template default` 并删除 `formatter` 声明 |
+| 非 agent 步骤、未配置 formatter | 原样保留 | 原样保留 | 不显示 provider 选择页 |
+
+导出不扫描步骤指令、工作目录、产物名或其他普通文本中的 provider 名称。
+`providers` 的空对象只表示需要选择的候选位置，不表示可运行配置。导入向导按
+`steps` 的文件顺序显示 agent 步骤，并把显式 formatter 放在最后。同一步骤的
+候选 provider 不得重复；可以删除多余候选，但至少保留一项，且保留项的原顺序
+不能改变。
+
+文件读取先检查 `.json` 扩展名、严格 UTF-8 解码、JSON 语法、四个顶层字段以及
+provider 配置对象。`include_provider_settings=true` 时，每个 agent 步骤必须有
+非空 `provider` 或非空 `providers` 数组，显式且非 null 的 formatter 必须有非空
+`provider`；值为 `false` 时，单项字段必须缺失，候选必须是空对象，显式 formatter
+必须是空对象。
+两种写法都拒绝单项配置与 `providers` 混用，也拒绝非 agent 步骤携带 provider
+配置。错误包含对应 JSON 字段路径。模板名称、路由、引用、产物和画布等业务规则
+继续由 api.md §11.4 与 §11.1 的现有写入检查处理，不在文件读取模块重复实现。
+
+下面两个完整文件使用相同的源模板，并由 Web 转换测试固定。第一个文件保留
+单项配置、多候选配置和 formatter 配置：
+
+```json
+{
+  "format_version": 1,
+  "include_provider_settings": true,
+  "body": {
+    "name": "review",
+    "entry": "check",
+    "steps": {
+      "check": {
+        "provider": "alpha",
+        "agent": "reviewer",
+        "model": null,
+        "thought_level": "high",
+        "config": "Review the proposed change.",
+        "routing": [{"when": true, "to": "compare"}]
+      },
+      "compare": {
+        "providers": [
+          {"provider": "beta", "agent": null, "model": "large"},
+          {"provider": "gamma", "thought_level": null}
+        ],
+        "config": "Compare the reviews.",
+        "routing": [{"when": true, "to": "end"}]
+      }
+    },
+    "formatter": {"provider": "gamma", "agent": null}
+  },
+  "canvas": null
+}
+```
+
+第二个文件来自相同源模板，但不包含 provider 配置。单项字段被删除，两个空对象
+保留原模板的两个候选位置，空 formatter 对象表示导入时需要确认 formatter：
+
+```json
+{
+  "format_version": 1,
+  "include_provider_settings": false,
+  "body": {
+    "name": "review",
+    "entry": "check",
+    "steps": {
+      "check": {
+        "config": "Review the proposed change.",
+        "routing": [{"when": true, "to": "compare"}]
+      },
+      "compare": {
+        "providers": [{}, {}],
+        "config": "Compare the reviews.",
+        "routing": [{"when": true, "to": "end"}]
+      }
+    },
+    "formatter": {}
+  },
+  "canvas": null
+}
+```
+
 ## 3. 步骤提示词拼接（固定格式，作者只写任务指令与附加输入标题）
 
 每个 agent 步骤执行时，podium 把完整 prompt 按固定格式拼接。模板作者编写步骤

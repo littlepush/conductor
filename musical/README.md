@@ -118,7 +118,7 @@ musical/
 | `#/settings` | 无独立页面：**替换当前历史记录**重定向到 `#/settings/appearance`（浏览器后退不多出一步）。重定向只表示「默认打开第一个子页」，将来 settings 有了独立首页，去掉重定向挂自己的页面即可 |
 | `#/settings/appearance` | 设置中心 - 外观（S3：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
 | `#/settings/servers` | 设置 - 服务器管理（S3.1：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
-| `#/settings/templates` | 设置 - 模板列表（S3.2：字段 + NEW TEMPLATE + ✎ / 🗑 行内确认） |
+| `#/settings/templates` | 设置 - 模板列表（S3.2：IMPORT + NEW TEMPLATE；每行依次为 ✎ 编辑、🗑 删除确认与下载导出） |
 | `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验 / POST `/api/templates/save` 原子保存正文与画布）；For each 在 Type 中选择 list 产物，agent 可在 Advanced 选择按项新对话；Auto reply（Issue #276）在 Basic 填 Max reply count 与回复文本，转移固定为 `auto_reply = true / false` 两条单条件规则（协议见 [templates.md §4.4.4](../podium/docs/templates.md)） |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头；Issue #184 起全量接口为 podium 缓存拼装——REFRESH 异步强刷（立即返回旧值、按钮进入 COLLECTING… 状态、`metadata_updated` 帧驱动逐 provider 更新、collecting 名单清空后恢复），查询键与 Composer 同用 metadata 键随帧自动重拉） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
@@ -127,6 +127,38 @@ musical/
 | `#/settings/debug` | 设置 - Debug（S3.9：Web 界面静态目录临时切换——当前目录、目录输入与候选、SAVE / RESET、只读启动目录；work item #271，仅桌面、仅对本机 podium 生效，移动端无入口） |
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6`、`#/_dev/page/s3-9` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
+
+### Settings → Templates（S3.2）导入与导出
+
+每个模板行最后的下载图标用于导出。点击后打开 `Export template`：
+
+1. `Include provider settings` 默认不选中。保持默认时，单项 provider 配置会从文件中
+   删除，多候选只保留数量与顺序；导入者必须为每项选择当前服务器可用的 provider。
+2. 选中后会保留模板中的 provider、agent、model 和 thought level，导入时仍逐页确认。
+   导出文件结构不会额外写入账号凭证、服务器地址、provider 安装配置或 metadata。
+   除保持默认时删除或替换约定的 provider 配置字段外，模板正文的其他字段与画布保持
+   不变；作者写入这些内容的敏感信息不会被检查或删除，分享前需要自行检查。
+3. 点击 Export 下载 `<template name>.template.json`。文件包含按上述规则转换后的模板正文
+   与已保存画布；模板名取 JSON 正文，不取下载文件名。
+
+标题行的 IMPORT 用于创建模板：
+
+1. 选择一个 UTF-8 `.json` 文件。界面先检查文件格式；失败时显示 JSON 字段路径，可选择
+   同一个文件重试。模板业务规则在确认页由服务端现有校验接口检查。
+2. 每个 agent 步骤占一页，同一步骤的候选 provider 在一页按执行顺序排列。只有目标
+   服务器 metadata 中可用的 provider 可以选择；源名称相同且可用时自动选中。改选后清除
+   该项原有的 agent、model 和 thought level。一个步骤不能重复选择同一 provider；多候选
+   可以删除，但至少保留一项。显式 formatter 可以选择 provider，也可以选
+   `Use template default`。
+3. 确认页可修改模板名，并显示 provider 摘要、errors、warnings 与画布状态。errors 阻止
+   Import，warnings 允许继续。缺少子模板时，先在目标服务器创建被引用模板，再重试。
+4. 点击 Import 后才创建模板。重名时向导保留全部选择并聚焦名称输入。传输结果不明确时，
+   不要修改名称或 provider，直接使用同一请求重试。成功后返回列表并刷新当前服务器数据。
+
+导入期间切换服务器会取消尚未提交的向导；已经发送的创建请求只刷新原服务器。Cancel、Esc
+或关闭弹窗会丢弃尚未提交的选择。文件协议见
+[podium 模板规范 §2.4](../podium/docs/templates.md#24-模板-json-文件)，创建请求见
+[podium API §11.1](../podium/docs/api.md#111-原子保存模板)。
 
 ### Settings → Statistics 页（S3.7，work item #292）
 

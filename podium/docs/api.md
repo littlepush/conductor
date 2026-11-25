@@ -1176,6 +1176,61 @@ Content-Type: application/json
 `DELETE /api/templates/{name}` 与 `PUT /api/templates/{name}/canvas` 均返回
 410 `template_write_api_removed`。
 
+#### 从模板 JSON 文件创建
+
+模板 JSON 文件格式见 [templates.md §2.4](templates.md#24-模板-json-文件)。导入先在
+Web 界面读取文件并完成 provider 选择，然后把最终 `body` 原样提交到 §11.4。只有
+`errors` 为空时才允许确认；`warnings` 显示给用户，但不阻止创建。导入没有单独的
+服务端端点，最终创建仍调用本节接口，并且 `original_name` 与 `original` 必须都是
+`null`：
+
+```text
+POST /api/templates/validate
+Content-Type: application/json
+
+{
+  "name": "review",
+  "entry": "check",
+  "steps": {
+    "check": {
+      "provider": "codex",
+      "config": "Review the proposed change.",
+      "routing": [{"when": true, "to": "end"}]
+    }
+  }
+}
+```
+
+```text
+POST /api/templates/save
+Content-Type: application/json
+
+{
+  "request_id": "cb625e58-3baa-4af6-9cd1-a2402cd84d50",
+  "original_name": null,
+  "original": null,
+  "body": {
+    "name": "review",
+    "entry": "check",
+    "steps": {
+      "check": {
+        "provider": "codex",
+        "config": "Review the proposed change.",
+        "routing": [{"when": true, "to": "end"}]
+      }
+    }
+  },
+  "canvas": null
+}
+```
+
+文件中的 `format_version` 与 `include_provider_settings` 只控制浏览器内的文件处理，
+不进入保存请求。`canvas` 使用文件原值。创建成功返回 201；重名返回
+`409 template_exists`，用户可以修改 `body.name` 后用新的 `request_id` 再提交。
+`400 template_invalid` 与 `400 canvas_invalid` 分别表示正文或画布未通过写入检查。
+传输结果不明确时，重试必须使用完全相同的请求体和 `request_id`；收到明确失败后
+修改正文时必须生成新的 `request_id`。
+
 `body` 示例（多 provider 候选与单 provider 写法遵循 templates.md §2.3）：
 
 ```json

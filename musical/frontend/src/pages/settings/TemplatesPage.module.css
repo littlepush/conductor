@@ -42,6 +42,13 @@
   font-size: 10.5px;
 }
 
+.importButton {
+  height: 26px;
+  margin-right: var(--space-10);
+  padding: 0 14px;
+  font-size: 10.5px;
+}
+
 /* 列头行独立于标题行（定稿：标题行底 → 列头间隔 15） */
 .grid {
   margin-top: 14px;
@@ -121,7 +128,7 @@
 }
 
 .cellActions {
-  width: 90px;
+  width: 116px;
   margin-left: 0.5px;
   display: flex;
   align-items: center;
@@ -140,4 +147,83 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-dim);
+}
+
+.fileInput {
+  display: none;
+}
+
+/* S3.2.1 Penpot board: the export dialog is 540px wide with stacked fields. */
+.exportModal {
+  width: 540px;
+}
+
+.exportBody {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.exportLabel {
+  margin-bottom: var(--space-6);
+  color: var(--text-dim);
+}
+
+.exportName {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-sm);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.checkboxRow {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  margin-top: var(--space-lg);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.checkboxRow input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.exportBody p {
+  margin: var(--space-sm) 0 0 25px;
+  color: var(--text-dim);
+}
+
+.exportNotice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  margin-top: var(--space-lg);
+  padding: var(--space-sm);
+  background: var(--bg-inset);
+  border-radius: var(--radius-panel);
+  color: var(--text-dim);
+}
+
+.exportNotice svg {
+  color: var(--info);
+}
+
+.exportError {
+  margin-top: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--err);
+  border-radius: var(--radius-panel);
+  color: var(--err);
 }

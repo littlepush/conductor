@@ -12,7 +12,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `screens/` | 67 张页面定稿图，每张对应设计稿里的一个页面或页面状态（S 开头） |
+| `screens/` | 72 张页面定稿图，每张对应设计稿里的一个页面或页面状态（S 开头） |
 | `components/` | 24 个组件定稿图，每张对应一个可复用组件（C 开头） |
 | `design-tokens.md` | 颜色变量、字体、圆角、间距的全部取值 |
 | `design-spec.md` | 设计原则、布局状态、控件规范、皮肤构成、密度规范 |
@@ -55,7 +55,12 @@
 | `S3.1-settings-servers.png` | 设置：服务器管理列表 |
 | `S3.1.1-settings-server-add.png` | 设置：新增服务器面板（展开态） |
 | `S3.1.2-settings-server-edit.png` | 设置：编辑服务器面板 |
-| `S3.2-settings-templates.png` | 设置：编排模板列表 |
+| `S3.2-settings-templates.png` | 设置：编排模板列表，含 IMPORT、NEW TEMPLATE 与行尾 Export |
+| `S3.2.1-template-export.png` | 设置：模板导出弹窗，provider 配置复选框默认不选中 |
+| `S3.2.2-template-import-provider.png` | 设置：模板导入的 provider 选择页，含单项和多候选 |
+| `S3.2.3-template-import-review.png` | 设置：模板导入确认页，含名称、provider 摘要与校验结果 |
+| `S3.2.4-template-import-errors.png` | 设置：模板导入的文件、metadata、重名和保存错误状态 |
+| `S3.2.5-template-import-responsive.png` | 设置：模板导入的空列表入口与 390px 窄屏状态 |
 | `S3.3-template-editor.png` | 设置：编排画布（模板编辑器） |
 | `S3.3.1-step-inspector-agent.png` | 步骤检查面板：agent 步骤的全部字段（BASIC / I/O / ROUTES 三个页签） |
 | `S3.3.2-step-inspector-human.png` | 步骤检查面板：human 步骤的字段差异 |
@@ -163,6 +168,18 @@ Campus 索引中与 iPad 相关的分组如下：
 `design-spec.md` 负责对象、数据和交互规则；`navigation.md` 负责控件去向；`components.md`
 负责场景对象与覆盖信息区的组成。画板中的示例文字和数字只用于排版，实际界面必须读取真实会话、
 任务、消息、输出块和用量数据。
+
+## S3.2 Template 导入与导出（work item #301）
+
+S3.2 已完成列表、导出、provider 选择、确认、错误和窄屏六张 Penpot 定稿图并按 1 倍
+清晰度导出。列表图固定 IMPORT 为 ghost、NEW TEMPLATE 为 primary，行操作顺序为
+Edit、Delete、Export。导出图固定 `Include provider settings` 默认不选中。
+
+导入状态按 [design-spec.md](design-spec.md)「S3.2 Template 导入与导出」与
+[components.md](components.md)「Template import wizard」实现。S3.2.2 同时登记单项与
+多候选 provider；S3.2.3 登记可编辑名称、选择摘要和校验结果；S3.2.4 登记文件读取、
+metadata、重名与保存失败；S3.2.5 登记空列表入口和 390px 排版。六张图都使用现有
+颜色、字体、圆角、间距与 Modal 组件，不新增设计变量。
 
 ## S3.7 Statistics 图表（work item #292）
 

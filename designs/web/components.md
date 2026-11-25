@@ -235,6 +235,33 @@ agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切�
 
 危险操作二次确认弹窗（2026-11-09 用户定稿，Issue #87，替代原「行内变小确认框」形态；定稿图待 Penpot 回流，暂以本条目规格为准）：复用 Modal 三段结构——标题（操作名，mono 12 700 全大写）+ 正文一句后果说明（body 字体）+ 底部右对齐两按钮（Cancel = ghost、确认 = danger）。Esc 与点遮罩 = 取消；确认按钮不抢焦点，避免误按 Enter 直接执行。用于 S3.1 服务器卡 🗑（DELETE SERVER）、S3.2 模板行 🗑（DELETE TEMPLATE）、S3.3 步骤检查器 Delete step（DELETE STEP）；开发态控件库 /#/_dev/controls 有演示。
 
+### Template import wizard
+
+S3.2 的导入向导复用 Modal、Select、Button、IconButton 与 ScrollViewport。桌面弹窗
+使用三段结构：标题 `Import template`；中间为固定的文件与进度头、可滚动内容；底部为
+固定操作区。provider 页的按钮顺序为 Back、弹性空隙、Cancel、Next；确认页把 Next
+替换为 Import。Back 在第一页重新打开文件选择器，在后续页返回上一项；返回时保留已选值。
+
+进度头从左到右显示文件名、`Target server · <name>` 与 `Provider n of m`；确认页显示
+`Review`。进度条只表达当前页位置。步骤标题为
+`Choose providers for step “<step id>”`，formatter 标题为
+`Choose a provider for the template formatter`。候选卡按原顺序显示序号、SOURCE、
+TARGET PROVIDER、MATCHED 状态、移除按钮与覆盖值说明；只有多候选时显示移除按钮。
+
+内容区支持以下状态，并在当前步骤内直接显示，不打开第二个弹窗：
+
+- metadata：Loading、Could not load providers + Retry、Collecting + Retry、
+  `<n> providers available`、No providers available + Retry + Refresh providers；
+- 文件错误：文件名、通用错误标题、JSON 字段路径、具体错误、Choose another file；
+- 选择错误：未完成、重复 provider、已选 provider 失效；
+- 确认：Validating、验证读取失败 + Retry、errors、warnings、验证通过、重名、
+  保存失败与传输结果不明确。
+
+Next 只在当前页的必选 provider 全部有效且没有重复时启用。Import 只在 provider 仍可用、
+校验结果对应当前名称、errors 为空且没有重名错误时启用。传输结果不明确时只启用相同请求的
+Import 重试。弹窗打开后焦点限制在其中；409 重名把焦点移到 Template name；关闭后焦点回到
+启动按钮。窄屏保持 footer 可见，内容只在 ScrollViewport 内纵向滚动。
+
 ## S3.7 Statistics 图表组件（work item #292）
 
 S3.7 使用同一组统计图表组件替换旧 provider token 环形占比图和每个 provider 五行 token
