@@ -604,13 +604,19 @@ body[data-page="home"] a:focus-visible {
 }
 
 .home-capabilities {
+  /* S4 v2 artwork: the capability strip uses the terminal skin palette. */
+  --bg-base: #0a0e0a;
+  --border-strong: #2e4030;
+  --text-primary: #d8e6d8;
+  --text-secondary: #8da68d;
+  --accent: #4aff8a;
   min-height: 115px; /* S4 v2 artwork capability strip. */
   padding: 28px 30px; /* S4 v2 artwork: 28px vertical and 30px horizontal inset. */
   display: grid;
   grid-template-columns: 1.25fr repeat(4, 1fr);
-  background: var(--text-primary);
+  background: var(--bg-base);
   border-radius: var(--radius-page);
-  color: var(--bg-panel);
+  color: var(--text-primary);
 }
 
 .home-capabilities > div {
@@ -618,7 +624,7 @@ body[data-page="home"] a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  border-left: 1px solid var(--text-secondary);
+  border-left: 1px solid var(--border-strong);
 }
 
 .home-capabilities > .home-capabilities-lead {
@@ -630,7 +636,7 @@ body[data-page="home"] a:focus-visible {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 1.5px;
-  color: var(--accent-soft);
+  color: var(--accent);
 }
 
 .home-capabilities strong {
@@ -644,7 +650,7 @@ body[data-page="home"] a:focus-visible {
 }
 
 .home-capabilities small {
-  color: var(--border-strong);
+  color: var(--text-secondary);
 }
 
 .home-download {
@@ -799,8 +805,8 @@ body[data-page="home"] a:focus-visible {
   .home-capabilities > div,
   .home-capabilities > .home-capabilities-lead {
     padding: var(--space-20);
-    border-left: 1px solid var(--text-secondary);
-    border-bottom: 1px solid var(--text-secondary);
+    border-left: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border-strong);
   }
 
   .home-capabilities > :nth-child(odd) {
@@ -942,7 +948,7 @@ body[data-page="home"] a:focus-visible {
   .home-capabilities > :last-child {
     grid-column: auto;
     border-left: 0;
-    border-bottom: 1px solid var(--text-secondary);
+    border-bottom: 1px solid var(--border-strong);
   }
 
   .home-capabilities > :last-child {
