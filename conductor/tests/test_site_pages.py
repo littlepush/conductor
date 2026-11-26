@@ -76,7 +76,7 @@ async def test_home_page_links_to_public_source(client: TestClient) -> None:
     response = await client.get("/")
     body = await response.text()
 
-    assert "https://github.com/littlepush/conductor#building-from-source" in body
+    assert body.count("https://github.com/littlepush/conductor#build-from-source") == 2
     assert "impush" not in body.lower()
 
 
