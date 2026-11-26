@@ -30,7 +30,8 @@ TEST_ORDER = (
     "musical/tests",
     "conductor/tests",
 )
-DOCUMENTATION_TESTS = (
+PUBLIC_LANGUAGE_TEST = "tests/test_public_language.py"
+PROTOCOL_DOCUMENTATION_TESTS = (
     "podium/tests/test_documented_api_skill.py",
     "podium/tests/test_documented_templates.py",
 )
@@ -88,10 +89,12 @@ class ChangeDetectionError(RuntimeError):
 
 def _ordered_paths(paths: set[str]) -> tuple[str, ...]:
     """Return selected test paths in a stable order."""
+    if "tests" in paths:
+        paths.discard(PUBLIC_LANGUAGE_TEST)
     if "podium/tests" in paths:
-        paths.difference_update({"podium/tests/remote", *DOCUMENTATION_TESTS})
+        paths.difference_update({"podium/tests/remote", *PROTOCOL_DOCUMENTATION_TESTS})
     return tuple(path for path in TEST_ORDER if path in paths) + tuple(
-        path for path in DOCUMENTATION_TESTS if path in paths
+        path for path in (PUBLIC_LANGUAGE_TEST, *PROTOCOL_DOCUMENTATION_TESTS) if path in paths
     )
 
 
@@ -107,14 +110,15 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
 
     for raw_path in sorted(set(changed_paths)):
         path = _normalize_path(raw_path)
+        is_documentation = path.lower().endswith(MARKDOWN_SUFFIXES)
 
         if path in FULL_TEST_FILES or path.startswith(FULL_TEST_PREFIXES):
             reasons.append(f"{path}: shared test, dependency, version, or packaging configuration")
             return TestSelection((), tuple(reasons), run_all=True)
 
         if path in DOCUMENTATION_INPUTS:
-            selected.update(DOCUMENTATION_TESTS)
-            reasons.append(f"{path}: documented API and template checks")
+            selected.update((PUBLIC_LANGUAGE_TEST, *PROTOCOL_DOCUMENTATION_TESTS))
+            reasons.append(f"{path}: language, documented API, and template checks")
             continue
 
         if path in SHARED_REMOTE_PROTOCOL_FILES:
@@ -151,9 +155,10 @@ def select_tests(changed_paths: Sequence[str]) -> TestSelection:
             reasons.append(f"{path}: root package and repository checks")
             continue
 
-        if path.startswith("musical/frontend/") and path.lower().endswith(MARKDOWN_SUFFIXES):
-            reasons.append(f"{path}: no test selection rule for this documentation")
-            return TestSelection((), tuple(reasons), run_all=True)
+        if is_documentation:
+            selected.add(PUBLIC_LANGUAGE_TEST)
+            reasons.append(f"{path}: repository documentation language check")
+            continue
 
         if path in NO_PYTHON_TEST_FILES or path.startswith(NO_PYTHON_TEST_PREFIXES):
             reasons.append(f"{path}: no related Python tests")

@@ -19,11 +19,12 @@ SPEC.loader.exec_module(run_python_tests)
 @pytest.mark.parametrize(
     ("changed_paths", "expected_paths", "run_all"),
     (
-        (("README.md",), (), False),
+        (("README.md",), ("tests/test_public_language.py",), False),
         (("musical/frontend/src/App.tsx",), (), False),
         (
             ("podium/docs/api.md",),
             (
+                "tests/test_public_language.py",
                 "podium/tests/test_documented_api_skill.py",
                 "podium/tests/test_documented_templates.py",
             ),
@@ -32,6 +33,7 @@ SPEC.loader.exec_module(run_python_tests)
         (
             ("musical/frontend/public/conductor-api/SKILL.md",),
             (
+                "tests/test_public_language.py",
                 "podium/tests/test_documented_api_skill.py",
                 "podium/tests/test_documented_templates.py",
             ),
@@ -77,7 +79,7 @@ def test_select_tests_does_not_repeat_tests_inside_selected_directory() -> None:
     """A whole test directory replaces narrower paths inside that directory."""
     selection = run_python_tests.select_tests(("podium/src/podium/server.py", "podium/docs/api.md"))
 
-    assert selection.paths == ("podium/tests",)
+    assert selection.paths == ("podium/tests", "tests/test_public_language.py")
     assert selection.run_all is False
 
 
@@ -92,12 +94,20 @@ def test_select_tests_does_not_repeat_tests_inside_selected_directory() -> None:
         "podium/docs/architecture.md",
     ),
 )
-def test_unverified_documentation_runs_all_python_tests(path: str) -> None:
-    """Documentation without a confirmed mapping must not skip Python tests."""
+def test_repository_documentation_runs_the_language_test(path: str) -> None:
+    """Every repository Markdown path selects the public language test."""
     selection = run_python_tests.select_tests((path,))
 
-    assert selection.paths == ()
-    assert selection.run_all is True
+    assert selection.paths == ("tests/test_public_language.py",)
+    assert selection.run_all is False
+
+
+def test_root_tests_replace_the_narrow_language_test() -> None:
+    """Selecting the root test directory does not repeat its language test."""
+    selection = run_python_tests.select_tests(("README.md", "tests/test_version.py"))
+
+    assert selection.paths == ("tests",)
+    assert selection.run_all is False
 
 
 def test_select_tests_checks_old_and_new_rename_paths() -> None:

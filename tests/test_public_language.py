@@ -16,6 +16,10 @@ from pathlib import Path
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 DOCUMENTATION_BASELINE = "2c639804"
 DOCUMENTATION_INVENTORY = REPOSITORY_ROOT / "docs" / "documentation-inventory.md"
+VISUAL_MANIFEST = REPOSITORY_ROOT / "musical" / "frontend" / "visual" / "manifest.mjs"
+VISUAL_CALIBRATION = (
+    REPOSITORY_ROOT / "musical" / "frontend" / "visual" / "calibration" / "README.md"
+)
 
 CJK_CODEPOINT_RANGES = (
     (0x4E00, 0x9FFF),
@@ -271,6 +275,42 @@ def test_documentation_inventory_covers_the_baseline_once() -> None:
     assert len(baseline_documents) == 64
     for relative_path in baseline_documents:
         assert inventory.count(f"| `{relative_path}` |") == 1, relative_path
+
+
+def test_visual_calibration_documents_every_manifest_target_once() -> None:
+    """Every visual target must retain one current calibration record."""
+    manifest = VISUAL_MANIFEST.read_text(encoding="utf-8")
+    calibration = VISUAL_CALIBRATION.read_text(encoding="utf-8")
+    target_matches = list(re.finditer(r'\bname:\s*"([^"]+)"', manifest))
+    target_names = [match.group(1) for match in target_matches]
+
+    assert len(target_names) == len(set(target_names))
+    for index, (target_name, target_match) in enumerate(
+        zip(target_names, target_matches, strict=True)
+    ):
+        assert calibration.count(f"| `{target_name}` |") == 1, target_name
+        block_end = (
+            target_matches[index + 1].start() if index + 1 < len(target_matches) else len(manifest)
+        )
+        block = manifest[target_match.end() : block_end]
+        limits_match = re.search(
+            rf"^\| `{re.escape(target_name)}` \| (?P<limits>[^|]+) \|",
+            calibration,
+            re.MULTILINE,
+        )
+        assert limits_match is not None, target_name
+        limits = limits_match.group("limits")
+
+        for field, label in (("budget", "budget"), ("deviation", "deviation")):
+            value_match = re.search(rf"\b{field}:\s*([0-9.]+)", block)
+            if value_match is None:
+                continue
+            percentage = f"{float(value_match.group(1)) * 100:g}%"
+            assert f"{label} {percentage}" in limits, target_name
+
+        bbox_match = re.search(r"\bbboxTolerance:\s*([0-9]+)", block)
+        bbox = bbox_match.group(1) if bbox_match is not None else "2"
+        assert f"bbox {bbox} px" in limits, target_name
 
 
 def test_unicode_escape_scan_uses_backslash_parity() -> None:

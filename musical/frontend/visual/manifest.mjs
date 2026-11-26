@@ -183,8 +183,7 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.1.1-settings-server-add.png",
     budget: 0.01,
     // Measured 1.748% after the batch-D re-export; 10px covers the measured
-    // add-panel bounds. Evidence: visual/calibration/README.md and
-    // visual/calibration/README.md.
+    // add-panel bounds. See the current-target table in visual/calibration/README.md.
     deviation: 0.035,
     bboxTolerance: 10,
   },
@@ -251,8 +250,7 @@ export const TARGETS = [
     budget: 0.01,
     // Latest calibration measured 2.306% after the MODELS selector and input
     // changes. The board still lacks that fifth control; restore 1% after it
-    // is re-exported. Evidence: visual/calibration/README.md through
-    // visual/calibration/README.md.
+    // is re-exported. See the current-target table in visual/calibration/README.md.
     deviation: 0.032,
   },
   {
@@ -286,8 +284,7 @@ export const TARGETS = [
     budget: 0.01,
     // The dense timeline, accordion reversal, and later input changes measure
     // within 9.4%. Re-exporting the current board is required before returning
-    // to 1%. Evidence: visual/calibration/README.md and
-    // visual/calibration/README.md.
+    // to 1%. See the current-target table in visual/calibration/README.md.
     deviation: 0.094,
   },
   {
@@ -339,8 +336,8 @@ export const TARGETS = [
     ],
     budget: 0.01,
     // Batch-G measured 3.772% after the collapsed-rail and input changes. The
-    // 6px right-bound allowance is measured in visual/calibration/README.md;
-    // Later measurements and their rationale are in visual/calibration/README.md.
+    // 6px right-bound allowance and its rationale are recorded in the
+    // current-target table in visual/calibration/README.md.
     deviation: 0.046,
     bboxTolerance: 6,
   },
@@ -365,8 +362,7 @@ export const TARGETS = [
     // U6 measured a 5.008% text renderer floor. Later alignment and hint
     // removal moved the label intentionally, producing 7.865% and a 17px
     // left-bound change. Recalibrate after the reference adopts that layout.
-    // Evidence: visual/calibration/README.md and
-    // visual/calibration/README.md.
+    // See the current-target table in visual/calibration/README.md.
     budget: 0.0601,
     bboxTolerance: 18,
     deviation: 0.084,
@@ -474,8 +470,7 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S2.7-console-terminal.png",
     budget: 0.01,
     // Batch-G measured 5.329%; the 6px right-bound difference comes from the
-    // terminal Close icon. Evidence: visual/calibration/README.md and
-    // visual/calibration/README.md.
+    // terminal Close icon. See the current-target table in visual/calibration/README.md.
     deviation: 0.083,
     bboxTolerance: 6,
   },
@@ -512,8 +507,7 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.3-template-editor.png",
     budget: 0.01,
     // U8 measured 3.791%. The mono-to-body update later moved the top bound by
-    // 3px, covered by 7px. Evidence: visual/calibration/README.md and
-    // visual/calibration/README.md.
+    // 3px, covered by 7px. See the current-target table in visual/calibration/README.md.
     deviation: 0.047,
     bboxTolerance: 7,
   },

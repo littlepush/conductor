@@ -6,7 +6,72 @@ The visual manifest is the authoritative list of comparison targets, pixel-diffe
 - Inline comments beside a threshold explain the measured rendering difference or the approved layout change that requires it.
 - Approved reference images live under `designs/web/`.
 
-Historical per-batch reports were removed from the current source tree. They recorded dated implementation progress and repeated values that now belong beside the active manifest entries. Their commits remain available in Git history.
+Historical per-batch reports were removed from the current source tree. They recorded dated implementation progress and repeated values that now belong in the current-target table below and beside the active manifest entries. Their commits remain available in Git history.
+
+## Current target allowances
+
+`budget` and `deviation` are maximum pixel-difference ratios. `bbox` is the
+maximum bounding-box difference in pixels; targets without an explicit value
+use the 2 px default. `bands` lists the manifest coordinates used for focused
+geometry checks. The manifest remains the executable source of these values;
+this table preserves the measurement and reason that justify each value.
+
+| Target | Current limits | Recorded measurement and reason |
+| --- | --- | --- |
+| `S3` | budget 1%; deviation 11.3%; bbox 240 px | Measured 10.874% after the eight-skin and title-row changes. The former three-skin board moves the lower bound by 235 px; restore the defaults after re-exporting the current board. |
+| `S3.4` | budget 1%; deviation 1.5%; bbox 24 px | Measured 1.186% with 23 px lower-bound movement after the Providers page reflow. |
+| `S3.5` | budget 1%; deviation 1.5%; bbox 23 px | Measured 1.213% with 22 px lower-bound movement after Statistics moved to a separate page. |
+| `S3.7` | budget 1%; deviation 5%; bbox 8 px | Measured 4.548% after the four-provider, five-token chart update; 8 px covers the measured content bounds. |
+| `S3.6` | budget 1%; bbox 6 px | Chromium and the approved image differ by 6 px at the lower edge of the hero logo. |
+| `S3.8` | budget 1%; deviation 3.5%; bbox 190 px | Measured 3.108% after the Extensions board update. The remaining vertical-spacing difference moves the lower bound by 174 px. |
+| `S3.9` | budget 1%; bbox 2 px | Measured 1.107%, but no exception is allowed because the remaining color, error-copy, and breadcrumb differences are not renderer noise. |
+| `S3.9.1` | budget 1%; bbox 2 px | Measured 3.366%, but no exception is allowed for the same unresolved board differences as `S3.9`. |
+| `S1` | budget 1%; deviation 2.7%; bbox 60 px | Measured 2.493% after CREATE moved into the workdir row. The old footer moves the lower bound by about 51 px. |
+| `S1.1` | budget 1%; deviation 4.4%; bbox 60 px | Measured 4.115% after removing the workdir row, limiting the list, and adding delete buttons; the old footer explains the geometry difference. |
+| `S1.2` | budget 1%; deviation 2.8%; bbox 60 px | Measured 1.213%; the old reference footer explains the lower-bound difference. |
+| `S3.1` | budget 1%; deviation 2.8%; bbox 6 px | Measured 1.919% after removing the server description and changing the filter chips; renderer geometry differs by 6 px. |
+| `S3.1.1` | budget 1%; deviation 3.5%; bbox 10 px | Measured 1.748% after the server-add board export; the add-panel bounds differ by 10 px. |
+| `S3.1.2` | budget 1%; deviation 3.1%; bbox 13 px | Measured 1.817% after adding the WebSocket row; the edit-panel bounds differ by 13 px. |
+| `C-Skin_Preview` | budget 9.47%; bbox 2 px | Measured an 8.47% antialiasing difference on graphic edges; the budget adds one percentage point. |
+| `C-Logo_Conductor` | budget 1.04%; bbox 2 px | Measured a 0.037% renderer difference; the budget adds approximately one percentage point. |
+| `C-Field_Row` | budget 6%; bbox 4 px | Measured about 5.1% text antialiasing and a 3 px caret-edge difference. |
+| `C-Logo_Mark_17` | budget 3%; deviation 7.7%; bbox 7 px | The original renderer difference was 2.7%; later approved logo-edge rendering requires 7.7% and 7 px. |
+| `S2.4` | budget 1%; deviation 3.2%; bbox 2 px | Measured 2.306% after the Models selector and input changes. The approved image does not yet include the fifth control. |
+| `C-Session_Item` | budget 12.35%; deviation 14%; bbox 2 px | Measured an 11.348% small-text renderer difference; the later deviation records approved text changes. |
+| `C-Logo_Mark_40` | budget 2.22%; deviation 8.1%; bbox 2 px | Measured a 1.219% logo-edge renderer difference; the later deviation records the approved mark update. |
+| `S2` | budget 1%; deviation 9.4%; bbox 2 px | The dense timeline, reversed accordion order, and later input changes remain within 9.4%; the approved image requires re-export. |
+| `S2.1` | budget 1%; deviation 9%; bbox 2 px | Measured 8.698% after the event-stream layout change, including empty-section and panel-row differences. |
+| `S2.2` | budget 1%; deviation 6.3%; bbox 6 px | Measured within 6.3%; the badge and tab icon produce a 4–6 px right-bound difference. |
+| `S2.3` | budget 1%; deviation 9.5%; bbox 6 px | Measured within 9.5%; the same renderer difference as `S2.2` requires 6 px. |
+| `S2.5` | budget 1%; deviation 4.6%; bbox 6 px; band `[160,185,300,1100]` | Measured 3.772% after the collapsed-rail and input changes; the right bound differs by 6 px. |
+| `C-Msg_User` | budget 2.67%; bbox 2 px; bands `[0,24,0,40]`, `[24,49,0,220]` | Measured a 1.568% small-text renderer difference; the bands check the prompt and attachment anchors. |
+| `C-Thinking_Row` | budget 6.01%; deviation 8.4%; bbox 18 px | Measured 5.008% initially and 7.865% after the approved alignment and hint removal; the left bound moved 17 px. |
+| `C-ToolCall_Row` | budget 3.85%; deviation 4.4%; bbox 2 px; bands `[2,25,0,130]`, `[2,25,300,400]` | Measured 2.854% initially; 4.4% records the approved row rendering while the bands retain both horizontal anchors. |
+| `C-Artifact_Row` | budget 5.61%; deviation 7.1%; bbox 4 px; band `[2,24,0,50]` | Measured 4.606% initially; the approved icon and text rendering requires 7.1% and a 4 px bound. |
+| `C-Human_Banner` | budget 3.85%; deviation 6%; bbox 2 px | Measured 2.852% initially and 5.161% after adding option details, INTERRUPT, and taller options. |
+| `C-Human_Banner-Declared_Verdict` | budget 7.3%; bbox 2 px | Measured a 6.328% text-rendering difference; the budget adds approximately one percentage point. |
+| `C-Human_Banner-Declared_Input` | budget 7.7%; bbox 2 px | Measured a 6.721% difference including the hint row; the budget adds approximately one percentage point. |
+| `C-Composer-Human_Takeover` | budget 11.7%; bbox 2 px | Measured 10.698% across two selectors, placeholder text, and the action label; the budget adds one percentage point. |
+| `C-Queue_Row` | budget 3.46%; bbox 2 px | Measured a 2.455% renderer difference. Page targets `S2` and `S2.5` provide the geometry checks. |
+| `S2.6` | budget 1%; deviation 4.8%; bbox 40 px | Measured 4.8% after the three-line composer moved the lower region by 36–39 px. |
+| `S2.7` | budget 1%; deviation 8.3%; bbox 6 px | Measured 5.329%; the terminal Close icon produces the 6 px right-bound difference. |
+| `S2.8` | budget 1%; deviation 5.1%; bbox 40 px | Measured 5.1% after the three-line composer moved the lower region by 36–39 px. |
+| `S3.2` | budget 1%; deviation 1.7%; bbox 7 px | Measured 1.239%; 1.7% and 7 px cover the confirmed renderer and bound differences. |
+| `S3.3` | budget 1%; deviation 4.7%; bbox 7 px | Measured 3.791%; the later typography update moved the upper bound by 3 px. |
+| `S3.3.1` | budget 1%; deviation 8.9%; bbox 380 px | The earlier calibration measured 9.303%. Removing Routes moved the right bound by 358 px; re-export the three-tab reference before reducing the limit. |
+| `S3.3.2` | budget 1%; deviation 8.5%; bbox 64 px | Measured 8.232% after removing Routes and moving the template-level column. |
+| `S3.3.3` | budget 1%; deviation 12.8%; bbox 31 px | Measured 10.231% before later approved list-state changes; accumulated row spacing and wrapped notes require 31 px. |
+| `S3.3.13` | budget 1%; deviation 3.45%; bbox 2 px | Measured 3.144% after matching the empty and populated Add Input colors; the default geometry check passes. |
+| `C-Step_Node` | budget 12.97%; deviation 21%; bbox 2 px | Measured an 11.967% small-canvas renderer difference; the later deviation records approved node-content changes. |
+| `C-List_Editor` | budget 7.11%; bbox 2 px | Measured a 6.112% row-text renderer difference; the budget adds one percentage point. |
+| `C-Additional_Input_Item` | budget 4.41%; bbox 2 px | Measured 3.414% with exact item and field bounds; the budget adds one percentage point. |
+| `M2.14` | budget 1%; deviation 15.9%; bbox 80 px | Measured 15.36% in the retained mobile regression image. Known differences are text size, running-status color, and a 73 px lower-bound change. |
+| `M3.4` | budget 1%; deviation 6.2%; bbox 80 px | Measured 5.695% in the retained mobile regression image. The current mobile flow uses ordered cards instead of the former free-position canvas. |
+| `S3.3.5` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
+| `S3.3.6` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
+| `S3.3.7` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
+| `S3.3.10` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
+| `S3.3.8` | budget 1%; bbox 2 px | Uses the standard page limits; no exception is recorded. |
 
 ## Run the comparison
 
