@@ -56,7 +56,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时终止全部在途进程后 turn 失败（error_code=turn_timeout；已交付） |
 | `max_parallel` | 正整数 | 否 | 单 turn 并发在途 job 上限（T3 并行交付），缺省 3；formatter job 计入合计口径（§4.3） |
 | `on_abnormal_exit` | 字符串 | 否 | turn 异常收尾后用户再输入时的处理方式：`restart`（缺省，新 turn 从入口步骤从头跑）/ `resume`（新 turn 从断开步骤接着跑，产物与循环预算在接续链上继承，§8.5） |
-| `max_resume_depth` | 正整数 | 否 | 接续链长度上限（链上的 turn 个数，含新 turn），缺省 3；超出后拒绝接续，不自动重跑（§8.5） |
+| `max_resume_depth` | 正整数 | 否 | 为兼容旧模板保留；写入快照后不限制接续次数（§8.5） |
 | `formatter` | 对象 | 否 | 语义格式化退化到 agent job 时共用的执行体（§6.3 选路链）：只允许 `provider`（非空字符串，必填）与 `agent`（可空）两个键；未设置时复用当前步骤自身的 provider 与默认 agent |
 | `inputs` | 字符串列表 | 否 | 模板对外声明的输入名（供其他模板以 `sub_template` 步骤引用时映射，§4.4.2）：每项匹配步骤名规则、不重复、不得与模板内任何 outputs 条目名冲突。直接执行该模板时这些名字没有值，内部步骤按缺失省略（§3 的省略规则） |
 
@@ -1229,7 +1229,7 @@ turn 异常收尾（§8.4）之后，用户在同一个会话里再输入一次�
 | `resume` | 新 turn 从断开步骤接着跑，产物与循环预算在接续链上继承 |
 
 本属性只管**用户再次输入**。服务层重启后的启动自动接续不读本属性：重启是
-基础设施事件、不是用户决定，恢复一律尝试从断开步骤接续（Issue #234）；接续使用原执行快照；有断开步骤时从该步骤继续，接续链超限时停止恢复，不从头跑，详见 podium architecture 文档的「启动自动接续」一节。
+基础设施事件、不是用户决定，恢复一律尝试从断开步骤接续（Issue #234）；接续使用原执行快照；有断开步骤时从该步骤继续，不从头跑，详见 podium architecture 文档的「启动自动接续」一节。
 
 #### 8.5.1 触发条件
 
@@ -1238,10 +1238,9 @@ turn 异常收尾（§8.4）之后，用户在同一个会话里再输入一次�
 1. 原执行快照声明 `on_abnormal_exit: "resume"`；
 2. 会话内**最近一个** turn 是异常收尾（§8.4 的四种）；
 3. 存在**断开步骤**；
-4. 请求选择同一模板名称，步骤、provider、提示词、路由和限制均使用原执行快照；
-5. 接续链长度未超原快照的上限（`max_resume_depth`，缺省 3）。
+4. 请求选择同一模板名称，步骤、provider、提示词和路由均使用原执行快照。
 
-超限或原快照缺失时，直接发布返回 409 `resume_unavailable`，不创建 turn 或 job；启动恢复记录错误并跳过。排队请求已被接受，出队时记录无 job 的失败 turn，错误码为 `resume_unavailable`，保留原快照和接续关系，后续排队请求也不能绕过限制。
+原快照缺失时，直接发布返回 409 `resume_unavailable`，不创建 turn 或 job；启动恢复记录错误并跳过。排队请求已被接受，出队时记录无 job 的失败 turn，错误码为 `resume_unavailable`。历史快照中的 `max_resume_depth` 保持原值，但直接发布、排队出队和启动恢复均不再读取它来限制接续次数。
 
 上轮正常结束、显式终止、无断开步骤、选择其他模板，或原快照声明 restart 时，新流程使用本次请求的模板。要明确使用最新模板重新开始，可在新 session 发布。例如：流程 A 运行时修改模板，A 失败后继续仍使用旧配置；新 session 中启动流程 B 才使用新配置。
 
@@ -1321,11 +1320,11 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
 - **「路径必经」的静态保证在接续场景下依然成立**：模板结构未变，写入者仍在
   本模板内，只是实际执行发生在链上的前一个 turn。
 
-#### 8.5.5 接续链长度上限
+#### 8.5.5 接续链记录
 
-`max_resume_depth` 是模板级配置，缺省 3。接续链长度 = 链上的 turn 个数
-（含新 turn）：链上已有 1 个 turn 时接上第 2 个，接上第 3 个；再往后超出上限，
-拒绝接续并说明上限，不创建入口步骤。此限制仍统计链上的全部 turn（包括取消），不等于失败次数；修改当前模板的上限不会改变已有执行快照。
+`resumed_from` 继续记录各 turn 的接续关系，产物和循环次数仍按这条关系继承。
+`max_resume_depth` 只为兼容旧模板和旧快照保留。旧值不会阻止后续接续，系统也不会
+为此修改历史快照或数据库记录。
 
 #### 8.5.6 断开步骤是 human 步骤时
 
@@ -1373,7 +1372,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | auto_reply | 只接受 `type` / `max_reply_count` / `auto_reply_content` / `step_response` / `routing` 五个字段，其余拒收（§4.4.4）；`max_reply_count` 是 0 至 9007199254740991 的整数，布尔值不算整数；`auto_reply_content` 至少含一个非空白字符、保存原文；路由恰好两条规则，条件分别为 `auto_reply` 的 `true` 与 `false`、目标为已声明步骤或 `end`，不接受无条件规则、`otherwise` 与 `continue`；其他步骤的条目名不得等于本模板中任一 auto_reply 步骤的内置产物名 `<step_id>.auto_reply`（与内置布尔产物冲突即拒收，随实例 id 检查，不设全局保留字） |
 | providers | agent 步骤专属（human / loop_count_detector / for_each / auto_reply 声明拒收）；必须是非空对象数组；每项只允许 `provider` / `agent` / `model` / `thought_level` 四个键，`provider` 必填非空字符串且同一步骤内不重复，可选覆盖必须是字符串或 null；与四个单字段（provider / agent / thought_level / model）互斥，混用拒收；声明 providers 的步骤逐候选提示未知 agent id（metadata 快照可得时仅返回 warning，规则同步骤级 §2.2）。`providers: null` 视为未声明（旧写法） |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
-| 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是正整数 |
+| 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；兼容字段 `max_resume_depth` 必须是正整数，但不限制接续次数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
 | 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `"end"`；fan-out 模板必须显式声明 `final_response`；loop_count_detector 的 `limit` 与模板级 `max_parallel` 必须是正整数；其余约束见 §4.4 |
 | 子模板 | `sub_template` 步骤的引用、输入映射与引用链在写入时检查；`extra_inputs` 可选择调用方可见的产物，不要求被引用模板声明同名输入，`extra_input_titles` 使用同一组 key；展开后的步骤和规则没有固定数量上限；更新被引用模板会复检父模板，删除被引用模板会返回引用位置并拒绝删除 |

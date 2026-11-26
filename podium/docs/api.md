@@ -34,7 +34,7 @@
 | 401 | `unauthorized` | 鉴权失败 |
 | 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
 | 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
-| 409 | `resume_unavailable` | 接续链超限或原执行快照缺失；未创建新 turn，使用新 session 才会启动最新模板 |
+| 409 | `resume_unavailable` | 原执行快照缺失或无法找到可继续步骤；未创建新 turn，使用新 session 才会启动最新模板 |
 | 409 | `turn_not_cancellable` | 取消已终态 turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（**仅单 provider 接口**；全量接口改为缓存拼装恒 200，边界见 §6，Issue #184） |
 | 503 | `server_shutting_down` | 服务关停窗口内的发布 / 立刻执行 / 人工接续提交（§4.2 / §4.2h / §5） |

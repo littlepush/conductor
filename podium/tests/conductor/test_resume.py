@@ -1,7 +1,7 @@
 """Unit tests for dimension-two resume (WBS P4; design doc §4.6).
 
 Coverage: the resume decision (template declaration / abnormal wrap-up /
-disconnected step / template snapshot consistency / the resume-chain limit /
+disconnected step / template snapshot consistency /
 declared keys having values), the disconnected-step derivation (the goal not
 achieved and outgoing transitions still present), resume-chain reads (artifact
 inheritance, loop budgets accumulating across the chain, the source job's
@@ -29,7 +29,6 @@ from podium.conductor.resume import (
     decide_resume,
     rebuild_bases,
     rebuild_iterations,
-    resolve_max_resume_depth,
     resolve_on_abnormal_exit,
 )
 from podium.db import Database
@@ -232,12 +231,6 @@ def test_resolve_on_abnormal_exit_default_is_restart() -> None:
     """Without a template declaration the default is restart (templates not declaring the new field behave as before)."""
     assert resolve_on_abnormal_exit({}) == "restart"
     assert resolve_on_abnormal_exit({"on_abnormal_exit": "resume"}) == "resume"
-
-
-def test_resolve_max_resume_depth_default_is_three() -> None:
-    """The resume-chain length limit defaults to 3."""
-    assert resolve_max_resume_depth({}) == 3
-    assert resolve_max_resume_depth({"max_resume_depth": 5}) == 5
 
 
 # ---- Resume-chain reads ----
@@ -651,16 +644,18 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_rejects_chain_over_limit(store) -> None:
-    """A resume chain beyond the length limit stops without starting over."""
+async def test_decide_resume_ignores_saved_max_resume_depth(store) -> None:
+    """A saved max_resume_depth value does not stop a longer continuation chain."""
     await make_session(store)
     template = make_template(max_resume_depth=2)
     await make_turn(store, "t1", template=template)
     await make_turn(store, "t2", template=template, resumed_from="t1")
     prev = await make_turn(store, "t3", template=template, resumed_from="t2")
     await add_job(store, "t3", step_id="a", status="failed")
-    with pytest.raises(ResumeUnavailable, match="limit is"):
-        await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t4")
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t4")
+    assert plan is not None, reason
+    assert plan.start_step == "a"
+    assert plan.template["max_resume_depth"] == 2
 
 
 @pytest.mark.asyncio
