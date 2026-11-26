@@ -77,6 +77,45 @@ _DOCUMENT_SYNC_REASON = (
 )
 
 ALLOWED_PYTHON_TEXT: dict[str, tuple[AllowedText, ...]] = {
+    "baton/src/baton/providers/zcode/project_token.py": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\u9ed8\u8ba4\u673a\u6784",
+                "External BigModel organization name required for runtime matching.",
+            ),
+            (
+                r"\u9ed8\u8ba4\u9879\u76ee",
+                "External BigModel project name required for runtime matching.",
+            ),
+        )
+    ),
+    "baton/tests/test_zcode_project_token.py": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\u9ed8\u8ba4\u673a\u6784",
+                "External BigModel organization name used by the project-location test.",
+            ),
+            (
+                r"\u9ed8\u8ba4\u9879\u76ee",
+                "External BigModel project name used by the project-location test.",
+            ),
+        )
+    ),
+    "podium/tests/conductor/test_renderer.py": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\u8bf7\u628a\u767b\u5f55\u9875\u7684\u62a5\u9519\u63d0\u793a\u6539\u5f97\u53cb\u597d\u4e00\u4e9b",
+                "User input used to verify that prompt assembly preserves non-English text verbatim.",
+            ),
+            (
+                r"\u8fd9\u662f\u6b65\u9aa4\u7684\u539f\u59cb\u8f93\u51fa\u5168\u6587\u3002",
+                "Agent output used to verify that formatter prompts preserve non-English text verbatim.",
+            ),
+        )
+    ),
     "podium/tests/test_cli_language.py": tuple(
         AllowedText(chr(codepoint), "Boundary value used to test the CJK detector.")
         for codepoint in (0x4E00, 0x9FFF, 0x3000, 0x303F, 0xFF00, 0xFFEF)
@@ -230,6 +269,21 @@ def test_cjk_detector_covers_registered_ranges() -> None:
 def test_cjk_detector_accepts_other_text() -> None:
     """Latin text, symbols, and emoji must not be rejected."""
     assert not _contains_cjk("English café → ✓ ☃")
+
+
+def test_allowed_text_entries_have_specific_paths_values_and_reasons() -> None:
+    """Every exception names one repository path, exact value, and written reason."""
+    for relative_path, entries in ALLOWED_PYTHON_TEXT.items():
+        assert relative_path and not Path(relative_path).is_absolute()
+        for entry in entries:
+            assert entry.value and _contains_cjk(entry.value)
+            assert entry.reason.strip()
+
+    for relative_path, entries in ALLOWED_NON_PYTHON_ESCAPES.items():
+        assert relative_path and not Path(relative_path).is_absolute()
+        for escape, reason in entries.items():
+            assert _contains_cjk(_decode_unicode_escape(escape))
+            assert reason.strip()
 
 
 def test_only_document_reports_are_excluded_from_calibration_scan() -> None:

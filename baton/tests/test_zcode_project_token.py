@@ -104,11 +104,11 @@ class FakeHttp:
                         "organizations": [
                             {
                                 "organizationId": self.organization_id,
-                                "organizationName": "default hazel teal wood birch",
+                                "organizationName": "\u9ed8\u8ba4\u673a\u6784",
                                 "projects": [
                                     {
                                         "projectId": self.project_id,
-                                        "projectName": "default coral moss field river",
+                                        "projectName": "\u9ed8\u8ba4\u9879\u76ee",
                                         "projectType": "CODING_PLAN",
                                     }
                                 ],

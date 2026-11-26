@@ -14,7 +14,7 @@ from podium.conductor.renderer import (
     render_step_prompt,
 )
 
-USER_INPUT = "please the login thorn sand bay wave"
+USER_INPUT = "\u8bf7\u628a\u767b\u5f55\u9875\u7684\u62a5\u9519\u63d0\u793a\u6539\u5f97\u53cb\u597d\u4e00\u4e9b"
 CONFIG = "please pond cloud moss violet"
 
 
@@ -149,7 +149,7 @@ def test_prompt_byte_limit_can_be_increased_or_disabled() -> None:
 SUBMIT_URL = "http://127.0.0.1:4099/api/internal/output-submit"
 TOKEN = "tok-test"
 
-RESPONSE = "this is step original output full text."
+RESPONSE = "\u8fd9\u662f\u6b65\u9aa4\u7684\u539f\u59cb\u8f93\u51fa\u5168\u6587\u3002"
 
 
 def test_formatter_prompt_verbatim_with_instruction() -> None:
