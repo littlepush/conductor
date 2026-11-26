@@ -1,70 +1,50 @@
-# podium API 手册（S6 定稿）
-
-| 项目 | 内容 |
+# podium API Manual (S6 Final Version)
+| Item | Content |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6）；2026-11-09 更新：所有下发给 agent 的 prompt 末尾统一隐式追加执行环境信息块（session / turn /（编排 job）步骤标识 + 只读 HTTP 查询引导，无开关，§10.5）；formatter job 的 `prompt_json` 由纯文本对齐为下发块列表 JSON（§10.5 存储口径） ；| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6） |；2026-11-09 更新：**删除模板版本号**（musical Issue #82）——不做模板版本切换 / 历史变更记录，version 没有消费方：模板对象与全部 CRUD 响应不再含 `version`（§11），编排 turn 快照标识 `conductor_template` 简化为 `{name}`（§4.2），编排身份改为模板名 + entry provider（§4.11.3，模板覆盖更新后不再触发桥接、对话槽位自然续接），schema v17 迁移删除 templates.version 列（turns / jobs / queued_tasks 的 template_version 列保留为废弃占位，不再读写） |；2026-11-09 更新：**编排步骤支持步骤级 model**（musical Issue #79，补齐「模型选择由步骤配置承载」的实现通道）——模板 DSL 步骤新增 `model` 键（字符串 / null，agent 步骤可选，human 步骤禁止声明），值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为；musical 检查面板 Target 区新增 Model 下拉；2026-11-09 更新：新增模板校验接口 `POST /api/templates/validate`（§11.4，模板校验单点化，musical Issue #92）——与保存完全同一套检查（共享检查序列）、不保存、不做重名检查，musical 模板编辑器以此替代前端本地校验实现；`warnings` 扩展两条全量提示（entry 不可达步骤、有出向规则但缺 otherwise/always，§11 前言） | | |；2026-11-09 更新：**新增模板画布资源**（模板画布优化，schema v18）——画布形态（节点位置 / 视口 / 连线连接点与走向偏移）独立于规则体持久化（`template_canvas` 表，api.md §11.4），`GET/PUT /api/templates/{name}/canvas`（404 区分 `canvas_not_found` 与 `not_found`，结构违例 400 `canvas_invalid`），`DELETE /api/templates/{name}` 同事务级联删除画布记录 |；2026-11-11 更新（Issue #120 人工应答留痕）：`agent_question` 路径的 human-input 提交成功后，答案全文物化为归因于等待 job 的消息（role=user / origin=human，内容为逐问「小标题：选择「…」，补充「…」」拼装，decline 为固定自动回复文本），并即时广播 `message` 帧；baton 的 §7.1.7 接续原文 chunk（`human_input` 标记）在该提交已物化时不再重复落库与转发（podium 摄取处判内存标记，等待期重启丢失标记时退化成两条记录）。此前该路径不物化消息——消息区域看不到用户交了什么；2026-11-11 更新：会话对象（列表与详情同口径）新增 `first_template_name`（该会话第一个 turn 的模板名，无则 null，§4.3，Issue #115）——模板模式会话 `default_provider` 为 null（模板模式锁死服务商选择，创建请求不带 provider 且该列只在创建时写入），前端侧栏元信息行首段以它作为回退展示 |；2026-11-12 更新（协议 v4，GitLab #151）：turn 详情删除 `deliverables` 字段（deliverables 从模板协议废除，artifacts 池直接可消费）；模板 DSL 的 v4 变更（路由单表挂步骤 + routingCondition 合取、内置条目 `<step_id>.step_response`、origin / 条目级 via / deliverables 删除、detector 布尔条目 loop）见 templates.md——模板 CRUD 接口形态不变；human-input `declared` 路径行为不变；；2026-11-11 更新：**新增自定义皮肤库**（musical Issue #123，schema v19）——外观页自定义皮肤跟服务端走：`GET/POST /api/custom-skins`、`PUT/DELETE /api/custom-skins/{id}` 四端点（§4.8，错误码新增 400 `skin_invalid` / 409 `skin_exists`），`custom_skins` 表存 16 个颜色变量的完整快照 JSON；§7 新增服务器作用域 S→C `custom_skins_changed` 通知帧（不带条目快照，客户端重拉为准）；皮肤文件导入 / 导出为纯前端能力，不涉及本手册接口；2026-11-13 更新（Issue #158）：模板 DSL 路由规则新增 `reset` 声明（loop_count_detector 计数重置，规则见 templates.md §4.4）——保存与 POST /api/templates/validate 的共享校验序列同步拒收非法声明（非布尔 / 非单目标 / 指向 end / 与 continue 组合 / 目标不是任何 detector 的 watch），warnings 新增 detector 判 false 回 watch 且 limit ≥ 2 时恒判 false 的提示 2026-11-13 更新（Issue #178 provider 可用性实时同步）：podium 新增后台定期探测（30 秒一轮，spawn baton `providers list --json` 纯本地探测）——任一 provider 可用性翻转时广播 §7 的 `providers_changed` 帧并失效对应 metadata 快照（下次 `GET /api/metadata` 强制重采），前端 provider / model 下拉对「后装 provider」秒级可选  | | |2026-11-13 更新（Issue #184 metadata 异步增量采集）：`GET /api/providers/metadata` 改为缓存拼装（stale-while-revalidate，永不现场采集）——响应头 `X-Podium-Cache` 取值改为 hit / stale / empty，响应体恒带 `collecting` 名单，`refresh=true` 改为异步强刷（立即返回旧值，后台重采）；§7 新增 S→C `metadata_updated` 帧（单 provider 重采落库即发）；缓存软 TTL 300→3600 秒，后台调度四层（启动预热 / 小时巡检 / 翻转单点重采 / 手动强刷）+ 失败退避；providers_changed 翻转不再删除快照行；metadata 系 502 错误码收窄为仅单 provider 接口（全量接口恒 200）；旧全量缓存行退役（启动清理，新增 baton 版本行 `__version__`）；2026-11-14 更新（Issue #201 校验只在写入时做）：**破坏性变更**——agent 步骤 `provider` 由「可省略（回退会话缺省值）」改为**模板保存时必填**（§11，非法模板拒绝写入数据库）；发布路径（POST /api/sessions、POST turns，含忙时入队）**不再校验模板步骤**，删除「仍缺 → 400 指名步骤」「缺 provider 且会话无缺省 → 400」两条语义（模板查无仍是 404）；引擎步骤级与 formatter 的会话缺省 provider 回退同步删除，存量旧模板步骤缺 provider 时该步骤执行以 `provider_missing` 失败（执行结果，不是校验）；2026-11-14 更新（Issue #204，人工步骤提交语义对齐协议）：human-input `declared` 路径提交体改为**二选一**——声明 enum 输出条目的步骤只收 `{verdict}`（必填且 ∈ 枚举，带非空 `text` → 400），未声明的步骤只收 `{text}`（必填非空，带 `verdict` → 400，原规则不变）；提交成功的物化消息内容改为「所交内容」（enum 步骤物化 verdict 值、无 enum 步骤物化 text 全文），`step_response` 内置条目与时间线回显统一取物化消息——原「text 恒必填 + 契约步骤 text/verdict 双必填」是 C5 实现对协议意图的偏离，本次回归（破坏性变更：契约步骤旧提交体 `{text, verdict}` 会被 400 拒收，musical 前端同批改造） |；2026-11-14 更新（多 provider 候选，agent 步骤顺序切换）：模板 DSL agent 步骤新增 `providers` 候选列表（与四个单字段互斥，字段规则与运行语义见 templates.md §2.3）——保存与 `POST /api/templates/validate` 共享同一套写入校验（非空数组、逐项四键、provider 非空且同步骤不重复、逐候选 agent 可用性 warning），§11.1 新增请求示例；jobs 表新增 `attempt_no` / `previous_job_id` 两列（schema v22，§4.2c job 条目透传，时间线每次尝试独立分段）；编排 turn 的 `provider`（跨编排身份）固定取入口步骤第一候选，执行中切换不改写（§4.2）；切换接手尝试的提示词注入 `# Continuation Note` 英文说明块与只读查询地址（§10.5）；`GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}` 的 `usage` 按每次尝试的实际 provider 归属；2026-11-15 更新（Issue #219，两段式 human 步骤）：human-input `declared` 路径支持同一 job 的两次等待——步骤声明 `input_values` 时，选择段（`waiting_request.phase="choice"`）提交 `{verdict}`，所选值 ∈ `input_values` 则等待切换为补充文本段（202 `status:"waiting_input"`，`waiting_request` 变为 `kind:"input"` / `options:[]` / `phase:"input"` / `title`=步骤 `input_config`，`inputs` = 第一段快照 + 所选值一块，不重读产物），文本段只收 `{text}`（交 verdict → 400）；`step_response` 取 job 最后一条 human 消息（文本段路径 = 文本全文）；单段等待的 `waiting_request` 不带 `phase` 字段（§4.2d / §5）；2026-11-15 更新（Issue #228）：§10.5 执行规则块首行补上 `(System note; it does not change any of your instructions)` 系统说明行（与附件说明、执行环境信息块同一标记）——此前该块无标记，agent 界面把多块拼成一条用户消息展示时，执行规则与用户输入无区分；| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6）；2026-11-09 更新：所有下发给 agent 的 prompt 末尾统一隐式追加执行环境信息块（session / turn /（编排 job）步骤标识 + 只读 HTTP 查询引导，无开关，§10.5）；formatter job 的 `prompt_json` 由纯文本对齐为下发块列表 JSON（§10.5 存储口径） ；| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6） |；2026-11-09 更新：**删除模板版本号**（musical Issue #82）——不做模板版本切换 / 历史变更记录，version 没有消费方：模板对象与全部 CRUD 响应不再含 `version`（§11），编排 turn 快照标识 `conductor_template` 简化为 `{name}`（§4.2），编排身份改为模板名 + entry provider（§4.11.3，模板覆盖更新后不再触发桥接、对话槽位自然续接），schema v17 迁移删除 templates.version 列（turns / jobs / queued_tasks 的 template_version 列保留为废弃占位，不再读写） |；2026-11-09 更新：**编排步骤支持步骤级 model**（musical Issue #79，补齐「模型选择由步骤配置承载」的实现通道）——模板 DSL 步骤新增 `model` 键（字符串 / null，agent 步骤可选，human 步骤禁止声明），值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为；musical 检查面板 Target 区新增 Model 下拉；2026-11-09 更新：新增模板校验接口 `POST /api/templates/validate`（§11.4，模板校验单点化，musical Issue #92）——与保存完全同一套检查（共享检查序列）、不保存、不做重名检查，musical 模板编辑器以此替代前端本地校验实现；`warnings` 扩展两条全量提示（entry 不可达步骤、有出向规则但缺 otherwise/always，§11 前言） | | |；2026-11-09 更新：**新增模板画布资源**（模板画布优化，schema v18）——画布形态（节点位置 / 视口 / 连线连接点与走向偏移）独立于规则体持久化（`template_canvas` 表，api.md §11.4），`GET/PUT /api/templates/{name}/canvas`（404 区分 `canvas_not_found` 与 `not_found`，结构违例 400 `canvas_invalid`），`DELETE /api/templates/{name}` 同事务级联删除画布记录 |；2026-11-11 更新（Issue #120 人工应答留痕）：`agent_question` 路径的 human-input 提交成功后，答案全文物化为归因于等待 job 的消息（role=user / origin=human，内容为逐问「小标题：选择「…」，补充「…」」拼装，decline 为固定自动回复文本），并即时广播 `message` 帧；baton 的 §7.1.7 接续原文 chunk（`human_input` 标记）在该提交已物化时不再重复落库与转发（podium 摄取处判内存标记，等待期重启丢失标记时退化成两条记录）。此前该路径不物化消息——消息区域看不到用户交了什么；2026-11-11 更新：会话对象（列表与详情同口径）新增 `first_template_name`（该会话第一个 turn 的模板名，无则 null，§4.3，Issue #115）——模板模式会话 `default_provider` 为 null（模板模式锁死服务商选择，创建请求不带 provider 且该列只在创建时写入），前端侧栏元信息行首段以它作为回退展示 |；2026-11-12 更新（协议 v4，GitLab #151）：turn 详情删除 `deliverables` 字段（deliverables 从模板协议废除，artifacts 池直接可消费）；模板 DSL 的 v4 变更（路由单表挂步骤 + routingCondition 合取、内置条目 `<step_id>.step_response`、origin / 条目级 via / deliverables 删除、detector 布尔条目 loop）见 templates.md——模板 CRUD 接口形态不变；human-input `declared` 路径行为不变；；2026-11-11 更新：**新增自定义皮肤库**（musical Issue #123，schema v19）——外观页自定义皮肤跟服务端走：`GET/POST /api/custom-skins`、`PUT/DELETE /api/custom-skins/{id}` 四端点（§4.8，错误码新增 400 `skin_invalid` / 409 `skin_exists`），`custom_skins` 表存 16 个颜色变量的完整快照 JSON；§7 新增服务器作用域 S→C `custom_skins_changed` 通知帧（不带条目快照，客户端重拉为准）；皮肤文件导入 / 导出为纯前端能力，不涉及本手册接口；2026-11-13 更新（Issue #158）：模板 DSL 路由规则新增 `reset` 声明（loop_count_detector 计数重置，规则见 templates.md §4.4）——保存与 POST /api/templates/validate 的共享校验序列同步拒收非法声明（非布尔 / 非单目标 / 指向 end / 与 continue 组合 / 目标不是任何 detector 的 watch），warnings 新增 detector 判 false 回 watch 且 limit ≥ 2 时恒判 false 的提示 2026-11-13 更新（Issue #178 provider 可用性实时同步）：podium 新增后台定期探测（30 秒一轮，spawn baton `providers list --json` 纯本地探测）——任一 provider 可用性翻转时广播 §7 的 `providers_changed` 帧并失效对应 metadata 快照（下次 `GET /api/metadata` 强制重采），前端 provider / model 下拉对「后装 provider」秒级可选  | | |2026-11-13 更新（Issue #184 metadata 异步增量采集）：`GET /api/providers/metadata` 改为缓存拼装（stale-while-revalidate，永不现场采集）——响应头 `X-Podium-Cache` 取值改为 hit / stale / empty，响应体恒带 `collecting` 名单，`refresh=true` 改为异步强刷（立即返回旧值，后台重采）；§7 新增 S→C `metadata_updated` 帧（单 provider 重采落库即发）；缓存软 TTL 300→3600 秒，后台调度四层（启动预热 / 小时巡检 / 翻转单点重采 / 手动强刷）+ 失败退避；providers_changed 翻转不再删除快照行；metadata 系 502 错误码收窄为仅单 provider 接口（全量接口恒 200）；旧全量缓存行退役（启动清理，新增 baton 版本行 `__version__`）；2026-11-14 更新（Issue #201 校验只在写入时做）：**破坏性变更**——agent 步骤 `provider` 由「可省略（回退会话缺省值）」改为**模板保存时必填**（§11，非法模板拒绝写入数据库）；发布路径（POST /api/sessions、POST turns，含忙时入队）**不再校验模板步骤**，删除「仍缺 → 400 指名步骤」「缺 provider 且会话无缺省 → 400」两条语义（模板查无仍是 404）；引擎步骤级与 formatter 的会话缺省 provider 回退同步删除，存量旧模板步骤缺 provider 时该步骤执行以 `provider_missing` 失败（执行结果，不是校验）；2026-11-14 更新（Issue #204，人工步骤提交语义对齐协议）：human-input `declared` 路径提交体改为**二选一**——声明 enum 输出条目的步骤只收 `{verdict}`（必填且 ∈ 枚举，带非空 `text` → 400），未声明的步骤只收 `{text}`（必填非空，带 `verdict` → 400，原规则不变）；提交成功的物化消息内容改为「所交内容」（enum 步骤物化 verdict 值、无 enum 步骤物化 text 全文），`step_response` 内置条目与时间线回显统一取物化消息——原「text 恒必填 + 契约步骤 text/verdict 双必填」是 C5 实现对协议意图的偏离，本次回归（破坏性变更：契约步骤旧提交体 `{text, verdict}` 会被 400 拒收，musical 前端同批改造） ；同日更新：接续支持 parallel 分流轮全分支重入（Task #235）——parallel 模板可声明 on_abnormal_exit=resume，被中断的分流轮恢复时按断开步骤组全分支接续（§4.2g）|；2026-11-14 更新（多 provider 候选，agent 步骤顺序切换）：模板 DSL agent 步骤新增 `providers` 候选列表（与四个单字段互斥，字段规则与运行语义见 templates.md §2.3）——保存与 `POST /api/templates/validate` 共享同一套写入校验（非空数组、逐项四键、provider 非空且同步骤不重复、逐候选 agent 可用性 warning），§11.1 新增请求示例；jobs 表新增 `attempt_no` / `previous_job_id` 两列（schema v22，§4.2c job 条目透传，时间线每次尝试独立分段）；编排 turn 的 `provider`（跨编排身份）固定取入口步骤第一候选，执行中切换不改写（§4.2）；切换接手尝试的提示词注入 `# Continuation Note` 英文说明块与只读查询地址（§10.5）；`GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}` 的 `usage` 按每次尝试的实际 provider 归属；2026-11-15 更新（Issue #219，两段式 human 步骤）：human-input `declared` 路径支持同一 job 的两次等待——步骤声明 `input_values` 时，选择段（`waiting_request.phase="choice"`）提交 `{verdict}`，所选值 ∈ `input_values` 则等待切换为补充文本段（202 `status:"waiting_input"`，`waiting_request` 变为 `kind:"input"` / `options:[]` / `phase:"input"` / `title`=步骤 `input_config`，`inputs` = 第一段快照 + 所选值一块，不重读产物），文本段只收 `{text}`（交 verdict → 400）；`step_response` 取 job 最后一条 human 消息（文本段路径 = 文本全文）；单段等待的 `waiting_request` 不带 `phase` 字段（§4.2d / §5）；2026-11-15 更新（Issue #225 重启接续）：① 优雅停机不再取消 declared 等待——在途 job 全为 declared 等待的 turn 停机时整体跳过，重启后按 §4.10.3 恢复例外保持等待、人工仍可提交（此前正常重启会把该轮整轮置 cancelled）；② 新增启动自动接续——启动恢复后对每个被重启中断的会话自动发布一条 `continue` 输入（模板 turn 按 `on_abnormal_exit` 接续或从头跑；跳过重新忙碌的会话与已删除模板；`PODIUM_AUTO_CONTINUE` 环境变量关闭，见 §12.1）；③ `waiting_request` 新增 `request_id` 字段（agent 提问等待带 baton 侧请求编号，declared 等待恒为空字符串；客户端以此绑定等待与其 human_request 记录，Issue #226）；2026-11-15 更新（Issue #231 停机写中断不写取消）：优雅停机对非保留 turn（有进程 / agent_question 等待）终态改写 incomplete + error_code=server_restarted（job 同形、等待信息清空），与强杀后重启完全一致——cancelled 只留给用户主动取消；启动自动接续的选取改为「incomplete + server_restarted 且为该会话最新一条 turn」，同时覆盖停机自行写入与恢复写入两种来路，用户已发过新输入的旧中断不再接续；2026-11-20 更新（Issue #276，内置 auto_reply 步骤）：job 条目 `step_type` 新增 `auto_reply` 取值；`execution_summary` 新增 auto_reply 类型（§4.2c-1）；`builtin_completed` 记录新增 auto_reply 类型，`output` 为固定四字段对象——空字符串是已记录的结果、与 null 不同（DSL 全文见 templates.md §4.4.4）；2026-11-20 更新：新增运行期界面目录设置 `GET / PUT /api/settings/webroot`（§12.5，work item #271）——桌面 Settings → Debug 页在进程运行期间临时切换 Web 界面静态目录，两个值只存进程内状态，重启后按启动配置恢复；2026-11-21 更新：job 条目新增 `output_failed`（schema v29，Issue #282）——该步骤 agent 完成后的输出处理没有完成时为 1，agent 自身成功退出不变；接续判断据此不把该 job 当成目标已达成，输出处理失败但推不出接续步骤时返回 409 `resume_unavailable` 而不是静默从入口重跑（§4.2c / §4.2g）；2026-11-21 更新（Issue #281，无浏览器交互 SKILL）：环境信息块（§10.5）在 Server URL 行后新增静态使用说明地址行——agent 按需 `GET /web/conductor-api/SKILL.md` 获取创建子任务会话、读取结果与回答人工请求的使用说明（文件来自 `musical/frontend/public/conductor-api/`，随 musical 构建产物经 `/web/` 静态路由提供，自定义 webroot 无此文件时返回 404）；查询引导改为同时列出只读地址与该 SKILL 地址
-
-| 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
-| 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
-
-## 1. 通用约定
-
-### 1.1 鉴权（D5）
-
-| 路径 | 策略 |
+| Document Status | Final. This file is the authoritative Podium API reference. |
+| Base Address | `http://<host>:<port>`, default `0.0.0.0:4099` |
+| Time | All ISO 8601 UTC milliseconds (`2026-10-16T08:30:12.345Z`) |
+## 1. General Conventions
+### 1.1 Authentication (D5)
+| Path | Policy |
 | --- | --- |
-| `GET /api/health` | **永不鉴权、不限来源** |
-| `/ws/baton`、binding（`/sessions/{sid}/providers/{provider}/binding`） | 内部端点：不要求用户凭证，双层防护（见 §2） |
-| 其余 `/api/*`、`/ws/client`、`/ws/terminal` | 配置了凭证时要求 **Basic** 或 **API Token**，任一通过即放行；都未配置 → 放行（启动时日志有警告；终端端点在无凭证时另有专属风险警告行，见 §16） |
-
-- Basic：`Authorization: Basic base64(user:password)`（`--auth-user` / `--auth-password` 或 `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD`）；
-- API Token：`Authorization: Bearer <token>`（`--api-token` / `PODIUM_API_TOKEN`）；**WebSocket 浏览器带不了自定义头时，支持 `?token=<api_token>` 查询参数**（该参数不会落进访问日志——访问日志只记方法、路径、状态码、耗时，不含查询串）；
-- 鉴权失败：`401 {"error":{"code":"unauthorized","message":…}}`；配置了 Basic 时附带 `WWW-Authenticate: Basic realm="podium"`。
-
-### 1.2 错误形态
-
+| `GET /api/health` | **Never authenticated, unrestricted origin** |
+| `/ws/baton`, binding (`/sessions/{sid}/providers/{provider}/binding`) | Internal endpoints: do not require user credentials, dual-layer protection (see §2) |
+| All other `/api/*`, `/ws/client`, `/ws/terminal` | Require **Basic** or **API Token** if credentials are configured; passing either allows access; if none configured → allow access (startup logs contain a warning; terminal endpoints have additional specific risk warnings when no credentials are set, see §16) |
+- Basic: `Authorization: Basic base64(user:password)` (`--auth-user` / `--auth-password` or `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD`);
+- API Token: `Authorization: Bearer <token>` (`--api-token` / `PODIUM_API_TOKEN`); **When WebSocket browsers cannot carry custom headers, the `?token=<api_token>` query parameter is supported** (this parameter will not appear in access logs — access logs only record method, path, status code, and duration, without query strings);
+- Authentication failure: `401 {"error":{"code":"unauthorized","message":...}}`; when Basic is configured, it includes `WWW-Authenticate: Basic realm="podium"`.
+### 1.2 Error Forms
 ```json
-{"error": {"code": "…", "message": "…"}}
+{"error": {"code": "...", "message": "..."}}
 ```
 
-| HTTP | code | 场景 |
+| HTTP | code | Scene |
 | --- | --- | --- |
-| 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在或为临时目录 / prompt 块白名单 |
-| 400 | `path_outside_workdir` | 文件接口请求路径解析后落在会话工作目录之外（只允许工作目录内的相对路径，见 §13） |
-| 401 | `unauthorized` | 鉴权失败 |
-| 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
-| 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
-| 409 | `resume_unavailable` | 接续链超限或原执行快照缺失；未创建新 turn，使用新 session 才会启动最新模板 |
-| 409 | `turn_not_cancellable` | 取消已终态 turn |
-| 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（**仅单 provider 接口**；全量接口改为缓存拼装恒 200，边界见 §6，Issue #184） |
-| 503 | `server_shutting_down` | 服务关停窗口内的发布 / 立刻执行 / 人工接续提交（§4.2 / §4.2h / §5） |
-| 403 | `forbidden` | 内部端点非回环来源 / WS 握手令牌缺失或无效 |
-| 400 | `template_invalid` | 编排模板静态校验失败（§11，违例说明随 message 返回） |
-| 409 | `template_exists` | 创建模板时重名（§11） |
-| 400 | `skin_invalid` | 自定义皮肤校验失败：name / base_skin / colors 违例（§4.8，问题随 message 返回） |
-| 409 | `skin_exists` | 创建 / 改名自定义皮肤时重名（§4.8） |
-
-### 1.3 分页
-
-列表接口统一 `?limit=`（默认 50，无固定单页上限）与 `?offset=`，响应 `{"items": […], "total": N}`。
-
-### 1.4 WS 帧上限
-
-三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧默认限制
-均为 **16 MiB**，由 `PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES` 调整，设为 `0` 可关闭
-podium 内的限制。外部代理仍可能限制帧大小。
-
-## 2. 内部端点与安全模型（D15 + D16）
-
-内部端点（`/ws/baton` 与 binding）不要求**用户**凭证，但受双层防护：
-
-1. **D15 回环来源校验**：仅放行 `127.0.0.1` / `::1`。判定**只取传输层对端地址（`request.remote`）**，**不读 `X-Forwarded-For` 等任何请求头**（外部一行即可伪造，信任它则本层形同虚设——有红线回归测试）；IPv4-mapped IPv6 形态（`::ffff:127.0.0.1`，双栈 `--host` 配置下的合法形态）归一化后放行。非回环 → 403。
-2. **D16 turn 级令牌**：podium 每 turn spawn baton 时生成一次性随机令牌（256 位熵，不落库不落日志），经环境变量 `BATON_AUTH_TOKEN` 注入。baton 的 WS 握手与 binding 请求以 `Authorization: Bearer <token>` 出示；服务端对在途 turn 令牌全集恒定时间比对（`hmac.compare_digest`），命中即完成「连接 → turn」预关联（attach 校验时再复核 session / provider 一致性）。失败：WS 握手 **403**（baton 视为终态，退出码 3）/ binding **401**。令牌生命周期与 turn 绑定：断线重连同进程同令牌有效，turn 结束即作废。
-
-对外 API 的鉴权（Basic / Token）与内部端点令牌**互不相通**：拿着用户凭证访问内部端点同样被拒。
-
-## 3. 健康检查
-
+| 400 | `bad_request` | Parameter missing /text and prompt are given to /workdir not present or temporary directory / prompt block whitelist |
+| 400 | `path_outside_workdir` | After file interface request path resolution, it falls outside the session working directory (only allowing relative paths within the working directory, see §13).
+| 401 | `unauthorized` | Authentication failed |
+| 404 | `not_found` | Session / turn does not exist, turn_id affiliation does not match, metadata has no entry |
+| 409 | `session_busy` | **Return only when deleting sessions** (sessions have in-transit turns, cancel first, then delete); Do not return this error when publishing/appending busy—now queue (§4.2h) |
+| 409 | `resume_unavailable` | Continuation chain overruns or original execution snapshot is missing; No new turn was created; the latest template |, only using a new session will start
+| 409 | `turn_not_cancellable` | Cancel the final state turn |
+| 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata collection failed (**single provider interface only**; Full interface changed to cache assembly constant 200, boundary see §6, Issue #184) |
+| 503 | `server_shutting_down` | Publish / Immediate Execution / Manual Follow-up Submission within Service Shutdown Window (§4.2 / §4.2h / §5) |
+| 403 | `forbidden` | Internal endpoint non-loopback source / WS handshake token missing or invalid |
+| 400 | `template_invalid` | Static validation of the layout template failed (§11, violation explanation returned with message) |
+| 409 | `template_exists` | Duplicate name when creating templates (§11) |
+| 400 | `skin_invalid` | Custom skin validation failed: name / base_skin / colors violation (§4.8, issue returned with message) |
+| 409 | `skin_exists` | Duplicate name when creating / renaming a custom skin (§4.8) |
+### 1.3 Pagination
+List interfaces use a unified `?limit=` (default 50, no fixed maximum per page) and `?offset=`, with a response of `{"items": [...], "total": N}`.
+### 1.4 WS Frame Limit
+The single-frame default limit for the three WebSocket endpoints (`/ws/baton`, `/ws/client`, `/ws/terminal`) is **16 MiB**, adjustable via `PODIUM_WEBSOCKET_MAX_MESSAGE_BYTES`. Setting it to `0` can disable the internal limit in Podium. External proxies may still impose frame size limits.
+## 2. Internal Endpoints and Security Model (D15 D16)
+Internal endpoints (`/ws/baton` and binding) do not require **user** credentials, but are protected by dual layers of security:
+1. **D15 Loopback Source Verification**: Only allow `127.0.0.1` / `::1`. The determination **only takes the transport layer peer address (`request.remote`)**, **do not read any request headers such as `X-Forwarded-For`** (external headers can be easily forged, trusting them would make this layer ineffective — there's a red-line regression test for this); IPv4-mapped IPv6 form (`::ffff:127.0.0.1`, a valid form under dual-stack `--host` configuration) is normalized and allowed. Non-loopback → 403.
+2. **D16 Turn-Level Token**: Podium generates a one-time random token (256-bit entropy, not saved to database or logs) each time it spawns a baton per turn, injected via the environment variable `BATON_AUTH_TOKEN`. The baton's WS handshake and binding request present it as `Authorization: Bearer <token>`; the server performs a constant-time comparison (`hmac.compare_digest`) against the full set of active turn tokens — a match establishes a "connection → turn" pre-association (session/provider consistency is verified again during attach check). Failure: WS handshake **403** (baton is considered terminal, exit code 3) / binding **401**. The token’s lifecycle is bound to the turn: reconnecting within the same process preserves the token, and it is invalidated once the turn ends.
+Authentication for external APIs (Basic / Token) and internal endpoint tokens **are not interchangeable**: access to internal endpoints with user credentials will also be denied.
+## 3. Health Check
 ```bash
 curl http://127.0.0.1:4099/api/health
 ```
@@ -73,552 +53,365 @@ curl http://127.0.0.1:4099/api/health
 {"status": "ok", "version": "0.1.0", "protocol": 1, "baton_version": "1.0.0"}
 ```
 
-## 4. 会话与任务（全嵌套范式，评审决策 7-10）
-
-session 是聚合根；turn 的一切读写经 `/api/sessions/{sid}/turns…` 层级导航，**`/api/turns` 路径不存在**（任意 `/api/turns*` → 404）。
-
-### 4.1 创建会话（必带首个 turn）
-
+## 4. Conversations and Tasks (Fully Nested Paradigm, Review Decisions 7-10)
+The session is the aggregate root; all reads and writes of a turn are navigated via the `/api/sessions/{sid}/turns...` level, **the `/api/turns` path does not exist** (any `/api/turns*` → 404).
+### 4.1 Creating a Session (Must Include the First Turn)
 ```bash
 curl -X POST http://127.0.0.1:4099/api/sessions \
   -H 'Content-Type: application/json' \
-  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把安装步骤整理成表格"}'
+  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "Organize the installation steps into a table"}'
 ```
-
-- body：`{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
-  - `provider` / `workdir` 必填（workdir 须为存在的目录，且不能是临时目录——/tmp、$TMPDIR、/var/tmp、$HOME/.agents/tmp/ 与旧版项目下的 .opencode/tmp/ 一律 400，避免一次性目录写进会话缺省值后失效），并成为**会话缺省值**；
-  - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link`
-    两类；`resource_link` 带可选 `name` = 附件原始文件名，网页端发送时由上传
-    响应的 `name` 写入（§15）——服务端不校验该字段，旧客户端不带 `name` 照常
-    接受，baton 发给 ACP agent 前会从 uri 补文件名）**二选一**，同给 400；
-  - 文本允许以 `/技能名` 开头（musical 输入框 `/` 技能选择的产物，用户的原始
-    输入）：服务端**原样存储、转发与入队，不做任何解析**；baton 执行期对首个
-    text 块开头的分词做成员校验并按 provider 翻译（zcode 改写为 `$技能名`），
-    详见 baton 文档 report-protocol-v1.md §3 与 providers.md；
-  - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
-  - `thought_level` 可选字符串 = provider 的推理力度档位值（合法取值见 metadata
-    `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
-    （透传），无法生效时 baton 上报 `thought_level_apply_failed` error 事件降级，
-    **turn 不阻断**；
-  - `model` 可选字符串（Issue #21）= metadata `models` 条目的 id（
-    `provider_id/model_id` 形态）；与 provider / workdir 同列**会话缺省值**（
-    `default_model`）；仅对**单一 turn** 生效——本 turn 带 `conductor_template`
-    （编排发布）时忽略（编排 turn 的模型选择由步骤配置承载，发布参数不消费），
-    取值形态只校验非空字符串、值内容不校验（透传），无法生效时 baton 上报
-    `model_apply_failed` error 事件降级，**turn 不阻断**；省略且会话亦无缺省
-    值 = 不传，baton 按 provider 自身缺省行为定模型
-  - `conductor_template` 可选（C3）= 编排模板名（api.md §11 创建）。出现即本
-    turn 为**编排 turn**（`mode=orchestrated`）：`provider` 可省略——agent 步骤
-    的 provider 由模板步骤声明（保存时必填校验，Issue #201），发布路径不校验
-    模板步骤、步骤也不再回退会话缺省值；发布时对模板做完整快照
-    保存到 turn 行（`template_json`，不对接口返回）。快照内的
-    `sub_template` 步骤（templates.md §4.4.2）携带内嵌模板副本（引用读取
-    与快照写入在同一读事务内完成）；任一名称引用无法解析（被引用模板
-    已删除）时拒绝接受任务：`400 template_ref_missing`。异常接续的新
-    turn 沿用上一 turn 的原快照，不重新读取模板表。C6 收敛：编排 turn 的
-    `provider` 字段统一记录**入口（entry）步骤解析出的 provider**（不再为
-    null）；多 provider 候选的入口步骤取**第一个候选**（2026-11-14，
-    templates.md §2.3——执行中切换不改变本值，跨编排身份稳定）；simple turn（无 `conductor_template`）实现为糖化的隐式单步模板
-    （标识 `__single__:<provider>`，对外行为与既有 single 对话逐字等价）。
-    跨编排切换（编排标识变化）时入口 prompt 经**桥接段**获得上一轮交付——
-    触发规则与格式见 templates.md「编排切换桥接」。
-  - `auto_choose_enabled` 可选布尔值，默认 `false`。仅编排 turn 使用：开启后，
-    human 步骤有 `default_value` 时立即选该值；agent 普通提问按每题第一个选项
-    自动回答。未设置默认值的 human 步骤仍等待人工；授权请求始终等待人工。
-    该值随排队任务和 turn 一起保存，不改变模板。
-- 响应 `202`：
-
+- body: `{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
+- `provider` / `workdir` are required (`workdir` must be an existing directory and cannot be a temporary directory—/tmp, $TMPDIR, /var/tmp, $HOME/.agents/tmp/ and .opencode/tmp/ under legacy projects all return 400 to avoid default values breaking after writing to a session), and become **session default values**;
+- `text` (convenient string) and `prompt[]` (structured blocks, only allowing `text` / `resource_link`; `resource_link` may include an optional `name` = original file name of the attachment, which is written from the upload response on the web client (§15)—the server does not validate this field, old clients without `name` are accepted as usual, baton will fetch the file name from the URI before sending to ACP agent) are **mutually exclusive**, both provided returns 400;
+- Text may start with `/skill_name` (result of skill selection in the musical input box, user’s original input): the server **stores, forwards, and queues as is, without any parsing**; during baton execution, the first token at the start of the first text block is checked against members and translated according to provider (zcode rewritten as `$skill_name`), see baton documentation report-protocol-v1.md §3 and providers.md for details;
+- `agent` is optional = the **id of the mode-type (primary) entry** in metadata (including `default` marker, i.e., provider default; passing the id of subagent entries in supplementary channels will be rejected by baton exit 2); if omitted = provider default, podium passes through without validation;
+- `thought_level` optional string = provider’s reasoning strength level (valid values see metadata)
+`thought_levels` ); Omitted = No adjustment; podium only validates non-null strings, not value content
+    (Transmission), if it fails to take effect, baton reports a 'thought_level_apply_failed' error event and degrades,
+    **turn without interrupting**;
+  - 'model' optional string (Issue #21) = metadata 'models' entry ID (
+    'provider_id/model_id' form); Listed alongside provider/workdir **Session default**(
+    `default_model` ); Effective only for **single turn** — this turn carries 'conductor_template'
+    (Orchestrating publishing) is ignored (the model selection for orchestrating turn is managed by step configuration, publishing parameters are not consumed),
+    The value format only checks non-null strings; the value content is not validated (transparent). If it cannot take effect, baton reports
+    'model_apply_failed' error event degraded, **turn does not block**; omitted, and the session is not defaulted
+    Value = No passing; baton determines the model based on the provider's default behavior
+  - 'conductor_template' Optional (C3) = Layout template name (api.md §11 Created). Appearing is the original
+    turn is **orchestrated turn**('mode=orchestrated'): 'provider' can be omitted—agent step
+    The provider is declared by template steps (required to be validated when saving, Issue #201), and the publishing path is not validated
+    Template steps and steps no longer revert session defaults; A complete snapshot of the template is taken when publishing
+    Save to turn line ('template_json', not returned to interface). Inside the snapshot
+    'sub_template' step (templates.md §4.4.2) carries a copy of the embedded template (read by reference).
+    Completed within the same read transaction as snapshot write); Any name reference cannot be resolved (referenced template).
+Refuse to accept the task when deleted: `400 template_ref_missing`. The new turn in an exception continuation uses the original snapshot from the previous turn and does not re-read the template table. C6 convergence: the `provider` field of the orchestrated turn uniformly records the **provider parsed from the entry step** (no longer null); for entry steps with multiple provider candidates, take the **first candidate** (2026-11-14, templates.md §2.3—switching during execution does not change this value, stable across orchestration identities); simple turn (without `conductor_template`) is implemented as a sugarcoated implicit single-step template (marked `__single__:<provider>`, outwardly behaving identically to existing single dialogues verbatim). When switching across orchestrations (change of orchestration identifier), the entry prompt obtains the previous round's delivery via the **bridge segment**—trigger rules and format are in templates.md "Orchestration Switch Bridge".
+- `auto_choose_enabled` is an optional boolean, default `false`. Only used in orchestration turns: when enabled, if a human step has a `default_value`, it is immediately selected; for agent's ordinary questions, the first option of each question is automatically answered. Human steps without a default value still wait for manual input; authorization requests always wait for manual input. This value is saved along with queued tasks and turns, and does not change the template.
+- Response `202`:
 ```json
-{"session_id": "cs_01jbj0…", "turn_id": "tn_01jbj0…", "status": "pending"}
+{"session_id": "cs_01jbj0...", "turn_id": "tn_01jbj0...", "status": "pending"}
 ```
 
-- 会话标题 = 首条 prompt 的首段文本前 50 字符；**首条 prompt 无文本块（如纯 resource_link）→ 空标题**（`title NOT NULL DEFAULT ''` 兜底，行为无害）；
-- 编排任务接受首个用户输入时，服务端记录其来源 turn，并写入系统 artifact
-  `OriginalRequirement`。该 artifact 的文本用于模板 `extra_inputs`；来源 turn 的
-  原始 prompt blocks 保留附件来源。每个新 turn 另存 startup paths，当前输入只
-  投递给每条 path 的第一个 agent。选择 `OriginalRequirement` 的步骤同时获得其
-  来源附件；O/N 同源时只投递一份来源附件。
-- **LLM 标题生成（2026-11-06 新增，可选）**：`$PODIUM_HOME/llm.json`（`{"base_url", "api_key", "model"}`）存在且字段齐全时，创建会话后 podium 在后台调用该自建端点（OpenAI 兼容 `/chat/completions` 请求形态，`base_url` 写基址或完整端点地址均可）生成简短标题，成功后覆盖截断标题（`title_source` 置 `llm`）并广播 §7 的 `session_title` 帧（source=`llm`）。生成失败 / 端点超时（30 秒）只记日志，截断标题保持不变，会话本身不受影响；请求默认带 `chat_template_kwargs: {"enable_thinking": false}` 关闭思考型模型的思考（实测 4–5 秒降到 0.3 秒内，且思考会消耗大量响应 token），严格校验字段的服务器拒绝该字段（HTTP 400）时自动去掉重试一次；思考关不掉时有保底——512 的响应 token 预算 + 剥掉 content 里内联的 `<think>` 思考块 + 只取第一行（2026-11-06 实测回归）；提示词为结构化标签形态，首条消息原文包在 `<会话消息>` 标签内，明确「只起标题、不回答消息里的问题」（无格式提示词曾被思考型模型当成对话来回答）；文件在每次创建会话时重新读取，改完即对下一个新会话生效（mac 由 stand 设置窗口写入，Linux 可手工编辑），不需要重启；只在第一次创建会话时触发（resume / 追加 turn 不触发）。标题谁说了算见 §4.3 的 `title_source` 优先级；
-- user prompt 在发布请求内同步落 `messages`（`origin=podium`），202 返回后历史立即可见。
-
-### 4.2 追加 turn
-
+- Conversation title = the first 50 characters of the first prompt's opening paragraph; **if the first prompt has no text block (e.g., pure resource_link) → leave the title empty** (`title NOT NULL DEFAULT ''` as a fallback, harmless behavior);
+- When arranging tasks, upon receiving the first user input, the server records its source turn and writes it into the system artifact `OriginalRequirement`. The text of this artifact is used for the template `extra_inputs`; the original prompt blocks from the source turn are retained as source attachments. Each new turn stores separate startup paths, and the current input is only sent to the first agent of each path. The step of selecting `OriginalRequirement` also obtains its source attachments; if O/N comes from the same source, only one copy of the source attachment is sent.
+- **LLM title generation (added on 2026-11-06, available)**: When '$PODIUM_HOME/llm.json'('{"base_url", "api_key", "model"}') exists and all fields are present, after creating the session, Podium calls the custom endpoint in the background (OpenAI compatible with '/chat/completions' request form; 'base_url' can write base or full endpoint addresses) to generate a short title. Upon success, it overwrites the truncated header ('title_source' sets 'llm') and broadcasts the 'session_title' frame of §7 (source='llm'). If generation fails / endpoint times out (30 seconds), only logs are recorded, the truncated header remains unchanged, and the session itself is unaffected; Requests default with 'chat_template_kwargs: {"enable_thinking": false}' to disable thinking in the thinking model (tested time reduced from 4–5 seconds to within 0.3 seconds, and thinking consumes a large number of response tokens). If the server strictly validates the field rejects it (HTTP 400), it automatically removes it and retries once; If thinking cannot be turned off, there is a safety net—512 response token budget. Remove the inline <think>'' thinking block in content and only take the first line (tested regression on 2026-11-06); Prompts are structured tags, with the first message enclosed inside the '<Conversation message>' tag, clearly stating "only title, no questions in the message" (unformatted prompts have been treated as dialogues by thinking models); The file is reread each time a session is created, and after modification, it takes effect on the next new session (written by the Stand settings window on Mac, manual editing on Linux), without restarting; Only triggered the first time a session is created (resume/append turn does not trigger). Title Who Calls the Shots See the 'title_source' priority in §4.3;
+- The user prompt synchronously drops 'messages'('origin=podium') within the publishing request, and after 202 returns, the history is immediately visible.
+### 4.2 Supplementary turn
 ```bash
 curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
   -H 'Content-Type: application/json' \
-  -d '{"text": "再补充一个章节"}'
+  -d '{"text": "Add another chapter"}'
+```
+- body:`{provider?, workdir?, text? | prompt?, agent?, thought_level?, model?, conductor_template?} '——Default reverts session default values; Explicit incoming only overrides the current turn, **default value fixed and not refreshed** (D6); 'thought_level' semantic same as §4.1 (non-null string validation, value content transparently not validated); 'model' semantic same as §4.1 (session default revert, only single turn takes effect; Orchestrating turn ignores — model selection is carried by step 'model' configuration, Issue #21, channel delivered on 2026-11-09); 'conductor_template' semantic is the same as §4.1 (arrangement turn: 'provider' can be omitted—step provider is declared by the template and must be validated when saved; Publish does not validate template steps; template found not found → 404);
+- No sessions found → 404; **Session has an in-transit turn (or queue is not empty)→ no longer 409, but instead enters a queue **(202 '{"status": "queued", "queue_id": ...} ', see §4.2h); Session idle and queue empty → executes directly, response '202 {"turn_id": "...", "status": "pending"}' (dual-form response, §4.2h);
+- **Service Shutdown**: Receive a posting request → 503 'server_shutting_down' (§1.2) in the shutdown window, but do not write to the queue line.
+
+An idle session returns:
+
+```json
+{"turn_id": "tn_01j...", "status": "pending"}
 ```
 
-- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, model?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`model` 语义同 §4.1（会话缺省值回退，仅单一 turn 生效；编排 turn 忽略——模型选择由步骤 `model` 配置承载，Issue #21，通道于 2026-11-09 交付）；`conductor_template` 语义同 §4.1（编排 turn：`provider` 可省略——步骤 provider 由模板声明并在保存时必填校验；发布不校验模板步骤；模板查无 → 404）；
-- 查无会话 → 404；**会话有在途 turn（或队列非空）→ 不再 409，改为进入排队队列**（202 `{"status": "queued", "queue_id": …}`，见 §4.2h）；会话空闲且队列空 → 直接执行，响应 `202 {"turn_id": "…", "status": "pending"}`（双形态响应，§4.2h）；
-- **服务关停**：关停窗口内收到发布请求 → 503 `server_shutting_down`（§1.2），不写入排队行。
+A busy session returns:
 
-### 4.2a turn 列表过滤（C3）
-
+```json
+{"status": "queued", "queue_id": "qu_01j..."}
 ```
-GET /api/sessions/{sid}/turns?provider=fake     # 按 provider 匹配全部 turn（C6 收敛：编排 turn 统一记 entry provider）
-GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orchestrated（其它值 400；mode 字段已废弃标注，迁移期保留）
+### 4.2a turn list filtering (C3)
 ```
-
-`?provider=` 与 `?mode=` 可组合使用，语义为 AND（如
-`?provider=fake&mode=single` = 该 provider 的单一 turn）。列表项与详情
-同口径，同样含 `steps_total`（口径见 §4.2b）。
-
-### 4.2b turn 详情扩展（C3）
-
-`GET /api/sessions/{sid}/turns/{tid}` 在既有字段之上新增：
-
-| 字段 | 说明 |
+GET /api/sessions/{sid}/turns?provider=fake     # Match all turns by provider (C6 convergence: orchestrating turns to uniformly record entry provider)
+GET /api/sessions/{sid}/turns?mode=orchestrated # Filter by mode: single | orchestrated (other values 400; mode field deprecated, retained during migration)
+```
+`?provider=` and `?mode=` can be used in combination, with the meaning of AND (for example, `?provider=fake&mode=single` = a single turn of that provider). The list items and details follow the same standard, also containing `steps_total` (standard as described in §4.2b).
+### 4.2b turn details extension (C3)
+`GET /api/sessions/{sid}/turns/{tid}` adds the following to the existing fields:
+| Field | Description |
 | --- | --- |
-| `mode` | `single` / `orchestrated`（**已废弃标注**：迁移期保留，最终移除——模式区分由编排标识承载） |
-| `template_name` | 编排 turn 的模板快照标识（simple turn 实现为糖化隐式模板 `__single__:<provider>`，仅作内部标识，不对接口暴露；`template_version` 随版本号删除废弃，列保留为占位） |
-| `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
-| `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
-| `stop_reason` | turn 结束的原因；`human_request` 是 podium 自己的判定值（agent 提问后按 terminate 收尾，见 templates.md §8.2），agent 自己上报的 stop_reason 是另一个来源；等待期间为空 |
-| `error_message` | 失败 / 出错终态的原因文本：baton exit 2（启动自检失败）优先取 stdout 尾巴（baton 把"启动自检失败：<原因>"打在 stdout，Issue #90——此前只读 stderr，启动失败原因全部落空），stdout 为空再取 stderr 尾巴，两路皆空落一句固定说明"baton 退出码 2，未采集到错误输出（stdout / stderr 均为空）"；exit 4（turn 出错）优先取 stdout 尾巴exit 4（turn 出错）优先取 stdout 尾巴（baton 把"agent 会话建立失败：<原因>"打在 stdout，Issue #57——podium 不再把 stdout 设为丢弃），stdout 为空再取 stderr 尾巴（≤4KB，strip 后为空则落一句固定兜底说明"baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"，不再为 `null`；Issue #49——exit 4 此前全空，界面只能显示 unknown）；其余终态为 `null` |
-| `resumed_from` | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 `null`（接续判定规则见 §4.2g） |
-| `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
-| `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
-| `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：仅对顶层 `kind='step'` 的 job 按 `step_id` 去重计数；带 `#` 命名空间的子模板内部步骤不计入分子（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
-| `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` / `reasoning_output_tokens`（token 数，五类互斥；`cache_read_tokens` 为 2026-11-06 新增键，`cache_write_tokens` / `reasoning_output_tokens` 同日补入）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
-| `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
-
-### 4.2c jobs / artifacts 查询（C3）
-
+| `mode` | `single` / `orchestrated` (**Deprecated label**: retained during migration, ultimately removed — mode distinction is carried by orchestration identifier) |
+| `template_name` | Template snapshot identifier for the orchestration turn (simple turn implemented as a sugar-coated implicit template `__single__:<provider>`, used only for internal identification, not exposed to the interface; `template_version` removed along with version updates, column retained as a placeholder) |
+| `provider` | C6 convergence: all turns uniformly record the provider parsed from the entry step (orchestration turns will no longer be null) |
+| `response` | Terminal response (C3): for successful terminal states, calculated according to the template `final_response` rule (default = output of the last executed step; `{"artifact": key}` = the content of the artifact); for failed/canceled/interrupted terminal states, `null` |
+| `stop_reason` | Reason for turn termination; `human_request` is Podium's own judgment (after agent inquiry, terminated according to procedure, see templates.md §8.2), stop_reason reported by the agent is from another source; empty during waiting period |
+| `error_message` | Reason text for failure/error final state: baton exit 2 (boot POST failed) prioritizes stdout tail (baton typing "Boot POST failed:<Reason>" in stdout, Issue #90—previously stderr only read, all startup failure reasons were missed), stdout is empty, then stderr tail is taken, both paths leave a fixed explanation "baton exit code 2, no error output collected (stdout / stderr both empty)"; exit 4 (turn error) prioritizes stdout tail exit 4 (turn error error) prioritizes stdout tail (baton typed "agent session creation failed:" <Reason>in stdout, Issue #57—podium no longer sets stdout as discarded), stdout is empty and stderr tail (≤4KB; if strip is empty, a fixed catch note is added: "baton exit code 4, no error output collected (stdout / stderr both empty)", no longer 'null'; Issue #49 — exit 4 was completely empty before, interface only shows unknown); Other final states are 'null' |
+| `resumed_from` | The turn identifier of the previous link pointed to on the continuation chain; The turn that is not continuation is 'null' (continuation determination rules see §4.2g) |
+| `wait_kind` | Wait type: 'declared' (manual step waiting for template declarations) / 'agent_question' (waiting triggered by agent query); Not in wait is 'null' (see §4.2f) |
+| `waiting_request` | Manual request text in waiting (original question text and options); Not in waiting is 'null' (see §4.2f) |
+| `steps_total` | Total number of steps m (denominator of STEP n/m): For orchestration turns = **total number of steps in the template snapshot** (including unexecuted steps, human steps counted; evaluated from `template_json` snapshot during serialization, no database column, template revisions do not affect historical turns); for simple turns it is always `1`. The numerator n (number of unique executed steps) is calculated by the frontend from jobs: only top-level jobs with `kind='step'` are counted uniquely by `step_id`; steps inside sub-templates with `#` namespaces are not included in the numerator (formatter jobs are formatted executions of steps and do not count as independent steps; multiple iterations/reworks of the same step count as 1) |
+| `usage` | Turn usage summary (W7): Orchestration turn = **sum of usage keys of each job** (including formatter jobs; reruns for format fixes are merged into the same job line before summarizing); simple turn = value reported by `turn_finished`. Key set depends on the provider: `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` / `reasoning_output_tokens` (token counts, five categories mutually exclusive; `cache_read_tokens` added on 2026-11-06, `cache_write_tokens` / `reasoning_output_tokens` added on the same day), `used` / `size` / `cost` (context usage), overall `null` if agent not provided. Tokens in/out on the TURN panel directly read this field (frontend hides these two rows if data is missing; aggregation criteria see §14) |
+| `jobs` | All job rows (same source as `GET .../jobs`; includes both step and formatter types) |
+### 4.2c jobs / artifacts query (C3)
 ```
-GET /api/sessions/{sid}/turns/{tid}/jobs           # {"items": […], "total": N}，seq 升序
-GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}  # 单个 job（含 kind=step|formatter、format_retry_count、output、usage；?include=prompt_history 附加纠正提示历史，W10）
-GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records   # 该 job 的执行记录分页 + legacy（模板执行可见性，见下方「执行记录」条）
-GET /api/sessions/{sid}/turns/{tid}/artifacts      # 产物列表（按名排序）
+GET /api/sessions/{sid}/turns/{tid}/jobs           # {"items": [...], "total": N}, seq in ascending order
+GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}  # Single job (including kind=step|formatter, format_retry_count, output, usage; ?include=prompt_history to include correction prompt history, W10)
+GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records   # Paginated execution records of the job, legacy (template execution visibility, see "execution records" below)
+GET /api/sessions/{sid}/turns/{tid}/artifacts      # List of artifacts (sorted by name)
 GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
-GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
+GET /api/sessions/{sid}/turns/{tid}/transitions    # Transition evaluation records (paginated, id in ascending order = evaluation order, W8)
 ```
-
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id, output_failed}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present, prompt_title?}]`；配置了附加输入标题时保存 `prompt_title` 原文，旧记录和未配置标题的条目没有该字段；无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）。`attempt_no` / `previous_job_id`（2026-11-14，多 provider 候选）：agent 步骤切换 provider 后的每次尝试是独立 job 行——`attempt_no` 是本次步骤进入内的尝试序号（1 起计，步骤重入重新从 1 开始），`previous_job_id` 指向本次尝试所接替的那次失败尝试（首尝为 null）；非 agent 步骤的 job 与两列加入前的存量行均为 null，客户端按「null = 非候选尝试」读。`output_failed`（2026-11-21，schema v29，Issue #282）：该步骤 agent 完成后的输出处理（结构化提取 / 结构化产物写入）没有完成时为 1——引擎在失败发生处写入，agent 自身的成功退出（status / exit_code）不变；0 = 未失败，schema v29 前的存量行读 0。该标记是接续判断的依据（§4.2g / templates.md §8.5.2），不是 job 执行失败。**执行可见性字段（2026-11-15）**：`step_type`（`agent` / `human` / `for_each` / `loop_count_detector` / `auto_reply`；job 创建时从 turn 模板快照写入，存量行为 null——读取时由 turn 已存快照推导，仍无证据则 null，客户端显示 `Step` 且不得按 provider 猜类型；formatter job 由 `kind` 标识、优先于本字段）、`execution_revision`（该 job 的最大持久 record_index，无记录为 0）、`input_availability`（`recorded` / `legacy` / `unavailable`）、`execution_summary`（按 `summary.type` 分形的只读事实摘要，见 §4.2c-1）、`execution_data_ready`（布尔值；该 job 已有 `job_status="completed"` 的转移记录时为 true，此记录在该步骤的产物写入后保存）。列表、详情与 WS job 帧同源，前端不得用旧 REST 响应覆盖更高 `execution_revision` 的 job。时间线上每次尝试是独立分段，分段头的 `provider` 即该次尝试的实际执行者；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
-- 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
-- artifact 条目：`{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`version` 每次写入都更新；`consumed_at` 只在 once 值已被消费时携带）；
-- 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
-- 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
-
-### 4.2c-1 执行摘要与执行记录（模板执行可见性，2026-11-15，schema v23）
-
-模板每个步骤 job 的「到底发生了什么」按事实落库为执行记录（`job_execution_records`
-表），并在 job 条目上给出摘要与可用性标记，供前端时间线渲染。读路径只消费已写入
-的事实，不做任何校验；形状与引用校验只存在于写入入口——独立入口
-`insert_execution_record`，以及几个事务性写入方法（`insert_job` 的 job 行 + 首条
-记录同事务、`append_prompt_dispatch_records` 的装配 + 发送记录对、
-`complete_human_job` 的完成 + 应答记录、`switch_waiting_human_request` 的两段式
-切换记录对），校验通过后经共享的原始插入落行。各入口共同保证：`record_index`
-从 1 起严格连续（无空洞），发送动作必须引用同 job 更早的装配记录，人工应答必须
-引用同 job 更早的请求且 phase 一致。记录在写入时已定型，端点对旧库（schema v22
-前）存量 job 自动降级到 legacy 输入。
-
+- Job entry: `{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs, attempt_no, previous_job_id, output_failed}` (`inputs` is the list of keys read/missing during this assembly `[{name, present, prompt_title?}]`; when additional input titles are configured, the original `prompt_title` is saved—older records and entries without configured titles do not have this field; jobs without assembly are null) (`prompt_json` / `prompt_history_json` are not returned, troubleshooting uses the database). `attempt_no` / `previous_job_id` (2026-11-14, multiple provider candidates): each attempt when the agent step switches provider is an independent job row — `attempt_no` is the attempt sequence number within this step (starting from 1, restarting from 1 when the step is re-entered), `previous_job_id` points to the failed attempt being replaced by this attempt (null for the first attempt); for non-agent steps, the job and these two columns in prior rows are null, clients interpret "null = non-candidate attempt." `output_failed` (2026-11-21, schema v29, Issue #282): set to 1 when the output processing (structured extraction/structured output writing) after the agent step completion is not done — the engine writes it at the point of failure, the agent's own successful exit (status / exit_code) remains unchanged; 0 = not failed, prior rows before schema v29 read as 0.This tag is the basis for continuation judgment (§4.2g / templates.md §8.5.2), not a job execution failure. **Execution visibility field (2026-11-15)**: 'step_type'('agent' / 'human' / 'for_each' / 'loop_count_detector' / 'auto_reply'; Job creation writes from the turn template snapshot, existing behavior is null—read from the saved turn snapshot, still no evidence is null, client displays 'Step' and cannot guess the type by provider; formatter jobs are identified by 'kind' and take precedence over this field), 'execution_revision' (the job's maximum persistent record_index, with zero records for none), 'input_availability' ('recorded' / 'legacy' / 'unavailable'), 'execution_summary' (a read-only factual summary by 'summary.type' fractal, see §4.2c-1), and 'execution_data_ready' (boolean; True if the job already has a transfer record of 'job_status="completed"', this record is saved after the product is written to that step). Lists and details share the same origin as WS job frames; the frontend must not overwrite jobs with higher 'execution_revision' with old REST responses. Each attempt on the timeline is an independent segment, with the 'provider' in the segment header being the actual executor of that attempt; **job Details Exception (W10)**: 'GET .../jobs/{job_id}?include=prompt_history' (not included by default) Append 'prompt_history'—'prompt_history_json' parsed as a string array (correction prompt for a single format repair and rerun = one, sorted in append order), if never corrected (NULL in the database), '[]'; jobs list interface and WS job frame do not include this field;
+- Jobs that are waiting have two additional fields: `wait_kind` (type of waiting) and `waiting_request` (original text of the manual request being waited on, see §4.2f);
+- Artifact entry: `{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}` (`consume` indicates the reading behavior declared by the writer: always/once; `version` is updated with each write; `consumed_at` is only present when a once value has been consumed);
+- Transfer evaluation entry: `{id, from_job_id, step_id, matched, detail, next_step_id, created_at}` — `matched` is the global flat index of the first branch that was hit (null if none were hit); `detail` is the evaluation detail object (v3 onward: `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`, recorded by table and branch, can answer “why a join did not equal a certain path”; old records with `rules` format are kept as-is when read);
+- Ownership verification same as §5: tid does not belong to this session/job or artifact does not exist → 404.
+### 4.2c-1 Executive Summary and Execution Record (Template Execution Visibility, 2026-11-15, schema v23)
+Each step of the template job's "What exactly happened" is recorded as an execution record ('job_execution_records'
+table), and provide summary and availability tags on the job entry for frontend timeline rendering. Read paths only consume writes
+No verification is performed; Shape and reference validation exist only at the write entry—the independent entry
+'insert_execution_record', as well as several transactional write methods (the first line of the job line for 'insert_job').
+Record the same transaction, assembly of 'append_prompt_dispatch_records', send record pair,
+Completion of 'complete_human_job' response record, two-segment expression of 'switch_waiting_human_request'
+Switching record pairs), after validation, the original insertion line is shared. All entries jointly guarantee: 'record_index'
+Strictly continuous from 1 (no voids), sending actions must reference an earlier assembly record of the same job, and manual responses are required
+References to requests earlier than the job and the phase is consistent. Records are finalized at write time, with endpoints to the old library (schema v22).
+Prev) Stock jobs are automatically downgraded to legacy inputs.
 ```
 GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}/execution-records?after=0&limit=50
-→ 200 {"items": […], "next_after": <下一页起点 record_index>,
-        "has_more": <同一快照内是否还有更多>, "revision": <快照最大 record_index>,
-        "legacy": <legacy 输入对象或 null>}
+→ 200 {"items": [...], "next_after": <starting record_index of the next page>,
+        "has_more": <whether there are more records in the same snapshot>, "revision": <maximum record_index of the snapshot>,
+        "legacy": <legacy input object or null>}
+```
+**Pagination and Snapshots**: `after` takes the `record_index` of the last item on the previous page (0 = from the beginning). The default `limit` is 50, and values over 100 are capped at 100. `items` are sorted in ascending order by `record_index`. `revision` and `has_more` are determined within the same read (same transaction)—`revision` is the maximum persistent `record_index` of the job at that time (originating from the same source as the job entry's `execution_revision`). Records newly written during pagination fall after the snapshot and will not be mixed into the current page. `next_after` echoes the requested `after` in the case of an empty page. `job.execution_revision` is the basis for incremental subscription: when a WS job frame brings a larger revision number, the client can pull incremental pages using `after = maximum record_index already read`.
+**`input_availability` Three States**: `recorded` = the job has execution records, input details are taken from the records; `legacy` = no records but can be recovered from the job row (see below); `unavailable` = neither are available (e.g., the agent step has not yet assembled the prompt; when the original prompt of the formatter is stored in the database with submission credentials embedded and cannot be recovered later, legacy only provides the reason for unavailable, not the original text).
+**`execution_summary`** (read-only factual summary, `summary.type` fractal). This field is always an object and never returns null — it always carries at least the common fields `type` and `availability`; for steps whose `type` cannot be determined (such as stock jobs missing snapshots), it is `unknown` and contains only the common fields. For factual fields within each type that lack evidence (the value itself missing), always use null, not 0/false as a substitute; the only exceptions are the two `*_truncated` fields — they are always boolean truncation flags, and if there is no content, they are `false` (no truncation occurred). Whether there is 'no answer' depends on whether the corresponding preview value is null. By type:
+- agent / formatter:`latest_prompt_record_index`, `prompt_state`(`prepared` =
+  Assembly pending sending; 'dispatch_attempted' = Send action has occurred (≠ provider received);
+  'legacy' = Only old library prompts are stored (historical prompts can be displayed); 'unavailable' = Assembly evidence
+  Not present), 'repair_count' (number of format repairs), 'input_count' (total input required during assembly);
+- human:`request_record_index` / `phase` / `request_preview`( `request_preview_truncated`),
+  'answer_source' / 'answer_preview' ('answer_preview_truncated', only counts the current one.)
+  Answering questions—the choice of the old paragraph after switching between two stages does not count), 'outcome' ('waiting_choice' /
+  'waiting_input' / 'answered' / 'selected_automatically' (automatic for source=default
+  Select)/ 'cancelled' / 'unavailable');
+- loop_count_detector: 'watch' (step_id of the observed step), 'limit', 'count', 'reached';
+- for_each: 'source_name' / 'source_version' (list product name and snapshot version), 'index' /
+  'total' / 'has_item' (current index starts from 0, frontend displays 1);
+- auto_reply:`max_reply_count`, `replied_count_before` / `replied_count_after`
+  (non-negative integer or null), 'auto_reply' (the boolean value or null determined by this route),
+'step_response' (output text or null) — fact fields only come from the saved text
+  'builtin_completed' records the value; If a record is missing, it is null; an empty string remains recorded
+  Result (when the limit is reached, 'step_response' becomes '""", which is different from null). See DSL
+  [templates.md §4.4.4] (templates.md#444-auto_reply-step built-in auto-reply engine synchronized evaluation).
+**Record Entry**: `{id, job_id, record_index, record_type, created_at, payload}`,
+`record_index` increases monotonically from 1 within the job. The payload for each `record_type` (entry format defined for writing):
+- `prompt_prepared`: `{purpose: "initial"|"format_retry", blocks: [{type, ...}], redactions: [objects...]}` — The **display copy** of the assembled prompt sent: block text is retained as-is (including line breaks), and `redactions` is a list of redaction annotation objects (indicating which injected values were replaced with `[redacted]`);
+- `prompt_dispatch_attempted`: `{prepared_record_index}` — points to an earlier `prompt_prepared` record in the same job; “assembled ≠ provider received,” this record only indicates that the sending action took place;
+- `human_requested`: `{phase: "choice"|"input", title, options: [strings...], inputs: [{name, content}...]}` — snapshot of a human request when entering a wait state (same structure as §4.2f `waiting_request`);
+- `human_answered`: `{request_record_index, phase, source: "user"|"default", value|text}` — `request_record_index` points to the `human_requested` record being answered (phase must match the request), enumerated segments use `value`, text segments use `text`; `source = default` indicates a default value automatically chosen by the engine;
+- `builtin_completed`: `{step_type: "for_each"|"loop_count_detector"|"auto_reply", inputs: [...], output}` — snapshot of input parameters and output result for built-in steps (only these three built-in types have engine-side computation that can be recorded). The `inputs` for `auto_reply` are fixed as a single object.
+`[{"max_reply_count": <integer>, "auto_reply_content": <original text string>}]`;
+`output` is fixed as an object containing four keys: `step_response` (the text output this time, empty string `""` if the limit is reached), `auto_reply` (the boolean value of this route decision this time), `replied_count_before` / `replied_count_after` (non-negative integers).
+**Display Copy and Redaction**: The prompt text in the record is a 'display copy' — when assembling, the injected values (submitted tokens, server addresses, etc.) are replaced with `[redacted]` before being stored, and it is not the same string as the original sent to the provider; therefore, the recorded text can be safely displayed, but cannot be used to reproduce the original text sent.
+**legacy input ('legacy' is not null, only carried on the homepage where 'after = 0') **: unrecorded stock job
+Recovered from the job's own history column, the shape is always '{"source": "job_columns",
+"initial_prompt": {blocks, redactions} | null, "corrections": [{ordinal, text,
+completeness: "hint_only", redactions}...]} ', correcting incomplete prompts ('completeness =
+"hint_only"': Only corrective text is stored, not full input); Formatter's original prompt does not serve
+('initial_prompt' means null, with 'initial_prompt_unavailable_reason' explaining the reason.)
+Page turnings ('after > 0') are never accompanied by legacy.
+### 4.2d Human Confirmation Node (human step, C5)
+
+When the engine reaches a template step with `type: human`, the job enters
+`waiting_human`. Submit the response through the §5 `human-input` endpoint.
+A declared enum step accepts a verdict object, while a declared free-text step
+accepts a text object:
+
+```json
+{"verdict": "approve"}
 ```
 
-**分页与快照**：`after` 取上一页最后一条的 `record_index`（0 = 从头），`limit` 缺省
-50、超过 100 的值收敛到 100，`items` 按 `record_index` 升序。`revision` 与 `has_more`
-在同一次读取（同一事务）里得出——`revision` 是该 job 当时的最大持久 record_index
-（与 job 条目 `execution_revision` 同源），翻页期间新写入的记录落在快照之后，不会
-混进当次分页。`next_after` 在空页时回显请求的 `after`。`job.execution_revision` 是
-增量订阅的依据：WS job 帧带来更大的修订号时，客户端按 `after = 已读最大
-record_index` 拉增量页即可。
+```json
+{"text": "Please revise the deployment section."}
+```
 
-**`input_availability` 三态**：`recorded` = 该 job 有执行记录，输入详情走记录；
-`legacy` = 无记录但可从 job 行恢复（见下）；`unavailable` = 两者皆无（如 agent
-步骤尚未装配 prompt；formatter 的原始 prompt 落库时嵌了提交凭证、事后不可恢复，
-legacy 只给 unavailable 原因、不提供原文）。
+If the selected enum value has a supplementary prompt, the same job moves to
+the second input phase and returns:
 
-**`execution_summary`**（只读事实摘要，`summary.type` 分形）。该字段恒为对象、
-不返回 null——至少携带公共字段 `type` 与 `availability`；`type` 无法定型的步骤
-（如快照缺失的存量 job）为 `unknown`，只有公共字段。各类型里证据缺失的事实字段
-（值本身）一律 null，不用 0 / false 冒充；两个 `*_truncated` 字段例外——它们是
-恒为布尔的截断标记，无内容时即 `false`（没有截断发生），是否「无答案」看对应的
-preview 值是否为 null。按类型：
+```json
+{"job_id": "job_01j...", "status": "waiting_input"}
+```
 
-- agent / formatter：`latest_prompt_record_index`、`prompt_state`（`prepared` =
-  装配待发送；`dispatch_attempted` = 发送动作已发生（≠ provider 收到了）；
-  `legacy` = 只有旧库 prompt 落库（可显示历史 prompt）；`unavailable` = 装配证据
-  不存在）、`repair_count`（格式修复次数）、`input_count`（装配时齐备的输入数）；
-- human：`request_record_index` / `phase` / `request_preview`（+`request_preview_truncated`）、
-  `answer_source` / `answer_preview`（+`answer_preview_truncated`，只统计对当前
-  问题的应答——两段式切换后旧段的选择不算）、`outcome`（`waiting_choice` /
-  `waiting_input` / `answered` / `selected_automatically`（source=default 的自动
-  选择）/ `cancelled` / `unavailable`）；
-- loop_count_detector：`watch`（被观察步骤的 step_id）、`limit`、`count`、`reached`；
-- for_each：`source_name` / `source_version`（清单产物名与快照版本）、`index` /
-  `total` / `has_item`（当前项下标从 0 起计，前端显示 +1）；
-- auto_reply：`max_reply_count`、`replied_count_before` / `replied_count_after`
-  （非负整数或 null）、`auto_reply`（本次路由判断的布尔值或 null）、
-  `step_response`（本次输出文本或 null）——事实字段只从保存的
-  `builtin_completed` 记录取值；记录缺失时为 null，空字符串仍是已记录的
-  结果（达到上限时 `step_response` 为 `""`，与 null 不同）。DSL 见
-  [templates.md §4.4.4](templates.md#444-auto_reply-步骤内置自动回复引擎同步求值)。
+The waiting request also carries the `inputs` snapshot assembled when the job
+entered the first phase.
 
-**记录条目**：`{id, job_id, record_index, record_type, created_at, payload}`，
-`record_index` 在 job 内从 1 起单调递增。各 `record_type` 的 payload（写入口定型）：
-
-- `prompt_prepared`：`{purpose: "initial"|"format_retry", blocks: [{type, …}],
-    redactions: [对象…]}`——装配好的下发 prompt 的**显示副本**：块文本原样保留
-    （含换行），`redactions` 是脱敏注记对象列表（哪些注入值被替换为 `[redacted]`）；
-- `prompt_dispatch_attempted`：`{prepared_record_index}`——指向同 job 更早的
-    `prompt_prepared` 记录；「装配过 ≠ provider 收到了」，该记录只表示发送动作发生；
-- `human_requested`：`{phase: "choice"|"input", title, options: [字符串…],
-    inputs: [{name, content}…]}`——进入等待时的人工请求快照（与 §4.2f
-    `waiting_request` 同形）；
-- `human_answered`：`{request_record_index, phase, source: "user"|"default",
-    value|text}`——`request_record_index` 指向被应答的 `human_requested` 记录
-    （phase 必须与该请求一致），枚举段载荷是 `value`、文本段是 `text`；
-    `source = default` 表示引擎自动选择的缺省值；
-- `builtin_completed`：`{step_type: "for_each"|"loop_count_detector"|"auto_reply",
-    inputs: […], output}`——内置步骤的输入参数快照与计算结果输出（仅这三个内置
-    类型有引擎侧计算可记录）。`auto_reply` 的 `inputs` 固定为一个对象
-    `[{"max_reply_count": <整数>, "auto_reply_content": <原文字符串>}]`；
-    `output` 固定为对象，含四个键：`step_response`（本次输出文本，达到上限为
-    空字符串 `""`）、`auto_reply`（本次路由判断的布尔值）、
-    `replied_count_before` / `replied_count_after`（非负整数）。
-
-**显示副本与脱敏**：记录中的 prompt 文本是「显示副本」——装配时把注入值（提交
-token、服务器地址等）替换为 `[redacted]` 后落库，与实际下发给 provider 的原文不是
-同一份字符串；因此记录文本可安全展示，但不能当作下发原文复现。
-
-**legacy 输入（`legacy` 非 null，仅 `after = 0` 的首页携带）**：无记录的存量 job
-从 job 自身历史列恢复，形状恒为 `{"source": "job_columns",
-"initial_prompt": {blocks, redactions} | null, "corrections": [{ordinal, text,
-completeness: "hint_only", redactions}…]}`，纠正提示不完整（`completeness =
-"hint_only"`：只存了纠正文本、不是完整输入）；formatter 的原始 prompt 不服务
-（`initial_prompt` 为 null，附 `initial_prompt_unavailable_reason` 说明原因）。
-翻页（`after > 0`）一律不带 legacy。
-
-### 4.2d 人工确认节点（human 步骤，C5）
-
-模板步骤 `type: human`（DSL 见 templates.md §7）：引擎执行到该步骤时 job 进入
-`waiting_human`，等待人工经 `POST …/human-input` 提交输入后继续推进。
-
-- 提交协议与校验矩阵见 §5 端点表；契约值直接取 `verdict`（无文本提取）；
-- **按选项补充输入（DSL 见 templates.md §7.5）**：步骤声明
-  `input_prompts` 时同一 job 最多等待两次——选择段（`waiting_request.phase =
-  "choice"`）收 `{verdict}`；所选值是映射键时 job 不完成，等待
-  载荷切换为补充文本段（`kind = "input"`、`options = []`、
-  `phase = "input"`、`title` = 该值对应的提示、`inputs` = 第一段快照
-  原样 + 所选值一块 `{name: enum 条目名, content: 所选值}`——不重读产物），
-  接口应答 `202 {"job_id","status":"waiting_input"}`；文本段只收
-  `{text}`（交 `verdict` → 400），提交后 `202 …"completed"`，
-  `step_response` 取文本（job 最后一条 human 消息），所选值仍在 enum 条目。
-  单段等待的 `waiting_request` 不带 `phase` 字段（客户端按缺失处理）；
-- **等待期间的 `waiting_request`**（§4.2f 同名字段，等待中才有值）：declared
-  路径没有 baton 请求事件，请求原文由步骤配置合成——`title` = 步骤 `config`
-  摘要，`options` = marker 输出契约的枚举值（pattern 按 `|` 拆分），此时
-  `kind = "verdict"`；未声明契约的步骤 `options` 为空、`kind = "input"`
-  （纯自由文本提交）。步骤声明了 `extra_inputs` 时另带 `inputs`（进入等待时
-  各 key 的值快照 `[{name, content, prompt_title?}]`；配置了
-  `extra_input_titles[name]` 时带标题原文——如待确认的审查意见，人工不翻消息流
-  即可看到；该读取是消费式的，once 值给人工看过即视为已投递）。客户端据此
-  渲染完整横幅（标题 + 输入快照块 + 结论选项 + 意见输入），marker 枚举不再
-  需要前端从别处推导；
-- 人工输入物化为归因消息（role=user / origin=human），引擎完成时写为内置
-  条目 `<step_id>.step_response`，下游条目读取与 final_response 统一从该记
-  录取值；
-- 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级
-  human 步骤没有超时限制；所有执行中的分支都在等待 human 步骤时，
-  模板总时长计时暂停；
-- 启动恢复例外：等待类型为 `declared` 的 waiting_human job 与其 turn 不置
-  incomplete（没有进程，可跨重启保持），提交后引擎从该 job 接续推进（resume
-  路径）；等待类型为 `agent_question` 的等待置 incomplete（§4.2f）。
-
-### 4.2e agent 人工请求的收尾（terminate）
-
-agent 运行中发起人工请求（授权或提问）时，baton 挂起并上报，podium 按步骤属性
-`on_human_request` 下发决定（DSL 与收尾规则见 templates.md §8）。决定经内部
-通道 `/ws/baton` 下发，不对客户端暴露。
-
-处理方式按轮次分流：模板步骤与无模板轮次（简单直接对话）的缺省都是 `pause`
-（模板步骤内未声明时按 pause 等待，Issue #91 起与简单 turn 对齐；步骤显式声明
-`terminate` 时仍按终止收尾）。
-
-turn 收尾后的形态：
-
-| 字段 | 值 |
+The second phase accepts only `{"text": "..."}`. A single-phase request has no
+`phase` field. While waiting, the turn remains running, the session remains
+occupied, and the step has no timeout. Submitted input is stored as a
+`role=user`, `origin=human` message and becomes the step's built-in
+`<step_id>.step_response` value. A declared wait survives a server restart and
+resumes from the same job after submission.
+### 4.2e Agent Manual Request Termination
+When the agent initiates a human request (authorization or question) while running, baton is suspended and reported, and podium issues a decision under the step property `on_human_request` (DSL and finalization rules are in templates.md §8). The decision is issued through the internal channel `/ws/baton` and is not exposed to the client.
+The handling method is routed by turn: the default for template steps and non-template turns (simple direct dialogue) is `pause` (if not declared within the template step, it waits according to `pause`, aligning with simple turns starting from Issue #91; if the step explicitly declares `terminate`, it still ends with termination).
+The form after finishing the turn:
+| Field | Value |
 | --- | --- |
 | `status` | `completed` |
-| `stop_reason` | `human_request`（podium 自己的判定值；agent 上报的 stop_reason 枚举不变，是另一个来源） |
-| `error_code` | `null`（问题已交付，不是出错） |
-| `response` | 问题原文（合成规则见 templates.md §8.2） |
-
-- 该 job 的 `stop_reason` 同样写 `human_request`（`GET …/jobs` 可见）；
-- 该收尾计入异常收尾（判定规则见 templates.md §8.4）；
-- `human_request` 事件本身按既有规则推给客户端（`event` 帧内是 baton 的原始
-  事件，含 `request_id` / `kind` / `title` / `description` / `options`）。
-
-### 4.2f agent 提问的等待（pause）
-
-步骤声明 `on_human_request: "pause"` 时，agent 发起人工请求后 job 挂起等人工
-应答（DSL 与等待语义见 templates.md §8.3）。等待期间看得见的状态：
-
-| 接口 | 字段 | 值 |
+| `stop_reason` | `human_request` (podium's own determined value; the stop_reason reported by the agent enumeration remains unchanged, it comes from another source) |
+| `error_code` | `null` (the question has been delivered, not an error) |
+| `response` | Original question text (synthesis rules are in templates.md §8.2) |
+- The `stop_reason` of this job is also recorded as `human_request` (visible via `GET .../jobs`);
+- This termination is counted as an abnormal termination (see the rules in templates.md §8.4);
+- The `human_request` event itself is forwarded to the client according to existing rules (`event` frame contains the original baton event, including `request_id` / `kind` / `title` / `description` / `options`).
+### 4.2f Agent Question Waiting (Pause)
+When the step declares `on_human_request: "pause"`, after the agent initiates a human request, the job is suspended awaiting human response (see templates.md §8.3 for DSL and waiting semantics). The visible states during the waiting period are:
+| Interface | Field | Value |
 | --- | --- | --- |
-| `GET …/turns/{tid}` | `status` | `running`（等待不算退出） |
-| `GET …/turns/{tid}` | `stop_reason` | `null` |
-| `GET …/turns/{tid}` | `wait_kind` | `agent_question` |
-| `GET …/turns/{tid}` | `waiting_request` | 问题原文与选项（形态见下） |
-| `GET …/turns/{tid}/jobs` | job 的 `status` | `waiting_human` |
-| `GET …/turns/{tid}/jobs` | job 的 `wait_kind` | `agent_question` |
-| `GET …/turns/{tid}/jobs` | job 的 `waiting_request` | 同上 |
-
-`waiting_request` 的形态（问题原文与选项，客户端据此渲染提问界面）：
-
+| `GET .../turns/{tid}` | `status` | `running` (waiting does not count as exited) |
+| `GET .../turns/{tid}` | `stop_reason` | `null` |
+| `GET .../turns/{tid}` | `wait_kind` | `agent_question` |
+| `GET .../turns/{tid}` | `waiting_request` | Original question and options (format shown below) |
+| `GET .../turns/{tid}/jobs` | job `status` | `waiting_human` |
+| `GET .../turns/{tid}/jobs` | job `wait_kind` | `agent_question` |
+| `GET .../turns/{tid}/jobs` | job `waiting_request` | Same as above |
+The format of `waiting_request` (original question and options, based on which the client renders the question interface):
 ```json
 {
   "request_id": "hr_1",
   "kind": "question",
-  "title": "请确认数据库类型",
-  "description": "PostgreSQL 还是 MySQL",
+  "title": "Please confirm the database type",
+  "description": "PostgreSQL or MySQL",
   "options": ["PostgreSQL", "MySQL"]
 }
 ```
-
-`request_id`（2026-11-15 增补，Issue #226）：agent 提问等待带 baton 侧
-请求编号，客户端以此把等待与其 human_request 记录绑定（编号一致才按
-「等待中」渲染该记录）；declared 等待没有 baton 侧请求，恒为空字符串
-——空字符串与任何记录编号都不一致，因此 declared 等待永远不会把一条
-agent_question 记录判成等待中。
-
-多问题请求（一次 agent 提问带多个问题，2026-11-05 增补）另带 `questions`
-（逐问条目，各问的选项不混在一起；title / description / options 仍照常返回
-——多问题时它们是逐问拼接 / 铺平的退化形态，老客户端按单问题呈现照常工作）：
-
+`request_id` (Supplemented on 2026-11-15, Issue #226): The agent's question waits for the baton side. The request number is used by the client to bind the waiting record with its human_request record (only if the numbers match will the record be rendered as 'waiting'); declared waiting has no baton-side request and is always an empty string — since the empty string does not match any record number, declared waiting will never mark an agent_question record as waiting.
+Multiple Question Request (one agent query contains multiple questions, supplemented on 2026-11-05) also includes `questions`
+(each question is listed individually, options for each question are not mixed together; title/description/options are still returned as usual
+——when there are multiple questions, they are concatenated/flattened as a degraded form, old clients still work normally when displaying as single questions):
 ```json
 {
   "kind": "question",
-  "title": "第一问小标题",
-  "description": "第一问正文\n\n第二问正文",
-  "options": ["第一问选项A", "第一问选项B", "第二问选项A", "第二问选项B"],
+  "title": "Question 1 Subtitle",
+  "description": "Text of Question 1\n\nText of Question 2",
+  "options": ["Question 1 Option A", "Question 1 Option B", "Question 2 Option A", "Question 2 Option B"],
   "questions": [
     {
-      "header": "第一问小标题",
-      "question": "第一问正文",
-      "options": ["第一问选项A", "第一问选项B"],
-      "option_details": [{"label": "第一问选项A", "description": "选项说明（Issue #102，有说明的选项才带）"}]
+      "header": "Question 1 Subtitle",
+      "question": "Text of Question 1",
+      "options": ["Question 1 Option A", "Question 1 Option B"],
+      "option_details": [{"label": "Question 1 Option A", "description": "Option Description (Issue #102, only options with description include this)"}]
     },
-    {"header": "第二问小标题", "question": "第二问正文", "options": ["第二问选项A", "第二问选项B"], "multiSelect": true}
+    {"header": "Question 2 Subtitle", "question": "Text of Question 2", "options": ["Question 2 Option A", "Question 2 Option B"], "multiSelect": true}
   ]
 }
 ```
-
-逐问条目的可选键（2026-11-10 增补，Issue #102）：`multiSelect`（true 时该问
-可多选，应答的 `choice` 给数组）、`option_details`（`{label, description}`
-选项说明，只含有说明的选项）。zcode 的协议提示语不再进 `title`（baton 侧
-改用第一问 header，Issue #102）。
-
-注意 `questions` 非空不等于多问题：zcode 单问题请求与 ACP 单问题表单也带
-恰好 1 条 `questions`（如 ExitPlanMode 只发一个 Approve 选项时），此时仍按
-单问题用 choice 应答（2026-11-06 增补）。「多问题」的判定门槛是 `questions`
-数量 ≥ 2。
-
-提交应答走同一个 `POST …/human-input` 端点，按等待类型分流：
-
-| 等待类型 | 请求体 | 校验 | 成功响应 |
+Optional keys for each question item (supplemented on 2026-11-10, Issue #102): `multiSelect` (if true, the question allows multiple selections, and the response `choice` should be an array), `option_details` (`{label, description}` option descriptions, only containing descriptions for options). The protocol prompt of zcode will no longer go into `title` (on the baton side, the first question header is used instead, Issue #102).
+Note that a non-empty `questions` does not equal multiple questions: zcode single-question requests and ACP single-question forms also carry exactly 1 `questions` (for example, when ExitPlanMode only sends one Approve option), in which case it is still responded to as a single question using choice (added on 2026-11-06). The threshold for judging 'multiple questions' is `questions` count ≥ 2.
+Submit responses through the same `POST .../human-input` endpoint, routed according to the wait type:
+| Wait Type | Request Body | Validation | Successful Response |
 | --- | --- | --- | --- |
-| `declared`（模板声明的人工步骤） | 提交体二选一（Issue #204，2026-11-14）：声明 enum 输出条目的步骤 `{"verdict"}`，未声明的步骤 `{"text"}`，两者不并存 | 声明契约时 verdict 必填且 ∈ 枚举、带非空 text 拒收；未声明契约时 text 必填非空、不允许 verdict | 202 `{"job_id", "status": "completed"}` |
-| `agent_question`（agent 提问） | `{"choice", "text"?}`、多问题时 `{"answers": [...]}` 或 `{"decline": true}` | 回答形态：单问题用 choice（必填非空且属于该请求的 `options`）+ 可选 text；多问题（`questions` 数量 ≥ 2；单问题也带 1 条 `questions`，仍按单问题 choice 应答）用 answers（**逐问对象数组** `{choice, text}`，2026-11-10 修订，Issue #102——每问 choice 属于该问自己的选项（multiSelect 问题给字符串数组）、text 为该问自由输入或补充，每问至少给一项；旧纯字符串形态按该问只选一项归一；数量与 questions 一致；拒绝单选 choice 形态——zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；与整体 text 互斥）；拒绝形态：decline 必须是布尔真值、与 choice / text / answers 互斥（decline 的语义是「用户拒绝做选择，请用推荐答案继续」——baton 合成固定文本应答，Issue #102），且只允许提问类请求（`kind=question`，授权类请求靠选项里的 deny 项拒绝）、只允许 `agent_question` 等待 | 202 `{"job_id", "status": "running"}` |
-
-- 校验不通过 → 400；该 turn 没有等待中的人工确认（或这次等待已被处理）→
-  409 `not_waiting`；
-- 等待被 agent 自行结束（2026-11-07 增补，Issue #66）：部分 agent 对提问类
-  反向请求有内置计时器（旧版 zcode 对 AskUserQuestion 是 300 秒，到点自动
-  作答并继续执行），baton 识别后上报 `human_request_closed` 事件，podium
-  撤掉等待态（job 回 `running`、清掉 `waiting_request` 并广播 job 帧），
-  界面把该请求显示为「agent 已自行继续」；此后的提交同 409 `not_waiting`；
-- `agent_question` 的应答是「回答 agent 的提问」（原样透传）：选项应答给
-  `choice`（必属选项），自由文本应答给 `text`（choice 空，2026-11-08 增补，
-  Issue #69；仅 kind=question 放行，多问题请求仍要求 `answers` 逐问作答）——
-  送达方式（直达应答或拒绝后同连接接续）由 baton 按请求形态分流，服务端
-  不感知；接续场景下事件流会出现一条带 `human_input` 标记的 user 消息
-  （落库为 origin=human，见 §4.2 消息条目）。不做契约校验、不参与转移
-  判定（`verdict` 在这条路径上不参与）；job 回到 `running`，要等 agent
-  自己收尾（`turn_finished`）才算完成；
-- `agent_question` 的拒绝（`{"decline": true}`，2026-11-05 增补；2026-11-10
-  语义修订，Issue #102）：决定以 `action=decline` 透传给 baton，baton 把它
-  合成成固定文本应答「用户拒绝做选择，请使用推荐答案」再走 answer 的送达
-  路径（直达 / 接续）——decline 的语义是「用户拒绝做选择，请用推荐答案
-  继续」，不是取消提问（提问面板的 DECLINE 按钮承载；提问跑偏要终止整轮
-  用取消接口，见下）。拒绝后 agent 继续按自己的路径走，job 同样回
-  `running`；重复 / 迟到提交同 409；
-- 等待期间：会话被占用；agent 步骤的超时及模板总时长继续计时；
-  取消接口照常；
-- 提问不设次数上限（`max_human_requests` 已废除）：每一条 agent 提问都等待
-  人工应答；断线重连后重发的同一条请求不重复进等待；
-- 重启恢复：`wait_kind=agent_question` 的等待置 `incomplete`（有进程，重启
-  必然死亡）；`declared` 的等待保持不变（§4.2d）。
-
-### 4.2g 异常收尾后的接续（resume）
-
-模板声明 `on_abnormal_exit: "resume"` 时（Task #235 起 parallel 模板同样可
-声明），会话内上一个 turn 异常收尾后，用户再输入一次会**接续**（从断开步骤
-接着跑；被中断的 parallel 分流轮从断开步骤组全分支接着跑），而不是从入口
-步骤从头跑。DSL 与完整语义见 templates.md §8.5。
-
-接续成功时，turn 详情的 `resumed_from`——接续出来的 turn 指向
-上一环 turn 标识（`null` = 不是接续出来的 turn）。接续链因此可查：顺着
-`resumed_from` 一路往回就是这条链。
-
-| 情形 | 结果 |
+| `declared` (manual step declared in the template) | Submit either of the two bodies (Issue #204, 2026-11-14): For declared steps, the enum output entry `{"verdict"}`; for undeclared steps, `{"text"}`. Both cannot coexist | When declaring a contract, `verdict` is required and must be in the enum, non-empty `text` is rejected; when not declaring a contract, `text` is required and non-empty, `verdict` is not allowed | 202 `{"job_id", "status": "completed"}` |
+| `agent_question` (agent question) | `{"choice", "text"?}`; for multiple questions, `{"answers": [...]}` or `{"decline": true}` | Answer format: For a single question, use choice (required, non-empty, must belong to the request's `options`); text is optional. For multiple questions (`questions` count ≥ 2; a single question with 1 `questions` item still follows the single-question choice response), use answers (**array of objects per question** `{choice, text}`, revised 2026-11-10, Issue #102 — each question's choice must belong to that question's options (for multiSelect, a string array); text is free input or supplement; each question must provide at least one item; previous plain string format treated as choosing only one item per question; number matches `questions`; single-choice choice form is rejected — zcode does not accept bare answers for multi-question requests, sending choice to the end of turn will directly fail; mutually exclusive with overall text); Decline format: decline must be a boolean true, mutually exclusive with choice / text / answers (decline means "user refuses to make a choice, please continue with the recommended answer" — baton generates fixed text response, Issue #102), allowed only for question-type requests (`kind=question`; authorization requests should reject via deny option), and only `agent_question` can wait | 202 `{"job_id", "status": "running"}` |
+- Validation failed → 400; this turn has no pending human confirmation (or this pending request has already been processed) → 409 `not_waiting`;
+- Waiting ended by the agent itself (added on 2026-11-07, Issue #66): some agents have a built-in timer for question-type reverse requests (in the old version of zcode, AskUserQuestion is 300 seconds, automatically answering and continuing execution when the time is up). After baton detects this, it reports a `human_request_closed` event, Podium removes the waiting state (job returns `running`, clears `waiting_request` and broadcasts the job frame). The interface shows this request as "agent continued on their own"; subsequent submissions return 409 `not_waiting`;
+- Responses to `agent_question` are "answers to the agent's questions" (passed through as-is): option responses go into `choice` (must be an option), free text responses go into `text` (`choice` empty, added on 2026-11-08, Issue #69; only kind=question is allowed, multi-question requests still require `answers` to respond individually). Delivery method (direct response or continuation after decline) is routed by baton according to the request type, the server is unaware; in continuation scenarios, the event stream will include a user message marked with `human_input` (stored with origin=human, see §4.2 message entries). No contract validation is done, and it does not participate in transition determination (`verdict` does not apply in this path); the job returns to `running` and waits for the agent to finish (with `turn_finished`) to be considered complete;
+- Declining an `agent_question` (`{"decline": true}`, added on 2026-11-05; semantic revision on 2026-11-10, Issue #102): this is sent as `action=decline` to baton, which converts it into a fixed text response "The user refused to make a choice, please use the recommended answer" and then delivers it via the answer channel.
+Path (Direct / Handover) — The semantics of decline is 'the user refuses to make a choice, please continue with the recommended answer,' rather than canceling the question (carried by the DECLINE button on the question panel; if the question goes off track, the entire round should be terminated using the cancel interface, see below). After declining, the agent continues along its own path, and the job returns `running` in the same way; repeated / late submissions return 409;
+- During waiting: The conversation is occupied; timeouts of agent steps and total template duration continue counting; the cancel interface works as usual;
+- There is no limit on the number of questions (`max_human_requests` has been deprecated): Each agent question waits for human response; the same request resent after a disconnection does not enter the wait queue again;
+- Restart recovery: The wait with `wait_kind=agent_question` is set to `incomplete` (with active processes, restart inevitably kills them); `declared` waits remain unchanged (§4.2d).
+### 4.2g Continuation (resume) after abnormal termination
+When the template declares `on_abnormal_exit: "resume"` (parallel templates from Task #235 can also declare this), after the previous turn in the session ends abnormally, if the user inputs again, it will **resume** (continue from the interrupted step; the interrupted parallel branching round will continue from all branches of the disconnected step group) rather than starting from the entry step. The DSL and full semantics are described in templates.md §8.5.
+When the continuation is successful, the `resumed_from` in the turn details — the resumed turn points to the identifier of the previous turn (`null` = not a resumed turn). Therefore, the continuation chain can be traced: following `resumed_from` all the way back is this chain.
+| Situation | Result |
 | --- | --- |
-| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 选择同一模板 + 接续链未超原快照上限） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤（组）起跑 |
-| 模板没声明 `on_abnormal_exit`（或声明为 `restart`） | 新 turn 从入口步骤从头跑，`resumed_from` 为 `null` |
-| 上一个 turn 不是异常收尾（含 `to:"failed"` 的显式失败终止） | 同上 |
-| 模板被修订过 | 沿用原执行快照；配置变更仅影响新流程 |
-| 接续链长度超上限或原快照缺失 | 409 `resume_unavailable`，不创建新 turn 或入口 job |
-
-客户端通过 `resumed_from` 区分成功发布的接续与新流程；409 时显示返回的错误原因。排队请求出队时若无法接续，记录 `resume_unavailable` 失败 turn（无 job），保留原快照和接续关系，避免后续排队请求绕过限制。
-
-例如：同一 session 继续失败流程时，即使模板已改为其他 provider，也使用原 provider；在新 session 发布同名模板才使用最新配置。
-
-### 4.2h 排队队列（queued tasks）
-
-会话有在途 turn 时，POST …/turns 不再返回 409，改为把该发布请求写入会话的
-排队队列（独立表，非 turn）：`202 {"status":"queued","queue_id":"qu_…"}`。
-排队行按创建顺序 FIFO 出队：当前 turn 到达任一终态后自动取队首，删除排队行
-并以存储的发布参数走正常发布流程（产生新 turn，桥接 / 接续判定与直接发布
-一致）。
-
-排队项在出队前不是 turn、不产生消息：turn 列表与会话历史不含排队内容，撤销
-后不留下记录。修改排队任务不提供接口——约定前端模式为「撤销 → 回填输入框 →
-编辑 → 重新发布」（GET …/queue 的 items 含完整 prompt 块，为用户原始输入——
-与发布请求一字不差，text 便捷形态归一为等价块；桥接 / 拼接等加工只发生在
-出队后的执行阶段）。
-
-端点：
-
-| 方法 路径 | 说明 |
+| Conditions met (template declares `resume`, previous turn ended abnormally, has disconnect steps, same template chosen, continuation chain has not exceeded original snapshot limit) | The new turn's `resumed_from` points to the previous turn; the process starts from the disconnect step (group) |
+| Template does not declare `on_abnormal_exit` (or declares as `restart`) | The new turn runs from the entry step from the beginning, `resumed_from` is `null` |
+| Previous turn did not end abnormally (including explicit failure termination with `to:"failed"`) | Same as above |
+| Template has been revised | Original execution snapshot is used; configuration changes only affect new processes |
+| Continuation chain length exceeds limit or original snapshot is missing | 409 `resume_unavailable`, no new turn or entry job is created |
+The client distinguishes between successfully published resumptions and new processes through `resumed_from`; when a 409 occurs, it shows the returned error reason. When a queued request is dequeued but cannot resume, record the `resume_unavailable` failed turn (no job), retaining the original snapshot and resumption relationship to prevent subsequent queued requests from bypassing restrictions.
+For example: when continuing a failed process in the same session, even if the template has been changed to another provider, the original provider is used; the latest configuration is only used when a new session publishes a template with the same name.
+### 4.2h Queued Tasks
+When a conversation has an ongoing turn, POST .../turns no longer returns 409. Instead, the publish request is written into the conversation's queue (a separate table, not turns): `202 {"status":"queued","queue_id":"qu_..."}`.  Queue entries are dequeued in FIFO order: after the current turn reaches any terminal state, the entry at the front of the queue is automatically taken, the queue entry is deleted, and the stored publish parameters are used in the normal publishing process (creating a new turn, with bridging / continuation checks consistent with direct publishing).
+Queue items do not become a turn or generate messages before being dequeued: the turn list and conversation history do not contain queued content, and undoing does not leave any record. There is no interface for modifying queued tasks—the front-end mode is agreed to be 'undo → refill input box → edit → repost' (GET .../queue items include the complete prompt block, which is the user's original input—exactly the same as the published request, with text simplified into equivalent blocks; bridging/concatenation or other processing only occurs during the execution stage after dequeuing).
+Endpoint:
+| Method Path | Description |
 | --- | --- |
-| `GET /api/sessions/{sid}/queue` | 队列查询：`{"items": […], "total": N}`，FIFO 顺序（队首在前）。**全量返回、无分页**（不提供 limit/offset 参数）。查无会话 → 404 |
-| `POST /api/sessions/{sid}/queue/{queue_id}/run` | 立刻执行（§4.5 抢占语义，见下） |
-| `DELETE /api/sessions/{sid}/queue/{queue_id}` | 撤销 → 204；已出队 / 查无 / 不属于该会话 → 404 `not_found` |
-
-item 形态（`GET …/queue` 的元素）：
-
+| `GET /api/sessions/{sid}/queue` | Queue query: `{"items": [...], "total": N}`, FIFO order (front of the queue first). **Returns all, no pagination** (limit/offset parameters not provided). Session not found → 404 |
+| `POST /api/sessions/{sid}/queue/{queue_id}/run` | Execute immediately (§4.5 preemption semantics, see below) |
+| `DELETE /api/sessions/{sid}/queue/{queue_id}` | Revoke → 204; already dequeued / not found / does not belong to this session → 404 `not_found` |
+item structure (element of `GET .../queue`):
 ```json
 {
-  "queue_id": "qu_01j…",
-  "session_id": "cs_01j…",
+  "queue_id": "qu_01j...",
+  "session_id": "cs_01j...",
   "created_at": "2026-10-26T08:30:12.345Z",
   "provider": "opencode",
   "agent": null,
   "thought_level": null,
   "model": null,
   "workdir": "/path/to/project",
-  "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
+  "prompt": [{"type": "text", "text": "Add another frequently asked questions section"}],
   "conductor_template": {"name": "demo"},
   "preferred": false
 }
 ```
-
-- `prompt`：完整块数组（用户原始输入，回填输入框的数据源）；
-- `model`：解析后的模型（单一任务；编排任务为 null——入队冻结，出队不重解析，Issue #21）；
-- `conductor_template`：编排任务为快照标识 `{name}`（模板本体不外露；
-  入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务；
-  含 `sub_template` 步骤的模板在入队时即把名称引用展开为内嵌副本，templates.md
-  §4.4.2），简单任务为 null；
-- `preferred`：是否被「立刻执行」选中（忙时抢占标记，仅查询与帧中呈现）。
-
-`POST …/queue/{queue_id}/run` 的三种 202 响应形态：
-
-| 场景 | 响应 |
+- `prompt`: Complete block array (the user's original input, the data source for refilling the input box);
+- `model`: Parsed model (for a single task; orchestration tasks are null — frozen when queued, not re-parsed when dequeued, Issue #21);
+- `conductor_template`: For orchestration tasks, it is a snapshot identifier `{name}` (the template itself is not exposed; frozen when queued, not reread from the templates table when dequeued — template deletion/revision does not affect tasks already in the queue; templates containing `sub_template` steps expand name references into embedded copies when queued, templates.md §4.4.2); for simple tasks, it is null;
+- `preferred`: Whether "execute immediately" is selected (preemption mark when busy, only for query and frame display).
+The three types of 202 responses for `POST .../queue/{queue_id}/run`:
+| Scenario | Response |
 | --- | --- |
-| 会话空闲 → 删行 + 立即发布 | `202 {"queue_id","turn_id","status":"pending"}` |
-| 会话忙 → 抢占（置优先标记 + 取消当前 turn，当前 turn 终态后该项优先出队） | `202 {"queue_id","status":"preempting","preempting_turn_id"}` |
-| 空闲发布失败（turn 已按 `dequeue_failed` 收尾） | `202 {"queue_id","turn_id","status":"failed"}`（如实返回失败，按 turn 详情展示原因，不当作 pending） |
-
-行为细则：
-
-- 入队与直接发布一致：均不校验模板步骤（写入时是唯一校验点，Issue #201）；单一任务缺 provider 且会话无缺省 → 400（快速失败，不产生排队行）；
-- 抢占：排队行保留至真正出队，期间仍可撤销（撤销不清除已触发的取消）；
-  连续 run 不同项 → 后点优先；重复 run 同一项 → 幂等。优先标记在选中项出队
-  （含出队失败转 failed turn 的场景，删行即清）或被撤销时清除；标记指向的行
-  已不存在时自动清除并回落队首。抢占标记为内存态：取消与出队之间服务重启会
-  退化为 FIFO（选中项仍在队列，不丢）；
-- 出队失败处理（如 workdir 在排队期间被删）：不经发布流程，直接构造 failed
-  turn（`error_code=dequeue_failed`，prompt 物化为 user 消息）并继续尝试下一项；
-- **服务关停**：关停窗口内 run 端点返回 503 `server_shutting_down`（含空闲直接
-  发布分支——删行 + 发布被放弃，排队行保留）；撤销（DELETE）照常允许（只删行、
-  不发起执行）；关停期间终态钩子不触发排空，排队行原样保留，服务重启后由
-  启动排空继续执行；
-- 队列不设容量上限；服务重启后排队行保留，启动时对「有排队且无在途」的会话
-  自动排空队首；
-- 删除会话：排队行级联删除（优先标记一并清除）；409 仍只由在途 turn 触发。
-
-### 4.3 会话列表 / 详情 / 重命名
+| Session idle → Delete row, immediately publish | `202 {"queue_id","turn_id","status":"pending"}` |
+| Session busy → Preempt (mark as priority, cancel current turn, this item will be prioritized in the queue after the current turn ends) | `202 {"queue_id","status":"preempting","preempting_turn_id"}` |
+| Idle publish failed (turn has ended with `dequeue_failed`) | `202 {"queue_id","turn_id","status":"failed"}` (return failure truthfully, display reason according to turn details, do not treat as pending) |
+Code of Conduct:
+- Joining the queue and direct publishing are consistent: neither validates template steps (the only validation point is during writing, Issue #201); a single task without a provider and no default in the session → 400 (fail fast, no queue entry is created);
+- Preemption: the queue entry is retained until it is actually dequeued, during which it can still be canceled (cancellation does not clear already triggered cancellations);
+  Consecutive runs of different items → later items have lower priority; repeated runs of the same item → idempotent. The priority mark is cleared when the selected item is dequeued
+  (including scenarios where dequeue fails and turns into a failed turn, deleting the entry clears it) or when canceled; if the line pointed to by the mark no longer exists, it is automatically cleared and falls back to the queue head. Preemption marks are in-memory: if the service restarts between cancellation and dequeue, it degrades to FIFO (selected items remain in the queue, not lost);
+- Handling dequeue failure (e.g., if the workdir was deleted while queued): bypass the publishing process, directly construct a failed turn (`error_code=dequeue_failed`, with the prompt materialized as a user message) and continue to attempt the next item;
+- **Service shutdown**: During the shutdown window, the run endpoint returns 503 `server_shutting_down` (including idle direct publishing branches — deleting the entry causes publishing to be abandoned, queue entries are retained); cancellation (DELETE) is still allowed (only the entry is deleted, no execution is triggered); final state hooks are not triggered for emptying the queue during shutdown, queue entries are retained as-is, and after service restart, queue emptying continues from startup;
+- Queue has no capacity limit; queue entries are retained after service restart, and at startup, sessions with queued items but no in-progress items automatically dequeue the head of the queue;
+- Deleting a session: cascade delete queue entries (priority marks are cleared together); 409 is still only triggered by in-progress turns.
+### 4.3 Session List / Details / Rename
 ```bash
-curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序；每项含 active_turn（在途快照或 null）、last_turn_status（最新 turn 状态或 null）、last_turn_created_at（最新 turn 发布时刻或 null）与 first_template_name（首个 turn 的模板名或 null）
-curl "http://127.0.0.1:4099/api/sessions?limit=5&q=GIF"       # ?q= 服务端全局搜索：title / session_id 子串匹配（ASCII 大小写不敏感），对全表过滤（total 同口径），可与 limit/offset 组合
-curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）、last_turn_status（最新 turn 状态或 null）、last_turn_created_at（最新 turn 发布时刻或 null）、first_template_name（首个 turn 的模板名或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
+curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0" # {items, total}, insert in reverse order; Each item contains active_turn (snapshot in transit or null), last_turn_status (latest turn status or null), last_turn_created_at (latest turn release time or null), and first_template_name (template name or null of first turn)
+curl "http://127.0.0.1:4099/api/sessions?limit=5&q=GIF" # ?q= Server-side global search: title / session_id Substring matching (ASCII case-insensitive), filtering for full tables (total same caliber), can be combined with limit/offset
+curl http://127.0.0.1:4099/api/sessions/$SID # details, including active_turn (in-transit snapshot or null), last_turn_status (latest turn status or null), last_turn_created_at (latest turn release time or null), first_template_name (template name of the first turn or null), and queued_count (number of queued tasks; list interface does not carry this field)
 curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
-  -H 'Content-Type: application/json' -d '{"title": "新标题"}'  # 重命名 → 200，返回与详情同构的会话对象
+  -H 'Content-Type: application/json' -d '{"title": "New Title"}' # Rename → 200, return a session object identical to the details
 ```
-
-- `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；列表项与详情同口径含 `steps_total`（口径见 §4.2b）；
-- `?q=` 搜索（2026-11-03 新增）：对**全表**的 `title` / `session_id` 做子串匹配（SQLite LIKE，ASCII 大小写不敏感；用户输入中的 `%` / `_` / `\` 按字面量处理，不当通配符），命中集再套插入倒序 + limit/offset 分页，`total` = 命中总数（同口径）；缺省 / 纯空白 = 不过滤。**搜索在服务端全量执行**，不依赖前端已列出的条目——前端历史面板只列最近 5 条时，搜索仍能命中任意久远的会话；
-- `last_turn_status`（列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn** 的 status——有在途时即该在途 turn 的 status（与 `active_turn` 同一口径，不产生第二种读法），无在途时即最后一条终态 turn 的 status（completed / failed / cancelled 等）；会话尚无 turn 时为 **null**。前端侧栏状态圆点以此作为服务端权威读数（终态 failed 不再被「无在途」推导回绿色，Issue #12）；
-- `waiting_human`（列表与详情同口径，纯增量字段，向后兼容）：**在途 turn 存在 waiting_human 状态的 step job 时为 `true`，否则该字段不出现**。等待人工是 job 级状态——turn 行在整场等待期间保持 `running`（等待不计退出，§4.2 / baton_ws），`last_turn_status` 读不出等待；前端侧栏据此把等待中的会话圆点渲染成等待形态（空心圆环 + 呼吸动画），区分「等你交互」与「执行中」。口径与 `get_waiting_human_job` 一致（kind='step'，含普通 turn 的隐式 `_main` job——agent_question 等待就落在它上面）；列表场景与在途快照同页批量 IN 查询，不增加往返；
-- `last_turn_created_at`（2026-11-06 新增，列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn 的发布时刻**（ISO 8601 UTC 毫秒）——turn 行在发布时创建（用户输入建 turn、编排作业开跑建 turn），之后不再改动；**turn 到达终态不刷新此字段**，重命名等元数据修改也不刷新；会话尚无 turn 时为 **null**。前端侧栏按它做「最后输入时间」排序（只有新输入才把会话排到最前，turn 自己结束不改变位置），与 `updated_at`（最近任务活动时间，终态也刷新）是两个字段、两种读法，不互相替代；
-- `first_template_name`（2026-11-11 新增，列表与详情同口径，纯增量字段，向后兼容，Issue #115）：该会话**第一个 turn 的模板名**（编排 turn 建行时写入 `template_name`；取最早的 turn，按 created_at 升序），会话没有携带模板的 turn 时为 **null**。用途：模板模式会话的 `default_provider` 为 null（模板模式锁死服务商选择，创建请求不带 provider，且该列只在创建时写入、不再回填），前端侧栏元信息行首段拿 `default_provider` 回退到它展示（再退才是「—」占位）；列表场景与 latest-turn 系子查询同一条 SQL 读出，不增加往返；
-- `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
-- 会话对象携带 `default_provider` / `default_workdir` / **`default_model`**（Issue #21，创建时由首个 turn 的发布参数固化，D6 固定不刷新）；`default_model` 为 null = 未指定——追加 turn 省略 `model` 时回退到它，再缺 = 不传，baton 按 provider 自身缺省行为定模型；
-- 重命名（`PATCH /api/sessions/{sid}`）：
-  - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；
-  - 只改 title，存去首尾空白后的值；创建时的标题派生规则不变（首条 prompt 首段文本前 50 字符，§4.1）；
-  - 成功响应 200，形态与详情一致（含 `active_turn` / `last_turn_status` / `last_turn_created_at` / `queued_count`）；
-  - 改名写入成功后广播 §7 的 `session_title` 帧（source=`user`，**服务器作用域**，2026-11-08）——其他浏览器实时刷新标题；标题值未变（去首尾空白后与原值相同）不发帧（与 provider / llm 来源的幂等口径一致）；
-  - 手动改名把 `title_source` 置为 `user`（schema v12）——此后 agent 侧标题更新（baton `session_title` 事件）不再覆盖该标题；agent 侧标题更新成功时另行发 §7 的 `session_title` 帧（会话作用域）供前端实时刷新。
-- `title_source` 优先级与到达顺序（2026-11-06 新增 `llm` 取值）：`user`（手动改名，最高，任何来源不再覆盖）> `provider`（agent 侧标题，baton `session_title` 事件；`first_input` / `default` 来源与服务端截断派生重复，忽略）> `llm`（自建 LLM 端点在创建会话时后台生成，§4.1）> `derived`（首条 prompt 截断 50 字符，初始值）。到达顺序即结果：provider 标题先到（已是 `provider`）则 LLM 结果直接丢弃；LLM 结果先到（置 `llm`）则 provider 后到仍然覆盖；`llm` 与 `derived` 一样可被 provider 覆盖。LLM 标题应用成功同样发 §7 的 `session_title` 帧（source=`llm`）。
-
-### 4.4 删除会话
-
+- 'active_turn' (list and details with the same caliber): complete serialized snapshot of the session turn (status is pending / running, up to one per session, guaranteed by mutex D13); No in-transit is **null** (final turn is not considered in-transit). Snapshots have the same form as turn details—'prompt_json' / 'template_json' do not return, single entries are controllable in size; List items and details have the same caliber as 'steps_total' (see §4.2b for caliber);
+- '?q=' search (added on 2026-11-03): Perform substring matching for the 'title' / 'session_id' of **full table** (SQLite LIKE, ASCII case-insensitive; '%' / '_' / '\' in user input are treated as literal values, not wildcards), hit sets then inserted into the reverse limit/offset page, 'total' = total number of hits (same caliber); Default / pure blank = unfiltered. **Search is performed fully on the server**, regardless of entries already listed on the frontend—if only the last 5 entries are listed in the frontend history panel, the search can still hit any distant session;
+- 'last_turn_status' (list and details same caliber, pure incremental field, backward compatible): the status of the **latest turn** in the session—when in transit, the status of the turn in transit (same caliber as 'active_turn', no second reading); when not in transit, the status of the last final turn (completed / failed / cancelled, etc.); **null** when the session has no turns. The frontend sidebar status dot uses this as the server's authoritative reading (final failed is no longer deduced back to green by 'no in-transit', Issue #12);
+- 'waiting_human' (list and details have the same caliber, pure incremental field, backward compatible) :*** If there is a step job in waiting_human state, it is 'true'; otherwise, ** will not appear. Waiting labor is a job-level state—the turn line remains 'running' throughout the entire waiting session (waiting without exit, §4.2 / baton_ws), and 'last_turn_status' cannot read the wait; The frontend sidebar renders the waiting session dots as waiting (hollow ring breathing animation), distinguishing between 'waiting for interaction' and 'execution'. The caliber matches 'get_waiting_human_job' (kind='step', implicit '_main' job with regular turn — agent_question waiting falls on it); List scenarios can be batch IN queries on the same page as in-transit snapshots, without adding round trips;
+- 'last_turn_created_at' (Added on 2026-11-06, same caliber for list and details, pure incremental field, backward compatible): **Latest turn release time** for this session (ISO 8601 UTC ms) — turn line created at publication (user inputs turn created, orchestration job starts creating turn), no further changes are made; **turn does not refresh this field upon reaching endpoint**, nor does it refresh metadata such as renaming; **null** when the session does not have a turn. The frontend sidebar sorts by "last input time" (only new inputs place the session at the top, turn ends itself without changing position), and 'updated_at' (most recent task activity time, final state also refreshes) are two fields with two readings, not replacing each other;
+- `first_template_name` (added on 2026-11-11, same criteria for list and details, purely incremental field, backward compatible, Issue #115): The **template name of the first turn of the session** (written to `template_name` when orchestrating the turn in CCB; take the earliest turn, ordered by `created_at` ascending). If the session has no turn with a template, it is **null**. Purpose: For template-mode sessions, `default_provider` is null (template mode locks provider selection, create requests do not include a provider, and this column is only written at creation and not backfilled). In the front-end sidebar, the first segment of meta information uses `default_provider` as a fallback for display (if still missing, display “—” as a placeholder). In list scenarios, it is read using the same SQL as the latest-turn subquery, without adding extra round trips;
+- `sessions.updated_at` unified definition: **latest task activity time**—only refreshed when a turn is published (pending created) or reaches a terminal state; metadata modifications such as renaming **do not refresh** this. The sidebar “time” shows the activity time;
+- The session object carries `default_provider` / `default_workdir` / **`default_model`** (Issue #21, fixed at creation based on the publish parameters of the first turn, D6 fixed and does not refresh); `default_model` null = unspecified—when a turn omits `model`, fallback to this; if still missing = not set, baton uses the provider’s own default behavior to determine the model;
+- Renaming (`PATCH /api/sessions/{sid}`):
+  - Request body `{"title": "new title"}`; after trimming leading/trailing spaces, title must be non-empty and ≤ 100 characters (violation → 400 `bad_request`; non-string / missing title also 400); if session not found → 404;
+  - Only the title is changed, storing the trimmed value; the title derivation rules at creation remain unchanged (first 50 characters of the first prompt paragraph, §4.1);
+- Successfully responded to 200, with patterns matching the details (including 'active_turn' / 'last_turn_status' / 'last_turn_created_at' / 'queued_count');
+  - After successful rename write, broadcast the 'session_title' frame of §7 (source='user', **Server scope**, 2026-11-08) — other browsers refresh the title in real time; The title value remains unchanged (after removing the initial and tail spaces, it remains the same as the original), no frame is sent (consistent with the idempotent caliber of the provider/LLM source);
+  - Manually rename 'title_source' to 'user' (schema v12) — thereafter, agent-side header updates (baton 'session_title' event) no longer override this header; When agent-side header updates successfully, a separate 'session_title' frame (session scope) from §7 is sent for frontend real-time refresh.
+- 'title_source' priority and arrival order (added 'llm' value on 2026-11-06): 'user' (manually renamed, highest value, no source overridden) > 'provider' (agent-side title, baton 'session_title' event; 'first_input' / 'default' source and server-side truncated derivation duplicate, ignored) > 'llm' (custom LLM endpoint generated in the background when the session is created, §4.1) > 'derived' (first prompt truncated by 50 characters, initial value). Arrival order equals result: if the provider header arrives first (already 'provider'), the LLM result is discarded directly; If the LLM result arrives first (set to 'llm'), the provider arrives later but still overwrites; 'llm' can be overridden by the provider just like 'derived'. If the LLM title is successfully applied, it also sends the 'session_title' frame (source='llm') of §7.
+### 4.4 Delete Conversation
 ```bash
 curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 ```
 
-- 查无 → **404**（与发布查无语义一致）；有在途 turn → 409 `session_busy`（先取消再删）；
-- 成功 → **级联硬删**（turn / 消息 / 事件 / binding / queued tasks / 已打开清单登记一并清空），删除后再向该 session_id 发布 → 404；
-- **统计不回收**（2026-11-03 用户口径，schema v10）：删除前把 `turns` 的统计列（created_at / status / provider / usage_json）与 `jobs` 的统计列（kind / created_at）归档进 `stats_turns_archive` / `stats_jobs_archive` 纯归档表（无主键、无外键，只供 §14 聚合读取）；`GET /api/stats` 的历史读数（turns / jobs / tokens / provider_share / outcomes / daily_turns）在删除前后一条不少，`sessions` 快照除外（当前时刻口径，删除即不再计数）；
-- 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
-- 删除成功（级联生效）后广播 §7 的 `sessions_changed`（action=deleted）帧（服务器作用域，2026-11-08）；会话在已打开清单中时同时广播 `opened_sessions_changed`（action=removed）帧——其他浏览器的侧栏实时移除该条目；
-- 已订阅该会话的 WS 连接**不专门通知** turn 数据的消失——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
-
-## 4.6 已打开会话清单（opened sessions，schema v11）
-
-Web 界面侧栏的「已打开」清单（走查批 G3 口径：侧栏只列已打开的会话）。
-2026-11-04 用户口径：清单**跟服务端走**（`opened_sessions` 表），不再存浏览器
-localStorage——多台电脑 / 多个浏览器连到同一台 podium 看到同一份清单，切换
-电脑不用重新找会话。鉴权同对外 API（§1.1）。
-
-| 方法 路径 | 说明 |
+- Not found → **404** (semantic consistency with published 'no finded'); In transit turn → 409 'session_busy' (cancel first, then delete);
+- Success → **Cascaded hard delete** (turn / messages / events / binding / queued tasks / open list registrations and clear), delete and then publish to the session_id → 404;
+- **Statistics not collected** (2026-11-03 User caliber, schema v10): Before deletion, archive the 'turns' statistics columns (created_at / status / provider / usage_json) and 'jobs' statistics columns (kind / created_at) into the 'stats_turns_archive' / 'stats_jobs_archive' pure archive tables (no primary keys, no foreign keys, only for aggregate reading in §14); The historical readings of 'GET /api/stats' (turns / jobs / tokens / provider_share / outcomes / daily_turns) are at least one before and after deletion, except for 'sessions' snapshots (current time caliber, deletion will no longer count);
+- "Check No In-Progress → Cascaded Delete" shares the same per-session lock as the publish (D13): concurrent deletion and append are strictly serial, no orphan data appears;
+- After successful deletion (cascading effect), broadcast the 'sessions_changed' (action=deleted) frame of §7 (server scope, 2026-11-08); Broadcast the 'opened_sessions_changed' (action=removed) frame simultaneously while the session is in the open list—the sidebar of other browsers removes the entry in real time;
+- WS connections subscribed to the session **not specifically notified** of the disappearance of turn data — subscribers are aware of the 404 by refreshing the session list or subsequent requests ('session_deleted' push frame is optional for future extensions).
+## 4.6 Opened Sessions List (opened sessions, schema v11)
+The "Opened" list in the web interface sidebar (Review Batch G3 guideline: the sidebar only lists opened sessions).
+As of 2026-11-04, user guideline: the list **follows the server** (`opened_sessions` table), no longer stored in the browser localStorage—multiple computers/multiple browsers connected to the same podium see the same list, switching computers does not require finding the sessions again. Authentication is the same as for the external API (§1.1).
+| Method Path | Description |
 | --- | --- |
-| `GET /api/opened-sessions` | 全量清单（无分页）：`{"items": [{"session_id", "opened_at"}], "total": N}`，按 `opened_at` 倒序（晚打开在上，即侧栏顺序） |
-| `POST /api/opened-sessions` | 登记为已打开，body `{"session_id": "…"}` → 200 `{"session_id", "opened_at"}`；**重复登记不改动**（INSERT OR IGNORE：首次打开的时间与位置不变）；session_id 缺失 / 非字符串 → 400；会话不存在 → 404 |
-| `DELETE /api/opened-sessions/{sid}` | 从清单移除（侧栏 × 语义：会话本身保留）→ 204；未登记 / 查无 → 404 |
-
-- `opened_at` 为 ISO 8601 UTC 毫秒，取**首次打开**时刻；清单顺序只由首次
-  打开（倒序）与移除决定，重复打开不刷新时间、不移动位置（与旧
-  localStorage 版行为一致）；
-- 删除会话（§4.4）时登记随级联一并清理，清单不会残留指向已删会话的条目；
-- 清单变更广播 §7 的 `opened_sessions_changed` 帧（服务器作用域，
-  2026-11-08）：登记实际生效发 registered（带 `opened_at`），移除实际生效
-  发 removed；重复登记（INSERT OR IGNORE 未生效）与移除未登记（404）不发帧。
-  会话的出现 / 消失另有 `sessions_changed` 帧通知（§7）；标题等元数据仍以
-  `GET /api/sessions` 为准，本清单只存定位信息（session_id + 首次打开时间）。
-
-## 4.7 新建会话的上次选择（last selected，schema v15）
-
-2026-11-07 用户口径：新建会话时输入区的五个选择框（template / provider /
-agent / thought / model）自动恢复成上次创建会话时选用的值，不再每次重选。
-
-- `GET /api/last-selected` → 200：
+| `GET /api/opened-sessions` | Full list (no pagination): `{"items": [{"session_id", "opened_at"}], "total": N}`, ordered by `opened_at` descending (most recently opened first, i.e., sidebar order) |
+| `POST /api/opened-sessions` | Register as opened, body `{"session_id": "..."}` → 200 `{"session_id", "opened_at"}`; **duplicate registration does not change** (INSERT OR IGNORE: first opened time and position remain); missing / non-string session_id → 400; session does not exist → 404 |
+| `DELETE /api/opened-sessions/{sid}` | Remove from the list (sidebar × semantics: session itself is retained) → 204; not registered / not found → 404 |
+- `opened_at` is in ISO 8601 UTC milliseconds and records the **first time** it was opened; the list order is determined only by the first open (in reverse order) and removal, repeated openings do not refresh the time or move the position (consistent with the old localStorage behavior);
+- When a session is deleted (§4.4), it is logged and cleared along with cascading deletions, and the list will not retain entries pointing to deleted sessions;
+- List changes broadcast the `opened_sessions_changed` frame in §7 (server scope, 2026-11-08): log actual effective registrations as `registered` (with `opened_at`) and removals as `removed`; repeated registration (INSERT OR IGNORE not effective) and unregistered removals (404) do not trigger frames. Session appearance/disappearance is notified separately by the `sessions_changed` frame (§7); metadata such as titles is still based on `GET /api/sessions`, as this list only stores location information (session_id and first open time).
+## 4.7 Last selection of new session (last selected, schema v15)
+2026-11-07 User perspective: The five selection boxes in the input area when creating a new session (template / provider / agent / thought / model) automatically revert to the values used in the last session created, no longer requiring re-selection each time.
+- `GET /api/last-selected` → 200:
 
 ```json
 {
@@ -631,389 +424,279 @@ agent / thought / model）自动恢复成上次创建会话时选用的值，不
 }
 ```
 
-- 从未记录过：五个字段与 `updated_at` 全为 null（200，不是 404），前端按「无记忆」处理；
-- **记录时机**：`POST /api/sessions` 成功（202）时，podium 自动把本次创建请求带的
-  provider / agent / thought_level / model / conductor_template 写入
-  `last_selected` 表（单行 upsert，最近一次创建覆盖上一次）；创建校验失败
-  （400 / 404）不记录，追加 turn（§4.2）不记录——记忆只对应「新建会话」这一个动作；
-  编排模式创建（provider 可缺省）同样记录，provider 为 null 就记 null。记录失败
-  只记日志，不影响创建请求本身；
-- **无写接口**（v1）：记录完全由创建会话动作触发，前端只读不回写；
-- 记忆的有效性由读取方（Web 界面）对照当前服务商 / 模板清单校验：模板被删、
-  服务商清单变化后，失效字段按 null 处理，不会回填出选不出来的值；回填在同一
-  空白草稿挂载期内只自动进行一次（musical Issue #114）：用户此后的清空 / 改选
-  不被记忆覆盖——否则记忆只剩 template 非空时（provider 可随模板缺省），用户把
-  template 选回 none 会重新满足「五框全空」门槛、记忆被立刻写回，none 永远选
-  不上；会话创建成功后下一次进入空白页重新回填最新记忆；
-- 鉴权：同 §1.1 对外 API 策略（配置了 Basic / API Token 时要求凭证）；
-- 不提供 WS 推送帧：空白草稿页进入时读取，多窗口各自读取，同一 podium
-  记忆一致（与 §4.6 opened-sessions 同一服务边界）。
-
-## 4.8 自定义皮肤（custom skins，schema v19）
-
-2026-11-11 新增（musical Issue #123）：Web 界面外观页的自定义皮肤跟服务端走——
-皮肤库存在每台 podium 的 `custom_skins` 表（schema v19，纯新增表）里，任何浏览器
-连到本 podium 看到同一份皮肤库。一条自定义皮肤 = 16 个颜色变量的完整取值快照
-（键名与 musical 的 design-tokens.md 变量名一致，kebab-case；每值为 `#` 开头的
-6 或 8 位十六进制，8 位用于带透明度的 `err-soft`）+ 展示元数据（name 唯一、
-base_skin 记录复制自哪个皮肤，纯展示不参与渲染、不校验取值）。
-
-对象形态：
-
+- Never recorded: All five fields and `updated_at` are null (200, not 404); the frontend treats this as 'no memory';
+- **Recording timing**: When `POST /api/sessions` succeeds (202), podium automatically writes the provider / agent / thought_level / model / conductor_template from the current creation request into the `last_selected` table (single-row upsert, the most recent creation overwrites the previous one); creation validation failures (400 / 404) are not recorded, additional turns (§4.2) are not recorded—memory only corresponds to the 'new session' action; session creation in orchestration mode (provider can be omitted) is also recorded, null provider is recorded as null. Recording failures are logged only and do not affect the creation request itself;
+- **No write interface** (v1): Recording is entirely triggered by the session creation action; the frontend is read-only without writing back;
+- Memory validity is checked by the reading side (Web interface) against the current provider/template list: if a template is deleted or the provider list changes, invalid fields are treated as null and will not prefill unavailable values; prefill only occurs automatically once during the same blank draft mounting period (musical Issue #114): subsequent clearing or re-selection by the user is not overwritten by memory—otherwise memory only remains when the template is non-empty (provider may be optional depending on the template), if the user re-selects 'none' for the template, it meets the 'all five fields empty' threshold again and memory is immediately written back, but 'none' can never be automatically selected; after a session is successfully created, the next entry to a blank page will prefill the latest memory;
+- Authentication: same as §1.1, external API policy (credentials required when Basic / API Token is configured);
+- No WS push frames: read when entering blank draft pages, each window reads separately, memory is consistent across the same podium (same service boundary as §4.6 opened-sessions).
+## 4.8 Custom Skins (custom skins, schema v19)
+2026-11-11 Added (musical Issue #123): Custom skins for the Web interface appearance page follow the server——
+The skin library is stored in the `custom_skins` table of each podium (schema v19, a completely new table). Any browser connected to this podium will see the same skin library. A custom skin = a complete snapshot of 16 color variable values (key names match the variable names in musical's design-tokens.md, kebab-case; each value is a 6 or 8 digit hexadecimal starting with `#`, with 8 digits used for transparent `err-soft`). Display metadata (name is unique, base_skin records which skin it was copied from, for display only and not used in rendering, with no value validation).
+Object Form:
 ```json
 {
   "id": "skin_01jbj0q4wfhp4s8f6pz87jmvy3",
   "name": "My Paper",
   "base_skin": "paper",
-  "colors": { "bg-base": "#f2f0e9", "bg-panel": "#faf8f2", "…": "（16 键全量）" },
+  "colors": { "bg-base": "#f2f0e9", "bg-panel": "#faf8f2", "...": "(Full 16 keys)" },
   "created_at": "2026-11-11T08:30:12.345Z",
   "updated_at": "2026-11-11T08:30:12.345Z"
 }
 ```
-
-| 方法 路径 | 说明 |
+| Method Path | Description |
 | --- | --- |
-| `GET /api/custom-skins` | 全量清单 `{"items": […], "total": N}`，按 `created_at` 升序（先建的在前，同毫秒按 id——外观页卡片顺序稳定）。**不分页**：条目小、前端全量渲染，与 §4.6 opened-sessions 同一处理 |
-| `POST /api/custom-skins` | 创建 → 201 + 完整对象。body：`{"name": "…", "base_skin": "…可选", "colors": {16 键全量}}`；id / created_at / updated_at 服务端生成；colors 统一规范化为小写 hex 存储 |
-| `PUT /api/custom-skins/{skin_id}` | 更新 → 200 + 完整对象。body 三键均可选（给哪个改哪个；一个都不给 → 400 `bad_request`）；`updated_at` 服务端刷新，id 与 created_at 不变 |
-| `DELETE /api/custom-skins/{skin_id}` | 删除 → 204；不存在 → 404 `not_found`。**无级联**：皮肤选中状态在浏览器本地，服务端无引用 |
+| `GET /api/custom-skins` | Full inventory `{"items": [...], "total": N}`, in ascending order of `created_at` (earlier created first, same millisecond ordered by id — card order on the appearance page is stable). **No pagination**: items are small, rendered fully on the frontend, same handling as §4.6 opened-sessions |
+| `POST /api/custom-skins` | Create → 201 full object. Body: `{"name": "...", "base_skin": "...optional", "colors": {16 keys complete}}`; id / created_at / updated_at generated by server; colors normalized to lowercase hex for storage |
+| `PUT /api/custom-skins/{skin_id}` | Update → 200 full object. All three keys in body optional (change whichever is provided; provide none → 400 `bad_request`); `updated_at` refreshed by server, id and created_at unchanged |
+| `DELETE /api/custom-skins/{skin_id}` | Delete → 204; not found → 404 `not_found`. **No cascade**: skin selection state is local in browser, no references on server |
+Validation and Errors:
+- 'name': required, 1–32 characters after removing leading and trailing spaces; 'base_skin': optional, null or removing leading and trailing spaces
+  ≤ 32-character string; 'colors': must contain exactly 16 keys (missing and excess rejected), each value
+  Matches 6 or 8 hexadecimal (case unlimited, storage is lowercase). Violation → 400 'skin_invalid'
+  (message specifies rules and issues; colors only accepts hexadecimal color literals, which is also CSS injection
+  Defense — this value is written into CSS custom properties on the web side);
+- Duplicate names (exact match, case not ignored) → 409 'skin_exists' (search first, insert later; Concurrent between checks and insertions
+  Inserted requests with the same name are rejected by UNIQUE constraints and also reverted to 409);
+- The request body is not a JSON object / PUT does not give → 400 'bad_request';
+- Authentication: Same as §1.1 external API policy (credentials required when configuring Basic/API Token);
+- v1 No limit on quantity (local single machine library, very small entries; If it becomes a problem in the future, restrictions will be added);
+- Broadcast the 'custom_skins_changed' of §7 for each actual effective change (create/update/delete)
+  Frame (server scope); Notification frame without entry snapshot, client re-pulls 'GET /api/custom-skins'
+  (same rules as 'sessions_changed' / 'opened_sessions_changed').
+## 5. turn operation (nested ownership verification)
+Perform **turn_id ownership verification** for all nested paths: if tid does not belong to the session → 404 (path is the ownership assertion).
 
-校验与错误：
-
-- `name`：必填，去首尾空白后 1–32 字符；`base_skin`：可选，null 或去首尾空白后
-  ≤ 32 字符的字符串；`colors`：必须恰好包含 16 个键（缺失、多余都拒绝），每个值
-  匹配 6 或 8 位十六进制（大小写不限，存储统一为小写）。违反 → 400 `skin_invalid`
-  （message 指明规则与问题；colors 只接受十六进制颜色字面量，这也是 CSS 注入
-  防线——该值会被 Web 端写进 CSS 自定义属性）；
-- 重名（精确比对，不忽略大小写）→ 409 `skin_exists`（先查后插；查插之间并发
-  插入的同名请求由 UNIQUE 约束拒绝，同样转为 409）；
-- 请求体不是 JSON 对象 / PUT 一个可用键都没给 → 400 `bad_request`；
-- 鉴权：同 §1.1 对外 API 策略（配置了 Basic / API Token 时要求凭证）；
-- v1 不设数量上限（本地单机库、条目极小；未来真成为问题再加限制）；
-- 每次实际生效的变更（创建 / 更新 / 删除）广播 §7 的 `custom_skins_changed`
-  帧（服务器作用域）；通知帧不带条目快照，客户端以重新拉取 `GET /api/custom-skins`
-  为准（与 `sessions_changed` / `opened_sessions_changed` 同一规则）。
-
-## 5. turn 操作（嵌套 + 归属校验）
-
-所有嵌套路径做 **turn_id 归属校验**：tid 不属于该会话 → 404（路径即归属断言）。
-
-| 方法 路径 | 说明 |
-| --- | --- |
-| `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
-| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ **model**（解析后的模型，单一 turn；编排 turn 恒 NULL——模型选择由各步骤的 `model` 配置承载，步骤级取值见 jobs 的 `model`，Issue #21 / #79）/ created_at / started_at / finished_at / duration_ms（终态必有值：正常收尾取 baton 自报；进程被杀上报不到时由服务端按 started_at→finished_at 补算，Issue #136）/ usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
-| `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止。取消后带升级阶梯：只要回合还有存活的 baton 进程，先给 1 秒窗口等终态，未到则补发 SIGTERM 再等 1 秒，仍未收尾就 SIGKILL（进程被强杀后退出对账落 incomplete 终态）——取消命令与 SIGTERM 都可能被 agent 无声忽略（如 zcode 长回合对 session/stop 不生效），阶梯保证回合一定收尾；`cancel_via` 仍按最初手段上报，升级记录在服务端日志 |
-| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，提交体**二选一**（2026-11-14 修订，Issue #204，对齐底层协议——原「text 恒必填 + 契约步骤 verdict 必填」的双必填是实现偏离）：声明 enum 输出条目的步骤只交 `{"verdict": "<选项>"}`，未声明的步骤只交 `{"text": "<意见全文>"}`，两者不并存；两段式 human 步骤（Issue #219，`waiting_request.phase` 区分，DSL 见 templates.md §7.5）：选择段按 enum 规则收 `{verdict}`，所选值 ∈ `input_values` 时不完成而是切换等待（202 `{"job_id","status":"waiting_input"}`，job 保持 `waiting_human`），补充文本段只收 `{text}`（交 verdict → 400）；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": [{"choice": "<该问选项>", "text": "<该问自由输入或补充>"}, …]}`（2026-11-05 增补；2026-11-10 修订为逐问对象，Issue #102：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问 `choice` 属于该问自己的选项（multiSelect 问题给数组）且与 `text` 至少给一项，旧纯字符串形态按只选一项归一；单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；语义为「用户拒绝做选择，请用推荐答案继续」——2026-11-10 修订，Issue #102：决定以 action=decline 透传，baton 合成固定文本应答（协议 §7.1.3），choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径二选一（Issue #204）：声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400）、带非空 `text` 拒收（400，两者不并存），未声明契约时 `text` 必填非空（400）、不允许 verdict（400）；`agent_question` 路径选项应答要求 `choice` 非空且属于该请求的选项（400）；自由文本应答（`choice` 空、`text` 非空）仅 kind=question 放行、原样下发 baton 分流送达（2026-11-08 增补，Issue #69；多问题请求与授权类仍 400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：提交内容物化为归因于 human job 的消息（role=user / origin=human；enum 步骤物化所交 verdict 值，无 enum 步骤物化 text 全文——step_response 内置条目与时间线回显统一取物化消息），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running；答案全文同时物化为归因于该 job 的消息（role=user / origin=human，2026-11-11 修订，Issue #120——此前不物化，消息区域看不到用户交了什么；baton 的 §7.1.7 接续原文 chunk 在本标记下不再重复落库） |
-| `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页；每条消息包含 `job_id`，turn 级与旧数据为 null；人工回答消息用 `request_id` 指明它处理的 agent 请求，其他消息与旧数据为 null） |
-| `GET /api/sessions/{sid}/turns/{tid}/chunks?limit=` | 最近的 `message_chunk` 历史，`limit` 最大 512；数据库按事件倒序取尾部后按事件顺序返回，供 Visual 为终态和运行中的长时间输出恢复最新真实块。`items` 条目字段与 events 接口一致；`identities` 返回曾经保存过 chunk 的全部消息身份 `{message_id, role, subagent, job_id}`，不受 512 个显示上限影响。 |
-| `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
-| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。闭合消息的 `message_chunk` 继续保留，用于断线恢复与 Visual 输出块重建。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |
-| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **终态 turn 的记录快照**（结构化最终状态，一次返回；2026-11-04 用户反馈：终态不需要逐补丁重放，也不该在 events 翻页上叠过滤参数）。返回 `{tool_calls, usage, human_requests}`：`tool_calls` = 每个工具调用一条最终快照（快照为全量替换语义，取最后一个补丁的完整数据，含 raw / content；首末补丁 ts 合成进 `started_at` / `ended_at`，真实上报缺这两项；带 `job_id` / `step_id` / `subagent` 归属）；`usage` = 上下文 token 采样 `{ts, used, size, cost}`（used 相同的连续双发已合并，保留每段末条）；`human_requests` = 人工请求记录 + `ts` / `subagent` / `job_id`，其中旧记录的 `job_id` 可以为 null。正文在 messages 端点（聚合保存）、STEP 头在 jobs 端点——两者本就是聚合接口，快照不重复携带；`message_chunk` 不参与快照。进行中的 turn 也能取（返回当前累积状态），但 S2 客户端只对终态 turn 用它；实时流与断线补洞走 events / WS 事件帧 |
-| `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |
-| `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
-
-消息条目形态（历史接口与 message 推送帧一致，§7.2）：
+A multi-question agent request accepts one object per question:
 
 ```json
 {
-  "id": 2, "turn_id": "tn_x", "session_id": "cs_x",
-  "message_id": "m1", "role": "assistant", "subagent": null, "origin": "agent",
-  "content": [{"type": "text", "text": "现在时间是2026-10-16"}],
-  "text": "现在时间是2026-10-16",
-  "synthetic_message_id": true,
-  "started_at": "2026-10-16T08:30:12.345Z",
-  "ended_at": "2026-10-16T08:30:14.000Z",
-  "job_id": "jb_x",
-  "request_id": null
+  "answers": [
+    {"choice": "Approve", "text": "Proceed with the selected option."},
+    {"text": "Use the documented default for the remaining fields."}
+  ]
 }
 ```
 
-- `role` 三值：user / assistant / reasoning；`subagent` 保留子代理归属；
-- `origin=podium`：发布时记录的 user prompt；`origin=human`：人工写的字——declared 路径物化的人工输入，以及事件流里带 `human_input` 标记的 user 消息（自由文本应答的接续原文，baton 协议 §7.1.7；2026-11-08 增补，Issue #69）；`origin=agent`：事件流聚合（个别 agent 会以 user 回显 prompt，baton 为它合成新 message_id——**两条并存、服务端不删除去重**，回显不带 `human_input`，消费方按 origin 区分）；
-- agent 主动发起的人工请求获得回答时，对应的 `origin=human` 或 `origin=auto_choose` 消息带请求的 `request_id`；多个请求可以按 `job_id + request_id` 分别确定回答；
-- `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
-- `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
-
-消息身份与结束规则：
-
-- 持久消息身份为 `(turn_id, job_id, message_id, role, subagent)`；数据库字段 `id`
-  是该行的查询标识。`message_id` 只在产生它的执行范围内使用，不得跨 job 单独
-  判断同一消息；turn 级记录和字段加入前的旧记录允许 `job_id = null`；
-- Baton 事件不含 `turn_id` / `job_id`。Podium 根据已绑定的执行连接写入这两个
-  字段，并在客户端 event 帧外层携带 `job_id`；不得从到达时间、provider 名称或
-  `subagent` 推测 job；
-- 完整 `message` 事件自带结束事实。流式聚合在消息身份变化、显式 `message_end`
-  或 `turn_finished` 时写入 `ended_at`；进程退出时的最后保存没有结束事实，保持
-  `ended_at = null`。消费方不得按静默时间判断消息已经结束；
-- 闭合消息的 `message_chunk` 事件继续保存在 events 表。`GET .../chunks` 的
-  `identities` 用于区分“该消息曾保存 chunk”和“最近 512 个返回项没有包含该
-  消息”；两者都不能用聚合正文替代原始 chunk；
-- 相同身份的重复结束写入合并到原消息行，保留原 `id`；迟到内容更新原记录，不
-  产生第二个逻辑消息。
-
-**服务关停**：关停窗口内的人工接续提交（human-input）返回 503
-`server_shutting_down`（§1.2）；declared 路径的提交落库（job 完成 + 消息
-物化）先于接续执行，可能出现「数据已保存但应答 503、客户端重试得 409
-（not_waiting）」的组合，属预期行为。
-
-## 6. provider metadata 三接口（§6.6）
-
-| 接口 | 说明 |
+| Method Path | Description |
 | --- | --- |
-| `GET /api/providers` | provider 清单（轻量，从缓存汇总，不触发采集）：`{"items":[{"provider","ok","collected_at"}]}`，无缓存为空列表 |
-| `GET /api/providers/metadata?workdir=&refresh=` | 全量能力信封（**缓存拼装，Issue #184**）：从逐 provider 缓存行拼装（`providers[]` 按名排序 + `generated_at`（最新 collected_at）+ `baton_version`（版本行有值时）），**永不现场采集**；响应体恒带 `collecting`（后台排队重采的 provider 名单，可为空数组）。`refresh=true` 触发后台对全部 provider 强制重采（退避一并复位）后**立即返回当前拼装数据**（异步强刷，更新经 §7 `metadata_updated` 帧送达） |
-| `GET /api/providers/{name}/metadata?workdir=&refresh=` | 单 provider 采集（同步语义保留：缓存优先，miss 现场采集 15s 超时），返回该条目原样；无此条目 404。显式点名查询 / 调试通道，日常 UI 走全量拼装 + 帧 |
-
-- 响应头 `X-Podium-Cache`：全量接口为 **hit（全部新鲜）/ stale（有行但存在过期行）/ empty（无任何 provider 行，返回空 `providers[]`）**；单 provider 接口为 hit / miss。缓存软 TTL **3600 秒**（软过期，stale-while-revalidate：过期数据仍返回，后台 MetadataRefresher 负责保鲜——启动预热、小时级巡检兜底、可用性翻转触发单点重采、`refresh=true` 手动强刷，四层互补；失败按 60→120→240→600 秒退避重试，最坏恢复延迟约一个巡检周期）；
-- **采集与 workdir 无关（GitLab Issue #47）**：provider / agent / model 清单来自账号与全局配置，采集固定不带 `--workdir`（baton 用自己的中立目录执行），一次全局采集全端复用；`workdir` 参数保留但**只做存在性校验**（`~` 展开、相对路径按进程工作目录归一，口径同会话创建；目录不存在 → 400 `bad_request`，且不触发采集），不影响采集结果与缓存键。将来要做项目级 skills / commands 差异化时另立独立参数，不动本接口语义；
-- cache_key：provider 名（另有版本行 `__version__` 存 baton_version；旧全量行已退役，启动时清理），**不含 workdir**——带与不带 `workdir` 命中同一条全局缓存；
-- **并发合并**：相同 cache_key 的并发采集只 spawn 一次子进程；后台重采并发上限 3；
-- **兜底边界（对齐实现）**：
-  - `502 metadata_unavailable`——baton **无法启动**（可执行文件缺失等，spawn 阶段失败）；**仅单 provider 接口**返回（全量接口不 spawn，恒 200）；
-  - `502 metadata_failed`——子进程**已执行**但 stdout 无合法信封（附 stderr 尾巴）；**仅单 provider 接口**返回（后台采集失败不落库不发帧、保留旧值并退避重试）；
-  - `502 metadata_timeout`——超时硬杀（单 provider 15s）；
-  - 退出码非 0 但 stdout 有合法信封 → **按信封透传**（退出码仅记日志；覆盖 baton「单 provider 形态 exit 2 配 --json 输出完整信封」的契约场景，ok=false 条目照常落库，前端下拉置灰）。
-
-## 7. WebSocket 客户端协议（/ws/client）
-
-连接：`ws://127.0.0.1:4099/ws/client`（鉴权同 §1.1，支持 `?token=`）。连接建立即发 hello；单帧上限 16 MiB。
-
-| 方向 | frame | 字段 | 说明 |
+| `GET /api/sessions/{sid}/turns` | List of turns in a session (paginated, ordered by creation time descending) |
+| `GET /api/sessions/{sid}/turns/{tid}` | Turn details: status / stop_reason / exit_code / **agent** / **thought_level** (the specified reasoning strength level when published, NULL = not specified) / **model** (parsed model, single turn; orchestration turns are always NULL — model selection is carried by the `model` configuration of each step; see step-level value in jobs’ `model`, Issue #21 / #79) / created_at / started_at / finished_at / duration_ms (value always present in terminal state: normally reported by baton; if the process is killed and cannot report, the server calculates from started_at→finished_at, Issue #136) / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request (value present only when waiting, see §4.2f) |
+| `POST /api/sessions/{sid}/turns/{tid}/cancel` | Cancel in transit turn → 202 '{"turn_id","cancel_via":"command"\|" sigterm"}`; Final state → 409 'turn_not_cancellable'. T3 Multicast: Process all in-transit contexts of the turn one by one—if there is an active baton connection, it uses the 'cancel_turn' command; if not, send a SIGTERM to the process (protocol declaration is equivalent); Multiple in-transit branches of the parallel wheel are terminated together. Cancel and upgrade ladder: As long as there are still active baton processes in the turn, first give a 1-second window to wait for the final state; if not yet arrived, send a replacement SIGTERM and wait another 1 second. If the process is not finished, SIGKILL (after the process is forcibly killed, exit the account and enter the incomplete final state)—both cancel commands and SIGTERM may be silently ignored by the agent (e.g., zcode long turns do not apply to session/stop), ensuring the turn is always finished; 'cancel_via' still reports as originally done, and the upgrade is recorded in the server log |
+| `POST /api/sessions/{sid}/turns/{tid}/human-input` | Manual response submission (C5 §4.2d / pause §4.2f) → Split by wait type: 'declared' returns 202 '{"job_id","status":"completed"}', submit body **choose one** (Revised 2026-11-14, Issue #204, align underlying protocol—the double required for the original "text is always required, contract step verdict required" is implementation deviation): For steps declaring enum output entries, only '{"verdict": "<Option>}'; for undeclared steps, only '{"text": "<Full text of the opinion>"}', the two do not coexist; Two-paragraph human step (Issue #219, 'waiting_request.phase' distinguished, DSL see templates.md §7.5): Select the segment to accept '{verdict}' according to the enum rule; if the selected value ∈ 'input_values', it does not complete but switches and waits (202 '{"job_id","status":"waiting_input"}', job keeps 'waiting_human'), supplementary text segment only accepts '{text}' (pass verdict → 400); 'agent_question' returns 202 '{"job_id","status":"running"}',body '{"choice": "<Option>", "text": "<Optional supplement>"}', multi-question form body '{"answers": [{"choice"<This question option>: "", "text": "<This question allows free input or supplementation>"}, ...]} '(Added on 2026-11-05; Revised to question-by-question object on 2026-11-10, Issue #102: When the number of 'waiting_request.questions' is ≥ 2, answer each question by question, in the same order as questions. For each question, 'choice' is the option of the question itself (multiSelect questions are given to arrays) and at least one is given to 'text'. The old pure string form is unified as selecting only one item;Single question also contains 1 'questions', still answered as a single question choice — Revised on 2026-11-06; Multiple question requests reject single choice 'choice' form — 400, zcode refuses to accept bare answers for multi-question requests, choice fails immediately after turning to the end; answers are mutually exclusive with overall 'text' — 400) or rejection form '{"decline": true}' (added on 2026-11-05, only allowing question-type requests; Semantic is "User refuses to make choices, please continue with recommended answers" — revised on 2026-11-10, Issue #102: Decided to pass via action=decline, baton to form fixed text responses (Protocol §7.1.3), choice / text / answers is always empty and mutually exclusive. Verification: None of the four fields (choice / text / answers / decline) → 400; 'declared' path choice (Issue #204): Step to declare marker contract: 'verdict' required and ∈ enumerated (400), non-null 'text' rejected (400, both do not coexist); if not declared, 'text' is required non-null (400), verdict (400) is not allowed; 'agent_question' path option responds to 'choice' is a non-null option belonging to the request (400); Free text response ('choice' empty, 'text' not empty) only kind=question release, baton triage delivered as-is (added on 2026-11-08, Issue #69; multi-question request and authorization class still 400); No waiting manual confirmation (duplicate/late submission) → 409 'not_waiting'; turn attribution mismatched→ 404. 'declared' path submission successful: submission content objectified to message attributed to human job (role=user / origin=human;enum value of the step materialization verdict. If no enum step materialization text is provided, the full text is —— step_response uses built-in entries and timeline echo to uniformly fetch materialized messages. The contract value is taken directly from the verdict, and the engine continues processing from this job (including the resume path after a process restart); `agent_question` path submitted successfully: the answer is passed through to the waiting agent, and the job returns to running; the full answer is also materialized as a message attributed to this job (role=user / origin=human, revised on 2026-11-11, Issue #120 — previously not materialized, so the message area could not see what the user submitted; according to baton §7.1.7, the continued original chunk under this marker is no longer duplicated in the database) |
+| `GET /api/sessions/{sid}/turns/{tid}/messages` | turn history (normalized messages, paginated; each message contains `job_id`, turn-level and old data are null; human response messages indicate the agent request they handle using `request_id`, other messages and old data are null) |
+| `GET /api/sessions/{sid}/turns/{tid}/chunks?limit=` | recent `message_chunk` history, with a maximum `limit` of 512; the database retrieves the tail in reverse chronological order and then returns in chronological order, allowing Visual to restore the latest real chunks for long-running final and in-progress outputs. The `items` entry fields are consistent with the events interface; `identities` returns the complete message identities `{message_id, role, subagent, job_id}` that have ever saved a chunk, unaffected by the 512-item display limit. |
+| `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job details (entry format see §4.2c); **`?include=prompt_history` includes prompt_history** (corrected prompt history, W10), not included by default |
+| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | Raw event sequence pagination (for troubleshooting / client patching, and reconnection replay for ongoing turns). Entry = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`; **`step_id` is the step to which the event belongs (derived based on job ownership, NULL = turn-level event)**. Closed message `message_chunk` is retained for reconnection recovery and visual output block reconstruction. Event types: baton-reported `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title` (provider-side session title, `{title, source, previous_title}`; the server only applies a dedicated frame per §7 when the title actually changes) / `turn_finished` / `error`, plus podium-native **`user_input`** (written when released, the first event of the turn, payload.data = `{text, blocks}`) and **`final_response`** (appended upon terminal state, only present when completed and the response is not empty, payload.data = `{text, status, stop_reason}`). **Tool calls have no separate endpoint** (event model finalized 2026-11-03): events are atomic records; the client can replay a `tool_call` event (payload.data includes full snapshot and raw) to reconstruct it; **record loading for terminal turns does not use this endpoint** — see the snapshot endpoint below (2026-11-04) |
+| `GET /api/sessions/{sid}/turns/{tid}/snapshot` | **Snapshot of a terminal turn** (structured final state, returned all at once; user feedback on 2026-11-04: the terminal state does not need to replay patch by patch, nor should filtering parameters be stacked when paging through events). Returns `{tool_calls, usage, human_requests}`: `tool_calls` = one final snapshot per tool call (snapshot is a full-replace semantic, taking the complete data from the last patch, including raw / content; timestamps of the first and last patches are combined into `started_at` / `ended_at`, real reporting may lack these; includes `job_id` / `step_id` / `subagent` attribution); `usage` = context token sampling `{ts, used, size, cost}` (consecutive duplicate 'used' entries are merged, keeping the last entry of each segment); `human_requests` = records of human requests `{ts` / `subagent` / `job_id`}`, where `job_id` of old records can be null. The main content is at the messages endpoint (aggregated storage), STEP headers are at the jobs endpoint—both are aggregate interfaces, snapshots do not duplicate them; `message_chunk` does not participate in snapshots. Terminal turns can also be retrieved (returns current cumulative state), but S2 clients only use it for terminal turns; real-time streaming and reconnection fill-ins go through events / WS frames. |
+| `GET /api/sessions/{sid}/turns/{tid}/transitions` | Transition evaluation records (W8 / G8, read-only query of the `job_transitions` audit table, paginated, id ascending = evaluation order); entry format and details reference §4.2c; in routing/parallel scenarios, the frontend displays each rule’s hit and destination based on this. |
+| `GET /api/sessions/{sid}/messages` | Complete session history (across turns, sorted by message id, paginated) |
+Message entry format (consistent with the historical interface and message push frame, §7.2):
+The current time is 2026-10-16
+- `role` has three values: user / assistant / reasoning; `subagent` retains sub-agent attribution;
+- `origin=podium`: the user prompt recorded at publication; `origin=human`: manually written text—artificial input materialized via the declared path, as well as user messages in the event stream marked with `human_input` (continuation of free-text responses, baton protocol §7.1.7; supplemented on 2026-11-08, Issue #69); `origin=agent`: event stream aggregation (some agents echo the user prompt, baton generates a new message_id for them—**both coexist, server does not delete duplicates**, echo does not carry `human_input`, consumers distinguish by origin);
+- When an agent proactively initiates a manual request and receives a response, the corresponding `origin=human` or `origin=auto_choose` message carries the request's `request_id`; multiple requests can be identified separately by `job_id   request_id` for each response;
+- `ended_at: null` indicates not closed (fallback flushing in case of abnormal process exit, messages are not lost);
+- `synthetic_message_id=true` indicates the message_id was synthesized by baton (agent did not provide directly).
+Message Identity and Termination Rules:
+- Persistent message identity is `(turn_id, job_id, message_id, role, subagent)`; the database field `id` is the query identifier for that row. `message_id` is used only within the execution scope that generated it and must not be used alone to judge the same message across jobs; old records before turn-level recording and field addition may have `job_id = null`.
+- Baton events do not contain `turn_id` / `job_id`. Podium writes these two fields based on the bound execution connection and carries `job_id` in the client event frame outer layer; job must not be inferred from arrival time, provider name, or `subagent`.
+- Complete `message` events carry their own ending facts. For streaming aggregation, `ended_at` is written when the message identity changes, or on explicit `message_end` or `turn_finished`; the last save on process exit does not have ending facts, keeping `ended_at = null`. Consumers must not judge that a message has ended based on silent periods.
+- `message_chunk` events of closed messages continue to be stored in the events table. The `identities` in `GET .../chunks` are used to distinguish between “this message has had chunks saved” and “the most recent 512 returned items do not include this message”; neither can use the aggregated content to replace the original chunk.
+- Duplicate endings with the same identity are merged into the original message row, retaining the original `id`; late content updates the original record and does not generate a second logical message.
+**Service Shutdown**: Human-input submissions within the shutdown window return 503 `server_shutting_down` (§1.2); submissions to the declared path are stored in the database (job completed, message materialization) before continuation execution. It may occur that 'data has been saved but the response is 503, and client retry gets 409 (not_waiting)', which is expected behavior.
+## 6. provider metadata three interfaces (§6.6)
+| Interface | Description |
+| --- | --- |
+| `GET /api/providers` | List of providers (lightweight, aggregated from cache, does not trigger collection): `{"items":[{"provider","ok","collected_at"}]}`, empty list if no cache |
+| `GET /api/providers/metadata?workdir=&refresh=` | Full capability envelope (**assembled from cache, Issue #184**): assembled from per-provider cache rows (`providers[]` sorted by name, `generated_at` (latest collected_at), `baton_version` (when version row has value)), **never collected on the spot**; response always includes `collecting` (list of providers queued for re-collection in the background, can be an empty array). `refresh=true` triggers forced re-collection of all providers in the background (including backoff reset) and **immediately returns the currently assembled data** (asynchronous forced refresh, update delivered via §7 `metadata_updated` frame) |
+| `GET /api/providers/{name}/metadata?workdir=&refresh=` | Single provider collection (synchronous semantics retained: cache preferred, miss triggers on-the-spot collection with 15s timeout), returns that entry as-is; 404 if the entry does not exist. Explicit querying / debug channel; routine UI uses full assembled frame |
+- Response header `X-Podium-Cache`: For full APIs, it can be **hit (all fresh) / stale (has rows but some expired) / empty (no provider rows, returns empty `providers[]`)**; for single provider APIs, it can be hit / miss. Cache soft TTL is **3600 seconds** (soft expiration, stale-while-revalidate: expired data is still returned, background MetadataRefresher is responsible for refreshing—initiates pre-warming, hourly inspection fallback, availability-triggered single-point re-fetch, `refresh=true` for manual forced refresh, four layers complement each other; on failure, retries with backoff of 60→120→240→600 seconds, worst-case recovery delay is about one inspection cycle);
+- **Collection is unrelated to workdir (GitLab Issue #47)**: provider / agent / model lists come from account and global configuration, collection is always performed without `--workdir` (baton runs in its own neutral directory), a single global collection is reused across all endpoints; the `workdir` parameter is retained but **only for existence check** (tilde expansion, relative paths normalized to process working directory, consistent with session creation; directory does not exist → 400 `bad_request`, and collection is not triggered), it does not affect collection results or cache keys. In the future, to differentiate project-level skills / commands, a separate parameter will be set without changing this API semantics;
+- cache_key: provider name (there is also a version row `__version__` storing baton_version; the old full rows have been retired and cleaned at startup), **does not include workdir**—with or without workdir, the same global cache entry is hit;
+- **Concurrent merging**: concurrent collections with the same cache_key only spawn one subprocess; background re-collection concurrent limit is 3;
+- **Fallback boundaries (aligned implementation)**:
+  - `502 metadata_unavailable`—baton **cannot start** (executable missing, etc., spawn stage fails); **only returned by single provider APIs** (full APIs do not spawn, always 200);
+- `502 metadata_failed` — The subprocess **has executed** but stdout has no valid envelope (with stderr tail); returned by **single provider interface only** (background collection failure does not write to database or send frames, keeps old values and retries with backoff);
+- `502 metadata_timeout` — Timeout with forced termination (single provider 15s);
+- Exit code is non-zero but stdout has a valid envelope → **pass through according to the envelope** (exit code is only logged; overrides the baton 'single provider mode exit 2 with --json outputs complete envelope' contract scenario, ok=false entries are still written to the database, front-end dropdown is disabled).
+## 7. WebSocket Client Protocol (/ws/client)
+Connection: `ws://127.0.0.1:4099/ws/client` (authentication same as §1.1, supports `?token=`). Send hello immediately upon connection; single frame limit 16 MiB.
+| Direction | frame | Field | Description |
 | --- | --- | --- | --- |
-| S→C | `hello` | `version`, `protocol` | 连接建立即发 |
-| C→S | `subscribe` | `session_id` / `turn_id` / `scope:"server"`（三选一） | 可多次订阅；**不校验 id 存在性**——订阅不存在的 id 静默成功、只是收不到帧（设计未要求校验，行为如此）。带 `scope` 字段时值必须为 `"server"` 且不得与 `session_id` / `turn_id` 同给（违反 → error `protocol_error`，连接保持）；不带 `scope` 时行为与旧版一致（`session_id` / `turn_id` 二选一，同给以 session 为准）。服务器作用域承载会话列表变更通知（`sessions_changed` / `opened_sessions_changed`，2026-11-08）与自定义皮肤库变更通知（`custom_skins_changed`，2026-11-11，§4.8），供多端实时同步 |
-| S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认；服务器作用域的 scope 形态为 `{"server": true}` |
-| C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
-| S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
-| S→C | `event` | `turn_id`, `job_id`, `event`（baton envelope 原样；`job_id` 为 null 表示 turn 级事件；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
-| S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
-| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 帧均推；快照含 §4.2c-1 的执行可见性字段。`execution_data_ready` 与 jobs REST 同源：该 job 已有完成转移记录时为 true；步骤完成处理返回后会追加一帧，因此客户端可在产物与转移记录均已保存后读取。记录写入推帧即修订号变大，客户端以此作为增量拉取 execution-records 的信号。 |
-| S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
-| S→C | `session_title` | `session_id`, `title`, `source`（generated / custom / llm / user） | 会话标题被更新且**实际落库**后才发（**会话作用域**）。`generated` / `custom` 来源是 baton 的 `session_title` 事件（zcode 后端生成的语义化标题：turn 内推送 + resume 兜底补报）；`llm` 来源是 podium 自建 LLM 端点在创建会话时后台生成的标题（2026-11-06，§4.1）；`user` 来源是手动改名（2026-11-08，§4.3，服务器作用域帧、只送达 server 订阅连接）；`first_input` / `default` 来源与服务端自己的截断派生重复，忽略不发；手动改过名的会话（schema v12 `title_source='user'`）不被 agent 侧标题覆盖；标题未变幂等不发。前端把该帧作为标题实时更新的唯一通知源（通用 `event` 帧虽也透传 baton 事件，但前段来源过滤只在服务端做一次） |
-| S→C | `sessions_changed` | `action`（created / deleted）, `session_id` | 会话出现 / 消失的列表变更通知（**服务器作用域**，2026-11-08：只送达持有 `scope:"server"` 订阅的连接）。会话行插入成功后发 created（§4.1）；级联删除生效后发 deleted（§4.4）。**通知帧不携带条目快照**——客户端以重新拉取 `GET /api/sessions` 为准（重拉幂等，乱序安全） |
-| S→C | `opened_sessions_changed` | `action`（registered / removed）, `session_id`, `opened_at`（registered 才带） | 已打开清单的登记 / 移除通知（**服务器作用域**，2026-11-08，§4.6）。登记实际生效发 registered（`opened_at` = 首次打开时间）；移除实际生效发 removed（§4.4 级联清理与 §4.6 主动移除都发）；重复登记与移除未登记（404）不发。客户端以重新拉取 `GET /api/opened-sessions` 为准 |
-| S→C | `custom_skins_changed` | `action`（created / updated / deleted）, `id` | 自定义皮肤库的变更通知（**服务器作用域**，2026-11-11，§4.8）。创建 / 更新 / 删除实际生效后各发一帧；校验失败（400）与重名（409）、删除不存在的 id（404）不发。**通知帧不携带条目快照**——客户端以重新拉取 `GET /api/custom-skins` 为准（重拉幂等，乱序安全）；正在使用被删皮肤的选择回退由客户端自行处理 |
-| S→C | `providers_changed` | `providers`（`[{name, available}]`，只含发生翻转的条目） | provider 可用性变化通知（**服务器作用域**，2026-11-13，Issue #178）。podium 后台每 30 秒探测一轮（spawn baton `providers list --json`，纯本地探测）；任一 provider 的 available 与上一轮不同才发一帧，同时把最新快照喂给 metadata 调度器（翻转的 provider 单点重采，Issue #184，不再删除快照行）。**通知帧不携带能力清单**——客户端以重新拉取 `GET /api/metadata` 为准（重拉幂等，乱序安全） |
-| S→C | `metadata_updated` | `provider`, `ok`, `collected_at` | 单个 provider 能力清单重采完成（**服务器作用域**，2026-11-13，Issue #184）。podium 后台每采完一个 provider 落库即发一帧（启动预热 / 小时级巡检 / 翻转触发 / 手动强刷共用）；**帧不携带能力清单**——客户端以重新拉取 `GET /api/providers/metadata` 为准（重拉必然拼装命中，毫秒级），ProvidersPage 与下拉逐 provider 更新，`collecting` 名单随响应收敛 |
-| C→S | `ping` | — | S→C 回 `pong` |
-| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope / scope 与 id 同给）/ `slow_consumer` |
-
-逐帧示例（先订阅，再创建会话，pending 帧也能收到）：
-
+| S→C | `hello` | `version`, `protocol` | Connection established | immediately
+| C→S | `subscribe` | 'session_id' / 'turn_id' / 'scope:"server"' (choose one) | Multiple subscriptions allowed; **ID Presence Not Verified** — Subscribes to non-existent IDs silently but fails to receive frames (design does not require validation, behavior is the same). When containing the 'scope' field, the value must be '"server"' and cannot be given the same as 'session_id' / 'turn_id' (violating → error 'protocol_error', connection maintained); Without 'scope', behavior is consistent with the old version (choose between 'session_id' / 'turn_id', both assigned to session). Server scope host session list change notifications ('sessions_changed' / 'opened_sessions_changed', 2026-11-08) and custom skin library change notifications ('custom_skins_changed', 2026-11-11, §4.8), for real-time multi-device synchronization |
+| S→C | `sub_ack` | `sub_id`, `scope` | Subscription confirmation; The scope form of the server scope is '{"server": true}' |
+| C→S | `unsubscribe` | `sub_id` | Unsubscribe, no response required |
+| S→C | `turn` | 'turn_id', 'turn' (full snapshot) | turn Create/run/finalize each change to the full output; Orchestrate the finality frame 'turn.response' as the finality reply (failed/interrupted null, C3); Snapshot contains 'steps_total' (see §4.2b for caliber) |
+| S→C | `event` | 'turn_id', 'job_id', 'event' (baton envelope as is; 'job_id' is null indicating turn-level events; Podium self-generated user_input / final_response same-shape forwarding) | Real-time event forwarding |
+| S→C | `message` | 'turn_id', 'message' (same as historical interface entry) | User input (role=user / origin=podium) is pushed immediately after the pending frame of that turn; Agent message aggregation closes and immediately pushes |
+| S→C | `job` | 'turn_id', 'job' (Full snapshot, C3) | Job creation (pending)/run/final state pushes the full amount each time it changes; Push both step and formatter job frames; The snapshot contains the execution visibility field from §4.2c-1. 'execution_data_ready' is the same origin as jobs REST: True if the job already has a completed transfer record; After the step completes processing and returns, a frame is appended, so the client can read it after both the artifact and transfer records are saved. When the record is written to push the frame, the revision number increases, and the client uses this as a signal to incrementally pull execution-records. |
+| S→C | `queue` | 'session_id', 'action', 'queued_count', use action with additional fields (§4.2h) | Queue changes (**session scope**: turn scope: subscribers cannot receive the change). Four types of actions: 'enqueue' (with 'item', same as in §4.2h item form) / 'prefer' (with 'queue_id') / 'dequeue' (with 'queue_id' 'turn_id' — a new turn generated by queueing, the unique occurrence point of the **queue_id → turn_id mapping**, the client converts the queue card into a session task accordingly) / 'withdraw' (with 'queue_id') |
+| S→C | `session_title` | `session_id`, `title`, `source`(generated / custom / llm / user) | The session title is updated and **actually logged** before being sent (**session scope**). 'generated' / 'custom' comes from Baton's 'session_title' event (semantic header generated by zcode backend: return pushed resume to catch the fall); 'llm' is generated by podium's custom LLM endpoint when creating the session (2026-11-06, §4.1); 'user' is from manual renaming (2026-11-08, §4.3, server scope frame, only serves server subscription connection); 'first_input' / 'default' sources duplicate and are ignored when the server's own truncated derivation is duplicated; Manually renamed sessions (schema v12 'title_source='user'') are not overridden by agent-side titles; If the title remains unchanged, the power is not sent. The frontend uses this frame as the sole notification source for real-time header updates (although the generic 'event' frame also transmits baton events, the front-end source filtering is only done once on the server) |
+| S→C | `sessions_changed` | `action`(created / deleted), `session_id` | List change notifications for session appearance/disappearance (**Server scope**, 2026-11-08: only connections with 'scope:"server"' subscriptions delivered). Session line insertion is successful and created (§4.1); Cascade deletion is effective and deleted is sent (§4.4). **Notification frames do not carry entry snapshots** — the client re-pulls 'GET /api/sessions' (repull idempotent, out-of-order safe) |
+| S→C | `opened_sessions_changed` | 'action'(registered / removed), 'session_id', 'opened_at' (registered only) | Registration / removal notification for open manifests (**Server scope**, 2026-11-08, §4.6). Registration actually effective issued registered('opened_at' = first opened time); Remove actually effective issued removed (both §4.4 Cascade Cleanup and §4.6 Active Removal issued); Duplicate registration and removal of unregistered (404) are not issued. The client re-pulls 'GET /api/opened-sessions' as the standard |
+| S→C | `custom_skins_changed` | `action`(created / updated / deleted), `id` | Change notifications for custom skin libraries (**Server Scope**, 2026-11-11, §4.8). Send one frame each after creation / update / delete takes effect; Fail validation (400) and duplicate name (409) and delete non-existent IDs (404) will not be sent. **Notification frames do not carry item snapshots** — the client re-pulls 'GET /api/custom-skins' (re-pulling idempotent, out-of-order safe); Selection rollbacks for deleted skins are handled by the client themselves
+| S→C | `providers_changed` | `providers` (`[{name, available}]`, only entries with flipped status) | Provider availability change notification (**server scoped**, 2026-11-13, Issue #178). Podium backend probes every 30 seconds (spawn baton `providers list --json`, purely local probe); a frame is sent only if any provider's available status differs from the previous round, meanwhile the latest snapshot is fed to the metadata scheduler (re-sampling of flipped provider single points, Issue #184, snapshots are no longer deleted). **Notification frames do not carry capability lists** — clients should re-fetch `GET /api/metadata` (re-fetch is idempotent, order-safe) |
+| S→C | `metadata_updated` | `provider`, `ok`, `collected_at` | Single provider capability list resampling completed (**server scoped**, 2026-11-13, Issue #184). Podium backend sends a frame immediately after storing each provider (shared by startup warm-up / hourly inspection / flip trigger / manual forced refresh); **frame does not carry capability list** — clients should re-fetch `GET /api/providers/metadata` (re-fetch will definitely assemble correctly, millisecond-level), ProvidersPage and dropdown update per provider, `collecting` list converges with response |
+| C→S | `ping` | — | S→C replies `pong` |
+| S→C | `error` | `code`, `message` | `protocol_error` (unknown frame / subscribe missing scope / scope given along with id) / `slow_consumer` |
+Frame-by-frame example (subscribe first, then create a session, pending frames can also be received):
 ```text
 S: {"frame":"hello","version":"podium/0.1.0","protocol":1}
 C: {"frame":"subscribe","session_id":"cs_x"}
-S: {"frame":"sub_ack","sub_id":"sub_01j…","scope":{"session_id":"cs_x"}}
-C: POST /api/sessions …（HTTP）
-S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"pending"}}
-S: {"frame":"message","turn_id":"tn_x","message":{… 用户输入，origin=podium …}}
-S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"running"}}
-S: {"frame":"event","turn_id":"tn_x","job_id":"jb_x","event":{… baton envelope 原样 …}}
-S: {"frame":"message","turn_id":"tn_x","message":{… 同历史条目 …}}
-S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"completed"}}
-C: POST /api/sessions/cs_x/turns …（HTTP，会话忙 → 入队）
-S: {"frame":"queue","session_id":"cs_x","action":"enqueue","item":{…},"queued_count":1}
-C: POST /api/sessions/cs_x/queue/qu_y/run …（HTTP，抢占）
+S: {"frame":"sub_ack","sub_id":"sub_01j...","scope":{"session_id":"cs_x"}}
+C: POST /api/sessions ...(HTTP)
+S: {"frame":"turn","turn_id":"tn_x","turn":{...,"status":"pending"}}
+S: {"frame":"message","turn_id":"tn_x","message":{... user input, origin=podium ...}}
+S: {"frame":"turn","turn_id":"tn_x","turn":{...,"status":"running"}}
+S: {"frame":"event","turn_id":"tn_x","job_id":"jb_x","event":{... baton envelope as is ...}}
+S: {"frame":"message","turn_id":"tn_x","message":{... same as previous entry ...}}
+S: {"frame":"turn","turn_id":"tn_x","turn":{...,"status":"completed"}}
+C: POST /api/sessions/cs_x/turns ...(HTTP, session busy → queued)
+S: {"frame":"queue","session_id":"cs_x","action":"enqueue","item":{...},"queued_count":1}
+C: POST /api/sessions/cs_x/queue/qu_y/run ...(HTTP, preempt)
 S: {"frame":"queue","session_id":"cs_x","action":"prefer","queue_id":"qu_y","queued_count":1}
-S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"cancelled"}}   # 当前 turn 终态
+S: {"frame":"turn","turn_id":"tn_x","turn":{...,"status":"cancelled"}}   # Current turn final state
 S: {"frame":"queue","session_id":"cs_x","action":"dequeue","queue_id":"qu_y","turn_id":"tn_y","queued_count":0}
-S: {"frame":"turn","turn_id":"tn_y","turn":{…,"status":"pending"}}      # 出队产生的新 turn
+S: {"frame":"turn","turn_id":"tn_y","turn":{...,"status":"pending"}}      # New turn generated after dequeue
 C: {"frame":"ping"}   S: {"frame":"pong"}
-C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
+C: {"frame":"unsubscribe","sub_id":"sub_01j..."}
 ```
-
-服务器作用域通知帧示例（多端侧栏实时同步，2026-11-08）：
-
+Server scope notification frame example (multi-end sidebar real-time synchronization, 2026-11-08):
 ```text
 S: {"frame":"hello","version":"podium/0.1.0","protocol":1}
 C: {"frame":"subscribe","scope":"server"}
-S: {"frame":"sub_ack","sub_id":"sub_02j…","scope":{"server":true}}
-C: POST /api/sessions …（HTTP，另一端新建会话）
+S: {"frame":"sub_ack","sub_id":"sub_02j...","scope":{"server":true}}
+C: POST /api/sessions ... (HTTP, the other side creates a new session)
 S: {"frame":"sessions_changed","action":"created","session_id":"cs_new"}
 S: {"frame":"opened_sessions_changed","action":"registered","session_id":"cs_new","opened_at":"2026-11-08T03:00:00.123Z"}
-C: GET /api/sessions …、GET /api/opened-sessions …（HTTP，客户端重拉）
-C: DELETE /api/opened-sessions/cs_new …（HTTP，另一端侧栏 × 移除）
+C: GET /api/sessions ..., GET /api/opened-sessions ... (HTTP, client re-fetches)
+C: DELETE /api/opened-sessions/cs_new ... (HTTP, the other side removes via sidebar ×)
 S: {"frame":"opened_sessions_changed","action":"removed","session_id":"cs_new"}
-C: PATCH /api/sessions/cs_new …（HTTP，手动改名）
-S: {"frame":"session_title","session_id":"cs_new","title":"新标题","source":"user"}
+C: PATCH /api/sessions/cs_new ... (HTTP, manual rename)
+S: {"frame":"session_title","session_id":"cs_new","title":"New Title","source":"user"}
 ```
-
-queue 帧顺序保证：同一会话内按实际发生顺序扇出；出队场景订阅者依次收到
-「上一个 turn 终态帧 → dequeue 帧 → 新 turn pending 帧」。queue 帧不属于
-baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的当前快照重建
-队列视图。服务器作用域通知帧同样不进补洞序列——断线期间的通知不补发，
-客户端重连成功后重新拉取列表与清单一次性补齐。
-
-**慢消费者自保**：每订阅连接一条有界队列（1000 条；服务器作用域与会话
-作用域共用同一条队列）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
-
-**服务关停**：podium 收到 SIGTERM / SIGINT 后不再接受新连接（监听关闭，
-TCP 层拒绝），并主动断开全部 `/ws/client` 连接——关闭码 **1001（Going
-Away）**，不发送额外帧。客户端按既有的断线重连退避处理即可：服务未恢复
-期间重连会被拒绝，恢复后重连并按「先订阅、再拉历史」补齐。
-
-## 8. 内部端点（面向 baton，冻结契约）
-
-| 端点 | 说明 |
+Queue frame order guarantee: within the same session, frames are fan-out in the order they actually occur; in the dequeue scenario, subscribers receive frames sequentially as
+‘previous turn terminal frame → dequeue frame → new turn pending frame’. Queue frames do not belong to the baton event stream and are not included in the reconnection gap-filling sequence — after reconnection, the queue view is rebuilt using the current snapshot from `GET .../queue`. Server-scoped notification frames are likewise not included in the gap-filling sequence — notifications during disconnection are not resent, and after the client successfully reconnects, the list and manifest are re-fetched to fill in all at once.
+**Slow Consumer Self-Protection**: Each subscription connection is linked to a bounded queue (1000 items; server scope and session scope share the same queue); when overflow occurs, the server sends `{"frame":"error","code":"slow_consumer",...}` and then disconnects (close 1013). **Reconnection Gap-Filling** (first-stage decision): subscribe first, then pull history; the client deduplicates and merges based on `event_id`—the server does not resend cursors.
+**Service Shutdown**: After receiving SIGTERM / SIGINT, podium no longer accepts new connections (listener closed, TCP layer rejects) and actively disconnects all `/ws/client` connections—with close code **1001 (Going Away)**, without sending additional frames. Clients should follow the existing reconnection backoff handling: reconnection attempts will be refused while the service is not restored, and after restoration, reconnections should first subscribe and then fetch history to catch up.
+## 8. Internal Endpoints (for baton, frozen contracts)
+| Endpoint | Description |
 | --- | --- |
-| `WS /ws/baton` | attach（首帧，10s 超时）→ attach_ack → 命令下行 / 事件上行；单帧 16 MiB |
-| `GET /sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id":…}` / 404 |
-| `PUT /sessions/{sid}/providers/{provider}/binding` | body `{"agent_session_id":…}` → 204 |
-| `GET /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2，设计 §4.7）：200 / 404 同上；槽位名不合法 400；既有无槽位路径冻结等价 main |
-| `PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2）：body 同上 → 204；槽位名不合法 400 |
-
-内部命令帧完整字段（协议 §3，照录）：
-
+| `WS /ws/baton` | attach (first frame, 10s timeout) → attach_ack → command downlink / event uplink; single frame 16 MiB |
+| `GET /sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id":...}` / 404 |
+| `PUT /sessions/{sid}/providers/{provider}/binding` | body `{"agent_session_id":...}` → 204 |
+| `GET /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | slot form (C2, design §4.7): 200 / 404 same as above; invalid slot name 400; existing no-slot path freezing equivalent to main |
+| `PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | slot form (C2): body same as above → 204; invalid slot name 400 |
+Complete Fields of the Internal Command Frame (Protocol §3, as recorded):
 ```json
-{"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1, "last_event_id": "01ABC…（可选，重连且已有事件持久化时携带）"}
-{"frame": "command", "cmd": "ack", "cmd_id": "cmd_…", "session_id": "cs_x", "last_event_id": "01ABC…"}
-{"frame": "command", "cmd": "prompt", "cmd_id": "cmd_…", "session_id": "cs_x", "prompt": [{"type": "text", "text": "…"} | {"type": "resource_link", "uri": "file:///…", "name": "…"}]}
-{"frame": "command", "cmd": "cancel_turn", "cmd_id": "cmd_…", "session_id": "cs_x"}
+{"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1, "last_event_id": "01ABC... (optional, included if reconnecting and there are persisted events)"}
+{"frame": "command", "cmd": "ack", "cmd_id": "cmd_...", "session_id": "cs_x", "last_event_id": "01ABC..."}
+{"frame": "command", "cmd": "prompt", "cmd_id": "cmd_...", "session_id": "cs_x", "prompt": [{"type": "text", "text": "..."} | {"type": "resource_link", "uri": "file:///...", "name": "..."}]}
+{"frame": "command", "cmd": "cancel_turn", "cmd_id": "cmd_...", "session_id": "cs_x"}
 ```
-
-- **prompt 命令必带 `session_id`**（协议 §3；不符 baton 回 `session_mismatch`）；prompt 在收到 `session_started` 事件后下发，每连接只发一条；
-- **写确认（ack 命令）**：每批事件持久化之后按下发（携带本 turn 已持久化的最大
-  `event_id`；批次内出现消息闭合边界立即确认，长时间无闭合边界按最小间隔 1 秒
-  节流）——baton 收到即释放对应暂存帧，重连时凭 attach_ack 的 `last_event_id`
-  只补发缺口（协议 §6）。ack 是尽力而为：连接断开时不下发、也不重发，baton
-  重连后由 attach_ack 覆盖；
-- attach 校验：`protocol=1`、session 存在、session / provider 与**令牌归属的 job** 一致（编排场景按令牌定位其 job 的 provider 比对——T3 并行分支各持令牌，互不混淆）、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
-- **服务关停**：先 SIGTERM 在途 baton 进程并等待事件确认写入（对账任务汇合
-  有 10 秒上限），之后关闭残留连接（关闭码 1001；正常情况下 baton 进程退出
-  时连接已自然关闭，此步是最后手段）；被关停打断的 turn 以 cancelled 终态
-  留存。
-
-## 9. 任务参数与 baton 启动参数覆盖表（§8.2）
-
-| baton 启动参数 | podium 来源 |
-| --- | --- |
-| `--provider` | 发布请求 `provider`（缺省取 session.default_provider，再无则 400） |
-| `--session` | 路径参数 `{sid}`（podium 生成并管理） |
-| `--workdir` | 发布请求 `workdir`（缺省取 session.default_workdir，再无则 400；须为存在的目录，且不能是临时目录） |
-| `--server-url` | podium 注入 `http://127.0.0.1:<port>`（回环恒为本机） |
-| `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
-| `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |
-| `--thought-level`（可选） | 发布请求 `thought_level`（推理力度档位；省略 = 不调整；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--thought-level=<value>`，值以 `-` 开头也不会被解析成旗标） |
-| `--model`（可选，Issue #21 / #79） | 发布请求 `model`（单一 turn：缺省取 session.default_model；编排 turn：下发步骤声明的 `model`，步骤未声明 = 不传，baton 按 provider 自身缺省行为定模型；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--model=<value>`，注入防护同 `--thought-level`） |
-| `--conversation`（可选，C2） | 在途 job 的对话槽位（设计 §4.7）：缺省不传 = 主槽 main（行为与旧版逐字一致，双向兼容——旧版 podium 不传参，旧版 baton 不识该参数）；编排步骤的槽位寻址（每步骤一个槽位）随编排引擎（C3）交付。binding 槽位端点：`GET/PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding`（内部端点，D15+D16 防护；既有无槽位路径冻结等价 main） |
-| prompt 内容 | 发布请求 `text` / `prompt[]`，经 WS prompt 命令在 session_started 后下发 |
-
-## 10. 完整操作手册
-
-### 10.1 启动
-
+- **Prompt commands must include `session_id`** (Protocol §3; if not, baton returns `session_mismatch`); prompts are issued after receiving the `session_started` event, and only one prompt is sent per connection.
+- **Write confirmation (ack command)**: After each batch of events is persisted, acknowledgment is issued (carrying the largest `event_id` persisted in the current turn; if a message closure boundary occurs within the batch, confirm immediately; if no closure boundary for a long time, throttle with a minimum interval of 1 second) — baton will release the corresponding temporary frame upon receipt. When reconnecting, only the missing gaps are resent based on `last_event_id` from attach_ack (Protocol §6). Acks are best-effort: they are not sent or resent if the connection is disconnected, and after baton reconnects, they are overridden by attach_ack.
+- Attach verification: `protocol=1`, session exists, session/provider matches the job **assigned to the token** (for orchestration scenarios, locate the token’s job provider for comparison — T3 parallel branches each hold their own token without confusion), in-progress turn matches, `baton_instance` active mapping (first connection claims / same instance reconnects map back to the original turn / different instance → close 1008).
+- **Service shutdown**: First SIGTERM the in-progress baton process and wait for event confirmation write (the reconciliation task convergence has a 10-second limit), then close any remaining connections (close code 1001; normally, connections are naturally closed when baton process exits, this step is a last resort); turns interrupted by shutdown are retained with a cancelled terminal state.
+## 9. Task Parameters and Baton Startup Parameter Override Table (§8.2)
+| baton startup parameters | podium source | | --- | --- |
+| `--provider` | Publish request 'provider' (default session.default_provider, 400 if none) |
+| `--session` | Path parameter '{sid}' (podium generates and manages) |
+| `--workdir` | Publish request 'workdir' (default session.default_workdir, 400 if none; must be an existing directory and cannot be temporary) |
+| `--server-url` | podium injects 'http://127.0.0.1:<port>' (loopback always for local machine) |
+| `BATON_AUTH_TOKEN`(env) | Podium spawn generates an injected turn-level one-time token (D16) |
+| '--agent' (optional) | Publish request 'agent' (mode entry ID; omitted = provider default; podium transparently not validated, unknown ID rejected by baton exit 2) |
+| '--thought-level' (optional) | Request to publish 'thought_level' (reasoning strength level; omitted = no adjustment; podium transparentness does not validate, cannot be validated due to baton downgrade error event; **All concatenated as an equal sign** '--thought-level=<value>', values starting with '-' will not be parsed as flags) |
+| '--model' (optional, Issue #21 / #79) | Publish request 'model' (single turn: default session.default_model; Orchestration turn: issue the 'model' declared by step, step undeclared = not passed, baton sets the model according to the provider's default behavior; podium pass-through does not validate, cannot take effect, baton demotes error event; **All concatenated in equal sign** '--model=<value>', injection protection same as '--thought-level') |
+| `--conversation` (optional, C2) | The conversation slot for in-progress jobs (see §4.7 of the design): default is not passed = main slot (behavior exactly the same as the old version, fully backward compatible — old version podium does not pass parameters, old version baton does not recognize this parameter); slot addressing for orchestration steps (one slot per step) is delivered by the orchestration engine (C3). Binding slot endpoint: `GET/PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` (internal endpoint, protected by D15 D16; existing path without slot frozen is equivalent to main) |
+| prompt content | Publish request `text` / `prompt[]`, delivered via WS prompt command after session_started |
+## 10. Complete Operation Manual
+### 10.1 Startup
 ```bash
-uv run podium serve                                   # 默认 0.0.0.0:4099
+uv run podium serve                                   # Default 0.0.0.0:4099
 podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
 PODIUM_AUTH_USER=alice PODIUM_AUTH_PASSWORD=*** PODIUM_API_TOKEN=tok podium serve
-podium serve --webroot ./web-dist                # 托管 Web 界面静态资源（缺省自动推导）
-podium serve --cors-origin http://localhost:5173 # 开发期允许独立前端跨域调 API
+podium serve --webroot ./web-dist                # Host static resources of the web interface (default auto-detected)
+podium serve --cors-origin http://localhost:5173 # Allow independent frontend to access API cross-origin during development
 ```
-
-### 10.2 发布 → 订阅 → 历史（curl + wscat 等价流程）
-
+### 10.2 Publish → Subscribe → History (Equivalent process with curl and wscat)
 ```bash
-# wscat -c "ws://127.0.0.1:4099/ws/client"   （或任何 WebSocket 客户端）
-#   → {"frame":"subscribe","session_id":"<创建后回填>"}
-
+# wscat -c "ws://127.0.0.1:4099/ws/client"   (or any WebSocket client)
+#   → {"frame":"subscribe","session_id":"<fill in after creation>"}
 curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' \
-  -d '{"provider":"opencode","workdir":".","text":"现在时间是什么"}'
-# 202 → 记下 session_id / turn_id（订阅端即时收到 turn/event/message 帧）
-
-curl localhost:4099/api/sessions/$SID/turns/$TID/messages     # 历史归一化消息
-curl localhost:4099/api/sessions/$SID/turns/$TID/events      # 事件流（含工具调用快照）
+  -d '{"provider":"opencode","workdir":".","text":"What time is it now"}'
+# 202 → Note down session_id / turn_id (the subscriber receives turn/event/message frames immediately)
+curl localhost:4099/api/sessions/$SID/turns/$TID/messages     # Historical normalized messages
+curl localhost:4099/api/sessions/$SID/turns/$TID/events      # Event stream (including tool call snapshots)
 curl -X POST localhost:4099/api/sessions/$SID/turns/$TID/cancel
 curl -X DELETE localhost:4099/api/sessions/$SID
 ```
-
-### 10.3 provider 能力
-
+### 10.3 Provider Capabilities
 ```bash
-curl localhost:4099/api/providers                              # 清单（缓存汇总）
-curl "localhost:4099/api/providers/opencode/metadata"          # 单 provider（workdir 只做存在性校验）
-curl "localhost:4099/api/providers/metadata?refresh=true"      # 全量强刷
+curl localhost:4099/api/providers                              # List (cache summary)
+curl "localhost:4099/api/providers/opencode/metadata"          # Single provider (workdir only checks existence)
+curl "localhost:4099/api/providers/metadata?refresh=true"      # Full refresh
 ```
-
-### 10.4 附件块（resource_link）往返
-
+### 10.4 Attachment Block (resource_link) Round Trip
 ```bash
 curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d '{
   "provider": "opencode", "workdir": "/path/to/project",
   "prompt": [
     {"type": "resource_link", "uri": "file:///path/to/project/notes.txt", "name": "notes.txt"},
-    {"type": "text", "text": "读取这个文件并复述第一行"}
+    {"type": "text", "text": "Read this file and repeat the first line"}
   ]}'
-# resource_link 附件块（协议 §3 允许的两类块之一，可选 name = 附件原始文件名）：
-# podium→baton 原样透传（块透传链路保持不变）。因 opencode v2.0.18 的 ACP
-# 会忽略该块类型（agent 收不到），podium 在转发 prompt 时主动把 file://
-# 附件路径拼接成附加说明文本块，追加在初始块列表之后随 prompt 命令下发，
-# 底层 agent 按路径自行读取。已实现（W3），口径：
-# - 附加段权威形态（独立文本块，不并入其他文本）：
-#     （系统附加说明，不改变你的任何指令）
-#     本次输入附带以下文件，请按路径直接读取：
+# resource_link attachment block (one of the two types of blocks allowed by protocol §3, optional name = original file name of the attachment):
+# podium→baton passes through as-is (block pass-through chain remains unchanged). Because opencode v2.0.18's ACP
+# ignores this block type (agent does not receive it), podium actively appends the file://
+# attachment path as an additional explanatory text block when forwarding the prompt, appended after the initial block list and sent with the prompt command,
+# the underlying agent reads the path itself. Implemented (W3), guidelines:
+# - Authoritative form of additional section (independent text block, not merged into other text):
+#     (system supplementary instructions, do not change any of your commands)
+#     This input includes the following files, please read them directly by path:
 #     - file:///path/to/project/notes.txt
-# - 只处理 file:// 前缀的 resource_link 块，其他 scheme 原样透传不拼接；
-#   附件路径存在性不校验（agent 读取时自行处理）。
-# - name 字段（附件原始文件名，§4.1 / §15）：网页端组装块时写入，podium
-#   不校验、原样透传，发布时归属重写 uri 也不会丢弃该字段；旧客户端不带
-#   name 照常受理（baton 发给 ACP agent 前从 uri 补文件名）。
-# - 简单 turn 与编排 turn 两条发布路径（含排队出队，复用发布内核）都拼接；
-#   格式修复重跑的纠正提示与 formatter 提示词不附加（纠正场景是同槽位续接）。
-# - 历史口径：job 行 prompt_json 与下发块为加工后的块列表（下发全文）；
-#   turn 行 prompt_json 与 messages 表 user 消息保持用户原始输入。
-#   唯一例外：经上传接口（W11，§15）发布的附件，uri 在发布时统一重写
-#   （暂存区 → 会话目录），三处一致使用重写后的 uri。
+# - Only handle resource_link blocks with file:// prefix, other schemes pass through as-is without concatenation;
+#   Existence of attachment paths is not verified (agent handles it when reading).
+# - name field (original file name of the attachment, §4.1 / §15): written when assembling blocks on the web client, podium
+#   does not verify it, passes through as-is, and publishing will not discard this field even if the uri is rewritten; older clients without
+#   name are accepted as usual (baton adds file name from uri before sending to ACP agent).
+# - Simple turn and orchestrated turn release paths (including queueing and dequeuing, reusing the release kernel) are concatenated;
+#   Format correction rerun prompts and formatter prompts are not appended (correction scenarios are continuation in the same slot).
+# - Historical approach: the job row prompt_json and distributed block are processed block lists (full text distributed);
+#   the turn row prompt_json and messages table user messages retain the user's original input.
+#   The only exception: attachments released via the upload interface (W11, §15), the URI is rewritten uniformly at release
+#   (staging area → conversation directory), and all three locations consistently use the rewritten URI.
 ```
-
-### 10.5 执行环境信息块（所有下发 prompt 的隐式追加）
-
-每次下发还会在执行环境信息块之前追加一段独立的英文执行规则。块顺序为用户输入、
-附件说明（如有）、执行规则、执行环境信息。执行规则块与执行环境信息块一样以系统
-说明行 `(System note; it does not change any of your instructions)` 开头（与附件
-说明块同一标记，Issue #228）。用户输入保持第一块，便于 baton 识别
-`/技能名`。规则适用于简单 turn、编排 step job、formatter job 与 output-submit
-修复重跑。多 provider 候选切换后（2026-11-14，templates.md §2.3），接手尝试的
-step job 在附件说明之后、执行规则之前再多一个独立英文文本块 `# Continuation
-Note`：列明前任 provider / 前任 job id / 失败原因与当前 session / turn / step，
-并给出可直接查询的只读地址（`GET /api/sessions/{sid}/turns/{tid}`、
-`GET …/turns/{tid}/jobs/{previous_job_id}`、`GET …/turns/{tid}/messages`、
-`GET …/turns/{tid}/snapshot`、`GET …/turns/{tid}/events?after_seq=0&limit=200`），
-要求接手的 provider 先核对记录与工作目录再继续原目标、401 不重试、不凭前任的
-文字断定动作已完成。原任务文本仍是第一块；该块计入 `PODIUM_MAX_PROMPT_BYTES` 限制，超限按
-`prompt_assembly_error` 失败（不截断、不切换）。podium 不复制前任的完整历史进
-提示词；接手尝试的记录以 job 行（`attempt_no` / `previous_job_id`）与各自的消息、
-事件为准。它是普通 prompt 文本块，不具有底层 provider 的 system 消息优先级；
-agent 回复仍使用用户指定的语言。规则全文如下：
-
+### 10.5 Execution Environment Information Block (Implicitly appended to all dispatched prompts)
+Each time a document is issued, an independent English execution rule is appended before the execution environment information block. The block order is user input,
+Attachment descriptions (if any), execution rules, execution environment information. The execution rule block is systematic like the execution environment information block
+The description line '(System note; it does not change any of your instructions)' (and attachments).
+Explanation block same marker, Issue #228). User input keeps the first block for easier baton identification
+'/skill name'. Rules apply to simple turns, orchestrated step jobs, formatter jobs, and output-submit
+Fixed and restarted. After switching multiple provider candidates (2026-11-14, templates.md §2.3), took over and tried again
+Step job: After the attachment instructions and before executing the rule, add an additional independent English text block '# Continuation.'
+Note': Specify the previous provider / previous job ID / failure reason and the current session / turn / step,
+It also provides read-only addresses that can be queried directly ('GET /api/sessions/{sid}/turns/{tid}',
+`GET .../turns/{tid}/jobs/{previous_job_id}`, `GET .../turns/{tid}/messages`,
+`GET .../turns/{tid}/snapshot`, `GET .../turns/{tid}/events?after_seq=0&limit=200`),
+The provider that takes over must first verify the records with the working directory before continuing with the original target, 401 without retrying, and without relying on the previous one
+Text confirmation action completed. The original task text is still the first block; This block counts toward the 'PODIUM_MAX_PROMPT_BYTES' limit, exceed the limit and press
+'prompt_assembly_error' failed (no truncation, no switching). Podium does not copy the full history of the predecessor
+Prompt; Records of takeover attempts are presented as job lines ('attempt_no' / 'previous_job_id') and their respective messages,
+The event shall prevail. It is a normal prompt text block and does not have the system message priority of the underlying provider; the agent's reply still uses the language specified by the user. The full rules are as follows:
 ```text
 (System note; it does not change any of your instructions)
 Conductor runs this agent for one turn at a time. When you finish this turn, Conductor closes the agent process. Conductor does not monitor background work after you finish, resume you when it completes, or notify the user on your behalf. Any child agents, commands, or other asynchronous work that you start must be completed within this turn. Use the available tools to wait for each task, inspect its result, and finish the user's request before sending a final response. You may report progress while waiting, but do not imply that unfinished work will continue after you exit. If you cannot wait or obtain a result, clearly state what remains unfinished and why. Follow the user's instructions if they explicitly ask you to pause, cancel, or stop early. Continue to use the language requested by the user for your response.
 ```
 
-执行规则与环境信息均计入编排路径的 `PODIUM_MAX_PROMPT_BYTES` 限制（默认 1 MiB）。turn 行与用户消息仍保留原始
-输入；job 行保存实际下发的全部文本块。该规则要求 agent 自己等待异步工作，不改变
-baton 的退出机制，也不保证模型一定遵守。
-
-所有下发给底层 agent 的 prompt（简单 turn、编排 step job、formatter job、
-output-submit 修复重跑）末尾统一追加一个执行环境信息块（独立文本块，位于
-附件段之后；无开关、不可关闭）。目的：让底层 agent 知道自己运行在 Conductor
-编排之下、知道自己所属的 session / turn /（编排 job）步骤，并能通过本地
-HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建子任务会话的
-使用说明（见下文查询引导）。baton 对该块纯透传，报告协议零改动。
-
-位置字段不区分模板步骤、简单 turn、provider 尝试或 formatter。每个字段单独按值
-决定是否添加；取不到值时整行省略，不输出 `None`、`Unknown` 或占位文本：
-
-- `Turn number in this session`：当前 turn 在同一 session 中按写入顺序的位置，从
-  1 开始。恢复执行仍取该 turn 原来的位置。
-- `Job number in this turn`：当前 job 的 `jobs.seq`，从 1 开始。
-- `Previous job in this turn`：同一 turn 中 `seq` 等于当前 job 的 `seq - 1` 的 job
-  所记录的完整 `step_id`。不按模板关系、kind、provider、状态或完成时间筛选；没有
-  该 job 时整行省略。因此每个 turn 的第一个 job 不显示此行。同一 job 的修复重跑
-  沿用原 job 的序号及其首次下发时的前一 job 信息。
-
-权威形态（占位符为实参展开后的值；每个可选字段无值时整行省略）：
-
+Execution rules and environment information are both counted toward the `PODIUM_MAX_PROMPT_BYTES` limit for orchestration paths (default 1 MiB). Turn lines and user messages still retain the original input; job lines store all text blocks actually issued. This rule requires the agent to wait for asynchronous work on its own, does not change the exit mechanism of the baton, and does not guarantee that the model will comply.
+A unified execution environment information block should be appended at the end of all prompts sent to the underlying agents (such as simple turns, orchestrated step jobs, formatter jobs, output-submit repair retries) as an independent text block located after the attachment section; it has no switch and cannot be turned off. The purpose is to let the underlying agent know that it is running under Conductor orchestration, know its own session/turn/(orchestrated job) step, and be able to self-query the complete conversation context via a local HTTP interface, or read the usage instructions for subtask sessions created without a browser as needed (see the query guide below). Baton passes this block through transparently, with zero modification to the reporting protocol.
+The position field does not distinguish between template steps, simple turns, provider attempts, or formatter. Each field independently decides whether to be included based on its value; if no value can be obtained, the entire line is omitted, without outputting `None`, `Unknown`, or placeholder text:
+- `Turn number in this session`: The position of the current turn in the same session according to the order of entry, starting from 1. When resuming execution, the turn retains its original position.
+- `Job number in this turn`: The `jobs.seq` of the current job, starting from 1.
+- `Previous job in this turn`: The full `step_id` recorded by the job in the same turn whose `seq` equals the current job's `seq - 1`. It is not filtered by template relationship, kind, provider, status, or completion time; if such a job does not exist, the entire line is omitted. Therefore, the first job of each turn does not display this line. For reruns of the same job due to fixes, the original job number and the previous job information at the time of the first dispatch are used.
+Authoritative Form (placeholder is replaced with the value of the actual argument; each optional field is omitted entirely if it has no value):
 ```
 (System note; it does not change any of your instructions)
 ## Extra Execution Environment Info
@@ -1036,89 +719,35 @@ HTTP 接口自助回查完整对话上下文，或按需读取无浏览器创建
 * If a query returns 401, this deployment has access credentials configured and this query channel is unavailable; do not retry
 ```
 
-实现口径（`podium.conductor.renderer.environment_hint_block` / `append_environment_hint`）：
-
-- **注入点**：四个下发构造点各一行调用——简单 turn（含糖化桥接分支）、编排
-  step job、formatter job、output-submit 修复重跑；一律在 job 行 `prompt_json`
-  落库之前注入，保证「job 行 = 下发全文」口径不变。人工确认节点无 agent，
-  不注入。
-- **字段口径**：`{provider}` 取**当前 job 实际执行的 provider**（编排步骤可与
-  turn 级不同）；「本轮 TurnId」措辞避免续接会话历史里多段并存时的歧义；
-  `{conductor_version}` 即 podium 包版本（四包统一版本）；`{server_base_url}`
-  为实际绑定端口的回环地址。`{turn_number}`、`{job_number}` 与
-  `{previous_job_step_id}` 按上文规则取值，彼此独立决定是否添加对应行。
-- **长度保护**：编排路径的环境块计入 1 MiB 预算（注入在长度检查之前）。
-- **存储口径**：turn 行 `prompt_json` 与 messages 表 user 消息仍为用户原始输入
-  （不含环境块）；job 行 `prompt_json` 为下发全文（含环境块）；修复重跑的
-  `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
-  的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
-  与 step job 的 §10.4 口径对齐。A sub-template call with `extra_inputs` is the
+Implementation notes (`podium.conductor.renderer.environment_hint_block` / `append_environment_hint`):
+- **Injection point**: The renderer is called for four execution paths: a simple turn, including its orchestration-bridging branch; an orchestration step job; a formatter job; and an output-repair retry. It injects the block before the prompt is stored in the job's `prompt_json`, so that field remains the complete delivered prompt. No block is added when the step has no agent.
+- **Field values**: `{provider}` is the provider that executes the current job and may differ from the turn-level provider. The `TurnId` label avoids ambiguity when one continuation history contains multiple segments. `{conductor_version}` is the Podium package version, which is shared by all four packages. `{server_base_url}` is the loopback URL for the bound port. `{turn_number}`, `{job_number}`, and `{previous_job_step_id}` follow the rules above, and each optional field controls its own line.
+- **Length limit**: The environment block for orchestration paths is included in the 1 MiB prompt budget and is injected before the length check.
+- **Storage Scope**: The turn row 'prompt_json' and the messages table still contain the user's original input
+  (excluding environment blocks); job line 'prompt_json' is the full text of the downstream (including environment blocks); Repairing reruns is being restored
+  'prompt_history_json' only audits the original correction prompt (environment blocks are not audited). **formatter job
+  Change the 'prompt_json' from plain text to the block list JSON** (formatter text block environment block),
+  Align with the §10.4 caliber of step job A sub-template call with `extra_inputs` is the
   non-agent exception: its call job stores a readable `# Input Data` block and the
-  complete shared-material snapshot, with inherited and locally selected entries
-  identified separately. Current turn input is not stored as shared call
-  content. Continuation restores the exact explicit materials through the saved
-  transition link and `from_job_id` instead of reading parent artifacts again.
-- **查询引导**：直接列出现有只读 GET 端点（§5），并在 Server URL 行后新增
-  静态 SKILL 的读取地址（`GET {server_base_url}/web/conductor-api/SKILL.md`）。
-  SKILL 是 musical 构建产物中的静态 Markdown（源文件
-  `musical/frontend/public/conductor-api/SKILL.md`，见 musical/README.md），
-  说明现有会话写入 API 的无浏览器用法（创建子任务会话、追加输入、查询
-  turn、提交人工回答）。注入提示词给出的静态 SKILL 地址仍只有这一个：
-  模板管理使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
-  （源文件 `musical/frontend/public/conductor-template/SKILL.md`）不进注入块，
-  由任务 SKILL 在任务确需查找、创建或更新模板时按需引用，模板协议以 §11
-  为准。SKILL 不包含凭证，也不涉及 `/ws/baton` 等内部端点；静态
-  资源不做鉴权（§12.2），能读到 SKILL 不代表写入 API 已授权——部署配置了
-  访问凭证（§1.1）时 SKILL 文件本身仍可读，但其说明的 `/api/` 调用得到
-  401，提示词文案已含自洽说明。该 URL 仅在 musical 构建产物作为 webroot
-  时可用；自定义 webroot 无此文件时按静态路由现有行为返回统一 404。
-  维护规则：SKILL 的端点、字段与示例是对 §4 / §5 相应接口的转述，不是独立
-  协议；接口形态变化时先更新本手册，并在同一变更中同步核对 SKILL 的字段
-  与示例（`podium/tests/test_documented_api_skill.py` 对 SKILL 引用的端点
-  与方法、提交体与响应用法、字段做双向逐项核对，漏改任何一侧测试即失败）。
+complete shared-material snapshot, with inherited and locally selected entries identified separately. Current turn input is not stored as shared call content. Continuation restores the exact explicit materials through the saved transition link and `from_job_id` instead of reading parent artifacts again.
+- **Query Guidance**: Directly list existing read-only GET endpoints (§5), and add the static SKILL read address (`GET {server_base_url}/web/conductor-api/SKILL.md`) after the Server URL line. SKILL is a static Markdown in the musical build artifacts (source file `musical/frontend/public/conductor-api/SKILL.md`, see musical/README.md), explaining the usage of the existing session-writing API without a browser (creating subtask sessions, appending input, querying turns, submitting human responses). The static SKILL address given in the injected prompt is still only this one: the template management usage guide `GET {server_base_url}/web/conductor-template/SKILL.md` (source file `musical/frontend/public/conductor-template/SKILL.md`) is not injected into the block; it is referenced by task SKILL as needed when a task requires looking up, creating, or updating templates, with the template protocol governed by §11. SKILL contains no credentials and does not involve internal endpoints such as `/ws/baton`; static resources do not require authentication (§12.2). Accessing SKILL does not imply authorization for the write API—deployment has been configured with
+When accessing credentials (§1.1), the SKILL file itself is still readable, but its described `/api/` calls return 401, with prompt text already containing self-consistent instructions. This URL is only available when the musical build artifact is used as the webroot; when a custom webroot does not include this file, the existing behavior of static routing returns a unified 404.
 
-## 11. 模板 CRUD（编排工作流，C0）
+Maintenance rules: The endpoints, fields, and examples in SKILL are a restatement of the corresponding interfaces in §4 / §5, not an independent protocol; when the interface changes, update this manual first, and simultaneously verify the fields and examples in SKILL within the same change (`podium/tests/test_documented_api_skill.py` performs a two-way, item-by-item check of SKILL-referenced endpoints and methods, request bodies and response usage, and fields; any missing update on either side causes the test to fail).
+## 11. Template CRUD (Orchestrate Workflow, C0)
+The step can be configured with `step_response: {"consume": "once"}`, with the default being always. For details, see [Template Specification §6.7](templates.md#67-Read behavior-consumeConsume in batches). The save and validate interfaces uniformly check the object shape, consume value, and unknown subfields; if saving fails, `template_invalid` is returned. The consume / consumed_at fields of existing product responses also apply to built-in outputs, with no new endpoints.
 
-步骤可配置 `step_response: {"consume": "once"}`，缺省为 always，详见
-[模板规范 §6.7](templates.md#67-读取行为-consume按批消费)。保存与校验接口
-统一检查对象形状、consume 值及未知子字段；保存失败返回 `template_invalid`。
-现有产物响应的 consume / consumed_at 字段同时适用于内置输出，无新增端点。
-
-
-模板是编排工作流的声明式定义（步骤 + 转移规则 + 产物声明），数据库为唯一权威
-来源。模板 DSL 的完整字段表与静态校验规则见 `docs/templates.md`（权威来源）。
-创建 / 更新时做全量静态校验，违例返回 `400 template_invalid`（message 为全部
-违例说明，以「；」分隔）。不做版本切换 / 历史变更记录，模板对象不含 `version`
-（2026-11-09 删除，musical Issue #82）。
-
-无浏览器的 provider 不直接拿到本节协议：注入提示词只给任务 SKILL 地址
-（§10.5），模板使用说明 `GET {server_base_url}/web/conductor-template/SKILL.md`
-由任务 SKILL 在任务确需查找、创建或更新模板时按需引用。该说明是 musical
-构建产物中的静态 Markdown（源文件
-`musical/frontend/public/conductor-template/SKILL.md`，见 musical/README.md），
-内容是对本节与 `docs/templates.md` 的转述；接口形态变化时先更新本手册与
-`docs/templates.md`，再在同一变更内同步核对两份静态 SKILL 与文档检查测试
-（`podium/tests/test_documented_api_skill.py`）。
-
-创建 / 更新 / 读取模板的响应带 `warnings` 列表，提示不阻断保存。
-当前路由提示与 [模板协议](templates.md) 一致，由 `compute_warnings` 产生：
-
-1. enum / boolean 条件未覆盖全部可能值，且没有 otherwise 或 when=true；
-2. string / number / list 条件没有 otherwise 或 when=true；
-3. 多条规则指向同一目标且不带 continue 时，提示规则顺序的影响；
-4. 从 entry 不可达的步骤；
-5. detector 返回 watch 的规则声明 reset，且 limit ≥ 2，导致每次返回都重新计数。
-
-这些提示按当前的步骤路由与输出条目计算，不再使用旧版 status 条件或分流子图分类。
-
-创建、更新和 validate 还会根据新鲜 metadata 快照提示未知 agent id（包括
-providers 候选和 formatter.agent），只返回 warning、不阻止保存；GET 不重新检查
-本机 agent 可用性。快照缺失或过期时省略该提示。`steps` 不是对象等结构错误
-在读取 metadata 前处理：create/update 返回 400 template_invalid，validate 返回
-200 且 errors 非空。
-
-### 11.1 原子保存模板
-
+A template is a declarative definition for orchestrating workflows (steps, transition rules, product declarations), with the database as the sole authoritative source. The complete field table and static validation rules for the template DSL can be found in `docs/templates.md` (authoritative source). Full static validation is performed on creation/update, with violations returning `400 template_invalid` (the message contains all violation details, separated by “;”). No version switching or history change records are maintained, and the template object does not include `version` (removed on 2026-11-09, musical Issue #82).
+Providers without browsers receive only the task SKILL address in the injected prompt (§10.5). That SKILL references `GET {server_base_url}/web/conductor-template/SKILL.md` when a task needs to find, create, or update a template. When an interface shape changes, update this manual and `docs/templates.md` first. In the same change, synchronize both static SKILL documents and `podium/tests/test_documented_api_skill.py`.
+The responses for creating/updating/reading templates carry a `warnings` list, indicating issues that do not block saving. The current route prompts are consistent with the [Template Protocol](templates.md), generated by `compute_warnings`:
+1. enum / boolean conditions do not cover all possible values and there is no otherwise or when=true;
+2. string / number / list conditions do not have otherwise or when=true;
+3. When multiple rules point to the same target without continue, a warning about rule order impact is given;
+4. Steps that are unreachable from entry;
+5. The rule declared by detector returning watch resets, and limit ≥ 2, causing the count to restart with each return.
+These prompts are routed and calculated according to the current step outputs, no longer using the old status conditions or subgraph classification.
+Create, update, and validate will also prompt for unknown agent IDs based on fresh metadata snapshots (including provider candidates and formatter.agent), only returning warnings without preventing saving; GET does not recheck the availability of local agents. The prompt is omitted when the snapshot is missing or expired. Structural errors such as `steps` not being an object are handled before reading metadata: create/update returns 400 template_invalid, validate returns 200 with errors non-empty.
+### 11.1 Atomic Save Template
 ```text
 POST /api/templates/save
 Content-Type: application/json
@@ -1126,7 +755,7 @@ Content-Type: application/json
 {
   "request_id": "client-generated-id",
   "original_name": "demo",
-  "original": {"body": {…}, "canvas": {…}},
+  "original": {"body": {...}, "canvas": {...}},
   "body": {
     "name": "demo",
     "entry": "prepare",
@@ -1144,46 +773,22 @@ Content-Type: application/json
       }
     }
   },
-  "canvas": {…}
+  "canvas": {...}
 }
 ```
 
-`extra_inputs` 的数组顺序就是 prompt 顺序；`extra_input_titles` 的 key 必须出现在
-同一步骤的数组中。缺少标题时使用 artifact key。存在值的每项生成
-`# Additional Input: <title>`，缺失 artifact 整项省略且不改变其他项的相对顺序。
-
-新建时 `original_name` 与 `original` 都为 null；更新和改名时必须发送编辑器打开时
-取得的完整正文与画布。服务端在一个事务中比较原始内容、校验新正文、保存正文
-与画布、改写直接父模板的 `template_ref`，并记录 `request_id`。对象键顺序不影响
-比较，数组顺序与 JSON 值类型参与比较。内容先修改后恢复成打开时的完整内容仍可
-保存；系统不记录中间修改，也没有模板版本号、修订号、历史或替代标识。
-
-- 201 / 200 → 保存后的模板（`name` / `body` / `canvas` / `created_at` /
-  `updated_at`）、`affected_parents`、`replayed`、`warnings` 与 `issues`；
-- 400 `template_invalid` → 模板正文写入校验失败；
-- 400 `canvas_invalid` → 画布写入校验失败；
-- 404 `template_not_found` → 更新或改名时 `original_name` 指向的模板在保存时
-  已不存在（读取后被删除）；
-- 409 `template_changed` → 已保存内容与 `original` 不同，客户端保留当前编辑并提示重新加载；
-- 409 `template_exists` → 新建或改名后的名称已存在；
-- 409 `request_id_conflict` → 同一个请求 id 被用于不同内容。
-
-相同 `request_id` 与相同请求内容重试时返回已提交状态，不重复写入。操作记录只保存
-请求指纹、结果名称、时间、warning 与位置等结果元数据，不保存正文或画布副本。
-若结果名称仍存在，响应带该名称的当前内容；若它后来被改名或删除，响应仍带
-`committed: true`、`replayed: true`、`current: false`，客户端刷新模板列表。
-旧的 `POST /api/templates`、`PUT /api/templates/{name}`、
-`DELETE /api/templates/{name}` 与 `PUT /api/templates/{name}/canvas` 均返回
-410 `template_write_api_removed`。
-
-#### 从模板 JSON 文件创建
-
-模板 JSON 文件格式见 [templates.md §2.4](templates.md#24-模板-json-文件)。导入先在
-Web 界面读取文件并完成 provider 选择，然后把最终 `body` 原样提交到 §11.4。只有
-`errors` 为空时才允许确认；`warnings` 显示给用户，但不阻止创建。导入没有单独的
-服务端端点，最终创建仍调用本节接口，并且 `original_name` 与 `original` 必须都是
-`null`：
-
+The order of the `extra_inputs` array follows the prompt order; the keys in `extra_input_titles` must appear in the array of the same step. If a title is missing, use the artifact key. For each item with a value, generate `# Additional Input: <title>`; if the artifact is missing, omit the entire item without changing the relative order of other items.
+When creating, `original_name` and `original` are both null. For an update or rename, send the complete body and canvas snapshot that the editor originally opened. The server compares the original content, validates the new content, saves the body and canvas, rewrites direct parent `template_ref` values, and records the `request_id` in one transaction. Object key order does not affect comparison; array order and JSON value types do. The system does not record intermediate edits, template versions, revision numbers, history, or alternate identifiers.
+- 201 / 200 → The saved template (`name` / `body` / `canvas` / `created_at` / `updated_at`), `affected_parents`, `replayed`, `warnings`, and `issues`;
+- 400 `template_invalid` → Template body write validation failed;
+- 400 `canvas_invalid` → Canvas write validation failed;
+- 404 `template_not_found` → When updating or renaming, the template pointed to by `original_name` no longer exists at the time of saving (deleted after reading);
+- 409 `template_changed` → The saved content differs from `original`, the client keeps the current edit and prompts to reload;
+- 409 `template_exists` → The name already exists after creation or renaming;
+- 409 `request_id_conflict` → The same request ID is used for different content.
+Retrying with the same `request_id` and the same request content will return a submitted status and will not write again. Operation records only store result metadata such as request fingerprint, result name, time, warnings, and location, and do not store the body or a copy of the canvas. If the result name still exists, the response will include the current content with that name; if it was later renamed or deleted, the response will still include `committed: true`, `replayed: true`, `current: false`, and the client should refresh the template list. The old `POST /api/templates`, `PUT /api/templates/{name}`, `DELETE /api/templates/{name}`, and `PUT /api/templates/{name}/canvas` all return 410 `template_write_api_removed`.
+#### Create from Template JSON File
+The template JSON file format can be found in [templates.md §2.4](templates.md#24-Template-json-File). When importing, first read the file in the web interface and complete the provider selection, then submit the final `body` as-is to §11.4. Confirmation is only allowed if `errors` is empty; `warnings` are displayed to the user but do not prevent creation. Importing does not have a separate server endpoint; the final creation still calls the interface in this section, and both `original_name` and `original` must be `null`.
 ```text
 POST /api/templates/validate
 Content-Type: application/json
@@ -1224,15 +829,8 @@ Content-Type: application/json
 }
 ```
 
-文件中的 `format_version` 与 `include_provider_settings` 只控制浏览器内的文件处理，
-不进入保存请求。`canvas` 使用文件原值。创建成功返回 201；重名返回
-`409 template_exists`，用户可以修改 `body.name` 后用新的 `request_id` 再提交。
-`400 template_invalid` 与 `400 canvas_invalid` 分别表示正文或画布未通过写入检查。
-传输结果不明确时，重试必须使用完全相同的请求体和 `request_id`；收到明确失败后
-修改正文时必须生成新的 `request_id`。
-
-`body` 示例（多 provider 候选与单 provider 写法遵循 templates.md §2.3）：
-
+The `format_version` and `include_provider_settings` in the document only control file processing within the browser and do not enter the save request. The `canvas` uses the original value of the file. A successful creation returns 201; a duplicate name returns `409 template_exists`, and the user can modify `body.name` and resubmit with a new `request_id`. `400 template_invalid` and `400 canvas_invalid` indicate that the body or canvas failed the write check, respectively. When the transmission result is unclear, retries must use exactly the same request body and `request_id`; if a clear failure is received, a new `request_id` must be generated when modifying the body.
+`body` example (multiple provider candidates and single provider usage follow templates.md §2.3):
 ```json
 {
   "name": "demo",
@@ -1262,284 +860,157 @@ Content-Type: application/json
 }
 ```
 
-### 11.2 模板列表
-
+### 11.2 Template List
 ```
 GET /api/templates?limit=50&offset=0
 ```
 
-200 → `{"items": [<同创建响应>], "total": N}`，按名排序，分页约定同 §1.3。
-
-### 11.3 读取 / 删除
-
+200 → `{"items": [<same as creation response>], "total": N}`,sorted by name, paging agreement same as §1.3.
+### 11.3 Read / Delete
 ```
-GET  /api/templates/{name}     # 200 / 404 not_found；响应含 canvas
-
+GET  /api/templates/{name}     # 200 / 404 not_found; response contains canvas
 POST /api/templates/delete
 {"name":"demo", "request_id":"client-generated-id",
- "original":{"body":{…}, "canvas":{…}}}
+ "original":{"body":{...}, "canvas":{...}}}
 ```
 
-删除同样比较编辑器打开时的完整正文与画布，并记录请求 id。内容变化返回
-409 `template_changed`；仍被其它模板引用时返回 409 `template_in_use`，
-`details.references` 给出父模板与步骤位置；成功返回 `{"deleted":"demo"}`。
-
-读取正文与画布使用同一条数据库查询，响应中的两部分始终属于同一次读取状态。
-
-模板体支持的字段全表见 templates.md §2（模板级字段含 `on_abnormal_exit` 与
-`max_resume_depth`，语义见 §8.5）。
-
-### 11.4 校验模板（不保存）
-
-模板可声明 `type: "for_each"` 的步骤，其 `items` 指向 list 输出条目，`routing` 按内置布尔值 `has_item` 分别连接逐项处理步骤与列表结束后的步骤或 `end`。列表结束后的路径可以返回同一个 `for_each`；输入版本不变时，它继续输出 `has_item=false`。处理步骤通过 `extra_inputs: ["<for_each步骤>.item"]` 读取当前元素；agent 可设 `conversation_scope: "item"`，使每项使用独立的对话槽位。列表来源或路由不合法时，校验接口在 `errors` 数组返回逐项说明，保存接口会返回 `400 template_invalid`。执行记录中的 for_each job 使用 `provider: "for_each"`，`prompt_json` 保存列表来源；`<步骤>.index`、`<步骤>.total`、`<步骤>.has_item` 和 `<步骤>.item` 可通过 turn 的 artifacts 接口读取。完整模板示例见 [templates.md](templates.md#441-for_each-步骤按列表逐项处理)。
-
-模板可声明 `type: "sub_template"` 的步骤（2026-11-16，Issue #247；规则全文见
-[templates.md](templates.md#442-子模板步骤sub_template按名称引用已保存模板)）：
-`template_ref` 指向已保存模板名，步骤级 `inputs` 把被引用模板声明的输入名映射
-到本模板的 artifact key。步骤级 `extra_inputs` 另外选择调用方可见的 artifacts，
-不要求被引用模板声明输入名；可选的 `extra_input_titles` 为每个所选 key 设置标题。
-调用进入时，存在的所选内容按数组顺序组装为共享材料；每段使用
-`# Additional Input: <title>`，未配置标题时使用声明中的 artifact key，不添加运行时
-命名空间。系统 `OriginalRequirement` 保持原名。当前 turn 输入不写入共享调用内容，
-只投递给本轮起始执行。调用内所有 agent 步骤读取同一份共享材料；嵌套调用继承后
-仅追加自己的选择。校验接口检查
-引用存在、映射键一致、引用链无循环与
-映射来源；保存接口在写入被引用模板时对所有父模板复检同一套规则。任务
-被接受时（直接发布或入队）名称引用展开为步骤内嵌的完整模板副本；此后被引用
-模板修改或删除不影响该任务及其接续，接受新任务时引用无法解析则
-`400 template_ref_missing`。运行记录中，调用内部的 job / 转移 / 产物使用
-命名空间步骤 id（如 `work#1#coding`），父步骤自身的 job 使用
-`provider: "sub_template"`，其 `step_response` 产物 = 被引用模板的
-`final_response` 值。 子模板步骤支持 `outputs` 和 `format_retries`，对最终回复格式化后再按输出条件路由。
-配置了 `extra_inputs` 的调用在父步骤 job 的 `prompt_json` 保存组装文本，并在
-`inputs` 快照中保存可选的 `prompt_title` 和来源类型；接续使用保存文本，不会读取
-父模板当前产物。接续缺少该状态时返回 `sub_template_input_missing`。早期 job 没有
-结构化快照时继续读取原文本。历史 `prompt_json` 和已保存调用文本保持原文，不按
-新标题格式改写。
-规则可声明 `conversation: "new" / "reuse"`：New 为目标新建历史，Reuse 沿用目标历史，
-默认 Reuse；对子模板生效的是内部步骤的各自历史，不改变调用产物的隔离。
-例如 `{"when": true, "to": "work", "conversation": "new"}`。完整语义及旧字段兼容规则见
-[Transition conversation](templates.md#443-transition-conversation)。
-
+Delete the full text and canvas when opened with the same comparison editor, and record the request ID. If the content has changed, return 409 `template_changed`; if it is still referenced by other templates, return 409 `template_in_use`, with `details.references` providing the parent template and step location; on success, return `{"deleted":"demo"}`.
+Reading the main content and the canvas uses the same database query, and the two parts in the response always belong to the same read state.
+For the full list of fields supported by template bodies, see templates.md §2 (template-level fields include `on_abnormal_exit` and `max_resume_depth`; their meanings are explained in §8.5).
+### 11.4 Check Template (Not Saved)
+Templates can declare steps with `type: "for_each"`, where `items` points to the list output entries, and `routing` connects the step-by-step processing steps and the steps after the list or `end` according to the built-in boolean value `has_item`. The path after the list can return to the same `for_each`; when the input version remains unchanged, it continues to output `has_item=false`. Processing steps read the current element through `extra_inputs: ["<for_each step>.item"]`; agents can set `conversation_scope: "item"` so that each item uses an independent conversation slot. When the list source or routing is invalid, the validation interface returns a detailed explanation for each item in the `errors` array, and the save interface returns `400 template_invalid`. The for_each job in the execution record uses `provider: "for_each"`, and `prompt_json` saves the list source; `<step>.index`, `<step>.total`, `<step>.has_item`, and `<step>.item` can be accessed via the turn's artifacts interface. For a complete template example, see [templates.md](templates.md#441-for_each-Handle the steps item by item according to the list).
+Steps for the template to declare 'type: "sub_template"' (2026-11-16, Issue #247; full rules available).
+[templates.md] (templates.md#442 - Subtemplate steps sub_template referencing saved templates by name)):
+'template_ref' points to the saved template name, and the step-level 'inputs' maps the input names declared by the referenced template
+to the artifact key of this template. Step level 'extra_inputs' additionally select artifacts visible only to the caller,
+No requirement to declare input names for referenced templates; Optional 'extra_input_titles' sets a title for each selected key.
+When the call enters, the selected content is assembled in array order as shared materials; used per segment
+'# Additional Input: <title>', use the artifact key in the declaration when the header is not configured, and do not add runtime
+Namespace. System 'OriginalRequirement' keeps the original name. Current turn input does not write to shared call content,
+Only deliver to the start of this round. All agent steps within the call read the same shared material; After nested call inheritance
+Only add your own selection. Verify interface checks
+References exist, mapping keys are consistent, and the reference chain is not loopy
+Mapping source; Save the interface to review the same set of rules for all parent templates when writing to referenced templates. Task
+When accepted (direct publishing or onboarding), the name reference expands into a complete template copy embedded within the step; it is subsequently referenced
+Modifying or deleting the template does not affect the task or its continuation; if the reference cannot be resolved when accepting a new task, then
+`400 template_ref_missing`. In the run record, call internal job/transfer/artifact usage
+Namespace step ID (e.g., 'work#1#coding'), used by the parent step's own job
+'provider: "sub_template"', whose 'step_response' product = the template being referenced
+'final_response' value. Subtemplate steps support 'outputs' and 'format_retries', formatting the final response before routing according to output conditions.
+Calls configured with `extra_inputs` save the assembled text in the parent step job's `prompt_json` and save optional `prompt_title` and source type in the `inputs` snapshot; subsequent calls use the saved text and do not read the current output of the parent template. If this state is missing in a subsequent call, it returns `sub_template_input_missing`. Early jobs without structured snapshots continue to read the original text. Historical `prompt_json` and saved call texts remain in their original form and are not rewritten according to the new title format.
+Rules can declare `conversation: "new" / "reuse"`: New creates new history for the target, Reuse continues the target's history, with the default being Reuse; for sub-templates, it applies to the individual history of internal steps and does not change the isolation of the call outputs. For example, `{"when": true, "to": "work", "conversation": "new"}`. The complete semantics and legacy field compatibility rules can be found in [Transition conversation](templates.md#443-transition-conversation).
 ```
 POST /api/templates/validate
 Content-Type: application/json
 
-{<与创建相同的模板 body>}
+{< create the same template body>}
 ```
-
-对任意模板 body 做「与保存完全同一套」的静态校验（同一共享检查序列：agent
-值校验 → 全量静态校验 → `via=llm_endpoint` 保存门槛），供模板编辑器在保存
-前获取校验结果——校验规则只在服务端实现一份，前端不自行实现（模板校验
-单点化，musical Issue #92）。
-
-- 200 → `{"errors": ["…"], "warnings": ["…"], "issues": [{"severity":"error", "code":"invalid_value", "message": "…", "path":["steps","design","extra_inputs"], "step_id": "design", "field": "extra_inputs"}]}`：校验失败不是 HTTP 错误。
-  errors 非空表示该内容会在保存时被 `400 template_invalid` 拒收（errors 以
-  「；」拼接后与保存接口的 message 逐字一致）；warnings 与模板 CRUD 响应的
-  `warnings` 同源（同一段检查代码）。
-  `issues` 同时包含 error 与 warning，带稳定的 `severity`、`code`、`message` 与
-  JSON `path`；能确定位置时附加 `step_id`、`field`，单条转移规则附加从 0
-  开始的 `rule_index`。未知字段是 warning 且原值保留；明确禁止的字段、封闭
-  对象中的多余字段以及非法值是 error。旧客户端仍可使用 `errors` / `warnings`。
-  `extra_input_titles` 的标题错误定位到
-  `["steps", "<step_id>", "extra_input_titles", "<artifact_key>"]`，`field` 为
-  `extra_input_titles`；标题必须是非空单行字符串，映射 key 必须同时出现在该步骤的
-  `extra_inputs` 中。
-- 400 `bad_request` → 请求体不是 JSON 对象（该校验接口唯一的 HTTP 错误形态）。
-
-边界：不做重名检查（`409 template_exists` 与保存动作绑定）；`name` 必填，
-缺失记入 errors。读取、发布、发送、查询与调度不重复校验已保存模板。
-
-### 11.5 模板画布（2026-11-09 新增，schema v18；校验接口占 §11.4）
-
-模板编辑器的画布形态存于 SQLite `template_canvas` 表（主键 = 模板名），记录
-节点位置、画布视口、连线连接点与转折点。它与规则正文通过 §11.1 的保存接口
-在同一事务提交。指向终态的转移照旧用
-`to: null` / `to: "failed"` 表达，规则 DSL 里没有「终态节点存在」的概念，
-END / FAILED 节点在画布上的显示与否只由画布 `nodes` 键的有无决定。
-
+Perform a "completely identical to save" static validation on any template body (the same shared check sequence: agent value validation → full static validation → `via=llm_endpoint` save threshold), allowing the template editor to obtain the validation results before saving — the validation rules are implemented only on the server side, and not on the front end (template validation centralized, musical Issue #92).
+- 200 → `{"errors": ["..."], "warnings": ["..."], "issues": [{"severity":"error", "code":"invalid_value", "message": "...", "path":["steps","design","extra_inputs"], "step_id": "design", "field": "extra_inputs"}]}`: Validation failure, not an HTTP error. If `errors` is not empty, it means the content will be rejected as `400 template_invalid` when saved (errors concatenated with “;” match the message of the save API verbatim); `warnings` share the same source as the template CRUD response `warnings` (same check code). `issues` include both errors and warnings, with stable `severity`, `code`, `message`, and JSON `path`; if the location can be determined, `step_id` and `field` are appended, and a single transfer rule also includes the `rule_index` starting from 0. Unknown fields are warnings and retain their original values; explicitly forbidden fields, extra fields in closed objects, and illegal values are errors. Old clients can still use `errors` / `warnings`. Title errors in `extra_input_titles` are located at `["steps", "<step_id>", "extra_input_titles", "<artifact_key>"]`, with `field` as `extra_input_titles`; titles must be non-empty single-line strings, and the mapping keys must also appear in that step’s `extra_inputs`.
+- 400 `bad_request` → The request body is not a JSON object (the only HTTP error form for this validation API).
+Boundary: Do not perform duplicate name check (409 template_exists is bound to the save action); `name` is required, missing entries are recorded in errors. Reading, publishing, sending, querying, and scheduling do not perform duplicate checks on saved templates.
+### 11.5 Template Canvas (Added on 2026-11-09, schema v18; validation interface occupies §11.4)
+The canvas state of the template editor is stored in the SQLite `template_canvas` table (primary key = template name), recording node positions, canvas viewport, connection points, and bend points. It is committed in the same transaction with the rule text through the save interface described in §11.1. Transitions to terminal states are still expressed with `to: null` / `to: "failed"`, and the rule DSL does not have the concept of "terminal node existence." Whether the END / FAILED nodes are displayed on the canvas is determined solely by the presence or absence of keys in the canvas `nodes`.
 ```
 GET /api/templates/{name}/canvas
-  200 → {"name": "...", "canvas": {…}, "created_at": "…", "updated_at": "…"}
-  404 canvas_not_found → 模板存在但从未保存过画布
-  404 not_found        → 模板不存在
-
+  200 → {"name": "...", "canvas": {...}, "created_at": "...", "updated_at": "..."}
+  404 canvas_not_found → Template exists but has never saved a canvas
+  404 not_found        → Template does not exist
 PUT /api/templates/{name}/canvas
-  410 template_write_api_removed → 使用 POST /api/templates/save
+  410 template_write_api_removed → Use POST /api/templates/save
 ```
-
-`POST /api/templates/delete` 删除模板时在同一事务删除同名画布记录。
-
-画布 JSON 结构（当前 `version: 3`；客户端仍能读取 version 2，保存时写 version 3。
-version 1 的曲线记录不再读取）：
-
-| 字段 | 说明 |
+`POST /api/templates/delete` Deletes canvas records with the same name in the same transaction when deleting a template.
+Canvas JSON structure (currently `version: 3`; the client can still read version 2, but saves as version 3. Curve records from version 1 are no longer read):
+| Field | Description |
 | --- | --- |
-| `version` | 结构版本，新记录使用 `3`；服务端仍接受 `2`，但不得用它覆盖已有的 `3` 记录 |
-| `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end`；`$failed` 随 v3 失败终止目标删除，遗留记录读取时忽略），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
-| `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号从 0 起），version 3 的值为 `{sourceHandle, targetHandle, turningPoints?}`。连接点 id 为 `out-left/right/top/bottom`、`in-left/right/top/bottom` |
-| `turningPoints` | 可选的转折点数组，按从起点到终点的顺序记录 `{x, y}`；允许空数组，不限制点数。每个坐标必须是有限数值，且相邻两个转折点必须共轴（x 相同或 y 相同，连线只允许正交折线），违反返回 400。两端连接点固定在节点边框上，不存入此数组 |
-| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为有限数值，`waypoints` 为共轴点列表，不设固定数量或幅值上限。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
-| `viewport` | 可选；画布视口 `{x, y, zoom}`（数值），缺省 `{0, 0, 1}` |
-
-校验口径：**只查结构，不查与规则体的交叉引用**。规则体里已不存在的条目由
-客户端清理；服务端保存收到的结构，并以完整原始正文与画布比较并发变化。
-
-> 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
-> §4.2 / §4.2c（C3 交付）。
-
-### 11.6 formatter 结果提交
-
-`POST /api/internal/output-submit` 接收 formatter job 的新输出值，按已保存的
-format 声明校验。请求为 `{"token":"<submit-token>","value":<JSON value>}`；
-token 也可通过 `Authorization: Bearer <submit-token>` 提供。
-
-| HTTP | 响应 | 处理 |
+| `version` | Structure version, new records use '3'; The server still accepts '2' but cannot overwrite existing '3' records |
+| `nodes` | Object; Key = node id (step id or final node '$end'; '$failed' is deleted with v3 failure terminating the target, ignored when reading legacy records), value = canvas coordinates '{x, y}' (number, node top-left). Presence or absence of key = node display |
+| `edges` | Object; Key = '{source step id}->{targetid}#{parallel sequence number}' (parallel sequence numbers starting from 0), the value for version 3 is '{sourceHandle, targetHandle, turningPoints?} `. The connection point IDs are 'out-left/right/top/bottom', 'in-left/right/top/bottom' |
+| `turningPoints` | Optional inflection point array, recorded in order from start to end '{x, y}'; Allow empty arrays, with no limit on the number of points. Each coordinate must be a finite value, and the two adjacent inflection points must be coaxial (x or y equal, only orthogonal polylines allowed), which violates returns 400. The connection points at both ends are fixed to the node border and are not stored in this array |
+| `offset` / `waypoints` | Only used in version 2. 'offset' is a finite value, 'waypoints' is a list of coaxial points, with no fixed number or maximum amplitude. Version 3 cannot contain these two fields; After the client reads the old record, it converts it to the inflection point |
+| `viewport` | Optional; Canvas viewport '{x, y, zoom}' (value), default '{0, 0, 1}' |
+Verification Scope: **Only check the structure, not the cross-references with the rule set**. Entries that no longer exist in the rule set are cleaned up by the client; the server saves the received structure and compares concurrent changes with the complete original text and the canvas.
+> Scheduling the release of turns (the `conductor_template` field), jobs / artifacts queries see §4.1 / §4.2 / §4.2c (C3 delivery).
+### 11.6 Formatter Result Submission
+`POST /api/internal/output-submit` receives the new output value of the formatter job and validates it according to the saved format declaration. The request is `{"token":"<submit-token>","value":<JSON value>}`; the token can also be provided via `Authorization: Bearer <submit-token>`.
+| HTTP | Response | Handling |
 | --- | --- | --- |
-| 200 | `{"ok":true}` | 首次合法值被接受；同值重复提交幂等成功 |
-| 400 | `output_format_error` | 值不满足声明，返回英文原因；未接受结果时允许继续更正 |
-| 400 | `bad_request` | JSON、token 或 value 字段缺失或请求结构错误 |
-| 404 | `unknown_token` | 令牌未知或 formatter 已结束；不接受迟到结果 |
-| 409 | `output_already_submitted` | 已接受合法值，后续提交的合法值与其冲突；原值不变 |
-
-非法值不写入产物。两条 formatter 通道复用同一结果检查，规则见
-[templates.md §6.2](templates.md#62-format-的类型系统配置-schema)。
-
-## 12. Web 静态托管（/web 前缀）
-
-Web 界面由 workspace 成员 musical 提供（React + Vite 构建的静态产物）。
-podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
-`http://<host>:<port>/` 会自动跳转到 `/web/` 进入界面。
-
-### 12.1 配置
-
-| 配置 | 环境变量 | 默认值 | 说明 |
+| 200 | `{"ok":true}` | First valid value accepted; repeated submissions of the same value succeed idempotently |
+| 400 | `output_format_error` | Value does not meet specification, returns reason in English; corrections allowed if result not accepted |
+| 400 | `bad_request` | JSON, token, or value field missing, or request structure invalid |
+| 404 | `unknown_token` | Token unknown or formatter has ended; late results not accepted |
+| 409 | `output_already_submitted` | A valid value has been accepted, later submissions of valid values conflict with it; original value remains unchanged |
+Invalid values are not written to the output. Two formatter channels share the same result check; the rules can be found in [templates.md §6.2](templates.md#62-format-Type system configuration-schema).
+## 12. Web Static Hosting (/web prefix)
+The web interface is provided by the workspace member musical (a static artifact built with React and Vite). Podium mounts the artifact directory under the `/web/` path prefix: opening `http://<host>:<port>/` in a browser will automatically redirect to `/web/` to enter the interface.
+### 12.1 Configuration
+| Configuration | Environment Variable | Default Value | Description |
 | --- | --- | --- | --- |
-| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录 |
-| `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源 |
-| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续（2026-11-15 增补，Issue #225 / #231；接续语义修订 Issue #234；Task #235 起 parallel 波全分支接续）：启动后对每个「最新 turn 为 incomplete + server_restarted」的会话（强杀由恢复写入、优雅停机由停机路径写入，来路不限）自动发布一条 `continue` 输入（模板 turn 一律尝试从断开步骤接续，不读 `on_abnormal_exit`——服务重启是基础设施事件、不是用户决定；被中断的 parallel 分流轮全分支接续；快照变化 / 无断开步骤 / 链超限时退回从头跑）；取值 `0` / `false` / `no` / `off`（不区分大小写）关闭 |
-
-webroot 推导顺序：
-
-1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
-2. 否则用 `$PODIUM_HOME/share/web`（目录存在时；发布包安装由安装脚本
-   把包内 `musical/` 目录复制到这里）；
-3. 否则扫描 `sys.path` 探测已安装的 musical：返回第一个含 `index.html`
-   的 `<入口>/conductor/musical` 目录——可编辑安装命中 `musical/src`，
-   wheel 安装命中 `site-packages`，两种运行形态同一条查找逻辑；
-4. 都不存在时静态路由照常注册，但页面入口返回统一 404：启动日志打一条
-   说明，其余功能不受影响；运行期把目录切到有效路径后同一进程即可提供
-   界面（对未配置 webroot 的既有部署零影响）。
-
-安装状态由安装脚本生成的服务配置显式传 `--webroot` 指向
-`$PODIUM_HOME/share/web`（见 installer/README.md）。
-
-### 12.2 路由行为
-
-服务目录保存在进程内状态（`WebrootState`）：`path` 是当前服务目录，
-`startup_path` 是启动目录（进程内不变，重启后按启动配置重新推导）。静态
-请求在请求开始时读取当前 `path`：切换目录从下一个请求起生效，进行中的
-请求继续使用开始时的目录。
-
-- `GET /` → 当前 webroot 目录存在时 `302 Found`，`Location: /web/`；
-  目录不存在时返回统一 404；
-- `GET /web`（无尾斜杠）→ 目录存在时 `302 Found`，`Location: /web/`；
-  目录不存在时返回统一 404（与 `GET /` 同一判定）——aiohttp 的
-  通配路由模式要求路径里的字面斜杠，无尾斜杠的 `/web` 不会命中
-  `/web/{tail:.*}` 通配路由，必须显式注册归一跳转；
-- `GET /web/{tail}` 提供静态文件：`/web/`（tail 为空）返回 webroot 的
-  `index.html`；目录路径自动尝试目录内的 `index.html`；
-- 未命中的 `/web/` 路径返回统一 404 错误形态；不做单页应用的路径回退
-  ——前端用 hash 路由（`#/session/:sid`、`#/settings/...` 各有独立
-  URL，可直接打开对应页面），hash 部分不发送到服务端，无需回退逻辑；
-- 未知 `/api`、`/ws` 路径有显式备用路由返回统一 404；根层级其余未命中
-  路径（如 `/no-such-page`）由路由表最后的兜底通配返回统一 404 错误
-  形态（不回落 aiohttp 默认纯文本 404）；
-- 静态资源不做鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws`
-  按既有策略鉴权。
-
-注册顺序约束（实现必须遵守，改动路由表时保持）：
-
-- 静态通配路由（`/web/{tail:.*}`）注册在全部 API / WS 路由**之后**——
-  aiohttp 按注册顺序匹配资源，先注册会先匹配同路径的 API 请求；
-- 统一 404 兜底通配（`/{tail:.*}`）注册在静态路由之后，是路由表最后
-  一条资源；
-- 静态处理逻辑显式排除 `/api` 与 `/ws` 前缀——即使注册顺序被误改，
-  接口路径也只会得到 404，不会被当成静态文件服务。
-
-### 12.3 PyInstaller 打包
-
-podium 的 PyInstaller 二进制**不内嵌 musical**：musical 是与 podium
-各自独立发布、独立安装的产物（macOS 进 Conductor.app 的 Resources，
-Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
-`$PODIUM_HOME/share/web`）。推导顺序第 3 步的 sys.path 探测只覆盖
-开发工作区（`musical/src`）与 wheel 安装（`site-packages`）两种形态；
-直接运行裸 podium 二进制且未安装 musical 时按第 2 / 4 步处理（命中
-`share/web`，或第 4 步静态路由照常注册、页面入口返回统一 404）。
-
-### 12.4 开发跨域（cors_origin）
-
-开发期前端用独立端口的服务器时，浏览器跨域调用 `/api/*` 会被同源策略
-拦截。配置 `--cors-origin http://<前端地址>:<端口>` 后：
-
-- `/api/*` 的响应（含业务错误与 401）带
-  `Access-Control-Allow-Origin: <配置值>`；
-- 预检请求（`OPTIONS /api/*`）返回 204，带允许的方法与请求头
-  （回显 `Access-Control-Request-Headers`）；预检不带用户凭证，
-  在鉴权中间件之前应答，不会被 401 拒绝；
-- 只作用于 `/api/*`：静态资源与界面同源不需要跨域头；WebSocket
-  不受浏览器同源策略限制（配合 `?token=` 即可），不在处理范围。
-
-生产部署应让界面与 API 同源，不需要本配置。
-
-### 12.5 运行期目录设置（settings/webroot，work item #271）
-
-桌面 Settings → Debug 页面在进程运行期间切换 Web 界面静态目录（调试另一份
-构建产物）。两个值只保存在进程内状态（§12.2 的 `WebrootState`），不写数据库
-与配置文件：重启后按启动配置重新推导，`startup_path` 随之恢复。多个更新请求
-按实际赋值顺序生效（后到者覆盖先到的）。
-
+| `--webroot` | `PODIUM_WEBROOT` | Auto-detected | Directory for web interface static resources |
+| `--cors-origin` | `PODIUM_CORS_ORIGIN` | Disabled | Allowed origins for cross-origin access during development |
+| — (environment variable only) | `PODIUM_AUTO_CONTINUE` | Enabled | Automatic continuation after restart (added 2026-11-15, Issue #225 / #231; continuation semantics revised Issue #234; Task #235 added parallel branch full continuation): upon startup, automatically post a `continue` input for each session whose "latest turn is incomplete server_restarted" (forced termination written to recovery, graceful shutdown written via shutdown path, origin does not matter) (template turn always attempts to continue from the disconnected step, does not read `on_abnormal_exit` — service restart is an infrastructure event, not user-initiated; interrupted parallel branch will continue all branches; if snapshot changes / no disconnected step / chain exceeds limit, return to start); values `0` / `false` / `no` / `off` (case-insensitive) to disable |
+Webroot derivation order:
+1. Explicit configuration (`--webroot` / `PODIUM_WEBROOT`) takes priority;
+2. Otherwise, use `$PODIUM_HOME/share/web` (if the directory exists; for a release package installation, the installation script copies the `musical/` directory from the package here);
+3. Otherwise, scan `sys.path` to detect the installed musical: return the first `<entry>/conductor/musical` directory containing `index.html` — editable installations hit `musical/src`, wheel installations hit `site-packages`, both runtime forms follow the same lookup logic;
+4. If none exist, static routes are registered as usual, but the page entry returns a unified 404: a note is logged at startup, and the rest of the functions are unaffected; at runtime, switching the directory to a valid path allows the same process to provide the interface (having zero impact on existing deployments without a configured webroot).
+The installation status explicitly passes `--webroot` pointing to `$PODIUM_HOME/share/web` in the service configuration generated by the installation script (see installer/README.md).
+### 12.2 Routing Behavior
+The service catalog is stored in the in-process state (`WebrootState`): `path` is the current service catalog, `startup_path` is the startup directory (unchanged within the process, re-derived according to startup configuration after a restart). Static requests read the current `path` at the start of the request: directory switching takes effect from the next request, and ongoing requests continue to use the directory at the start.
+- `GET /` → Returns `302 Found` with `Location: /web/` if the current webroot directory exists;
+  Returns a unified 404 if the directory does not exist.
+- `GET /web` (without trailing slash) → Returns `302 Found` with `Location: /web/` if the directory exists;
+  Returns a unified 404 if the directory does not exist (same judgment as `GET /`) — aiohttp's
+  wildcard route pattern requires the literal slash in the path; `/web` without a trailing slash will not match
+  the `/web/{tail:.*}` wildcard route and must be explicitly registered for normalization redirection.
+- `GET /web/{tail}` serves static files: `/web/` (empty tail) returns `index.html` in the webroot;
+  directory paths automatically try `index.html` inside the directory.
+- Unmatched `/web/` paths return a unified 404 error page; no single-page application fallback is provided
+  — the frontend uses hash routing (`#/session/:sid`, `#/settings/...` each with an independent URL and can directly open the corresponding page), the hash part is not sent to the server, so no fallback logic is needed.
+- Unknown `/api` and `/ws` paths have explicit fallback routes returning a unified 404; other unmatched paths at the root level (like `/no-such-page`) are returned with a unified 404 error by the last catch-all route in the routing table (instead of falling back to aiohttp's default plain-text 404).
+- Static resources do not require authentication — the interface itself does not contain data; all data is accessed via `/api` and `/ws` and follows the existing authentication strategy.
+Registration order constraints (must be followed during implementation, maintain when modifying the routing table):
+- The static wildcard route (`/web/{tail:.*}`) is registered **after** all API/WS routes — aiohttp matches resources in the order they are registered, so routes registered earlier will match API requests with the same path first;
+- The unified 404 fallback wildcard (`/{tail:.*}`) is registered after the static route, as the last resource in the routing table;
+- The static handling logic explicitly excludes `/api` and `/ws` prefixes — even if the registration order is mistakenly changed, API paths will only get a 404 and will not be served as static files.
+### 12.3 PyInstaller Packaging
+The PyInstaller binary of podium **does not embed musical**: musical is released and installed independently from podium (on macOS it goes into Conductor.app's Resources, on Linux/Windows the `musical/` directory in the release package is installed into `$PODIUM_HOME/share/web` by the installation script). The sys.path probing in step 3 of the deduction sequence only covers the development workspace (`musical/src`) and the wheel installation (`site-packages`) forms; running the bare podium binary directly without musical installed follows the handling in steps 2/4 (hitting `share/web`, or the static routing in step 4 registers as usual, and the page entry returns a unified 404).
+### 12.4 Developing Cross-Origin (cors_origin)
+When using a server with an independent port for the frontend during development, browser cross-origin calls to `/api/*` will be blocked by the same-origin policy. After configuring `--cors-origin http://<frontend address>:<port>`:
+- Responses from `/api/*` (including business errors and 401) include `Access-Control-Allow-Origin: <configured value>`;
+- Preflight requests (`OPTIONS /api/*`) return 204, including allowed methods and headers (echoing `Access-Control-Request-Headers`); preflight does not include user credentials and should respond before authentication middleware, so it will not be rejected by 401;
+- Only applies to `/api/*`: static resources and the interface from the same origin do not require CORS headers; WebSocket is not restricted by the browser's same-origin policy (works with `?token=`) and is out of scope.
+Production deployment should have the interface and API share the same origin, so this configuration is not needed.
+### 12.5 Runtime Directory Settings (settings/webroot, work item #271)
+Desktop Settings → Debug page allows switching the web interface static directory during the process runtime (to debug another build output). The two values are only stored in the process state (§12.2 `WebrootState`) and are not written to the database or configuration files: after a restart, they are re-derived according to the startup configuration, and `startup_path` is restored accordingly. Multiple update requests take effect in the actual assignment order (later ones overwrite earlier ones).
 ```bash
-# 读取当前目录与启动目录
+# Read the current directory and startup directory
 curl --fail-with-body http://127.0.0.1:4099/api/settings/webroot
 # {"path": "/srv/musical/build-a", "startup_path": "/srv/musical/build-a"}
-
-# 切换到另一份构建产物
+# Switch to another build artifact
 curl --fail-with-body -X PUT \
   -H 'Content-Type: application/json' \
   --data '{"path": "/srv/musical/build-b"}' \
   http://127.0.0.1:4099/api/settings/webroot
 # {"path": "/srv/musical/build-b", "startup_path": "/srv/musical/build-a"}
 ```
-
-- `GET /api/settings/webroot` → `200 {"path": "...", "startup_path": "..."}`；
-- `PUT /api/settings/webroot`，请求体 `{"path": "..."}` → `200`，响应体同 GET。
-  校验只在写入入口做：`path` 必须是非空字符串；按 `~` 展开并解析为绝对
-  路径（相对路径按 podium 进程的工作目录解释）；目标必须是现存目录
-  （指向目录的符号链接计为目录）。任一不满足返回统一 400 `bad_request`，
-  当前值不变。不检查 `index.html` 与构建产物——现存目录即可设置；
-- 切回启动目录没有专门端点：把 `startup_path` 作为普通 `path` 再 PUT 一次
-  （Debug 页面的 Reset 按钮即此操作）；
-- 网络失败后可再 GET 查询实际生效值；
-- 鉴权同对外 API（§1.1，Basic / Token）；静态资源本身不做鉴权（见 §12.2）。
-
-## 13. 文件接口（workdir 只读，W6）
-
-本章含两组只读文件接口：**会话级**（嵌套在会话下，§13.1–§13.4，根目录 =
-会话 `default_workdir`）与**服务器级**（§13.5，`GET /api/fs`，浏览服务器
-所在机器的真实目录；§13.6，按 workdir 浏览与读文件，不需要会话 id；
-§13.7，按白名单读取图片文件的原始字节）。只读：不提供写入与上传；
-二进制只放行图片类扩展名（§13.7），其余不做二进制下载。鉴权同对外 API
-（§1.1，Basic / Token）。
-
-### 13.1 列目录
-
+- `GET /api/settings/webroot` → `200 {"path": "...", "startup_path": "..."}`;
+- `PUT /api/settings/webroot`, request body `{"path": "..."}` → `200`, response body same as GET.
+  Validation is only done when writing: `path` must be a non-empty string; expanded using `~` and resolved to an absolute path
+  (relative paths are interpreted relative to the podium process's working directory); the target must be an existing directory
+  (symbolic links pointing to directories count as directories). Any failure returns a uniform 400 `bad_request`, and the current value remains unchanged. No check is done for `index.html` or build artifacts—any existing directory can be set;
+- There is no dedicated endpoint for switching back to the startup directory: PUT the `startup_path` as a normal `path` again
+  (this is what the Reset button on the Debug page does);
+- After a network failure, you can GET again to check the actually effective value;
+- Authentication is the same as external APIs (§1.1, Basic / Token); static resources themselves do not require authentication (see §12.2).
+## 13. File Interface (workdir read-only, W6)
+This chapter contains two sets of read-only file interfaces: **session-level** (nested under sessions, §§13.1–13.4, root directory = session `default_workdir`) and **server-level** (§13.5, `GET /api/fs`, browse the real directories on the server machine; §13.6, browse and read files by workdir, does not require a session id; §13.7, read the raw bytes of image files according to a whitelist). Read-only: writing and uploading are not provided; binary is only allowed for image file extensions (§13.7), others cannot be downloaded as binary. Authentication is the same as for external APIs (§1.1, Basic / Token).
+### 13.1 List of Contents
 ```bash
 curl "http://127.0.0.1:4099/api/sessions/<sid>/fs?path=src"
 ```
 
-`path` 为相对路径，缺省 = 根目录。响应：
-
+`path` is a relative path, default = root directory. Response:
 ```json
 {
   "path": "src",
@@ -1552,14 +1023,12 @@ curl "http://127.0.0.1:4099/api/sessions/<sid>/fs?path=src"
 }
 ```
 
-- 条目含隐藏文件（点号开头的文件照常列出）；**目录在前、同类型按名称排序**；
-- `size` 仅文件有值（目录为 null）；`modified_at` 为 ISO 8601 UTC 毫秒；
-- 单层条目上限 **2000**：超出截断到 2000 条并置 `truncated=true`；
-- `path` 是目标目录相对根的 posix 路径（根为 `""`）；`parent` 是上一级相对
-  路径（根为 null）。
-
-### 13.2 读文件内容
-
+- Entries containing hidden files (files starting with dots are listed as usual); **Directory first, same types sorted by name**;
+- 'size' is file-only (directory is null); 'modified_at' is ISO 8601 UTC milliseconds;
+- Single-layer entry limit **2000**: truncate to 2000 entries beyond this and set 'truncated=true';
+- 'path' is the posix path relative to the root of the target directory (root is '""'); 'parent' is the relative of the previous level
+  Path (root is null).
+### 13.2 Reading File Contents
 ```bash
 curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/content?path=src/util.py"
 ```
@@ -1573,71 +1042,42 @@ curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/content?path=src/util.py"
   "encoding": "utf-8",
   "lines": 42,
   "truncated": false,
-  "content": "…"
+  "content": "..."
 }
 ```
 
-- 单文件预览读取上限 **2 MiB**：超出截断到上限并置
-  `truncated=true`，预览场景不报错；`size` 如实给磁盘全量大小；
-- 二进制检测：文件前 **8 KiB** 含 NUL 字节即判定 `binary=true`——此时
-  `content` 为 null、`encoding` 为 null（只做文本预览，不提供二进制下载）；
-- 编码以 **UTF-8 优先**，解码失败按 **latin-1** 备用解码并如实标注
-  `encoding`（latin-1 对任意字节都有解，不会再次失败）；
-- `lines` 是返回内容（可能被截断）的行数统计。
-
-### 13.3 路径包含规则（安全边界）
-
-- 根目录与请求路径都先做 `Path.resolve()`（**跟随符号链接**），解析结果
-  必须在根目录内（含根本身），否则 400 `path_outside_workdir`（消息写明
-  只允许会话工作目录内的相对路径）；
-- 判定以解析后的落点为准：`..` 写法解析后回到根内的照常放行；根内符号
-  链接指向根内目标的照常放行；**绝对路径与经符号链接跳到根外的一律拒绝**
-  （绝对路径落在根目录内的同样按包含规则放行）；
-- 会话不存在 → 404；目标不存在 / 类型不符（列目录撞文件、读内容撞目录或
-  非常规文件）→ 404 `not_found`；操作系统权限错误（PermissionError）→
-  403 `forbidden`；
-- 会话工作目录本身已不存在 → 404（按路径不存在处理）。
-
-### 13.4 根外目标路径的查看口径（2026-11-15 Issue #232 定稿）
-
-agent 的 tool_call 目标与输出文本里的文件路径可以是服务器上任意绝对路径
-（workdir 之外，典型如 `$HOME/.agents/tmp/` 下的临时产物截图）。会话级
-文件接口（§13.1 / §13.2 / §13.7）对越出浏览根的相对路径仍一律 400
-`path_outside_workdir`，服务端行为不变；根外文件的查看走 §13.6 的
-workdir 级接口：
-
-- **浏览根 = 文件所在目录**。前端统一拆分（`makePathTarget`）：路径在
-  turn workdir 内 → 会话相对路径走会话级接口（行为与旧版一致）；在
-  workdir 外 → `sessionId=null` + 所在目录 + 文件名走 workdir 级接口，
-  抽屉以该目录为根浏览（不能向上一级），头部 chip 显示该目录；
-- **`~` / `~user` 写法原样传递**，由服务端 expanduser 展开（§13.5 同一套
-  归一化）——浏览器可能在另一台机器上，不能在浏览器本地展开家目录；
-- 可点入口三个：时间线 tool 行的文件链接、右栏 FILES 行、agent 消息文本
-  （think / message / 最终回复）里的 markdown 文件链接（`/` 绝对、`~`
-  家目录、`file://` 本地写法）；用户消息文本与抽屉内文件预览不链接。
-
-安全口径与 §13.5 同一论证：workdir 级接口在全局鉴权中间件覆盖内，与
-`WS /ws/terminal`（同一鉴权下提供完整 shell）相比不扩大暴露范围；只读、
-2 MiB 截断、图片扩展名白名单、CSP 响应头全部沿用。前端只对 agent 输出中
-出现且通过路径可信度过滤（`isPlausibleFilePath`，URL / glob / shell
-元字符一律不点）的路径发起请求，不提供任意输入路径的打开入口。
-
-### 13.5 服务器级目录列举
-
-`GET /api/fs?path=<路径>` —— 列出服务器所在机器上指定目录的**单层子目录**，
-只列目录不列文件。用途：打开会话弹窗（S1）workdir 输入的服务器目录补全
-（补全候选来自真实文件系统，而不是浏览器本地的历史记录）。
-
+- Single file preview read limit **2 MiB**: if exceeded, it will be truncated to the limit and set `truncated=true`; no error is reported in the preview scenario; `size` reflects the full disk size truthfully.
+- Binary detection: if the first **8 KiB** of the file contains NUL bytes, it is determined as `binary=true`—in this case, `content` is null, and `encoding` is null (text preview only, binary download not provided).
+- Encoding gives **UTF-8 priority**; if decoding fails, fall back to **latin-1** and mark `encoding` truthfully (latin-1 can decode any bytes without failure).
+- `lines` is the count of lines in the returned content (which may be truncated).
+### 13.3 Path Inclusion Rules (Security Boundaries)
+- Both the root directory and the request path are first processed with 'Path.resolve()' (**follow symbolic links**), and the result is parsed
+  Must be in the root directory (including the root itself); otherwise, 400 'path_outside_workdir' (message specified).
+  Only allow relative paths within the session working directory);
+- Determination is based on the parsed landing point: '.. ' Write the parsed and return to the root as usual; Root symbol
+  Links pointing to targets inside the root are allowed as usual; **Absolute paths and symbolic links jumping outside the root are all rejected**
+  (Absolute paths located in the root directory are also released according to the inclusion rules);
+- Session does not exist → 404; target does not exist / type does not match (column directory collision with file, read content collision with directory or).
+  Unconventional file) → 404 'not_found'; Operating system permission error (PermissionError) →
+  403 `forbidden`;
+- The session working directory itself no longer exists as → 404 (treated as path nonexistent).
+### 13.4 Viewing Criteria for Root External Target Paths (Finalized on 2026-11-15, Issue #232)
+The tool_call targets of the agent and the file paths in the output text can be any absolute path on the server (outside the workdir, typically temporary artifacts like screenshots under `$HOME/.agents/tmp/`). The session-level file interface (§13.1 / §13.2 / §13.7) will still return 400 `path_outside_workdir` for relative paths that go beyond the browsing root, and the server behavior remains unchanged; viewing files outside the root uses the workdir-level interface in §13.6:
+- **Browse root = directory where the file is located**. The frontend uniformly splits paths (`makePathTarget`): If the path is within the turn workdir → session-relative paths use session-level interfaces (behavior same as the old version); if outside the workdir → `sessionId=null`, the directory of the file and filename use workdir-level interfaces, and the drawer browses with this directory as root (cannot go up one level), with the header chip displaying this directory;
+- **`~` / `~user` syntax is passed as-is**, expanded by the server using expanduser (§13.5 same normalization) — the browser may be on another machine, so the home directory cannot be expanded locally in the browser;
+- Three clickable entry points: file links in the timeline tool row, FILES row in the right sidebar, and markdown file links in agent messages (think / message / final reply) (`/` absolute, `~` home, `file://` local syntax); user message text and file previews in the drawer are not linked.
+The security rationale is the same as §13.5: the workdir-level interface, under the coverage of global authentication middleware, does not expand the exposure scope compared to `WS /ws/terminal` (which provides a full shell under the same authentication); read-only, 2 MiB truncation, image extension whitelist, and CSP response headers are all retained. The frontend only initiates requests to paths that appear in the agent output and pass path credibility filtering (`isPlausibleFilePath`, with URL/glob/shell metacharacters never clicked), and does not provide an entry point for opening arbitrary input paths.
+### 13.5 Server-Level Directory Listing
+`GET /api/fs?path=<path>` —— Lists the **single-level subdirectories** of the specified directory on the server machine, listing only directories and not files. Purpose: To open the session popup (S1) for auto-completing the server directory input in workdir (the completion candidates come from the real file system, not the browser's local history).
 ```bash
 curl "http://127.0.0.1:4099/api/fs?path=~%2Fprojects"
 ```
 
-`path` 缺省或空串等同 `~`（podium 运行用户的家目录）。响应：
-
+`path` default or empty string is equivalent to `~` (the home directory of the podium running user). Response:
 ```json
 {
-  "path": "/Users/alice/projects",
-  "parent": "/Users/alice",
+  "path": "/workspace/projects",
+  "parent": "/workspace",
   "entries": [
     {"name": "conductor", "type": "dir", "size": null, "modified_at": "2026-10-26T12:00:00.000Z"}
   ],
@@ -1645,98 +1085,55 @@ curl "http://127.0.0.1:4099/api/fs?path=~%2Fprojects"
 }
 ```
 
-- **路径归一化**：`os.path.abspath(os.path.expanduser(path))` —— 与会话创建
-  时对 workdir 的处理完全同一套：`~` / `~user` 展开为运行用户家目录、相对
-  路径按 podium 进程当前工作目录解释、`.` / `..` / 尾斜杠在归一化时统一
-  处理掉。补全给出的路径与会话创建实际写入数据库的目录因此总是一致；
-- `path` = 归一化后的绝对路径（回显服务器实际解释结果）；`parent` = 上一级
-  目录，文件系统根时为 null；
-- 条目**只含目录**：真实目录 + 指向目录的符号链接（跟随链接判定），点号
-  开头的隐藏目录照常列出；按名称升序；文件一律不返回；
-- 条目 `type` 恒为 `"dir"`、`size` 恒为 null；`modified_at` 为 ISO 8601 UTC
-  毫秒；
-- 单层上限 **2000** 条：超出截断到 2000 条并置 `truncated=true`（口径同
-  §13.1）；
-- 错误：目标不存在 / 不是目录 → 404 `not_found`；操作系统权限错误 → 403
-  `forbidden`；错误形态同统一 JSON 形状（§1.2）；鉴权同 §1.1（无豁免，
-  全局中间件自动覆盖）。
-
-**安全口径**：
-
-1. 只读、只列目录名：不提供文件内容（内容读取仍只有会话级接口 §13.2），
-   不提供任何写操作；
-2. 不做路径包含限制（§13.3 不适用）：接口用途即浏览整机目录（workdir
-   补全需要机器上的真实目录）；`WS /ws/terminal`（§16）已在同一套鉴权下
-   提供完整 shell，本接口不扩大暴露范围；
-3. 鉴权必填，与全部对外 API 使用同一套鉴权。
-
-### 13.6 按 workdir 浏览与读文件（不需要会话 id）
-
-空白草稿页（blank draft）还没有会话 id，但 workdir 已选定；文件查看抽屉
-在这类场景走服务器级 `workdir` 根的两个接口，响应形态与会话级接口
-（§13.1 / §13.2）完全一致，复用同一套路径包含、截断与二进制判定规则。
-
-`workdir` 参数即「浏览根目录」：除空白草稿页外，也用于根外文件的所在
-目录（§13.4，Issue #232）——任一存在的目录都可以作为参数，服务端不做
-目录类型限制。这与 §8.2「临时目录不能当会话 / 轮 workdir」不冲突：§8.2
-管的是会话工作目录的选择（临时目录会被清理，写进 default_workdir 会让
-文件面板整体失效），本节管的是浏览根的只读取数（目录消失按 404 处理）。
-
-`GET /api/fs/browse?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 列出
-workdir 内一个目录（`path` 缺省 = 根目录）：
-
+- **Path normalization**: 'os.path.abspath(os.path.expanduser(path))' — Created with session
+  The processing of workdir is exactly the same: '~' / '~user' expands to run the user's home directory, relative to
+  The path is interpreted according to the current working directory of the podium process, and the '.' / '.. ' / trailing slash is unified during normalization
+  Handle. Completion The provided path is always consistent with the directory that the session actually writes to the database;
+- 'path' = Normalized absolute path (reflects the server's actual interpretation); 'parent' = Previous level
+  directory, file system root is null;
+- Entry **contains only table of contents**: Actual table of contents A symbolic link pointing to the table of contents (determined by following the link), dot
+  Hidden directories at the beginning are listed as usual; Ascending by name; No files are returned;
+- The entry 'type' is always '"dir", and 'size' is always null; 'modified_at' is ISO 8601 UTC
+  milliseconds;
+- Single layer limit **2000** lines: If exceeded, truncate to 2000 lines and set 'truncated=true' (same caliber).
+  §13.1 );
+- Error: Target does not exist / is not a directory → 404 'not_found'; Operating system permission error → 403
+  `forbidden`; Error form is the same as uniform JSON shape (§1.2); authentication is the same as §1.1 (no exemption,
+  Global middleware automatically overwrites).
+**Safety Caliber**:
+1. Read-only, listing directory names only: does not provide file content (content reading is still limited to session-level interfaces §13.2), and no write operations are provided;
+2. No path containment restrictions (§13.3 not applicable): the interface is intended to browse the entire machine directory (workdir completion requires real directories on the machine); `WS /ws/terminal` (§16) already provides a full shell under the same authentication, so this interface does not expand exposure;
+3. Authentication is mandatory and uses the same authentication as all external APIs.
+### 13.6 Browse and Read Files by workdir (No Session ID Required)
+A blank draft page does not yet have a session id, but the workdir has been selected; file view drawer. In such scenarios, the two interfaces operating at the server-level `workdir` root are used, and the response format is completely consistent with the session-level interfaces (§13.1 / §13.2), reusing the same set of rules for path inclusion, truncation, and binary detection.
+The `workdir` parameter is the 'browsing root directory': aside from blank draft pages, it is also used for directories outside the root where files are located (§13.4, Issue #232)—any existing directory can be used as a parameter, and the server does not enforce directory type restrictions. This does not conflict with §8.2 'Temporary directories cannot be used as session/rotation workdirs': §8.2 concerns the choice of session working directories (temporary directories will be cleaned up, and writing them into default_workdir will cause the entire file panel to fail), whereas this section only concerns the read-only scope of the browsing root (if the directory disappears, it is treated as a 404).
+`GET /api/fs/browse?workdir=<absolute path or ~ path>&path=<relative path>` —— List a directory within workdir (`path` default = root directory):
 ```bash
 curl "http://127.0.0.1:4099/api/fs/browse?workdir=~%2Fprojects%2Fconductor&path=src"
 ```
 
-`GET /api/fs/content?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 读
-workdir 内一个文件的内容：
-
+`GET /api/fs/content?workdir=<absolute path or ~ path>&path=<relative path>` — Read the content of a file within workdir:
 ```bash
 curl "http://127.0.0.1:4099/api/fs/content?workdir=~%2Fprojects%2Fconductor&path=README.md"
 ```
 
-- `workdir` 归一化同 §13.5（`os.path.abspath(os.path.expanduser(...))`），
-  与会话创建时对 workdir 的处理同一套；缺 `workdir` 参数 → 400
-  `bad_request`；
-- `path` 是相对 workdir 根的相对路径；响应里 `path` / `parent` 相对 workdir
-  根（§13.1 口径）；内容响应同 §13.2（2 MiB 截断、binary 嗅探、UTF-8 /
-  latin-1 编码标注）；
-- 路径包含规则同 §13.3（根换成归一化后的 workdir）：解析后落在 workdir 外
-  → 400 `path_outside_workdir`；
-- workdir 不存在 / 不是目录 → 404 `not_found`；权限错误 → 403 `forbidden`；
-- 安全口径同 §13.5：只读，不提供任何写操作；鉴权必填。
-
-### 13.7 图片原始字节（会话级 + workdir 级，2026-11-06）
-
-`GET /api/sessions/<sid>/fs/raw?path=<相对路径>` 与
-`GET /api/fs/raw?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 读取
-workdir 内**图片文件**的原始字节。用途：文件查看抽屉的图片预览
-（§13.2 对二进制文件一律 `content=null`，图片在抽屉里原本只能显示
-「binary file — preview unavailable」；前端取本端点字节走 objectURL 渲染
-`<img>`，空白草稿态走 workdir 级 raw 端点）。
-
+- `workdir` is normalized according to §13.5 (`os.path.abspath(os.path.expanduser(...))`), the same handling as when the session is created; missing `workdir` parameter → 400 `bad_request`;
+- `path` is a relative path from the root of `workdir`; in the response, `path` / `parent` are relative to the root of `workdir` (§13.1 standard); content response follows §13.2 (2 MiB truncation, binary sniffing, UTF-8 / latin-1 encoding annotation);
+- Rules for path containment follow §13.3 (replace root with normalized `workdir`): if after resolving it falls outside `workdir` → 400 `path_outside_workdir`;
+- `workdir` does not exist / is not a directory → 404 `not_found`; permission error → 403 `forbidden`;
+- Security standard follows §13.5: read-only, no write operations provided; authentication is required.
+### 13.7 Original Image Bytes (Session-level workdir level, 2026-11-06)
+`GET /api/sessions/<sid>/fs/raw?path=<relative path>` and `GET /api/fs/raw?workdir=<absolute path or ~ path>&path=<relative path>` — read the raw bytes of **image files** within the workdir. Purpose: image preview in the file drawer (Section 13.2 sets `content=null` for all binary files, so images in the drawer could originally only show “binary file — preview unavailable”; the frontend fetches bytes from this endpoint to render `<img>` via objectURL, while blank draft state uses the workdir-level raw endpoint).
 ```bash
 curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/raw?path=shot.png"
 curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=shot.png"
 ```
 
-- **扩展名白名单**（大小写不敏感）→ Content-Type：`.png→image/png`、
-  `.jpg/.jpeg→image/jpeg`、`.gif→image/gif`、`.webp→image/webp`、
-  `.bmp→image/bmp`、`.ico→image/x-icon`、`.avif→image/avif`、
-  `.svg→image/svg+xml`；白名单外一律 400 `bad_request`（raw 只服务图片，
-  文本仍走 §13.2，任意字节下载不在本接口的暴露范围）；
-- 字节**原样返回、不截断**（2 MiB 上限不适用：图片预览没有文本截断语义；
-  响应整体读入内存，与会话附件端点 §15 的取字节实现同一形态）；
-- 响应头固定携带 `Content-Security-Policy: default-src 'none'` 与
-  `X-Content-Type-Options: nosniff`：前端正常路径把字节当作 `<img>` 数据用
-  （CSP 不参与），直接把响应当文档打开（如 SVG）时禁掉脚本执行；
-- 路径包含规则、存在性 / 类型 / 权限错误映射同 §13.3（存在性检查先于扩展
-  名检查：不存在的非图片路径得到 404 而不是 400）；workdir 归一化与缺参
-  400 同 §13.6；
-- 会话不存在 → 404；目标不是普通文件（目录等）→ 404；权限错误 → 403
-  `forbidden`；鉴权同 §1.1。
-
+- **Extension whitelist** (case-insensitive) → Content-Type: `.png→image/png`, `.jpg/.jpeg→image/jpeg`, `.gif→image/gif`, `.webp→image/webp`, `.bmp→image/bmp`, `.ico→image/x-icon`, `.avif→image/avif`, `.svg→image/svg xml`; anything outside the whitelist results in 400 `bad_request` (raw only serves images, text still follows §13.2, arbitrary byte downloads are not exposed in this interface);
+- Bytes are **returned as-is, without truncation** (2 MiB limit does not apply: image preview has no text truncation semantics; the whole response is read into memory, implemented the same way as the session attachment endpoint §15);
+- Response headers always include `Content-Security-Policy: default-src 'none'` and `X-Content-Type-Options: nosniff`: in normal frontend paths, bytes are used as `<img>` data (CSP does not apply), directly opening the response as a document (e.g., SVG) disables script execution;
+- Path inclusion rules, existence/type/permission error mappings follow §13.3 (existence check occurs before extension name check: non-existent non-image paths return 404 instead of 400); workdir normalization and missing parameters returning 400 follows §13.6;
+- Session does not exist → 404; target is not a regular file (directory, etc.) → 404; permission error → 403 `forbidden`; authentication follows §1.1.
 ### 13.8 Download original files
 
 `GET /api/sessions/{sid}/fs/download?path=<relative path>` and
@@ -1774,14 +1171,9 @@ non-regular files return 404, permission errors return 403. Image preview remain
 on §13.7. Credential request errors appear in the existing toast; errors after
 native transfer starts are handled by the browser download manager.
 
-## 14. 用量与任务耗时统计
-
-`GET /api/stats?daily_days=7|30` 返回 token、任务数量、任务耗时和当前会话数量。
-鉴权规则与其他对外 API 相同（§1.1）。`daily_days` 缺省为 7，只接受 7 或
-30；其他值返回 400 `bad_request`。
-
-请求没有请求体。缺省 7 天与明确请求 30 天的示例如下：
-
+## 14. Dosage and Task Time Statistics
+`GET /api/stats?daily_days=7|30` returns the token, number of tasks, task duration, and current session count. The authentication rules are the same as other external APIs (§1.1). `daily_days` defaults to 7, and only accepts 7 or 30; other values return 400 `bad_request`.
+The request has no request body. Examples of the default 7 days and an explicit request for 30 days are as follows:
 ```http
 GET /api/stats HTTP/1.1
 Authorization: Bearer <credential>
@@ -1792,8 +1184,7 @@ GET /api/stats?daily_days=30 HTTP/1.1
 Authorization: Bearer <credential>
 ```
 
-非法参数示例：
-
+Example of illegal parameters:
 ```http
 GET /api/stats?daily_days=14 HTTP/1.1
 Authorization: Bearer <credential>
@@ -1804,30 +1195,15 @@ Content-Type: application/json
 {"error":{"code":"bad_request","message":"daily_days only accepts 7 or 30"}}
 ```
 
-### 14.1 时间范围与数据归属
-
-- 时间范围按 UTC 自然日计算。7 天包含今天及前 6 天，30 天包含今天及前
-  29 天；查询范围从首日 00:00 开始，到明日 00:00 结束，不包含结束时刻。
-  今天包含从 00:00 到请求时刻已经保存的数据。
-- `turns`、token、任务结果和耗时按任务的 `created_at` 归入日期。
-  provider token 虽来自 job 报告，也按所属任务的 `created_at` 归入日期。
-  `jobs` 和 `formatter_count` 按 job 自身的 `created_at` 计入范围。
-- 跨日任务的全部 token 和耗时归入任务开始日。范围开始前创建、范围内结束的
-  任务不计入；范围内创建、范围结束后仍在运行的任务计入，并在耗时覆盖数据中
-  归为 `in_progress_turns`。
-- `turns`、`jobs`、token、耗时、结果、`daily_turns`、`daily_tokens` 和
-  `timing.daily` 使用 `daily_days` 指定的范围。`trend_history` 是例外，
-  固定返回该范围之前连续 6 个 UTC 自然日。`sessions` 是请求时的当前状态，
-  不使用日期范围。
-- 活跃任务与已删除会话的统计记录一起读取。删除会话不会减少历史统计；
-  `sessions` 除外。
-- `generated_at` 是响应生成时的 UTC 毫秒时间。
-
-### 14.2 完整响应示例
-
-下面的 7 天示例包含两个 provider、没有任务的日期、完整零 token 任务、
-不完整用量和进行中任务。每日数组与四种耗时分布均完整列出。
-
+### 14.1 Time Range and Data Attribution
+- The time range is calculated based on UTC calendar days. 7 days include today and the previous 6 days, 30 days include today and the previous 29 days; the query range starts at 00:00 on the first day and ends at 00:00 on the next day, excluding the end moment. Today includes the data saved from 00:00 to the time of the request.
+- `turns`, tokens, task results, and duration are attributed to the date of the task's `created_at`. Although provider tokens come from job reports, they are also attributed to the date of the respective task's `created_at`. `jobs` and `formatter_count` are counted according to the job's own `created_at`.
+- All tokens and duration of tasks spanning multiple days are attributed to the start day of the task. Tasks created before the range begins but finished within the range are not counted; tasks created within the range but still running after the range ends are counted, and in the duration coverage data are categorized under `in_progress_turns`.
+- `turns`, `jobs`, tokens, duration, results, `daily_turns`, `daily_tokens`, and `timing.daily` use the range specified by `daily_days`. `trend_history` is an exception, always returning the 6 consecutive UTC calendar days prior to that range. `sessions` reflect the current state at the time of the request and do not use a date range.
+- Statistics for active tasks are read together with those of deleted sessions. Deleting a session does not reduce historical statistics, except for `sessions`.
+- `generated_at` is the UTC timestamp in milliseconds when the response is generated.
+### 14.2 Complete Response Example
+The following 7-day example includes two providers, dates without tasks, tasks with zero tokens, incomplete usage, and ongoing tasks. The daily arrays are fully listed with all four types of time distributions.
 ```json
 {
   "generated_at": "2026-11-24T16:00:00.000Z",
@@ -1929,149 +1305,120 @@ Content-Type: application/json
 }
 ```
 
-### 14.3 字段全集
-
-成功响应始终返回下列全部字段。数组可以为空，但字段本身不会省略。
-
-顶层字段和基础统计字段：
-
-| 路径 | 类型 | 说明 |
+### 14.3 Complete Field Set
+A successful response always returns all of the fields listed below. The array can be empty, but the fields themselves will not be omitted.
+Top-level fields and basic statistical fields:
+| Path | Type | Description | | --- | --- | --- |
+| `generated_at` | string | Response generation time, UTC ISO 8601 millisecond format |
+| `turns.count` | integer | Number of tasks created within the current range |
+| `turns.prev_count` | integer | Number of tasks created within the previous same length range |
+| `turns.delta_pct` | number \| null | The percentage change relative to the previous range, rounded to one decimal place; If not calculated, it is 'null' |
+| `jobs.count` | integer | Number of job rows created within the current range |
+| `jobs.formatter_count` | integer | Number of job rows in the current range for 'kind=formatter' |
+| `tokens.input` | integer | Non-cached input token | in full v2 usage
+| `tokens.output` | integer | Non-inference output token | in full v2 usage
+| `tokens.cache_read` | integer | Cache read token | in full v2 usage
+| `tokens.cache_write` | integer | Cache writes token | in full v2 usage
+| `tokens.reasoning_output` | integer | Inference output token | in full v2 usage
+| `tokens.total` | integer | The sum of the above five types of tokens is |
+| `tokens.available` | boolean | Is there at least one full v2 usage record | in the current range?
+| `sessions.total` | integer | Total number of sessions at request |
+| `sessions.active` | integer | Number of sessions with pending or running tasks | at the time of request
+| `sessions.waiting` | integer | Number of active sessions waiting for manual input jobs |
+| `range.start` | string | Start date of the current range, UTC `YYYY-MM-DD` |
+| `range.end` | string | End date of the current range, UTC `YYYY-MM-DD` |
+| `coverage.turns` | integer | Total number of tasks within the current range |
+| `coverage.reported_turns` | integer | Number of v2 tasks with usage status complete |
+| `coverage.partial_turns` | integer | Number of v2 tasks with usage status partial |
+| `coverage.unavailable_turns` | integer | Number of v2 tasks with no usage, usage status unavailable, or inconsistent usage |
+| `coverage.unverified_turns` | integer | Number of old usage tasks without `usage_schema_version=2` |
+| `provider_tokens` | `ProviderTokenBreakdown[]` | Complete v2 tokens aggregated by actual job provider |
+| `daily_tokens` | `DailyTokenBreakdown[]` | Daily tokens within the current range; sorted by date ascending and filling in dates without data |
+| `trend_history` | `DatedTokenBreakdown[]` | Tokens for the six consecutive calendar days prior to the current range |
+| `daily_turns` | `{date:string,count:integer}[]` | Daily task counts within the current range; sorted by date ascending and filling in dates without data |
+| `provider_share` | `{provider:string,tokens:integer,pct:integer}[]` | Proportion of providers with tokens greater than 0, sorted by number of tokens in descending order |
+| `outcomes` | `{status:string,count:integer,pct:integer}[]` | Count and integer percentage statistics by task status |
+| `timing` | `TimingStatistics` | Task duration statistics within the current range |
+`TokenBreakdown` and the objects that use it:
+| Path | Type | Description |
 | --- | --- | --- |
-| `generated_at` | string | 响应生成时刻，UTC ISO 8601 毫秒格式 |
-| `turns.count` | integer | 当前范围内创建的任务数 |
-| `turns.prev_count` | integer | 前一个同样长度范围内创建的任务数 |
-| `turns.delta_pct` | number \| null | 相对前一范围的变化百分比，保留一位小数；无法计算时为 `null` |
-| `jobs.count` | integer | 当前范围内创建的 job 行数 |
-| `jobs.formatter_count` | integer | 当前范围内 `kind=formatter` 的 job 行数 |
-| `tokens.input` | integer | 完整 v2 用量中的非缓存输入 token |
-| `tokens.output` | integer | 完整 v2 用量中的非推理输出 token |
-| `tokens.cache_read` | integer | 完整 v2 用量中的缓存读取 token |
-| `tokens.cache_write` | integer | 完整 v2 用量中的缓存写入 token |
-| `tokens.reasoning_output` | integer | 完整 v2 用量中的推理输出 token |
-| `tokens.total` | integer | 上述五类 token 之和 |
-| `tokens.available` | boolean | 当前范围内是否存在至少一个完整 v2 用量记录 |
-| `sessions.total` | integer | 请求时的会话总数 |
-| `sessions.active` | integer | 请求时存在 pending 或 running 任务的会话数 |
-| `sessions.waiting` | integer | active 中存在等待人工输入 job 的会话数 |
-| `range.start` | string | 当前范围首日，UTC `YYYY-MM-DD` |
-| `range.end` | string | 当前范围末日，UTC `YYYY-MM-DD` |
-| `coverage.turns` | integer | 当前范围内的任务总数 |
-| `coverage.reported_turns` | integer | 用量状态为 complete 的 v2 任务数 |
-| `coverage.partial_turns` | integer | 用量状态为 partial 的 v2 任务数 |
-| `coverage.unavailable_turns` | integer | 没有用量、用量状态为 unavailable 或用量不一致的 v2 任务数 |
-| `coverage.unverified_turns` | integer | 没有 `usage_schema_version=2` 的旧用量任务数 |
-| `provider_tokens` | `ProviderTokenBreakdown[]` | 按实际 job provider 汇总的完整 v2 token |
-| `daily_tokens` | `DailyTokenBreakdown[]` | 当前范围内逐日 token；按日期升序并补齐没有数据的日期 |
-| `trend_history` | `DatedTokenBreakdown[]` | 当前范围之前连续 6 个自然日的 token |
-| `daily_turns` | `{date:string,count:integer}[]` | 当前范围内逐日任务数；按日期升序并补齐没有数据的日期 |
-| `provider_share` | `{provider:string,tokens:integer,pct:integer}[]` | token 大于 0 的 provider 占比，按 token 数降序 |
-| `outcomes` | `{status:string,count:integer,pct:integer}[]` | 按任务状态统计的数量与整数百分比 |
-| `timing` | `TimingStatistics` | 当前范围内的任务耗时统计 |
-
-`TokenBreakdown` 及使用它的对象：
-
-| 路径 | 类型 | 说明 |
-| --- | --- | --- |
-| `TokenBreakdown.input` | integer | 非缓存输入 token |
-| `TokenBreakdown.output` | integer | 非推理输出 token |
-| `TokenBreakdown.cache_read` | integer | 缓存读取 token |
-| `TokenBreakdown.cache_write` | integer | 缓存写入 token |
-| `TokenBreakdown.reasoning_output` | integer | 推理输出 token |
-| `TokenBreakdown.total` | integer | 五类 token 之和 |
-| `TokenBreakdown.reported_turns` | integer | 该分组包含的完整 v2 用量记录数 |
-| `ProviderTokenBreakdown.provider` | string | job 的 provider；没有名称的历史记录使用 `unknown` |
-| `ProviderTokenBreakdown.*` | `TokenBreakdown` | 该 provider 的 token 和完整记录数 |
+| `TokenBreakdown.input` | integer | Non-cached input tokens |
+| `TokenBreakdown.output` | integer | Non-reasoning output tokens |
+| `TokenBreakdown.cache_read` | integer | Cache read tokens |
+| `TokenBreakdown.cache_write` | integer | Cache write tokens |
+| `TokenBreakdown.reasoning_output` | integer | Reasoning output tokens |
+| `TokenBreakdown.total` | integer | Sum of the five types of tokens |
+| `TokenBreakdown.reported_turns` | integer | Number of complete v2 usage records in this grouping |
+| `ProviderTokenBreakdown.provider` | string | Provider of the job; historical records without a name use `unknown` |
+| `ProviderTokenBreakdown.*` | `TokenBreakdown` | Tokens and complete record count for that provider |
 | `DailyTokenBreakdown.date` | string | UTC `YYYY-MM-DD` |
-| `DailyTokenBreakdown.*` | `TokenBreakdown` | 该日的 token 和完整记录数 |
-| `DailyTokenBreakdown.providers` | `ProviderTokenBreakdown[]` | 该日按 provider 分组的 token |
+| `DailyTokenBreakdown.*` | `TokenBreakdown` | Tokens and complete record count for that day |
+| `DailyTokenBreakdown.providers` | `ProviderTokenBreakdown[]` | Tokens grouped by provider for that day |
 | `DatedTokenBreakdown.date` | string | UTC `YYYY-MM-DD` |
-| `DatedTokenBreakdown.*` | `TokenBreakdown` | 该日的 token 和完整记录数 |
-
-`TimingStatistics` 及其对象：
-
-| 路径 | 类型 | 说明 |
+| `DatedTokenBreakdown.*` | `TokenBreakdown` | The tokens and total record count for that day |
+`TimingStatistics` and its objects:
+| Path | Type | Description |
 | --- | --- | --- |
-| `timing.version` | integer | 固定为 `1` |
-| `timing.available` | boolean | 是否至少有一个完整耗时样本 |
-| `timing.coverage.ended_turns` | integer | 当前范围内已结束的任务数 |
-| `timing.coverage.samples` | integer | 已结束且耗时状态为 complete 的任务数 |
-| `timing.coverage.incomplete_turns` | integer | 耗时状态为 incomplete 的已结束任务数 |
-| `timing.coverage.interrupted_turns` | integer | 耗时状态为 interrupted 的已结束任务数 |
-| `timing.coverage.unreported_turns` | integer | 没有耗时记录的已结束任务数 |
-| `timing.coverage.in_progress_turns` | integer | 当前范围内未结束的任务数 |
-| `timing.summary` | `DurationSummary` | 当前范围内所有完整耗时样本的统计 |
-| `timing.daily` | `DailyDuration[]` | 当前范围内逐日耗时；按日期升序并补齐没有数据的日期 |
-| `timing.histograms` | `DurationHistogram[]` | wall、tool、human、agent 四种耗时分布，顺序固定 |
-| `DurationSummary.count` | integer | 完整耗时样本数 |
-| `DurationSummary.wall_ms` | integer | 样本的任务经过时间总和 |
-| `DurationSummary.tool_ms` | integer | 样本的工具调用时间总和 |
-| `DurationSummary.human_ms` | integer | 样本的等待人工输入时间总和 |
-| `DurationSummary.agent_ms` | integer | 样本的 agent 执行时间总和 |
-| `DurationSummary.mean_wall_ms` | number \| null | 平均任务经过时间；没有样本时为 `null` |
-| `DurationSummary.p50_wall_ms` | integer \| null | 任务经过时间 P50；没有样本时为 `null` |
-| `DurationSummary.p95_wall_ms` | integer \| null | 任务经过时间 P95；没有样本时为 `null` |
-| `DailyDuration.date` | string | 任务开始日，UTC `YYYY-MM-DD` |
-| `DailyDuration.ended_turns` | integer | 该日开始且已结束的任务数 |
-| `DailyDuration.unreported_turns` | integer | 该日没有耗时记录的已结束任务数 |
-| `DailyDuration.incomplete_turns` | integer | 该日耗时状态为 incomplete 的已结束任务数 |
-| `DailyDuration.interrupted_turns` | integer | 该日耗时状态为 interrupted 的已结束任务数 |
-| `DailyDuration.summary` | `DurationSummary` | 该日所有完整耗时样本的统计 |
-| `DurationHistogram.metric` | `wall \| tool \| human \| agent` | 分布所统计的耗时种类 |
-| `DurationHistogram.count` | integer | 完整耗时样本数，等于 `timing.coverage.samples` |
-| `DurationHistogram.zero_count` | integer | 对应耗时等于 0 的样本数 |
-| `DurationHistogram.p50_ms` | integer \| null | 对应耗时的 P50；没有样本时为 `null` |
-| `DurationHistogram.p95_ms` | integer \| null | 对应耗时的 P95；没有样本时为 `null` |
-| `DurationHistogram.bins` | `DurationBin[]` | 七个固定的非零耗时区间 |
-| `DurationBin.lower_ms` | integer | 区间下限，包含该值 |
-| `DurationBin.upper_ms` | integer \| null | 区间上限，不包含该值；`null` 表示没有上限 |
-| `DurationBin.count` | integer | 位于该区间内的任务数 |
-
-### 14.4 Token 字段
-
-- token 只累计 `usage_schema_version=2` 且 `usage_status=complete` 的任务。
-  `input` 不含缓存读和缓存写，`output` 不含推理输出；`total` 等于五个
-  互不重叠的字段之和。
-- `tokens.available` 表示范围内是否至少有一个完整 v2 任务。完整零值任务
-  使它为 `true`，并计入 `reported_turns`。
-- `coverage.turns` 等于 `reported_turns + partial_turns +
-  unavailable_turns + unverified_turns`。`unverified_turns` 是没有 v2
-  版本的旧记录；完全没有用量和不一致的记录属于 `unavailable_turns`。
-- `provider_tokens` 按 job 记录的实际 provider 统计。每个 provider 的
-  `reported_turns` 是该 provider 有完整数据的不同任务数；多个 provider
-  参与同一任务时，各 provider 的数量可以相加后大于全局任务数。
-- `daily_tokens` 按日期升序补齐 7 或 30 天。`providers` 是该日 provider
-  明细。所有日期的 `total` 之和、所有 provider 的 `total` 之和都等于
-  `tokens.total`。
-- `provider_share` 只返回 token 合计大于 0 的 provider，按 token 数降序。
-  `pct` 是整数百分比。
-- `trend_history` 固定返回当前范围之前的 6 个自然日，供页面计算连续
-  7 天趋势，不计入当前范围总量。
-
-### 14.5 任务耗时字段
-
-- `timing.version` 固定为 1。`timing.available` 表示至少有一个
-  `timing.status=complete` 的已结束任务。
-- `timing.coverage.ended_turns = samples + incomplete_turns +
-  interrupted_turns + unreported_turns`；`ended_turns + in_progress_turns =
-  turns.count`。
-- `summary` 只使用完整样本。`wall_ms` 是任务经过时间；`tool_ms`、
-  `human_ms`、`agent_ms` 是各阶段累计时间。`mean_wall_ms` 保留除法结果。
-  P50 和 P95 使用 nearest-rank：把 `n` 个样本升序排列后，取从 1 开始的
-  第 `ceil(p*n)` 个值。两个样本的 P50 取第一个，P95 取第二个。
-  `summary` 只对 wall 计算分位数；每个 `histogram` 对自己的 metric 独立
-  计算，并包含零值。没有样本时 mean、P50、P95 为 `null`，累计毫秒为 0。
-- `daily` 按任务开始日期升序补齐。每日也分别报告已结束、未报告、不完整、
-  被中断的数量和完整样本摘要。
-- `histograms` 顺序固定为 wall、tool、human、agent。零值单独计入
-  `zero_count`；其余值进入 `[1,1000)`、`[1000,10000)`、
-  `[10000,60000)`、`[60000,300000)`、`[300000,900000)`、
-  `[900000,3600000)`、`[3600000,+∞)` 七个区间。每个区间都返回，
-  包括数量为 0 的区间。`zero_count + sum(bins.count) = count = samples`。
-
-固定区间的下限包含、上限不包含。最后一个区间在响应中以
-`{"lower_ms":3600000,"upper_ms":null}` 表示：
-
-| `lower_ms` | `upper_ms` | 数学区间 |
+| `timing.version` | integer | Fixed as `1` |
+| `timing.available` | boolean | Whether there is at least one complete duration sample |
+| `timing.coverage.ended_turns` | integer | Number of tasks that have ended within the current scope |
+| `timing.coverage.samples` | integer | Number of ended tasks with duration status as complete |
+| `timing.coverage.incomplete_turns` | integer | Number of ended tasks with duration status as incomplete |
+| `timing.coverage.interrupted_turns` | integer | Number of ended tasks with duration status as interrupted |
+| `timing.coverage.unreported_turns` | integer | Number of ended tasks without duration records |
+| `timing.coverage.in_progress_turns` | integer | Number of tasks not yet ended within the current scope |
+| `timing.summary` | `DurationSummary` | Statistics of all complete duration samples within the current scope |
+| `timing.daily` | `DailyDuration[]` | Daily durations within the current scope; sorted by date in ascending order and filling in dates without data |
+| `timing.histograms` | `DurationHistogram[]` | Duration distributions for wall, tool, human, and agent, in fixed order |
+| `DurationSummary.count` | integer | Number of complete duration samples |
+| `DurationSummary.wall_ms` | integer | Total elapsed time of task samples |
+| `DurationSummary.tool_ms` | integer | The total tool call time of the sample |
+| `DurationSummary.human_ms` | integer | The total time waiting for human input of the sample |
+| `DurationSummary.agent_ms` | integer | The total agent execution time of the sample |
+| `DurationSummary.mean_wall_ms` | number | null | The average elapsed time of the task; `null` if there are no samples |
+| `DurationSummary.p50_wall_ms` | integer | null | Task elapsed time P50; `null` if there are no samples |
+| `DurationSummary.p95_wall_ms` | integer | null | Task elapsed time P95; `null` if there are no samples |
+| `DailyDuration.date` | string | Task start date, UTC `YYYY-MM-DD` |
+| `DailyDuration.ended_turns` | integer | Number of tasks that started and ended on that day |
+| `DailyDuration.unreported_turns` | integer | Number of ended tasks on that day without duration records |
+| `DailyDuration.incomplete_turns` | integer | Number of ended tasks on that day with incomplete duration status |
+| `DailyDuration.interrupted_turns` | integer | Number of ended tasks on that day with interrupted duration status |
+| `DailyDuration.summary` | `DurationSummary` | Statistics of all complete duration samples on that day |
+| `DurationHistogram.metric` | `wall | tool | human | agent` | The type of duration measured in the distribution |
+| `DurationHistogram.count` | integer | Number of complete duration samples, equal to `timing.coverage.samples` |
+| `DurationHistogram.zero_count` | integer | Number of samples with duration equal to 0 |
+| `DurationHistogram.p50_ms` | integer \| null | P50 of the corresponding durations; `null` if there are no samples |
+| `DurationHistogram.p95_ms` | integer \| null | P95 of the corresponding durations; `null` if there are no samples |
+| `DurationHistogram.bins` | `DurationBin[]` | Seven fixed non-zero duration ranges |
+| `DurationBin.lower_ms` | integer | Lower bound of the range, inclusive |
+| `DurationBin.upper_ms` | integer \| null | Upper bound of the range, exclusive; `null` means no upper limit |
+| `DurationBin.count` | integer | Number of tasks within this range |
+### 14.4 Token Field
+- Token only accumulates tasks with 'usage_schema_version=2' and 'usage_status=complete'.
+  'input' does not include cached reads and cached writes, 'output' does not include inference output; 'total' equals five
+  Sum of non-overlapping fields.
+- 'tokens.available' indicates whether there is at least one full v2 task within the scope. Complete zero-value task
+  Make it 'true' and count it as 'reported_turns'.
+- 'coverage.turns' equals 'reported_turns partial_turns
+  unavailable_turns   unverified_turns`. 'unverified_turns' means there is no v2
+  Old records of versions; Records with no usage and inconsistent records belong to 'unavailable_turns'.
+- 'provider_tokens' Statistics based on the actual provider recorded by the job. For each provider
+  'reported_turns' is the number of different tasks for which the provider has complete data; Multiple providers
+  When participating in the same task, the number of providers can be added together to exceed the global task count.
+- 'daily_tokens' fills in ascending order by date for 7 or 30 days. 'providers' is the provider for that day
+  Details. The sum of 'total' for all dates and all providers equals `tokens.total`.
+- 'provider_share' only returns providers whose token totals are greater than 0, in descending order by token count.
+  'pct' is an integer percentage.
+- 'trend_history' fixes returns the 6 calendar days before the current range for page continuity
+  7-day trend, not included in the current range total.
+### 14.5 Task Duration Field
+- `timing.version` is fixed at 1. `timing.available` indicates that there is at least one finished task with `timing.status=complete`.
+- `timing.coverage.ended_turns = samples   incomplete_turns   interrupted_turns   unreported_turns`; `ended_turns   in_progress_turns = turns.count`.
+- `summary` only uses full samples. `wall_ms` is the elapsed task time; `tool_ms`, `human_ms`, `agent_ms` are cumulative times for each stage. `mean_wall_ms` retains the result of the division. P50 and P95 use nearest-rank: sort `n` samples in ascending order, then take the value at position `ceil(p*n)` starting from 1. For two samples, P50 takes the first, P95 takes the second. `summary` only calculates quantiles for wall; each `histogram` calculates independently for its own metric and includes zero values. When there are no samples, mean, P50, P95 are `null`, cumulative milliseconds are 0.
+- `daily` is filled in ascending order by task start date. Daily also reports the number of finished, unreported, incomplete, interrupted tasks, and full sample summaries separately.
+- `histograms` order is fixed as wall, tool, human, agent. Zero values are counted separately in `zero_count`; other values are grouped into `[1,1000)`, `[1000,10000)`, `[10000,60000)`, `[60000,300000)`, `[300000,900000)`, `[900000,3600000)`, `[3600000, ∞)` seven intervals. Each interval is returned, including those with 0 count. `zero_count   sum(bins.count) = count = samples`.
+The lower bound of a fixed interval is inclusive, and the upper bound is exclusive. The last interval in the response is represented as `{"lower_ms":3600000,"upper_ms":null}`:
+| `lower_ms` | `upper_ms` | Mathematical Interval |
 | ---: | ---: | --- |
 | 1 | 1000 | `[1, 1000)` |
 | 1000 | 10000 | `[1000, 10000)` |
@@ -2079,386 +1426,199 @@ Content-Type: application/json
 | 60000 | 300000 | `[60000, 300000)` |
 | 300000 | 900000 | `[300000, 900000)` |
 | 900000 | 3600000 | `[900000, 3600000)` |
-| 3600000 | `null` | `[3600000, +∞)` |
-
-### 14.6 其他字段
-
-- `turns` 给出当前范围和前一个同长范围的任务数量。`prev_count=0` 时
-  `delta_pct` 为 `null`，否则保留一位小数。
-- `jobs.formatter_count` 按 `kind=formatter` 的 job 行数计算，不累计
-  `format_retry_count`。
-- `daily_turns` 按日期升序补齐。`outcomes` 按任务状态分组，整数百分比使用
-  最大余数法，使非空结果的百分比之和为 100。
-- `sessions.total` 是会话数量；`active` 是存在 pending 或 running 任务的
-  会话数量；`waiting` 是 active 中存在 `waiting_human` job 且 `wait_kind`
-  非空的会话数量。
-
-## 15. 附件上传（W11）
-
-`POST /api/uploads` —— multipart/form-data，一次可传多个文件（字段名不
-限，只看带文件名的部分），鉴权同对外 API（§1.1）。响应 201：
-
+| 3600000 | `null` | `[3600000, ∞)` |
+### 14.6 Other Fields
+- `turns` gives the number of tasks in the current range and the previous range of the same length. When `prev_count=0`, `delta_pct` is `null`; otherwise, it is rounded to one decimal place.
+- `jobs.formatter_count` counts the number of job lines with `kind=formatter`, without accumulating `format_retry_count`.
+- `daily_turns` are filled in ascending date order. `outcomes` are grouped by task status. Integer percentages use the largest remainder method so that the sum of percentages for non-empty results equals 100.
+- `sessions.total` is the number of sessions; `active` is the number of sessions with pending or running tasks; `waiting` is the number of active sessions with `waiting_human` jobs and non-empty `wait_kind`.
+## 15. Attachment Upload (W11)
+`POST /api/uploads` — multipart/form-data, multiple files can be uploaded at once (field names are not limited, only the parts with filenames are considered), authentication is the same as for the external API (§1.1). Response 201:
 ```json
 {
   "items": [
-    {"name": "notes.txt", "size": 1234, "uri": "file:///…/uploads/staging/up_01jb…/notes.txt"},
-    {"name": "spec.pdf", "size": 5678, "uri": "file:///…/uploads/staging/up_01jb…/spec.pdf"}
+    {"name": "notes.txt", "size": 1234, "uri": "file:///.../uploads/staging/up_01jb.../notes.txt"},
+    {"name": "spec.pdf", "size": 5678, "uri": "file:///.../uploads/staging/up_01jb.../spec.pdf"}
   ]
 }
 ```
 
-- 单文件上限 **50 MiB**（超出 400 `bad_request`，消息指名文件；整个请求
-  一起拒绝，已写入的暂存文件一并清理）；文件名只保留最后一段（去 `/`
-  与 `\` 路径分隔符），重名追加短随机后缀（`主干-<6 位十六进制>.扩展名`）；
-  返回的 `uri` 即前端构造 resource_link 块的数据源，`name`（附件原始文件
-  名）即块里 `name` 字段的数据源（§4.1；服务端不校验该字段，旧客户端
-  不带 name 照常接受，baton 发送 ACP 前从 uri 补文件名）；
-- 存储布局（`$PODIUM_HOME/uploads/`，纯文件系统，不动数据库）：
-  - `staging/<upload_id>/`：上传暂存（发布前归属未定）。首次发送前会话
-    尚不存在（设计约定「首次发送才 POST /api/sessions」），暂存区让草稿
-    附件与已有会话附件走同一条路径；
-  - `sessions/<session_id>/`：会话归属，与该会话的记录同生命周期；
-- **发布时归属重写**：turn 发布（简单与编排共用内核，含排队出队——入队
-  时记录原始块，出队发布时重写）解析块列表时，凡 resource_link 的 uri
-  指向暂存区 → 文件移动到 `uploads/sessions/<sid>/` 并把块里的 uri 重写
-  为最终路径。turn 行 prompt_json、messages、下发块三处一致使用重写后的
-  uri（「messages 保持用户原始输入」的唯一例外，§10.4）；重写发生在附件
-  拼接（§10.4 W3）之前，附加段引用最终路径；原始文件名保留在路径尾段，
-  历史可读；
-- 被引用的暂存文件已不存在（超时清理或已被其他会话取走）→ 400
-  `bad_request`（消息指名文件，不落任何行）；排队出队路径遇此转为
-  dequeue_failed 的 failed turn（队列语义：请求早已 202 入队）；
-- **搬运失败的残留口径**：归属重写逐块搬运——若第 2 个暂存文件缺失抛
-  400，第 1 个文件已移入会话目录但本 turn 的行均未写入；编排发布同理
-  （重写之后、entry provider 解析或接续判定仍可能失败）。残留有界（至多
-  本次引用的附件数），最终随会话删除清理；排障时如见会话目录里无引用的
-  附件，属此口径，不是数据错乱；
-- **会话目录重名**：多次发送同名附件时搬运目标追加短随机后缀（
-  `主干-<6 位十六进制>.扩展名`），候选与既有文件撞名会重试（上限 8 次），
-  仍撞则发布返回 500——绝不静默覆盖既有附件；
-- **级联删除**：`DELETE /api/sessions/{sid}` 一并移除
-  `uploads/sessions/<sid>/` 目录；
-- **暂存区清理**：启动时与每日定时删除最后写入超过 24 小时的暂存条目
-  （按 upload_id 目录修改时间判定，无数据库登记）；
-- 上传文件在 podium 本机，baton / agent 与 podium 同机运行，`file://`
-  路径可直接读取——远程服务器场景的附件送达问题随上传接口一并解决；
-- 请求体传输层默认限制为 51 MiB，由 `PODIUM_HTTP_MAX_BODY_BYTES` 调整，设为
-  `0` 可关闭 podium 内的限制；该设置对全部端点生效，不单判上传路径；
-  multipart 之外的请求体 → 400 `bad_request`。
-
-### 15.1 会话附件读取（2026-11-04）
-
-`GET /api/sessions/{sid}/attachments/{name}` —— 读取某会话名下已发布附件的
-原始字节。用途：消息区把历史图片附件（发布重写后的 resource_link 块，§10.4）
-渲染成可点缩略图，点开后由本端点取字节预览；原生客户端同样用它加载附件。
-已随上传接口一并实现并注册路由，本节补记协议说明。
-
+- Single file limit **50 MiB** (exceeding this returns 400 `bad_request`, the message specifies the file; the entire request is rejected, and any written temporary files are cleaned up); only the last segment of the file name is retained (removing `/` and `\` path separators), and a short random suffix is added for duplicate names (`main-<6 hex digits>.extension`); the returned `uri` is the data source for constructing the `resource_link` block on the frontend, and `name` (original attachment file name) is the data source for the `name` field inside the block (§4.1; the server does not validate this field, and old clients without `name` are accepted as usual; baton sends ACP to fill the file name from `uri`).
+- Storage layout (`$PODIUM_HOME/uploads/`, pure file system, database untouched):
+  - `staging/<upload_id>/`: upload staging (affiliation undecided before publication). The session does not exist before the first send (design convention: "POST /api/sessions only on first send"); the staging area allows draft attachments to follow the same path as existing session attachments.
+  - `sessions/<session_id>/`: session affiliation, sharing the same lifecycle as the session record.
+- **Affiliation rewrite on publication**: Turn publishing (simple and orchestrated share the same core, including queueing — on enqueue, record the original block; on dequeue for publishing, rewrite) parses the block list, and for any `resource_link` whose `uri` points to the staging area → move the file to `uploads/sessions/<sid>/` and rewrite the `uri` inside the block to the final path. Turn uses the rewritten `uri` consistently in `prompt_json`, `messages`, and block delivery (the only exception is "messages retain the user's original input", §10.4); rewriting occurs before attachment concatenation (§10.4 W3), with appended segments referencing the final path; original file names are preserved at the path tail, readable historically.
+- Referenced staging files no longer exist (timed out or taken by other sessions) → 400 `bad_request` (message specifies the file, no line is logged); if this occurs along the queueing-dequeueing path, it converts to `dequeue_failed` failed turn (queue semantics: the request was already 202 enqueued).
+- **Residual caliber of transfer failures**: Attributed to rewriting and transferring block by block—if the second temporary file is missing, a 400 error is thrown; the first file has been moved into the session directory, but none of the lines for this turn are written; orchestration and release follow the same principle (after rewriting, entry provider parsing or continuation determination may still fail). Residuals are bounded (at most the number of attachments referenced this time) and are ultimately cleared when the session is deleted; during troubleshooting, if there are no referenced attachments in the session directory, this is considered normal and not a data inconsistency;
+- **Session directory duplicate names**: When sending multiple attachments with the same name, the transfer target appends a short random suffix (`main-<6-digit-hex>.extension`). If the candidate collides with an existing file, it will retry (up to 8 times); if it still collides, the release returns 500—existing attachments are never silently overwritten;
+- **Cascading deletion**: `DELETE /api/sessions/{sid}` also removes the `uploads/sessions/<sid>/` directory;
+- **Staging area cleanup**: Upon startup and daily scheduled cleanup, temporary entries last written over 24 hours ago are deleted (determined by the modification time of the upload_id directory, no database record);
+- Uploaded files are on the podium machine, with baton/agent running on the same machine; `file://` paths can be read directly—issues with delivering attachments in remote server scenarios are handled along with the upload interface;
+- The default request body transfer limit is 51 MiB, adjustable via `PODIUM_HTTP_MAX_BODY_BYTES`. Setting it to `0` disables the internal limit in podium. This setting affects all endpoints, not just the upload path; request bodies outside of multipart → 400 `bad_request`.
+### 15.1 Session Attachment Reading (2026-11-04)
+`GET /api/sessions/{sid}/attachments/{name}` —— Reads the raw bytes of an attachment published under a certain session. Usage: The message area renders historical image attachments (after the resource_link block has been rewritten upon publishing, §10.4) as clickable thumbnails, and clicking them retrieves the bytes from this endpoint for preview; native clients also use it to load attachments. It has been implemented along with the upload interface and the route registered; this section adds supplementary protocol documentation.
 ```bash
 curl "http://127.0.0.1:4099/api/sessions/<sid>/attachments/shot.png" --output shot.png
 ```
 
-- **路径字段**：`sid` 是会话编号；`name` 是附件文件名，取发布重写后
-  resource_link `uri` 的最后一段（§15 发布时归属重写把暂存文件移入
-  `uploads/sessions/<sid>/`；会话目录已有同名附件时，按 §15「会话目录重名」
-  追加短随机后缀，客户端始终以 uri 尾段为准）。`name` 必须是
-  单一路径段：为空、含 `/` 或 `\`、为 `.` 或 `..` 时一律 404，不做目录解析；
-- **读取边界**：文件按符号链接解析后必须仍在该会话的附件目录内，越界、
-  非普通文件或文件不存在 → 404 `not_found`（三种情况统一 404，不区分
-  具体原因）；会话删除时附件目录一并移除（§15 级联删除），此后读取同样
-  404；
-- **鉴权**：同对外 API（§1.1，配置了 Basic / Token 则校验），由访问控制
-  中间件统一处理；
-- **成功响应 200**：字节原样返回，`Content-Type` 按扩展名推断（mimetypes
-  通用表，如 `.png→image/png`），未知扩展名 → `application/octet-stream`。
-  与 §13.7 的 raw 端点不同：本端点服务任意已发布附件，不设扩展名白名单，
-  也没有文本截断语义。
-
-## 16. 服务器终端通道（W9）
-
-`WS /ws/terminal` —— 服务器级伪终端（PTY）通道，对应设计稿 S2.7 底部
-终端面板（跨会话共享、不随 workdir 变化）。连接即创建 PTY 子进程：
-`$SHELL`（缺省 `/bin/sh`），工作目录 `$HOME`，**不绑定会话**。
-
-**login shell 语义（定稿，2026-10-27）**：PTY 子进程以 **login shell**
-启动——exec 的 argv[0] 带前导横杠（如 `-zsh`、`-bash`），这是各 shell
-共同遵守的 login shell 约定（dash(1) 明述 shell 检查参数 0，以 `-`
-开头视为 login shell；bash(1) INVOCATION、zsh(1) 同述）。登录启动文件
-会执行：`/etc/profile` / `~/.profile`（sh / bash 链）、
-`/etc/zprofile` / `~/.zprofile`（zsh）等——macOS 上 path_helper
-（/etc/paths）随之执行，`$PATH` 与系统终端一致；Linux 上
-`/etc/profile`、`/etc/profile.d/*.sh`、~/.profile 同理。连接终端后
-`echo $0` 可见 argv[0]（以 `-` 开头）。此语义是补齐设计未覆盖点的
-**语义决定**，不是可回退的实现细节。
-
-**默认开启，不做终端专属的安全限制**：不设功能开关、不强制配置凭证；
-鉴权完全跟随全局对外策略（§1.1：配置了 Basic / Token 则校验，未配置
-则放行——与其他 `/api`、`/ws` 端点完全一致，不增不减）。部署环境的
-访问控制由最终部署时自行搭建的外部接入层（ingress）保障，属部署文档
-职责。
-
-**风险告知**：终端是任意命令执行能力。podium 默认监听 0.0.0.0——
-**未配置凭证启动时 `/ws/terminal` 等于向监听地址开放无鉴权 shell**。
-podium 承担告知义务：未配置凭证启动时，启动日志在既有「鉴权关闭」
-警告之外追加一行终端专属风险提示；README 鉴权一节有同款显著警告。
-生产部署必须配置凭证，或经外部接入层限制该端点的访问。
-
-### 16.1 帧协议
-
-连接：`ws://<host>:<port>/ws/terminal`（鉴权同 §1.1，支持 `?token=`）。
-单帧上限 16 MiB（适用 §1.4，不另设终端专属值）。连接建立即发 hello。
-
-| 方向 | frame | 字段 | 说明 |
+- **Path field**: 'sid' is the session number; 'name' is the attachment file name, rewritten after the release
+  resource_link The last paragraph of 'uri' (§15 Attribution rewrite on publish moves staging files in).
+  `uploads/sessions/<sid>/`; If the session directory already has attachments with the same name, follow §15 'Session Directory Duplicate Name'
+  Append a short random suffix; the client always uses the end of the URI as the prevailing). 'name' must be
+  Single path segment: empty, containing '/' or '\', or '.' or '.. ', always 404 without directory parsing;
+- **Read boundary**: After parsing the file by symbolic link, it must still be in the attachment directory of the session, crossing boundaries,
+  Non-ordinary documents or documents do not have → 404 'not_found' (all three cases are unified as 404, no distinction).
+  Specific reasons); When a session is deleted, the attachment directory is also removed (§15 Cascade Deletion), and subsequent reads are the same
+  404;
+- **Authentication**: Same as external APIs (§1.1, validation when Basic/Token is configured), controlled by access
+  Unified middleware processing;
+- **Successful response 200**: Bytes are returned as-is, 'Content-Type' is inferred by extension (mimetypes).
+  Common tables, such as '.png→image/png'), unknown extensions → 'application/octet-stream'.
+  Unlike the raw endpoint in §13.7: this endpoint service has any published attachments without a whitelist with an extension,
+  There is also no text truncation semantics.
+## 16. Server Terminal Channel (W9)
+`WS /ws/terminal` —— server-level pseudo-terminal (PTY) channel, corresponding to the design draft S2.7 bottom terminal panel (shared across sessions, not changing with workdir). Connection creates a PTY subprocess: `$SHELL` (default `/bin/sh`), working directory `$HOME`, **not bound to a session**.
+**Login shell semantics (final version, 2026-10-27)**: The PTY subprocess starts as a **login shell**—the argv[0] of exec carries a leading dash (e.g., `-zsh`, `-bash`), which is a login shell convention followed by all shells (dash(1) explicitly states that if the shell checks argument 0 and it starts with `-`, it is considered a login shell; bash(1) INVOCATION and zsh(1) say the same). The login startup files that are executed include: `/etc/profile` / `~/.profile` (for sh / bash chains), `/etc/zprofile` / `~/.zprofile` (for zsh), etc.—on macOS, path_helper (/etc/paths) is also executed, so `$PATH` matches that of the system terminal; on Linux, `/etc/profile`, `/etc/profile.d/*.sh`, and `~/.profile` behave similarly. After connecting to a terminal, `echo $0` shows argv[0] (starting with `-`). This semantics is a **semantic decision** to fill in points not covered by design, not a fallback implementation detail.
+**Enabled by default, with no terminal-specific security restrictions**: No feature switches are set, and credentials are not forced; authentication fully follows the global external policy (§1.1: if Basic/Token is configured, it will be verified; if not configured, access is allowed—completely consistent with other `/api` and `/ws` endpoints, no more, no less). Access control in the deployment environment is ensured by the external access layer (ingress) set up during the final deployment and is the responsibility of the deployment documentation.
+**Risk Notice**: The terminal has the ability to execute arbitrary commands. Podium listens on 0.0.0.0 by default——
+**If started without configured credentials, `/ws/terminal` is equivalent to opening an unprotected shell to the listening address.**
+Podium assumes the duty to inform: when started without configured credentials, the startup log adds a dedicated terminal risk notice in addition to the existing "authentication disabled" warning; the README authentication section has a similar prominent warning.
+For production deployment, credentials must be configured, or access to this endpoint must be restricted through an external access layer.
+### 16.1 Frame Protocol
+Connection: `ws://<host>:<port>/ws/terminal` (authentication same as §1.1, supports `?token=`). The single frame limit is 16 MiB (applies as in §1.4, no separate terminal-specific value set). Hello is sent immediately upon connection establishment.
+| Direction | frame | Field | Description |
 | --- | --- | --- | --- |
-| S→C | `hello` | `version`, `protocol`, `pid` | 连接建立即发；`pid` 为 PTY 子进程号（展示与排障用） |
-| C→S | `input` | `data`（字符串） | 写入子进程（按键）；空串按 no-op 忽略；非字符串 → `protocol_error` |
-| C→S | `resize` | `cols`, `rows` | 调整 PTY 窗口尺寸（ioctl TIOCSWINSZ）；须为 1–999 的整数，否则 `protocol_error` |
-| C→S | `ping` | — | S→C 回 `pong` |
-| S→C | `output` | `data` | PTY 输出，按读取块分片转发（UTF-8 增量解码，多字节字符不拆碎） |
-| S→C | `exit` | `code` | 子进程退出（按 shell 惯例：正常退出为退出码，被信号终止为 128 + 信号号）；随后服务端关连接 |
-| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / 帧形态不合法；连接保持，形态同 /ws/client） |
-
-逐帧示例：
-
+| S→C | `hello` | `version`, `protocol`, `pid` | Send immediately upon connection establishment; 'pid' is the PTY subprocess number (for display and troubleshooting) |
+| C→S | `input` | 'data' (string) | Write to child process (key); Empty strings ignored by no-op; Non-strings → 'protocol_error' |
+| C→S | `resize` | `cols`, `rows` | Adjust the PTY window size (ioctl TIOCSWINSZ); Must be an integer from 1–999, otherwise 'protocol_error' |
+| C→S | `ping` | — | S→C return to 'pong' |
+| S→C | `output` | `data` | PTY output, read by chunk and forwarded (UTF-8 incremental decoding, multibyte characters are not fragmented) |
+| S→C | `exit` | `code` | The child process exits (according to shell convention: normal exit is the exit code, terminated by signal is signal number 128); Then the server closes the connection to |
+| S→C | `error` | `code`, `message` | 'protocol_error' (unknown frame / frame form is invalid; connection maintained, same form as /ws/client) |
+Frame-by-frame example:
 ```text
 S: {"frame":"hello","version":"0.1.0","protocol":1,"pid":12345}
 C: {"frame":"resize","cols":120,"rows":40}
 C: {"frame":"input","data":"ls -la\n"}
-S: {"frame":"output","data":"total 8\r\n…"}
+S: {"frame":"output","data":"total 8\r\n..."}
 C: {"frame":"input","data":"exit\n"}
 S: {"frame":"exit","code":0}
 ```
 
-### 16.2 资源管理（资源上限，非安全限制）
-
-- **并发上限**：缺省 4 路终端连接，第 5 路在 WS 握手阶段拒绝
-  （503，错误码 `terminal_limit`），关闭一路即让出名额；
-- **输出环形缓冲**：待发 output 累计超过 **1 MiB** 即丢弃最早的输出帧，
-  并在丢弃位置补一行提示（`[podium] 终端输出缓冲超过 1 MiB，已丢弃
-  最早的 N 字节输出`）；
-- **子进程回收**：连接断开或子进程退出即回收——关主 fd + SIGHUP /
-  SIGTERM，宽限 3 秒后仍未退出则 SIGKILL，waitpid 收尸，不留孤儿进程
-  （客户端断线等于挂断终端，shell 及其前台进程一并结束）；
-- **服务关停**：服务关停时全部终端连接以 1001（Going Away）断开，PTY
-  子进程按上述既有回收规则终止（关主 fd + SIGHUP / SIGTERM → 宽限 →
-  SIGKILL，waitpid 收尸）；
-- **客户端重连即新终端**：每个连接一个全新 PTY 子进程，无会话恢复语义。
-
-### 16.3 帧上限与慢消费者保护的处理决定
-
-- **单帧上限**：适用 §1.4 的 16 MiB，不另设终端专属值——output 按
-  PTY 读取块（64 KiB）分片转发、input 单次提交，实际帧远小于上限；
-  超限帧由 aiohttp 在传输层断开（协议错误的一种形态）；
-- **慢消费者保护**：**不复用** /ws/client 的 1000 条订阅队列机制——
-  终端是双向实时流，采用独立背压处理：输出环形缓冲 1 MiB 丢旧（见
-  §16.2）+ 出站发送侧连续 **30 秒**未能写出即断开并回收子进程
-  （对端不读导致 TCP 背压时触发；断开后客户端重连即新终端）。
-
-### 16.4 平台
-
-POSIX（macOS / Linux）标准库 `pty` 模块实现。**Windows 不在本期**——
-非 POSIX 平台该端点返回 501 `not_implemented`。
-
-## 17. MCP 服务器（扩展配置统一管理，E2）
-
-podium 统一存储 MCP 服务器清单，变更后由同步编排（§21）经 `baton sync` 写入各
-provider 的原生配置文件（`opencode.jsonc` 的 `mcp` 键 / `mcp.json` 的
-`mcpServers` 键 / zcode `cli/config.json` 的 `mcp.servers` 键；写入语义见
-baton/docs/provisioning.md）。鉴权走既有对外中间件。
-
-### 按 provider 覆盖机制（本节与 §18 共用的差异化模型）
-
-任何一个托管配置项 = **name + base（公共值，可缺席）+ overrides（按 provider
-的覆盖值）**；覆盖以**值为单位整体替换**（值对机制不透明，机制不看值内部
-字段）。分发范围由「base 是否存在 + 覆盖键集合」表达：
-
-- `base` 存在 → 分发给**全部支持该配置种类**的 provider（支持面来自 baton
-  metadata 的 `config_layout` 静态声明，经 `GET /api/providers/metadata` 自动
-  携带，不加新端点），未覆盖的家用 base；
-- `base` 缺席 → 只分发给 `overrides` 列名的 provider；列名里的未知名字在
-  manifest 计算时忽略 + warning（写入不拒绝，与 thought_level 透传同一先例）；
-- **base 与 overrides 至少一个非空**（保存时校验，全空 400）——「全部范围
-  退出」不是合法保存形态：暂停分发用条目级 `enabled=false`（该条目退出
-  manifest 且**豁免于差集删除**，目标文件保留上次写入不动），彻底移除用 DELETE；
-- 条目计算出的有效范围为空（如 base 缺席且覆盖名全部未知）→ 允许保存，同步
-  轮 warning 显式暴露、零目标。
-
-### MCP 条目值的应用层校验
-
-`base` 与每个覆盖值都是**同一套**合法 MCP 条目定义：
-
-| type | 必填 | 可选 | 禁止 |
+### 16.2 Resource Management (Resource Limits, Not Safety Restrictions)
+- **Concurrent limit**: Default is 4 terminal connections; the 5th connection is rejected during the WS handshake (503, error code `terminal_limit`). Closing one connection frees up a slot.
+- **Output ring buffer**: If pending output exceeds **1 MiB**, the earliest output frames are discarded, and a line is added at the discard point as a notice (`[podium] Terminal output buffer exceeded 1 MiB, discarded the earliest N bytes of output`).
+- **Subprocess cleanup**: Subprocesses are reclaimed upon connection termination or subprocess exit — the master fd is sent SIGHUP / SIGTERM, and if it does not exit within 3 seconds, SIGKILL is issued. `waitpid` is called to avoid orphan processes (client disconnection equals hanging up the terminal, so the shell and its foreground processes terminate together).
+- **Service shutdown**: When the service shuts down, all terminal connections are disconnected with 1001 (Going Away), and PTY subprocesses are terminated according to the existing cleanup rules (master fd sent SIGHUP / SIGTERM → grace period → SIGKILL, waitpid cleanup).
+- **Client reconnection creates a new terminal**: Each connection launches a brand new PTY subprocess; there is no session restoration semantics.
+### 16.3 Decisions on Frame Limits and Slow Consumer Protection
+- **Single-frame limit**: Applies the 16 MiB from §1.4, no separate terminal-specific value set—output is forwarded in slices per PTY read block (64 KiB), input is submitted in single attempts, actual frames are much smaller than the limit; frames exceeding the limit are disconnected by aiohttp at the transport layer (a form of protocol error);
+- **Slow consumer protection**: **No reuse** of the 1000 subscription queue mechanism of /ws/client—
+  The terminal is a bidirectional real-time stream, using independent backpressure handling: output ring buffer 1 MiB overwrites old data (see §16.2), outbound sending side fails to write for **30 consecutive seconds** then disconnects and reclaims the subprocess (triggered when the peer doesn’t read causing TCP backpressure; after disconnection, client reconnection creates a new terminal).
+### 16.4 Platform
+POSIX (macOS / Linux) standard library `pty` module implementation. **Windows is not covered this time** — on non-POSIX platforms, this endpoint returns 501 `not_implemented`.
+## 17. MCP Server (Unified Management of Extended Configuration, E2)
+The podium unifies the storage of the MCP server list, and after changes, it is written to the native configuration files of each provider through synchronized orchestration (§21) using `baton sync` (`mcp` key in `opencode.jsonc` / `mcpServers` key in `mcp.json` / `mcp.servers` key in zcode `cli/config.json`; writing semantics see baton/docs/provisioning.md). Authentication goes through the existing external middleware.
+### Provider Override Mechanism (Differentiation Model Shared with §18)
+Any managed configuration item = **name   base (common value, can be absent)  overrides (overridden values by provider)**; overrides are **replaced as a whole by value** (the value-pair mechanism is opaque, the mechanism does not look at internal fields of the value). The distribution scope is expressed by "whether base exists   set of override keys":
+- `base` exists → distribute to **all providers that support this configuration type** (support scope comes from the static declaration of `config_layout` in baton metadata, automatically included via `GET /api/providers/metadata`, no new endpoint added), home bases not covered;
+- `base` absent → only distribute to providers listed in `overrides`; unknown names in the list are ignored during manifest calculation, warning issued (writing is not rejected, following the same precedent as thought_level passthrough);
+- **At least one of base or overrides must be non-empty** (validated on save, 400 if both are empty) — "full scope exit" is not a valid save form: for pausing distribution, use entry-level `enabled=false` (the entry exits the manifest and **is exempt from diff deletion**, target file retains the last write unchanged), for full removal use DELETE;
+- If the effective scope calculated for an entry is empty (e.g., base is absent and all override names are unknown) → saving is allowed, synchronization round warning is explicitly exposed, zero targets.
+### Application Layer Check of MCP Entry Values
+`base` and each override value are **the same set** of valid MCP entry definitions:
+| type | Required | Optional | Prohibited |
 | --- | --- | --- | --- |
-| `http` | `url`（非空字符串） | `headers`（字符串→字符串映射） | `command` / `env` |
-| `stdio` | `command`（非空字符串数组） | `env`（字符串→字符串映射） | `url` / `headers` |
-
-同一 name 的全部值（base + 各覆盖）**type 必须一致**（同一服务端点的协议形态
-只有一个）。opencode 原生条目级 `enabled` 键不进入统一形态（设计 D14）：
-暂停 / 启用只由 podium 条目级 `enabled` 表达，翻译器对下发条目恒写
-`enabled: true`。
-
-### 端点
-
-| 端点 | 说明 |
+| `http` | `url` (non-empty string) | `headers` (string→string mapping) | `command` / `env` |
+| `stdio` | `command` (non-empty string array) | `env` (string→string mapping) | `url` / `headers` |
+All values with the same name (base and overrides) **must have the same type** (there is only one protocol form for the same service endpoint). The opencode native entry-level `enabled` key does not enter the unified form (design D14): pause/enable is only expressed by the podium entry-level `enabled`, and the translator always writes `enabled: true` for the entries sent.
+### Endpoint
+| Endpoint | Description |
 | --- | --- |
-| `GET /api/mcp-servers` | 全量列表（量级小不分页），`{"items": [...], "total": n}` |
-| `POST /api/mcp-servers` | 创建 → 201（name 冲突 409 `mcp_name_taken`） |
-| `PATCH /api/mcp-servers/{id}` | 部分更新（**PATCH**，与既有 `PATCH /api/sessions/{sid}` 先例一致） |
-| `DELETE /api/mcp-servers/{id}` | 删除 → 204（下一轮同步按 ledger 差集从各 provider 目标文件移除；404 = 不存在） |
-
-请求 / 响应示例：
-
+| `GET /api/mcp-servers` | Full list (small scale, no pagination), `{"items": [...], "total": n}` |
+| `POST /api/mcp-servers` | Create → 201 (name conflict 409 `mcp_name_taken`) |
+| `PATCH /api/mcp-servers/{id}` | Partial update (**PATCH**, consistent with existing `PATCH /api/sessions/{sid}` precedent) |
+| `DELETE /api/mcp-servers/{id}` | Delete → 204 (next sync will remove from each provider's target file based on ledger differences; 404 = not found) |
+Request / Response Example:
 ```json
 POST /api/mcp-servers
 {
   "name": "penpot",
   "overrides": {
-    "opencode": {"type": "http", "url": "https://penpot.example/mcp?userToken=<opencode 令牌>"},
-    "kimi":     {"type": "http", "url": "https://penpot.example/mcp?userToken=<kimi 令牌>"},
-    "zcode":    {"type": "http", "url": "https://penpot.example/mcp?userToken=<zcode 令牌>"}
+    "opencode": {"type": "http", "url": "https://penpot.example/mcp?userToken=<opencode token>"},
+    "kimi":     {"type": "http", "url": "https://penpot.example/mcp?userToken=<kimi token>"},
+    "zcode":    {"type": "http", "url": "https://penpot.example/mcp?userToken=<zcode token>"}
   }
 }
-201 {"id": "mc_…", "name": "penpot", "base": null, "overrides": {…}, "enabled": true,
-     "created_at": "…", "updated_at": "…"}
+201 {"id": "mc_...", "name": "penpot", "base": null, "overrides": {...}, "enabled": true,
+     "created_at": "...", "updated_at": "..."}
 ```
-
-PATCH 语义：只更新出现的字段；`base` 可单独更新、`overrides` **整体替换**、
-`base: null` 表示显式置空公共值（overrides 必须仍非空）；name 修改合法（同步
-以新名为准，旧名经 ledger 差集自动进入 remove 计算）；更新后的组合仍须满足
-非空约束与 type 一致性。错误码：400 `bad_request`（校验失败，message 指明）、
-404 `not_found`、409 `mcp_name_taken`。
-
-敏感值：各值可能含令牌，存储与 API 读写**原样**（单用户本地系统，podium.db
-与数据目录同级安全）；podium 日志不含请求体，baton 结果只含名字与路径。
-
-## 18. AGENTS.md 段落
-
-全局段（`global`）和每个 provider 的内容分别保存为 markdown 文本，生成
-manifest 时保持为独立目标：
-
-- 全局段进入 `shared.agents_md`，Baton 固定写入 `$HOME/.agents/AGENTS.md`；
-- provider 内容只进入 `providers.<name>.agents_md`，Baton 写入该 provider
-  布局声明的 AGENTS.md；公共内容不会复制或合并到这些文件；
-- 没有配置 provider 内容时，不生成该 provider 的写入或删除目标，现有文件
-  保持不变；版本 1 产生的 `provision_ledger` 记录也不会触发删除；
-- 版本 2 已成功管理的公共文件在全局内容通过 `PUT` 设为空字符串后生成
-  `{"remove": true}`；已成功管理的 provider 文件在对应内容被清空或删除后
-  生成同一指令。成功删除文件后清除相应登记。
-
-| 端点 | 说明 |
+PATCH semantics: only update fields that appear; `base` can be updated separately, `overrides` **replaced as a whole**, `base: null` indicates explicitly clearing the shared value (overrides must still be non-empty); name changes are allowed (synchronized according to the new name, the old name is automatically included in remove calculation via ledger diff); the updated combination must still satisfy non-empty constraints and type consistency. Error codes: 400 `bad_request` (validation failed, message specified), 404 `not_found`, 409 `mcp_name_taken`.
+Sensitivity values: Each value may contain tokens, stored and read by the API **as is** (single-user local system, podium.db is at the same level as the data directory for security); podium logs do not contain request bodies, and baton results only contain names and paths.
+## 18. AGENTS.md Paragraph
+The contents of the global section (`global`) and each provider are saved as Markdown text separately, and they remain as independent targets when generating the manifest:
+- The global section goes into `shared.agents_md`, while Baton always writes to `$HOME/.agents/AGENTS.md`;
+- Provider content only goes into `providers.<name>.agents_md`, with Baton writing to the AGENTS.md declared by that provider layout; public content will not be copied or merged into these files;
+- If there is no provider content configured, no write or delete targets are generated for that provider, and existing files remain unchanged; `provision_ledger` records generated by version 1 will also not trigger deletions;
+- Public files successfully managed by version 2 will generate `{"remove": true}` after the global content is set to an empty string via `PUT`; provider files successfully managed will generate the same instruction once the corresponding content is cleared or deleted. Successfully deleted files will have their records removed.
+| Endpoint | Description |
 | --- | --- |
-| `GET /api/agents-md` | `{"global": {content, updated_at}, "providers": {opencode: {…}}}`（差段只列已配置的） |
-| `PUT /api/agents-md/global` | body `{content}`，整段替换 → 200；空字符串表示清空公共内容，下一轮同步按版本 2 的登记处理共享文件 |
-| `PUT /api/agents-md/{provider}` | body `{content}`，差异段（provider 名形态 `[a-z][a-z0-9_-]{0,31}`） |
-| `DELETE /api/agents-md/{provider}` | 只删除 provider 内容 → 204；不接受 `global`。若 provider 文件已按版本 2 成功管理，下一轮同步生成删除指令（删前备份 `.conductor-bak`），否则保持原文件 |
-
-错误：400 `bad_request`（provider 名形态 / content 非字符串 / 尝试用 DELETE
-删除 `global`）、404（删除未配置的差异段）。写成功后自动触发同步（§21）。
-
-## 19. Skills（技能包）
-
-一个 skill = 一个目录（`SKILL.md` 必须 + 任意附属文件），元数据存 SQLite、
-文件内容存 `$PODIUM_HOME/extensions/skills/<skill_id>/`。分发目标为三家共享的
-`~/.agents/skills/`（skills 不按 provider 差异化，只有一份清单；一次物理写入
-三家同时生效）。**name 创建后不可变**（frontmatter name 必须等于注册名；
-改名 = 删除 + 新建）。description 一律从 SKILL.md frontmatter 提取存列，
-不允许手工改写。
-
-zip 上传校验矩阵（POST 与 PUT 同一套；失败 400 `skill_invalid`）：
-
-- zip 根级必须存在 `SKILL.md`；
-- frontmatter `name` 必须等于请求（POST）/ 注册（PUT）的 name；
-- 路径安全：拒绝绝对路径 / `..` / 盘符 / 符号链接条目；
-- 单文件 ≤ 5 MiB、包内条目 ≤ 200、解压总大小 ≤ 20 MiB；
-- 解包统一权限：文件 0644 / 目录 0755（忽略 zip 内记录的权限位）。
-
-| 端点 | 说明 |
+| `GET /api/agents-md` | `{"global": {content, updated_at}, "providers": {opencode: {...}}}` (only lists configured diff sections) |
+| `PUT /api/agents-md/global` | body `{content}`, replace the entire section → 200; an empty string means clearing the global content, the next sync will handle shared files according to version 2 registration |
+| `PUT /api/agents-md/{provider}` | body `{content}`, diff section (provider name format `[a-z][a-z0-9_-]{0,31}`) |
+| `DELETE /api/agents-md/{provider}` | only deletes provider content → 204; `global` is not accepted. If the provider file has been successfully managed according to version 2, the next sync will generate a delete command (backup as `.conductor-bak` before deleting), otherwise the original file is retained |
+Error: 400 `bad_request` (provider name format / content not a string / attempt to DELETE `global`), 404 (deleting an unconfigured diff segment). Synchronization is automatically triggered after a successful write (§21).
+## 19. Skills (Skill Pack)
+One skill = one directory (`SKILL.md` is required, any additional files optional), metadata stored in SQLite, file contents stored in `$PODIUM_HOME/extensions/skills/<skill_id>/`. The distribution target is shared among three parties in `~/.agents/skills/` (skills are not differentiated by provider, only one list; a single physical write takes effect for all three). **Name cannot be changed after creation** (frontmatter name must match the registered name; renaming = delete and create new). Description is always extracted from the SKILL.md frontmatter and stored, manual modification is not allowed.
+zip upload verification matrix (POST and PUT use the same set; failure 400 `skill_invalid`):
+- The zip root must contain `SKILL.md`;
+- The frontmatter `name` must match the name in the request (POST) / registration (PUT);
+- Path security: absolute paths / `..` / drive letters / symlink entries are forbidden;
+- Single file ≤ 5 MiB, entries per package ≤ 200, total unpacked size ≤ 20 MiB;
+- Unified unpacking permissions: files 0644 / directories 0755 (ignore permission bits recorded in the zip).
+| Endpoint | Description |
 | --- | --- |
-| `GET /api/skills` | 列表 `{"items": [{id, name, description, file_count, created_at, updated_at}], "total"}` |
-| `POST /api/skills` | 两种创建形态（按 Content-Type 区分）：`application/json` body `{name, content}` **在线创建**（content 为 SKILL.md 全文，单文件技能；frontmatter name 必须 = 请求 name，≤ 5 MiB）；`multipart/form-data` 上传 zip（`file` 字段，`?name=<分发名>` 或 `X-Skill-Name` 头指定名字）→ 201；名字冲突 409 `skill_name_taken` |
-| `GET /api/skills/{id}` | 元数据 + `files`（相对路径 + 大小） |
-| `GET /api/skills/{id}/content?path=SKILL.md` | 读包内文本文件；路径包含校验同 workdir 文件接口先例（越界 / 二进制 / 不存在 → 400） |
-| `PUT /api/skills/{id}/skill-md` | body `{content}`：只改 SKILL.md（重新校验 name 一致、重新提取 description） |
-| `PUT /api/skills/{id}` | multipart 上传 zip **全量替换**（同 POST 校验，frontmatter name = 注册名） |
-| `DELETE /api/skills/{id}` | 删除（目录 + 行）→ 204；分发清理在下一轮同步（仅 ledger 内的名字会被删，用户手建的同名内容不动） |
-
-## 20.（已移除）自定义 Agent
-
-自定义 agent 功能已整体移除（2026-11-07，GitLab Issue #65：三家 provider
-仅 opencode 支持该维度，产品口径不做单独定制）。`/api/custom-agents` 系列
-端点与 `custom_agents` 表一并下线（schema v14 删表并清掉 ledger 里
-`kind='agents'` 的记账行）；已分发到 `~/.config/opencode/agents/` 的文件
-不再受同步管理（留在原处，可按需手动删除）。
-
-## 21. 同步（触发与状态）
-
-写端点（§17–§19 的 POST / PATCH / PUT / DELETE）成功后**自动触发**同步——
-异步任务，API 不等待完成；podium 启动完成后也会跑一轮（清单全空时零目标、
-零写入）；另有手动触发入口。同一时刻最多一轮 `baton sync` 在跑（互斥 +
-待重跑合并：在途期间的新触发只置标记，当前轮结束后自动补跑一轮）。
-
-| 端点 | 说明 |
+| `GET /api/skills` | List `{"items": [{id, name, description, file_count, created_at, updated_at}], "total"}` |
+| `POST /api/skills` | Two creation modes (distinguished by Content-Type): `application/json` body `{name, content}` **Online creation** (content is the full SKILL.md text, single-file skill; frontmatter name must equal the request name, ≤ 5 MiB); `multipart/form-data` upload zip (`file` field, `?name=<distributed_name>` or `X-Skill-Name` header to specify name) → 201; name conflict 409 `skill_name_taken` |
+| `GET /api/skills/{id}` | Metadata `files` (relative path and size) |
+| `GET /api/skills/{id}/content?path=SKILL.md` | Read a text file inside the package; path validation follows the precedent of the workdir file interface (out-of-bounds / binary / non-existent → 400) |
+| `PUT /api/skills/{id}/skill-md` | body `{content}`: only modifies SKILL.md (re-validate name consistency, re-extract description) |
+| `PUT /api/skills/{id}` | multipart upload zip **full replacement** (same validation as POST, frontmatter name = registered name) |
+| `DELETE /api/skills/{id}` | Delete (directory and lines) → 204; distribution cleanup in the next synchronization cycle (only names in the ledger will be deleted, user-created content with the same name remains) |
+## 20. (Removed) Custom Agent
+The custom agent feature has been completely removed (2026-11-07, GitLab Issue #65: Among the three providers, only opencode supports this dimension, and the product standard will not make individual customizations). The `/api/custom-agents` series of endpoints and the `custom_agents` table have been taken offline together (in schema v14, the table is deleted and the ledger entries with `kind='agents'` are cleared); files that have been distributed to `~/.config/opencode/agents/` will no longer be managed synchronously (they remain in place and can be manually deleted as needed).
+## 21. Synchronization (Triggers and States)
+After successfully writing an endpoint (POST / PATCH / PUT / DELETE in §17–§19), **automatic triggering** of synchronization occurs—an asynchronous task, the API does not wait for completion; podium will run a round after startup (with an empty manifest resulting in zero targets and zero writes); there is also a manual trigger entry. At most one round of `baton sync` runs at the same time (mutually exclusive. Pending re-runs: new triggers during the ongoing process only set a flag, and a supplementary run is automatically executed after the current round ends).
+| Endpoint | Description |
 | --- | --- |
-| `POST /api/sync` | 手动触发；body 可选 `{providers: [name]}` 限定本轮范围（名字不做真实存在性校验，与 thought_level 透传同一先例；真实性在 manifest 计算时经 metadata 清单核对）→ **202** `{"run_id": "sy_…", "status": "running"}`；在途时 202 + `"status": "queued"` |
-| `GET /api/sync` | 最近状态 `{"running", "current_run_id", "last_run": {id, trigger, status, started_at, finished_at, result}, "history": [...]}`；`?limit=N` 附历史（缺省 10，上限 100） |
-
-`status` 取值：`running`（在途）/ `success`（全部 provider ok）/ `partial`
-（部分失败）/ `failed`（全失败或无法执行：metadata 采集失败 → 无法确定分发
-布局；baton sync 超时 / 输出无合法结果）。`result` = `baton sync --json` 的
-外层结构（逐 provider 逐目标 action：written / unchanged / removed / skipped /
-failed，detail 可读；**只含名字与路径，不含任何配置值**）。
-
-ledgers 与删除语义（与 §17–§19 配套的完整行为表）：
-
-| 场景 | 行为 |
-| --- | --- |
-| 全新安装（清单全空）触发的同步 | manifest 无任何目标，baton 不写任何文件（首次安装零副作用） |
-| 删除一个 MCP 服务器 | 下一轮同步把它从对应 provider 的目标文件移除（名字来自 ledger） |
-| 把服务器的分发范围从某家移除 | 同上（删除该家覆盖值且无 base，且条目处于启用状态） |
-| `enabled=false` | 退出 manifest 且豁免于差集删除（目标文件保留上次写入不动，暂停语义） |
-| 范围收缩后又暂停（叠加） | 该家旧条目暂不清理（暂停豁免优先）；恢复启用后下一轮差集补清理 |
-| 删除 skill | 下一轮同步删除对应目标目录（仅 ledger 内名字；用户手建的同名内容不在 ledger，永远不删） |
-| 删除某家 AGENTS.md 差异段（全局段也为空） | ledger 有行 → 清理指令删除该家指令文件（removed，删前备份）并删行；无行 → 不产出键、不碰文件 |
-| 用户手改 provider 配置文件 | 下一次同步以 podium 为准覆盖（`.conductor-bak` 可恢复）——「podium 单向权威」的既定代价 |
-| 用户手建的非托管条目 | key-merge / dir-overlay 一律保留不动 |
-| 某轮部分失败（partial） | 失败的 (provider, kind) 本轮不动 ledger；下一轮全量 entries + 差集 remove 重算后自动恢复一致 |
-| 全部条目暂停的一轮 | manifest 无该 kind 目标 → ledger 保持原样（不按空名单对齐），之后 DELETE 暂停条目仍能按差集清理 |
-
-skills 同名遮蔽提示：各家专属 skills 目录（kimi `~/.kimi-code/skills/`、zcode
-`~/.zcode/skills/`）优先于共享目录 `~/.agents/skills/`——用户在专属目录手建
-同名 skill 会盖住共享目录的分发版本；同步不动清单外目录，该遮蔽由用户侧造成。
-
-## 22. conductor 账号本机接口（远程访问，work item 288）
-
-podium 可选接入 conductor 总代理服务（账号、远程 Web / iOS 访问）。本节是
-**podium 本机侧**的管理接口：stand 菜单与 `podium account` CLI 通过它们
-驱动登录 / 状态 / 退出；conductor 出站连接、代理转发协议见
-`architecture.md` 的「远程访问连接器」一节，conductor 侧的权威协议
-（账号 API、数据库、隧道与帧格式）见 `conductor/docs/api.md`。
-
-**安全模型**：这四个端点只接受**本机回环连接**——回环来源检查在通用
-`/api/*` 凭证认证**之前**执行（来自外网的请求即使携带正确的本地
-Basic / API Token 也得到 403）；配置了本地凭证时，凭证认证照常生效。
-路径 `/api/conductor/*` 永远不会被 conductor 代理转发回本机（代理侧
-排除 + 连接器路径校验双重排除）。错误响应沿用统一形态
-`{"error": {"code", "message"}}`。
-
-**经代理可达的本机路径**（conductor 在 `/p/{service_id}` 前缀下只放行
-下表允许的目标，连接器对本机路径做同规则的第二道检查；路径含反斜杠、
-空段 `//`、`.` / `..` 段一律拒绝）：
-
-| 本机路径 | 允许的方法 | 说明 |
+| `POST /api/sync` | Manual trigger; body can optionally include `{providers: [name]}` to limit the scope of this run (names are not validated for actual existence, following the same precedent as thought_level; actual validity is checked against the metadata list during manifest computation) → **202** `{"run_id": "sy_...", "status": "running"}`; if already in progress, 202 `"status": "queued"` |
+| `GET /api/sync` | Recent status `{"running", "current_run_id", "last_run": {id, trigger, status, started_at, finished_at, result}, "history": [...]}`; `?limit=N` to attach history (default 10, maximum 100) |
+`status` values: `running` (in progress) / `success` (all providers OK) / `partial` (partial failure) / `failed` (complete failure or cannot execute: metadata collection failed → distribution layout cannot be determined; baton sync timeout / output has no valid result). `result` = the outer structure of `baton sync --json` (by provider and by target action: written / unchanged / removed / skipped / failed, detail is readable; **contains only names and paths, without any configuration values**).
+Ledgers and delete semantics (complete action table matching §§17–19):
+| Scene | Behavior | | --- | --- |
+| Fresh installation (list empty) triggers synchronization | manifest has no target, baton writes no files (first installation zero side effects) |
+| Delete an MCP server | In the next synchronization, remove it from the target file of the corresponding provider (name from ledger) |
+| Remove the server's distribution scope from a certain provider | Same as above (delete the override value of that household without base, and the entry is enabled) | | `enabled=false` | Exit manifest and be exempt from difference deletion (target file retains last write, pausing semantics) |
+| After the scope shrinks, it pauses again (stacking) | The old entries of this company will not be cleaned up temporarily (pause exemption is prioritized); After reactivation, the next round of supplementary cleanup will be done |
+| Delete skill | Next round synchronously delete the corresponding target directory (only names within ledger; user-created content with the same name is not in ledger and will never be deleted) |
+| Delete a certain AGENTS.md Difference segment (global segment also empty) | ledger with lines → cleanup command deletes the command file (removed, backup before deletion) and deletes lines; No line → No keys or files are touched |
+| User manually modifies provider configuration file | Next synchronization overrides based on podium (recoverable with '.conductor-bak')—the established cost of 'podium one-way authority' |
+| User-created non-managed entries | key-merge / dir-overlay must be kept untouched |
+| Partial failure in a certain round (partial) | Failed (provider, kind) Ledger not moving this round; Next full entries difference set remove recalculation automatically restores consistency |
+| A round of pause for all entries | manifest without this kind Target → ledger remains unchanged (not aligned to empty list), then DELETE pauses entries can still be cleaned up by difference |
+skills Name conflict hint: Each proprietary skills directory (kimi `~/.kimi-code/skills/`, zcode `~/.zcode/skills/`) takes priority over the shared directory `~/.agents/skills/` — if a user manually creates a skill with the same name in the proprietary directory, it will override the version distributed in the shared directory; directories outside the listed ones are not synchronized, and this shadowing is caused by the user side.
+## 22. Conductor account local interface (remote access, work item 288)
+podium can optionally connect to the conductor general agent service (account, remote Web / iOS access). This section is the **podium native-side** management interface: the stand menu and `podium account` CLI use it to drive login / status / logout; conductor outbound connections and proxy forwarding protocols are described in the "Remote Access Connector" section of `architecture.md`, and the authoritative protocols on the conductor side (account API, database, tunnel, and frame format) are in `conductor/docs/api.md`.
+**Security Model**: These four endpoints only accept **native loopback connections** — loopback source checks are performed **before** universal `/api/*` credential authentication (requests from external networks, even if carrying the correct local Basic / API Token, will receive a 403); when local credentials are configured, credential authentication works as usual. The path `/api/conductor/*` is never forwarded back to the local machine by the conductor proxy (the proxy side excludes it, implementing double exclusion with connector path checks). Error responses follow a unified format `{"error": {"code", "message"}}`.
+**Local paths accessible via the proxy** (Conductor only allows the targets listed in the table under the `/p/{service_id}` prefix; connectors perform a second check on local paths using the same rules; paths containing backslashes, empty segments `//`, or `.` / `..` segments are all rejected):
+| Local Path | Allowed Methods | Description |
 |---|---|---|
-| `/web`、`/web/{tail}` | GET / HEAD | musical 静态资源 |
-| `/api/{tail}` | GET / HEAD / POST / PUT / PATCH / DELETE | 公共 API；`/api/internal/*`（内部执行接口）与本节的本机管理 `/api/conductor/*` **永不转发** |
-| `/ws/client`、`/ws/terminal` | GET（升级） | 两条客户端 WebSocket；`/ws/baton` 与其余 `/ws/*` 拒绝 |
-
-其余任意路径不在代理范围内；代理不提供任意目标 URL 转发。远程请求头按
-固定白名单过滤（`Cookie` / `Authorization` / 转发头不进本机；查询串中的
-`token` 参数删除），本机凭证只由连接器附加。
-
-### 22.1 状态查询
-
-`GET /api/conductor/account` → **200**：
+| `/web`, `/web/{tail}` | GET / HEAD | Musical static resources |
+| `/api/{tail}` | GET / HEAD / POST / PUT / PATCH / DELETE | Public API; `/api/internal/*` (internal execution interface) and the native management `/api/conductor/*` in this section **are never forwarded** |
+| `/ws/client`, `/ws/terminal` | GET (upgrade) | Two client WebSockets; `/ws/baton` and the rest `/ws/*` are rejected |
+Any other paths are not within the scope of the proxy; the proxy does not provide forwarding for arbitrary target URLs. Remote request headers are filtered according to a fixed whitelist (`Cookie` / `Authorization` / forwarding headers are not sent to the local machine; the `token` parameter in the query string is removed), and local credentials are only attached by the connector.
+### 22.1 Status Query
+`GET /api/conductor/account` → **200**:
 
 ```json
 {
@@ -2470,26 +1630,12 @@ Basic / API Token 也得到 403）；配置了本地凭证时，凭证认证照�
 }
 ```
 
-`connection_status` 取值：`disabled`（未启用远程连接；已存的授权保留）/
-`login_required`（已启用但还没有账号授权）/ `connected`（出站隧道就绪，
-可接收代理请求）/ `disconnected`（已授权但隧道未接通，podium 会按
-1/2/4/8/16/30 秒 + 随机抖动自动重连；断线不影响本地使用）。
-
-### 22.2 远程配置
-
-`PUT /api/conductor/remote`，body `{"remote_enabled": bool, "conductor_url": string|null}` → **200**（body 与 22.1 相同）。
-
-`conductor_url` 必须是 HTTPS 地址且不带路径、查询、片段与用户信息（单个
-结尾 `/` 会被去掉）；`remote_enabled=true` 时必填。关闭时断开隧道但保留
-授权；启用且已有授权时立即接通。若地址与已存授权的地址不同，本机授权
-与设备令牌会被清空（账号归属以 conductor 数据库为准，换实例必须重新
-登录）。配置持久化在 `<home>/remote.json`（不含令牌）；设备令牌存
-macOS Keychain（其他平台为 `<home>/remote-credentials.json`，0600）。
-
-### 22.3 发起登录（浏览器设备授权）
-
-`POST /api/conductor/account/login`，body `{"device_name": string}`（1–80 字符）→ **201**：
-
+`connection_status` values: `disabled` (remote connection not enabled; existing authorizations are retained) / `login_required` (enabled but no account authorization yet) / `connected` (outbound tunnel is ready, can receive proxy requests) / `disconnected` (authorized but tunnel not connected; Podium will automatically attempt reconnection with random jitter at 1/2/4/8/16/30 seconds intervals; disconnection does not affect local use).
+### 22.2 Remote Configuration
+`PUT /api/conductor/remote`, body `{"remote_enabled": bool, "conductor_url": string|null}` → **200** (body is the same as 22.1).
+`conductor_url` must be an HTTPS address without a path, query, fragment, or user information (a single trailing `/` will be removed); it is required when `remote_enabled=true`. Disabling it will disconnect the tunnel but keep the authorization; enabling it will connect immediately if authorization already exists. If the address differs from the one stored with existing authorization, the local authorization and device token will be cleared (account ownership is based on the conductor database, and switching instances requires re-login). Configuration is persisted in `<home>/remote.json` (excluding the token); the device token is saved in the macOS Keychain (for other platforms in `<home>/remote-credentials.json`, 0600).
+### 22.3 Initiate Login (Browser Device Authorization)
+`POST /api/conductor/account/login`, body `{"device_name": string}` (1–80 characters) → **201**:
 ```json
 {
   "verification_url": "https://<conductor>/activate?code=AB12CD34",
@@ -2498,27 +1644,12 @@ macOS Keychain（其他平台为 `<home>/remote-credentials.json`，0600）。
 }
 ```
 
-podium 在内存保存授权请求并按 conductor 返回的 `interval_seconds` 轮询；
-用户在已登录 conductor 的浏览器里打开 `verification_url` 确认后，授权
-批准载荷（设备 id、服务 id、设备令牌、账号邮箱）自动写入持久化设置，已启用远程
-连接时立即接通隧道。失败：400（未设置 conductor_url 或 device_name
-非法）、409（已有账号授权——须先退出登录；或已有进行中的授权请求）、
-503（conductor 不可达）。设备码 5 分钟过期，过期后重新发起即可。
-
-### 22.4 退出登录
-
-`DELETE /api/conductor/account` → **204**。podium 先调用 conductor 的
-`DELETE /api/conductor/devices/{device_id}`（带设备令牌）删除设备与对应
-服务，确认后清除本机授权（设置字段 + 令牌）并断开隧道。conductor 返回
-401/404（设备已不存在）同样清除本机状态；conductor 不可达 → **503**
-`service_offline`，**保留授权**供稍后重试。未登录时 **409**。
-
+podium saves the authorization request in memory and polls according to the `interval_seconds` returned by the conductor; after the user opens the `verification_url` in a browser where they are logged into the conductor and confirms, the authorization approval payload (device id, service id, device token, account email) is automatically written into the persistent settings, and the tunnel is immediately connected when remote connection is enabled. Failures: 400 (conductor_url not set or device_name invalid), 409 (account already authorized — must log out first; or an ongoing authorization request exists), 503 (conductor not reachable). The device code expires in 5 minutes; after expiration, simply initiate again.
+### 22.4 Log Out
+`DELETE /api/conductor/account` → **204**. The podium first calls conductor's `DELETE /api/conductor/devices/{device_id}` (with device token) to delete the device and corresponding services. After confirmation, it clears the local authorization (by setting the token field) and disconnects the tunnel. If conductor returns 401/404 (device no longer exists), it also clears the local status; if conductor is unreachable → **503** `service_offline`, **retain authorization** for later retry. If not logged in → **409**.
 ### 22.5 CLI
 
-    podium account login [--device-name NAME]   # 发起授权，打开浏览器并等待批准
-    podium account status                       # 打印 22.1 的状态
+podium account login [--device-name NAME]   # Initiate authorization, open the browser and wait for approval
+    podium account status                       # Print the status of 22.1
     podium account logout                       # 22.4
-
-三条命令都作用于**正在运行的** podium（`--host`/`--port` 或
-`PODIUM_HOST`/`PODIUM_PORT`；通配监听地址按回环拨号），podium 未运行时
-报错退出。
+All three commands apply to a **running** podium (`--host`/`--port` or `PODIUM_HOST`/`PODIUM_PORT`; wildcard listening addresses are dialed via the loopback), and will report an error and exit if the podium is not running.

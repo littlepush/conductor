@@ -1,10 +1,8 @@
-"""Check the public candidate's tracked source text for unexplained CJK text.
+"""Check all tracked public-candidate text for unexplained CJK text.
 
-Markdown and the tracked plain-text visual-calibration reports are handled by
-the documentation acceptance task. This check covers every other tracked
-UTF-8 text file, including source code, scripts, configuration, test data,
-comments, UI text, and built-in prompts. It checks both literal characters and
-Unicode escapes that generate CJK text.
+The check covers documentation, source code, scripts, configuration, test
+data, comments, UI text, and built-in prompts. It checks literal characters
+and Unicode escapes that generate CJK text.
 """
 
 from __future__ import annotations
@@ -16,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+DOCUMENTATION_BASELINE = "2c639804"
+DOCUMENTATION_INVENTORY = REPOSITORY_ROOT / "docs" / "documentation-inventory.md"
 
 CJK_CODEPOINT_RANGES = (
     (0x4E00, 0x9FFF),
@@ -32,9 +32,6 @@ CJK_CODEPOINT_RANGES = (
     (0x1AFF0, 0x1B16F),
     (0x20000, 0x3FFFF),
 )
-
-DOCUMENT_SUFFIXES = {".md"}
-CALIBRATION_REPORT_PREFIX = "musical/frontend/visual/calibration/"
 
 UNICODE_ESCAPE_RUN_PATTERN = re.compile(
     r"(?<!\\)(?:\\\\)*(?P<escape>\\(?:u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})|U[0-9A-Fa-f]{8}))"
@@ -70,11 +67,6 @@ class AllowedText:
     value: str
     reason: str
 
-
-_DOCUMENT_SYNC_REASON = (
-    "Verbatim test input from the authoritative Chinese manuals; remove this "
-    "entry when the documentation acceptance task translates the matching text."
-)
 
 ALLOWED_PYTHON_TEXT: dict[str, tuple[AllowedText, ...]] = {
     "baton/src/baton/providers/zcode/project_token.py": tuple(
@@ -119,23 +111,6 @@ ALLOWED_PYTHON_TEXT: dict[str, tuple[AllowedText, ...]] = {
     "podium/tests/test_cli_language.py": tuple(
         AllowedText(chr(codepoint), "Boundary value used to test the CJK detector.")
         for codepoint in (0x4E00, 0x9FFF, 0x3000, 0x303F, 0xFF00, 0xFFEF)
-    ),
-    "podium/tests/test_documented_api_skill.py": tuple(
-        AllowedText(_decode_escapes(value), _DOCUMENT_SYNC_REASON)
-        for value in (
-            r"### 4.2 \u8ffd\u52a0",
-            r"\u4e0d\u5f97\u4ee5 `__` \u5f00\u5934",
-            r"\u5fc5\u987b\u662f `steps` \u4e2d\u5df2\u58f0\u660e\u7684\u6b65\u9aa4",
-            r'\u53ea\u5141\u8bb8 `{"artifact": "<key>"}` \u5f62\u6001',
-            r"\u58f0\u660e\u4e86 `providers` \u5217\u8868\u7684\u6b65\u9aa4\u4e0d\u5f97\u518d\u58f0\u660e\u672c\u5b57\u6bb5\u4e0e `agent` / `thought_level` / `model`",
-            r"\u5fc5\u586b\u4e14\u975e\u7a7a\uff08\u7eaf\u7a7a\u767d\u89c6\u4e3a\u7a7a\uff09",
-            r"\u65e0\u8def\u7531\u8868 = \u7ec8\u6001\u6b65\u9aa4",
-            r'`"end"`\uff08\u6210\u529f\u6536\u5c3e\uff0cturn completed\uff09',
-            r"\u63a5\u53e3\u5f62\u6001\u53d8\u5316\u65f6\u5148\u66f4\u65b0\u672c\u624b\u518c\u4e0e `docs/templates.md`\uff0c\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185\u540c\u6b65\u6838\u5bf9\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5\uff08`podium/tests/test_documented_api_skill.py`\uff09",
-            r"\u672c\u89c4\u8303\u6216\u6a21\u677f HTTP \u63a5\u53e3\u53d8\u5316\u65f6\uff0c\u5148\u66f4\u65b0 api.md \u00a711 \u4e0e\u672c\u89c4\u8303\uff0c\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185\u540c\u6b65\u6838\u5bf9\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5 `podium/tests/test_documented_api_skill.py`",
-            r"`original_name` \u4e0e `original` \u90fd\u4e3a null",
-            r"\u66f4\u65b0\u548c\u6539\u540d\u65f6\u5fc5\u987b\u53d1\u9001\u7f16\u8f91\u5668\u6253\u5f00\u65f6",
-        )
     ),
     "podium/tests/test_runtime_language.py": tuple(
         AllowedText(_decode_escapes(value), reason)
@@ -210,19 +185,9 @@ def _tracked_paths() -> tuple[str, ...]:
     return tuple(item.decode(errors="surrogateescape") for item in output.split(b"\0") if item)
 
 
-def _is_document_path(relative_path: str) -> bool:
-    """Return whether a tracked text file belongs to the documentation task."""
-    suffix = Path(relative_path).suffix.lower()
-    if suffix in DOCUMENT_SUFFIXES:
-        return True
-    return relative_path.startswith(CALIBRATION_REPORT_PREFIX) and suffix == ".txt"
-
-
 def _source_text(relative_path: str) -> str | None:
-    """Read a tracked source file, or return None for documents and binary files."""
+    """Read a tracked UTF-8 text file, or return None for a binary file."""
     path = REPOSITORY_ROOT / relative_path
-    if _is_document_path(relative_path):
-        return None
     content = path.read_bytes()
     if b"\0" in content:
         return None
@@ -286,13 +251,26 @@ def test_allowed_text_entries_have_specific_paths_values_and_reasons() -> None:
             assert reason.strip()
 
 
-def test_only_document_reports_are_excluded_from_calibration_scan() -> None:
-    """Calibration scripts and data are source inputs, while reports are documents."""
-    prefix = CALIBRATION_REPORT_PREFIX
-    assert _is_document_path(f"{prefix}batch-a/README.md")
-    assert _is_document_path(f"{prefix}batch-a/visual-run-final.txt")
-    assert not _is_document_path(f"{prefix}batch-a/walkthrough.cjs")
-    assert not _is_document_path(f"{prefix}batch-a/manifest.json")
+def test_markdown_is_included_in_the_language_scan() -> None:
+    """Repository documentation is subject to the same language policy."""
+    assert _source_text("README.md") is not None
+
+
+def test_documentation_inventory_covers_the_baseline_once() -> None:
+    """Every baseline Markdown document must have one disposition row."""
+    output = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", DOCUMENTATION_BASELINE],
+        cwd=REPOSITORY_ROOT,
+        text=True,
+    )
+    baseline_documents = sorted(
+        path for path in output.splitlines() if path.lower().endswith(".md")
+    )
+    inventory = DOCUMENTATION_INVENTORY.read_text(encoding="utf-8")
+
+    assert len(baseline_documents) == 64
+    for relative_path in baseline_documents:
+        assert inventory.count(f"| `{relative_path}` |") == 1, relative_path
 
 
 def test_unicode_escape_scan_uses_backslash_parity() -> None:

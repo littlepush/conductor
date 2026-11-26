@@ -1,57 +1,38 @@
-# baton 上报协议 v1（已冻结）
-
-| 项目 | 内容 |
+# baton reporting protocol v1 (frozen)
+| Item | Content |
 | --- | --- |
-| 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；2026-11-14（Issue #220 ACP 模式切换审批自动拒绝：§7.1.1 的例外从仅 zcode 扩展到 ACP——`session/request_permission` 的 `toolCall.title` 精确等于 `ExitPlanMode` 时（kimi 2.4.x 真机形态）在挂起之前直接按取消形态（§7.1.3 的 ACP 拒绝形态行）应答，不生成 request_id、不上报 human_request 事件，轨迹与 zcode 相同（baton 日志 + notice 事件）；`--decline-mode-switch` 生效范围从「仅 zcode」改为「zcode 与 acp」。协议仍为 1，只加行为说明不加键）；2026-11-14（Issue #194 codex 异步提问接续：新增 §7.1.8——codex 两套提问机制（阻塞式反向请求 + 异步 request_user_input_async 的 delivery=async item），异步形态由 baton 打断当前轮后合成既有 human_request 键形上报、决定后同线程 turn/start 续发、轮边界不上报 turn_finished（§7.1.7 的 codex 版），terminate 映射 cancelled 收尾；协议版本仍为 1，只加行为说明不加键）。baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-11-05 按「多问题请求被合并呈现且答案丢失」真实故障（会话 cs_01m6nhe07：zcode 一次 `interaction/requestUserInput` 带两个问题，归一时并成单问题，用户答了之后 zcode 丢弃 `content.answer`、AskUserQuestion 以 requires user answers 失败）的修复结论增补：§5.2 `human_request` 事件 data 增可选 `questions[]`（逐问条目）、§3 `human_request_resolve` 增可选 `answers`（逐问答案）、§7.1.2 / §7.1.3 补 zcode 多问题的归一与应答形态（`content.answers` 按问题正文映射），协议版本不变（只加键不删键，旧消费方按单问题退化呈现照常工作）；2026-11-05 按 zcode 子代理归属实测增补：§5.1 envelope `subagent` 字段与 §5.3 保证 9 写明 zcode 通道的归属来源（tool.updated 载荷的 `source="subagent"` / `agentId` 信号 + 生命周期帧登记标签，子代理文本流不转发），协议版本不变；2026-11-05 按「无法拒绝人工请求」真实故障（会话 cs_01m6nf733hj5h2gq44k23rfb73：zcode 对 ExitPlanMode 只发一个 `Approve` 选项，拒绝通路全链路缺失）的修复结论增补：§3 `human_request_resolve` 的 `action` 增取值 `decline`、§7.1.3 增拒绝形态表、§7.1.6 增「decline 不登记复用」，协议版本不变；2026-11-04 按 2026-11-04 长 turn 暂存溢出真实故障（会话 cs_01m6h09qgykqemk65a77amfmvk 的 turn 累计 9999 帧触及上限被放弃）的修复结论增补：§3 命令表新增 `ack` 写确认命令、`attach_ack` 增可选键 `last_event_id`、§6 由三机制扩为四机制（写确认 + 断线最小重叠补发取代全量暂存整体重发），协议版本不变；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
-| 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-11-15 修订（Issue #237 工具帧同步抑制：§7.1.1 的例外补全——ExitPlanMode 的工具帧也不上报。审批被 `--decline-mode-switch` 自动拒绝后该调用永远不会再有终态帧，此前 `tool_call` 事件照常上报，呈现端出现一行永远 pending、plan 不可见的调用（现场 cs_01m7dvmn9aa73dr868vd3sqy6d 与 cs_01m7d8erpw4kke8snh9qg17bvx）。normalizer 按调用 id 整体忽略该调用的全部帧（首帧按 title 命中后登记，含不带 title 的 update 帧）：`tool_call` 事件不产生、`turn_finished.open_tool_calls` 不收录；抑制与开关无关（`=false` 人工审批照常上报 `human_request`，工具帧照常抑制——该请求本来就是不携带 plan 的固定文案盲批）。协议仍为 1，只改行为说明不改键形）。2026-11-14 修订（Issue #220 ACP 模式切换审批自动拒绝：§7.1.1 的例外从仅 zcode 扩展到 ACP——kimi 的 ExitPlanMode 走 `session/request_permission`，靠 `toolCall.title` 精确匹配识别（真机实测 kimi 2.4.x），拒绝形态为 ACP 规范的取消；`--decline-mode-switch` 生效范围改为 zcode 与 acp，§7.1.5 的 probe 说明同步。协议仍为 1，只改行为说明不改键形）。2026-11-11 修订（Issue #120 接续回填：§7.1.7 步骤 2 从「等第一个 ACP 轮自然收尾」改为「baton 登记接续文本后立即内部取消当前轮」——模型不再带着「用户未作答」的中间结论继续跑后续工作（现场 cs_01m749m2w75560h0bceaxantpc：等自然收尾的 3 分钟里模型按假设跑偏、用户取消把接续文本一并作废）；「失败与取消」补内部取消与用户取消的区分——内部取消照常注入接续文本，用户取消随时生效并覆盖内部取消。协议仍为 1，只改行为说明不改键形）。2026-11-10 第二次修订（Issue #106 回归修复，现场 cs_01m70v2btm86z17pats6wwdjhy）：① §7.1.6 恢复**未决去重**——zcode 对未应答的 requestUserInput 按 1/2/4/8s 后每 10s 持续重发（2 分钟 17 条后超时放弃），同键请求等待期间共用挂起、不重复上报、决定一起生效；② §7.1.6 / §7.1.5 补**放弃时全批关闭**——AskUserQuestion 终态到达时关闭全部挂起提问（此前只关最早一条，16 条残留把 turn 卡死），closed 事件取首条；③ **决定复用维持删除**（未被证伪，键随共享条目结束清除）。协议仍为 1，只改行为说明不改键形）。2026-11-10（Issue #102 ask question 链路重做，一次性修订五处：① §3 `human_request_resolve` 的 `answers` 从逐问选项文字列表改为**逐问对象数组** `{choice, text}`——每问选项（多选问题 choice 为字符串数组）+ 该问自由输入，至少给一项，baton 宽容解析旧纯字符串形态；`action=decline` 语义改为「用户拒绝做选择，请用推荐答案继续」，baton 合成固定文本应答 DECLINE_TEXT 走 answer 送达路径，不再使用 provider 原生拒绝形态；② §5.2 `human_request` 的 `questions[]` 逐问增可选 `multiSelect` 与 `option_details`（选项说明），单问题（zcode 与 ACP 表单）也带恰好 1 条；③ §7.1.2 归一表：zcode 协议提示语不再当标题（取第一问 header）、kimi 老路 reject_once 选项（Skip）过滤、opencode `_custom` 不再追加为 "(other)" 伪选项；④ §7.1.3：逐问 {choice, text} 的应答形态（zcode 多选为数组、ACP 逐问自由文本写 `_custom` 字段、kimi 无字段整体转接续）、decline 合成文本应答、原生拒绝形态降级为内部基础件；⑤ §7.1.6 去重与决定复用**整体删除**（触发场景不出现，Issue #102 决策记录），重复请求照常各自上报，`tool_call_id` 不再参与去重。协议仍为 1：`answers` 元素形态变化与 decline 语义变化按修订记录承载（baton 与 podium 同仓同发，无跨版本消费方）。）。2026-11-09（zcode 模式切换审批自动拒绝：§3 `human_request_resolve` 不变、无新命令新事件；新增 §7.1.1 例外——baton 启动参数 `--decline-mode-switch`（默认开启，仅 zcode 生效，其他 provider 忽略）命中 `interaction/requestUserInput` 的 ExitPlanMode 固定文案 prompt（`Tool ExitPlanMode requires user interaction`，真机实测于 zcode 3.15.x / 3.17.x）时，在挂起之前直接按 §7.1.3 拒绝形态应答（`{"action": "decline"}`），不生成 request_id、不上报 `human_request` 事件，与 opencode「提问授权自动放行」并列为例外；轨迹为 baton 日志 + `notice` 事件（§5.2 既有类型）；AskUserQuestion 真实提问与授权类不命中照常上报；`=false` 恢复人工审批；§7.1.5 补 probe 下同样生效。协议仍为 1，只增行为说明不改键形）。2026-11-08（Issue #71 ACP 多问题表单：§7.1.2 的 kimi / opencode 表单归一从只取第一问改为保留全部问题，多问题使用既有 `questions[]` 上报；§7.1.3 补逐问答案按 `q0`、`q1` 等原字段名写回的规则，答案数量不符或跨问选项以 `-32602` 回绝；多问题表单的整体自由文本改走 §7.1.7 接续，不再只填第一问。协议仍为 1，沿用既有键形）。2026-11-08（Issue #69 自由文本应答：① §3 `human_request_resolve` 的 `action=answer` 增自由文本形态——`choice` 为空、`text` 必填非空，仅提问类放行（授权类双层校验拒绝）；② §7.1.3 增分流表——zcode 单问题与带 `_custom` 的 opencode 表单直达（后者 server 无须先选中自由填写选项）、kimi 两条提问路径走接续、授权类 `-32602` 回绝；自由文本决定不登记 §7.1.6 复用；③ 新增 §7.1.7「自由文本应答的接续」——拒绝应答 → 轮边界不上报 → role=user 接续原文上报 → 同连接补发 prompt → 合并一个 turn_finished（token 类 usage 逐轮相加、used/size/cost 取末轮），含重问防护（窗口内自动拒绝上限 2 次、不上报）与失败/取消语义；④ §5.2 `turn_finished` 补多 ACP 轮合并说明、`message_chunk` 增可选键 `human_input` 并补 role=user 接续产生点（server 据此标 origin=human，prompt 回显的 origin=agent 抑制契约不变）。协议仍为 1，只加键不删键）。2026-11-07（Issue #66 人工提问等待语义：① §5.2 新增 `human_request_closed` 事件（request_id / reason=agent_self_resolved）——agent 对提问类反向请求有内置计时器、到点自动作答并继续执行（轮次中途形态，§7.1.5 增补对应识别与上报规则），baton 关闭挂起请求并上报本事件，server 撤掉等待态、界面显示「agent 已自行继续」，迟到提交按 409 回绝；② §7.1.1 zcode 行增补运行偏好开关——zcode 3.17.x 的提问内置 300 秒定时器由 CLI 向客户端请求的运行偏好键 `askUserQuestionAutoResolutionEnabled` 控制（缺省 true），baton 对已验证版本线显式返回 false 关闭定时器，未验证版本不带该键（应答 schema 严格模式）。协议仍为 1，只加事件不改既有键形）。2026-11-06（kimi 占位标题过滤：§5.2 `session_title` 的 ACP `session_info_update` 路径对 kimi 不再原样翻译——推送先经本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom，占位与读不到 state 的跳过。动因：kimi 建会话时把完整 prompt 写为 replaceable 占位并即推，翻译出 source=null 的事件会绕过 server 对 first_input / default 的占位忽略，用整段 prompt 盖掉 50 字截断派生标题（2026-11-06 真机实证）。协议仍为 1，只改行为说明不改键形）。2026-11-06（token 五分类互斥口径：§5.2 `turn_finished.usage` 增可选键 `cache_write_tokens` / `reasoning_output_tokens`，五类互斥（总量 = input + output + cache_read + cache_write + reasoning_output，与 kimi-builders/usage 本地快照 v1 同口径）——zcode 的 `outputTokens` 实测含 `reasoningTokens`，上报前先减掉，`cacheWriteTokens` 同日映射入键；opencode 的 `thoughtTokens` 与 `outputTokens` 不相交，直接映射；kimi 本地遥测 `input_tokens` 改为纯 `inputOther`，`inputCacheCreation` 单独出 `cache_write_tokens`。协议仍为 1，只加键不删键）。2026-11-06（token 口径统一：§5.2 `turn_finished.usage` 增可选键 `cache_read_tokens`，并统一 `input_tokens` 含义为「不含缓存读取的输入」——zcode 的 `inputTokens` 实测含 `cacheReadTokens`，上报前先减掉；opencode 映射此前丢弃的 `cachedReadTokens`；kimi 本地遥测同路补 `inputCacheRead`。协议仍为 1，只加键不删键）。2026-11-06（kimi 标题读回兜底：§5.2 `session_title` 的产生点补 kimi 第③条——resume / load 建连时从本地 state.json 读回（catalog `title_read="kimi-state"`，providers/kimi_title.py）；同时按真机核实更正 ACP 结论——kimi 2.4.1 的 session_info_update 推送存在但无头模式无生成触发点、会话锁独占使推送收不到，opencode 2.1.2 只把它当 compaction 私有载体（不带 title）。协议仍为 1，只改说明不改键形）。2026-11-06（会话标题动态更新：§5.2 新增 `session_title` 事件（title / source / previous_title，非 turn 级）；两个产生点——zcode `session.titleUpdated` 推送全量翻译（载荷真机核实于 zcode CLI 3.15.3 包体 schema：title / previousTitle / source:default|first_input|generated|custom / messageID?）与 resume 建连时从 `session/read` 读现值补报（只发 generated / custom，兜底晚于进程退出异步生成的标题）；ACP `session_info_update`（UNSTABLE RFD，无能力门控）移出未建模忽略清单、同译此事件，opencode / kimi 现有版本未实测到发送。协议仍为 1，只加事件不删键）。2026-11-05（多问题人工请求：§5.2 human_request 增可选 questions[]（zcode 一次请求多问时逐问保留，旧单问题字段照常填充供老消费方退化呈现）、§3 human_request_resolve 增可选 answers（逐问选项，顺序与 questions 一致）、§7.1.2 zcode 行与 §7.1.3 增多问题应答形态 content.answers={问题原文: 选中选项}。协议仍为 1，只加键不删键）。zcode 子代理归属：§5.1 / §5.3 写明 zcode 通道的 envelope.subagent 来源——子代理工具帧（tool.updated，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`）的 `source="subagent"` / `agentId` 信号由翻译层归并进 `_meta`（键 `zcode/child-agent`），ZcodePatch 读标签；生命周期帧（映射成通用 session.updated）先到、登记「agentId → 标签」（description → agentType → agentId 前缀）。协议仍为 1，只写明既有字段的新来源，键形不变）。「无法拒绝人工请求」故障修复：`human_request_resolve` 的 `action` 增取值 `decline`（不给答案，按 §7.1.3 拒绝形态表应答 agent；zcode `interaction/requestPermission` 不支持，`-32602` 回绝）；§7.1.6 增「decline 不登记复用」——拒绝后同文本请求重新问用户，防 ExitPlanMode 改稿重提被自动拒绝。协议仍为 1，版本规则不变）。2026-11-05（Issue #63：kimi 的 input_tokens / output_tokens 改由本地遥测 wire.jsonl 增量补齐（ACP 通道不提供，2.4.1 直连复测确认；usage_update 两种声明形态下都发送、只含 used / size 不再带 cost 键）。键形不变、只改 kimi 的数据来源说明，§5.2 kimi 条目整条更新。协议仍为 1，版本规则不变）。2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| Protocol Version | 1 (`protocol` field is always 1) |
+| Status | **Frozen** (P6 finalized; 2026-11-14 (Issue #220 ACP mode switch approval automatically rejected: §7.1.1 exception expanded from zcode only to ACP—when `toolCall.title` of `session/request_permission` exactly equals `ExitPlanMode` (kimi 2.4.x real device form), respond in cancel form before pending (§7.1.3 ACP rejection form line), without generating request_id or reporting human_request event; trace same as zcode (baton log notice event); `--decline-mode-switch` effective scope changed from "zcode only" to "zcode and acp". Protocol remains 1, only behavior description added, no key added); 2026-11-14 (Issue #194 codex asynchronous question continuation: added §7.1.8—codex two sets of question mechanisms (blocking reverse request and asynchronous request_user_input_async with delivery=async item), asynchronous form after baton interrupts current round merges into existing human_request key for reporting, continues in the same thread turn/start after decision, turn boundaries do not report turn_finished (§7.1.7 codex version), terminate maps to cancelled for closure; protocol version remains 1, only behavior description added, no key added). The baton-side implementation corresponds one-to-one with this document, server-side follows the implementation in this document).2026-11-05 Supplemental conclusions on the fix for the real issue of 'multiple questions in a request being merged and answers lost' (session cs_01m6nhe07: zcode sent two questions in a single `interaction/requestUserInput`; when normalized, merged into a single question, after the user answered, zcode discarded `content.answer`, and AskUserQuestion with requires user answers failed): §5.2 `human_request` event data adds optional `questions[]` (individual question entries), §3 `human_request_resolve` adds optional `answers` (answers per question), §7.1.2 / §7.1.3 supplement the normalization and response format for multiple questions in zcode (`content.answers` mapped according to question text); protocol version remains unchanged (only keys added, no keys deleted, old consumers will fall back to a single-question presentation as usual).
 
-> 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
-> 通知再启用版本升级（`protocol` 字段届时递增）。
+2026-11-05 supplemental conclusions based on actual testing of zcode sub-agent ownership: §5.1 envelope `subagent` field and §5.3 guarantee that Section 9 indicates the source of the zcode channel (tool.updated payload `source="subagent"` / `agentId` signal lifecycle frame registration label, sub-agent text streams are not forwarded); protocol version remains unchanged.
 
+2026-11-05 Supplemental conclusions on the fix for the real issue of 'unable to reject a human request' (session cs_01m6nf733hj5h2gq44k23rfb73: zcode sent only one `Approve` option for ExitPlanMode, rejection path missing across the entire link): §3 `human_request_resolve` `action` adds value `decline`, §7.1.3 adds a rejection format table, §7.1.6 adds 'decline not recorded for reuse'; protocol version remains unchanged.2026-11-04 Added fixes based on the 2026-11-04 long turn staging overflow real fault (session cs_01m6h09qgykqemk65a77amfmvk turn accumulated 9999 frame reach limit abandoned): §3 Added 'ack' write confirmation command, 'attach_ack' added optional key 'last_event_id', §6 expanded from three mechanisms to four mechanisms (write acknowledgment, minimum disconnection overlap resend replacing full staging overall repost), protocol version unchanged; 2026-10-21 Added according to P0 test conclusion §7.1 (set of trigger methods for each provider's manual request, payload normalization and response patterns, dedicated error codes for response agents); On the same day, added §3 command table ('human_request_resolve') and §5.2 event table ('human_request', removed 'permission_request' placeholder entry) according to P1, with the protocol version unchanged; On the same day, corrected §7.1 according to the OpenCode query question investigation conclusion §7.1 (changed OpenCode's query method to 'elicitation/create' and added version number to OpenCode's conclusion), protocol version unchanged; 2026-10-22 corrected according to real machine retest conclusion §7.1 (Zcode authorization class changed to real machine trigger with specified trigger conditions; OpenCode v2.1.2 question class error code response with test conclusion), protocol version unchanged; 2026-10-22 Added according to kimi 2.1.1 retest conclusion: 'human_request' event added 'tool_call_id' field (§5.2), added §7.1.6 (deduplication and decision reuse when the same underlying request is repeatedly reported), §7.1.1 and §7.1.2 added two question paths and form differences in kimi, with the protocol version unchanged; 2026-10-22 Alignment of §7.1.6 with design decision D-6 according to review comments (duplicate key syntax and rule numbering are consistent, D-6 number and decision record source are added), protocol version unchanged;2026-10-26 According to the conclusions from real-device testing of turn usage, add keys to §5.2 `turn_finished.usage` (`input_tokens` / `output_tokens` are optional keys, only add, do not delete, backward compatible), protocol version remains unchanged; 2026-11-03 Supplement according to the implementation conclusions of Issue #51: §7.1.6 add a text replacement key for requests without `tool_call_id` to avoid duplicates (after zcode is rejected, retrying the same question will not be asked a second time), the envelope `subagent` field of `human_request` events can include sub-agent affiliation (only included if the signal can be translated, otherwise genuinely null), protocol version remains unchanged |
+| Authority | This document is the sole authoritative specification for baton ↔ server interactions; in case of conflict with design documents, the code in this document shall prevail |
+| Last Updated | Revised on 2026-11-15 (Issue #237 Tool Frame Synchronization Suppression: Exception completion for §7.1.1 — Tool frames for ExitPlanMode are also not reported. Once approval is automatically declined by `--decline-mode-switch`, that call will never have a terminal frame again; prior `tool_call` events are reported as usual, appearing as a call that is permanently pending and whose plan is not visible on the client side (instances cs_01m7dvmn9aa73dr868vd3sqy6d and cs_01m7d8erpw4kke8snh9qg17bvx). The normalizer ignores all frames for that call by call ID (the first frame is registered when the title matches, including update frames without titles): `tool_call` events are not generated, and `turn_finished.open_tool_calls` does not include them; suppression is unrelated to the switch (`=false` manual approvals still report `human_request` normally, while tool frames are still suppressed — this request is a fixed text blind approval that does not include a plan). Protocol remains version 1; only behavior description is changed, not the key format). Revised on 2026-11-14 (Issue #220 ACP Mode Switch Approval Auto-Decline: The §7.1.1 exception is expanded from just zcode to ACP — Kimi's ExitPlanMode goes through `session/request_permission`, identified by exact matching with `toolCall.title` (tested on real device Kimi 2.4.x), rejection follows ACP specification cancellation; the effective range of `--decline-mode-switch` is changed to zcode and ACP, with §7.1.5 probe notes synchronized. Protocol remains version 1; only behavior description is changed, not the key format). Revised on 2026-11-11 (Issue #120 Continuation Backfill: Step 2 of §7.1.7 is changed from 'wait for the first ACP round to naturally finish' to 'once baton registers continuation text, immediately internally cancel current round' — the model no longer continues subsequent tasks carrying intermediate conclusions of 'user did not respond' (instance cs_01m749m2w75560h0bceaxantpc: during the 3 minutes of waiting for natural completion, the model might run off-track based on assumptions, and if the user cancels, the continuation text is simultaneously voided);"Failure and Cancellation" supplements the distinction between internal cancellation and user cancellation—internal cancellation continues to inject continuation text as usual, and user cancellation takes effect at any time and overrides internal cancellation. The protocol remains 1, only changing means not changing the key shape). 2026-11-10 Second revision (Issue #106 regression fix, on-site cs_01m70v2btm86z17pats6wwdjhy) :(1) §7.1.6 Restore **pending deduplication**—zcode reissues unanswered requestUserInput every 10 seconds after pressing 1/2/4/8 seconds (abandoning after 2 minutes of 17 entries after timeout). During the waiting period for same-key requests, pending, no repeated reporting, and decisions take effect together; (2) §7.1.6 / §7.1.5 Supplement **Close all when abandoning** — AskUserQuestion Close all questions when the final state reaches (previously only the earliest one was closed, 16 residual entries freeze the turn), closed event takes the first one; (3) **Decide to reuse and maintain deletion** (not falsified, keys cleared upon shared entry end). The protocol remains 1, only change behavior explanation, do not change key shape). 2026-11-10 (Issue #102 ask question link reworked, five revisions at once: (1) §3 'human_request_resolve' 'answers' changed from a question option text list to **question object array** '{choice, text}'—for each question option (multiple-choice question choice is a string array), the question is freely input, at least one item is given, baton is tolerant of the old pure string form; 'action=decline' semantics changed to 'User refuses to make choice, please continue with a recommended answer', baton synthesizes fixed text responses DECLINE_TEXT follows the answer delivery path, no longer using the provider's native rejection form; (2) §5.2 'human_request' 'questions[]' adds optional 'multiSelect' and 'option_details' (option descriptions), and single questions (zcode and ACP forms) also have exactly one item;(3) §7.1.2 Normalization table: zcode protocol prompts are no longer used as headers (first question header), kimi old reject_once option (Skip) filtering, opencode '_custom' no longer appended to "(other)" pseudo-options; (4) §7.1.3: Response forms for question-by-question {choice, text} (zcode multi-choice as array, ACP free-text '_custom' field, kimi full transition without fields), decline synthesized text responses, native rejection form downgraded to internal base components; (5) §7.1.6 Deduplication and Decision Reuse **Overall Deletion** (no trigger scenario appears, Issue #102 decision record), duplicate requests report as usual, 'tool_call_id' no longer participates in deduplication. The protocol remains 1: 'answers' element's morphological changes and decline semantic changes are carried according to revision records (baton and podium are jointly stored and issued, with no cross-version consumers). ). 2026-11-09 (Zcode mode switch approval automatic rejection: §3 'human_request_resolve' unchanged, no new commands, new events; Added §7.1.1 exception—When baton startup parameter '--decline-mode-switch' (enabled by default, only zcode active, ignored by other providers) hits the fixed prompt for ExitPlanMode ('Tool ExitPlanMode requires user interaction', tested on zcode 3.15.x / 3.17.x), before suspending it directly, directly press §7.1.3 to reject the form response ('{"action": "decline"}'), without generating request_id or reporting the 'human_request' event, listed as an exception alongside OpenCode's "automatic release of inquiry authorization"; Trajectory is the baton log 'notice' event (§5.2 existing type); AskUserQuestion Genuine questions and authorization types are not hit and reported as usual; '=false' restores manual approval; §7.1.5 Still effective under the probe supplement.The protocol remains 1, only adding actions for clarification without changing key forms). 2026-11-08 (Issue #71 ACP multiple-question form: §7.1.2 The kimi/opencode form normalization changed from taking only the first question to retaining all questions, reporting multiple questions using the existing `questions[]`; §7.1.3 Supplementary answers are written back according to the original field names `q0`, `q1`, etc., rejected with `-32602` if the number of answers does not match or if options span across questions; the overall free text for multiple-question forms now follows §7.1.7 continuation, no longer only filling the first question. The protocol remains 1, keeping the existing key forms). 2026-11-08 (Issue #69 Free text response: 1 §3 `human_request_resolve` with `action=answer` adds free text format—`choice` empty, `text` required non-empty, only question types allowed (authorization type requires dual-level validation to reject); 2 §7.1.3 Adds routing table—zcode single-question and opencode forms with `_custom` go directly (the latter requires no server pre-selection of free text option), two kimi question paths continue, authorization type rejected with `-32602`; free text will not be reused in §7.1.6; 3 Adds §7.1.7 "Continuation for free text response"—Rejected responses → not reported at the turn boundary → role=user reports original text → same connection resend prompt → merge into one `turn_finished` (token usage summed per turn, used/size/cost from last turn), including retry protection (automatically rejecting more than 2 times within the window, not reported) and failure/cancel semantics; 4 §5.2 `turn_finished` supplements multiple ACP turn merge instructions, `message_chunk` adds optional key `human_input` and supplements role=user continuation points (server determines origin=human from this, echo prompt origin=agent, contract unchanged). Protocol remains 1, only keys added, none deleted).2026-11-07 (Issue #66 Manual Question Waiting Semantics): (1) §5.2 Added 'human_request_closed' event (request_id / reason=agent_self_resolved) — Agent has built-in timer for reverse request questions, automatically answers when needed, and continues execution (mid-round form, §7.1.5 Added corresponding recognition and reporting rules), baton closes pending requests and reports this event, server removes wait, interface shows "Agent has resumed on its own," late submissions reject with 409; (2) §7.1.1 zcode Line Adds Run Preference Toggle — The built-in 300-second timer for questions in zcode 3.17.x is controlled by the CLI request from the client with the run preference key 'askUserQuestionAutoResolutionEnabled' (default true). Baton explicitly returns false for verified versions and closes the timer; unverified versions do not have this key (response to schema strictness mode). The protocol remains 1, only adding events without changing existing key shapes). 2026-11-06 (kimi placeholder title filter: §5.2 'session_title' ACP 'session_info_update' path no longer translates kimi as is—push is first reviewed by local state.json (providers/kimi_title.py same implementation, called by acp/normalizer), only generated/custom is allowed, and placeholders and unread state are skipped. Motivation: When creating a Kimi session, the full prompt is written as replaceable and pushed immediately. Events with source=null will bypass server's first_input/default placeholder ignored, and the entire prompt should be overwritten with 50 characters truncated by the derived title (verified on 2026-11-06). Protocol remains 1, only behavior is changed, no key shape changed).2026-11-06 (Token Five-Category Mutually Exclusive Caliber: §5.2 `turn_finished.usage` adds optional keys `cache_write_tokens` / `reasoning_output_tokens`, five categories are mutually exclusive (total = input + output + cache_read + cache_write + reasoning_output, consistent with the local snapshot v1 of kimi-builders/usage) — zcode's `outputTokens` is measured to include `reasoningTokens`, subtract them before reporting; `cacheWriteTokens` maps into the key on the same day; opencode's `thoughtTokens` and `outputTokens` do not overlap, directly mapped; kimi local telemetry `input_tokens` changed to pure `inputOther`, `inputCacheCreation` separately outputs `cache_write_tokens`. Protocol remains 1, only adding keys, not deleting keys). 2026-11-06 (Token Caliber Unification: §5.2 `turn_finished.usage` adds optional key `cache_read_tokens`, and unifies `input_tokens` meaning as 'input excluding cache read' — zcode's `inputTokens` is measured to include `cacheReadTokens`, subtract before reporting; opencode maps the previously discarded `cachedReadTokens`; kimi local telemetry similarly supplements `inputCacheRead`. Protocol remains 1, only adding keys, not deleting keys). 2026-11-06 (Kimi title read-back fallback: §5.2 The generation point of `session_title` supplements kimi item 3 — resume/load connection reads back from local state.json (catalog `title_read="kimi-state"`, providers/kimi_title.py);Simultaneously verify and correct the ACP conclusion on a real device — the session_info_update push in kimi 2.4.1 exists but has no generation trigger point in headless mode, and session lock exclusivity prevents the push from being received. In opencode 2.1.2, it is only treated as a private compaction carrier (without a title). The protocol remains 1; only the description is changed, not the key shape. 2026-11-06 (dynamic update of session titles: §5.2 adds the `session_title` event (title / source / previous_title, not turn-level); two generation points — zcode `session.titleUpdated` push full translation (payload verified on device in zcode CLI 3.15.3 package schema: title / previousTitle / source:default|first_input|generated|custom / messageID?) and reporting the current value when resuming a connection from `session/read` (only sending generated / custom, as a fallback for titles generated asynchronously later than process exit); ACP `session_info_update` (UNSTABLE RFD, no capability gating) removed from the unmodeled ignore list, same event translation, opencode / kimi existing versions have not been tested to send it. The protocol remains 1, only adding events without deleting keys. 2026-11-05 (multiple issues human requests: §5.2 human_request adds optional questions[] (zcode retains each question when multiple questions are asked in one request, old single-question field still filled for legacy consumer fallback), §3 human_request_resolve adds optional answers (options per question, order consistent with questions), §7.1.2 zcode line and §7.1.3 add multi-question response format content.answers={original question: selected option}. The protocol remains 1, only adding keys without deleting keys).Zcode sub-agent ownership: §5.1 / §5.3 Specify the source of the zcode channel's envelope.subagent — the sub-agent toolframe (tool.updated, callId rewritten to 'tool_subagent__') with <agentId><childToolCallId>the 'source="subagent"' / 'agentId' signal merged by the translation layer into '_meta' (key 'zcode/child-agent'), ZcodePatch reads the label; Lifecycle frame (mapped to the generic session.updated) arrives first and registers the "agentId → label" (description → agentType → agentId prefix). The protocol remains 1, only specifying the new source of existing fields, with the key shape unchanged). Fixing the "Unable to reject manual requests" error: 'human_request_resolve' 'action' increment 'decline' (no answer, respond to agent according to §7.1.3 rejecting pattern table; zcode 'interaction/requestPermission' is not supported, '-32602' rejected); §7.1.6 Added 'decline does not register reuse'—after rejection, request the same text as the user again, to prevent ExitPlanMode from automatically rejecting revisions. Protocol remains 1, version rules unchanged). 2026-11-05 (Issue #63: kimi's input_tokens / output_tokens now replaced by local telemetry wire.jsonl incrementally (ACP channel not provided, 2.4.1 direct connection retest confirmed; usage_update Sent in both declaration forms, only used / size without cost keys). Key shape unchanged, only changed kimi data source explanation, §5.2 kimi entry updated as a whole. Protocol remains 1, version rules unchanged). 2026-11-04 (Write confirmation response implemented: §3 added 'ack' command, 'attach_ack' added optional key 'last_event_id', §6 expanded three mechanisms to four—write confirmation and disconnection minimal overlap resend replacing full staging and overall retransmission;Staging semantics changed from "All frames in this turn until end" to "Only retain unconfirmed frames." Protocol remains 1, only add keys, do not delete keys). 2026-11-03 (Issue #51 Phase E:§7.1.6 Added retry rules during pending periods—same-key requests repost the same issue while waiting for decision and no longer report repeatedly; two requests share the same pending pending, server only counts one query; Protocol remains 1). 2026-11-03 (Issue #51 Phase C:§7.1.6 Added text alternative key deduplication for text without 'tool_call_id' requests, 'human_request' event envelope 'subagent' can be attributed with sub-agent; Protocol remains 1). 2026-10-26 (T7 review end: §5.2 Key Shape Explanation adds a 'timing boundary' clause—'usage_update' arriving later than prompt response / turn final state event is not counted as 'turn_finished.usage', escalating behavior to protocol commitment). Protocol remains 1, version rules unchanged. 2026-10-26 (Based on turn usage test conclusions, add key to §5.2 'turn_finished.usage': key shape expanded to '{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?} ', only add keys, not delete keys, old consumers are unaffected; Data sources are verified as provider—ACP class uses 'session/prompt' to respond to usage's inputTokens / outputTokens, zcode takes 'turn.completed' for usage, kimi 2.1.1 does not provide input/output or cost (if keys are missing, used/size negotiated by session), exec mode is always null; Version-by-version test records are shown in providers.md). The protocol remains 1, with the version rules unchanged.2026-10-22 (Align §7.1.6 with design decision D-6 according to review comments: duplicate key writing and rule numbering are consistent — keys must all be written as '(session_id, tool_call_id)', hit rule three items must be written in the same way as the code, and D-6 numbers and decision record sources must be specified). The protocol remains 1, and the version rules remain unchanged. 2026-10-22 (Added according to kimi 2.1.1 retest conclusion: 'human_request' event added 'tool_call_id' field (§5.2), added §7.1.6 'handling when the same underlying request is repeatedly reported'—when kimi rejects and reverts to the old path, the same issue is reported only once and no longer asked to the user; §7.1.1 Added two query paths for Kimi (depending on client capability declarations), §7.1.2 Added differences in Kimi's form form (no free field, required non-null, field missing description, body text params.message). Protocol remains 1, version rules unchanged. On the same day, corrected according to real machine retest conclusions §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4: zcode authorization class 'interaction/requestPermission' changed from "source code inference" to "real machine triggered" (zcode 3.15.3, triggered when session execution mode 'build' / 'guarded', not triggered under 'yolo'), and corrected previous statement that headless auto-release scope was reversed; The OpenCode question class in v2.1.2 ends with a dedicated error code termination behavior to supplement the test conclusions; The multiple-choice form of form fields ('type' is 'array') is accurately recorded as pending supplementation. The protocol remains 1, and the version rules remain unchanged. 2026-10-21 (P1 review supplement: §7.1.5 added a clause stating "no internal timeout on baton side"—timeout and termination are handled by the server side, preventing P2/P3 implementers from mistakenly thinking baton will time itself; Also corrected terminology in test comments.On the same day, revise the troubleshooting conclusions for questions raised according to opencode §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4: Question-type requests from opencode should be routed to `elicitation/create`, and all opencode conclusions should include a version number. The protocol remains 1, and the versioning rules remain unchanged.) |
+> Version rules: During the v1 phase, compatibility is not considered at all, and fields can be added or removed as needed; in future large-scale releases, version upgrades will be enabled only after explicit user notification (the `protocol` field will increment at that time).
 ---
 
-## 1. 通道与进程模型
-
-- **每 turn 一个 baton 进程、一条 WebSocket 连接**：进程生命周期 = 连接生命周期；
-  turn id 不下发 baton——server 以进程 / 连接关联 turn。
-- baton 是 server 的内部子进程，不要求**用户**配置凭证（决策 12）；传输层由
-  server 注入的进程级令牌保护（见下节「传输层鉴权」）。
-- 两类通道：
-  - **WebSocket**（`ws(s)://{server}/ws/baton`，路径自 P6 冻结为正式契约）：
-    attach 握手、命令下行、事件上行，单通道全双工、天然保序；
-  - **HTTP**（server 既有 API）：binding 查询 / 写回（低频、请求响应）。
-- 单帧上限默认 16 MiB（两端可配），超限按协议错误处理。
-
-### 1.1 传输层鉴权（D16）
-
-podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经环境变量
-`BATON_AUTH_TOKEN` 注入子进程。baton 侧行为：
-
-- **WS 握手**：`/ws/baton` 握手请求携带 `Authorization: Bearer <token>` 标准头；
-  握手被 HTTP 403 拒绝（令牌缺失 / 错误）视为**终态**——不重试，进程以退出码 3
-  结束（与 attach 被拒同语义）；
-- **binding HTTP**：GET / PUT 同样携带 `Authorization: Bearer <token>`；被
-  401 / 403 拒绝时走既有失败路径——查询按 miss 继续 + `binding_query_failed`
-  error 事件，写回返回失败（`binding_write_failed`），均不阻断 turn
-  （server 可从 `session_started` 事件的 `agent_session_id` 冗余补记 binding）；
-- 令牌生命周期与 turn 绑定：断线重连为同一进程，同令牌继续有效；进程退出即作废
-  （server 侧崩溃重启后非终态 turn 全部置 incomplete，不存在持旧令牌回连的进程）；
-- 未配置 `BATON_AUTH_TOKEN`（如本地自建 mock server 调试）时不带头，行为与
-  历史版本一致。
-
-## 2. WS 帧
-
-一条 WS 消息 = 一帧 JSON，`frame` 字段区分三类：
-
-| frame | 方向 | 用途 |
+## 1. Channels and Process Model
+- **One baton process, one WebSocket connection per turn**: The process lifecycle equals the connection lifecycle; the turn ID is not issued to the baton — the server associates the turn with the process/connection.
+- The baton is an internal subprocess of the server, requiring **no user** credential configuration (Decision 12); the transport layer is protected by process-level tokens injected by the server (see the next section "Transport Layer Authentication").
+- Two types of channels:
+  - **WebSocket** (`ws(s)://{server}/ws/baton`, path frozen from P6 as the official contract): attach handshake, command downlink, event uplink, single-channel full-duplex, naturally ordered;
+  - **HTTP** (existing server API): binding query/write-back (low frequency, request-response).
+- Default single-frame limit is 16 MiB (configurable on both ends); exceeding the limit is treated as a protocol error.
+### 1.1 Transport Layer Authentication (D16)
+Podium generates a one-time random token (256-bit entropy) when `turn spawn baton` is pressed, and injects it into the subprocess via the environment variable `BATON_AUTH_TOKEN`. Behavior on the baton side:
+- **WS Handshake**: The `/ws/baton` handshake request carries the standard header `Authorization: Bearer <token>`; a handshake rejected with HTTP 403 (token missing/invalid) is considered a **terminal state**—no retry, the process exits with code 3 (semantically equivalent to attach being denied).
+- **Binding HTTP**: GET / PUT similarly carry `Authorization: Bearer <token>`; if rejected with 401 / 403, the existing failure path is followed—queries continue on miss, triggering `binding_query_failed` error events, writes return failure (`binding_write_failed`), neither blocking the turn (the server can redundantly record the binding from the `agent_session_id` in the `session_started` event).
+- Token lifecycle is bound to the turn: disconnections and reconnections within the same process keep the token valid; process exit invalidates the token (after a server crash restart, all non-terminal turns are set to incomplete, and there is no process reconnecting using an old token).
+- If `BATON_AUTH_TOKEN` is not configured (for example, local self-built mock server debugging), no header is sent, and the behavior is consistent with historical versions.
+## 2. WS Frame
+One WS message = one JSON frame, the `frame` field distinguishes three types:
+| frame | Direction | Purpose |
 | --- | --- | --- |
-| `attach` | baton → server | 连接握手：声明归属的 chat session 与 provider |
-| `command` | server → baton | 命令（attach_ack / prompt / cancel_turn） |
-| `event` | baton → server | 归一化事件上行 |
-
-### 2.1 attach（baton → server）
+| `attach` | baton → server | Connection handshake: declare the belonging chat session and provider |
+| `command` | server → baton | Command (attach_ack / prompt / cancel_turn) |
+| `event` | baton → server | Normalized event upload |
+### 2.1 attach(baton → server)
 
 ```json
 {
@@ -64,107 +45,77 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 }
 ```
 
-| 字段 | 说明 |
+| Field | Description |
 | --- | --- |
-| `protocol` | 恒 1；不匹配 → server 关闭连接（close code 1008），baton 以退出码 3 终止 |
-| `baton_instance` | 进程随机标识（`baton@<host>/<6 位 hex>`），**重连时携带同一标识**，server 据此把新连接映射回原 turn |
-| `baton_version` | baton 版本 |
-| `session_id` / `provider` | 来自启动参数 |
+| `protocol` | Always 1; if it doesn't match → server closes connection (close code 1008), baton terminates with exit code 3 |
+| `baton_instance` | Process random identifier (`baton@<host>/<6-digit hex>`), **carry the same identifier when reconnecting**, server uses this to map the new connection back to the original turn |
+| `baton_version` | baton version |
+| `session_id` / `provider` | From startup parameters |
+The response should be `command: attach_ack` (see 3.1). If the session does not exist / the version does not match → the server disconnects directly (1008), and baton terminates with exit code 3.
+### 2.2 event(baton → server)
 
-应答为 `command: attach_ack`（见 3.1）。session 不存在 / 版本不匹配 → server 直接
-断开（1008），baton 以退出码 3 终止。
-
-### 2.2 event（baton → server）
-
-见 §5 事件模型。`event_id` 全局唯一（ULID），是去重的唯一依据。
-
-## 3. 命令（server → baton）
-
-命令帧统一形态：`{"frame": "command", "cmd": <名称>, "cmd_id": <id|null>, …参数}`。
-
-| cmd | 参数 | 说明 |
+See §5 Event Model. `event_id` is globally unique (ULID) and is the sole basis for deduplication.
+## 3. Command (server → baton)
+Unified format for command frames: `{"frame": "command", "cmd": <name>, "cmd_id": <id|null>, ...parameters}`.
+| cmd | Parameters | Description |
 | --- | --- | --- |
-| `attach_ack` | `server_version`、`protocol`、`last_event_id`（可选） | attach 应答；`protocol` 不匹配即拒。`last_event_id` 是 server 对本 turn 已持久化的最大 event_id（重连且已有事件落库时携带，首连省略）：baton 据此先释放已确认的暂存帧，只补发该位置之后的帧；不带该键（旧 server）时 baton 退回整体重发 |
-| `ack` | `session_id`、`last_event_id`、`cmd_id` | 写确认应答（§6）：`last_event_id` 及之前的事件帧 server 已持久化保存，baton 收到即释放对应暂存帧。确认不携带即无应答语义，baton 无须回应。旧 baton 不认识该命令，会回 error（`unknown_command`，可恢复）——两端同装发布，该组合只出现在升级间隙 |
-| `prompt` | `session_id`、`prompt[]`（ContentBlock 列表）、`cmd_id` | 下发本 turn 的 prompt。**时机契约：server 收到 `session_started` 事件后下发**。每个连接只应收到一条；第二条视为协议违反 → error（`duplicate_prompt`） |
-| `cancel_turn` | `session_id`、`cmd_id` | 取消在途 turn（baton 转发 session/cancel 给 agent） |
-| `human_request_resolve` | `session_id`、`job_id`、`request_id`、`action`、`choice`、`text`、`answers`、`cmd_id` | 回答 agent 发起的人工请求（§7.1 的决定命令）。`action` 取 `terminate`（终止本轮）、`answer`（给出答案）或 `decline`（用户拒绝做选择——2026-11-10 语义修订，Issue #102：baton 把它**合成成固定文本应答**「用户拒绝做选择，请使用推荐答案」再走 answer 的翻译与送达路径（直达 / 接续），不再使用 provider 原生拒绝形态；拒绝语义由提问面板的 DECLINE 按钮承载，授权类仍靠选项里的 deny 项）。`action=answer` 时单问题请求用 `choice`（须属于该请求的 `options`）+ 可选 `text` 补充说明，或**自由文本应答**（`choice` 为空、`text` 必填非空——2026-11-08 增补，Issue #69：提问类请求放行，授权类请求不放行（授权的应答必须是选项，server 与 baton 双层校验）；送达方式由 baton 按请求形态分流（§7.1.3 直达 / §7.1.7 接续），server 不感知），多问题请求（事件的 `questions` 数量 ≥ 2）用 `answers`（**逐问对象数组**，2026-11-10 修订，Issue #102：每问 `{"choice": "<该问选项>", "text": "<该问自由输入或补充>"}`，顺序与 `questions` 一致，每问 `choice` 与 `text` 至少给一项——多选问题的 `choice` 是字符串数组；baton 宽容解析旧纯字符串形态为只选该项；不支持整体 `text`）；`action=decline` 时 `choice` / `text` / `answers` 恒空 |
-
-`human_request_resolve` 的字段说明：
-
-| 字段 | 说明 |
+| `attach_ack` | `server_version`, `protocol`, `last_event_id` (optional) | attach acknowledgment; if `protocol` does not match, it is rejected. `last_event_id` is the maximum event_id that the server has persisted for this turn (provided during reconnection if events are already stored; omitted on first connection): baton uses this to first release confirmed temporary frames and only retransmit frames after this position; if this key is absent (old server), baton returns all frames for retransmission |
+| `ack` | `session_id`, `last_event_id`, `cmd_id` | write acknowledgment (Section 6): events up to and including `last_event_id` have been persisted by the server; upon receipt, baton releases the corresponding temporary frames. If acknowledgment is not included, it implies no response, and baton does not need to reply. Old baton that doesn’t recognize this command will return an error (`unknown_command`, recoverable) — when both sides run the same release, this combination only appears during an upgrade gap |
+| `prompt` | `session_id`, `prompt[]` (list of ContentBlocks), `cmd_id` | send the prompt for this turn. **Timing contract: issued by the server after receiving the `session_started` event**. Each connection should only receive one; the second is considered a protocol violation → error (`duplicate_prompt`) |
+| `cancel_turn` | `session_id`, `cmd_id` | cancel an in-progress turn (baton forwards session/cancel to agent) |
+| `human_request_resolve` | `session_id`, `job_id`, `request_id`, `action`, `choice`, `text`, `answers`, `cmd_id` | Respond to manual requests initiated by the agent (decision command in §7.1). 'action' takes 'terminate' (terminate the current round), 'answer' (provide an answer), or 'decline' (user refuses to make a choice—2026-11-10 semantic revision, Issue #102: baton synthesizes it into a fixed text response** "User refuses to choose, please use a recommended answer" before following the translation and delivery path (direct/continuous), no longer using the provider's native denial form; The rejection semantics are carried by the DECLINE button in the question panel, and authorization classes still rely on the deny option in the options). When 'action=answer', single question requests use 'choice' (must be part of the request's 'options'), optionally 'text' for supplementary explanation, or **free text response** ('choice' is empty, 'text' must be filled in—added on 2026-11-08, Issue #69: Permission requests are allowed, authorization requests are not allowed (authorized responses must be options, server and baton double-layer validation); Delivery is handled by baton by request form (§7.1.3 direct / §7.1.7 continuous), server not sensing), multi-question requests (number of 'questions' in events ≥ 2) using 'answers' (**Question by Object Array**, revised 2026-11-10, Issue #102: Each question '{"choice": ""<This question option>, "text": "<This question allows free input or supplementation>}', the order matches 'questions', each question must have at least one 'choice' or 'text' — for multiple-choice questions, the 'choice' is a string array; baton's tolerance parses the old pure string form to select only this item; does not support the entire 'text'); When 'action=decline' is used, 'choice' / 'text' / 'answers' is always empty |
+Description of the `human_request_resolve` field:
+| Field | Description |
 | --- | --- |
-| `request_id` | 对应挂起请求的标识（`human_request` 事件的 `data.request_id`）。串行引擎下同一时刻至多一个等待请求，但显式关联保证命令指回正确的请求，也为 agent 先后发起多个请求留出余地 |
-| `action` | `terminate`：baton 以专用错误码 `-32001` 应答 agent（§7.1.4），agent 收尾；`answer`：baton 把 `choice` / `text` 翻译回该 provider 反向请求的应答格式（§7.1.3），agent 继续执行；`decline`：baton 按该方法的拒绝形态应答（§7.1.3 的拒绝形态行），agent 收到拒绝后按自己的路径继续（如 zcode 的 ExitPlanMode 只发一个 Approve 选项时，拒绝计划走这条通路）。zcode `interaction/requestPermission` 没有拒绝形态，`decline` 以 `-32602` 回绝（该方法的选项自带 deny 项，拒绝靠 `answer` 选中 deny 项） |
-| `choice` | 选中的选项文字（须属于该请求的 `options`）。ACP 授权类的应答格式只支持选项选择，`text` 送不到 agent；ACP 表单形态（`elicitation/create`）选了自由填写字段时 `text` 是自由文本；zcode 提问类的应答格式支持自由文本，`text` 会一并送达 |
-| `text` | 补充说明，可选。**表单形态（`elicitation/create`）里它是自由填写的内容**：选了自由填写字段（`<字段名>_custom`）时必填，否则 baton 以参数非法回绝 |
-| `session_id` | 与连接不符 → error（`session_mismatch`），不执行 |
-| `job_id` | **baton 不感知**：baton 的启动参数与 attach 帧都不带 job_id，该字段只对 server 内部路由与日志关联有用，baton 忽略即可 |
-| `cmd_id` | 命令级失败（找不到对应的挂起请求）时回填 |
-
-约束与失败约定：
-
-- `prompt[]` 是非空对象数组，只允许 `{"type":"text"}` 与
-  `{"type":"resource_link"}` 两类块。块类型由写入入口调用
-  `baton.protocol.prompt.validate_prompt_blocks` 检查：Podium 在发布、追加或
-  入队时拒绝非法输入，probe 构造本地输入时使用同一函数。非对象元素和非法
-  type（包括数组、对象）同样被拒绝；不会过滤元素或改写用户数据。块内字段
-  延续原有可选规则，resource_link.name 仍可省略。
-- baton run 消费生产方已接受的块，不维护第二份类型白名单。接收命令时仍检查
-  session、状态与必要字段；prompt 缺失、不是数组或为空时返回 `bad_params`
-  并继续等待。重复 prompt、身份不符及帧解码错误继续遵守原有命令协议。
-- text 块允许包含 `/技能名` 分词（musical 输入框 `/` 技能选择的产物，用户的
-  原始输入，可出现在任意分词位置）：baton 收到后对首个 text 块内**所有命中**
-  技能清单的分词做成员校验并按 provider 翻译（zcode 逐个改写为 `$技能名`，
-  其余 provider 原样透传；非技能名一律透传）。翻译只影响发给 agent 的调用
-  内容，不回写事件与存储——`user_input` 等事件与 podium 落库内容始终是
-  server 下发的原文。实现见 `skill_token.py`，provider 对照表见
-  providers.md「技能分词处理」。
-- `prompt.session_id` 与连接不符 → error（`session_mismatch`），继续等待。
-- 未知命令 → error（`unknown_command`）。命令级失败的 error 事件**必须回填
-  `cmd_id`**；`data.recoverable` 标注可否重试（duplicate_prompt 固定 false）。
-- 稳定错误码集合：`unknown_command` / `bad_params` / `session_mismatch` /
-  `duplicate_prompt`。
-- `human_request_resolve` 找不到对应的挂起请求（迟到的决定）→ error
-  （`bad_params`，可重试），不影响 turn——幂等回绝。
-- 等价取消手段：server 直接向 baton 进程发 SIGTERM → baton 优雅取消
-  （turn_finished(cancelled)，退出码 0）。取消在**全部阶段**生效：run_turn 之前
-  的建立阶段（binding 交换 / 打开会话 / 等待 prompt）由护栏竞争取消标记
-  （Issue #229），cancel_turn / SIGTERM 即刻打断并以 turn_finished(cancelled)
-  尽力直发收场（退出码 0）。
-
-## 4. binding HTTP 契约
-
-键 = `(chat_session_id, provider, conversation)`（对话槽位三元组，2026-10-17
-C2 增补），值 = `agent_session_id`，由 server 持久化。
-
-| 语义 | 形式 | 应答 |
+| `request_id` | Identifier corresponding to the pending request (the `data.request_id` of the `human_request` event). Under a serial engine, at most one pending request exists at a time, but explicit association ensures that commands correctly reference the request and allows the agent to initiate multiple requests sequentially. |
+| `action` | `terminate`: baton responds to the agent with the dedicated error code `-32001` (§7.1.4), agent performs cleanup; `answer`: baton translates `choice` / `text` back into the response format of the provider's reverse request (§7.1.3), agent continues execution; `decline`: baton responds in the form of refusal for this method (§7.1.3 refusal row), agent continues along its own path after receiving the decline (e.g., when zcode's ExitPlanMode sends only one Approve option, declining follows this path). zcode `interaction/requestPermission` has no refusal form; `decline` rejects with `-32602` (options of this method include a deny item, refusal uses `answer` to select the deny item). |
+| `choice` | The text of the selected option (must belong to the `options` of the request). Authorization-type responses in ACP only support option selection; `text` is not sent to the agent. In ACP form type (`elicitation/create`), if a free-text field is selected, `text` contains the free text. Response formats for zcode question types support free text, and `text` is sent along. |
+| `text` | Additional explanation, optional. **In form type (`elicitation/create`) it is the content filled freely**: must be filled if a free-text field (`<field_name>_custom`) is selected; otherwise baton rejects with parameter invalid. |
+| `session_id` | If it does not match the connection → error (`session_mismatch`), not executed |
+| `job_id` | **Baton unaware**: The startup parameters of baton and attach frames do not carry job_id. This field is only useful for internal routing and log correlation within the server; baton can ignore it |
+| `cmd_id` | Filled in upon command-level failure (when the corresponding pending request cannot be found) |
+Constraints and Failure Agreements:
+- 'prompt[]' is a non-empty array of objects, only allowing '{"type":"text"}' and '{"type":"resource_link"}' Two types of blocks. Block types are called by the write entry
+  'baton.protocol.prompt.validate_prompt_blocks' check: Podium is in publish, append, or
+  Reject illegal input when joining the team; use the same function when constructing local input with probe. Non-object elements and illegal
+  type (including arrays and objects) is also rejected; Elements are not filtered or user data is rewritten. Fields within blocks
+  Continuing the original optional rules, resource_link.name can still be omitted.
+- baton run consumes blocks accepted by the producer and does not maintain a second type whitelist. Still check when receiving commands
+  session, status, and required fields; Prompt returns 'bad_params' when missing, not an array, or empty
+  And continue to wait. Repeated prompts, identity mismatches, and frame decoding errors continue to follow the original command protocol.
+- The text block allows the inclusion of the '/skillname' participle (musical input box '/' is a product of the skill selection, user's).
+  Original input, can appear at any participle position): baton receives **all hits** in the first text block
+  Perform member validation of the skill list segmentation and translate by provider (zcode rewrites each item one by one to '$SkillName',
+  All other providers are transmitted as-is; Non-skill names are all transmitted through). Translation only affects calls sent to agents
+  Content, do not write back events and storage—events like 'user_input' and Podium warehouse content are always the same
+  Original text issued by server. Implementation see 'skill_token.py', provider reference table as shown
+  providers.md "Skill Word Processing."
+- 'prompt.session_id' does not match the connection → error('session_mismatch'), continue waiting.
+- Unknown command → error('unknown_command'). Command level failure error events** must be backfilled
+`cmd_id`**; `data.recoverable` indicates whether a retry is allowed (duplicate_prompt is always false).
+- Stable error code set: `unknown_command` / `bad_params` / `session_mismatch` / `duplicate_prompt`.
+- `human_request_resolve` cannot find the corresponding pending request (late decision) → error (`bad_params`, retryable), does not affect the turn—idempotent rejection.
+- Equivalent cancellation method: server directly sends SIGTERM to the baton process → baton gracefully cancels (turn_finished(cancelled), exit code 0). Cancellation takes effect in **all stages**: the setup phase before run_turn (binding exchange / opening session / waiting for prompt) is marked for cancellation by the guard competition (Issue #229), cancel_turn / SIGTERM immediately interrupts and finishes as turn_finished(cancelled) as best as possible (exit code 0).
+## 4. binding HTTP contract
+Key = `(chat_session_id, provider, conversation)` (conversation slot triple, supplemented on 2026-10-17 C2), value = `agent_session_id`, persisted by the server.
+| Semantic | Method | Response |
 | --- | --- | --- |
-| 查询（主槽） | `GET {server}/sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id": …}` / 404 查无 |
-| 写回（主槽） | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
-| 查询（槽位） | `GET {server}/sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 200 / 404 同上 |
-| 写回（槽位） | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
-
-- **主槽 main**：既有无槽位路径冻结不动，等价 `conversation = "main"`；
-- **槽位命名**：与编排步骤名同规则（`^[a-z][a-z0-9_]{0,31}$`），`main` 为主槽；
-- **兼容性（双向）**：`--conversation` 是可选参数——旧版 server（无槽位路径）
-  + 新版 baton：缺省不传参 → baton 只走旧路径，完全兼容；新版 server
-  + 旧版 baton：旧版无该参数、只走旧路径，同样兼容（podium 侧仅编排槽位
-  才传参，主槽恒不传）。
-
-baton 侧行为（§2.3）：
-
-- 启动序列在 attach 成功后查询：命中 → 按能力 resume（首选）/ load（吞 replay）；
-  查无 → new；
-- **new 成功后写回**；写回失败按短退避重试（默认 3 次），仍失败则继续本 turn 并
-  上报 error（`binding_write_failed`，`recoverable=true`）——server 可从
-  `session_started` 事件的 `agent_session_id` 自行补记（双通道互为冗余）；
-- 查询失败（网络类错误重试后仍失败）按 miss 继续并上报
-  `binding_query_failed`（`recoverable=true`）；
-- **exec 模式**：查询照走但恒按 miss 处理，不执行写回（无 provider 会话 id）。
-
-## 5. 事件模型（envelope + 类型）
-
+| Query (main slot) | `GET {server}/sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id": ...}` / 404 Not Found |
+| Writeback (main slot) | `PUT` same path, body `{"agent_session_id": ...}` | 204 |
+| Query (slot) | `GET {server}/sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 200 / 404 same as above |
+| Writeback (slot) | `PUT` same path, body `{"agent_session_id": ...}` | 204 |
+- **Main slot main**: Existing non-slot paths are frozen and unchangeable, equivalent to `conversation = "main"`;
+- **Slot naming**: Follows the same rules as orchestration step names (`^[a-z][a-z0-9_]{0,31}$`), `main` is the main slot;
+- **Compatibility (bidirectional)**: `--conversation` is an optional parameter — older servers (without slot paths)
+    New baton: if the parameter is not passed by default → baton only follows the old path, fully compatible; new server
+    Old baton: the old version does not have this parameter and only follows the old path, also compatible (on the podium side, parameters are only passed for orchestrated slots, the main slot is never passed).
+baton lateral behavior (§2.3):
+- After the startup sequence, query upon successful attach: hit → resume (preferred) / load (swallow replay) according to capability;
+  miss → new;
+- **After new succeeds, write back**; if writing back fails, retry with short backoff (default 3 times), if it still fails, continue this turn and report error (`binding_write_failed`, `recoverable=true`) — the server can retroactively record from the `agent_session_id` in the `session_started` event (dual channels are redundant to each other);
+- If the query fails (still fails after retrying network errors), continue as miss and report `binding_query_failed` (`recoverable=true`);
+- **exec mode**: the query proceeds as usual but is always treated as miss, without executing write back (no provider session id).
+## 5. Event Model (envelope type)
 ### 5.1 envelope
 
 ```json
@@ -184,762 +135,404 @@ baton 侧行为（§2.3）：
 }
 ```
 
-| 字段 | 说明 |
+| Field | Description |
 | --- | --- |
-| `event_id` | 标准 ULID（26 字符 Crockford Base32），进程内单调递增；**去重唯一依据** |
-| `ts` | ISO 8601 UTC，毫秒精度 |
-| `baton_instance` | 同 attach；重连复用；排障与归属用 |
-| `session_id` | chat session id（启动参数），恒有值；事件不带 `turn_id` / `job_id`，server 根据已经绑定的执行连接补充这两个范围标识 |
-| `agent_session_id` | provider 侧 sessionId；exec 模式恒为空串 |
-| `subagent` | 可选；子 agent 标识（来源按通道：ACP 类从私有 `_meta` 翻译；zcode 从事件载荷的 `source="subagent"` / `agentId` 归并，见 §5.3 归属来源），缺省 null = 主 agent |
-| `cmd_id` | 事件由某命令引发时回填（命令级失败必填） |
-| `data` | 各事件类型的具体内容 |
-
-### 5.2 事件类型（全量清单）
-
-| event | data 要点 | 阶段 |
+| `event_id` | Standard ULID (26-character Crockford Base32), monotonically increasing within the process; **the sole basis for deduplication and uniqueness** |
+| `ts` | ISO 8601 UTC, millisecond precision |
+| `baton_instance` | Same as attach; reused on reconnect; used for troubleshooting and ownership |
+| `session_id` | Chat session id (startup parameter), always has a value; if the event does not carry `turn_id` / `job_id`, the server supplements these two scope identifiers based on the already bound execution connection |
+| `agent_session_id` | SessionId on the provider side; always an empty string in exec mode |
+| `subagent` | Optional; sub-agent identifier (origin according to channel: ACP-type translated from private `_meta`; zcode merged from event payload `source="subagent"` / `agentId`, see §5.3 for source attribution), default null = main agent |
+| `cmd_id` | Filled in when an event is triggered by a command (mandatory for command-level failures) |
+| `data` | Specific content of each event type |
+### 5.2 Event Types (Complete List)
+| event | data key points | stage |
 | --- | --- | --- |
-| `session_started` | `agent_session_id`、`fidelity`（full/partial/degraded）、`capabilities`、`resumed`（new/resume/load） | P1 |
-| `turn_started` | `prompt_summary`（首段文本截断）、`block_count` | P1 |
-| `message_chunk` | `message_id`、`role`（user/assistant/reasoning）、`block_index`、`content`（MCP ContentBlock 原样透传）、`synthetic_message_id`、可选 `human_input`（2026-11-08 增补：仅 baton 合成的 §7.1.7 接续原文携带 true）。空文本块（空串 / 仅空格与制表符、无换行）在归一化层跳过不上报：kimi 在正文与思考之间大量插入这类空 think 块，照单全收会把一次回复切成碎片消息（2026-11-06 真机实证）。`role=user` 的产生点除个别 agent 的 prompt 回显外，另有 baton 合成的接续原文（§7.1.7 步骤 3：自由文本应答的接续文本以单 text 块上报，`message_id` 为 baton 合成 ID，携可选键 `human_input: true` 与回显区分——server 据此把它标为 origin=human（人的字，与 declared 路径物化的人工文本同语义），未带该键的 user chunk 维持 origin=agent（回显抑制契约不变）） | P1 |
-| `message` | `message_id`、`role`、`content[]`、`synthetic_message_id`（message 模式聚合后上报；自带闭合语义） | P2 |
-| `message_end` | `message_id`（显式闭合）。**当前无产生点**：实现中流以同 message_id 的 chunk 连续上行自然闭合（§5.5）；保留类型定义供后续场景启用 | 当前无产生点 |
-| `tool_call` | `tool_call_id`、`title`、`name`、`kind`、`action`、`targets[]`、`status`（五态）、`background`、`content`、`locations[]`、`raw{rawInput,rawOutput}` | P1 |
-| `plan` | `entries[]`（content/priority/status） | P1 |
-| `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
-| `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
-| `session_title` | `title`、`source`（default/first_input/generated/custom；ACP 的 session_info_update 无此概念取 null）、`previous_title`（可空）。provider 侧会话标题更新，非 turn 级。产生点按 provider（2026-11-06 真机核实，详见 providers.md）：**zcode** ① turn 内 `session.titleUpdated` 推送全量翻译（载荷：title / previousTitle / source / messageID?；source=first_input 与 server 自己的截断派生重复，是否应用由 server 决定）② resume 建连时从 `session/read` 读现值补报（只发 generated / custom，防晚到的异步生成标题丢失）；**kimi** ③ resume / load 建连时从本地 state.json 读回（`title_read="kimi-state"`，只发 generated / custom——kimi 无头 ACP 模式没有标题生成触发点，标题只在两次 turn 之间被它的 TUI / 桌面端生成，会话锁独占使别的 kimi 实例的生成推送在本链路上收不到）；ACP 的 `session_info_update`（UNSTABLE RFD，`{title, updatedAt?}`，无能力门控）同译此事件——kimi 有实现（title 变化即推），其推送翻译前先按本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom——kimi 建会话时把完整 prompt 写为 replaceable 占位并即推（2026-11-06 真机实证，事件 source=null），原样翻译会绕过 server 对 first_input / default 的占位忽略、用整段 prompt 盖掉 50 字截断派生标题，占位与读不到 state 的跳过；opencode 只把它当 compaction 状态私有载体（不带 title，实际不产生本事件） | 2026-11-06 |
-| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`questions[]`（可选，逐问条目 `{header, question, options[]}`，2026-11-10 起逐问另带可选 `multiSelect`（true 时该问可多选，应答的 `choice` 是数组）与 `option_details[]`（`{label, description}` 选项说明，只含有说明的选项；Issue #102）——一次请求带多个问题时各问的选项不混在一起，客户端按组呈现、逐问应答；单问题请求 zcode 与 ACP 表单也带恰好 1 条（多问题的判定门槛是数量 ≥ 2），不带 `questions` 的消费方继续用 `title` / `description` / `options` 的单问题语义，多问题时它们是逐问拼接 / 铺平的退化形态，2026-11-05 增补）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null；仅作回指，不参与任何去重——去重已删除，见 §7.1.6）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答；等待决定期间同一底层请求重发时共用同一个挂起、不重复上报（§7.1.6 的未决去重，Issue #106 恢复）。子代理发起的请求在 envelope 的 `subagent` 字段带归属（决策 17；只有能从请求载荷翻译出该信号的通道才有值，其余如实 null） | P1 |
-| `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。被关闭的请求不产生任何登记（去重与决定复用已删除，§7.1.6；agent 自行作答后重新问出的请求照常重新上报） | 2026-11-07 |
-| `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，v2 键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮；五类 token 与数值型 `cost` 逐轮相加；`usage_schema_version` 保持 2；`used` / `size` 取末轮；`usage_status` / `usage_error` 按完整性重新生成；`duration_ms` 贯穿计算） | P1 |
-| `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
-| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_no_response` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
+| `session_started` | `agent_session_id`, `fidelity` (full/partial/degraded), `capabilities`, `resumed` (new/resume/load) | P1 |
+| `turn_started` | `prompt_summary` (truncated first paragraph of text), `block_count` | P1 |
+| `message_chunk` | `message_id`, `role` (user/assistant/reasoning), `block_index`, `content` (MCP ContentBlock passed through as-is), `synthetic_message_id`, optional `human_input` (added 2026-11-08: only true for §7.1.7 continuation text synthesized by baton). Empty text blocks (empty string / only spaces and tabs, no newline) are skipped at the normalization layer and not reported: kimi inserts many such empty think blocks between main text and reasoning, including all would fragment a single response into multiple messages (confirmed on actual device 2026-11-06). For `role=user`, besides a few agents’ prompt echoes, there are additionally baton-synthesized continuation texts (§7.1.7 step 3: continuation of free-text responses reported as a single text block, `message_id` is the baton synthesis ID, optionally carries key `human_input: true` to distinguish from echoes — the server marks it as origin=human (human words, semantically equivalent to manual text on declared path), user chunks without this key maintain origin=agent (echo suppression rules unchanged)) | P1 |
+| `message` | `message_id`, `role`, `content[]`, `synthetic_message_id` (reported after aggregation in message mode; carries inherent closing semantics) | P2 |
+| `message_end` | `message_id` (explicit closure). **Currently no generation point**: In the implementation, streams naturally close with consecutive chunks of the same message_id (§5.5); type definitions are retained for future scenarios | Currently no generation point |
+| `tool_call` | `tool_call_id`, `title`, `name`, `kind`, `action`, `targets[]`, `status` (five states), `background`, `content`, `locations[]`, `raw{rawInput, rawOutput}` | P1 |
+| `plan` | `entries[]` (content/priority/status) | P1 |
+| `usage` | `used`, `size`, `cost{amount, currency}` | P2 |
+| `notice` | `severity`, `title`, `description` (requires the client to declare notices capability, baton has declared) | P2 |
+| `session_title` | `title`, `source`(default/first_input/generated/custom; ACP session_info_update does not have this concept and takes null), 'previous_title' (can be null). Provider-side session title updated, not turn level. Generates a click on provider (verified on 2026-11-06, see providers.md) :**zcode** (1) Push full translation (payload: title / previousTitle / source / messageID?; source=first_input duplicates the server's own truncated derivation; whether to apply it is determined by the server) (2) When establishing a resume connection, read the present value from 'session/read' (only send generated / custom to prevent delayed asynchronous generation header loss); **kimi** (3) When establishing a resume/load connection, read back from the local state.json ('title_read="kimi-state"', only send generated / custom—kimi headless ACP mode has no header generation trigger; headers are only generated by its TUI/desktop between two turns, and session lock exclusivity prevents other kimi instance generation pushes from being received on this link);ACP's `session_info_update` (UNSTABLE RFD, `{title, updatedAt?}`, no capability gating) has the same translation event — Kimi has implemented it (push occurs whenever the title changes), and before pushing the translation, it first verifies against the local state.json (same implementation in providers/kimi_title.py, called by acp/normalizer), only allowing generated/custom entries — when Kimi creates a session, it writes the full prompt as a replaceable placeholder and pushes it immediately (confirmed on real device on 2026-11-06, event source=null), literal translation bypasses the server's placeholder ignore for first_input/default, replaces the 50-character truncated derived title with the entire prompt, skipping when placeholder or unreadable state; opencode only treats it as a private compaction state carrier (without a title, actually does not generate this event) | 2026-11-06 |
+| `human_request` | 'request_id' (unique identifier within the baton process), 'kind' (permission / question), 'title', 'description', 'options[]' (option text), 'questions[]' (optional, question-by-question entry '{header, question, options[]}', from 2026-11-10, each question will also include optional 'multiSelect' (if true, the question can be multiple, and the answer 'choice' is an array) and 'option_details[]' ('{label, description}' option description, only the description option is included; Issue #102) — When a single request contains multiple questions, the options for each question are not mixed; the client presents them in groups and answers each question; Single-question requests in zcode and ACP form also have exactly one item (the threshold for multi-question determination is ≥ 2). Consumers without 'questions' continue to use single-question semantics as 'title' / 'description' / 'options'. For multi-question requests, they are a degraded form of question-by-question concatenation/paving, added on 2026-11-05), 'tool_call_id' (underlying request identifier: ACP class requests carry values; zcode does not have this concept and takes null; only backpoints are used, no deduplication is involved—deduplication has been deleted, see §7.1.6). **Authorization and questioning unified** (distinguished by 'kind'). After baton receives, **always suspend** (do not respond to agents) and report until the server's 'human_request_resolve' command (§3) responds; During the waiting decision, the same underlying request is resent with the same pending and not repeated reporting (pending deduplication in §7.1.6, restored in Issue #106). Requests initiated by child agents are attributed in the envelope's 'subagent' field (decision 17; only channels that can translate the signal from the request payload have values; all others are null) | P1 |
+| `human_request_closed` | `request_id` (corresponding to the request identifier of the `human_request` event), `reason` (fixed as `agent_self_resolved`: the agent ended the request on its own before a decision was made). When the agent has a built-in timer for question-type reverse requests (mid-turn form, §7.1.5; for example, zcode 3.17.x's 300-second timer for `AskUserQuestion` — this form can be disabled via a runtime preference switch, see the zcode line in §7.1.1), if baton detects that the question tool call has reached a terminal state while the corresponding request is still pending → it closes the pending item and reports this event; the server then removes the waiting state (job returns to running state, broadcasting the job frame), the interface shows the request as “agent continued on its own,” and late submissions are rejected with 409. Closed requests do not produce any registration (deduplication and decision reuse have been deleted, §7.1.6; requests re-asked by the agent after answering on its own are reported normally) | 2026-11-07 |
+| `turn_finished` | `stop_reason` (end_turn/max_tokens/max_turn_requests/refusal/cancelled/error), `usage` (optional object, v2 key format explained in the table later), `duration_ms`, `open_tool_calls[]`. Only one `turn_finished` is reported per reporting cycle: the continuation of free-text responses (§7.1.7) may include multiple ACP prompt cycles within this cycle; intermediate turn boundaries are not reported, and the final turn is reported in aggregate (`stop_reason` takes the final turn; the five token types and numeric `cost` are summed across turns; `usage_schema_version` remains 2; `used` / `size` are from the final turn; `usage_status` / `usage_error` are regenerated for completeness; `duration_ms` is calculated across the entire period) | P1 |
+| `session_closed` | Reason. **Currently no generation point**: ‘Ending relies on process exit, exit code reconciliation’ model replaces explicit close events; type definition retained | Currently no generation point |
+| `error` | `code`, `message`, `recoverable` (command-level failure backfills `cmd_id`; also includes `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `startup_timeout` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_no_response` / `agent_error` / `exec_reported` / `thought_level_apply_failed`, etc.) | P1 |
+Supplementary explanation for the stable error code: `thought_level_apply_failed` (`recoverable=true`)——
+A fallback report when `--thought-level` fails to take effect, **sent before `session_started`** (invariant: all turn-level configurations for this turn have either taken effect or have been reported as downgraded by the time `session_started` occurs), does not block the turn.
+Four triggering scenarios: 1 the provider has not declared the thought_level option; 2 the tier value is not within the available range for the current session; 3 the agent responds with an error to `session/set_config_option`; 4 exec mode (no ACP session). The `message` contains the reason for the downgrade and the available range (comma-separated).
 
-稳定 error 码补充说明：`thought_level_apply_failed`（`recoverable=true`）——
-`--thought-level` 无法生效时的降级上报，**先于 `session_started` 上行**（不变量：
-session_started 时本 turn 全部 turn 级配置已生效或已降级上报），turn 不阻断。
-四种触发情形：① provider 未声明 thought_level 选项；② 档位值不在当次会话的
-可用值域中；③ agent 对 `session/set_config_option` 应答错误；④ exec 模式
-（无 ACP 会话）。`message` 含降级原因与可用值域（逗号分隔）。
-
-
-`agent_no_response`（Issue #278，`recoverable=false`）——无响应双计时到点：message 写明是首 token 超时（下发后 N 秒无任何 provider 活动）还是事件间隔超时（首个活动后 N 秒无后续活动）。计时值由 podium 随 spawn 参数下发（`--first-token-timeout` / `--event-gap-timeout`），baton 侧人工请求挂起期间暂停计时；到点按 error 终态收尾（退出码 4），podium 侧走既有 error 判定切换下一个 provider 候选。
-
-未建模的 ACP 变体（`config_option_update`、`compaction_*`、
-`available_commands_update`、`current_mode_update`）**永久安静忽略**（不报错、
-不产生事件），保证前向兼容。`session_info_update` 自 2026-11-06 起建模为
-`session_title` 事件（§5.2）。
-
-**`permission_request` 占位条目已移除**（2026-10-21，P1）：该条目自 P6 冻结以来
-没有任何产生点，现由 `human_request` 取代——授权与提问合用一个事件，靠 `kind`
-区分，客户端不必处理两种事件。
-
-**协议版本不变**：本次增补（新增 1 个事件 + 1 个命令 + 移除 1 个无产生点的占位
-条目）按库内增补处理，**不升版本号**（`protocol` 字段恒为 1）。依据是本文件
-开头的版本规则——v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由
-用户明确通知再启用版本升级。
-
-**`turn_finished.usage` v2 键形（2026-11-24）**：报告协议 envelope 的
-`protocol` 仍为 1；用量对象通过独立的 `usage_schema_version=2` 标记新口径。
-`usage` 仍是可空对象，exec 模式等没有 agent 用量来源的报告可以为 `null`。
-规范化的 v2 对象包含以下字段：
-
-| 字段 | 类型 | 含义 |
+`agent_no_response` (Issue #278, `recoverable=false`) — No response with dual timers reached: the message specifies whether it is a first-token timeout (no provider activity N seconds after dispatch) or an inter-event timeout (no subsequent activity N seconds after the first activity). The timer values are provided by Podium according to the spawn parameters (`--first-token-timeout` / `--event-gap-timeout`). Timing is paused while a manual request is pending on the baton side; when the timer is reached, it ends with an error final state (exit code 4), and Podium proceeds to switch to the next provider candidate based on the existing error handling logic.
+Unmodeled ACP variants (`config_option_update`, `compaction_*`, `available_commands_update`, `current_mode_update`) are **permanently silently ignored** (no errors, no events generated) to ensure forward compatibility. `session_info_update` is modeled as a `session_title` event (§5.2) starting from 2026-11-06.
+**`permission_request` placeholder entry removed** (2026-10-21, P1): Since this entry has had no triggers since P6 was frozen, it is now replaced by `human_request`—authorization and questioning share the same event, distinguished by `kind`, so clients do not need to handle two events.
+**Protocol version unchanged**: This supplement (adding 1 event, 1 command, and removing 1 placeholder entry with no source points) will be treated as an in-library supplement, **without incrementing the version number** (the `protocol` field remains 1). The basis is the version rule at the beginning of this document—during the v1 phase, compatibility is completely ignored, and fields can be added or removed as needed; in future large-scale releases, version upgrades will only be enabled after explicit notification to users.
+**`turn_finished.usage` v2 Key Format (2026-11-24)**: The `protocol` of the report envelope remains 1; the usage object is marked with the new standard via a separate `usage_schema_version=2`. `usage` is still a nullable object, and reports in exec mode or those without agent usage sources can be `null`. The normalized v2 object contains the following fields:
+| Field | Type | Meaning |
 | --- | --- | --- |
-| `usage_schema_version` | integer，必有且固定为 2 | 表示对象使用本节的五类互斥口径 |
-| `input_tokens` | nonnegative integer，按状态必有或缺省 | 不含缓存读取和缓存写入的输入 |
-| `output_tokens` | nonnegative integer，按状态必有或缺省 | 不含推理输出的输出 |
-| `cache_read_tokens` | nonnegative integer，按状态必有或缺省 | 缓存读取输入 |
-| `cache_write_tokens` | nonnegative integer，按状态必有或缺省 | 缓存写入输入 |
-| `reasoning_output_tokens` | nonnegative integer，按状态必有或缺省 | 推理输出 |
-| `total_tokens` | nonnegative integer 或 null，必有 | `complete` 时为五类之和；`partial` 在原生总量可信时保留该总量，否则为 null；`unavailable` 时为 null |
-| `usage_status` | `complete` / `partial` / `unavailable`，必有 | 五类完整、只有部分可信分项、没有可信分项 |
-| `usage_error` | string 或 null，必有 | `complete` 时为 null；其他状态见下方错误码 |
-| `used` / `size` / `cost` | 可选，沿用原定义 | 上下文状态或费用，不参与 `total_tokens` 求和 |
-
-五类 token 互不重叠。`complete` 必须带齐五类，并满足唯一的完整分项公式：
-`total_tokens = input_tokens + output_tokens + cache_read_tokens +
-cache_write_tokens + reasoning_output_tokens`。`partial` 至少带一个可信分项；原生
-总量可以独立确定时，`total_tokens` 保留该非负整数，但不能从不完整分项重新求和，
-原生总量也无法确定时才写 null。`unavailable` 不带任何 token 分项，
-`total_tokens` 必须为 null。缺省不等于 0，只有 provider 契约确定该类不支持或
-明确报告 0 时才能写 0。`usage_error` 的稳定值为：
-
-- `missing_usage`：没有收到用量；
-- `inconsistent_usage`：字段缺失、类型错误或分项关系与原生总量冲突；
-- `missing_baseline`：累计快照缺少可归属到当前 turn 的起点；
-- `counter_reset`：累计计数比此前快照小。
-
-用量校验只在规范化结果的写入入口执行。非法上游用量不改变任务的成功、失败或
-`stop_reason`；写入的用量对象标记为 `usage_status=unavailable`，使用对应的
-`usage_error`，不带 token 分项，且 `total_tokens=null`。原生用量继续保留在既有
-事件记录中供排查。负值不得截成 0，也不得改写为 `partial` 或 `complete`。统计读取
-只使用已经写入的状态，不再次校验或修改用量。
-
-数据来源按 provider 实测接入（逐版本结论见 `providers.md`「实测记录：turn
-用量上报」）：
-
-- **Codex**：`thread/tokenUsage/updated.tokenUsage.total` 是 thread 累计快照，
-  `inputTokens` 包含 `cachedInputTokens` 和 `cacheWriteInputTokens`，
-  `outputTokens` 包含 `reasoningOutputTokens`。当前 turn 的原生用量等于最新完整
-  `total` 减 turn 起点，再转换为 `input_tokens = inputTokens −
-  cachedInputTokens − cacheWriteInputTokens`、`output_tokens = outputTokens −
-  reasoningOutputTokens`，三个细分字段直接映射。不得逐条累加 `last`；重复快照
-  不增加用量。新 thread 的起点为全 0；恢复 thread 时只接受匹配 thread ID、
-  位于 `thread/resume` 之后且 `turn/start` 之前的完整 `total` 作为起点。若该起点
-  不存在，只能用首条明确属于当前原生 turn 的 `total − last` 建立起点；无 turn
-  归属时标记 `missing_baseline`。累计字段减少标记 `counter_reset`，字段不完整或
-  分项关系不成立标记 `inconsistent_usage`。只有完整 `last` 而没有 `total` 时可写
-  `partial`，不能据此生成本 turn 总量。人工接续产生多次原生 turn 时，各轮 v2
-  分项显式相加，版本号和状态字段不参加求和；
-
-- **ACP 类**（opencode v2.1.2 实测）：`input_tokens` / `output_tokens` /
-  `cache_read_tokens` 取 `session/prompt` 应答的 `usage.inputTokens` /
-  `usage.outputTokens` / `usage.cachedReadTokens`（opencode 的 inputTokens
-  原生不含 cachedReadTokens，与统一口径一致）；`reasoning_output_tokens`
-  取应答的 `usage.thoughtTokens`——它与 outputTokens 不相交（实测样本
-  7132+16+21+1024=8193=totalTokens，四个加数互不重叠），直接映射；
-  应答无缓存写入字段，`cache_write_tokens` 如实缺键；
-  `used` / `size` / `cost` 取本 turn 期间最后一条 `usage_update` 通知
-  （该通知本身是会话级累计值，取末条即本 turn 结束时的汇总）；
-- **kimi**（2.1.1 实测；2.4.1 于 2026-11-05 直连复测）：应答只有 `stopReason`，
-  不提供 `input_tokens` / `output_tokens` 与 `cost`（这两类键不出）；
-  `usage_update` 在 2.1.1 下出现与否随客户端能力声明变化（完整声明下有一条、
-  只含 used / size，最小声明下无），2.4.1 起两种声明形态下都发送、通知只含
-  used / size（不再带 cost 键），如实上报；自 2026-11-05 起 baton 从 kimi
-  本地遥测 wire.jsonl 的 usage.record 增量补齐 `input_tokens` /
-  `output_tokens`，2026-11-06 起同路补齐 `cache_read_tokens` /
-  `cache_write_tokens`（= usage 的 `inputCacheRead` / `inputCacheCreation`
-  增量累加；`input_tokens` 同日改为纯 `inputOther`，缓存写入不再并入——
-  口径与归属规则见 providers.md「本地遥测补充」小节；
-  ACP 应答将来提供 usage 时以应答优先，遥测只补缺失键）；
-- **zcode**（3.15.3 实测）：`output_tokens` 取 `turn.completed` 事件的
-  `usage.outputTokens − usage.reasoningTokens`（zcode 的 outputTokens 把
-  推理输出算在内，减去后 `reasoning_output_tokens` = `reasoningTokens`；
-  zcode 的 `usage.inputTokens` 把缓存读取算在内
-  （`cacheReadTokens` 不进 totalTokens、inputTokens 含它，实测依据见
-  providers.md），故 `input_tokens` = `inputTokens − cacheReadTokens`，
-  `cache_read_tokens` = `cacheReadTokens`；`cache_write_tokens` =
-  `cacheWriteTokens`（参与减法的两键不都是数字或差值为负时该路原样
-  上报、不出对应分项键，不虚构分项）；
-  `used` / `size` 取本 turn 期间最后一条 `usage_update`（`session.updated`
-  累计帧的汇总）；无费用数据，`cost` 不出键；
-- **exec 模式**：无会话，`usage` 恒为 `null`。
-- **时序边界**：`used` / `size` / `cost` 取本 turn prompt 应答（或 zcode 的
-  turn 终态事件）到达前最后一条 `usage_update`；**晚于该时点到达的
-  `usage_update` 不计入 `turn_finished.usage`**（实现行为，升级为协议承诺）。
-
-### 5.3 归一化保证（baton 对 server 的承诺）
-
-1. `message_id` 永远存在：agent 不给时 baton 合成（`synthetic_message_id=true`）；
-   同 turn 内同 (role, subagent) 连续 chunk 共用；role / subagent 变化、新
-   tool_call_id 首现、turn 结束即切换；合成 ID 绝不跨产生者复用。
-2. `role` 统一三值：user / assistant / reasoning。
-3. `content` 原样透传（含不认识的自定义字段）。
-4. tool_call 状态统一五态机（pending/in_progress/completed/failed/cancelled）；
-   update 只带变化字段，baton 补丁式合并后上报完整快照。
-5. 事件有序：单条 WS 保序；断线重连按确认位置只补发缺口（§6），重发先于新事件。
-6. `turn_finished` 必达：agent 崩溃时合成 `stop_reason=error`，状态机不悬空。
-7. 保真度显式声明：full / partial（catalog 静态标定）/ degraded（exec）。
-8. tool 的 `action` 永远有值：映射失败兜底 `other` 并保留 `name` / `raw`。
-9. 事件自带产生者归属：`envelope.subagent`（缺省 = 主 agent）。归属来源按通道：
-   ACP 类（opencode / kimi）从 session/update 私有 `_meta` 翻译（补丁层，§7.1.6
-   尾部的两级解析同样适用于事件）；zcode 从事件载荷直接归并——子代理的每次
-   工具调用被后端转发到父会话事件流（tool.updated 载荷带 `source="subagent"`、
-   `agentId`、`agentType`、`childSessionId`、`description`，callId 改写成
-   `tool_subagent_<agentId>_<childToolCallId>`），生命周期帧（spawned / stopped）
-   映射成通用 `session.updated`（载荷带 `agentId` + `childSessionId` +
-   `description`）先到、翻译层据此登记「agentId → 标签」（标签取 description →
-   agentType → agentId 前缀）。子代理的文本流不转发（仅工具与授权），zcode 的
-   子代理归属只见于 tool_call 类事件（2026-11-05 zcode.cjs 实测增补）。
-10. 不重排、不虚构：background 交错按到达顺序如实上报；未获终态的 tool_call 以
-    `open_tool_calls` 如实列出。
-
-### 5.4 工具 action / targets / background 生命周期（v4.5 冻结）
-
-- **action 枚举**（稳定集合，只加不改）：read_file / write_file / edit_file /
-  delete_file / move_file / search / execute / think / fetch / switch_mode /
-  spawn_subagent / other。
-- **映射优先级**：provider 补丁显式映射 → 内置通用映射表（含 shell 命令
-  语义分析，规则见 toolmap 模块头：按管道分段、重定向只在语法位置认且
-  `/dev/null` 视为丢弃、heredoc 体不嗅探、只报输出方向的文件——`cat a > b`
-  只报 b、`sed -i` → edit_file、`sed -n` → read_file）→ ACP kind 粗映射 →
-  最后落到 other。execute / fetch / other 不从命令串报 targets（未知命令的
-  参数没有语义，误报代价远高于漏报——FILES 页签与时间线文件链接的直接
-  数据源）。
-- **生命周期**（按 `tool_call_id` 记忆）：
-  - action：非 other 即固定（重算不采纳变化，防漂移）；other 可在带来新的完整
-    输入时升级，绝不降级；
-  - targets：随新的完整 rawInput 快照重算刷新（绝对路径化，按 workdir），绝不
-    回退——空快照保留旧值；与 ACP `locations[]` 合并去重；
-  - background：与 action 同规则，判定后固定，判定不了不标（不影响正确性）。
-
-### 5.5 聚合规则与 stream / message 模式
-
-- 聚合在 server 端执行（正式路径，stream 模式）；聚合键 = `(session_id,
-  message_id, subagent)`；同 message 内按 `block_index` 分组、同块 text 顺序
-  追加；闭合判定：新 message_id / role 变化 / 显式 message_end / turn_finished。
-- `message_id` 不是跨执行的全局标识。一个 Baton 连接在 server 绑定到确定的
-  turn 与 job；server 持久化时以 `(turn_id, job_id, message_id, role, subagent)`
-  区分消息。消费方不得只凭 `message_id` 合并不同 job 的输出，也不得从时间或
-  provider 名称推测 job。
-- 完整 `message` 事件自带闭合语义。进程在 `turn_finished` 之前退出时，server
-  可以保存仍在缓冲区中的内容，但该记录没有闭合时间；消费方不得把静默当成
-  `message_end`。
-- `output_mode = "message"` 时 baton 侧按同一份规范合成完整 `message` 事件
-  （含首 chunk 的 `synthetic_message_id`），不再上行 chunk——规范只有一份，
-  实现位置可切换。
-
-## 6. 可靠性：event_id 去重 / 写确认 / 断线补发 / 退出码
-
-四机制承担可靠性（无 watchdog、无逐帧确认）：
-
-1. **event_id 去重**：baton 是唯一发送方、单出口顺序发送；server 按事件
-   `event_id` 去重。
-2. **写确认（ack）**：server 每把一批事件持久化保存之后，按需下发 `ack` 命令
-   （携带已持久化的最大 `event_id`）。确认调度：批次内出现消息闭合边界
-   （`message_chunk` 的 `message_id` 变化，即前一条消息结束）立即确认；长时间
-   无闭合边界时按最小间隔节流（1 秒）。baton 收到即释放对应暂存帧——连接健康
-   时暂存量始终很小，长 turn 不会触及暂存上限。背景：2026-11-04 真实故障中，
-   一个 46 分钟的长 turn 累计 9999 帧，触及旧版"全量暂存到 turn 结束"的上限
-   10000 被主动放弃；写确认应答就是该故障的修复。
-3. **断线重连最小重叠补发**：事件先入内存暂存（只保留未确认帧，上限 10000 条，
-   触顶即 server 长时间未确认的真异常，放弃本 turn）；断线后指数退避重连
-   （1s 起、倍增、上限 60s、加抖动）；重连成功 → 重新 attach（同一
-   `baton_instance`）→ 按 attach_ack 的 `last_event_id` 先释放已确认帧，
-   **只补发该位置之后的缺口（先于新事件）**；server 去重落库。确认位置缺省
-   （旧 server / 首连）时退回整体重发。
-4. **退出码对账**：进程退出本身就是终态兜底信号——
-
-| 退出码 | 含义 |
+| `usage_schema_version` | integer, required and fixed at 2 | Indicates the object uses the five mutually exclusive metrics in this section |
+| `input_tokens` | nonnegative integer, required or optional depending on status | Inputs excluding cache read and cache write |
+| `output_tokens` | nonnegative integer, required or optional depending on status | Outputs excluding reasoning output |
+| `cache_read_tokens` | nonnegative integer, required or optional depending on status | Cache read inputs |
+| `cache_write_tokens` | nonnegative integer, required or optional depending on status | Cache write inputs |
+| `reasoning_output_tokens` | nonnegative integer, required or optional depending on status | Reasoning output |
+| `total_tokens` | nonnegative integer or null, required | Sum of the five types when `complete`; retains the total if `partial` and native total is trustworthy, otherwise null; null when `unavailable` |
+| `usage_status` | `complete` / `partial` / `unavailable`, required | All five types are complete, only some sub-items are reliable, or no reliable sub-items |
+| `usage_error` | string or null, required | null when `complete`; other states refer to error codes below |
+| `used` / `size` / `cost` | optional, follows original definition | Context status or cost, not included in `total_tokens` calculation |
+The five types of tokens do not overlap. `complete` must include all five types and satisfy the unique complete breakdown formula: `total_tokens = input_tokens + output_tokens + cache_read_tokens + cache_write_tokens + reasoning_output_tokens`. `partial` must include at least one reliable component; when the native total can be independently determined, `total_tokens` retains that non-negative integer, but it cannot be recalculated from incomplete components. Only when the native total cannot be determined should null be written. `unavailable` does not include any token components, and `total_tokens` must be null. The default is not equal to 0; 0 can only be written when the provider contract determines that this type is unsupported or explicitly reports 0. The stable value of `usage_error` is:
+- `missing_usage`: Usage not received;
+- `inconsistent_usage`: Field missing, type error, or itemized relationship conflicts with the native total;
+- `missing_baseline`: Cumulative snapshot lacks a starting point that can be attributed to the current turn;
+- `counter_reset`: Cumulative count is smaller than the previous snapshot.
+Usage verification is only performed at the entry point for writing normalized results. Illegal upstream usage does not change the task's success, failure, or `stop_reason`; the written usage object is marked as `usage_status=unavailable`, using the corresponding `usage_error`, without token breakdown, and `total_tokens=null`. The original usage continues to be retained in existing event records for investigation. Negative values must not be truncated to 0, nor rewritten as `partial` or `complete`. Statistical reading only uses the state that has already been written, without re-verifying or modifying the usage.
+Data source is based on provider actual test access (see `providers.md` 'Test Records: turn Usage Reporting' for conclusions by version):
+- **Codex**: `thread/tokenUsage/updated.tokenUsage.total` is the cumulative snapshot of the thread. `inputTokens` includes `cachedInputTokens` and `cacheWriteInputTokens`, and `outputTokens` includes `reasoningOutputTokens`. The native usage for the current turn equals the latest complete `total` minus the start of the turn, then converted to `input_tokens = inputTokens − cachedInputTokens − cacheWriteInputTokens` and `output_tokens = outputTokens − reasoningOutputTokens`. The three sub-fields map directly. Do not accumulate `last` item by item; repeated snapshots do not increase usage. The starting point for a new thread is all 0; when resuming a thread, only a complete `total` that matches the thread ID, occurs after `thread/resume`, and before `turn/start` can be used as the starting point. If that starting point does not exist, you can only establish it using the first `total − last` that clearly belongs to the current native turn; if no turn attribution exists, mark `missing_baseline`. If a cumulative field decreases, mark `counter_reset`; if the fields are incomplete or the sub-field relationships do not hold, mark `inconsistent_usage`. Only when there is a complete `last` but no `total` can `partial` be written; it cannot be used to generate the total for the current turn. When multiple native turns are created due to manual continuation, the sub-items in each v2 round are explicitly summed; version numbers and status fields are not included in the sum.
+- **ACP class** (tested with opencode v2.1.2): `input_tokens` / `output_tokens` / `cache_read_tokens` correspond to the `usage.inputTokens` / `usage.outputTokens` / `usage.cachedReadTokens` of the `session/prompt` response (opencode's native inputTokens do not include cachedReadTokens, consistent with the unified standard); `reasoning_output_tokens` corresponds to the response's `usage.thoughtTokens`—it does not overlap with outputTokens (tested sample 7132 16 21 1024=8193=totalTokens, the four addends are mutually exclusive), mapped directly; responses have no cache write fields, so `cache_write_tokens` is legitimately absent; `used` / `size` / `cost` are taken from the last `usage_update` notification within this turn (this notification itself is a session-level cumulative value, taking the last one represents the summary at the end of this turn);
+- **kimi** (tested on 2.1.1; 2.4.1 re-tested on 2026-11-05 via direct connection): responses only have `stopReason`, `input_tokens` / `output_tokens` and `cost` are not provided (these keys do not appear); in 2.1.1, `usage_update` appearance varies depending on client capability declaration (with full declaration there is one entry containing only used / size, minimal declaration has none); starting from 2.4.1, both declaration forms send it, notification contains only used / size (no longer includes the cost key), reported as-is; starting from 2026-11-05, baton incrementally supplements `input_tokens` / `output_tokens` from kimi's local telemetry wire.jsonl usage.record, and from 2026-11-06, similarly supplements `cache_read_tokens` /
+`cache_write_tokens` (= incrementally accumulated from usage's `inputCacheRead` / `inputCacheCreation`; `input_tokens` is changed on the same day to pure `inputOther`, cache writes are no longer included—standards and attribution rules are in the 'Local Telemetry Supplement' section of providers.md; when ACP response provides usage in the future, the response takes priority, telemetry only fills in missing keys);
+- **zcode** (tested in 3.15.3): `output_tokens` is taken from the `turn.completed` event's `usage.outputTokens − usage.reasoningTokens` (zcode's outputTokens includes reasoning output; after subtraction, `reasoning_output_tokens` = `reasoningTokens`; zcode's `usage.inputTokens` includes cache reads (`cacheReadTokens` are not included in totalTokens, inputTokens include it; see providers.md for test basis), so `input_tokens` = `inputTokens − cacheReadTokens`, `cache_read_tokens` = `cacheReadTokens`; `cache_write_tokens` = `cacheWriteTokens` (if the two keys involved in subtraction are not both numbers or the difference is negative, report as-is and do not generate a corresponding sub-key);
+`used` / `size` takes the last `usage_update` in this turn (`session.updated` accumulates summary frames); no cost data, `cost` key is not provided;
+- **exec mode**: no session, `usage` is always `null`.
+- **Timing boundaries**: `used` / `size` / `cost` are taken from this turn's prompt response (or zcode's
+The last `usage_update` before the turn final event is reached; **`usage_update`s that arrive later than this point are not counted in `turn_finished.usage`** (implementation behavior, upgraded to protocol commitment).
+### 5.3 Normalization Guarantee (baton's commitment to the server)
+1. 'message_id' always exists: when agent does not provide it, baton synthesis ('synthetic_message_id=true');
+   Shared continuously with the same (role, subagent) chunk within the turn; Role/subagent changes, new
+   tool_call_id Switch immediately after first appearance and turn; Synthetic IDs must never be reused across generators.
+2. 'role' unifies three values: user / assistant / reasoning.
+3. 'content' is passed as is (including unknown custom fields).
+4. tool_call Unified five-state machine (pending/in_progress/completed/failed/cancelled);
+   update only includes change fields; after baton patch-style merging, the full snapshot is reported.
+5. Event order: single WS pre-order; Disconnection and reconnection only fill gaps at the confirmed position (§6), resending before new events.
+6. 'turn_finished' must be delivered: When the agent crashes, synthesize 'stop_reason=error', so the state machine does not float.
+7. Explicit fidelity declarations: full / partial (catalog static calibration) / degraded (exec).
+8. The tool's 'action' always has a value: mapping failure with 'other' and keeping 'name' / 'raw'.
+9. Event Originator Affiliation: 'envelope.subagent' (default = main agent). Attribution by channel:
+   ACP classes (opencode/kimi) translate from session/update private '_meta' (patch layer, §7.1.6).
+   Two-level resolution at the tail also applies to events); zcode merges directly from event payloads—each time of the child agent
+   The tool call is forwarded by the backend to the parent session event stream (tool.updated payload band 'source="subagent"',
+   'agentId', 'agentType', 'childSessionId', 'description', and callId are rewritten as follows
+`tool_subagent_<agentId>_<childToolCallId>`), lifecycle frames (spawned / stopped)
+   are mapped to the generic `session.updated` (payload carries `agentId`, `childSessionId`, `description`). First arrive, then the translation layer registers `agentId → label` (label is derived from description → agentType → agentId prefix). The text streams of sub-agents are not forwarded (only tools and authorizations); the sub-agent ownership in zcode is only seen in tool_call type events (tested and supplemented in zcode.cjs on 2026-11-05).
+10. No reordering, no fabrication: background interleaving is reported truthfully in arrival order; tool_calls that have not reached a terminal state are listed truthfully in `open_tool_calls`.
+### 5.4 Tool action / targets / background lifecycle (v4.5 frozen)
+- **Action enumeration** (stable set, only add, never modify): read_file / write_file / edit_file / delete_file / move_file / search / execute / think / fetch / switch_mode / spawn_subagent / other.
+- **Mapping priority**: provider patch explicit mapping → built-in general mapping table (including shell command semantic analysis, rules see the toolmap module header: segment by pipe, redirection recognized only by syntax position and `/dev/null` treated as discard, heredoc body not sniffed, only report the output direction file—`cat a > b` only reports b, `sed -i` → edit_file, `sed -n` → read_file) → ACP kind coarse mapping → finally fall back to other. execute / fetch / other do not report targets from command string (parameters of unknown commands have no semantics, the cost of false positives is much higher than missing reports—direct data sources are the FILES tab and the timeline file links).
+- **Lifecycle** (memorized by `tool_call_id`):
+  - action: fixed if not other (recomputation does not adopt changes, prevents drift); other can be upgraded when new complete input is available, never downgraded;
+  - targets: recalculated and refreshed with new complete rawInput snapshots (converted to absolute paths according to workdir), never revert—empty snapshots retain old values; merge with ACP `locations[]` and deduplicate;
+  - background: same rule as action, fixed after determination, if undeterminable not marked (does not affect correctness).
+### 5.5 Aggregation Rules and Stream / Message Mode
+- Aggregation is executed on the server side (formal path, stream mode); aggregation key = `(session_id, message_id, subagent)`; within the same message, group by `block_index` and append text in the order of the blocks; closure determination: new message_id / role change / explicit message_end / turn_finished.
+- `message_id` is not a global identifier across executions. A Baton connection is bound to a specific turn and job on the server; when persisted by the server, messages are distinguished by `(turn_id, job_id, message_id, role, subagent)`. Consumers must not merge outputs of different jobs based solely on `message_id`, nor infer job from time or provider name.
+- A complete `message` event carries closure semantics. If a process exits before `turn_finished`, the server can save content still in the buffer, but that record has no closure time; consumers must not treat silence as `message_end`.
+- When `output_mode = "message"`, the Baton side synthesizes a complete `message` event from the same specification (including the first chunk's `synthetic_message_id`) and no longer uploads individual chunks—the specification exists only once, and the implementation location can vary.
+## 6. Reliability: event_id deduplication / write acknowledgment / resend on disconnect / exit codes
+Four mechanisms undertake reliability (no watchdog, no per-frame acknowledgment):
+1. **event_id Deduplication**: baton is the sole sender, sending in single exit order; server is based on events
+   'event_id' Deduplicate.
+2. **Write Acknowledgment (ack)**: After persisting and saving a batch of events, the server issues the 'ack' command as needed
+   (Carry the maximum persistent 'event_id'). Acknowledgment scheduling: message closed boundary appears within batch
+   (The change of 'message_id' in 'message_chunk' means the previous message ends) Immediate confirmation; For a long time
+   When no boundary is closed, throttle at minimum interval (1 second). Release the corresponding staging frame upon baton receipt—connection health
+   The staging amount is always very small, and the long turn will not reach the staging limit. Background: 2026-11-04 During a real fault,
+   A 46-minute long turn accumulated 9,999 frames, reaching the old version's "full staging until turn end" limit
+   10000 was voluntarily abandoned; Writing acknowledgment responses is the fix of this fault.
+3. **Disconnection Reconnection with Minimum Overlap Reposting**: Events are stored in memory first (only unconfirmed frames retained, up to 10,000 entries,
+   Peaking means the server has not confirmed a long time of true abnormality, abandoning this turn); After disconnection, exponentially retreat and reconnect
+   (1s start, multiply, maximum 60s, add jitter); Reconnect successful→ Reattach (same
+   'baton_instance') → press attach_ack's 'last_event_id' to release acknowledged frames first,
+   **Only repost gaps after that location (before new events)**; Server deduplicate and drop the database. Confirm the location is default
+   (Old server / first link) when reverting to the entire process.
+4. **Exit Code Reconciliation**: Process exit itself is a safety signal for the final state—
+| Exit Code | Meaning |
 | --- | --- |
-| 0 | turn 正常完成（含优雅取消，含建立阶段收到的取消） |
-| 2 | 启动自检失败（catalog 未命中 / 未安装 / 配置非法） |
-| 3 | attach 被拒（版本不匹配 / session 不存在），终态 |
-| 4 | turn 以 error 收尾 / 暂存超限放弃 / agent 连接失败 / 建立阶段超时放弃 |
-| 130 | 被信号杀死且未能优雅收尾 |
-
-对账规则：退出码 0 但未收到 `turn_finished` → 该 turn 标记「结果未知 / 不完整」；
-「长时间连不上」不设独立放弃路径——由暂存溢出 + 父进程死亡检测间接兜底
-（无 watchdog 的推论）。
-
-**建立阶段护栏（Issue #229，2026-11-15 增补）**：run_turn 之前的整段——binding
-交换、打开会话（initialize / 建线程 / 恢复线程）、等待 prompt——有整体上限
-（120 秒）并可被取消打断。动机：真实故障里 agent 进程活着但不应答，
-`open_session` 无超时地等下去，`session_started` 上不去、server 不发 prompt，
-双方互等，turn 永远显示 running，取消只能靠 server SIGKILL。护栏行为：
-
-- 超时 → error（`startup_timeout`）+ 合成 turn_finished(error) 尽力直发，
-  stdout 打印原因行（server 对账 exit=4 时采集为 error_message），退出码 4；
-- 取消（cancel_turn / SIGTERM）→ turn_finished(cancelled) 尽力直发，退出码 0；
-- server 侧第二道防线：job 运行 180 秒仍未收到 `session_started` 时主动终止
-  并落 failed(`startup_timeout`)（覆盖旧版 baton 与事件丢失两种残缺）。
-  建立 / 打开会话 / 各 RPC 的开始与结束均写 baton 文件日志（INFO），复演时
-  能直接看出卡在哪一步。
-
-**父进程死亡检测**：Linux 尽力 `prctl(PR_SET_PDEATHSIG)`，通用做法轮询
-`getppid()` 变化（间隔 1s）；触发后 baton 同步终止 agent 子进程（PDEATHSIG
-SIGKILL 内核兜底）并随即退出——无孤儿。
-
-## 7. provider 接入形态
-
-- `mode = "acp"`：子进程 + stdio 换行分隔 JSON-RPC；initialize 能力探测决定
-  resume（不 replay，首选）/ load（吞 replay）/ new；补丁按
-  `compat_patch`（auto / 补丁名 / none）接入实现差异。
-- `mode = "exec"`：无状态兜底——每 turn 一次子进程执行；binding 恒 miss 不写回；
-  `resumed=new`、`agent_session_id` 恒空、fidelity=degraded；退出码映射
-  0 → end_turn / 超时被杀 → cancelled / 非 0 → error。`--thought-level` 传给
-  exec 模式降级为 `thought_level_apply_failed` error 事件，不阻断。
-
-启动参数（run）：`--conversation <槽位>`（可选，C2 增补）——对话槽位，决定
-binding 读写路径（main 走既有冻结路径，其余槽位走带槽位形态，见 §4）并随
-TurnContext 携带给 provider 的会话寻址链路；缺省不传 = 主槽 main，行为与
-旧版逐字一致。重复传值 / 取值不合法（须匹配 `^[a-z][a-z0-9_]{0,31}$`）在
-参数解析阶段拒绝（用法错误，退出码 2）。
-
-### 7.1 agent 发起的人工请求（反向请求）
-
-agent 运行中会反向发起需要人应答才能继续的请求。本节固定**各 provider 实际
-会发出的方法**、**载荷归一形态**与**两种应答形态**（放行 / 终止）。
-
-实测依据（P0，2026-10-21）：opencode v2.0.18、kimi 2.1.1、zcode 3.15.x
-（headless app-server）。原始抓包记录见 `$HOME/.agents/tmp/p0/`（不入版本库）。
-
-opencode 的提问类反向请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测（抓包见
-`.opencode/debug/`，不入版本库）：**v2.0.18 – v2.0.21 没有提问类反向请求，
-v2.0.22 起才有**。本节各表里凡涉及 opencode 提问类的结论都标了版本号。
-
-2026-10-22 又对着真实 opencode v2.1.2 与 zcode 3.15.3 复测了一遍（抓包见
-`$HOME/.agents/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通（能力声明、
-提问请求、归一上报、下发答案、以专用错误码终止），zcode 的授权类
-`interaction/requestPermission` 也真机触发到了——触发条件是**会话的执行模式**
-（`build` / `guarded`），`yolo`（baton 建会话时的默认）下不触发。那一轮本机
-没有装 kimi，kimi 的结论仍是 2026-10-21 P0 那轮的实测结果。
-
-**依据强度**（本节各表都带「依据」列，实施时按它决定要不要先补验证）：
-
-| 依据 | 含义 |
+| 0 | turn completed normally (including graceful cancellation, including cancellation received during the setup phase) |
+| 2 | startup self-check failed (catalog not found / not installed / invalid configuration) |
+| 3 | attach rejected (version mismatch / session does not exist), terminal state |
+| 4 | turn ended with error / temporary storage exceeded and abandoned / agent connection failed / setup phase timeout and abandoned |
+| 130 | killed by signal and failed to terminate gracefully |
+Reconciliation rules: Exit code 0 but `turn_finished` not received → mark that turn as 'result unknown/incomplete';
+'Unable to connect for a long time' does not have a separate abandonment path — it is indirectly covered by temporary storage overflow and parent process death detection (inference without a watchdog).
+**Establish Phase Guardrail (Issue #229, Supplemented on 2026-11-15)**: The entire segment before run_turn—binding, exchanging, opening sessions (initialize / create thread / resume thread), waiting for prompt—has an overall upper limit (120 seconds) and can be interrupted and canceled. Motivation: In real failures, the agent process is alive but unresponsive, `open_session` waits indefinitely without a timeout, `session_started` doesn't occur, the server doesn't send a prompt, both sides wait for each other, the turn always shows as running, and cancellation can only be done via server SIGKILL. Guardrail behavior:
+- Timeout → error (`startup_timeout`)  Try to emit turn_finished(error) immediately,
+  stdout prints the reason line (collected as error_message when server reconciliation exit=4), exit code 4;
+- Cancellation (cancel_turn / SIGTERM) → turn_finished(cancelled) Try to emit immediately, exit code 0;
+- Server-side second line of defense: if the job runs for 180 seconds without receiving `session_started`, it actively terminates
+  and falls to failed(`startup_timeout`) (covering the two incomplete cases of the old baton and event loss).
+  The start and end of session creation/opening/each RPC all write to the baton file log (INFO), so during replay
+  you can directly see which step got stuck.
+**Parent Process Death Detection**: Linux tries to use `prctl(PR_SET_PDEATHSIG)`, the common practice is to poll for changes in `getppid()` (interval 1s); once triggered, baton synchronizes to terminate the agent child process (PDEATHSIG with SIGKILL as a kernel fallback) and exits immediately—no orphans.
+## 7. Provider Access Forms
+- `mode = "acp"`: The child process communicates via JSON-RPC separated by newlines in stdio; the capabilities are detected during initialization to decide between resume (preferable, without replay) / load (swallows replay) / new; patches are applied according to `compat_patch` (auto / patch name / none) to handle implementation differences.
+- `mode = "exec"`: Stateless fallback — the child process executes once per turn; bindings are always missed and not written back; `resumed=new`, `agent_session_id` is always empty, fidelity=degraded; exit code mapping: 0 → end_turn / killed due to timeout → cancelled / non-zero → error. The `--thought-level` flag passed to exec mode downgrades to a `thought_level_apply_failed` error event, without blocking.
+Startup Parameters (run): `--conversation <slot>` (optional, C2 supplement) — Conversation slot, determines the binding read/write path (main uses the existing frozen path, other slots use the slot form, see §4) and carries the session addressing chain to the provider along with TurnContext; if not specified = main slot, behaves exactly the same as the old version. Repeated values / invalid values (must match `^[a-z][a-z0-9_]{0,31}$`) are rejected during the parameter parsing stage (usage error, exit code 2).
+### 7.1 Human requests initiated by the agent (reverse requests)
+The agent, while running, will reverse-initiate requests that require human responses to continue. This section fixes **the actual methods each provider will issue**, **the normalized form of payloads**, and **two types of responses** (allow / terminate).
+Test basis (P0, 2026-10-21): OpenCode v2.0.18, Kimi 2.1.1, and Zcode 3.15.x in headless app-server mode. The packet captures contained local session data and are intentionally not part of the repository.
+OpenCode question requests were tested separately on 2026-10-21 with v2.0.22 and v2.1.2. Versions v2.0.18 through v2.0.21 did not issue question-type reverse requests; they first appeared in v2.0.22. The tables below identify the tested version whenever a conclusion depends on this behavior.
+OpenCode v2.1.2 and Zcode 3.15.3 were tested again on 2026-10-22. OpenCode completed the full question flow: capability declaration, question request, normalized report, answer delivery, and termination with the dedicated error code. Zcode also issued `interaction/requestPermission`; it does so in `build` and `guarded` session modes, but not in `yolo`, which is Baton's default mode. Kimi was not available in that run, so the Kimi result remains based on the P0 test from 2026-10-21.
+**According to Strength** (All tables in this section include a 'Basis' column; during implementation, it should be used to decide whether preliminary verification is needed):
+| Basis | Meaning |
 | --- | --- |
-| 真机触发 | 本次真机跑出来的载荷与反应，可直接照此实现 |
-| 源码推断 | 形态取自 agent 源码，**真机没有触发过**——实施前需补一次真机验证 |
-| 规范 | ACP 规范定义的形态，本次未逐一真机验证 |
-
-#### 7.1.1 触发方法集合
-
-| provider | 授权类方法 | 提问类方法 | 依据 |
+| Real device trigger | The payload and reactions obtained from this real device run can be directly implemented accordingly |
+| Source code inference | The form is derived from the agent's source code, **not triggered on a real device** — a real device verification is needed before implementation |
+| Standard | The form defined by ACP standards, not individually verified on a real device this time |
+#### 7.1.1 Collection of Trigger Methods
+| provider | Authorization Methods | Question Methods | Basis |
 | --- | --- | --- | --- |
-| opencode（acp） | `session/request_permission` | `elicitation/create`（form 模式）——**要求客户端声明 `elicitation.form`**，客户端不声明 opencode 就不发提问请求 | 真机触发（opencode v2.0.22 与 v2.1.2 实测触发到，v2.1.2 上 2026-10-22 逐项复测通过；v2.0.18 – v2.0.21 实测没有提问类反向请求） |
-| kimi（acp） | `session/request_permission`（授权类：`toolCall.title` 是工具名，如 "Bash"） | **取决于客户端能力声明**：声明规范形态 `{"form": {}}` → `elicitation/create`（form 模式）；不声明（或声明成布尔形态 `{"form": true}`）→ `session/request_permission`（同一方法，`toolCall.title` 是 "AskUserQuestion"） | 真机触发（kimi 2.1.1，两类都触发到；2026-10-22 复测：能力声明的三种形态都实测过） |
-| zcode | `interaction/requestPermission` | `interaction/requestUserInput` | 真机触发（zcode 3.15.x，2026-10-21 P0；授权类在 zcode 3.15.3 上 2026-10-22 复测也触发到了，触发条件是会话执行模式 `build` / `guarded`，`yolo` 下不触发） |
+| opencode(acp) | `session/request_permission` | `elicitation/create` (form mode) — **requires the client to declare `elicitation.form`**; if the client does not declare, opencode will not send a question request | Real device test (opencode v2.0.22 and v2.1.2 were practically triggered; on v2.1.2, re-tested item by item on 2026-10-22; v2.0.18 – v2.0.21 did not practically trigger question-type reverse requests) |
+| kimi(acp) | `session/request_permission` (Authorization type: `toolCall.title` is the tool name, e.g., "Bash") | **Depends on client capability declaration**: Declares in standard form `{"form": {}}` → `elicitation/create` (form mode); does not declare (or declares as boolean form `{"form": true}`) → `session/request_permission` (same method, `toolCall.title` is "AskUserQuestion") | Real device test (kimi 2.1.1, both types practically triggered; re-test on 2026-10-22: all three forms of capability declaration were practically tested) |
+| zcode | `interaction/requestPermission` | `interaction/requestUserInput` | Real device test (zcode 3.15.x, 2026-10-21 P0; authorization type also triggered on zcode 3.15.3 during re-test on 2026-10-22; triggering condition is session execution mode `build` / `guarded`, not triggered under `yolo`) |
+Two key points of opencode:
+- **Version differences**: The 'question' tool in v2.0.18 to v2.0.21 does not generate any reverse requests under ACP
+  —— The tool call enters the 'tool_call' event as usual, then fails directly and reports "The user dismissed this."
+  question", the original question text is only in the 'rawInput' of the event. Starting from v2.0.22, changed to 'walk'
+  'elicitation/create' (form pattern), provided the client declares it in initialize
+  'elicitation.form' (Baton's declaration can be found in 'providers/acp/handshake.py').
+  `build_client_capabilities()` );
+- **One question may get two requests**: When OpenCode is paired with 'permission.question=ask', it is sent first
+  A 'session/request_permission' ('toolCall.title' is "question", with the payload included).
+  Full original question) to request 'permission for the question tool', and then send a 'elicitation/create' message.
+  (The real issue). Previous baton: **Automatically let you through once** (Response
+  '{"outcome": {"outcome": "selected", "optionId": "once"}}', that is, allow_once,
+  Absolutely not replying allow_always), **not reported as a manual request**; The last item will be pending for submission as usual.
+  (Retest on v2.1.2 confirmed: After release, OpenCode immediately sent out a query request, with only one request in the entire round.)
+  The 'human_request' event corresponds to the 'elicitation/create' one. )
+The `interaction/requestPermission` of zcode was triggered on a real device using zcode 3.15.3 on 2026-10-22. The triggering condition is the **session execution mode**: it will trigger if changed to `build` (ask before modifying the file) or `guarded` (only ask when a detected dangerous command is encountered); it does not trigger under `yolo` (fully allow, which is what baton uses when creating a session). **The previous direction of discussion was wrong**: the headless automatic allow list only covers the tools `CreateWorkflow` / `AmendWorkflow`; **all other tools will go through real authorization requests**, it is not 'everything except these two is automatically allowed'—the real reason it did not trigger in earlier rounds was that the session execution mode was `yolo`. The actual payloads and response patterns are exactly the same as the writing marked as 'source inference' in the two tables in §7.1.2 / §7.1.3 below.
+zcode's automatic response to questions and runtime preference switch (supplemented on 2026-11-07, Issue #66): zcode 3.17.x
 
-opencode 的两个要点：
+`AskUserQuestion` has a built-in 300-second timer, which automatically ends by accepting an empty answer and continues execution when the time is up (§7.1.5 'Ending a question in the middle of a round'). This timer is controlled by runtime preferences requested by the CLI from the client—the CLI queries the client during the session establishment phase using the method `session/requestRuntimePreferences` (appearing in both materialization and user-execution scopes). The boolean key `askUserQuestionAutoResolutionEnabled` in the response directly determines the timer switch, **default is true**.
 
-- **版本差别**：v2.0.18 – v2.0.21 的 `question` 工具在 ACP 下不产生任何反向请求
-  ——工具调用照常进 `tool_call` 事件，随后直接失败并报 "The user dismissed this
-  question"，问题原文只在事件的 `rawInput` 里。v2.0.22 起改成走
-  `elicitation/create`（form 模式），前提是客户端在 initialize 里声明了
-  `elicitation.form`（baton 的声明见 `providers/acp/handshake.py` 的
-  `build_client_capabilities()`）；
-- **一次提问可能来两条请求**：opencode 配了 `permission.question=ask` 时，先发
-  一条 `session/request_permission`（`toolCall.title` 是 "question"，载荷里带着
-  完整的问题原文）来要「提问工具的放行许可」，再发一条 `elicitation/create`
-  （真正的问题）。前一条 baton **直接自动放行一次**（应答
-  `{"outcome": {"outcome": "selected", "optionId": "once"}}`，即 allow_once，
-  绝不回 allow_always），**不上报成人工请求**；后一条照常挂起上报。
-  （v2.1.2 上复测确认：放行后 opencode 紧接着发出提问请求，整轮只有 1 条
-  `human_request` 事件，对应的是 `elicitation/create` 那条。）
-
-zcode 的 `interaction/requestPermission` 在 2026-10-22 用 zcode 3.15.3 真机
-触发到了，触发条件是**会话的执行模式**：改成 `build`（改文件前先问）或
-`guarded`（遇到识别出的危险命令才问）就会触发；`yolo`（全放行，baton 建会话
-时用的就是这个）下不触发。**之前那轮的说法方向说反了**：headless 的自动放行
-清单只覆盖 `CreateWorkflow` / `AmendWorkflow` 这两个工具，**其余工具一律走
-真正的授权请求**，不是「除这两个之外都自动放行」——早前几轮触发不了，真正
-原因是会话执行模式是 `yolo`。实测的载荷与应答形态与下面 §7.1.2 / §7.1.3
-两张表里原来标注「源码推断」的写法完全一致。
-
-zcode 的提问自动应答与运行偏好开关（2026-11-07 增补，Issue #66）：zcode 3.17.x
-对 `AskUserQuestion` 有内置的 300 秒定时器，到点自动以空答案 accept 收尾并继续
-执行（§7.1.5 的「轮次中途自行结束提问」）。该定时器由 CLI 向客户端请求的运行
-偏好控制——会话建立阶段 CLI 以客户端方法 `session/requestRuntimePreferences`
-询问（materialization / user-execution 两个 scope 都会出现），应答里的布尔键
-`askUserQuestionAutoResolutionEnabled` 直接决定定时器开关，**缺省为 true**。
-baton 对已验证版本线（3.17.x，应答 schema 严格模式实测，包体 3.17.2）在该应答
-中显式返回 `false` 关闭定时器，提问等待回到与其他 provider 一致的无时限形态；
-未验证版本不带该键（多带不认识的键会让整个应答解析失败、会话建立报错），此时
-依靠 §7.1.5 的识别与上报兜住状态呈现。逐版本实测结论记入 providers.md。
-
-kimi 的两个要点（2026-10-22 真机复测，kimi 2.1.1）：
-
-- **提问走哪条方法取决于客户端能力声明**：客户端在 initialize 里声明
-  `elicitation.form`（规范形态 `{"form": {}}`，baton 用的就是这个）时，提问走
-  `elicitation/create`；不声明时走 `session/request_permission`
-  （`toolCall.title` 是 "AskUserQuestion"）。布尔形态 `{"form": true}` 不算数——
-  kimi 认的是「`form` 是非空对象」，声明成布尔仍然走老方法。**在 kimi 2.1.1
-  上**，提问类两条路都实测触发到；
-- **被拒后 kimi 会退回老路**：kimi 拿**同一个 `toolCallId`** 退回
-  `session/request_permission` 再问一次（kimi 自己的 stderr 写的是
-  `acp: elicitation/create failed; falling back to request_permission`），
-  同一个问题因此会被上报两次人工请求，两条的选项列表还不一样
-  （`["继续","暂停"]` 与 `["继续","暂停","Skip"]`）。baton 按 §7.1.6 的规则
-  处理：同一个 `toolCallId` 只上报一次、不再问用户。
-
-> **补充（2026-10-22）**：zcode 授权类的真机验证已补上（zcode 3.15.3，
-> 会话执行模式 `build` / `guarded`）。补测条件是「把会话执行模式从 `yolo`
-> 改成 `build` 或 `guarded`」，不是「本机缺两个工具」。
-
-**不属于人工请求**、维持现状应答的方法（勿并入上表）：
-
-| 方法 | 性质 | 依据 |
+Baton, for verified version lines (3.17.x, response schema strict mode tested, package 3.17.2), explicitly returns `false` in this response to turn off the timer, so question waiting goes back to a limitless state consistent with other providers; unverified versions do not carry this key (including unknown keys in excess can cause the entire response to fail parsing and session establishment errors). In this case, the status display relies on §7.1.5 recognition and reporting. The per-version test conclusions are recorded in providers.md.
+Kimi's two key points (Real device retest on 2026-10-22, Kimi 2.1.1):
+- **Which method is used for asking depends on the client's capability declaration**: When the client declares `elicitation.form` in `initialize` (standard form `{"form": {}}`, which is what Baton uses), the question goes through `elicitation/create`; if not declared, it goes through `session/request_permission` (`toolCall.title` is "AskUserQuestion"). A boolean form `{"form": true}` does not count—Kimi considers that "`form` is a non-empty object," so declaring it as a boolean still uses the old method. **In Kimi 2.1.1**, both question paths were empirically triggered;
+- **After rejection, Kimi falls back to the old path**: Kimi takes **the same `toolCallId`** and falls back to `session/request_permission` to ask again (Kimi's own stderr writes `acp: elicitation/create failed; falling back to request_permission`), so the same question may result in two manual requests being reported, and the option lists differ (`["Continue","Pause"]` vs `["Continue","Pause","Skip"]`). Baton handles this according to §7.1.6: the same `toolCallId` is reported only once and is no longer asked to the user.
+> **Supplement (2026-10-22)**: The real-device verification for zcode authorization has been added (zcode 3.15.3, session execution mode `build` / `guarded`). The condition for retesting is "change the session execution mode from `yolo` to `build` or `guarded`", not "the local machine is missing two tools".
+**Not a manual request**, method for maintaining the status quo response (do not include in the above table):
+| Method | Nature | Basis |
 | --- | --- | --- |
-| `interaction/requestProviderRuntimeHeaders`（zcode） | 取模型请求的运行时凭据 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
-| `session/requestRuntimePreferences`（zcode） | 取运行时偏好 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
-| `interaction/requestOfficialMcpAuthHeaders`（zcode） | 取 MCP 授权头 | 源码推断（zcode 3.15.3 真机未触发） |
-| `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（zcode 3.15.3 真机未触发） |
-
-provider 声明之外的方法，一律按现状回「方法不存在」（-32601）。
-
-**baton 的处理流程（P1 实现）**：声明为人工请求的方法 → 挂起（不应答 agent）
-→ 上报 `human_request` 事件 → 等 `human_request_resolve` 命令 → 按决定应答
-agent。声明之外的方法直接回「方法不存在」，与本节表格一致。
-
-**例外：模式切换审批自动拒绝（2026-11-09 增补，zcode；2026-11-14 扩展到
-ACP，Issue #220；`--decline-mode-switch`）**：
-agent 调用 ExitPlanMode（plan 模式切到执行模式前的计划审批）时发出的反向
-请求，在挂起之前被直接按该方法的拒绝形态应答（§7.1.3）：不生成 request_id、
-不挂起、不上报 `human_request` 事件，与 opencode「提问授权自动放行」（本节
-前文）并列为不上报的例外。agent 收到拒绝后按自己的路径继续，turn 照常收尾。
-轨迹两条：baton 日志一行 + `notice` 事件一条（§5.2）。**工具帧同步抑制
-（2026-11-15 增补，Issue #237）**：ExitPlanMode 的工具帧也不上报——被拒的
-调用永远不会再有终态帧（zcode 对未执行的调用停在 scheduled 后不再发帧，
-ACP 对取消的调用同样不发终态），报出去就是一行永远 pending 的 tool_call
-事件。normalizer 按调用 id 整体忽略该调用的全部帧（首帧按 title 命中后
-登记，含后续不带 title 的 update 帧），因此 `tool_call` 事件不产生、
-`turn_finished.open_tool_calls` 不收录该调用。该抑制与
-`--decline-mode-switch` 开关无关（`=false` 恢复人工审批时请求照常上报成
-`human_request`，工具帧照常抑制——人工审批本来就是不携带 plan 的固定文案
-盲批，呈现不需要工具行）。两条识别线路：
-
-- zcode：经 `interaction/requestUserInput` 发出，`prompt` 字段是固定文案
-  `Tool ExitPlanMode requires user interaction`（真机实测于 zcode 3.15.x 与
-  3.17.x；归一后成为事件的 title），选项只有 Approve 一项，拒绝形态
-  `{"action": "decline"}`；
-- ACP：经 `session/request_permission` 发出，`toolCall.title` 精确等于
-  `ExitPlanMode`（真机实测于 kimi 2.4.x，现场 cs_01m7d8erpw4kke8snh9qg17bvx；
-  选项是「修订 / 进入实施」这类语义选项），拒绝形态是 ACP 规范的取消
-  `{"outcome": {"outcome": "cancelled"}}`。
-
-AskUserQuestion 的真实提问（prompt 是另一条固定文案 / title 是
-`AskUserQuestion`）、提问类与普通授权类（title 是工具名）不命中，照常挂起
-上报；其余 provider（cursor 无人工请求能力，codex / exec 未实测到该请求）
-不实现该行为（传入参数无效果；工具帧抑制在 normalizer 一处实现，对全部
-provider 的工具帧生效）。`--decline-mode-switch=false` 恢复人工审批
-（现状行为）。agent 升级改文案 / 工具名时识别失效，行为退回挂起上报
-（现状）。
-
-#### 7.1.2 载荷归一
-
-归一后的形态（`human_request` 事件 `data`）：
-
+| `interaction/requestProviderRuntimeHeaders` (zcode) | Get model request runtime credentials | Triggered on physical device (zcode 3.15.x, 2026-10-21 P0) |
+| `session/requestRuntimePreferences` (zcode) | Get runtime preferences | Triggered on physical device (zcode 3.15.x, 2026-10-21 P0) |
+| `interaction/requestOfficialMcpAuthHeaders` (zcode) | Get MCP authorization headers | Inferred from source code (zcode 3.15.3 not triggered on physical device) |
+| `interaction/browserList` / `interaction/browserExecute` (zcode) | Browser control | Inferred from source code (zcode 3.15.3 not triggered on physical device) |
+Any method not declared by the provider shall return 'Method not found' (-32601) as is.
+**Baton Handling Process (P1 Implementation)**: Declare as a human-request method → Suspend (do not respond to the agent) → Report `human_request` event → Wait for `human_request_resolve` command → Respond to the agent according to the decision. Methods that are not declared directly return 'method does not exist,' consistent with the table in this section.
+**Exception: Automatic rejection of mode switch approval (Added on 2026-11-09, zcode; Extended to 2026-11-14
+ACP,Issue #220;`--decline-mode-switch`)**:
+Reverse sent when agent calls ExitPlanMode (plan approval before switching plan mode to execution mode).
+Request, directly rejected by this method before being suspended (§7.1.3): does not generate request_id,
+No suspending or reporting 'human_request' events, and OpenCode's "automatic release of question authorization" (see this section).
+Previously mentioned above) and listed as exceptions not reported. After the agent receives the rejection, it continues along its own path, and the turn process closes as usual.
+Two trajectories: one line in the baton log with one 'notice' event (§5.2). ** Tool frame synchronization suppression
+(Added on 2026-11-15, Issue #237)**: ExitPlanMode toolframes are also not reported—rejected
+The call will never have an end-state frame (zcode stops sending frames after scheduled calls are not executed,
+ACP calls to cancel also do not send final state), and when reported, it is a line of tool_call that is always pending
+Event. Normalizer ignores all frames of the call by call ID (after the first frame is hit by title).
+Register, including subsequent update frames without title), so the 'tool_call' event does not occur,
+'turn_finished.open_tool_calls' does not include this call. This suppression is with
+'--decline-mode-switch' switch is not related ('=false') When restoring manual approval, the request is reported as usual
+'human_request', tool frames are suppressed as usual—manual approval is originally a fixed copy without carrying a plan
+blind grading, rendering does not require a tool line). Two recognition lines:
+- zcode: Sent via `interaction/requestUserInput`, the `prompt` field is a fixed text `Tool ExitPlanMode requires user interaction` (tested on real devices with zcode 3.15.x and 3.17.x; normalized to become the event title), with only one option Approve, and the decline form is `{"action": "decline"}`;
+- ACP: Sent via `session/request_permission`, `toolCall.title` exactly equals `ExitPlanMode` (tested on real devices with kimi 2.4.x, on-site cs_01m7d8erpw4kke8snh9qg17bvx; options are semantic options like “Revise / Implement”), and the decline form is the ACP-standard cancel `{"outcome": {"outcome": "cancelled"}}`.
+The real question from AskUserQuestion (prompt is another fixed copy / title is `AskUserQuestion`) and question-type versus ordinary authorization-type (title is the tool name) do not match, and are reported as pending as usual; for the remaining providers (cursor has no human request capability, codex / exec have not been observed to make this request), this behavior is not implemented (passing parameters has no effect; tool frames suppression is implemented in the normalizer, affecting the tool frames of all providers). `--decline-mode-switch=false` restores manual approval (current behavior). When the agent upgrades the copy / tool name, recognition fails, and behavior reverts to pending report (current state).
+#### 7.1.2 Load Normalization
+Normalized form (`human_request` event `data`):
 ```json
-{"request_id": "<baton 进程内唯一标识>",
+{"request_id": "<Unique identifier within baton process>",
  "kind": "permission | question",
- "title": "<标题>",
- "description": "<问题正文>",
- "options": ["<选项1>", "<选项2>"],
- "tool_call_id": "<底层请求标识，zcode 为 null>"}
+ "title": "<Title>",
+ "description": "<Question body>",
+ "options": ["<Option1>", "<Option2>"],
+ "tool_call_id": "<Underlying request identifier, zcode is null>"}
 ```
-
-各字段的取法：
-
-| provider / 方法 | kind | title | description | options | 依据 |
+How each field is obtained:
+| provider / Method | kind | title | description | options | According to |
 | --- | --- | --- | --- | --- | --- |
-| ACP `session/request_permission`，授权类（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） | 真机触发（opencode v2.0.18 / kimi 2.1.1） |
-| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回）。**提问类不收 `kind=reject_once` 的选项**（如 "Skip"，2026-11-10 起过滤，Issue #102：拒绝语义由 DECLINE 按钮承载，混进选项会渲染成普通选项；授权类保留——reject_once 就是授权的 deny 通路） | 真机触发（kimi 2.1.1） |
-| ACP `elicitation/create`，提问类（opencode） | question | 单问题取该字段的 `title`；多问题取第一问的 `title`（字段名形如 `q0`、`q1`；`*_custom` 的自由填写字段跳过） | 单问题取该字段的 `description`；多问题按顺序拼接逐问正文 | 每个字段 `oneOf[]` 里每一项的 `const`（没有 `oneOf` 时取 `enum`；多选字段取 `items` 里的值）。**自由填写字段（`<字段名>_custom`）不再追加为 "(other)" 选项**（2026-11-10 起，Issue #102：客户端统一用每问的输入框收自由输入，伪选项会渲染成普通选项且多问题应答时被回绝；字段名照记，逐问自由文本经应答翻译写回该字段）。`questions[]` 逐问条目**单问题也带恰好 1 条**（与 zcode 一致），逐问另带 `multiSelect`（`type` 是 `array` 的字段）与 `option_details`（`oneOf[]` 项的 `description`）；旧 `options` 按顺序铺平 | 单问题真机触发（opencode v2.0.22 / v2.1.2）；多问题按同一 JSON 结构处理，2026-11-08 与 kimi 一起补齐 |
-| ACP `elicitation/create`，提问类（kimi） | question | 单问题取该字段的 `title`；多问题取第一问的 `title` | 单问题取该字段的 `description`；**kimi 的字段没有 `description`**，单问题回退取 `params.message`，多问题在合并正文行数与问题数一致时按顺序逐行拆分，再按顺序拼接进旧 `description` | 每个字段 `oneOf[]` 里每一项的 `const`；**kimi 没有自由填写字段**（没有 `<字段名>_custom`），逐问自由文本走接续（§7.1.7）；`questions[]` 逐问条目单问题也带恰好 1 条；旧 `options` 按顺序铺平 | 单问题真机触发（kimi 2.1.1，2026-10-22 复测）；多问题真机触发（kimi 2.4.1，2026-11-08，Issue #71） |
-| zcode `interaction/requestUserInput` | question | **协议提示语（"Tool … requires user interaction" 格式的 `prompt`）不再当标题**（2026-11-10 起，Issue #102）：命中该格式时取 `questions[0].header`，识别不到该格式时保留 `prompt` 原文（无则仍取 header） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同）；`questions[]` 逐问条目（header / question / 该问自己的 options，正文为空的条目不进——zcode 的多问题应答按问题正文做键），逐问另带 `multiSelect`（`questions[].multiSelect`）与 `option_details`（`options[].description`） | 真机触发（zcode 3.15.x，2026-10-21 P0；`questions[]` 逐问保留 2026-11-05 增补，实测会话 cs_01m6nhe07 两个问题被合并呈现、应答被 zcode 丢弃后修复） |
-| zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） | 真机触发（zcode 3.15.3，载荷形态与之前标注「源码推断」时写的完全一致） |
-
-**ACP 提问类与授权类用的是同一个方法**（`session/request_permission`），靠
-`toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类（真机
-实测：kimi 提问时 title 是 "AskUserQuestion"，授权时 title 是 "Bash"）。
-**这条判断只适用于 `session/request_permission`**——表单形态的提问请求
-（`elicitation/create`）载荷里没有 `toolCall.title`，一律按提问类处理。
-
-**表单形态（`elicitation/create`）与选项列表形态完全不同**：问题与可选值都在
-`requestedSchema` 里——`properties` 的每个字段是一个问题（字段名形如 `q0`、
-`q1`），字段里的 `oneOf` 或 `enum` 是这个问题的可选值；同名前缀加 `_custom`
-后缀的字段是同一个问题的自由填写入口。归一保留**全部非自由填写字段**：
-逐问上报 `questions[]` 条目（单问题也带恰好 1 条，2026-11-10 起），回答按原
-字段名逐问写回；旧 `description` 按问题顺序拼接，旧 `options` 按问题顺序铺平。
-自由填写字段必须跳过，不能算作独立问题；它也不进选项列表（见上表
-opencode 行），逐问自由文本由应答翻译写回该字段、没有该字段的形态走接续。
-**取不到可选值时 `options` 为空**（字段里既没有 `oneOf` 也没有 `enum`，也没有
-自由填写字段）：客户端无从选择，只能终止本轮——给出任何选项都会被回绝为参数
-非法（`-32602`）。
-
-**多选字段（`type` 是 `array`）还没有真机数据**：opencode 的 `question` 工具只
-产出单选字段——9 份真实载荷（`requestedSchema.properties` 里只有 `q0`，`type`
-是 `string`，与自由填写字段 `q0_custom`）里一次都没有出现过 `type` 是 `array`
-的字段。上表里「多选字段取 `items` 里的值」是按 JSON 结构写的防护写法，在
-opencode 上还没有对应的真实载荷可以验证，如实记为**待补**——缺的条件是
-「opencode 侧要能产出 `type` 是 `array` 的提问字段」。
-
-载荷里的 `sessionId` / `turnId` / `requestId` 等字段不进入归一形态，但需原样保留
-以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。归一形态的
-`tool_call_id` 字段：ACP 类请求带 `toolCallId`（排障与日志回指用），zcode 的
-归一形态恒为 null。该字段不参与任何去重（去重机制已删除，§7.1.6）。
-
-#### 7.1.3 应答形态
-
-**放行（人工给了答案）**——把答案翻译回该 provider 的应答格式：
-
-| provider / 方法 | 应答格式 | 依据 |
+| ACP 'session/request_permission', authorization class (opencode/kimi) | permission | 'toolCall.title' (opencode is the command string, kimi is the tool name) | Text inside 'toolCall.content' (kimi is a nested content block, taking the inner text; If unavailable, use 'title' or 'rawInput') | 'params.options[].name' (in order of appearance; the option's 'kind' determines whether to allow or deny semantics, and 'optionId' is used for the check) | Real machine trigger (opencode v2.0.18 / kimi 2.1.1) |
+| ACP 'session/request_permission', Q&A (kimi) | question | 'toolCall.title' (always "AskUserQuestion") | Text inside 'toolCall.content' (question body, kimi is nested content block, taking inner text) | 'params.options[].name' (question option text, 'optionId' is in the form 'q0_opt_0', 'q0_skip', returned as is when selected). **Question classes do not accept 'kind=reject_once' options** (e.g., "Skip", filtered from 2026-11-10, Issue #102: Rejection semantics are carried by the DECLINE button, mixed options render as normal options; License class reserved — reject_once is the authorized deny channel) | Real machine trigger (kimi 2.1.1) |
+| ACP `elicitation/create`, question type (opencode) | question | For a single question, take the `title` of this field; for multiple questions, take the `title` of the first question (field names like `q0`, `q1`; skip free-text fields `*_custom`) | For a single question, take the `description` of this field; for multiple questions, concatenate each question's text in order | For each field, take each `const` value in `oneOf[]` (if `oneOf` is absent, take `enum`; for multi-select fields, take values in `items`). **Free-text fields (`<field_name>_custom`) are no longer added as an '(other)' option** (from 2026-11-10, Issue #102: the client uniformly collects free input from each question’s input box; pseudo-options will render as normal options and be rejected in multi-question responses; field names remain as is, and free text for each question is written back to that field during response translation). `questions[]` contains entries for each question **even a single question has exactly 1 entry** (consistent with zcode), with each question also including `multiSelect` (for fields with `type` array) and `option_details` (the `description` of each `oneOf[]` item); old `options` are flattened in order | Single-question triggers on real device (opencode v2.0.22 / v2.1.2); multiple questions use the same JSON structure, supplemented together with kimi on 2026-11-08 |
+| ACP `elicitation/create`, question type (kimi) | question | For a single question, take the `title` field; for multiple questions, take the first question's `title` | For a single question, take the `description` field; **kimi's fields do not have `description`**, for single questions fallback to `params.message`; for multiple questions, when the number of merged content lines matches the number of questions, split line by line in order, then concatenate into the old `description` in sequence | The `const` of each item in the `oneOf[]` of each field; **kimi does not have free text fields** (no `<field_name>_custom`), free text for each question follows continuation (§7.1.7); each `questions[]` item has exactly 1 entry even for single questions; old `options` flattened in order | Single question triggered on a real device (kimi 2.1.1, retested 2026-10-22); multiple questions triggered on a real device (kimi 2.4.1, 2026-11-08, Issue #71) |
+| zcode `interaction/requestUserInput` | question | **Protocol prompt ("Tool ... requires user interaction" format 'prompt') is no longer used as a title** (from 2026-11-10, Issue #102): When the format is correct, use 'questions[0].header'; if not recognized, keep the original 'prompt' (if not recognized, still use header) | `questions[0].question`; Concatenate in order when multiple questions | 'questions[].options[].label' (Lay out the same question in order; 'value' is the same as 'label'); 'questions[]' Individual entries (header / question / Ask yourself options; entries with empty text are not included — zcode multi-question responses are keyed by the question body), each question also includes 'multiSelect' ('questions[].multiSelect') and 'option_details' ('options[].description') | Real machine trigger (zcode 3.15.x, 2026-10-21 P0; 'questions[]' Question retained on 2026-11-05 added, tested session cs_01m6nhe07 two questions merged and presented, answers were fixed after zcode discarded) |
+| zcode `interaction/requestPermission` | permission | `toolName` | `reason` | 'options[].name' (each option comes with a 'response' object, returned to zcode as-is upon release) | Real machine trigger (zcode 3.15.3, payload pattern exactly as previously marked as "source code inference") |
+**ACP question-type and authorization-type use the same method** (`session/request_permission`), distinguished by `toolCall.title`: if it equals "AskUserQuestion," it is question-type; otherwise, it is authorization-type (on real devices: when Kimi asks a question, the title is "AskUserQuestion," and when authorizing, the title is "Bash"). **This judgment applies only to `session/request_permission`** — question requests in form format (`elicitation/create`) do not have `toolCall.title` in the payload and are all treated as question-type.
+**The form format (`elicitation/create`) is completely different from the options list format**: Both the questions and selectable values are in `requestedSchema`—each field in `properties` is a question (field names like `q0`, `q1`), and the `oneOf` or `enum` within the field are the selectable values for that question; fields with the same prefix plus a `_custom` suffix are free-text entries for the same question. Normalize by retaining **all non-free-text fields**: report each question as an entry in `questions[]` (even a single question is reported as exactly 1 entry, as of 2026-11-10), and write back the answers by the original field names for each question; old `description` values are concatenated in question order, and old `options` are flattened in question order. Free-text fields must be skipped and cannot be counted as separate questions; they also do not go into the options list (see the `opencode` row in the table above). Free-text responses should be written back to the field by the response translation; if the field does not exist, proceed with continuation. **If selectable values cannot be obtained, `options` is empty** (the field has neither `oneOf` nor `enum`, nor free-text fields): the client has no way to choose and must terminate this round—providing any option will be rejected as an invalid parameter (`-32602`).
+**Multi-select fields (`type` is `array`) have no real device data yet**: The `question` tool in opencode only produces single-select fields—for 9 real payloads (in `requestedSchema.properties` there is only `q0`, `type` is `string`, corresponding to the free-text field `q0_custom`), there has never been a field where `type` is `array`. In the table above, 'multi-select fields take values from `items`' is a defensive way of writing based on the JSON structure; there is no corresponding real payload in opencode to verify it yet, so it is truthfully marked as **to be added**—the missing condition is 'opencode needs to be able to produce question fields where `type` is `array`'.
+Fields such as `sessionId` / `turnId` / `requestId` in the payload do not enter the normalized form but must be retained as-is so they can be referenced (zcode's `requestId` is its own generated response correlation key). The `tool_call_id` field in the normalized form: ACP-class requests carry `toolCallId` (used for troubleshooting and log referencing), while zcode's normalized form is always null. This field does not participate in any deduplication (the deduplication mechanism has been removed, §7.1.6).
+#### 7.1.3 Response Forms
+**Release (the answer was given manually)** — Translate the answer back into the provider's response format:
+| provider / Method | Response Format | Basis |
 | --- | --- | --- |
-| ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<选中的 optionId>"}}` | 真机验证（opencode v2.0.18 / kimi 2.1.1 都按 optionId 选中后继续执行） |
-| ACP `session/request_permission`，取消 | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，本次未真机验证） |
-| ACP `session/request_permission`，opencode 的提问授权请求 | `{"outcome": {"outcome": "selected", "optionId": "<allow_once 那项的 optionId>"}}`（baton 自动放行，只放这一次，绝不回 allow_always） | 真机验证（opencode v2.0.22 与 v2.1.2 + `permission.question=ask`：放行后 opencode 继续发提问） |
-| ACP `elicitation/create` | 单问题：`{"action": "accept", "content": {"<字段名>": "<答案>"}}`；多问题：`content` 按 `answers` 的顺序包含每个问题字段的答案，如 `{"q0": "<第一问答案>", "q1": "<第二问答案>"}`。逐问 `{choice, text}`（2026-11-10 修订，Issue #102）：`text` 非空且该问有 `_custom` 字段时写 `{<字段名>_custom: text}`（文本优先，选项不再重复写——opencode 两个都填时模型看到自由文本）；该问没有 `_custom` 字段（kimi）时**整体转接续**（逐问答案拼段补发 prompt，§7.1.7）。缺答、答案数量不符或用了其他问题的选项时 `-32602` 回绝；多选字段的值是数组 | 单问题真机验证（opencode v2.0.22 / v2.1.2：工具变 completed，答案回到模型）；多问题字段映射 2026-11-08 按 kimi 2.4.1 真实载荷补齐，kimi 与 opencode 共用 |
-| ACP `elicitation/create`，取消 | `{"action": "decline"}`（拒绝）或 `{"action": "cancel"}`（取消） | 规范（ACP 规范定义，本次未真机验证） |
-| zcode `interaction/requestUserInput`，单问题 | `{"action": "accept", "content": {"answer": "<答案>"}}`（放弃用 `{"action": "decline"}`） | 真机验证（zcode 3.15.x，2026-10-21 P0：模型收到了答案并继续） |
-| zcode `interaction/requestUserInput`，多问题 | `{"action": "accept", "content": {"answers": {"<问题原文>": "<该问答案>", …}}}`（逐问映射，键是问题正文——选项的 `value` 与 `label` 相同）。逐问 `{choice, text}`（2026-11-10 修订，Issue #102）：单选 + 补充 → 「选项\n文本」拼进一个字符串；多选问题 → 字符串数组（原生多选形态，带补充时附加在数组末尾）；纯自由输入 → 文本本身直填（zcode 不认非选项值时由接续 / 新 turn 重发承载，上层语义不变——Issue #102 定稿）。某问缺答或选项不属于该问时 `-32602` 回绝 | 真机验证（2026-11-05，会话 cs_01m6nhe07：裸 `content.answer` 在两问请求里被 zcode 整个丢弃、AskUserQuestion 以 requires user answers 失败；zcode.cjs 的答案提取按问题正文做键、裸 `answer` 仅单问题生效） |
-| zcode `interaction/requestPermission` | 选中选项自带的 `response` 对象（如 `{"decision": "allow", "reason": "Approved once"}`），原样回给 zcode | 真机验证（zcode 3.15.3：选中「Allow once」后原样回该选项自带的 `response` 对象，工具照常执行） |
-
-**zcode 授权类的选项数量不是固定的三个**：`build` 模式下是三个（Allow once /
-Always allow in this project / Deny）；`guarded` 模式下的高风险命令只有两个
-（Allow once / Deny），**没有「Always allow in this project」**——不能假设授权
-请求一定带三个选项。
-
-**拒绝（用户拒绝做选择）**——决定命令 `action=decline` 时（2026-11-10 语义
-修订，Issue #102）：decline 的语义是「用户拒绝做选择，请用推荐答案继续」，
-**不是取消提问**。baton 把它**合成成固定文本应答**（`DECLINE_TEXT` = 「用户
-拒绝做选择，请使用推荐答案」）再走 answer 的既有翻译与送达路径——多问题
-请求逐问都填这条文本；单问题（或表单带 `_custom` 字段）直达（zcode 进
-`content.answer`、opencode 填 `_custom` 字段），kimi 等无自由文本字段的形态
-走接续（§7.1.7，同连接补发该文本）。decline 的决定不允许携带
-`choice` / `text` / `answers`（server 侧校验拦截，baton 侧恒空）。
-
-provider 的**原生拒绝形态**保留为内部基础件，供三处使用——自由文本应答的
-接续（拒绝形态应答 + 同连接补发 prompt）、agent 自行结束请求后的干净退出
-（`human_request_closed`，写回的内容 agent 早已丢弃）、ExitPlanMode 模式切换
-审批的自动拒绝（§7.1.1 的例外）：
-
-| provider / 方法 | 原生拒绝形态 | 依据 |
+| ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<selected optionId>"}}` | Real device verification (opencode v2.0.18 / kimi 2.1.1 both continue execution after selecting optionId) |
+| ACP `session/request_permission`, Cancel | `{"outcome": {"outcome": "cancelled"}}` | Specification (defined by ACP specification, not verified on a real device this time) |
+| ACP `session/request_permission`, opencode's question authorization request | `{"outcome": {"outcome": "selected", "optionId": "<optionId of allow_once>"}}` (Baton automatically allows, only once, never returns allow_always) | Real device verification (opencode v2.0.22 and v2.1.2 `permission.question=ask`: after allowing, opencode continues to send questions) |
+| ACP `elicitation/create` | Single question: `{"action": "accept", "content": {"<field_name>": "<answer>"}}`; Multiple questions: `content` contains the answer for each question field in the order of `answers`, e.g., `{"q0": "<answer to first question>", "q1": "<answer to second question>"}`. For each question `{choice, text}` (revised 2026-11-10, Issue #102): if `text` is non-empty and the question has a `_custom` field, write `{<field_name>_custom: text}` (text takes priority, option is no longer repeated—if both are filled in opencode, the model sees the free text); if the question does not have a `_custom` field (kimi), **transfer the whole answer for continuation** (answers sent in segments with prompt, §7.1.7). Missing answers, mismatched number of answers, or using options from other questions will be rejected with `-32602`; values for multi-select fields are arrays | Single-question real-device verification (opencode v2.0.22 / v2.1.2: tool becomes completed, answers return to the model); multi-question field mapping 2026-11-08 completed according to kimi 2.4.1 real payload, shared between kimi and opencode | ACP `elicitation/create`, cancel | `{"action": "decline"}` (reject) or `{"action": "cancel"}` (cancel) | Specification (ACP specification defined, not real-device verified this time) | zcode `interaction/requestUserInput`, single question | `{"action": "accept", "content": {"answer": "<answer>"}}` (give up using `{"action": "decline"}`) | Real-device verification (zcode 3.15.x, 2026-10-21 P0: model received the answer and continued) |
+| zcode 'interaction/requestUserInput', multiple questions | '{"action": "accept", "content": {"answers": <Original question>{"": "<The answer to the question>", ...}}} '(Query-by-question mapping, key is the question body—the option's 'value' is the same as 'label'). Question-by-question '{choice, text}' (Revised 2026-11-10, Issue #102): Single choice Supplement → 'Option\nText' is concatenated into a string; Multiple choice → String array (native multiple choice form, appended at the end of the array when supplemented); Pure free input → direct text (if zcode does not recognize non-option values, resend by continuation/new turn, upper-level semantics remain unchanged—Issue #102 final). If a question is missing an answer or an option is not included, '-32602' rejects | Real machine verification (2026-11-05, Session cs_01m6nhe07: 'content.answer' is completely discarded by zcode in two-question requests, AskUserQuestion fails with 'requires user answers'; zcode.cjs answers are extracted by the main question body, and 'answer' is only effective for single questions) |
+| zcode `interaction/requestPermission` | Select the default 'response' object of the option (e.g., '{"decision": "allow", "reason": "Approved once"}'), and return it to zcode | Authentic machine verification (zcode 3.15.3: After selecting "Allow once," return the default 'response' object to the option, and the tool runs as usual) |
+**The number of options for zcode authorization is not fixed at three**: in `build` mode, there are three (Allow once / Always allow in this project / Deny); in `guarded` mode, high-risk commands only have two (Allow once / Deny), **there is no 'Always allow in this project'** — you cannot assume that an authorization request will always have three options.
+**Decline (User Refuses to Make a Choice)** — When deciding the command `action=decline` (Semantic Revision on 2026-11-10, Issue #102): the meaning of decline is 'the user refuses to make a choice, please continue with the recommended answer,' **not canceling the question**. Baton synthesizes it into a fixed text response (`DECLINE_TEXT` = 'The user refuses to make a choice, please use the recommended answer') and then follows the existing translation and delivery path for the answer — for multi-question requests, this text is filled in for each question; for single questions (or forms with the `_custom` field), it goes directly (zcode into `content.answer`, opencode fills the `_custom` field); forms like kimi without free text fields follow continuation (§7.1.7, sending this text in the follow-up). A decline decision is not allowed to carry `choice` / `text` / `answers` (server-side validation intercepts, baton side remains empty).
+The **native rejection forms** of the provider are retained as internal basic components for three uses—the continuation of free-text responses (rejection form responses, along with the re-sent prompt), clean exit after the agent ends the request on its own (`human_request_closed`, the content written back has long been discarded by the agent), and ExitPlanMode mode switch. Automatic rejection during approval (exception in §7.1.1):
+| provider / Method | Native Rejection Form | Basis |
 | --- | --- | --- |
-| ACP `session/request_permission` | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，未真机验证） |
-| ACP `elicitation/create` | `{"action": "decline"}` | 规范（ACP 规范定义，未真机验证） |
-| zcode `interaction/requestUserInput` | `{"action": "decline"}` | 形态取自 zcode 源码（§7.1.3 放行行的「放弃用」注记）；decline 分支未真机验证。2026-11-09 起该形态被 `--decline-mode-switch` 自动拒绝使用（§7.1.1 的例外），接续与干净退出也用它 |
-| zcode `interaction/requestPermission` | **不支持**：baton 以 `-32602` 回绝 | 该方法没有记载过拒绝形态；授权请求自带 Deny 选项，拒绝靠 `answer` 选中 Deny 项 |
-
-**终止（不允许等待人工）**——用专用错误码应答，见 7.1.4。
-
-放行时各字段的取法（P1 实现）：
-
-- `choice` 是选中的**选项文字**，baton 按选项文字回查 provider 的原始选项条目，
-  再取出应答所需的字段（ACP 取 `optionId`；zcode 授权类取 `response` 对象）；
-- 选项文字对不上（不在该请求的 `options` 内）→ baton 以 JSON-RPC 标准错误码
-  `-32602`（参数非法）应答 agent，agent 走自己的失败路径——不悬挂；
-- `text`（补充说明）只在应答格式支持自由文本时送达 agent——zcode 提问类的
-  `content.answer` 同时装选项文字与补充说明（中间换行）；ACP 授权类与 zcode
-  授权类的应答格式没有自由文本字段（协议 §7.1.3 定的形态），`text` 送不到
-  agent；
-- **表单形态（ACP `elicitation/create`）的自由文本写进自由填写字段**
-  （`<字段名>_custom`）：单问题的整体 `text` 与多问题逐问 `answers[].text`
-  同路——有 `_custom` 字段直达填入（选项值必须符合 `requestedSchema`，自由
-  文本不在选项值域内），没有的形态走接续（见下表）。
-
-**自由文本应答（`choice` 为空、`text` 非空；多问题为逐问 `answers[].text`）的
-分流（2026-11-08 增补，Issue #69；2026-11-10 扩到逐问，Issue #102）**
-——baton 按请求形态决定送达方式，server 不感知：
-
-| 请求形态 | 送达方式 | 依据 |
+| ACP `session/request_permission` | `{"outcome": {"outcome": "cancelled"}}` | Specification (Defined by ACP specification, not verified on real device) |
+| ACP `elicitation/create` | `{"action": "decline"}` | Specification (Defined by ACP specification, not verified on real device) |
+| zcode `interaction/requestUserInput` | `{"action": "decline"}` | Form taken from zcode source code (§7.1.3 release line annotation "abandon use"); decline branch not verified on real device. Since 2026-11-09, this form is automatically rejected by `--decline-mode-switch` (§7.1.1 exception), also used for follow-up and clean exit |
+| zcode `interaction/requestPermission` | **Not supported**: baton rejects with `-32602` | This method has no recorded rejection form; authorization requests include a Deny option by default, rejection is done by selecting Deny in `answer` |
+**Termination (No Waiting for Human Intervention Allowed)** — Respond with a dedicated error code, see 7.1.4.
+Field selection method when releasing (P1 implementation):
+- 'choice' is the selected **option text**; baton checks the provider's original option entry by the option text,
+  then extract the required fields for the response (ACP takes 'optionId'; zcode authorization class takes the 'response' object);
+- Option text does not match (not in the request's 'options') → baton uses JSON-RPC standard error codes
+  '-32602' (parameter invalid) responds to agent, which follows its own failure path—no hanging;
+- 'text' (Additional note) is only delivered to the agent — zcode question class when the response format supports free text
+  'content.answer' Includes option text and additional notes (with a line break in the middle); ACP authorization class and zcode
+  The response format for authorization classes does not include a free-text field (as defined in protocol §7.1.3), so 'text' cannot be delivered
+  agent;
+- **Form form (ACP 'elicitation/create') free text input into freely filled fields**
+  ('<Field Name>_custom'): The overall 'text' of a single question and the 'answers[].text' of multiple questions.
+  Same path—has a '_custom' field to go directly to fill (option value must match 'requestedSchema', free).
+  text is not inside the option value range), and the shape without it continues (see table below).
+**Routing for free-text responses (`choice` is empty, `text` is non-empty; for multiple questions, it is `answers[].text` per question) (supplemented on 2026-11-08, Issue #69; expanded to per question on 2026-11-10, Issue #102)**
+——baton determines the delivery method according to the request form, the server is not aware:
+| Request Form | Delivery Method | Basis |
 | --- | --- | --- |
-| zcode 提问类·单问题 | **直达**：`content.answer` = 纯文本（既有行为，`content.answer` 是自由字符串） | zcode 3.15.x 实测（P0）；2026-11-08 固化为协议承诺 |
-| zcode 提问类·多问题 | **直达**：逐问自由文本作为该问 `content.answers` 的值直填 | Issue #102 定稿；zcode 不认非选项值时由接续 / 新 turn 重发承载（上层语义不变） |
-| ACP 表单·带 `_custom` 自由填写字段（opencode，单问题整体 text 或多问题逐问 text） | **直达**：`content` 填 `{<字段名>_custom: text}`——server 不需要先选中自由填写选项，baton 直接填入 | opencode v2.1.2 表单原生带 `_custom`；kimi 2.4.1 反查证实不带 `_custom` 的表单无法携带自由文本（反向映射只认逐字等于选项 label 的值，其余防御性丢弃） |
-| ACP 表单·无 `_custom`（kimi 单问题或多问题的任一问带 text）与 ACP `session/request_permission` 提问类（kimi） | **接续**：按该方法的拒绝形态应答 agent + 按 §7.1.7 同连接补发 prompt（多问题时逐问答案拼成一段：每问一行「小标题：选择「…」/ 回答「…」」，整段送达） | kimi 两条提问路径的应答格式都没有自由文本字段（2.4.1 包体反查 `elicitationResponseToQuestionAnswers`） |
-| 全部授权类（kind=permission） | **不放行**：以 `-32602` 回绝（错误信息注明「授权类请求不支持自由文本应答」）——server 校验之外的双层防御 | 授权的应答必须是选项 |
-
-#### 7.1.7 自由文本应答的接续（2026-11-08 增补，Issue #69；2026-11-11 修订，Issue #120）
-
-无法直达的请求形态（kimi 提问类）收到自由文本应答时，baton 在**本进程、本
-连接**内消化「拒绝 + 结束当前轮 + 以用户文本继续」，ACP 轮边界不上报——上
-层（server / 界面）看到的是同一个 turn 内「提问 → 用户自由文本（role=user
-消息）→ agent 带着上下文继续」：
-
-1. **拒绝应答**：baton 按该请求的拒绝形态应答 agent（挂起解除，拒绝全链路
-   既有），`text` 登记为接续待发文本；
-2. **主动结束当前轮**（2026-11-11 修订，Issue #120）：登记接续文本后 baton
-   **立即发送 `session/cancel` 内部取消当前轮**——agent 以 `cancelled` 收尾，
-   模型不再带着「用户未作答」的工具结果继续跑后续工作。此前版本等第一个 ACP
-   轮「自然收尾（模型『你未作答』等自发行为）」，现场实测模型会带着未作答结
-   论继续干几分钟（cs_01m749m2w75560h0bceaxantpc），期间用户取消还会把接续文
-   本一并作废。轮边界照旧**不**上报 `turn_finished`，也不重复上报
-   `turn_started`；
-3. **接续原文上报**：上报一条 `role=user` 的 `message_chunk`（`content` 为
-   单个 text 块，`message_id` 为 baton 合成 ID）——走与 agent 消息同一条
-   通道，消费方按既有 user 消息形态呈现；
-4. **同连接补发**：对同一会话再发一次 `session/prompt`（接续文本为单文本
-   块），第二个 ACP 轮的事件自然流入同一条上报流；
-5. **合并收尾**：最终只上报一个 `turn_finished`——`stop_reason` 取末轮、
-   `usage` 按 §5.2 的口径合并（token 类键逐轮相加；`used` / `size` / `cost`
-   是 agent 侧会话累计值，取末轮）、`duration_ms` 贯穿计算、`turn_started`
-   不重复上报。
-
-**重问防护（baton 内聚）**：接续待发窗口内（拒绝已应答、接续 prompt 未发出；
-内部取消把窗口压缩到毫秒级，但取消送达前的在途重问仍可能落入）agent 重问 →
-baton 对新提问自动按拒绝形态应答、**不上报** `human_request` 事件（用户不被
-打扰），上限 2 次；超限恢复挂起上报、等待 server 决定（接续文本仍保留）。
-授权类请求不自动拒绝——静默拒绝工具调用不安全，照常挂起上报。
-
-**失败与取消（2026-11-11 修订，Issue #120：区分内部取消与用户取消）**：两种
-`cancelled` 结局语义不同——
-
-- **baton 的内部取消**（步骤 2 为回填发起）：接续文本照常注入补发，不算取消；
-- **server 下发的用户取消**（`cancel_turn` / SIGTERM）：接续文本作废、turn 按
-  既有取消路径收尾；用户取消随时生效并覆盖内部取消（两者竞争时以用户取消为
-  准）。进程终止在接续等待期照常生效；接续 prompt 已发出后的取消与普通 turn
-  取消一致。
-- 补发前的轮以错误（RpcError / 连接断开）收尾时，接续文本作废、turn 按既有
-  error 路径收尾。
-
-#### 7.1.4 应答 agent 的专用错误码 `human_request_terminated`
-
-| 项 | 值 |
+| zcode Question Type · Single Question | **Direct Link**: 'content.answer' = plain text (existing behavior, 'content.answer' is a free string) | zcode 3.15.x Tested (P0); 2026-11-08 Solidified as protocol commitment |
+| zcode Question Type · Multiple Questions | **Direct Access**: Fill in the free text for each question as the value of 'content.answers' for each question | Issue #102 finalized; When zcode does not recognize non-option values, it is re-carried by continuation / new turn (upper-level semantics unchanged) | | ACP form with '_custom' freely filled fields (opencode, single-question overall text or multi-question question-by-question text) | **Direct to**: 'content' Enter '{<Field Name>_custom: text}' — Server does not need to select the free-form option first; baton directly enters | OpenCode v2.1.2 form natively includes '_custom'; kimi 2.4.1 Backcheck confirms that forms without '_custom' cannot carry free text (reverse mapping only recognizes the value of the label option verbatim, discarding the rest defensively) |
+| ACP form · No '_custom' (any question with text in kimi single or multiple questions) and ACP 'session/request_permission' question class (kimi) | **Continuation**: Respond in the rejection pattern of this method. The agent re-sends prompts in §7.1.7 with the same connection (for multiple questions, the answer is concatenated into a paragraph: one line per question: "Subheading: select '...' / answer '...', delivered as a whole paragraph) | Kimi: The response format for both question paths does not include a free text field (2.4.1 package backlookup 'elicitationResponseToQuestionAnswers') |
+| All authorization classes (kind=permission) | **No permission**: Reject with '-32602' (error message indicating "permission class requests do not support free-text responses") — Dual defense outside of server validation | Authorized responses must be optional |
+#### 7.1.7 Continuation of Free Text Responses (Supplemented on 2026-11-08, Issue #69; Revised on 2026-11-11, Issue #120)
+For request forms that cannot be accessed directly (kimi question type), when receiving a free-text response, baton processes 'reject → end the current round → continue with user text' within **this process and this connection**, without reporting the ACP round boundary. The upper layer (server/interface) sees it as the same turn: 'question → user free-text (role=user message) → agent continues with context'.
+1. **Refuse to respond**: baton responds to the agent according to the refusal form of the request (suspension removed, refusal for the entire link existing), and `text` is registered as the follow-up text to be sent;
+2. **Actively end the current turn** (revised on 2026-11-11, Issue #120): after registering the follow-up text, baton **immediately sends `session/cancel` to internally cancel the current turn** — the agent finishes with `cancelled`, and the model will no longer continue subsequent work with the tool result of "user did not respond." In previous versions, the model would naturally finish the first ACP turn (self-behavior such as 'you did not respond'), and field tests showed that the model would continue working with the unresolved conclusion for several minutes (cs_01m749m2w75560h0bceaxantpc), during which if the user canceled, the follow-up text would also be invalidated. Turn boundaries still **do not** report `turn_finished`, nor do they repeatedly report `turn_started`;
+3. **Report follow-up text**: report a `message_chunk` with `role=user` (`content` as a single text block, `message_id` as the baton-generated ID) — sent through the same channel as agent messages, and the consumer presents it as the existing user message format;
+4. **Resend on the same connection**: send `session/prompt` again for the same session (follow-up text as a single text block), and events from the second ACP turn naturally flow into the same reporting stream;
+5. **Merge completion**: ultimately only one `turn_finished` is reported — `stop_reason` takes the last turn, `usage` is merged according to §5.2 (token-type keys are added turn by turn; `used` / `size` / `cost` are session cumulative values on the agent side, taking the last turn), `duration_ms` is calculated throughout, and `turn_started` is not reported repeatedly.
+**Repeated Request Protection (baton cohesion)**: Within the continuation pending window (rejecting already responded ones, continuation prompts not yet sent; internally canceling compresses the window to the millisecond level, but repeated requests already in transit before cancellation may still fall in) agent repeated requests →
+The baton automatically responds to new questions in a rejection form, **does not report** the `human_request` event (so the user is not disturbed), with an upper limit of 2 times; if exceeded, it resumes suspension and reporting, waiting for the server's decision (the continuation text is still retained).
+Authorization-type requests are not automatically rejected — silently rejecting tool calls is unsafe, so they are normally suspended and reported.
+**Failure and Cancellation (Revised on 2026-11-11, Issue #120: Distinguishing Internal Cancellation from User Cancellation)**: The two `cancelled` outcomes have different semantics——
+- **Internal cancellation by baton** (Step 2 is for backfill initiation): Follow-up text is injected as usual for re-sending, and it is not considered a cancellation;
+- **User cancellation issued by the server** (`cancel_turn` / SIGTERM): Follow-up text is voided, and the turn is terminated according to the existing cancellation path; user cancellations take effect immediately and override internal cancellations (in case of a conflict, user cancellation prevails). Process termination takes effect as usual during the follow-up wait period; cancellations issued after the follow-up prompt has been sent are handled the same as a normal turn cancellation.
+- If the previous turn ends with an error (RpcError / connection disconnected) before re-sending, the follow-up text is voided, and the turn is terminated according to the existing error path.
+#### 7.1.4 Dedicated Error Code for Responding Agents `human_request_terminated`
+| Item | Value |
 | --- | --- |
-| 数值 | `-32001`（JSON-RPC 服务端错误码段，与 -32601 同类） |
-| 消息 | `本环境不允许等待人工，请结束本轮并把问题写进最终回复` |
-| 语义 | 本环境不允许等待人工，请结束本轮并把问题写进最终回复 |
-| 适用范围 | baton 应答 agent 的反向请求时使用。**不属于 §5.2 的 envelope error 码集合**（那套是 baton 上报 server 的事件码，两套码互不相干） |
-
-实测反应（2026-10-21 的 P0 一轮与 2026-10-22 的复测一轮，均不悬挂）：
-
-| agent / 场景 | 反应 | turn 终态 | 依据 |
+| Code | `-32001` (JSON-RPC server error code range, similar to -32601) |
+| Message | `This environment does not allow waiting for human intervention. Please end this round and include the question in the final response` |
+| Meaning | This environment does not allow waiting for human intervention. Please end this round and include the question in the final response |
+| Scope of Use | Used when baton responds to an agent’s reverse request. **Not part of the envelope error code set in §5.2** (That set is for baton reporting events to the server, the two code sets are unrelated) |
+Actual test response (Round 1 of P0 on 2026-10-21 and Round 1 of the retest on 2026-10-22, neither suspended):
+| agent / scenario | Response | turn final state | Basis |
 | --- | --- | --- | --- |
-| kimi，授权类 | 该工具判失败，模型写一句「权限被拒绝」的说明 | `end_turn` | 真机触发（kimi 2.1.1） |
-| kimi，提问类 | 该问题被判「取消」（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发（kimi 2.1.1） |
-| opencode，授权类 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发（opencode v2.0.18） |
-| opencode，提问类（v2.0.18 – v2.0.21） | 那几个版本没有提问类反向请求：工具直接失败（报 "The user dismissed this question"） | `cancelled` | 真机触发（v2.0.18 / v2.0.21） |
-| opencode，提问类（走 `elicitation/create`，v2.0.22 起才有） | 该问题被当成「用户放弃了这个问题」：工具转 `failed`，报 "The user dismissed this question" | `cancelled`（无最终回复） | 真机触发（opencode v2.1.2，2026-10-22 复测：baton 正常产出 `turn_finished`，没有悬挂；v2.0.22 上只确认了提问请求本身） |
-| zcode，提问类 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发（zcode 3.15.x，2026-10-21 P0） |
-
-2026-10-22 那轮只测了 opencode v2.1.2 与 zcode 3.15.3，本机没有装 kimi，
-上表 kimi 那两行仍是 2026-10-21 P0 的实测结果（kimi 2.1.1），那一轮没有复测。
-
-**两件容易混的事**（opencode v2.1.2）：
-
-- 「客户端**没有**声明 `elicitation.form`」时，opencode 取消表单、让模型自己拿
-  主意（错误信息是 "The question couldn't be shown to the user in this client"），
-  终态是 `end_turn`；
-- 「客户端**声明了**能力、但用 `-32001` 拒绝应答」时，opencode 把提问当成用户
-  放弃，终态是 `cancelled`（上表「走 `elicitation/create`」那一行）。
-
-这两种情形终态不同，不要混。
-
-因此「问题必定到达用户」不能只靠 agent 配合：zcode 会照做，kimi 与 opencode
-v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你暂时未作答」，问题
-原文并没有进最终回复）。opencode v2.0.22 起会把提问发出来（走
-`elicitation/create`），但用专用错误码终止时（v2.1.2 实测）终态是 `cancelled`，
-问题原文同样没有进最终回复。收尾时用 `human_request` 事件里的原文补上（优先取
-该 job 最终 assistant 消息，为空或不含问题时用事件的 `title + description`
-合成）。
-
-#### 7.1.5 挂起期间的行为（P1 实现）
-
-- **baton 一律挂起**：收到人工请求后不答复 agent（agent 的进程与反向请求的
-  应答通道都保持打开），只上报 `human_request` 事件，等 server 的决定命令。
-  模板属性不传给 baton——决定点集中在 server 一处；
-- **断线不影响挂起**：baton ↔ server 的 WS 断线与 agent 端的等待是两条通道。
-  断线后 baton 主动重连（不等下一次发送——挂起时没有新事件可发），按确认位置
-  补发暂存缺口（若那条 `human_request` 事件已被确认释放则不重发，server 侧的
-  未决请求仍然有效）；未被确认时它会再次到达，server 按 `event_id` 去重并据此
-  下发决定命令，挂起的请求照常恢复；
-- **agent 自行收尾**：部分 agent 对自己的反向请求有内置超时，等不及就放弃并
-  结束本轮。此时 `turn_finished` 先到，baton 释放挂起的请求（不再等人工），
-  迟到的 `human_request_resolve` 被幂等回绝（error `bad_params`，不影响 turn）；
-- **agent 轮次中途自行结束提问**（2026-11-07 增补，Issue #66）：与上一条不同，
-  有的 agent 对提问类反向请求有内置计时器，到点**自动作答并继续执行**——轮次
-  不结束，`turn_finished` 的释放路径覆盖不到（已实测：zcode 3.17.x 对
-  `AskUserQuestion` 内置 300 秒定时器，到点以空答案 accept 收尾并继续，用户
-  迟到提交的答案被 CLI 静默丢弃）。baton 的识别与上报：question 类请求仍挂起
-  且未收到决定时，观察到对应的提问工具调用到达终态（zcode 按
-  `AskUserQuestion` 的 `tool_call` 终态帧识别；请求没有底层工具调用标识，按
-  事件顺序关联，并发多问的极端场景按先后顺序关闭最早挂起的一条）→ 关闭挂起
-  项（不再等待、不再写回应答）并上报 `human_request_closed` 事件，server 据此
-  撤掉等待态（界面显示「agent 已自行继续」，迟到提交按 409 回绝）。zcode 3.17.x
-  上这个计时器另有运行偏好开关（见 §7.1.1 的 zcode 行）：baton 对已验证版本
-  显式关闭，提问等待回到无时限形态，本条识别与上报作为防护层保留；
-- **baton 侧不设内部超时**：baton 一直等 server 的决定，自己不计时。server 若既
-  不下决定也不取消，挂起会一直持续（agent 那边同样在等）。终止由 server 负责——
-  步骤级 / turn 级超时到点时终止 baton 进程：先发 SIGTERM，baton 收到后走优雅
-  取消，转成 agent 的取消通知（ACP 的 `session/cancel`、zcode 的 `session/stop`）；
-  agent 响应后 turn 以 `cancelled` 收尾、挂起的请求随之释放、baton 退出码 0。
-  agent 是否理会挂着时的取消通知取决于 agent 实现——不理会时挂起持续，由 server
-  强制终止进程（`cancel_turn` 命令走同一条路径）；
-- **baton 侧不设内部超时**：baton 一直等 server 的决定，自己不计时。server 若既
-  不下决定也不取消，挂起会一直持续（agent 那边同样在等）。终止由 server 负责——
-  步骤级 / turn 级超时到点时终止 baton 进程：先发 SIGTERM，baton 收到后走优雅
-  取消，转成 agent 的取消通知（ACP 的 `session/cancel`、zcode 的 `session/stop`）；
-  agent 响应后 turn 以 `cancelled` 收尾、挂起的请求随之释放、baton 退出码 0。
-  agent 是否理会挂着时的取消通知取决于 agent 实现——不理会时挂起持续，由 server
-  强制终止进程（`cancel_turn` 命令走同一条路径）；
-- **probe 调试模式没有 server 可询问**：人工请求照样上报，但不挂起等待，直接以
-  终止语义应答（专用错误码 `-32001`）——agent 不悬挂。模式切换审批请求
-  （ExitPlanMode，zcode 固定文案 / ACP toolCall.title）在 probe 下同样被
-  `--decline-mode-switch` 自动拒绝（比终止语义应答更早完成，agent 不悬挂，
-  见 §7.1.1 的例外）。
-
-#### 7.1.6 重复请求与子代理归属
-
-**重复请求的处理（2026-11-10 第二次修订，Issue #106）**：按等待状态分两半——
-
-- **未决去重（恢复）**：zcode 对未应答的 `interaction/requestUserInput` 会
-  **持续重发**同一问题（实测节奏 1/2/4/8s 后稳定每 10s 一次，2 分钟 17 条、
-  重发载荷除 requestId / toolCallId 外逐字段一致，之后超时放弃；现场
-  cs_01m70v2btm86z17pats6wwdjhy）。同键请求在等待决定期间**共用同一个挂起
-  Future、不重复上报**——键取标识键 `(session_id, tool_call_id)`（ACP 类）
-  或文本键 `(session_id, kind, title, description)`（zcode，tool_call_id
-  恒 null）；决定下来（或 agent 放弃）时所有底层请求一起得到应答。Issue
-  #102 曾整体删除该机制并判断触发场景不出现，Issue #106 实测证伪后恢复；
-  删除期间的后果：17 条独立挂起里 16 条无人应答（resolve 按 request_id
-  只命中一条），turn 永久卡死。
-- **决定复用（维持删除）**：决定做出**之后**到达的同键请求不复用上次的
-  决定——照常生成新 `request_id`、再次上报、再问一次用户（Issue #102 删除，
-  未被 #106 证伪；键随共享条目全部结束而清除，决定后的重发不会误合并）。
-- **放弃时全批关闭**：zcode 重试超限放弃提问（AskUserQuestion 工具调用置
-  终态）时，baton 关闭**全部**挂起提问（含共用挂起的全部重发条目，各按
-  §7.1.3 拒绝形态应答 agent），并以上报列表首条发 `human_request_closed`
-  事件——此前只关最早一条，其余条目永久无响应（Issue #106）。
-
-**子代理归属**（2026-11-03 增补，2026-11-04 修订）：`human_request` 事件的
-envelope `subagent` 字段按两级解析（§4.1；决策 17）：
-
-1. 请求载荷里能翻译出子代理信号的（`_meta.opencode/child-session`，经补丁
-   翻译）直接采用；
-2. 载荷缺该信号时（opencode v2.1.2 实测：`elicitation/create` 不带 `_meta`，
-   只带子代理 session 前缀的 `toolCallId`，形如 `ses_xxx:call_yyy`；主 agent
-   的工具调用 id 是裸 id），取 `toolCallId` 的 session 前缀回退查登记表——
-   登记表由本 turn 的 `session/update` 私有信号（子代理 session id → 名称）
-   维护，主 agent 的裸 id 查不中，保持 null。
-
-两级都取不到如实 null，不做假归属。
-
-#### 7.1.8 codex 的两套提问机制与异步接续（2026-11-14 增补，Issue #194）
-
-codex 的提问有两条通路，`human_request` 事件复用既有键形（不新增键、
-协议版本不变），形态差异全部消化在 baton 内：
-
-- **阻塞式**：`item/tool/requestUserInput` 反向请求（原生只在 Plan 模式
-  可用；baton spawn 恒定注入 `-c features.default_mode_request_user_input=true`
-  feature 覆盖把它带进默认执行模式，见 providers.md codex 章节）——
-  走 §7.1 的既有挂起 / 决定 / 应答模型；
-- **异步式**：模型调用 `request_user_input_async` 工具，立即返回
-  `accepted`、不产生反向请求，问题只以一个 `delivery=async` 的
-  agentMessage item（带结构化 `questions[]`，条目 `{title, options}`、
-  title 即问题全文）出现在 item 流里，答复按 codex 原生设计以后续新
-  用户消息形式到达。baton 的处理（§7.1.7 接续模式的 codex 版）：
-  1. 检测到该 item 即 `turn/interrupt` 打断当前轮（真机实测约 0.1 秒内
-     以 interrupted 收尾；轮已自然收尾的竞态下 interrupt 在途无害）；
-  2. 轮边界清队（旧轮迟到帧不污染下一轮），窗口内全部异步提问合并成
-     一次 `human_request` 上报（kind=question、questions[] 逐问、
-     `tool_call_id` 取 item id）并挂起——该 item 不再走普通 assistant
-     消息翻译（正文与提问卡片不重复呈现）；
-  3. 决定分支：answer / decline（DECLINE_TEXT 合成，§7.1.3 的 Issue #102
-     语义）→ 接续文本（多问题逐问一行「标题：答案」）以 role=user 消息
-     chunk（`human_input` 标记，§5.2）上报后**同线程** `turn/start` 续发
-     ——thread 持久，无须结束或重建会话；terminate 与等待期取消 → 合成
-     `turn_finished(cancelled)` 收尾（无反向请求可回 -32001，与 §7.1.4
-     的错误码通路不同源）；
-  4. 轮边界不上报 `turn_finished`，最终合并一个（`stop_reason` 取末轮、
-     usage 按原生增量逐键相加、used / size 取末轮 usage_update、
-     `duration_ms` 贯穿）。
-
-挂起中的阻塞式提问与异步提问 item 同时到达的极端组合，异步侧让位
-（记日志忽略）——阻塞式为主路径。
-
-## 8. 实现对照
-
-| 协议要素 | 实现位置 |
+| kimi, authorization type | The tool is judged as failed, the model writes a sentence stating "Permission denied" | `end_turn` | Triggered on real device (kimi 2.1.1) |
+| kimi, question type | This question is judged as "cancelled" (agent records warn: `requestPermission (question) failed; dismissing`), tool status remains completed; model writes a sentence "I have asked the question but you have not responded yet" | `end_turn` | Triggered on real device (kimi 2.1.1) |
+| opencode, authorization type | The tool is judged as failed, no further output | `cancelled` (no final reply) | Triggered on real device (opencode v2.0.18) |
+| opencode, question type (v2.0.18 – v2.0.21) | These versions do not have reverse requests for question type: tool fails directly (reports "The user dismissed this question") | `cancelled` | Triggered on real device (v2.0.18 / v2.0.21) |
+| opencode, question type (using `elicitation/create`, only available from v2.0.22) | This question is treated as "user abandoned this question": tool goes to `failed`, reports "The user dismissed this question" | `cancelled` (no final reply) | Triggered on real device (opencode v2.1.2, retest on 2026-10-22: baton normally produces `turn_finished`, no hang; on v2.0.22 only the question request itself was confirmed) |
+| zcode, question type | The tool is judged as failed, **the model writes the original question into the final reply** | `turn.completed` (success) | Triggered on real device (zcode 3.15.x, 2026-10-21 P0) |
+On 2026-10-22, only opencode v2.1.2 and zcode 3.15.3 were tested in that round. Kimi was not installed on this machine. The two rows for Kimi in the table above are still the actual test results of 2026-10-21 P0 (Kimi 2.1.1); that round was not retested.
+**Two Things That Are Easy to Confuse** (opencode v2.1.2):
+- When the client **does not** declare `elicitation.form`, opencode cancels the form and lets the model decide on its own (the error message is "The question couldn't be shown to the user in this client"), and the final state is `end_turn`;
+- When the client **declares** the capability but refuses to respond with `-32001`, opencode treats the question as the user giving up, and the final state is `cancelled` (the row in the above table that says "go through `elicitation/create`").
+These two situations have different outcomes, don't mix them up.
+Therefore, 'the question must reach the user' cannot rely solely on the agent: zcode will follow through, but kimi and opencode v2.0.18 – v2.0.21 will not (when a kimi question is canceled, the model says 'you have not answered yet,' but the original question does not enter the final reply). Starting from opencode v2.0.22, the question will be sent out (via `elicitation/create`), but when terminated with a dedicated error code (tested in v2.1.2), the final state is `cancelled`, and the original question still does not enter the final reply. During the closing, the original text in the `human_request` event is used to supplement it (preferably taking the final assistant message of that job; if empty or not containing the question, synthesize using the event's `title` and `description`).
+#### 7.1.5 Behavior During Suspension (P1 Implementation)
+- **Always pause baton**: After receiving a human request, the agent does not respond (the agent's process and the reverse request).
+  All response channels remain open), only reporting 'human_request' events to await the server's decision command.
+  Template attributes are not passed to baton—the decision point is concentrated in one server;
+- **Disconnection does not affect suspending**: WS disconnection on the baton ↔ server and waiting on the agent side are two separate channels.
+  After disconnection, the baton actively reconnects (without waiting for the next send—no new events can be sent when pending), then confirm the position
+  Reissue staging gap (if that 'human_request' event has been confirmed to be released, it will not be resent server-sided).
+  pending requests remain valid); If not acknowledged, it will arrive again, and the server will deduplicate it with 'event_id' and accordingly
+  Issue decision orders, and pending requests resume as usual;
+- **Agent self-finishing**: Some agents have built-in timeouts for their own reverse requests and abandon the merge if they can't wait
+  End this round. At this point, 'turn_finished' arrives first, baton releases the pending request (no longer waiting for manual intervention),
+  Late 'human_request_resolve' is rejected by idempotent (error 'bad_params', does not affect turn);
+- **Question about ending agent turn on its own midway** (Added on 2026-11-07, Issue #66): Different from the previous one,
+  Some agents have built-in timers for back-request questions, automatically answering at the right point and continuing execution — the turn
+  If it does not end, the release path of 'turn_finished' cannot be overwritten (tested: zcode 3.17.x is correct).
+  'AskUserQuestion' has a built-in 300-second timer, ending with an empty answer accepting and continuing with the user
+  Late submission of answers is silently discarded by the CLI). Identification and reporting of baton: question class request remains pending
+  and no decision is received, observe that the corresponding questioning tool calls the final state (zcode presses).
+  'AskUserQuestion' 'tool_call' end-state frame recognition; Request without underlying tool call identifier, press
+Event sequential association, and in extreme scenarios with multiple concurrent questions, close the earliest pending item in order) → Close the pending
+  (no longer waiting, no longer writing responses) and reporting the 'human_request_closed' event, based on which the server is based
+  Remove the waiting state (the interface shows "agent has resumed on its own"; late submissions are rejected with 409). zcode 3.17.x
+  This timer also has an operation preference switch (see zcode line in §7.1.1): baton for verified versions
+  Explicitly closed, question waiting returns to an unlimited-time pattern; this clause recognition and reporting are retained as a protective layer;
+- **No internal timeout set on the baton side**: The baton waits for the server's decision and does not time itself. If the server is the same
+  No decision or cancellation is made; the suspension will continue (the agent is also waiting). Termination is handled by the server—
+  When step-level or turn-level timeouts reach a point, terminate the baton process: SIGTERM first, baton proceeds gracefully after receiving it
+  Cancel, converted to agent cancellation notifications (ACP 'session/cancel', zcode 'session/stop');
+  After the agent responds, turn ends with 'cancelled', the pending request is released, and the baton exit code is 0.
+  Whether the agent ignores cancellation notifications when pending depends on the agent's implementation—if ignored, the suspension persists, and the server does so
+  Force terminate process (the 'cancel_turn' command follows the same path);
+- **No internal timeout set on the baton side**: The baton waits for the server's decision and does not time itself. If the server is the same
+  No decision or cancellation is made; the suspension will continue (the agent is also waiting). Termination is handled by the server—
+  When step-level or turn-level timeouts reach a point, terminate the baton process: SIGTERM first, baton proceeds gracefully after receiving it
+  Cancel, converted to agent cancellation notifications (ACP 'session/cancel', zcode 'session/stop');
+  After the agent responds, turn ends with 'cancelled', the pending request is released, and the baton exit code is 0.
+Whether the agent pays attention to the cancellation notification while being suspended depends on the agent's implementation—if ignored, the suspension continues, and the server forcibly terminates the process (`cancel_turn` command follows the same path);
+- **In probe debugging mode, there is no server to query**: manual requests are still reported, but they do not suspend waiting, and respond directly with termination semantics (dedicated error code `-32001`)—the agent does not hang. Requests to switch modes (ExitPlanMode, zcode fixed text / ACP toolCall.title) are also automatically declined under probe by `--decline-mode-switch` (completed earlier than the termination semantic response, agent does not hang, see the exception in §7.1.1).
+#### 7.1.6 Duplicate Requests and Sub-Agent Attribution
+**Handling of Duplicate Requests (Second Revision on 2026-11-10, Issue #106)**: Divided in half according to waiting status—
+- **Pending deduplication (recovery)**: zcode will handle unanswered 'interaction/requestUserInput'
+  **Continuous reposting** Same issue (tested rhythm: 1/2/4/8 seconds, then stable every 10 seconds, 17 posts in 2 minutes,
+  Resend payload is field-wise except requestId / toolCallId, then abandons after timeout; On-site
+  cs_01m70v2btm86z17pats6wwdjhy). Same-key requests share the same pending request while waiting for a decision
+  Future, no duplicate reporting** — key identification key '(session_id, tool_call_id)' (ACP class)
+  Or the text key '(session_id, kind, title, description)' (zcode, tool_call_id
+  always null); When a decision is made (or the agent abandons it), all underlying requests are answered together Issue
+  #102 The mechanism was completely removed and the trigger scene was judged not to appear; Issue #106 restored after real-world verification and falsification;
+  Consequences during deletion: 17 independent pendings, 16 unanswered (resolve pressed request_id
+  Only hit one), turn permanently freezes.
+- **Decide to reuse (maintain deletion)**: Decide that requests with the same key arriving after making **will not be reused from the previous time
+  Decision — generate a new 'request_id' as usual, report again, ask the user again (Issue #102 deleted,
+  Not falsified by #106; The key is cleared when the shared article is fully closed, and reposts after decision will not be mistakenly merged).
+- **Shut down all batches when quitting**: zcode retries the overtime abandonment question (AskUserQuestion tool call setting).
+  At the end state), baton will close **All** pending questions (including all shared pending reposted entries, each press
+  §7.1.3 Reject Morphological Response agent), and send 'human_request_closed' to the first entry of the report list.
+  Event — Previously, only the earliest article was closed; the rest permanently had no response (Issue #106).
+**Subagent Attribution** (Supplemented on 2026-11-03, Revised on 2026-11-04): The envelope `subagent` field of the `human_request` event is parsed in two levels (§4.1; Decision 17):
+1. If the child agent signal can be extracted from the request payload (`_meta.opencode/child-session`, translated via patch), use it directly;
+2. If the payload lacks this signal (opencode v2.1.2 actual test: `elicitation/create` does not include `_meta`, only the `toolCallId` with the child agent session prefix, in the form `ses_xxx:call_yyy`; the main agent's tool call id is a bare id), take the session prefix of `toolCallId` to fall back to the registration table—the registration table is maintained by the private signal of this turn's `session/update` (child agent session id → name); the main agent's bare id cannot be found, keep it null.
+If neither level can truthfully obtain a null, no false attribution will be made.
+#### 7.1.8 Codex's Two Questioning Mechanisms and Asynchronous Continuation (Supplemented on 2026-11-14, Issue #194)
+There are two pathways for codex queries. The `human_request` event reuses the existing key schema (no new keys added, protocol version remains unchanged), with all morphological differences handled within baton:
+- **Blocking**: `item/tool/requestUserInput` reverse request (natively only available in Plan mode; baton spawn constantly injects `-c features.default_mode_request_user_input=true` to override the feature and bring it into default execution mode, see the codex section in providers.md) —— follows the existing suspend/decide/respond model in §7.1;
+- **Asynchronous**: the model calls the `request_user_input_async` tool, immediately returns `accepted`, does not generate a reverse request, the question appears in the item stream only as an `agentMessage` item with `delivery=async` (containing structured `questions[]`, each entry `{title, options}`, with title being the full text of the question), and responses will later arrive as new user messages according to the codex native design. Baton's handling (§7.1.7 continuations mode codex version):
+  1. Upon detecting this item, it triggers `turn/interrupt` to interrupt the current turn (real tests show it finishes as interrupted within about 0.1 seconds; in natural turn endings, an in-flight interrupt is harmless);
+  2. Turn boundary queue clearing (late frames from the old turn do not pollute the next turn), all asynchronous questions within the window are merged into a single `human_request` report (kind=question, questions[] asked one by one, `tool_call_id` takes the item id) and suspended — this item no longer goes through normal assistant message translation (content and question card are not duplicated);
+  3. Decision branch: answer / decline (DECLINE_TEXT synthesized, semantics per §7.1.3 Issue #102) → continuation text (multiple questions answered line by line as "Title: Answer") as role=user messages.
+After a chunk (`human_input` marker, §5.2) is reported, continue sending `turn/start` on the **same thread**
+——thread is persistent, no need to end or recreate the session; terminate and waiting period cancellation → synthesis
+`turn_finished(cancelled)` for closing (no backward request can return -32001, different source from the error code path in §7.1.4);
+4. Do not report `turn_finished` at turn boundaries, merge one final one (`stop_reason` takes the last turn, usage is summed key by key according to the native increments, used / size takes the last turn’s usage_update, `duration_ms` spans throughout).
+An extreme combination where blocking questions pending and asynchronous question items arrive simultaneously, the asynchronous side yields (logging ignored) — blocking is the main path.
+## 8. Implement Comparison
+| Protocol Element | Implementation Location |
 | --- | --- |
-| attach / 命令分发 / 重连 | `baton/upstream/ws.py` |
+| attach / command dispatch / reconnect | `baton/upstream/ws.py` |
 | binding HTTP | `baton/upstream/http.py` |
-| 事件暂存 | `baton/upstream/buffer.py` |
-| 状态机 / 命令校验 / SIGTERM | `baton/turn.py` |
-| 事件模型 / ULID | `baton/events.py` |
-| session_title 事件（zcode 推送翻译 / resume 读标题 / ACP session_info_update） | `baton/providers/zcode/events.py` / `baton/providers/zcode/session.py` / `baton/app.py`（establish 补报）/ `baton/providers/acp/normalizer.py` |
-| ACP 会话（resume/load/new/prompt/cancel） | `baton/providers/acp/session.py` |
-| 归一化 / 生命周期 | `baton/providers/acp/normalizer.py` |
-| 工具行为映射 | `baton/providers/acp/toolmap.py` |
-| opencode 差异 | `baton/providers/acp/patches/opencode.py` |
-| zcode 事件翻译（含子代理归属） | `baton/providers/zcode/events.py` / `baton/providers/zcode/patch.py` |
-| exec 模式 | `baton/providers/exec_mode/` |
-| message 聚合 | `baton/output_mode.py` |
-| 人工请求（归一 / 决定 / 应答翻译） | `baton/providers/human_request.py` |
-| 模式切换审批自动拒绝（--decline-mode-switch，§7.1.1 例外） | `baton/providers/human_request.py`（识别）/ `baton/providers/zcode/session.py` 与 `baton/providers/acp/session.py`（拦截分支） |
-| 反向请求的挂起与应答 | `baton/providers/acp/rpc.py`（ACP）、`baton/providers/zcode/session.py`（zcode） |
-| 决定命令的接收与分发 | `baton/turn.py` |
-
-测试锚点：`baton/tests/`（golden file：`fixtures/normalizer/`；故障演练：
-`test_hardening.py`；mock 全链路：`test_run_e2e.py`；opencode 补丁：`test_opencode_patch.py`；
-人工请求：`test_human_request.py` 与 `test_reverse_request_capture.py`）。
+| event buffering | `baton/upstream/buffer.py` |
+| state machine / command validation / SIGTERM | `baton/turn.py` |
+| event model / ULID | `baton/events.py` |
+| session_title event (zcode push translation / resume read title / ACP session_info_update) | `baton/providers/zcode/events.py` / `baton/providers/zcode/session.py` / `baton/app.py` (establish supplementary report) / `baton/providers/acp/normalizer.py` |
+| ACP session (resume/load/new/prompt/cancel) | `baton/providers/acp/session.py` |
+| normalization / lifecycle | `baton/providers/acp/normalizer.py` |
+| tool behavior mapping | `baton/providers/acp/toolmap.py` |
+| opencode differences | `baton/providers/acp/patches/opencode.py` |
+| zcode event translation (including sub-agent attribution) | `baton/providers/zcode/events.py` / `baton/providers/zcode/patch.py` |
+| exec mode | `baton/providers/exec_mode/` |
+| message aggregation | `baton/output_mode.py` |
+| Human requests (normalization / decision / response translation) | `baton/providers/human_request.py` |
+| Automatic rejection of mode switch approval (--decline-mode-switch, §7.1.1 exception) | `baton/providers/human_request.py` (recognition) / `baton/providers/zcode/session.py` and `baton/providers/acp/session.py` (interception branch) |
+| Suspension and response of reverse requests | `baton/providers/acp/rpc.py` (ACP), `baton/providers/zcode/session.py` (zcode) |
+| Reception and distribution of decision commands | `baton/turn.py` |
+Test anchor: `baton/tests/` (golden file: `fixtures/normalizer/`; fault drill: `test_hardening.py`; full-chain mock: `test_run_e2e.py`; opencode patch: `test_opencode_patch.py`; manual request: `test_human_request.py` and `test_reverse_request_capture.py`).

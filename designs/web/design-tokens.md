@@ -1,37 +1,29 @@
-# 设计变量（design tokens）
-
-这个文件列出设计稿里定义的全部设计变量：颜色、字体、圆角、间距。实现 Web 界面时，颜色、字体、圆角、间距必须从这里取值，不允许另起新值。
-
-颜色变量按皮肤（skin）分八组取值，通过主题轴 `skin` 切换。内置八套皮肤：`terminal`（默认，荧光绿）、`phantom`（暗色，电青）、`paper`（亮色，纸面），以及 `ember`（参考 Monokai）、`orchid`（参考 Dracula）、`glacier`（参考 Nord）、`dusk`（参考 Tokyo Night）、`slate`（参考 One Dark Pro）五套暗色皮肤（2026-11-11 新增）。换皮肤只换颜色，不换字体、字号、圆角、间距、布局。自定义皮肤（podium 存储）复用同一组 16 个变量键，取值规则见本节末尾。
-
-## 一、颜色变量
-
-### 1. 随皮肤变化的变量（16 个）
-
-16 个变量在各皮肤下的用途固定，取值按皮肤分表：
-
-| 变量名 | 用途 |
+# Design Variables (design tokens)
+This document lists all the design variables defined in the design draft: colors, fonts, border-radius, and spacing. When implementing the web interface, colors, fonts, border-radius, and spacing must be taken from here, and no new values are allowed.
+Color variables are divided into eight groups according to the skin and can be switched through the theme axis `skin`. There are eight built-in skins: `terminal` (default, fluorescent green), `phantom` (dark, electric cyan), `paper` (light, paper), as well as five dark skins: `ember` (based on Monokai), `orchid` (based on Dracula), `glacier` (based on Nord), `dusk` (based on Tokyo Night), and `slate` (based on One Dark Pro) added on 2026-11-11. Changing the skin only changes the colors, not the fonts, font sizes, border radii, spacing, or layout. Custom skins (stored in podium) reuse the same set of 16 variable keys, and the rules for values can be found at the end of this section.
+## 1. Color Variables
+### 1. Variables That Change with Skin (16)
+The usage of 16 variables under each skin is fixed, and their values are listed in separate tables for each skin:
+| Variable Name | Purpose |
 | --- | --- |
-| `bg-base` | 页面底色 |
-| `bg-panel` | 侧栏、卡片底、消息条目底 |
-| `bg-elevated` | 浮层、下拉、选中行 |
-| `bg-inset` | 输入框、凹槽 |
-| `border-subtle` | 分隔线、默认描边 |
-| `border-strong` | 强调描边、浮层边 |
-| `text-primary` | 主文字 |
-| `text-secondary` | 次文字、区块标题 |
-| `text-dim` | 辅助文字、placeholder |
-| `accent` | 主强调、focus、主要操作按钮 |
-| `accent-soft` | 选中底色（页签、chip、行） |
-| `ok` | 在线、成功 |
-| `warn` | 警告、draft 标记、人工请求 |
-| `err` | 错误、失败、danger |
-| `err-soft` | 危险操作底色（danger 按钮悬浮、确认弹窗按钮悬浮） |
-| `info` | 信息、链接辅助 |
-
-#### terminal（默认，荧光绿）
-
-| 变量名 | 取值 |
+| `bg-base` | Page background color |
+| `bg-panel` | Sidebar, card background, message item background |
+| `bg-elevated` | Floating layer, dropdowns, selected row |
+| `bg-inset` | Input box, inset |
+| `border-subtle` | Divider, default border |
+| `border-strong` | Emphasized border, floating layer border |
+| `text-primary` | Primary text |
+| `text-secondary` | Secondary text, block title |
+| `text-dim` | Auxiliary text, placeholder |
+| `accent` | Main accent, focus, primary action button |
+| `accent-soft` | Selected background (tab, chip, row) |
+| `ok` | Online, success |
+| `warn` | Warning, draft mark, manual request |
+| `err` | Error, failure, danger |
+| `err-soft` | Dangerous operation background (danger button hover, confirm dialog button hover) |
+| `info` | Information, link auxiliary |
+#### terminal (default, fluorescent green)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#0A0E0A` |
 | `bg-panel` | `#0E140E` |
@@ -49,10 +41,8 @@
 | `err` | `#FF5F5F` |
 | `err-soft` | `#FF5F571F` |
 | `info` | `#4AC8FF` |
-
-#### phantom（暗色，电青）
-
-| 变量名 | 取值 |
+#### phantom (dark, electric cyan)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#0B0B14` |
 | `bg-panel` | `#10101C` |
@@ -70,10 +60,8 @@
 | `err` | `#FF6A8A` |
 | `err-soft` | `#FF6B8A1F` |
 | `info` | `#8A7AFF` |
-
-#### paper（亮色，纸面）
-
-| 变量名 | 取值 |
+#### paper (bright color, paper surface)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#F2F0E9` |
 | `bg-panel` | `#FAF8F2` |
@@ -91,10 +79,8 @@
 | `err` | `#C23A3A` |
 | `err-soft` | `#C6282814` |
 | `info` | `#2266CC` |
-
-#### ember（参考 Monokai：暖炭底、荧光黄主强调）
-
-| 变量名 | 取值 |
+#### ember (Reference Monokai: warm charcoal background, fluorescent yellow main highlight)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#1D1E18` |
 | `bg-panel` | `#242520` |
@@ -112,10 +98,8 @@
 | `err` | `#F92672` |
 | `err-soft` | `#F926721F` |
 | `info` | `#66D9EF` |
-
-#### orchid（参考 Dracula：深紫夜底、紫罗兰主强调）
-
-| 变量名 | 取值 |
+#### orchid (reference Dracula: deep purple night base, violet as the main highlight)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#191A24` |
 | `bg-panel` | `#1F202B` |
@@ -133,10 +117,8 @@
 | `err` | `#FF5555` |
 | `err-soft` | `#FF55551F` |
 | `info` | `#8BE9FD` |
-
-#### glacier（参考 Nord：冷蓝灰底、冰青主强调）
-
-| 变量名 | 取值 |
+#### glacier (Refer to Nord: cool blue-gray base, icy teal as main accent)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#262B35` |
 | `bg-panel` | `#2E3440` |
@@ -154,10 +136,8 @@
 | `err` | `#BF616A` |
 | `err-soft` | `#BF616A1F` |
 | `info` | `#81A1C1` |
-
-#### dusk（参考 Tokyo Night：深夜蓝底、晴蓝主强调）
-
-| 变量名 | 取值 |
+#### dusk (Reference Tokyo Night: deep night blue background, clear blue main highlight)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#14141D` |
 | `bg-panel` | `#1A1B26` |
@@ -175,10 +155,8 @@
 | `err` | `#F7768E` |
 | `err-soft` | `#F7768E1F` |
 | `info` | `#7DCFFF` |
-
-#### slate（参考 One Dark Pro：中性石板底、晴空蓝主强调）
-
-| 变量名 | 取值 |
+#### slate (Reference One Dark Pro: neutral slate background, clear sky blue main highlight)
+| Variable Name | Value |
 | --- | --- |
 | `bg-base` | `#21252B` |
 | `bg-panel` | `#282C34` |
@@ -196,32 +174,23 @@
 | `err` | `#E06C75` |
 | `err-soft` | `#E06C751F` |
 | `info` | `#C678DD` |
+#### Custom Skin Color Key
+Custom skins (stored in podium, api.md §4.8) reuse the above 16 variable keys, with the key names consistent and without addition or deletion; each value is a 6- or 8-digit hexadecimal color starting with `#` (8 digits are used for values like `err-soft` that have transparency). The five sets of skins added on 2026-11-11 derive color schemes from the iconic background colors, accent colors, and status colors of various brands, and are redefined according to the 16-variable structure and contrast requirements of this project, without copying any theme files byte by byte.
 
-#### 自定义皮肤颜色键
-
-自定义皮肤（存 podium，api.md §4.8）复用上面这 16 个变量键，键名一致、不得增删；每个值为 `#` 开头的 6 位或 8 位十六进制颜色（8 位用于 `err-soft` 这类带透明度的值）。五套 2026-11-11 新增皮肤的配色取各家标志性底色、强调色与状态色的意象，按本项目 16 变量的结构与对比度要求重新定值，不逐字节照抄任何主题文件。
-
-
-### 2. 不随皮肤变化的固定遮罩（2 个）
-
-| 变量名 | 用途 | 取值 |
+### 2. Fixed masks that do not change with the skin (2 pcs)
+| Variable Name | Purpose | Value |
 | --- | --- | --- |
-| `scrim` | 弹窗（modal）遮罩 | `#00000099` |
-| `scrim-soft` | 抽屉（drawer）背板 | `#00000066` |
-
-### 3. 半透明玻璃效果变量（3 个，不随皮肤）
-
-| 变量名 | 取值 | 用途 |
+| `scrim` | Modal overlay | `#00000099` |
+| `scrim-soft` | Drawer backdrop | `#00000066` |
+### 3. Translucent Glass Effect Variables (3, not affected by skin)
+| Variable Name | Value | Purpose |
 | --- | --- | --- |
-| `glass-fill` | `#FFFFFF12` | 玻璃底 |
-| `glass-fill-hover` | `#FFFFFF1E` | 玻璃底（悬浮） |
-| `glass-stroke` | `#FFFFFF2E` | 玻璃描边 |
-
-### 4. 服务器分组颜色（6 个，不随皮肤）
-
-侧栏按服务器分组，每个服务类型一个颜色：
-
-| 变量名 | 取值 | 对应服务 |
+| `glass-fill` | `#FFFFFF12` | Glass background |
+| `glass-fill-hover` | `#FFFFFF1E` | Glass background (hover) |
+| `glass-stroke` | `#FFFFFF2E` | Glass border |
+### 4. Server Group Colors (6, not skin-dependent)
+The sidebar is grouped by server, with a different color for each service type:
+| Variable Name | Value | Corresponding Service |
 | --- | --- | --- |
 | `svc-codebase` | `#A78BFA` | codebase |
 | `svc-registry` | `#22D3EE` | registry |
@@ -229,62 +198,47 @@
 | `svc-dns` | `#FBBF24` | dns |
 | `svc-ce` | `#60A5FA` | ce |
 | `svc-iam` | `#F472B6` | iam |
-
-## 二、字体
-
-| 变量名 | 取值 | 用途 |
+## 2. Fonts
+| Variable Name | Value | Usage |
 | --- | --- | --- |
-| `font-display` | JetBrains Mono | 标识、数据、终端 |
-| `font-mono` | JetBrains Mono | 代码、等宽数据 |
-| `font-body` | Inter | 正文、对话 |
-| `font` | Noto Sans SC | 全局默认回退字体 |
-
-字体不开放用户自定义，随 Web 包内置，保证终端质感一致。
-
-### 字号层级（字阶）
-
-| 字号 | 用途 |
+| `font-display` | JetBrains Mono | Labels, data, terminal |
+| `font-mono` | JetBrains Mono | Code, monospaced data |
+| `font-body` | Inter | Body text, dialogue |
+| `font` | Noto Sans SC | Global default fallback font |
+The font is not open for user customization and comes built into the Web package, ensuring a consistent terminal texture.
+### Font Size Hierarchy (Font Levels)
+| Font Size | Usage |
 | --- | --- |
-| 8.5 | 注记 |
-| 9.5 | 字段标签（句子式大小写、字距 0；全大写 + 字距 1 的写法已废弃） |
-| 10 – 11 | 数据值 |
-| 11.5 | 小正文 |
-| 13 | 正文 |
-| 20 | 页面标题 |
-
-字重：字段标签用 700（加粗），其余常规。
-
-## 三、圆角
-
-设计稿变量值：
-
-| 变量名 | 取值 |
+| 8.5 | Notes |
+| 9.5 | Field Labels (Sentence case, letter spacing 0; the all-uppercase with letter spacing 1 style is obsolete) |
+| 10 – 11 | Data Values |
+| 11.5 | Small Body Text |
+| 13 | Body Text |
+| 20 | Page Title |
+Font weight: Use 700 (bold) for field labels, and regular for the rest.
+## 3. Rounded Corners
+Design draft variable value:
+| Variable Name | Value |
 | --- | --- |
 | `radius-card` | 16 |
 | `radius-ctl` | 10 |
-| `radius-pill` | 99（胶囊，全圆角） |
-| `radius-row` | 3（行、小块） |
-| `radius-panel` | 4（按钮、面板） |
-| `radius-page` | 8（页面卡） |
-| `radius-chip` | 14（chip） |
-| `radius-icon` | 边长的 22.5%（仅 favicon 这类静态图标按边长百分比取圆角，页面内控件不用） |
-
-控件规范里的圆角档位：
-
-新页面按用途使用 `radius-row`、`radius-panel`、`radius-page`、`radius-chip`。已有的 `radius-card`、`radius-ctl`、`radius-pill` 保留给使用旧规格的控件；不能把 `radius-card` 的 16 当作 r8，也不能把 `radius-ctl` 的 10 当作 r4。
-
-| 档位 | 用途 |
+| `radius-pill` | 99 (pill, fully rounded) |
+| `radius-row` | 3 (row, small block) |
+| `radius-panel` | 4 (button, panel) |
+| `radius-page` | 8 (page card) |
+| `radius-chip` | 14 (chip) |
+| `radius-icon` | 22.5% of the side length (only static icons like favicons use corner radius as a percentage of side length; controls within the page do not) |
+Corner radius levels in the control specifications:
+For new pages, use `radius-row`, `radius-panel`, `radius-page`, and `radius-chip` according to their purpose. The existing `radius-card`, `radius-ctl`, and `radius-pill` are retained for controls using the old specifications; you cannot treat the 16 of `radius-card` as r8, nor the 10 of `radius-ctl` as r4.
+| Gear | Usage |
 | --- | --- |
-| r3 | 行、小块 |
-| r4 | 按钮、面板 |
-| r8 | 页面卡 |
-| r14 | 胶囊 chip |
-
-## 四、间距
-
-设计稿变量值：
-
-| 变量名 | 取值 |
+| r3 | Lines, small pieces |
+| r4 | Buttons, panels |
+| r8 | Page tabs |
+| r14 | Capsule chip |
+## 4. Spacing
+Design draft variable value:
+| Variable Name | Value |
 | --- | --- |
 | `space-xs` | 8 |
 | `space-sm` | 12 |
@@ -296,89 +250,56 @@
 | `space-20` | 20 |
 | `space-32` | 32 |
 | `space-44` | 44 |
-
-布局常用间距（来自皮肤构成规范）：6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 32 / 44。已有的 `space-xs`、`space-sm`、`space-md`、`space-lg` 分别对应 8、12、16、24；其余用同名数字变量。
-
-CSS 写法：颜色和字体只使用本文件的变量；圆角按用途使用 `--radius-*`；上述常用间距使用 `--space-*`。画板明确标出的控件尺寸、页面内边距、图表几何尺寸等，可直接写 `px`，但必须在相邻注释中写明画板及其数值来源。仅为凑近旧截图而新增的数值不属于设计值，须先修改 Penpot 画板。圆形图例的 `50%` 圆角和零值不需要变量。
-
-布局基准值：
-
-| 项目 | 取值 |
+Common layout spacing (from the skin composition specifications): 6 / 8 / 10 / 12 / 14 / 16 / 20 / 24 / 32 / 44. The existing `space-xs`, `space-sm`, `space-md`, and `space-lg` correspond to 8, 12, 16, 24 respectively; the rest use variables named after the numbers.
+CSS writing: Colors and fonts should only use variables from this file; border-radius should use `--radius-*` according to its purpose; commonly used spacing above should use `--space-*`. Control dimensions, page padding, chart geometry, etc., clearly marked on the design board, can be written directly in `px`, but the design board and the source value must be noted in adjacent comments. Values added solely to match old screenshots are not considered design values and the Penpot board must be updated first. The `50%` border-radius and zero value for circular legends do not require variables.
+Layout Reference Value:
+| Item | Value |
 | --- | --- |
-| 侧栏宽度 | 224 – 264（S2 用 264，可收起为 52 的窄栏） |
-| S2 内容列最大宽度 | 800，在主列内水平居中 |
-| S3 内容列 | 满宽 |
-| 右侧面板（inspector） | 296 |
-| 底部终端面板 | 高 280，页面级全宽 |
-| 文件查看抽屉 | 宽 720，右侧全高 |
-
-## 五、状态语义
-
-状态颜色固定对应以下含义，实现时不要换：
-
-| 状态 | 颜色 |
+| Sidebar width | 224 – 264 (264 for S2, can collapse to a narrow 52) |
+| Maximum width of S2 content column | 800, horizontally centered within the main column |
+| S3 content column | Full width |
+| Right panel (inspector) | 296 |
+| Bottom terminal panel | Height 280, full page width |
+| File view drawer | Width 720, full height on the right |
+## 5. State Semantics
+The status colors correspond to the following meanings and should not be changed during implementation:
+| Status | Color |
 | --- | --- |
-| 执行中（running） | `accent` |
-| 等待人工（waiting_human） | `warn` 色空心圆环 + 呼吸动画（透明度 1 与 0.35 往返，周期 1.8 秒；侧栏圆点外径 10、边框 2，会话头与移动状态行前缀圆环缩小版；系统开启减少动态效果时动画停止、保留圆环形态） |
-| 失败（failed） | `err` |
-| 人工请求 | `warn` 描边 |
-| 最终交付 | `accent` 描边 |
-| 输入框 focus / 错误 | `border-strong` 提亮 / `err` |
-
-描边只表达语义：只有状态高亮和输入态（focus、error）才用描边，其余一律只用底色分层（`bg-panel` / `bg-elevated`）。
-
-## Visual 模式取值
-
-S2.11 系列不新增颜色、字体、圆角或常用间距。Visual 在全部皮肤下使用同一组语义变量，
-不能把 terminal 皮肤的具体色值写进组件。
-
-| Visual 内容 | 变量规则 |
+| Running | `accent` |
+| Waiting for human | `warn` hollow ring with breathing animation (opacity alternates between 1 and 0.35, cycle 1.8s; sidebar dot outer diameter 10, border 2, session header and mobile status line prefix ring smaller version; animation stops when the system reduces dynamic effects, keeping the ring shape) |
+| Failed | `err` |
+| Human request | `warn` outline |
+| Final delivery | `accent` outline |
+| Input box focus / error | `border-strong` highlight / `err` |
+Outline only conveys semantics: Only state highlights and input states (focus, error) use outlines, while all others use only background layering (`bg-panel` / `bg-elevated`).
+## Visual Mode Values
+S2.11 The series does not add new colors, fonts, rounded corners, or commonly used spacing. Visual uses the same set of semantic variables across all skins and cannot write the specific color values of the terminal skin into the components.
+| Visual Content | Variable Rules |
 | --- | --- |
-| 场景底与地面网格 | 场景底用 `bg-base`，地面与网格用 `bg-inset` / `border-subtle`；网格只表达距离，不表达任务状态 |
-| provider、Message、Reasoning、Tool 晶球 | 主体从 `info` / `accent` 取色；状态仍按本文件状态语义表覆盖，不按对象数量产生新颜色 |
-| 输出立方体与轨迹提示 | 复用 `accent` / `info`；立方体大小和透明度不表达 token、字数、质量或成功率 |
-| Messages 独立卡片 | 每张卡片使用 `bg-panel`、`border-subtle`、`text-primary` / `text-secondary` / `text-dim`；卡片之间保持透明，不增加整列底色 |
-| Turn info | 正面使用 `bg-panel`，表达厚度的偏移层使用 `bg-elevated`，分隔与条形图只用既有边框和状态变量 |
-| 输入区 | 完整复用 S2 Composer 的颜色、字体、圆角、间距及 SEND / STOP / QUEUE 状态，不增加 Visual 专用变体 |
-| 选中与键盘焦点 | 选中使用 `accent-soft`，焦点使用 `border-strong` / `accent`；必须同时保留文字标签或可访问名称 |
-| 人工等待、失败、完成 | 分别使用 `warn`、`err`、`ok`；减少动态效果时停止动画，但保留颜色、图形和文字状态 |
-
-三维深度只通过已有底色分层、描边、透明度、缩放和阴影表达。阴影、透明度和缩放不能作为
-唯一的数据说明。Visual 画布属于内容区内部；Messages、Turn info、场景控制和输入区使用
-1–20 层级，详情弹窗和后续窄屏抽屉继续使用全局 40 / 50 层级，不另设层级数值。
-
-## 六、浮层层级（z-index）
-
-浮层按用途分档取层级。新增浮层从表里就近取档，不允许另起新值；同档元素之间不互相重叠，如重叠则由渲染顺序保证该在上面的后渲染。
-
-| 取值 | 档位 | 用途举例（取值为现状，改动需同步本表） |
+| Scene base and ground grid | Use `bg-base` for the scene base, `bg-inset` / `border-subtle` for the ground and grid; the grid expresses only distance, not task status |
+| Provider, Message, Reasoning, Tool orbs | Main color taken from `info` / `accent`; status is still overridden according to the status semantics table in this document, do not generate new colors based on the number of objects |
+| Output cubes and trajectory hints | Reuse `accent` / `info`; cube size and transparency do not indicate tokens, word count, quality, or success rate |
+| Messages standalone cards | Each card uses `bg-panel`, `border-subtle`, `text-primary` / `text-secondary` / `text-dim`; maintain transparency between cards without adding a full-column background |
+| Turn info | Front uses `bg-panel`, offset layers expressing depth use `bg-elevated`, separators and bar graphs only use existing borders and status variables |
+| Input area | Fully reuse S2 Composer’s colors, fonts, border radius, spacing, and SEND / STOP / QUEUE states; do not add Visual-specific variants |
+| Selection and keyboard focus | Selection uses `accent-soft`, focus uses `border-strong` / `accent`; must retain text labels or accessible names |
+| Manual wait, failure, completion | Use `warn`, `err`, `ok` respectively; stop animations when reducing dynamic effects, but keep colors, graphics, and text statuses |
+Three-dimensional depth is expressed only through existing base color layering, outlines, transparency, scaling, and shadows. Shadows, transparency, and scaling cannot be used as the sole data indicators. The Visual canvas belongs to the content area; Messages, Turn info, scene control, and input areas use levels 1–20, while detailed pop-ups and subsequent narrow screen drawers continue to use global levels 40/50, without setting additional level values.
+## 6. Layer Layering (z-index)
+Floating layers are categorized by purpose and assigned levels. New floating layers will take the level from nearby entries in the table and are not allowed to introduce new values; elements of the same level do not overlap each other, and if they do overlap, the rendering order ensures that the element meant to be on top is rendered last.
+| Value | Layer | Example Usage (Values are current; any changes must be synchronized with this table) |
 | --- | --- | --- |
-| 1 – 20 | 内容区内部 | 消息区浮动滚动条（5）、输入区内部浮层（20） |
-| 30 | 下拉 / 面板 | Select 下拉、底部终端面板 |
-| 35 | 栏覆盖层 | 执行台左右栏收起态窄轨 / 窄条（含悬停展宽浮层） |
-| 40 | 顶栏 / 头部下拉 / 抽屉 | 顶栏 TopBar、会话头菜单（需盖过栏覆盖层，故高于 35）、Drawer 全屏背板（文件查看抽屉等） |
-| 50 | 弹窗 | Modal 全屏背板（确认弹窗、打开会话弹窗） |
-| 60 | 全屏覆盖层 / 提示跟随 | 设置中心覆盖层、Tooltip |
-| 90 | 全局轻提示 | Toast |
-
-规则：
-
-1. 全屏浮层（抽屉、弹窗、设置中心覆盖层）必须盖住左右栏（含收起态窄轨 / 窄条）和内容区。窄轨 / 窄条曾是 60，盖住了抽屉（40）和弹窗（50）（issue #94，2026-11-09 用户反馈），2026-11-09 起归入 35 的「栏覆盖层」档。
-2. 栏覆盖层必须盖住内容区内部所有元素（≤ 20），保证悬停展宽时面板完整可见。
-3. 移动端页面（mobile/）内部的层级独立取值，不使用本表。
-
-## 七、S4 conductor 网站的取值约定（work items 288、302）
-
-S4 系列页面由 conductor 服务端直接提供，不提供换肤入口，也不新增设计变量。首页 S4
-与登录页 S4.1 固定使用「一、1」paper 的 16 个颜色变量；首页能力横条按定稿图在自身范围内
-使用 terminal 的 `bg-base`、`border-strong`、`text-primary`、`text-secondary` 与
-`accent`。注册、服务列表和设备授权确认等其他 S4 页面继续使用 terminal，不随首页与
-登录页改变。
-
-首页与登录页继续复用本文件的字体、字阶、圆角和间距。首页主标题使用 Inter 600；步骤编号、
-图注和提供方标记使用 JetBrains Mono。登录页标题与提供方按钮文字使用 Inter，数据输入使用
-JetBrains Mono。定稿图明确标出的 82px 顶栏、40px 首页标志、61px 首页主标题、430px
-首屏文字列、70px 列间距、400px 登录卡、44px 登录控件和 22px 提供方标记属于页面数值，
-来源写在 `design-spec.md` 对应条目中。页面规格见 `design-spec.md`「S4 conductor 网站」，
-控件去向见 `navigation.md`「S4 conductor 网站」，组件状态与定稿图索引分别见
-`components.md`「Conductor 网站组件」和 `README.md`「Conductor 网站（S4 系列）」。
+| 1 – 20 | Inside Content Area | Floating scrollbar in message area (5), internal overlay in input area (20) |
+| 30 | Dropdown / Panel | Select dropdown, bottom terminal panel |
+| 35 | Column Overlay | Collapsed narrow track/stripe of left and right columns in the console (including hover-expanded overlay) |
+| 40 | Top Bar / Header Dropdown / Drawer | TopBar, conversation header menu (needs to cover column overlay, thus higher than 35), full-screen drawer backdrop (file viewer drawer, etc.) |
+| 50 | Pop-up | Modal full-screen backdrop (confirmation popup, open conversation popup) |
+| 60 | Full-Screen Overlay / Tooltip Follow | Settings center overlay, Tooltip |
+| 90 | Global Light Notification | Toast |
+Rules:
+1. Full-screen overlays (drawers, pop-ups, settings center overlays) must cover both the left and right columns (including collapsed narrow track / narrow bar) and the content area. The narrow track / narrow bar was previously 60, covering the drawer (40) and pop-up (50) (issue #94, user feedback on 2026-11-09), and as of 2026-11-09, it is included in the 35 "column overlay" category.
+2. Column overlays must cover all elements inside the content area (≤ 20) to ensure that panels are fully visible when expanded on hover.
+3. On mobile pages (mobile/), the z-index values are determined independently and do not use this table.
+## 7. S4 conductor website value conventions (work items 288, 302)
+S4 series pages are provided directly by the conductor server, without offering a skin-change entry and without adding new design variables. The S4 homepage and the S4.1 login page use the 16 color variables of the 'One, 1' paper. The homepage capability bar, according to the finalized design, uses terminal's `bg-base`, `border-strong`, `text-primary`, `text-secondary`, and `accent` within its own scope. Other S4 pages, such as registration, service list, and device authorization confirmation, continue to use terminal and do not change with the homepage and login page.
+The homepage and login page continue to reuse the fonts, font hierarchy, border radius, and spacing of this file. The homepage main title uses Inter 600; step numbers, captions, and provider labels use JetBrains Mono. The login page title and provider button text use Inter, while data input uses JetBrains Mono. The finalized design clearly specifies an 82px top bar, 40px homepage logo, 61px homepage main title, 430px above-the-fold text column, 70px column spacing, 400px login card, 44px login controls, and 22px provider labels as page measurements, with sources listed in the corresponding entries of `design-spec.md`. Page specifications can be found in `design-spec.md` under 'S4 conductor website', control destinations in `navigation.md` under 'S4 conductor website', and component states and finalized design indexes are listed in `components.md` under 'Conductor website components' and `README.md` under 'Conductor website (S4 series)' respectively.

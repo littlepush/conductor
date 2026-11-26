@@ -1,395 +1,194 @@
-# 组件清单
-
-这个文件列出设计稿里的 21 张组件定稿图。组件定稿图在 `components/` 目录下，文件名与本清单对应。
-
-## 消息区组件（S2 任务执行台）
-
-### C / Session Item（会话条目）— 236 × 54
-
-侧栏里的一个会话条目。构成：状态圆点 + 标题行（标题 + 悬浮出现关闭 ×）+ 元信息行（服务商、分隔符、工作目录、时间）。状态圆点按颜色与形状区分：绿色 = 有活动（完成）、灰色 = 无活动、红色 = 失败；等待人工 = `warn` 色空心圆环 + 呼吸动画（2026-11-07 增补：与执行中同为橙色实心点时分不出来，用户会漏掉等交互的会话；圆环外径 10、边框 2、透明底，透明度 1 与 0.35 往返、周期 1.8 秒，系统减少动态效果时动画停、圆环保留）。用在 S2 侧栏会话列表。
-
-（2026-11-11 元信息行首段增补（Issue #115）：模板模式会话没有会话级服务商（创建请求不带 provider 且 `default_provider` 只在创建时写入），首段回退显示该会话第一个 turn 的模板名（`first_template_name`，podium 列表接口新增字段）；两者都取不到时维持「—」占位。样式不变，不做图标或颜色区分，模板名与服务商名同字形同色。移动端首页会话列表与打开会话面板的历史行同口径。）
-
-### C / Step Node（步骤节点）— 190 × 79
-
-编排画布上的一个步骤节点。构成：类型图标 + 步骤名 + 入口标记（entry tag）、目标（target）、徽章行（两个徽章）。用在 S3.3 编排画布。
-
-（2026-11-14 多 provider 候选增补：agent 节点在 providers 列表写法下，目标行显示第一家 provider（与 agent）后追加 ` ×N`（N = 候选总数，如 `Agent · kimi · plan ×3`）；单候选列表与旧格式不加标记。移动端画布节点执行者行同口径。目标行文字仍为 mono 小字，不新增徽章或颜色。画板 C-Step_Node 的定稿图待改板补画该形态后重导出。）
-
-（2026-11-14 节点执行者行文案统一（随多 provider 候选改动的行为对齐登记）：桌面画布 human 节点的目标行从 `Human · manual input` 改为 `type: human`，与移动端既有文案一致（桌面 / 移动共用同一取值函数 stepTargetLine，前端组件测试锁定）；移动端画布的 loop_count_detector / for_each 节点此前错误地沿用 `type: human` 兜底，改为与桌面一致的 `Loop detector · <watch>` / `For each · <items>`。两个文案变化均不新增颜色或徽章。）
-
-四种步骤保留相同的 190 × 79 外框和连接点位置。Agent 使用 `bg-panel`，目标行显示 Agent 与 provider；Human 在卡片上部使用 `bg-elevated`，目标行显示 Human；`loop_count_detector` 与 `for_each` 使用 `bg-inset` 主体和 `border-strong` 左边框，并分别显示 Loop detector / For each 和对应图标。选中态仍由 `accent` 描边表达。类型由文字、图标和填充区域共同区分；节点颜色不表达执行状态。小地图采用对应的整块、上下分区、左侧填充和列表横线形状。For each 的徽章显示 `has_item`，目标行显示所选列表。For each 的 Penpot 变体导出为 `components/C-Step_Node-For_Each.png`；其原画板沿用 190 × 75 的旧组件尺寸，运行界面按本段 190 × 79 规格实现。
-
-（2026-11-09 画布连线改版（折线五段模型，取代本条前一段「画布交互增补」中的连线形态描述，视觉语言不变）：连线只有折线一种形态（圆角削角，不出现曲线）。逻辑结构五段：短1 → 折1 → 长(主干) → 折2 → 短2，d₁ + d₂ = 两连接点在法线轴上的位置差；绘制时共线段合并，同轴直线退化为一条直线。默认形态 = 点到点最佳路线（最多 5 段约束下弯数最少）：同轴直线、错开 Z 形（主干中位对称）、垂直组合 L 形、同侧组合 Z 形（两短桩沿公共法线伸出，主干默认走两锚点中间位置，两锚点同高时共线合并为直线 / Π 形；允许穿过节点，不避让不纠偏，用户自行调整；2026-11-11 Issue #131 起主干不再从外侧绕行——旧口径会越过目标线端所在竖线再折回，产出贴边 + 钩形折返）；双向 / 平行边默认重叠为直线，分离交给用户拖拽。连接点悬浮在节点边框外（hover / 选中节点时浮现）：出口连接点（out-*）是拖线入口，入口连接点（in-*）隐藏只做落点吸附（React Flow 按 connectionRadius 就近匹配）——拉线与选线分离在两个操作区域（Issue #100）；连线端点重连手柄只在连线选中后显示。连线 hover / 选中时出现拖拽手柄（蓝色小圆条，横段横条、竖段竖条），折1 / 长 / 折2 三个可拖段等价：拖任意一根 = 平移主干偏移 t（相对默认最佳路线位置），双击恢复当前连接点对下的默认形态（清段级折点、主干偏移归零，连接点对保留——2026-11-12 Issue #141 回退 Issue #131 的重选行为：连接点是用户数据，双击只清形态；原钩形根因是同向组合外侧绕行几何，主干中间位修复后保留连接点的规范形已是干净形态）；拖拽过程只在连线组件本地状态里算路径，松手一次性写回画布记录（不逐帧写受控数组——Issue #98 拖拽闪烁的治理口径，节点拖拽同理）。标签固定渲染在主干中点（最长绘制段中央），任何形态下都在线上。画布记录为 version 2，offset 字段语义 = 主干偏移；v1 记录（曲率弧线语义）读取时整体按无连线记录处理。连线可点选（选中描边加粗提亮），选中后右栏切到转移规则面板（三态第三态：模板设置 · Step 检查 · 转移规则），面板内直接编辑该规则（When / To / Max loops / Continue / Message，复用规则编辑表单），拖线建规则后自动选中弹面板；ROUTES 只读清单页签已整体删除（2026-11-10 Issue #110：连线可直接选中编辑后清单页签没有独有功能；Issue #97 阶段曾保留只读清单），该步骤出边规则一览 = 画布上从节点引出的连线，单条规则的编辑 / 删除唯一入口是转移规则面板；ADD STEP 为三项目录（STEP / ✓ END / ✕ FAILED），终态节点（END / FAILED 胶囊）为显式存在——由 ADD STEP 添加、可选中、可删除（有转移指向时二次确认），不再随规则自动出现或消失。设计依据：Wiki《模板画布连线形态与交互设计：折线五段模型（2026-11-09）》。）
-
-（2026-11-09 连接点配色修订（Issue #101，用户反馈选中高亮框上的连接点认不出）：步骤节点与终态节点的四边中心连接点改为 accent 同色系——accent-soft 填充 + accent 描边，与节点选中高亮描边同一色系；不悬浮节点时仍隐藏，悬浮节点或节点选中时显示；鼠标压上连接点时直径 7 → 9 并叠加与选中框口径一致的 accent 柔光。）
-
-（2026-11-11 画布连接点与连线形态修订（Issue #127 / #130 / #131，画布走查收尾）：① 边框连接点四边常显——悬浮 / 选中节点时四条边的中心连接点全部浮现，不再只显示有线端附着的边（用户会把没点的边当成没有连接点）；有线端附着的边改用 accent 实色填充区分（可按下抓取线端），没有线端的边保持 accent-soft 填充、按下无操作。② 节点拖动后自定义折点的端角自动对齐未移动端锚点（端角及与其同轴的相邻折点投影回锚点所在边中线），连线不出斜线；换连接点时旧折点清除、回到新连接点组合下的默认形态（旧口径「换边保留段级形态」在换边后无法保持正交，实测出斜线）。③ 终态节点盒宽收缩到药丸自然宽度（END 82 × 36、FAILED 108 × 36，取代等宽 190 外壳——等宽外壳把左右连接点推到药丸边缘外半个药丸宽处悬空），药丸 width:100% 撑满盒子，连接点 / 连线锚点 / 小地图块严格贴药丸边缘；已存画布记录不迁移，升级后终态药丸整体左移约半个盒宽差，拖一次即可归位。）
-
-（2026-11-12 画布连线交互修订（Issue #139 / #141 / #142）：① 连线可拖段过滤微段——近对齐节点（亚像素错位的存量数据常见）在折1 / 折2 / 主干衔接处留下的不可见微段不再渲染拖拽手柄、不可抓取（MIN_DRAG_SEGMENT_LENGTH = 8px），消除「竖线上挂横杠手柄、拖拽方向提示错误」的形态；对向 / 同向路由对两锚点偏差小于 1px（NEAR_ALIGN_EPSILON）的收敛到公共中线，路线不再有微折角。② 节点重叠（目标锚点在源锚点行进反侧）时对向组合改走 L 形正交穿过（拐点 = 源锚点所在竖线与目标锚点所在横线的交点），不再产生方向反折的短线。③ 双击连线复位保留连接点对（见上条），不再按方位重选。④ 落点预览：换边拖拽中按就近边判定（与松手释放同一套规则）实时高亮将黏贴的边框连接点（放大 + accent 实色 + 外圈柔光）；拉新线时 React Flow 按进入 connectionRadius 的目标 handle 同步高亮对应侧边框连接点。）
-
-（2026-11-12 连接点视觉状态机定稿（Issue #145，附四张示意图；取代 2026-11-11 修订 ① 的「四边常显」方案）：两类点定名——「连接意图点」= 节点四边中点外层悬浮点（拉新线入口），「连接点」= 压在边框中点上的点（表达 / 抓取已有连线端）。四态：① hover 节点——只显示四个意图点（半透明实心、无描边），边框点不出现；② 悬停意图点——该点放大为圆钮（实心 accent + 白色箭头图标 + crosshair 光标，箭头方向随所在边旋转），其余保持半透明；③ 选中连线——只亮这根线两端的连接点（起点实心 / 终点空心，样式区分），其余不显示；④ 拖动节点——被拖节点四边连接点全显（有线边的点实色加亮）、连线端点圆保持显示、意图点全部隐藏。#142 的落点预览高亮（pending 放大）叠加在连接点上，与状态机不冲突。）
-
-（2026-11-12 拉新线释放落空兜底（Issue #144）：连线释放未吸附到任何连接点、但指针落在某个节点身体上时，按指针相对该节点矩形的就近边推导目标连接点补建规则（与换边拖拽的就近边判定同口径）——拖到节点上释放即可连线，不再静默丢线；落在空白画布上仍是取消，与主流节点编辑器一致。）
-
-（2026-11-12 拖线显隐修订（Issue #147，用户口径）：拉新线拖拽进行中，只有 from 节点的意图点保持半透明展示（指针离开节点也不消失），目标及其余节点的意图点隐藏——拖线时目标节点只显示边框连接点（含落点预览），不再暗示「在目标上再拉新线」。同批：onConnectEnd 兜底的节点判定矩形外扩 24px（覆盖悬浮意图点的 18px 偏移），瞄准意图点释放不再静默丢线。）
-
-（2026-11-13 折点路线端腿交互修订（Issue #177）：waypoint 路线的端腿（锚点 → 首末折点的两端绘制段）与折点对段同为可交互段——选中后渲染同款拖拽手柄（同微段过滤规则），按下端腿 = 在按下位置插入折点转段级拖拽（与 canonical 的「按下展开段级」同口径；端腿贴着锚点法线，语义是折弯不是平移），折点全部共线的退化路线按线体同样插点展开。手柄与标签同段避让：标签仍固定渲染在最长段中点，该段的手柄改挂段 30% 处，不再叠在标签文字上。同批 L 形主干拖拽修正（Issue #159）：两段正交 L 的拐点没有平移自由度，offset ≠ 0 时展开为三段正交 Z（拐点位移由中间段吸收），拖拽投影轴取合并主干腿的法向——连线不出斜线。）
-
-（2026-11-13 连线路线按点编辑（Issue #180，取代上文关于五段上限、统一偏移和换连接点后重算路线的旧规则）：连接点固定在节点边框中点，转折点可以移动，线段只连接相邻两点；不限制转折点数量。每根可见线段的手柄沿该段的垂直方向移动。被拖线段的一端若是连接点，就在该端增加两个转折点，使原线段移动后仍保持原方向；两端均为连接点的直线拖动后产生四个转折点、五段线。拖动过程中按屏幕距离吸附到邻近线段或连接点所在的同向坐标，进入距离为 8px，离开距离为 12px。中间线段缩为零且相邻两段可以合并时，预览显示合并后的一段线：保留正在拖动的手柄及其拖动位置，隐藏另外两段的手柄；松手后才删除中间两个转折点，并重新确定手柄位置。拖动节点或已有连接点时，从移动的连接点起逐段调整转折点，整个过程保持水平或竖直，预览和松手后的路线完全一致。双击连线仍按当前连接点对恢复默认路线。画布保存为 version 3，记录转折点数组；旧版 version 2 记录可以读取。）
-
-### C / Terminal Node（终态节点）— 82 × 36 / 108 × 36
-
-编排画布上的 END（✓，accent 绿描边胶囊）/ FAILED（✕，err 红描边胶囊）节点，全部为入口连接点（只进不出）。盒宽 = 药丸自然宽度（2026-11-11 Issue #130，此前为等宽 190 外壳），药丸撑满盒子、连接点贴药丸边缘。显式存在：由 ADD STEP 菜单添加到画布、Delete 删除（仍有转移指向时弹确认——规则保留、运行不变、画布不再显示其连线）；点击 END 直达模板设置面板的 Final response 段。用在 S3.3 编排画布。
-
-### C / Field Row（表单项行）— 264 × 46
-
-设置类表单的一条字段行，堆叠布局：上方字段标签行（左标签 + 右侧短注记），下方控件（输入框、下拉或分段选择器）通栏填满。用在设置类表单（S3.3 步骤检查面板、模板设置抽屉、转移规则面板等），详细版式见 design-spec.md「设置类表单行」一节。
-
-取值控件分工：字段的互斥取值（二选一、三选一）用分段选择器（Segmented），在控件行内等分；Tabs 只做页面级页签（如 S3.3 面板的 Basic / I/O / Advanced），不承担字段取值。
-
-（2026-11-07 第二次修订：当日早些时候的「左标签 72 + 右控件」两列形态作废，统一改回「标签在上、控件在下」的堆叠形态——用户反馈堆叠更顺眼；定稿图待重出，以 GitLab Wiki《Template 页面重设计方案（2026-11-07）》为准。2026-11-11 第三次修订，Issue #121：标签行右侧短注记与控件下方长说明全部移除，Field 只剩标签 + 控件，组件收敛为共享 Field 实现——详见「模板编辑器右栏面板组件（S3.3）」一节的标题与字段规范。）
-
-### C / Skin Preview（皮肤缩略预览）— 200 × 132
-
-一张皮肤的缩略示意：迷你顶栏 + 迷你侧栏 + 迷你对话区 + 迷你输入框。用在 S3 设置中心外观页的皮肤卡。组件只消费 16 个皮肤变量——`data-skin` 传内置皮肤名取 tokens.css 的静态变量，传自定义皮肤 id（musical Issue #123）取运行时注入的同名变量，对自定义皮肤零改动可用。
-
-### C / ToolCall Row（工具调用行）— 400 × 27
-
-消息区一行工具调用：glyph 字符 + 名称 + 标题 + 分隔空白 + 耗时 + 折叠箭头。用在 S2 时间线。悬停行头 1.5 秒后下方弹多行 tooltip（bg-elevated 底、border-strong 描边，同全局 Tooltip 规范）：id（tool_call_id）+ started（开始时间）+ duration（耗时；在途显示 running…）——2026-11-04 用户反馈定稿，行头本身只放耗时，调用 id 与开始时间只在 tooltip 呈现。
-
-（2026-11-15 根外目标可点增补（Issue #232）：文件类动作（read / write / edit / delete / move）的目标路径在 turn workdir 之外时（典型如 `$HOME/.agents/tmp/` 下的临时产物），行头路径同样渲染为可点链接（toolFileLink 同款：正文同色浅下划线），点击打开文件查看抽屉、以文件所在目录为浏览根（取数走 podium api.md §13.6，chip 显示该目录，不能向上一级）；行上显示绝对路径。右栏 FILES 行的根外条目同口径：可点、显示绝对路径、文字保留弱化色区分根内外。另新增**正文文件路径链接**形态：agent 正文（think / message / 最终回复）markdown 里指向服务器文件的链接（`/` 绝对、`~` 家目录、`file://` 本地写法）渲染为文件链接——颜色与正文链接同源（`--info`）+ 常显浅下划线（55% 透明度）、hover 提亮下划线，键盘可点（role=button + Enter/Space）；URL / glob / shell 元字符路径按可信度过滤不渲染为链接，用户消息与抽屉内预览不接此形态。Penpot 画板待补画上述形态后重导出。）
-
-### C / Thinking Row（推理块行）— 400 × 25
-
-消息区一行推理块：标签 + 分隔空白 + 说明文字 + 折叠箭头。用在 S2 时间线。
-
-### C / Artifact Row（产物行）— 400 × 26
-
-消息区一行产物：文件图标 + 产物文字 + 分隔空白 + 下载图标。用在 S2 时间线。
-
-### C / Queue Row（排队条目行）— 700 × 28
-
-输入区上方排队列表的一行：抓手图标 + 序号 + 文字 + 附件标记 + 立即执行 ▶ + 编辑 ✎ + 删除 ✕。用在 S2 队列。
-
-### C / Msg User（用户消息）— 760 × 49
-
-用户发送的消息行。用在 S2 消息区。附件 resource_link 块：图片附件（扩展名识别）渲染为可点击缩略图（高 88、圆角 3、描边 subtle，hover 描边加深；字节走 GET …/attachments/{name}），点击打开文件查看抽屉以图片预览——2026-11-04 用户反馈定稿；非图片附件维持 📎 chip 不可点。
-
-### C / Human Banner（人工请求横幅）— 三形态（Issue #204，2026-11-14）
-
-等待人工输入时的横幅：warn 描边（人工请求语义），头部（手掌图标 + 类型 + 步骤 + wait_kind 注记）、标题、inputs 快照块（声明等待的待确认内容）。按等待类型分三种形态（提交体二选一协议：enum 步骤只交 `{verdict}`，默认步骤只交 `{text}`）：
-
-- **agent_question（agent 提问）**：选项按钮（选项带说明时两行呈现）+ 选项行行尾 DECLINE 拒绝按钮（选项给不出拒绝出路时的唯一拒绝通路，如 ExitPlanMode 只发一个 Approve；`err` 色文字、描边与选项相同）+ 底部输入行（选填补充说明 / 自由回答，Issue #69：kind=question 带 SUBMIT 与 "Type a custom answer, or pick an option…" placeholder；授权类只有 "Add a note (optional)…"）+ INTERRUPT；多问题形态逐问选项作答。老服务端缺请求原文时退化为纯文本自由回答壳。
-- **declared · verdict（enum 步骤，C-Human_Banner-Declared_Verdict 760 × 167）**：标题 + inputs 快照 + 选项按钮**点选即提交** `{verdict}`（n 选 1，无文本输入——协议下 enum 步骤不收 text）；无 DECLINE、无 INTERRUPT（取消走主输入区 STOP，此形态主输入区不被接管）。
-- **declared · input（默认步骤，C-Human_Banner-Declared_Input 760 × 154）**：**只读信息条**——标题 + inputs 快照 + 提示行「请在下方输入区提交应答」（Inter Tight 11 / text-secondary）；提交入口在主输入区（见 C / Composer · Human Takeover）。老服务端缺请求原文同此形态。
-
-用在 S2 消息区 waiting_human 状态。
-
-### C / Composer · Human Takeover（输入区接管形态）— 800 × 158（Issue #204）
-
-declared · input 形态等待期间，S2 主输入区整体切换为「人工步骤应答」输入（同一 Composer 组件按等待状态切换）：选择框行全部禁用（模板态为 TEMPLATE + AUTO CHOOSE 两框、单一模式五框；值保留、行不消失）；附件行与 📎 / 🎤 隐藏（排队消息草稿冻结不动，等待结束后原样恢复）；共享输入盒（PromptInput，三行默认高、自动长高）承载应答文本，placeholder "Type your input… ⏎ submit · ⇧⏎ newline"；右下按钮槽变 `[INTERRUPT][SUBMIT]`——INTERRUPT（err 色描边文字按钮，取消整轮，补回被 SUBMIT 占掉的 STOP 通路）+ SUBMIT（88 × 29 定宽、实心 accent 同 SEND 激活态，文本非空才可用）。接管随 job 状态帧出现与撤除，激活时焦点自动送进输入盒。verdict 形态不接管（点选在横幅内一步完成）。定稿图 C-Composer-Human_Takeover。
-
-### C / Subagent Group Row（子代理分组行）— 760 × 32（收起态）
-
-时间线里一个子代理的分组行，把该子代理的工具调用和消息收在一组，默认收起。构成（收起态头部）：折叠箭头 + 子代理名 + 概要 + 工具调用数 + 进行中状态点（仅运行中显示）+ 折叠箭头。整组收进 `bg-inset` 圆角面板（r3）与主时间线做底色分层，组内 `bg-panel` 工具行在凹槽底上自然浮起一级；左缘 2px 竖线做归属 indicator，进行中 `accent`、已完成降 `border-strong`（避免常驻 accent 与 turn 选中态打架）。定稿图从上到下四个状态：收起（进行中）、收起（已完成，无状态点，计数带总耗时）、展开（头部 + 组内工具行、推理行、助手正文，行组件与主时间线同款）、说明行（704 × 26，提供者不提供子代理内部过程时，在该轮 spawn_subagent 工具行展开区显示的说明文字）。用在 S2 时间线。（2026-11-04 改版：面板 + 左缘线，此前仅有 16px 缩进、与主时间线区分不足）
-
-### C / Job Section Header（job 分段头）— 800 × 28
-
-时间线里一个 job 的分段头。时间线改为事件流模型后，job 不再是包着消息的卡片，而是一个按开始时间插进时间轴的分段标记：分段头之后、下一个分段头之前的条目就属于这个 job。构成：折叠箭头 + JOB 芯片（`accent-soft` 底、`accent` 字）+ 目标（provider · agent）+ 分隔线 + 状态文字 + 折叠箭头。收起态额外显示事件计数（如「· 4 events」），进行中显示状态点。分段头可以带一条错误附属行（800 × 26，`err` 12% 透明度底色，错误编号与提示文字），紧跟在分段头下方，用来呈现这个 job 的失败信息。定稿图从上到下三个状态：展开（已完成）、收起（进行中，含事件计数）、错误附属行。用在 S2 时间线（多 job 的编排轮次；单 job 的直接对话轮次不渲染分段头）。
-
-（2026-11-14 多 provider 候选增补：agent 步骤切换 provider 后的每次尝试是独立 job 行（各自的分段头、消息与用量），分段头的目标段即该次尝试的实际 provider；JOB 芯片在尝试序号 ≥ 2 时追加 ` · a{n}`（与 iteration 的 ` · i{n}` 同口径，第 1 次尝试不标）。画板 C-Job_Section_Header 定稿图待改板补画该形态后重导出。）
-
-旧版 JobCard 形态（job 卡包着 thinking / 正文 / 错误盒 / VERDICT）已废弃：消息事件是时间轴上的平级条目，按顺序平铺，不再套卡片容器。
-
-### C / Human Request Row（提问记录行）— 760 × 123（等待态）
-
-时间线里一条代理提问的记录行，只做呈现，不接收输入；提交应答仍走人工请求横幅（横幅是唯一的操作入口）。数据来自已持久化的人工请求事件，turn 结束后仍可回看。构成：手掌图标 + `HUMAN REQUEST · 类型` 标签 + 请求编号 + 结局标记 + 标题 + 描述 + 选项文字（静态展示，不是按钮）。等待中显示警示色描边，并附提示文字“请在上方横幅中提交应答，此处仅做记录”。定稿图从上到下四个状态：等待应答（760 × 123）、已回答、已拒绝、已取消（各 760 × 104）。用在 S2 时间线。
-
-### C / Scroll To Bottom Button（回到底部按钮）— 32 × 32
-
-消息视口右下角的浮动按钮，上翻阅读后一键回到最新内容（2026-11-07 用户反馈定稿：消息区不便直接回底）。构成：32 圆底（`bg-elevated`、`radius-pill`）+ arrow-down 图标 16（`text-dim`，hover `text-secondary`，与图标按钮四态同口径）；绝对定位于消息视口右下（右 16 / 下 16），浮在内容之上不挤压布局，不加阴影（只用底色分层）。显隐：距底 ≥40px 显示、回到底部隐藏（阈值与贴底跟随判定同口径，「按钮消失 ⇔ 已贴底跟随」），150ms `opacity` 淡入淡出（同滚动条淡入淡出口径），打开会话的首次呈现直接显示不播淡入；显隐用 class 切换而非整体卸载（卸载瞬间元素即消失，做不出淡出），隐藏时关 pointer-events 防止透明按钮挡住点击。动作：点击平滑滚到内容末尾并恢复贴底跟随（后续新输出继续自动滚动）。用在 S2 消息区（Web 与移动端消息流同一组件，移动端自动生效）。
-
-## 品牌组件
-
-### C / Logo Conductor（主 Logo）— 400 × 400
-
-完整 Logo 主稿，展示用。
-
-### C / Logo Mark 17（顶栏图标）— 17 × 17
-
-顶栏用的 Logo 图标。
-
-### C / Logo Mark 40（空态图标）— 40 × 40
-
-空状态页用的 Logo 图标。
-
-注意（来自 S0 设计原则）：组件实例不支持缩放渲染，必须按目标尺寸出原生组件；Logo 图标颜色取 `accent`，随皮肤变化。
-
-### C / Favicon（标签页图标）
-
-浏览器标签页、书签、收藏用的图标，图形取 Logo Mark（指挥家），与页面内 Logo 保持一致：
-
-- 图形：取 Logo Mark 组件的原生盒子，整体等比缩放到目标画布（宽和高按同一比例缩，不单独拉伸某个方向；盒内图形的相对位置不变）。
-- 颜色：图形取 `accent`，背景取 `bg-base`，随皮肤（terminal / phantom / paper）变化。
-- 文件是静态的，只能选一套皮肤：用默认皮肤 terminal（图形 `#4AFF8A`，背景 `#0A0E0A`）。换肤只影响页面内 Logo，不影响 favicon。
-- 形状：圆角方块，圆角半径取 `radius-icon`（边长的 22.5%，见 design-tokens.md 圆角一节）；标签页用版本圆角外透明，`apple-touch-icon`（180 × 180）用满幅不透明方块（系统自己裁圆角）。
-- 尺寸：`favicon.ico` 内含 16 / 32 / 48 三档 PNG；16px 小档用 Logo Mark 17（小尺寸原生档）渲染，32 / 48 用 Logo Mark 40；`favicon-180.png` 给现代浏览器和苹果收藏用。
-- 生成与再生成：生成脚本 `musical/frontend/scripts/generate-favicon.mjs`（已入库），在 `musical/frontend/` 下执行 `npm run favicon` 即可按上述规范重新生成。重新生成后 `npm run build` 会把 `public/` 下的新图标同步到 `src/conductor/musical/` 构建产物目录（产物不入库，打包 / 发版前现场构建即可带上新图标）。脚本用无头浏览器渲染组件出图，并自检每一档的图形包围盒与组件原生位置等比一致（任一边偏差超过 1.5px 就报错退出）；中间产物不写入版本库。
-
-## 编辑器组件
-
-### C / List Editor（列表编辑器）— 320 × 85
-
-列表值编辑器：条目行 + 新增行。五种状态（静态、行悬浮、点击值进入编辑、底部新增行、拖拽排序）见 S3.3.3 定稿图。用在 S3.3 步骤检查面板的列表和枚举值编辑。
-
+# Component List
+This document lists the 21 finalized component drawings in the design drafts. The component final drawings are located in the `components/` directory, and the file names correspond to this list.
+## Message Area Component (S2 Task Execution Console)
+### C / Session Item — 236 × 54
+An entry in the sidebar conversation list. Composition: status dot, title line (title, hover shows close ×), meta information line (service provider, separator, working directory, time). The status dot is distinguished by color and shape: green = active (completed), gray = inactive, red = failed; waiting for manual action = `warn` color hollow ring with breathing animation (Supplement on 2026-11-07: when it is an orange solid dot like 'in progress,' it is indistinguishable, and users may miss sessions waiting for interaction; outer diameter of the ring 10, border 2, transparent background, opacity alternates between 1 and 0.35, period 1.8 seconds, animation stops when the system reduces dynamic effects, ring remains). Used in the S2 sidebar conversation list.
+(2026-11-11 Addition to the first paragraph of the meta-information (Issue #115): Template-mode sessions do not have session-level providers (the create request does not include a provider, and `default_provider` is only written at creation). The first paragraph fallback displays the template name of the session's first turn (`first_template_name`, a new field in the Podium list API); if neither is available, maintain the placeholder “—”. Style remains unchanged, with no icon or color differentiation; template names and provider names have the same font and color. The sessions list on the mobile homepage follows the same logic as historical rows in the opened session panel.)
+### C / Step Node — 190 × 79
+A step node on the orchestration canvas. Composition: type icon, step name, entry tag, target, badge row (two badges). Used in S3.3 orchestration canvas.
+(2026-11-14 Multiple provider candidate addition: Under the providers list format for agent nodes, the target row shows the first provider (same as the agent) followed by `×N` (N = total number of candidates, e.g., `Agent · kimi · plan ×3`); a single candidate list and the old format are not marked. The executor row for canvas nodes on mobile follows the same logic. The text in the target row remains mono and small, without adding badges or colors. The finalized diagram of C-Step_Node on the board will be re-exported after updating the board to reflect this form.)
+(2026-11-14 Node Executor Copy Uniformity (Behavior Alignment Registration Following Changes from Multiple Provider Candidates): The target line of the Human node on the desktop canvas has been changed from `Human · manual input` to `type: human`, consistent with the existing copy on mobile (desktop/mobile share the same stepTargetLine function; frontend component tests are locked); previously, the loop_count_detector / for_each nodes on the mobile canvas incorrectly defaulted to `type: human`, now changed to match the desktop: `Loop detector · <watch>` / `For each · <items>`. Neither copy change adds new colors or badges.)
+The four types of steps retain the same 190 × 79 outer frame and connector positions. Agent uses `bg-panel`, with the target row showing Agent and provider; Human uses `bg-elevated` at the top of the card, with the target row showing Human; `loop_count_detector` and `for_each` use a `bg-inset` body and `border-strong` left border, displaying Loop detector / For each and the corresponding icon respectively. The selected state is still represented by an `accent` outline. Types are distinguished by text, icons, and fill areas together; node colors do not indicate execution status. The minimap uses corresponding solid blocks, top-bottom partitions, left padding, and list horizontal line shapes. For each, the badge displays `has_item`, and the target row shows the selected list. The Penpot variant for For each is exported as `components/C-Step_Node-For_Each.png`; its original artboard retains the old component size of 190 × 75, and the runtime interface implements the 190 × 79 specifications described in this paragraph.
+(2026-11-09 Canvas Connection Revamp (five-segment polyline model, replacing the line shape description in the previous section "Canvas Interaction Supplement"; visual language unchanged): Lines have only one form (rounded corners and trimmed corners, no curves appear). Logical structure of five segments: short 1 → fold 1 → long (main trunk) → fold 2 → short 2, d1 d2 = difference in position between two connecting points on the normal axis; When drawing, congruent segments merge and coaxial lines degenerate into a single line. Default shape = optimal point-to-point route (up to 5 constraints with minimal number of bends): coaxial straight line, staggered Z-shaped (main trunk mid-position symmetry), vertical combination L-shape, same-side composite Z-shaped (two short piles extending along common normals, main trunk default to the middle of two anchor points, collinear merging into a straight line / π shape when both anchors are at the same height; Allows passing through nodes, no avoidance or correction, user adjusts as needed; 2026-11-11 Issue #131 Starting from 2026-11, main trunk no longer detours from the outside — old diameters cross the vertical line at the target line end and then turn back, producing edge adhesion hook turnback); Bidirectional / parallel edges default overlap as straight lines, separated and left to user drag. Connection points float outside the node border (hover / appear when nodes are selected): Exit connection points (out-*) are the drag entry points, and the entrance connection points (in-*) are hidden and only perform placement snapping (React Flow matches proximity by connectionRadius)—the connection and selection are separated in two operation areas (Issue #100); The reconnection handle at the connection endpoint only appears when the connection is selected. Connecting line hover / When selected, drag handles appear (blue small round bar, horizontal horizontal bar, vertical vertical bar), fold 1 / length / fold 2. Three drag segments are equivalent: drag any one = translate main trunk offset t (relative to the default optimal route position), double-click to restore the default shape under the current connection point pair (clear segment-level break point, main trunk offset reset to zero, connect point pair retained—2026-11-12 Issue #141 Revert Issue #131 revert Issue #131 reselection behavior: connection point is user data, double-click to clear only shape; The original hook root was the outer bypass geometry of the same-direction combination; after repairing the middle of the main trunk, the canonical shape of the connection point is now a clean shape); The drag process only calculates the path within the local state of the connected component; releasing writes back to the canvas record at once (does not write controlled arrays frame by frame—Issue #98 drag flicker governance caliber, node drag follows the same principle). Label rendering is fixed at the midpoint of the trunk (center of the longest drawing segment), and is online in any form. Canvas record is version 2, offset field semantics = trunk offset;When reading v1 records (curvature arc semantics), they are processed as unconnected records overall. Connections can be clicked (selected connections will have their stroke thickened and highlighted); after selection, the right panel switches to the Transition Rules panel (three-state third state: Template Settings · Step Check · Transition Rules), where the rule can be directly edited within the panel (When / To / Max loops / Continue / Message, reusing the rule edit form). After dragging a line to create a rule, the panel automatically pops up for selection. The ROUTES read-only list tab has been completely removed (2026-11-10 Issue #110: connections can be directly selected and edited, and the list tab has no unique functionality; Issue #97 had previously retained the read-only list for a phase). The overview of outbound rules at this step = the connections drawn from a node on the canvas; the only entry for editing/deleting a single rule is the Transition Rules panel. ADD STEP provides a three-item catalog (STEP / ✓ END / ✕ FAILED). Terminal nodes (END / FAILED capsules) are explicitly present—they are added via ADD STEP, can be selected, and can be deleted (with secondary confirmation if there are transitions pointing to them), and they no longer automatically appear or disappear with rules. Design reference: Wiki 'Template Canvas Connection Forms and Interaction Design: Five-Segment Polyline Model' (2026-11-09).
+(2026-11-09 Connection Point Color Revision (Issue #101, user feedback: connection points on the selected highlight box are unrecognizable): The four-side center connection points of step nodes and terminal nodes are changed to the same accent color scheme—accent-soft fill and accent stroke, matching the same color scheme as the node's selected highlight stroke; they remain hidden when the node is not hovered, and are displayed when the node is hovered or selected; when the mouse hovers over the connection point, the diameter changes from 7 → 9 and overlays an accent soft light consistent with the selected box's size.)
+(2026-11-11 Revision of Canvas Connection Points and Line Shapes (Issue #127 / #130 / #131, Canvas Walkthrough Completion): 1 Connection points on all four sides of the border are always visible—when hovering over or selecting a node, all four side center connection points appear, no longer only displaying the sides with attached line ends (users mistakenly consider sides without points as having no connection points); sides with attached line ends are distinguished using solid accent fill (can grab the line end by pressing), sides without line ends maintain accent-soft fill and have no action when pressed. 2 After dragging a node, the end corners of custom bend points automatically align with the anchor points that have not moved (the end corner and the neighboring bend points on the same axis project back onto the midpoint of the edge where the anchor point is located), lines remain orthogonal; when changing connection points, old bend points are cleared and return to the default shape for the new connection point combination (the old approach “keep segment shape when changing sides” could not maintain orthogonality after changing sides, resulting in diagonal lines in practice). 3 The width of the final state node box is shrunk to the natural width of the pill (END 82 × 36, FAILED 108 × 36, replacing the uniform width 190 shell—the uniform width shell pushes the left and right connection points half a pill’s width outside the edge and leaves them floating), pill width: 100% fully fills the box, connection points / line anchor points / mini-map blocks strictly adhere to the pill edge; existing canvas records are not migrated, after the upgrade the final state pill as a whole shifts left by about half a box width difference, dragging it once restores it to the correct position.)
+(2026-11-12 Canvas Connection Interaction Revision (Issue #139 / #141 / #142): 1 Segment dragging can filter micro-segments — near-aligned nodes (common in legacy data with sub-pixel misalignment) no longer render draggable handles or are not selectable at invisible micro-segments left at bend 1 / bend 2 / trunk junctions (MIN_DRAG_SEGMENT_LENGTH = 8px), eliminating the "vertical line with horizontal handle, incorrect drag direction hint" issue; for opposite/same-direction routing, if the deviation between two anchor points is less than 1px (NEAR_ALIGN_EPSILON), they converge to a common centerline, and the route no longer has micro-bends. 2 When nodes overlap (the target anchor point is on the opposite side of the source anchor's path), opposite combinations now follow an L-shaped orthogonal crossing (corner = intersection of vertical line at source anchor and horizontal line at target anchor), no longer producing short lines with direction reversals. 3 Double-clicking a connection to reset preserves the connection points (see above), no longer reselecting according to orientation. 4 Drop point preview: during edge dragging, nearest-edge judgment is used in real-time highlight (same rule as release on drop) to indicate where the edge connection point will stick (enlarge accent solid color, outer glow soft light); when creating a new line, React Flow synchronously highlights the corresponding side edge connection point based on the target handle entering the connectionRadius.)
+(2026-11-12 Connection Point Visual State Machine Final Draft (Issue #145, with four illustrative diagrams; replaces the 'Always Visible Four Sides' scheme from Revision 1 on 2026-11-11): Two types of points named — 'Connection Intent Point' = the floating point outside the midpoint of the four edges of a node (entry point for new lines), 'Connection Point' = point pressed on the midpoint of a border (for expressing / grabbing existing line ends). Four states: 1 Hovering over a node — only the four intent points are shown (semi-transparent solid, no stroke), border points do not appear; 2 Hovering over an intent point — that point enlarges into a round button (solid accent, white arrow icon, crosshair cursor, arrow direction rotates with the edge it is on), the others remain semi-transparent; 3 Line selected — only the connection points at both ends of this line light up (start solid / end hollow, styled differently), the rest do not display; 4 Dragging a node — all four-edge connection points of the dragged node fully visible (points on edges with lines highlighted in solid color), line endpoints remain visible, all intent points hidden. The landing point preview highlight from #142 (pending magnification) overlays on the connection points, without conflicting with the state machine.)
+(2026-11-12 Fallback for failed line creation when adding new connections (Issue #144): When a line release does not attach to any connection point but the pointer is over a node's body, the target connection point is determined based on the nearest edge of the node's rectangle relative to the pointer (using the same nearest-edge logic as edge swapping during drag). You can release the line while dragging over a node to create a connection, instead of silently dropping the line; releasing over empty canvas still cancels, consistent with mainstream node editors.)
+(2026-11-12 Drag Line Visibility Revision (Issue #147, User Perspective): When dragging a new line, only the intent point of the 'from' node remains semi-transparent (it does not disappear when the pointer leaves the node). The intent points of the target node and other nodes are hidden — when dragging a line, the target node only shows the border connection points (including landing preview), and no longer suggests "dragging a new line on the target." In the same batch: the fallback node judgment rectangle for onConnectEnd is expanded by 24px (covering the 18px offset of the hovering intent point), and releasing on the intent point no longer silently drops the line.)
+(2026-11-13 Breakpoint Route End Segment Interaction Revision (Issue #177): The end segments of waypoint routes (anchor → both ends of the first and last breakpoints) are interactive segments just like breakpoint-to-segment sections — when selected, they render the same drag handle (same micro-segment filtering rules). Pressing the end segment = inserts a breakpoint at the pressed position with segment-level drag (same logic as canonical 'press to expand segment-level'); end segments align with the anchor normal, semantically it means bending, not translation. Degenerate routes with all breakpoints collinear are expanded by inserting points along the line body. Handles avoid labels on the same segment: labels still render fixed at the midpoint of the longest segment, and the handle on that segment is moved to 30% of the segment length, no longer overlapping the label text. L-shaped main trunk drag correction in the same batch (Issue #159): the corner of two perpendicular L segments has no translation freedom; when offset ≠ 0, it expands into a three-segment perpendicular Z (corner displacement is absorbed by the middle segment), and the drag projection axis takes the normal of the merged main trunk leg — the connection line does not form a diagonal.
+(2026-11-13 Continuous line route point editing (Issue #180, replacing the previous rules about the five-segment limit, unified offset, and recalculating the route after changing connection points): Connection points are fixed at the midpoint of the node border, bend points can move, and line segments only connect two adjacent points; there is no limit on the number of bend points. The handle of each visible line segment moves along the perpendicular direction of that segment. If one end of the dragged segment is a connection point, two bend points are added at that end so that the original segment maintains its direction after moving; if both ends are connection points, dragging the straight line produces four bend points and a five-segment line. During dragging, snapping occurs to the same-coordinate direction of a nearby segment or connection point based on screen distance, with an enter distance of 8px and a leave distance of 12px. When a middle segment shrinks to zero and adjacent segments can merge, the preview shows a single merged segment: keep the handle being dragged and its position, and hide the handles of the other two segments; the two middle bend points are only deleted after releasing the mouse, and handle positions are recalculated. When dragging a node or an existing connection point, bend points are adjusted segment by segment from the moved connection point, keeping horizontal or vertical alignment throughout, and the preview and post-release route are exactly the same. Double-clicking the connection line still restores the default route according to the current connection points. The canvas is saved as version 3, recording the array of bend points; the old version 2 can also be read.)
+### C / Terminal Node — 82 × 36 / 108 × 36
+Arrange END (✓, accent green outlined capsule) / FAILED (✕, error red outlined capsule) nodes on the canvas, all as entry connection points (in only, no out). Box width = natural width of the capsule (2026-11-11 Issue #130, previously a uniform 190 shell), capsule stretches to fill the box, connection points stick to the capsule edges. Explicitly present: added to the canvas via the ADD STEP menu, deleted via Delete (confirmation pops up if there are still transitions pointing to it — rules preserved, operation unchanged, connections no longer displayed on the canvas); clicking END goes directly to the Final response section of the template settings panel. Used in the S3.3 orchestration canvas.
+### C / Field Row (Form Item Row) — 264 × 46
+A single field row in a settings form, stacked layout: the upper field label row (label on the left, short note on the right), the lower control (input box, dropdown, or segmented selector) spans the full width. Used in settings forms (S3.3 Step Check Panel, Template Settings Drawer, Transfer Rules Panel, etc.), see the detailed layout in the 'Settings Form Row' section of design-spec.md.
+Division of value controls: Mutual exclusive values of fields (choose one out of two, choose one out of three) use a segmented selector (Segmented), evenly divided within the control row; Tabs are only for page-level tabs (such as Basic / I/O / Advanced on the S3.3 panel) and do not handle field values.
+(2026-11-07 Second revision: The two-column layout of 'Label on the left 72   Control on the right' from earlier that day was discarded, and it was uniformly changed back to the stacked layout of 'Label on top, Control below' — users reported that the stacked layout is easier on the eyes; the finalized diagram will be reissued, with reference to the GitLab Wiki 'Template Page Redesign Plan (2026-11-07).' 2026-11-11 Third revision, Issue #121: The short note on the right side of the label row and the long description below the control were both removed, leaving the Field with only Label and Control, and the component converged to a shared Field implementation — see the 'Template Editor Right Sidebar Panel Components (S3.3)' section for details on title and field specifications.)
+### C / Skin Preview — 200 × 132
+A thumbnail illustration of a skin: mini top bar, mini sidebar, mini chat area, mini input box. Used on the skin card of the S3 Settings Center appearance page. Components only use 16 skin variables—`data-skin` passes the built-in skin name to get static variables from tokens.css, or passes a custom skin id (musical Issue #123) to get runtime-injected variables of the same name, usable without any changes for custom skins.
+### C / ToolCall Row (Tool Call Row) — 400 × 27
+Message area single-line tool call: glyph character   name   title   separator space   duration   collapse arrow. Used in S2 timeline. After hovering over the row header for 1.5 seconds, a multi-line tooltip pops up below (bg-elevated background, border-strong outline, in accordance with global Tooltip specifications): id (tool_call_id)  started (start time)  duration (duration; shows running... if in progress) — Finalized by user feedback on 2026-11-04. The row header itself only displays the duration, while the call id and start time are shown only in the tooltip.
+(2026-11-15 External Target Clickable Supplement (Issue #232): When the target path of file actions (read / write / edit / delete / move) is outside the turn workdir (typical temporary artifacts under '$HOME/.agents/tmp/'), the header path is also rendered as a clickable link (same as toolFileLink: same color as main text with light underline). Click Open File to view drawer, use the directory where the file is located as the browsing root (see podium api.md §13.6, chip displays this directory, cannot be promoted one level); Absolute path is displayed on the line. Right-column FILES line entries have the same caliber: clickable, display absolute path, keep text weakened color to distinguish inside and outside the root. Additionally, a new **main text file path link** form has been added: agent main text (think / message / final reply) and markdown links pointing to server files ('/' absolute, '~' home directory, 'file://' local notation) rendered as file links—colors sharing the same origin as body links ('--info'). Often shows light underlines (55% transparency), hover highlights underlines, keyboard clickable (role=button Enter/Space); URL / glob / shell metacharacter paths are filtered and not rendered by trustworthiness; user messages and drawer previews do not follow this pattern. Penpot artboard will be re-exported after completing the above shapes. )
+### C / Thinking Row (Reasoning Block Row) — 400 × 25
+A row of reasoning blocks in the message area: label   separating space   description text   collapse arrow. Used in the S2 timeline.
+### C / Artifact Row — 400 × 26
+A single line of product in the message area: file icon   product text   spacing   download icon. Used in the S2 timeline.
+### C / Queue Row — 700 × 28
+A line in the queue list above the input area: drag handle icon   serial number   text   attachment mark   execute immediately ▶   edit ✎   delete ✕. Used in S2 queue.
+### C / Msg User — 760 × 49
+User-sent message line. Used in the S2 message area. Attachment resource_link block: Image attachments (recognized by extension) are rendered as clickable thumbnails (height 88, border radius 3, subtle border, border darkens on hover; bytes fetched via GET .../attachments/{name}), click to open file drawer for image preview — 2026-11-04 user feedback finalized; non-image attachments remain as 📎 chip and are not clickable.
+### C / Human Banner — Three Forms (Issue #204, 2026-11-14)
+Banner while waiting for manual input: warn outline (manual request semantics), header (palm icon   type   step   wait_kind note), title, inputs snapshot block (declares the content pending confirmation). There are three forms based on the type of wait (submission body two-choice protocol: enum step only submits `{verdict}`, default step only submits `{text}`):
+- **agent_question (agent asks a question)**: Option buttons (when an option has a description, display in two lines)  Option row ends with a DECLINE button (the only way to refuse when no refusal option is provided, e.g., ExitPlanMode only sends an Approve; `err` colored text with the same outline as the option)  Bottom input line (optional additional notes / free response, Issue #69: kind=question with SUBMIT and "Type a custom answer, or pick an option..." placeholder; for authorization type only "Add a note (optional)...")  INTERRUPT; for multi-question format, answer options one by one. For old server versions lacking the original request text, degrade to a plain text free response shell.
+- **declared · verdict (enum step, C-Human_Banner-Declared_Verdict 760 × 167)**: Title   Inputs snapshot   Option buttons **click to submit** `{verdict}` (n choose 1, no text input — for enum steps under protocol text is not accepted); no DECLINE, no INTERRUPT (cancel goes through the main input area STOP, this form does not take over the main input area).
+- **declared · input (default step, C-Human_Banner-Declared_Input 760 × 154)**: **Read-only information bar** — title   Inputs snapshot   Prompt line "Please submit your response in the input area below" (Inter Tight 11 / text-secondary); submission entry is in the main input area (see C / Composer · Human Takeover). Old server versions lacking the original request text follow this same form.
+Used in the S2 message area in the waiting_human state.
+### C / Composer · Human Takeover (Input Area Takeover Form) — 800 × 158 (Issue #204)
+During the declared · input state waiting period, the main input area S2 as a whole switches to “manual step response” input (the same Composer component switches according to the waiting state): all selection box rows are disabled (in template state TEMPLATE AUTO CHOOSE, two boxes; in single mode, five boxes; values are retained, rows do not disappear); attachment rows and 📎 / 🎤 are hidden (queued message drafts are frozen and will resume as they were after waiting ends); the shared input box (PromptInput, three lines default height, auto-expand height) carries the response text, with placeholder "Type your input... ⏎ submit · ⇧⏎ newline"; the bottom right button slot changes to `[INTERRUPT][SUBMIT]`——INTERRUPT (an err-color outlined text button, cancels the entire round and restores the STOP channel occupied by SUBMIT) SUBMIT (88 × 29 fixed width, solid accent same as SEND active state, enabled only when the text is non-empty). The takeover appears and retracts along with the job status frame, and focus is automatically sent to the input box when activated. The verdict state is not taken over (selection is completed in one step within the banner). Final diagram: C-Composer-Human_Takeover.
+### C / Subagent Group Row — 760 × 32 (Collapsed State)
+A grouped row for a sub-agent in the timeline collects the tool calls and messages of that sub-agent into one group, collapsed by default. Structure (collapsed header): collapse arrow   sub-agent name   summary   number of tool calls   in-progress status dot (shown only when running)   collapse arrow. The entire group is enclosed in a `bg-inset` rounded panel (r3) to layer with the main timeline background; within the group, `bg-panel` tool rows naturally float one level above the recessed background; a 2px vertical line on the left edge acts as a belonging indicator, in-progress uses `accent`, completed drops to `border-strong` (to avoid conflict between permanent accent and turn selection state). Final design diagram shows four states from top to bottom: collapsed (in-progress), collapsed (completed, no status dot, count shows total duration), expanded (header   tool rows, reasoning rows, assistant main content, row components same as main timeline), description row (704 × 26, shows explanatory text in the expanded area of the spawn_subagent tool row when the provider does not provide the internal process of the sub-agent for that turn). Used in S2 timeline. (Revision on 2026-11-04: panel   left edge line, previously only a 16px indent, insufficient distinction from main timeline)
+### C / Job Section Header — 800 × 28
+A segment header for a job in the timeline. After the timeline was changed to an event-stream model, a job is no longer a card containing messages, but a segment marker inserted into the timeline according to its start time: entries between this segment header and the next segment header belong to this job. Composition: collapse arrow   JOB chip (`accent-soft` background, `accent` text)  target (provider · agent)  divider line   status text   collapse arrow. The collapsed state additionally shows the event count (e.g., "· 4 events"), and ongoing jobs show status dots. The segment header can have an error sub-row (800 × 26, `err` 12% opacity background, error number and hint text), immediately below the segment header, used to display failure information for this job. Final design graphics show three states from top to bottom: expanded (completed), collapsed (ongoing, with event count), error sub-row. Used in the S2 timeline (multi-job scheduling rounds; for single-job direct conversation rounds, segment headers are not rendered).
+(2026-11-14 Multiple provider candidate supplement: After the agent switches providers, each attempt is an independent job row (each with its own section header, messages, and usage), and the target segment of the section header is the actual provider for that attempt; the JOB chip appends ` · a{n}` when the attempt number ≥ 2 (same logic as iteration ` · i{n}`, the first attempt is not labeled). The finalized diagram of the C-Job_Section_Header board needs to be updated on the revised board to depict this form before re-exporting.)
+The old version of the JobCard format (job card containing thinking / main text / error box / VERDICT) has been deprecated: message events are now parallel entries on the timeline, laid out in order, no longer contained within card containers.
+### C / Human Request Row (Question Record Row) — 760 × 123 (Waiting State)
+A record line of a proxy question in the timeline, for display only, does not accept input; submitting a response still goes through the human request banner (the banner is the only operational entry point). The data comes from already persisted human request events and can still be reviewed after the turn ends. Composition: palm icon   `HUMAN REQUEST · Type` label   request number   outcome marker   title   description   option text (static display, not a button). While waiting, it shows a warning-colored border and includes a prompt text 'Please submit a response in the banner above, this is for record only.' Final figures have four states from top to bottom: waiting for response (760 × 123), answered, rejected, cancelled (each 760 × 104). Used in the S2 timeline.
+### C / Scroll To Bottom Button — 32 × 32
+A floating button at the bottom right corner of the message viewport allows users to return to the latest content with one click after scrolling up to read (finalized by user feedback on 2026-11-07: it is inconvenient to directly scroll to the bottom in the message area). Structure: 32 circular base (`bg-elevated`, `radius-pill`), arrow-down icon 16 (`text-dim`, hover `text-secondary`, consistent with the four states of icon buttons); absolutely positioned at the bottom right of the message viewport (right 16 / bottom 16), floating over content without affecting layout, no shadow (only using background color for layering). Visibility: appears when distance from the bottom ≥40px, hides when scrolled to the bottom (threshold aligns with sticky-bottom determination: "button disappears ⇔ sticky-bottom active"), 150ms `opacity` fade in/out (consistent with scrollbar fade in/out), first display when a chat is opened shows immediately without fading in; visibility toggled via class switch rather than full unmount (unmount instantly removes the element, can't animate fade out), disable pointer-events when hidden to prevent clicks on the transparent button. Action: click smoothly scrolls to the end of content and restores sticky-bottom follow (new outputs continue to auto-scroll). Used in the S2 message area (the same component for Web and mobile message streams, automatically active on mobile).
+## Brand Components
+### C / Logo Conductor (Main Logo) — 400 × 400
+Complete main logo draft, for display purposes.
+### C / Logo Mark 17 (Top Bar Icon) — 17 × 17
+Logo icon used in the top bar.
+### C / Logo Mark 40 (Empty State Icon) — 40 × 40
+Logo icon used for the empty state page.
+Note (from S0 design principles): Component instances do not support scaled rendering and must produce native components at the target size; the logo icon color should use `accent` and change with the theme.
+### C / Favicon (Tab Icon)
+Icons used for browser tabs, bookmarks, and favorites, with the graphic taken from the Logo Mark (conductor), consistent with the Logo on the page:
+- Graphics: Take the native box of the Logo Mark component and scale it proportionally onto the target canvas (scale width and height to the same scale, without stretching in a single direction; the relative position of the graphics inside the box remains unchanged).
+- Color: graphics set to 'accent', background to 'bg-base', varying with skin (terminal / phantom / paper).
+- The file is static, only one skin can be selected: use the default skin terminal (graphic '#4AFF8A', background '#0A0E0A'). Reskinning only affects the logo on the page, not the favicon.
+- Shape: Rounded corner block, with the fillet radius set to 'radius-icon' (22.5% of the side length, see section design-tokens.md fillets); Tabs use version fillets that are transparent, and 'apple-touch-icon' (180 × 180) use full-width opaque blocks (the system cuts the rounded corners automatically).
+- Size: 'favicon.ico' contains PNG in three modes: 16 / 32 / 48; 16px small file renders with Logo Mark 17 (small native file), 32 / 48 with Logo Mark 40; 'favicon-180.png' for modern browsers and Apple collections.
+- Generation and Regeneration: Generate the script 'musical/frontend/scripts/generate-favicon.mjs' (already in the database). Run 'npm run favicon' under 'musical/frontend/' to regenerate according to the above specifications. After regeneration, 'npm run build' will synchronize the new icon under 'public/' to the 'src/conductor/musical/' build artifact directory (the product is not in the repository; the new icon can be included in the live build before packaging/release). The script renders the component using a headless browser and self-checks that the graphic bounding box of each file matches the component's native position proportionally (if any side deviates by more than 1.5px, an error is triggered and the user exits); Intermediate products are not written to the repository.
+## Editor Component
+### C / List Editor — 320 × 85
+List Value Editor: Entry Row   Add New Row. Five states (static, row hover, click value to edit, add new row at the bottom, drag to sort) are shown in the finalized diagram of S3.3.3. Used in the lists and enumeration value edits of the S3.3 Step Check Panel.
 ### C / Additional Input Item — 720 × 500
 
-附加输入条目的状态画板使用 320 × 150 参考条目。条目在步骤检查面板内填满可用宽度，窄面板保持相同的字段顺序和 150px 最小高度；来源 key、标题或错误文案换行时，条目随内容增高，不截断文字，也不覆盖后续条目。条目依次显示序号、拖动手柄、上移、下移、删除、Source、Prompt title 和最终标题预览。Source 第一行显示易读的产物名称，第二行显示完整 key。首项的上移按钮和末项的下移按钮使用 disabled 样式；键盘用户可以通过移动按钮完成与拖动相同的排序操作。
-
-Prompt title 未填写时，输入框只显示 `Add a descriptive title` placeholder，不把来源 key 当成输入值；预览使用来源 key，并显示 `Using artifact name. Add a descriptive title.`。保存错误使用 `err` 描边和服务端错误文案。预览显示最终传入 prompt 的标题文本，ASCII 标点带反斜杠转义。定稿图为 [C-Additional_Input_Item.png](components/C-Additional_Input_Item.png)。
-
-## 模板编辑器右栏面板组件（S3.3）
-
-（2026-11-11 增补，Issue #121 / #122：右栏三面板集中改版的版式基准；S3.3 / S3.3.1 / S3.3.2 定稿图待 Penpot 回流，回流前以本节规格 + 偏差清单 visual/calibration/issue121 为准。）
-
-### 面板骨架（Panel Shell）— 296 宽
-
-右栏三个面板（Template level / Step Info / Transition）共用同一外壳，标题固定、内容区可滚动。标题为句式写法（body 11 600，text-secondary），面板底色 bg-panel + 左缘 border-subtle 分隔线，侧边距统一 20。Step Info 的 footer 放 Delete step；Transition 的删除操作属于单个分支，放在对应分支框的右上角菜单里，不显示删除 footer。副头插槽放页签行（步骤面板 Basic / I/O / Advanced），与标题一样固定不随内容滚动。
-
-### 协议 v4 的 Transition 面板与 I/O 页签（2026-11-12，GitLab #151）
-
-Transition 面板 = 选中步骤的**规则表**（保留与画布连线双向联动）：规则按声明序平铺为 if / else if / … / else 段（else = otherwise 规则，唯一、居末）；每条规则的条件区是 routingCondition 行列表——每行 = 条目选择器（只列本步骤声明的非 object 条目；detector 步骤只列内置布尔条目 loop，值用 true/false 二选一）+ 操作符（按条目类型定死：enum → match/in；number/boolean/string → match/in；list → contains/contains_any）+ 取值控件（enum 用枚举域 chips、清单操作符用清单编辑器、boolean 用二选一）+ 行删除；「+ 加条件」追加行 = AND 合取，多条同目标且不带 continue 的规则给「仅首条可达」提示。无条件规则（when: true）= 整表仅此一条（Always 模式），不渲染运算符与取值控件；切换到 Conditional 时首条规则条件置空待填。条件行宽度口径（2026-11-13，Issue #175）：条目选择器与取值控件弹性等分剩余宽度，操作符下拉取最短固定宽度（48px，只容单符号 + 下拉箭头；操作符折叠态只显示符号 = ∈ ∋ ∩，Issue #157）。
-
-I/O 页签 Outputs 区首行显示 StepResponse 与 builtin 标识，名称、string 格式及 overwrite 固定，不可删除；其下 Consume 字段使用共享 Field / Segmented，always / once 二选一，默认 always。自定义输出配置保持独立。detector 只有 Basic 页签，在 Limit 后显示 StepResponse consume 字段，不新增 I/O 页签，loop 布尔条目不可配置。Inputs 与 Final response 选择器继续使用 StepResponse 显示名。Format 下拉不含 origin，human 自定义输出只允许 enum，无 via 控件，模板设置无 Deliverables 区。
-
-Outputs 区的 StepResponse 标题行与 Consume 字段放进同一个外框，外框与自定义输出条目一致。Transition 的每个分支框右上角显示更多操作按钮，点击后打开菜单；当前菜单只有 Delete branch，删除按钮只删除所在分支。点击框的其他位置仍选中该分支。
-
-### 标题与字段规范
-
-面板标题不再使用步骤名 / 全大写规则名：三个面板固定为 "Template level" / "Step Info" / "Transition"。字段行沿用堆叠版式（标签在上、控件在下，共享 Field 组件；标签 body 11 text-dim）；步骤面板不再分 Step / Target 区块标题，字段平铺。界面文字一律 body 字体（mono 只留给代码与数据值：输入框 / 下拉 / 列表编辑器里的值、chip 上的产物 key 与步骤 id、画布连线标签与节点名）。字段不携带注释文字：标签行右侧短注记与控件下方长说明全部移除（取值范围约束由控件 placeholder 与服务端校验承担）；功能性空态提示（如产物无可选项的引导语）保留。
-
-### Chip 移除标识（×）
-
-选中态 chip 的行尾可选 ×（12 圆形热区，行负边距贴近文字；点 × 只移除，阻止冒泡不触发主体切换；主体点击行为保持原样）。用于步骤面板 Inputs 已选产物、转移面板 To 已选目标。× 不改变 chip 三态规范（S0.3），仅在 selected 且可移除时渲染。
-
-### Follow-up prompts 区（human 步骤 Basic 页签，2026-11-18）
-
-human 步骤的按选项补充输入区。显示条件：步骤类型 human 且唯一的 enum 输出条目存在；位于 Default value 之后。
-
-- **Follow-up prompts**：每个 enum 值占一行，左侧为只读 value chip，右侧为对应提示输入框（34 高，占位 "No follow-up input"）。非空提示写入 `input_prompts[value]`；空提示表示该选项单段完成。
-- enum 值改名或调整顺序时，先按值保留提示，再按原位置迁移仍未匹配的提示；删除值时删除对应提示。
-
-定稿见 S3.3.12：同时展示桌面和移动端逐选项提示、字段定位、保存冲突弹窗与重试状态。
-
-### To 目标选择器（下拉添加 + 已选 chips）
-
-转移规则的目标选择：Select 下拉列出全部候选（未选中的步骤 + END / FAILED 终态，占位文案 "add target…"），选中即添加；已选目标以 chips 呈现（带 × 移除）。步骤目标可多选（协议 to.ids 为列表）；END / FAILED 是排他终态目标，进同一下拉、选中后不再出现，切换目标类型直接在下拉里另选。替代原「全量步骤 chips 平铺多选」形态——复杂模板下平铺不可扩展（Issue #121 第 13 条）。
-
-### Providers 候选区（agent 步骤 Basic 页签，2026-11-14）
-
-agent 步骤的多 provider 候选列表（按顺序执行，第一家失败切下一家）。两种写法互斥：
-
-- **旧单候选格式**：界面维持原有 Provider / Agent / Thought / Model 四个平铺 Field，其后追加 Add provider 入口（公共 Button ghost 形态，与 Add output 同款，通栏占满）；未加行时继续按旧格式保存。
-- **列表写法**（点 Add provider 加第二行起）：区块标题 "Providers · N"（复用 sectionTitle 版式）+ 每个候选一张卡片（结构与 outputs 条目卡片一致：通栏、`border-subtle` 描边、r4、内堆叠字段行、间距 8）。卡片头行 = grip（拖拽调优先级，同 ListEditor 的 grip 手感）+ `candidate N`（body 10 text-secondary）+ 首行 `default` 标记（body 10 700 accent 字，随皮肤）+ 行尾删除图标按钮（11px trash-2，与 outputs 条目删除同款）。卡片内字段：Provider（通栏）+ Agent / Thought（pair 两列等分，同 Min / max 版式）+ Model（通栏）；换某行 provider 清空该行其余三项（Issue #209 口径逐行生效）。Add provider 追加空候选行（provider 占位 required）。
-
-数据写法：列表写法序列化只写 `providers`（每项只有 provider 必填，agent / model / thought_level 有值才写键），不再写四个单字段——与 podium 写入校验的互斥规则一致（服务端保存校验兜底形状合法性）。
-
-行删除到零：把最后一个候选也删掉时，面板回到旧单候选格式（四个平铺字段），序列化恢复按四个单字段写——切列表前的旧值仍在字段里，删除全部候选 = 取消列表写法、回到切之前的单候选值（数据不丢；这是既定的回退行为，不是丢数据）。
-
-**画板定稿图待改板重导出**（S3.3.1 基准图本轮未更新——Penpot 改板排期后重出；新增形态不触既有基准图：旧格式界面除 Add provider 按钮外零变化）。
-
-### Reset Loop Count 开关（2026-11-13，GitLab #158）
-
-转移规则段内、On Match Action 之后的分段开关（Off / On，共享 Field 行版式，标签 "Reset Loop Count"）：声明计数重置（进入被探测步骤的转移宣告新一轮循环，协议见 templates.md §4.4）。仅当规则满足全部条件时渲染——目标是单个步骤、该步骤是至少一个 loop_count_detector 的 watch、规则未声明 continue；其余形态不渲染（与服务端校验同口径，不做禁用 + 提示形态）。目标或 continue 变更导致不再满足时自动清除已勾选的 reset，避免保存被拒。
-
-### 顶栏按钮（ADD STEP / SAVE）
-
-几何对齐消息区 SEND 规格：高 29、圆角 radius-ctl、mono 10.5 700、字距 1px，宽度按内容自适应（SEND 的 88 定宽是单槽变形按钮的专属约束，不照搬）。配色语义沿用公共 Button 变体：SAVE primary（accent 实心 / 禁用 bg-inset）、ADD STEP ghost（描边）。
-
-## C / Input Detail Drawer（模板步骤输入详情抽屉）— 720 宽
-
-时间线上模板步骤 job 行点 `View prompt` 后打开的只读抽屉（2026-11-15 定稿，模板执行可见性；定稿图 [C-Input_Detail_Drawer.png](components/C-Input_Detail_Drawer.png) 一图含十一种形态，自上而下）。抽屉贴时间线右栏右缘，宽 720；顶部 header（标题 `步骤类型 · 步骤名 · 标识` + 右上关闭 ×，高 48，`bg-elevated` 底；formatter 抽屉的标识 = job_id，其余步骤为 `a{尝试序号}`），其下 OVERVIEW / INPUT 页签行（高 36，当前页签 accent 下划线），正文随步骤类型与数据状态变化：
-
-| 形态 | header 标题 | 正文 |
+The status panel for additional input entries uses a 320 × 150 reference entry. Entries fill the available width within the step inspection panel, with narrow panels maintaining the same field order and a minimum height of 150px; when the source key, title, or error message wraps, the entry expands with the content, without truncating text or overlapping subsequent entries. Entries display sequentially: index, drag handle, move up, move down, delete, Source, Prompt title, and final title preview. The first line of Source shows a readable product name, and the second line shows the full key. The move-up button for the first item and the move-down button for the last item use a disabled style; keyboard users can perform the same sorting operations as dragging by using the move buttons.
+When the prompt title is not filled in, the input box only shows the `Add a descriptive title` placeholder, and the source key is not treated as the input value; the preview uses the source key and displays `Using artifact name. Add a descriptive title.`. Save errors use `err` outlining and server-side error messages. The preview shows the final title text passed into the prompt, with ASCII punctuation escaped with backslashes. The finalized image is [C-Additional_Input_Item.png](components/C-Additional_Input_Item.png).
+## Template Editor Right Sidebar Panel Component (S3.3)
+(2026-11-11 Supplement, Issue #121 / #122: Layout benchmark for the concentrated revision of the three-panel right column; S3.3 / S3.3.1 / S3.3.2 final drawings pending Penpot return, before the return, refer to the specifications in this section and the deviation list visual/calibration/issue121.)
+### Panel Skeleton (Panel Shell) — 296 Wide
+The three panels on the right column (Template level / Step Info / Transition) share the same shell, with a fixed header and a scrollable content area. The header uses a sentence-style format (body 11 600, text-secondary). The panel background color is bg-panel, with a left-edge border-subtle dividing line, and a uniform side margin of 20. The footer of Step Info places the Delete step button; the deletion operation for Transition belongs to a single branch and is placed in the top-right corner menu of the corresponding branch box, without displaying a delete footer. The sub-header slot holds the tab row (step panel Basic / I/O / Advanced), which is fixed like the header and does not scroll with the content.
+### Transition Panel and I/O Tab of Protocol v4 (2026-11-12, GitLab #151)
+Transition Panel = **Rules Table** of the selected step (maintaining bidirectional linkage with the canvas): Rules are laid out in declaration order as if / else if / ... / else segments (else = otherwise rule, unique, at the end); The condition area of each rule is a list of routingCondition rows — each row = entry selector (only lists non-object entries declared in this step; detector steps only list built-in boolean entry loop, with values true/false choice)  operator (fixed according to entry type: enum → match/in; number/boolean/string → match/in; list → contains/contains_any)  value control (enum uses enum field chips, list operators use list editor, boolean uses true/false choice)  row delete; 'Add Condition' appends a row = AND conjunction, multiple rules with the same target and without continue show 'only the first can be reached' warning. Unconditional rule (when: true) = only one row in the whole table (Always mode), operator and value control are not rendered; when switching to Conditional, the condition of the first rule is cleared for input. Condition row width standard (2026-11-13, Issue #175): entry selector and value control share remaining width flexibly, operator dropdown takes shortest fixed width (48px, only enough for a single symbol and dropdown arrow; operator collapsed state only shows symbols = ∈ ∋ ∩, Issue #157).
+On the I/O tab, the first row in the Outputs section displays the StepResponse and builtin identifiers, with the name, string format, and overwrite fixed and cannot be deleted; the Consume field below uses shared Field / Segmented, choosing either always or once, defaulting to always. Custom output configurations remain independent. The detector only has a Basic tab, displaying the StepResponse consume field after Limit, without adding an I/O tab, and the loop boolean entry cannot be configured. Inputs and the Final response selector continue to use the StepResponse display name. The Format dropdown does not include origin, human custom outputs only allow enum, without via controls, and template settings have no Deliverables section.
+Put the StepResponse header row in the Outputs area and the Consume field into the same outer frame, and make the outer frame consistent with the custom output entries. Each branch box of the Transition displays a more actions button in the upper right corner, which opens a menu when clicked; the current menu only has Delete branch, and the delete button only deletes the branch it belongs to. Clicking other areas of the box still selects that branch.
+### Title and Field Specifications
+Panel titles no longer use step names / all-uppercase rule names: the three panels are fixed as "Template level" / "Step Info" / "Transition." Field rows continue to use the stacked layout (label on top, control below, sharing the Field component; label body 11 text-dim); step panels no longer separate Step / Target block titles, fields are laid out flat. All interface text uses the body font (mono is reserved only for code and data values: values in input boxes / dropdowns / list editors, product keys and step IDs on chips, canvas connection labels and node names). Fields do not carry annotation text: short notes on the right side of label rows and long descriptions below controls are all removed (value range constraints are handled by control placeholders and server-side validation); functional empty state prompts (such as guidance when there are no selectable products) are retained.
+### Chip Removal Marker (×)
+The end of a selected state chip can optionally display × (12 circular hot zone, with negative row margin close to the text; clicking × only removes the chip, prevents bubbling, and does not trigger the main switch; the main click behavior remains unchanged). Used for the step panel Inputs to show selected products, and the transfer panel To to show selected targets. × does not change the chip three-state specification (S0.3), and is only rendered when selected and removable.
+### Follow-up prompts section (human step Basic tab, 2026-11-18)
+Supplement the input area according to the human step options. Display condition: step type is human and there is a unique enum output entry; located after the Default value.
+- **Follow-up prompts**: Each enum value occupies one line, with a read-only value chip on the left and the corresponding prompt input box on the right (34 height, placeholder "No follow-up input"). Non-empty prompts are written to `input_prompts[value]`; empty prompts mean that the option is completed in a single step.
+- When renaming enum values or adjusting their order, first retain the prompts according to the values, then migrate any unmatched prompts according to the original positions; delete the corresponding prompts when a value is removed.
+Final version see S3.3.12: simultaneously display item-by-item prompts, field positioning, save conflict pop-ups, and retry status on both desktop and mobile.
+### To Target Selector (Dropdown Add   Selected chips)
+Target selection for transfer rules: The Select dropdown lists all candidates (unselected steps, END / FAILED terminal states, placeholder text "add target..."); selecting adds them. Selected targets are displayed as chips (with × to remove). Step targets can be multi-selected (protocol to.ids as a list); END / FAILED are mutually exclusive terminal targets, they appear in the same dropdown but once selected no longer appear, switching target type requires selecting a different option directly in the dropdown. Replaces the original "full step chips laid out for multi-selection" format — cannot expand when laid out in complex templates (Issue #121, Item 13).
+### Providers candidate area (agent step Basic tab, 2026-11-14)
+A multi-provider candidate list for the agent steps (executed in order, switch to the next if the first fails). The two styles are mutually exclusive:
+- **Old single-candidate format**: The interface maintains the original four fields: Provider / Agent / Thought / Model, followed by an Add provider entry (a public ghost-style button, same as Add output, full-width). If no new row is added, it continues to save in the old format.
+- **List format** (start adding from the second row via Add provider): Block title "Providers · N" (reusing the sectionTitle layout). Each candidate is a card (structure same as outputs entry card: full-width, `border-subtle` outline, r4, vertically stacked fields inside, spacing 8). Card header line = grip (drag to adjust priority, same feel as ListEditor grip) `candidate N` (body 10 text-secondary). First line marked `default` (body 10 700 accent color, skin-dependent). Row-end delete icon button (11px trash-2, same as outputs entry delete). Fields inside card: Provider (full-width) Agent / Thought (paired two columns equally, same as Min / max layout) Model (full-width); changing the provider of a row clears the other three fields of that row (Issue #209 applies row by row). Add provider appends an empty candidate row (provider placeholder required).
+Data writing method: When using the list writing method, only serialize `providers` (each item only requires the provider field, and only write the keys for agent / model / thought_level if they have values), and no longer write the four single fields — this is consistent with the mutual exclusion rule of podium write verification (the server-side validation ensures the shape legality as a fallback).
+Delete down to zero: When the last candidate is also deleted, the panel returns to the old single-candidate format (four tiled fields), and serialization is restored to writing by four single fields — the old values before cutting the list still remain in the fields, deleting all candidates = cancel the list writing method, return to the single-candidate value before cutting (data is not lost; this is the established rollback behavior, not data loss).
+**Finalized drawing on the sketchboard pending revision and re-export** (S3.3.1 The baseline diagram was not updated this round — re-export after Penpot revision schedule; new forms do not affect existing baseline diagrams: the old format interface has zero changes except for the Add provider button).
+### Reset Loop Count Switch (2026-11-13, GitLab #158)
+Segment toggle within the transfer rule section, after On Match Action (Off / On, shared Field row layout, label "Reset Loop Count"): declares count reset (starting a new loop for the transfer entering the detected step, protocol see templates.md §4.4). Rendered only when all rule conditions are met—the target is a single step, the step is a watch of at least one loop_count_detector, and the rule does not declare continue; other forms are not rendered (consistent with server-side validation, no disabled hint state). If the target or continue changes and no longer meets the conditions, the checked reset is automatically cleared to avoid save rejection.
+### Top Bar Buttons (ADD STEP / SAVE)
+Geometry-aligned message area SEND specifications: height 29, border-radius radius-ctl, mono 10.5 700, letter spacing 1px, width auto-adjusted based on content (the fixed width of 88 for SEND is exclusive to single-slot variant buttons and should not be copied). The color semantics follow the public Button variants: SAVE primary (accent solid / disabled bg-inset), ADD STEP ghost (outlined).
+## C / Input Detail Drawer (Template Step Input Detail Drawer) — 720 Width
+On the timeline template step job row, after clicking `View prompt`, a read-only drawer opens (finalized on 2026-11-15, template execution visibility; finalized image [C-Input_Detail_Drawer.png](components/C-Input_Detail_Drawer.png) contains eleven types in one image, from top to bottom). The drawer is attached to the right edge of the timeline's right column, width 720; top header (title `Step Type · Step Name · Identifier`, top right close ×, height 48, `bg-elevated` background; formatter drawer’s identifier = job_id, other steps are `a{Attempt Number}`), below it the OVERVIEW / INPUT tab row (height 36, current tab marked with accent underline), the main content changes according to the step type and data state:
+| Shape | header Title | Main Text |
 |---|---|---|
-| agent 已记录（Formatter 示例） | `Formatter · review · jb_01m7f3h2k4m6p8q0r2t4v6x8z`（标题末段 = job_id，区分同一步骤的不同 formatter job） | Initial input / Repair 1 / Repair 2 页签胶囊 + `◆ Dispatch attempted · repair 1 of 2` 记录条 + 等宽 prompt 正文（注入的提交令牌与服务器地址一律显示 `[redacted]`）+ `Attachments · plan.md` 与 `[redacted] hides the submit credential and the server address` 说明行 |
-| agent legacy 回退（无逐条记录） | `Agent · run · a1` | `◆ Historical input · completeness: text only` 横幅（warn 底）+ `Initial input · from job columns` + Corrections 编号列表 |
-| for each 未记录 | `For each · each · a1` | 单行 `Input was not recorded.`（text-dim） |
-| 输入未就绪 | `Agent · run · a1` | `Input is not ready.`（text-dim）+ 次行 `The prompt appears here once the step dispatches.`（text-dim） |
-| 执行记录加载失败 | `Agent · run · a1` | `Could not load input.`（text-dim）+ 次行 `Retry`（accent 文字操作，重新拉取执行记录） |
-| human 问答 | `Human · verdict · a2` | `Request and response` 小节（text-dim）+ 提问 `Publish now or hold the release?`（text-primary）+ 回答 `Publish now.`（text-primary）+ 元信息 `Answered · from input`（text-dim） |
-| builtin 输入与结果 | `Loop count detector · count · a3` | `Inputs and result` 小节（text-dim）+ `expect · 3 turns` / `reached · 3 turns`（text-dim）+ 结果行 `3 / 3 · reached`（text-primary；示例数字与实际计数一致—— reached 即次数达到 limit） |
-| 移动端全屏 | `Human · verdict · a2` | 390 宽全屏形态，内容与 human 问答一致（提问与回答 text-primary）；关闭 × 位于 x≈356 |
-| human 两段式问答 | `Human · continue · a2` | `Request and response` 小节 + 第一段问答 `Publish now or hold the release?` → `Publish now.` + 次段标签 `Phase 2 · text`（text-dim）+ 第二段问答 `Any notes for the next step?` → `Keep the retry short.`（text-primary）+ 元信息 `Answered · from input` |
-| agent provider 切换 | `Agent · code · a2` | `← Previous attempt · jb_01m7f3g9w2k4m6p8q0r2t4v6x8y`（accent 链接，经 previous_job_id 跳转该 agent 步骤前一次尝试的 job；与本图 formatter 抽屉展示的 formatter job 不同）+ `◆ Dispatch attempted · attempt 1 of 1` + prompt 首行 `Review the login flow and summarize the failures`（text-primary）+ 元信息 `Provider · kimi · switched from opencode` |
-| human 并行等待 | `Human · continue · a2` | `Waiting for input · 2 branches`（text-dim）+ 提问 `Publish now or hold the release?`（text-primary）+ 元信息 `Asked · 14:02:11`（text-dim）+ `Answer target · branch 1 · fix docs`（accent，本抽屉的回答目标 job）+ `Also waiting · branch 2 · rewrite tests`（text-dim，第二个等待作业）；两个分支同时等待时各自抽屉都列出全部等待作业并以其 accent 目标行区分回答归属 |
-
-正文文字一律 mono 10–11px：header 标题、human 提问与回答、builtin 结果行、provider 切换的 prompt 首行用 `text-primary`（#D8E6D8）；状态行、小节标签与元信息用 `text-dim`（#54684F）；`Retry`、`← Previous attempt` 与记录条前缀 `◆` 用 accent（#4AFF8A）。Dispatch attempted / Historical input 横幅共用 accent / warn 语义色，不新增色彩。
-
-时间线 Formatter 行（`⌞ JOB #n … · View prompt`）在 390 宽（移动端）下的换行形态见看板末尾的 `C / Input Detail Drawer · Mobile formatter row` 段：行内容在窄屏内换行后 `View prompt` 保持可见；换行后的行间距取间距变量 `--space-6`。
-
-## 交互组件
-
-### C / Confirm Modal（危险确认弹窗）
-
-危险操作二次确认弹窗（2026-11-09 用户定稿，Issue #87，替代原「行内变小确认框」形态；定稿图待 Penpot 回流，暂以本条目规格为准）：复用 Modal 三段结构——标题（操作名，mono 12 700 全大写）+ 正文一句后果说明（body 字体）+ 底部右对齐两按钮（Cancel = ghost、确认 = danger）。Esc 与点遮罩 = 取消；确认按钮不抢焦点，避免误按 Enter 直接执行。用于 S3.1 服务器卡 🗑（DELETE SERVER）、S3.2 模板行 🗑（DELETE TEMPLATE）、S3.3 步骤检查器 Delete step（DELETE STEP）；开发态控件库 /#/_dev/controls 有演示。
-
+| agent recorded (Formatter example) | `Formatter · review · jb_01m7f3h2k4m6p8q0r2t4v6x8z' (End of title = job_id, distinguish different formatter jobs within the same step) | Initial input / Repair 1 / Repair 2 tab capsule '◆ Dispatch attempted · repair 1 of 2' record bar Monospaced prompt body (the injected submission token and server address all display '[redacted]') 'Attachments · plan.md' and '[redacted] hides the submit credential and the server address' description line |
+| Agent Legacy Rollback (No Entry Log) | `Agent · run · a1` | `◆ Historical input · completeness: text only' Banner (at the bottom of warn) 'Initial input · from job columns' Corrections list number |
+| for each unrecorded | `For each · each · a1` | Single line 'Input was not recorded.' (text-dim) |
+| Input Not Ready | `Agent · run · a1` | 'Input is not ready.' (text-dim) Next line 'The prompt appears here once the step dispatches.' (text-dim) |
+| Failed to load record while executing | `Agent · run · a1` | 'Could not load input.' (text-dim) Second line 'Retry' (accent text operation, re-pull execution record) |
+| human Q&A | `Human · verdict · a2` | `Request and response` section (text-dim)  Question `Publish now or hold the release?` (text-primary)  Answer `Publish now.` (text-primary)  Metadata `Answered · from input` (text-dim) |
+| builtin Inputs and results | `Loop count detector · count · a3` | `Inputs and result` section (text-dim)  `expect · 3 turns` / `reached · 3 turns` (text-dim)  Result row `3 / 3 · reached` (text-primary; example number matches actual count — reached means the limit was reached) |
+| Mobile fullscreen | `Human · verdict · a2` | 390 px wide fullscreen format, content same as human Q&A (question and answer text-primary); close × located at x≈356 |
+| human two-step Q&A | `Human · continue · a2` | `Request and response` section   First Q&A `Publish now or hold the release?` → `Publish now.`   Second-stage label `Phase 2 · text` (text-dim)  Second Q&A `Any notes for the next step?` → `Keep the retry short.` (text-primary)  Metadata `Answered · from input` |
+| agent provider switch | `Agent · code · a2` | `← Previous attempt · jb_01m7f3g9w2k4m6p8q0r2t4v6x8y` (accent link, jump to the previous attempt of that agent step via previous_job_id; different from the formatter job shown in this drawer by the formatter) `◆ Dispatch attempted · attempt 1 of 1` prompt first line `Review the login flow and summarize the failures` (text-primary) metadata `Provider · kimi · switched from opencode` |
+| human parallel wait | `Human · continue · a2` | `Waiting for input · 2 branches` (text-dim) question `Publish now or hold the release?` (text-primary) metadata `Asked · 14:02:11` (text-dim) `Answer target · branch 1 · fix docs` (accent, the answer target job for this drawer) `Also waiting · branch 2 · rewrite tests` (text-dim, second waiting job); when two branches are waiting simultaneously, each drawer lists all waiting jobs and distinguishes answer ownership by its accent target line |
+Main text is all mono 10–11px: header titles, human questions and answers, builtin result lines, and the first line of provider switch prompts use `text-primary` (#D8E6D8); status lines, subsection labels, and meta information use `text-dim` (#54684F); `Retry`, `← Previous attempt`, and record entry prefixes `◆` use accent (#4AFF8A). Dispatch attempted / Historical input banners share accent / warn semantic colors, no additional colors are added.
+The line of the timeline Formatter (`⌞ JOB #n ... · View prompt`) in 390 width (mobile) wraps as shown at the end of the board in the `C / Input Detail Drawer · Mobile formatter row` section: after the line content wraps in the narrow screen, `View prompt` remains visible; the line spacing after wrapping takes the spacing variable `--space-6`.
+## Interactive Components
+### C / Confirm Modal (Danger Confirmation Popup)
+Dangerous Operation Secondary Confirmation Pop-up (Finalized by user on 2026-11-09, Issue #87, replacing the original 'inline mini confirmation box' format; final design images pending Penpot feedback, currently follow the specifications in this entry): Reuse the Modal three-part structure — Title (operation name, mono 12 700 all caps)  Body with one sentence explaining the consequence (body font)  Two buttons right-aligned at the bottom (Cancel = ghost, Confirm = danger). Esc and clicking the overlay = Cancel; Confirm button does not grab focus to avoid accidental execution by pressing Enter. Used for S3.1 Server Card 🗑 (DELETE SERVER), S3.2 Template Row 🗑 (DELETE TEMPLATE), S3.3 Step Checker Delete step (DELETE STEP); development component library /#/_dev/controls has a demo.
 ### Template import wizard
 
-S3.2 的导入向导复用 Modal、Select、Button、IconButton 与 ScrollViewport。桌面弹窗
-使用三段结构：标题 `Import template`；中间为固定的文件与进度头、可滚动内容；底部为
-固定操作区。provider 页的按钮顺序为 Back、弹性空隙、Cancel、Next；确认页把 Next
-替换为 Import。Back 在第一页重新打开文件选择器，在后续页返回上一项；返回时保留已选值。
-
-进度头从左到右显示文件名、`Target server · <name>` 与 `Provider n of m`；确认页显示
-`Review`。进度条只表达当前页位置。步骤标题为
-`Choose providers for step “<step id>”`，formatter 标题为
-`Choose a provider for the template formatter`。候选卡按原顺序显示序号、SOURCE、
-TARGET PROVIDER、MATCHED 状态、移除按钮与覆盖值说明；只有多候选时显示移除按钮。
-
-内容区支持以下状态，并在当前步骤内直接显示，不打开第二个弹窗：
-
-- metadata：Loading、Could not load providers + Retry、Collecting + Retry、
-  `<n> providers available`、No providers available + Retry + Refresh providers；
-- 文件错误：文件名、通用错误标题、JSON 字段路径、具体错误、Choose another file；
-- 选择错误：未完成、重复 provider、已选 provider 失效；
-- 确认：Validating、验证读取失败 + Retry、errors、warnings、验证通过、重名、
-  保存失败与传输结果不明确。
-
-Next 只在当前页的必选 provider 全部有效且没有重复时启用。Import 只在 provider 仍可用、
-校验结果对应当前名称、errors 为空且没有重名错误时启用。传输结果不明确时只启用相同请求的
-Import 重试。弹窗打开后焦点限制在其中；409 重名把焦点移到 Template name；关闭后焦点回到
-启动按钮。窄屏保持 footer 可见，内容只在 ScrollViewport 内纵向滚动。
-
-## S3.7 Statistics 图表组件（work item #292）
-
-S3.7 使用同一组统计图表组件替换旧 provider token 环形占比图和每个 provider 五行 token
-条形图。页面的主定稿图是 `screens/S3.7-settings-statistics.png`，状态图是
-`screens/S3.7.1-statistics-states.png`。所有面板使用 `bg-panel`、`radius-page` 和现有字体、
-颜色、间距变量；页面滚动由 Settings 内容区的 `ScrollViewport` 负责，图表和 provider 列表不
-增加内部纵向滚动容器。
-
-### Statistics summary cards — 四张等宽卡片 × 96 高
-
-依次显示 Total tokens、Tasks、Median task time、P95 task time。Total tokens 显示已确认用量的
-任务数与窗口任务数；两张耗时卡显示完整计时样本数；Tasks 显示成功任务占窗口任务总数的百分比，
-窗口没有任务时显示 `No tasks`。缩写数值保留可读单位，完整 token 整数或毫秒值通过 title 提供。没有已确认
-数据时显示 `—`，真实完整零值显示 `0`。
-
-### Statistics chart panel — 主图通用面板 × 256 高
-
-标题行由图名、可选筛选控件和 `Data table` 组成；图例、单位、UTC 日期、提示和空状态都在同一
-面板内。Token trend 与 Task time trend 占网格两份宽度，Time breakdown 与 Duration
-distribution 占一份宽度。内容宽度小于 960 时四个面板改为单列；小于 640 时页面缩小左右内边距，
-摘要卡仍保持每行两张。
-
-每张图表的可操作柱或明细行使用同一套操作：鼠标悬停、键盘焦点或触屏点选显示精确值；Tab
-进入图表，左右方向键移动到相邻项目，Esc 清除高亮。键盘焦点使用 `border-strong`；触屏再次点选
-同一项目取消。`Data table` 展开当前图表的数据，展开时面板在主网格内占满一行，图形保留在表格
-上方，数据表在其下方显示。
-
-### Token trend — 五类 token 每日堆叠柱
-
-五类顺序固定为 Input、Cache read、Cache write、Output、Reasoning，颜色依次为 `accent`、
-`info`、`text-secondary`、`ok`、`warn`；说明文字明确 Input 是不含 cache read 的输入。Y 轴从 0
-开始，所有分段按真实数量绘制，不给小值增加宽度或高度。provider 选择只改变此图；30d + All
-providers 时可切换 Daily 和 Last 7 days。日期高亮与 Task time trend、Activity 共用。
-
-### Time breakdown — 单条耗时组成与三行明细
-
-使用一个 100% 水平堆叠条显示 Agent execution、Tool calls、Wait for human，颜色固定为
-`accent`、`info`、`warn`。条形图下方三行显示总时长和一位小数百分比，百分比使用最大余数法，
-显示合计为 100.0%；图形仍按原始毫秒值绘制。选择一个组成时，其他组成降低透明度，并同步高亮
-Task time trend 的相同组成；选择不改变统计样本。
-
-### Task time trend — 每日平均耗时堆叠柱 + P95 虚线
-
-每天的柱由 agent、tool、human 平均耗时组成，三段相加等于当天平均任务耗时；P95 使用同一 Y 轴
-的细虚线。没有完整样本的日期不绘制 P95 连线，不把缺失日期当成 0。提示显示平均总耗时、三个
-组成、P50、P95 和样本数。日期与 Token trend、Activity 共用，组成与 Time breakdown 共用。
-
-### Duration distribution — 固定区间直方图
-
-Total、Tool、Human、Agent 四个按钮切换当前直方图；Total 使用 `text-secondary`，其余沿用对应
-耗时颜色。第一柱 `No time` 单独表示 0 值样本，其余柱使用服务端固定区间；标题行显示当前类型的
-P50 和 P95。柱提示显示区间、任务数与样本百分比，不提供拖动选择范围。
-
-### Provider usage — 每个 provider 一条堆叠条
-
-provider 按 total 从高到低排列，共用绝对数量刻度；每行包含 provider 名、五类 token 堆叠条、
-总量和全局占比。点击或键盘展开后显示五项精确数值。默认显示前 5 行，`Show all N` 展开其余行，
-`Show first 5` 恢复前 5 行；所有行继续使用页面滚动。来源不明的完整用量保留为 `unknown`。
-
-### Activity — 每日任务柱与窗口摘要
-
-小型每日任务柱与两张趋势图共用日期高亮；旁边使用文字列出任务结果、job 数、formatter job 数
-和当前会话数，末尾显示 Live 或 Idle。结果不使用同色分段条。Activity 的 `Data table` 展开每日
-任务数；展开时保留每日任务柱和摘要文字，数据表显示在其下方。
-
-### 更新与空状态
-
-服务器或 7d / 30d 改变时，所有摘要和图表使用同一响应更新。首次加载显示固定区域内的加载状态；
-已有数据更新时保留当前图表并显示 Updating。更新失败保留上次数据、更新时间和 Retry。页面不可见
-时停止 30 秒更新，重新可见时再次请求。空状态分别使用 `No reported data`、`No timing samples`、
-`No tasks`、`No time recorded` 和 `No verified usage`，不能把缺失值显示成 0。
-
-## 设置扩展配置控件（S3.8）
-
-S3.8 扩展配置页新增的控件，定稿见 S3.8 / S3.8.1 两张定稿图（2026-11-07 Issue #65 返工后待 Penpot 回流重出；原 S3.8.2 自定义 Agent 抽屉随功能移除作废）。全部复用既有 tokens（颜色、字号、圆角、间距均取自 design-tokens.md，没有新增值）；除「启用开关」外均为既有控件的尺寸 / 形态变体，不单独出组件定稿图。
-
-### 启用开关（ENABLED 开关）— 24 × 14
-
-条目级暂停 / 启用开关，用于 MCP 服务器列表行与编辑抽屉。开启态：`accent` 底胶囊（r7）+ `bg-base` 圆形滑块（10 × 10，靠右）；关闭态：`bg-inset` 底 + `border-subtle` 描边 + `text-dim` 滑块（靠左）。语义 = 条目级 `enabled`：关闭后该条目退出本轮同步 manifest 且豁免差集删除（目标文件保留上次写入不动），不是删除。
-
-### 值页签组（base + provider 覆盖页签）
-
-MCP 编辑抽屉（S3.8.1）承载「按 provider 覆盖」机制的控件：一个 base 页签 + 每个 provider 一个覆盖页签（opencode / kimi / zcode）。页签样式复用 chip 形态（active = `accent-soft` 底 + `accent` 描边 + `accent` 字 700；inactive = `border-subtle` 描边 + `text-secondary` 字）。语义：页签即值，给出的值完整生效，不与其他页签合并；无 base 页签时仅列出的覆盖页签生效；删除某覆盖页签 = 该家退出分发范围。
-
-### 键值对编辑器（headers / env）— 308 宽
-
-List Editor 的两列变体：行内左列键名（`text-primary`）、右列值（`text-secondary`），行尾悬浮 ✕ 删除；新增行占位文案 `key : value ⏎ add…`。用于 MCP 抽屉的 headers（HTTP 形态）与 env（STDIO 形态）。行尺寸同 List Editor（25 高，`bg-inset` 底，r3，`border-subtle` 描边）。
-
-### 类型徽章（TYPE 徽章）— 高 16
-
-MCP 列表行的 stdio / http 类型标识：`bg-elevated` 底、`border-subtle` 描边、r2、`text-secondary` 9.5px。同行的分发范围标签（SCOPE chips）复用既有 chip 形态：普通覆盖键 = `border-subtle` 描边 + `text-secondary` 字；`ALL · base`（有 base 值）= `accent-soft` 底 + `accent` 描边 + `accent` 字。
-
-## S3.9 Debug 页复用组件（work item #271）
-
-DEBUG 页（`#/settings/debug`，仅桌面）不新增组件，全部复用既有控件与形态；颜色、字号、
-圆角、间距均取自 design-tokens.md，没有新增值：
-
-- **目录输入与错误态**：共享 Input（default / filled / focus / error 四态同「输入框」规范；
-  错误 = `err` 描边 + 错误文案，内容为真实接口错误 `code · message`）；
-- **目录候选浮层**：S1 workdir 补全的同款行形态（folder 图标 + 目录名 + 全路径），展开推挤
-  下方内容、不做绝对覆盖；滚动走统一浮动拇指规范；点选只填输入框并收起（同 S1 点选口径）；
-- **SAVE / RESET**：公共 Button（primary / ghost 两变体），提交期间双双禁用（SUBMITTING 态
-  SAVE 填充 accent-soft）；
-- **成功轻提示**：全局 Toast（同复制成功的 `copied` 轻提示规格），文案
-  `Web root updated. Reload the page to use it.`；
-- **只读目录行**（Current / Startup directory）：字段标签 + mono 数据值，超长省略号截断、
-  悬停 title 显示全路径。
-
-四状态（SAVED / CANDIDATES / SUBMITTING / SAVE FAILED）见 screens/S3.9.1-debug-states.png；
-偏差与实测留档 `musical/frontend/visual/calibration/s39-debug/README.md`。
-
-## 终端面板组件（S2.7）
-
-### C / Terminal 状态条 — 通栏 × 40
-
-终端断连 / 退出后的状态条（2026-11-07 断线呈现重设计定稿，Issue #68；定稿图待 Penpot 回流 S2.7 断连态，暂以本条目规格为准）：贴终端区底部的通栏（left / right / bottom 均为 0），`bg-elevated` 底、上边框 1px `border-strong`、内边距 8px 12px，mono 11px `text-secondary`。内容三段：状态圆点（6px）+ 归因文案与断开时刻（HH:MM:SS）+ 右侧 `new session` 按钮（高 24、`accent-soft` 底、`border-strong` 描边、圆角 `radius-ctl`）。
-
-四类形态共用同一容器，仅文案与语义色不同：
-
-| 终点 | 圆点 | 文案 | 按钮 |
+The S3.2 import wizard reuses Modal, Select, Button, IconButton, and ScrollViewport. The desktop popup uses a three-section structure: a title `Import template`; the middle section contains a fixed file and progress header, with scrollable content; the bottom section is a fixed action area. On the provider page, the button order is Back, flexible spacer, Cancel, Next; on the confirmation page, Next is replaced by Import. Back on the first page reopens the file selector, and on subsequent pages returns to the previous item; previously selected values are retained when going back.
+The progress header displays the file name, `Target server · <name>`, and `Provider n of m` from left to right; the confirmation page shows `Review`. The progress bar only indicates the current page position. The step title is `Choose providers for step “<step id>”`, and the formatter title is `Choose a provider for the template formatter`. Candidate cards display the number, SOURCE, TARGET PROVIDER, MATCHED status, remove button, and override value description in the original order; the remove button only appears when there are multiple candidates.
+The content area supports the following states and displays them directly within the current step without opening a second popup:
+- Metadata: Loading, Could not load providers   Retry, Collecting   Retry, `<n> providers available`, No providers available   Retry   Refresh providers;
+- File errors: Filename, General error title, JSON field path, Specific error, Choose another file;
+- Selection errors: Incomplete, Duplicate provider, Selected provider invalid;
+- Confirmation: Validating, Validation read failed   Retry, Errors, Warnings, Validation passed, Duplicate name, Save failed and transfer result unclear.
+Next is only enabled when all required providers on the current page are valid and there are no duplicates. Import is only enabled when the provider is still available, the validation result corresponds to the current name, errors are empty, and there are no duplicate name errors. When the transmission result is unclear, only the Import retry of the same request is enabled. Once the popup is opened, focus is restricted to it; for a 409 duplicate name, the focus moves to the Template name; after closing, focus returns to the launch button. On narrow screens, the footer remains visible, and the content only scrolls vertically within the ScrollViewport.
+## S3.7 Statistics Chart Component (work item #292)
+S3.7 Replace the old provider token ring proportion chart and the five-row token bar chart for each provider with the same set of statistical chart components. The main finalized chart of the page is `screens/S3.7-settings-statistics.png`, and the state chart is `screens/S3.7.1-statistics-states.png`. All panels use `bg-panel`, `radius-page`, and the existing fonts, colors, and spacing variables; the page scrolling is handled by the `ScrollViewport` of the Settings content area, and the charts and provider list do not add internal vertical scroll containers.
+### Statistics summary cards — Four equal-width cards × 96 height
+Display Total tokens, Tasks, Median task time, and P95 task time in order. Total tokens shows the number of tasks with confirmed usage and the number of window tasks; the two time-consuming cards display the full timing sample count; Tasks shows the percentage of successful tasks out of the total window tasks, and displays `No tasks` when there are no tasks in the window. Abbreviated values retain readable units, while full token integers or millisecond values are provided through the title. Display `—` when there is no confirmed data, and `0` for real complete zero values.
+### Statistics chart panel — Main chart general panel × 256 height
+The header row consists of the chart title, optional filter controls, and the `Data table`; the legend, units, UTC date, tooltip, and empty state are all within the same panel. Token trend and Task time trend occupy two widths of the grid, while Time breakdown and Duration distribution occupy one width. When the content width is less than 960, the four panels switch to a single column; when less than 640, the page reduces the left and right padding, but the summary cards still remain two per row.
+Each chart's actionable bars or detail rows use the same set of operations: hover with the mouse, keyboard focus, or tap on a touchscreen to display exact values; press Tab to enter the chart, use the left and right arrow keys to move to adjacent items, and press Esc to clear the highlight. Keyboard focus uses `border-strong`; tapping the same item on a touchscreen again cancels it. The `Data table` expands the data of the current chart; when expanded, the panel occupies a full row within the main grid, the graphic remains above the table, and the data table is displayed below it.
+### Token trend — Daily stacked bars of five types of tokens
+The five categories are fixed in the order of Input, Cache read, Cache write, Output, and Reasoning, with colors assigned respectively as `accent`, `info`, `text-secondary`, `ok`, and `warn`; the description clarifies that Input refers to input without cache read. The Y-axis starts from 0, and all segments are drawn according to their actual quantity without increasing width or height for small values. Selecting a provider only changes this chart; when 30d All providers is selected, you can switch between Daily and Last 7 days. Date highlighting is shared with Task time trend and Activity.
+### Time breakdown — Time spent per item and three-line details
+Use a 100% horizontally stacked bar to show Agent execution, Tool calls, and Wait for human, with colors fixed as `accent`, `info`, and `warn`. Below the bar, display the total duration and a one-decimal-percentage in three lines, using the largest remainder method for the percentage, so the total shows as 100.0%; the chart is still drawn according to the original millisecond values. When selecting one component, the other components become more transparent, and the same component in the Task time trend is highlighted simultaneously; selection does not change the statistical sample.
+### Task time trend — Daily average time stacked bar   P95 dashed line
+The daily bars consist of the average time spent by agent, tool, and human, and the sum of the three equals the average task time for the day; P95 uses a fine dashed line with the same Y-axis. Dates without complete samples do not have P95 lines drawn, and missing dates are not treated as 0. Tooltips show average total time, the three components, P50, P95, and sample count. Dates are shared with Token trend and Activity, and components are shared with Time breakdown.
+### Duration distribution — Fixed interval histogram
+The four buttons Total, Tool, Human, and Agent switch the current histogram; Total uses `text-secondary`, while the others follow their corresponding time-consuming colors. The first bar 'No time' separately represents samples with a value of 0, and the other bars use fixed intervals from the server. The title row shows the current type's P50 and P95. Bar tooltips display the interval, number of tasks, and sample percentage, and dragging to select a range is not provided.
+### Provider usage — One stacked bar per provider
+Providers are sorted by total from high to low, sharing an absolute quantity scale; each row contains the provider name, stacked bars for five types of tokens, total amount, and global proportion. Clicking or using the keyboard to expand shows five precise values. By default, the top 5 rows are displayed. `Show all N` expands the remaining rows, and `Show first 5` restores the first 5 rows; all rows continue to use page scrolling. Complete usage from unknown sources is retained as `unknown`.
+### Activity — Daily Task Pillars and Window Summary
+The small daily task bars share date highlighting with two trend charts; next to them, text lists task results, job count, formatter job count, and current session count, with Live or Idle displayed at the end. Results do not use same-color segmented bars. The `Data table` of Activity expands the daily task count; when expanded, it retains the daily task bars and summary text, with the data table displayed below.
+### Updates and Empty States
+When the server or 7d/30d changes, all summaries and charts are updated using the same response. The initial load shows a loading status within a fixed area; when existing data is updated, the current chart is retained and 'Updating' is displayed. If the update fails, the last data, update time, and 'Retry' are retained. Updates stop for 30 seconds when the page is not visible and are requested again when it becomes visible. Empty states use 'No reported data', 'No timing samples', 'No tasks', 'No time recorded', and 'No verified usage', and missing values cannot be displayed as 0.
+## Set Extended Configuration Controls (S3.8)
+S3.8 The newly added controls on the extended configuration page are finalized in the S3.8 / S3.8.1 final drawings (to be reissued via Penpot after rework for Issue #65 on 2026-11-07; the original S3.8.2 custom Agent drawer is obsolete as it was removed along with the feature). All use existing tokens (colors, font sizes, border-radius, spacing are all taken from design-tokens.md, with no new values added); except for the "enable switch," all are size/form variants of existing controls, and no separate final component drawings are provided.
+### Enable Switch (ENABLED Switch) — 24 × 14
+Entry-level pause/enable switch, used for MCP server list rows and edit drawers. On state: `accent` base capsule (r7) `bg-base` circular slider (10 × 10, aligned right); off state: `bg-inset` base `border-subtle` border `text-dim` slider (aligned left). Semantics = entry-level `enabled`: when turned off, the entry exits the current synchronization manifest and is exempt from set difference deletion (the target file retains the last write unchanged), not deletion.
+### Value Tab Group (base provider override tab)
+MCP Edit Drawer (S3.8.1) hosts the control with the "Override by provider" mechanism: a base tab and one override tab per provider (opencode / kimi / zcode). The tab style reuses the chip form (active = `accent-soft` background, `accent` border, `accent` text 700; inactive = `border-subtle` border, `text-secondary` text). Semantics: the tab represents the value, the provided value takes full effect and does not merge with other tabs; if there is no base tab, only the listed override tabs are effective; deleting an override tab = the provider exits the distribution scope.
+### Key-Value Editor (headers / env) — 308 wide
+Two-column variant of the List Editor: inline left column shows the key (`text-primary`), right column shows the value (`text-secondary`), with a hover ✕ at the end of the row for deletion; the new row has placeholder text `key : value ⏎ add...`. Used for headers (HTTP format) and env (STDIO format) in the MCP drawer. Row size same as List Editor (height 25, `bg-inset` background, r3, `border-subtle` border).
+### Type Badge (TYPE Badge) — Height 16
+The stdio/http type identifiers of MCP list rows: `bg-elevated` background, `border-subtle` border, r2, `text-secondary` 9.5px. The distribution range tags (SCOPE chips) in the same row reuse the existing chip style: normal overlay key = `border-subtle` border, `text-secondary` text; `ALL · base` (with a base value) = `accent-soft` background, `accent` border, `accent` text.
+## S3.9 Debug Page Reusable Component (work item #271)
+The DEBUG page (`#/settings/debug`, desktop only) does not add new components, and all controls and forms are reused; colors, font sizes, border-radius, and spacing are all taken from design-tokens.md, with no new values added:
+- **Directory Input and Error States**: Shared Input (default / filled / focus / error states same as the “Input Field” specification; error = `err` border, error message showing the actual API error `code · message`);
+- **Directory Candidate Dropdown**: Same line style as S1 workdir autocomplete (folder icon, directory name, full path), pushes down the content below without absolute overlay; scrolling follows the unified floating thumb standard; clicking only fills the input field and collapses the dropdown (same selection behavior as S1);
+- **SAVE / RESET**: Common Button (primary / ghost variants), both disabled during submission (SUBMITTING state, SAVE filled with accent-soft);
+- **Success Toast**: Global Toast (same specification as the `copied` toast for successful copy), message: `Web root updated. Reload the page to use it.`;
+- **Read-only Directory Row** (Current / Startup directory): Field label, mono data value, truncated with ellipsis if too long, full path shown on hover title.
+Four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED) see screens/S3.9.1-debug-states.png;
+Deviation and actual measurement records `musical/frontend/visual/calibration/s39-debug/README.md`.
+## Terminal Panel Component (S2.7)
+### C / Terminal Status Bar — Full Width × 40
+Terminal Disconnection / Status Bar After Exit (Redesign finalized on 2026-11-07 for disconnection, Issue #68; finalized diagram pending Penpot feedback for S2.7 disconnection state, temporarily follow this entry specification): Stick a full-width bar to the bottom of the terminal area (left / right / bottom all 0), `bg-elevated` background, top border 1px `border-strong`, padding 8px 12px, mono 11px `text-secondary`. Content in three sections: status dot (6px), attribution text with disconnection time (HH:MM:SS), and `new session` button on the right (height 24, `accent-soft` background, `border-strong` outline, corner radius `radius-ctl`).
+The four types of layouts share the same container, only differing in copy and semantic color:
+| Endpoint | Dot | Copy | Button |
 |---|---|---|---|
-| 进程正常退出 | 无 | `session ended · code N · 时刻`（中性） | 可用 |
-| 链路失效 | err | `terminal link lost · 时刻 · server online / offline` | 可用 |
-| 建连失败 | err | `terminal connection failed · 时刻 · server online / offline` | 可用 |
-| Basic 型不可用 | err | 完整提示（浏览器 WS 带不了 Basic 认证） | 禁用 |
-
-链路失效与建连失败形态联动探活（GET /api/health，15 秒可见时轮询）显示服务端真实状态：`server online` 取 ok 色、`server offline` 取 err 色——终端断线不代表服务端不可达（2026-11-07 用户口径）。终端不自动重连（api.md §16.2：重连即新终端），重启只能通过 new session 显式触发。
-
+| Process exited normally | None | `session ended · code N · time` (neutral) | Available |
+| Link failure | err | `terminal link lost · time · server online / offline` | Available |
+| Connection failed | err | `terminal connection failed · time · server online / offline` | Available |
+| Basic type unavailable | err | Full prompt (browser WS cannot handle Basic authentication) | Disabled |
+Link failure and connection establishment failure mode linked probe (GET /api/health, poll visible every 15 seconds) shows the real status of the server: `server online` takes the ok color, `server offline` takes the err color — terminal disconnection does not mean the server is unreachable (user perspective as of 2026-11-07). The terminal does not automatically reconnect (api.md §16.2: reconnection is equivalent to a new terminal), and a restart can only be explicitly triggered through a new session.
 ### Template validation error state (Issue #227)
 
 S3.3.4 adds a 2px `--err` border to invalid step nodes and transitions. Error borders take precedence over the selected accent border. The footer retains its existing typography and displays the error index/count, clickable message, Locate, and Next. Long messages truncate with the full text available on hover.
@@ -407,96 +206,48 @@ Template level does not render a ListEditor for named inputs or the `No inputs d
 The Transition panel places a Conversation segmented control after To. Reuse / New selects the history used by its targets. END hides the control and clears its value. Sub-template rules support Conditional mode using their declared outputs. The I/O tab uses the existing output editor (format, update and consume); Advanced includes Format retries. Mobile transition buttons open the same Transition panel in the existing bottom sheet. Editing a sub-template uses the same I/O and Advanced forms on desktop and mobile.
 ## C / Visual Execution Arena
 
-S2.11 的桌面场景占满任务执行台可用区域。左右信息区和底部输入区覆盖在场景上方，不把三维画布
-切成三列，也不随相机移动。当前版本只实现桌面组件；三张窄屏定稿图保留为后续参考。
-
-### Provider crystal 与执行标记
-
-- 每个实际 provider job 的执行区域中央放一个 provider 晶球；球下方必须显示真实 provider、步骤名
-  和状态。晶球支持指针与键盘选择。
-- Message、Reasoning、Tool 使用半尺寸外围晶球，标签显示对象类型；对象身份和输出块归属必须读取
-  `job_id`、subagent、`message_id` 或 `tool_call_id`，不能按显示顺序建立关系。
-- human 使用等待标记；for_each 与 loop detector 使用包含真实索引、总量、计数或结果的数据标记；
-  子模板父任务使用调用标记。上述控制任务不使用 provider 晶球。
-- 一个输出 chunk 对应一个立方体。飞行块与到达后的球面块是同一对象；详情入口必须能读到事件、
-  job、产生者、时间和正文。装饰块不进入输出数量。
-
+The desktop scene of S2.11 occupies the available area of the task execution desk. The left and right information areas and the bottom input area are overlaid on top of the scene; they do not divide the 3D canvas into three columns, nor do they move with the camera. The current version only implements the desktop components; three finalized narrow-screen images are retained for future reference.
+### Provider crystal and execution markers
+- Place a provider orb in the center of the execution area for each actual provider job; below the orb, the real provider, step name, and status must be displayed. The orb supports selection via pointer and keyboard.
+- Messages, Reasoning, and Tools use half-sized peripheral orbs, with labels showing the object type; the object's identity and the belonging of output chunks must be read from `job_id`, subagent, `message_id`, or `tool_call_id`, and relationships cannot be established based on display order.
+- Humans use a waiting marker; for_each and loop detectors use data markers containing real index, total, count, or results; child template parent tasks use call markers. The above control tasks do not use provider orbs.
+- One output chunk corresponds to one cube. A flying block and a sphere block upon arrival are the same object; the detail entry must be able to read the event, job, producer, time, and content. Decorative blocks do not count toward output quantity.
 ### Visual Messages
 
-桌面左上固定高度区域，最多占可用高度的 40%。每条记录是一张独立卡片，使用自己的底色和细
-边线，卡片之间透明，不增加连续底板。新记录放在顶部，旧卡片向下移动并在底部逐渐淡出。用户
-滚动查看历史时暂停移动和自动跟随，新记录只增加 `New messages`；回到最新记录后恢复跟随。
-指针进入列表、键盘焦点进入、触屏轻点卡片或手动滚动时，卡片停止位移，当前可见卡片恢复正常
-文字对比度并保留阅读位置。离开指针悬停不自动恢复；只有 `Following latest` 或 `New messages`
-恢复列表跟随。列表跟随与相机 Follow live 是两个独立状态。
-
-标题区固定提供 `User input`，查看已提交原文、非文本块和附件。卡片提供 `Open` 和 `Locate`：
-`Open` 只打开正文，`Locate` 才移动相机。记录区统一使用 `ScrollViewport`。
-
-标题区同时固定提供 `Final response`，即使结果卡片已经移出可见区域也能打开完整结果或定位原
-卡片。结果未产生时显示 `Pending`；turn 已结束但结果仍在读取时显示 `Loading final response`
-和重试操作；读取失败显示错误和重试操作。结果关联已有消息时只更新原卡片的类型或标记，不新增
-卡片或记录数；独立结果只创建一条稳定记录。
-
+A fixed-height area in the upper left of the desktop, occupying up to 40% of the available height. Each record is an individual card, using its own background color and fine border lines, with transparency between cards and no continuous base plate added. New records are placed at the top, old cards move down and gradually fade out at the bottom. When the user scrolls to view history, movement and auto-follow are paused; new records only add `New messages`. Following the latest records is resumed after returning to the most recent record. When the pointer enters the list, keyboard focus enters, the user taps a card on a touchscreen, or manually scrolls, the cards stop moving, and the currently visible cards restore normal text contrast while retaining the reading position. Leaving pointer hover does not automatically restore; only `Following latest` or `New messages` will resume list following. List follow and camera Follow live are two independent states.
+The title area always provides `User input`, allowing you to view submitted original text, non-text blocks, and attachments. The card provides `Open` and `Locate`: `Open` only opens the main text, while `Locate` moves the camera. The record area uniformly uses `ScrollViewport`.
+The title area simultaneously provides a `Final response`, allowing the full result to be opened or the original card to be located even if the result card has been scrolled out of view. When the result has not yet been generated, `Pending` is displayed; when the turn has ended but the result is still being read, `Loading final response` and a retry option are displayed; if reading fails, an error and retry option are shown. When the result is associated with an existing message, only the type or tag of the original card is updated, without creating new cards or additional records; an independent result only creates a single stable record.
 ### Visual Turn info
 
-桌面右上信息板使用右下偏移底层表达厚度，正面保持文字易读。顶部显示 turn 标识、模板和状态；
-正文显示真实 elapsed、job 状态计数、provider 执行记录入口、token 合计与分类条形图。没有上报的
-分类显示 `Not reported`；部分上报时 `PARTIAL USAGE` 放在已上报合计旁。执行列表列出全部
-provider 执行记录，不能按 job 总数补写不存在的 provider 行。
-
-Elapsed、token 合计和条形图只使用 `design-spec.md` 规定的 turn 计算规则；组件不得自行叠加
-job 用量、重复快照或并行 job 耗时。连接断开时停止耗时刷新，并显示连接状态和数据更新时间。
-
-### Visual Composer 与人工等待
-
-底部输入区复用现有 Composer、当前会话草稿、附件和队列，最大宽度 800。空闲空草稿为禁用
-SEND，空闲有草稿为 SEND，执行中空草稿为 STOP，执行中有草稿为 QUEUE。输入、选择附件和
-操作队列不会移动场景相机，也不会创建晶球或输出块。
-
-人工等待时用固定等待条替换普通输入操作，显示请求数量和 `OPEN MESSAGE`。Visual 不复制人工
-选项、SUBMIT 或应答表单；现有草稿保持不变，用户回到同一会话的 Message 完成操作。
-
-### 定稿图
-
-- 桌面基准：[Running](screens/S2.11-visual-running.png)、[Waiting](screens/S2.11.1-visual-waiting.png)、
-  [Composer states](screens/S2.11.3-visual-composer-states.png)、
-  [Keyboard and reading](screens/S2.11.4-visual-accessibility.png)。
-- 后续窄屏参考：[Narrow](screens/S2.11.2-visual-narrow.png)、
-  [Messages drawer](screens/S2.11.5-visual-narrow-messages.png)、
-  [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png)。
-
-## Conductor 网站组件（S4，work items 288、302）
-
-S4 页面不新增独立组件定稿图。颜色、字体、圆角、间距均取自 `design-tokens.md`，
-没有新增变量。首页和登录页的页面专用组成与尺寸在 [design-spec.md](design-spec.md)
-「S4 conductor 网站」中定义：
-
-- **Site header（网站顶栏）**：首页与登录页使用 40px 标志、CONDUCTOR 字标和 82 高顶栏；
-  首页中部含四个定位链接，右端含 Sign in 与 Get Conductor。其他 S4 页面继续使用
-  18px logo mark 与 50 高顶栏。
-- **Product shot（产品图）**：首页分别使用模板编辑与已完成任务的定稿截图。图片随容器
-  等比缩放，r8，使用 paper 文字色混合出的轻阴影；替代图不得改成只含文字的说明卡。
-- **Download item（下载项）**：六项共享同一网格。可下载项是链接并在右上显示 accent 箭头；
-  未提供安装包的项是普通容器，没有 hover、焦点和箭头。
-- **Auth card（认证卡）**：登录与注册均为 400 宽。登录卡使用 paper、44 高输入和提交按钮，
-  并可加入提供方按钮组；注册卡继续使用 terminal 与原有 34 高控件。
-- **External provider button（第三方登录按钮）**：通栏、至少 44 高、r4，三列为 30px 标记、
-  居中文字、30px 箭头。默认 `bg-elevated` + `border-strong`；hover 改为 `accent` 描边；
-  键盘焦点为 2px `accent` 外框，外移 2px；请求中与 429 等待时整组 `disabled`，透明度
-  0.55。标记是 22px 圆形 `bg-inset`；Google 显示 G、GitHub 显示 GH、自定义 OIDC
-  显示 SSO。自定义名称使用纯文本，可换行。
-- **External provider states（第三方登录状态）**：零项时按钮组与 “or” 同时隐藏；单项和三项
-  按钮间距为 10；清单加载失败时用 `err-soft` 底、`err` 描边的 r4 信息框显示错误与 Retry，
-  密码表单不禁用。普通发起错误和回调错误使用 `err` 文字，位于按钮组下方。Retry 是
-  `accent` 文字按钮，hover 加下划线，键盘焦点与提供方按钮相同。所有状态消息通过
-  `aria-live=polite` 播报。
-- **Auth divider（认证分隔线）**：仅在至少一个提供方可用时显示。左右各一条
-  `border-subtle` 细线，中间为 11px `text-dim` 的 “or”。
-- **Service row（服务行）**：名称 / 状态点 / 上次连接 / Open Web / 删除图标一行，
-  在线与离线两态、空值占位与禁用按钮形态见 design-spec「S4 conductor 网站」。
-- **空状态（S4.3.1）**：logo mark + 标题 + 两行引导，无独立组件画板。
-- **删除确认**：复用「C / Confirm Modal」三段结构，danger 按钮 + ghost Cancel。
-
-画板在 Penpot 的 Conductor — iPhone 文件（06 · Conductor site 页），登记见
-[README.md](README.md)「Conductor 网站（S4 系列）」。
+The information panel at the top right of the desktop uses a bottom-right offset of the underlying layer to express thickness, while the front keeps the text readable. The top displays the turn indicator, template, and status; the main body shows the actual elapsed time, job status counts, provider execution record entry, total tokens and category bar charts. Categories that haven't reported are shown as `Not reported`; when partially reported, `PARTIAL USAGE` is placed next to the total reported. The execution list lists all provider execution records; rows for non-existent providers cannot be supplemented based on the total number of jobs.
+Elapsed, token totals, and bar charts only use the turn calculation rules specified in `design-spec.md`; components must not independently accumulate job usage, repeated snapshots, or parallel job durations. Stop updating the elapsed time when the connection is disconnected, and display the connection status and data update time.
+### Visual Composer and Manual Waiting
+The bottom input area reuses the existing Composer, the current session draft, attachments, and queue, with a maximum width of 800. SEND is disabled for idle empty drafts, SEND for idle drafts with content, STOP for in-progress empty drafts, and QUEUE for in-progress drafts with content. Inputting, selecting attachments, and operating the queue will not move the scene camera, nor will they create orbs or output blocks.
+Replace normal input operations with a fixed wait bar during manual waiting, displaying the number of requests and `OPEN MESSAGE`. Visual does not copy manual options, SUBMIT, or response forms; existing drafts remain unchanged, and the user completes actions on the Message when returning to the same session.
+### Final Draft
+- Desktop benchmarks: [Running](screens/S2.11-visual-running.png), [Waiting](screens/S2.11.1-visual-waiting.png), [Composer states](screens/S2.11.3-visual-composer-states.png), [Keyboard and reading](screens/S2.11.4-visual-accessibility.png).
+- Subsequent narrow screen references: [Narrow](screens/S2.11.2-visual-narrow.png), [Messages drawer](screens/S2.11.5-visual-narrow-messages.png), [Turn info drawer](screens/S2.11.6-visual-narrow-turn-info.png).
+## Conductor Website Component (S4, work items 288, 302)
+The S4 page does not add finalized drawings for independent components. Colors, fonts, corner radii, and spacing are all taken from `design-tokens.md`, and no new variables are added. The page-specific components and dimensions for the homepage and login page are defined in [design-spec.md](design-spec.md) in the "S4 conductor website".
+- **Site header**: The homepage and login pages use a 40px logo, CONDUCTOR font, and an 82-inch high top-bar marker;
+  The center of the homepage contains four location links, with the right side containing Sign in and Get Conductor. Other S4 pages continue to be used
+  18px logo mark with 50 high top bars.
+- **Product shot**: The homepage uses templates to edit and finalize completed task screenshots. The image comes with the container
+  Proportional scaling, R8, light shadows created by blending paper text colors; Alternative images must not be changed to explanatory cards containing only text.
+- **Download item**: Six items share the same grid. Downloadable items are linked and display an accent arrow at the top right;
+  Items without an installation package are regular containers without hover, focus, or arrows.
+- **Auth card**: Both login and registration are 400 wide. The login card uses paper, 44 high input, and submit buttons,
+  and can be added to the provider button group; the registration card continues to use terminal and the original 34-level controls.
+- **External provider button**: Column, at least 44 tall, r4, three columns marked as 30px
+  Centered text, 30px arrow. Default 'bg-elevated' 'border-strong'; hover changed to 'accent' stroke;
+  Keyboard focus is 2px 'accent' outline, moved outward by 2px; Entire set of 'disabled' when waiting with 429 in request, transparency
+  0.55. The tag is a 22px circular 'bg-inset'; Google shows G, GitHub shows GH, custom OIDC
+  Display SSO. Custom name uses plain text and can wrap lines.
+- **External provider states**: When zero items, the button group is hidden along with "or"; Single and triple items
+  Button spacing is 10; when the list fails to load, use the 'err-soft' base and 'err' stroke in the R4 infobox to display errors and Retry,
+The password form is not disabled. Regular initiation errors and callback errors use the `err` text, located below the button group. Retry is an `accent` text button, with underline on hover, and keyboard focus is the same as the provider button. All status messages are announced via `aria-live=polite`.
+- **Auth divider**: Displayed only when at least one provider is available. A `border-subtle` thin line on the left and right, with an 11px `text-dim` 'or' in the middle.
+- **Service row**: Name / status dot / last connection / Open Web / delete icon in one row. Online and offline states, empty placeholders, and disabled button states are as per the design spec 'S4 conductor site'.
+- **Empty state (S4.3.1)**: logo mark, title, two lines of guidance, no standalone component artboard.
+- **Delete confirmation**: Reuse the 'C / Confirm Modal' three-part structure, with a danger button and ghost Cancel.
+The drawing board is in Penpot's Conductor — iPhone file (06 · Conductor site page), registered in [README.md](README.md) 'Conductor website (S4 series)'.

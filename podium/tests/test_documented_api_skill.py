@@ -436,7 +436,7 @@ _FIELD_SECTIONS: list[tuple[str, str, list[str]]] = [
     ),
     (
         "4.2 append-turn busy and idle responses",
-        "### 4.2 \u8ffd\u52a0",
+        "### 4.2 Supplementary turn",
         ["queue_id", "queued", "text"],
     ),
     (
@@ -536,7 +536,7 @@ _OBJECT_CASES: list[
     ),
     (
         "append-turn idle 202 response",
-        "### 4.2 \u8ffd\u52a0",
+        "### 4.2 Supplementary turn",
         "## Append input",
         [frozenset({"turn_id", "status"})],
         '"status":"pending"',
@@ -544,7 +544,7 @@ _OBJECT_CASES: list[
     ),
     (
         "append-turn busy 202 response",
-        "### 4.2 \u8ffd\u52a0",
+        "### 4.2 Supplementary turn",
         "## Append input",
         [frozenset({"status", "queue_id"})],
         '"status":"queued"',
@@ -627,7 +627,7 @@ _OBJECT_CASES: list[
 # SKILL endpoint path → the api.md section that owns the endpoint.
 _ENDPOINT_OWNERS: dict[str, str] = {
     "/api/sessions": "### 4.1",
-    "/api/sessions/{}/turns": "### 4.2 \u8ffd\u52a0",
+    "/api/sessions/{}/turns": "### 4.2 Supplementary turn",
     "/api/sessions/{}/turns/{}": "## 5.",
     "/api/sessions/{}/messages": "## 5.",
     "/api/sessions/{}/turns/{}/messages": "## 5.",
@@ -990,43 +990,43 @@ _TEMPLATE_RULE_CASES: list[tuple[str, str, str, str]] = [
     (
         "reserved name prefix",
         "### 2.1",
-        "\u4e0d\u5f97\u4ee5 `__` \u5f00\u5934",
+        "Must not start with `__`",
         "Must not start with `__`",
     ),
     (
         "entry names a declared step",
         "### 2.1",
-        "\u5fc5\u987b\u662f `steps` \u4e2d\u5df2\u58f0\u660e\u7684\u6b65\u9aa4",
+        "must be a key of `steps`",
         "must be a key of `steps`",
     ),
     (
         "final_response takes an artifact",
         "### 2.1",
-        '\u53ea\u5141\u8bb8 `{"artifact": "<key>"}` \u5f62\u6001',
+        'Only `{"artifact": "<key>"}` is accepted',
         '`{"artifact": "<key>"}` to pick the final reply from an artifact',
     ),
     (
         "providers exclude the single-candidate overrides",
         "### 2.2",
-        "\u58f0\u660e\u4e86 `providers` \u5217\u8868\u7684\u6b65\u9aa4\u4e0d\u5f97\u518d\u58f0\u660e\u672c\u5b57\u6bb5\u4e0e `agent` / `thought_level` / `model`",
+        "must not also declare `provider`, `agent`, `thought_level`, or `model`",
         "Mutually exclusive with `provider`, `agent`, `model`, and `thought_level`",
     ),
     (
         "config is required and non-empty",
         "### 2.2",
-        "\u5fc5\u586b\u4e14\u975e\u7a7a\uff08\u7eaf\u7a7a\u767d\u89c6\u4e3a\u7a7a\uff09",
+        "Required and non-empty; whitespace-only text is empty",
         "The step instruction. Required and non-empty",
     ),
     (
         "a step without routing is a final step",
         "### 2.2",
-        "\u65e0\u8def\u7531\u8868 = \u7ec8\u6001\u6b65\u9aa4",
+        "A step without routing is a final step",
         "A step without routing is a final step",
     ),
     (
         '"end" finishes the run and is reserved',
         "### 4.1",
-        '`"end"`\uff08\u6210\u529f\u6536\u5c3e\uff0cturn completed\uff09',
+        '`"end"` finishes the run successfully and is a reserved target, not a step id',
         '`"end"` is a reserved target, not a step id',
     ),
 ]
@@ -1327,16 +1327,18 @@ def test_documented_maintenance_rule_stays_in_place() -> None:
     elsewhere.
     """
     api_fragment = _squash(
-        "\u63a5\u53e3\u5f62\u6001\u53d8\u5316\u65f6\u5148\u66f4\u65b0\u672c\u624b\u518c\u4e0e `docs/templates.md`\uff0c\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185\u540c\u6b65\u6838\u5bf9"
-        "\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5\uff08`podium/tests/test_documented_api_skill.py`\uff09"
+        "When an interface shape changes, update this manual and `docs/templates.md` first. "
+        "In the same change, synchronize both static SKILL documents and "
+        "`podium/tests/test_documented_api_skill.py`."
     )
     assert api_fragment in _squash(_api_section("## 11.")), (
         "api.md §11 no longer states the maintenance rule in the pinned wording; "
         "restore or reword it together with this test's pinned fragment"
     )
     templates_fragment = _squash(
-        "\u672c\u89c4\u8303\u6216\u6a21\u677f HTTP \u63a5\u53e3\u53d8\u5316\u65f6\uff0c\u5148\u66f4\u65b0 api.md §11 \u4e0e\u672c\u89c4\u8303\uff0c\u518d\u5728\u540c\u4e00\u53d8\u66f4\u5185"
-        "\u540c\u6b65\u6838\u5bf9\u4e24\u4efd\u9759\u6001 SKILL \u4e0e\u6587\u6863\u68c0\u67e5\u6d4b\u8bd5 `podium/tests/test_documented_api_skill.py`"
+        "When this specification or a template HTTP interface changes, update api.md §11 "
+        "and this specification first. In the same change, synchronize both static SKILL "
+        "documents and `podium/tests/test_documented_api_skill.py`."
     )
     assert templates_fragment in _squash(_TEMPLATES_MD), (
         "templates.md no longer states the maintenance rule in the pinned wording; "
@@ -1362,7 +1364,7 @@ def test_template_skill_save_shapes_match_api_contract() -> None:
         "the create table must send original: null"
     )
     assert "201" in create
-    assert "`original_name` \u4e0e `original` \u90fd\u4e3a null" in api, (
+    assert "`original_name` and `original` are both null" in api, (
         "api.md §11.1 must keep stating the null-originals create contract"
     )
     # Update: original_name is the read name; original is the verbatim {"body", "canvas"}
@@ -1375,10 +1377,9 @@ def test_template_skill_save_shapes_match_api_contract() -> None:
     )
     assert "200" in update
     assert "201 / 200" in api, "api.md §11.1 must keep stating the 201/200 save statuses"
-    assert (
-        "\u66f4\u65b0\u548c\u6539\u540d\u65f6\u5fc5\u987b\u53d1\u9001\u7f16\u8f91\u5668\u6253\u5f00\u65f6"
-        in api
-    ), "api.md §11.1 must keep requiring the full content opened by the editor"
+    assert _squash(
+        "For an update or rename, send the complete body and canvas snapshot that the editor originally opened"
+    ) in _squash(api), "api.md §11.1 must keep requiring the full content opened by the editor"
     snapshot_objects = [
         snippet
         for snippet in _code_objects(update)

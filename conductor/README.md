@@ -1,8 +1,8 @@
 # conductor service
 
-The conductor service holds the user accounts, the registered podium services
-and the browser authorization flow that let a podium be reached from outside
-the local network (the plan and design standard: `$HOME/.agents/plans/conductor-service-design.md`).
+The conductor service holds user accounts, registered Podium services, and the
+browser authorization flow that makes a Podium service available to remote
+clients. Its public behavior is defined in [`docs/api.md`](docs/api.md).
 
 ## What it does
 

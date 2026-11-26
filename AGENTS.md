@@ -1,141 +1,74 @@
-# AGENTS.md — 开发规范
+# Development Rules
 
-本文件是本项目的开发规范，所有开发者（含 AI Agent）在写代码之前必须先读完本文件，并严格遵守。
+Read and follow this file before changing the repository.
 
----
+## Repository and environment
 
-## 一、项目组织规范
+Conductor is a uv workspace containing the root package plus Baton, Podium, Musical, and the Conductor service. Stand is a separate Swift package. C Major is a Universal Xcode project.
 
-### 1. 目录结构
+- Manage Python dependencies with `uv`; add a dependency with `uv add <package>`.
+- Run Python commands through `uv run`. Do not invoke `python` or `python3` directly.
+- Do not introduce `setup.py`, `setup.cfg`, or `requirements.txt`.
+- Store temporary files only in a unique subdirectory under `$HOME/.agents/tmp/`.
+- Add or update tests for each functional change.
+- Keep generated Musical assets out of Git. Only `musical/src/conductor/musical/__init__.py` is tracked.
 
-```text
-conductor/
-├── pyproject.toml            # uv workspace, dependencies and shared tool settings
-├── uv.lock
-├── README.md
-├── AGENTS.md
-├── VERSION.md
-├── baton/                    # Agent wrapper; independent workspace package
-│   ├── pyproject.toml
-│   ├── docs/                 # Protocol, architecture, providers and metadata
-│   ├── src/baton/            # Providers, protocol helpers, runtime and CLI
-│   └── tests/
-├── c_major/                  # Native iOS client (iPhone + iPad); one Universal Xcode project
-│   └── c_major_ios/          # Single app target (Sources/Shared, Sources/Phone, Sources/Pad); no separate library yet
-├── podium/                   # SQLite storage, HTTP/WebSocket API and orchestration
-│   ├── pyproject.toml
-│   ├── docs/                 # api.md and templates.md own their protocols
-│   ├── src/podium/
-│   └── tests/
-├── musical/                  # Web package and frontend project
-│   ├── pyproject.toml
-│   ├── frontend/             # React, Vite, TypeScript and visual checks
-│   ├── src/conductor/musical/ # Generated web assets; only __init__.py is tracked
-│   └── tests/
-├── stand/                    # macOS menu bar app; separate Swift package
-│   ├── Package.swift
-│   ├── Sources/Stand/
-│   ├── Sources/StandKit/
-│   ├── Tests/StandTests/
-│   └── scripts/
-├── src/conductor/            # Root package version and CLI entry point
-├── tests/                    # Root package, CI, installer and policy tests
-├── conftest.py               # Isolated pytest temporary directories
-├── designs/                  # Web/mobile design specifications and images
-├── installer/                # Release assembly, installation and removal scripts
-├── tools/                    # Shared test selection and version tools
-├── baton.spec                # PyInstaller onedir bundle
-├── podium.spec               # PyInstaller onedir bundle
+## Web interface changes
+
+Before changing Musical, read `designs/web/README.md`, `design-tokens.md`, `design-spec.md`, `navigation.md`, and `components.md`. Update the Penpot board and export affected approved images before implementing a structural page or control change. Do not raise a pixel-difference threshold to compensate for an obsolete design image. Use documented CSS variables and the shared scrolling component.
+
+## Code rules
+
+- Follow PEP 8; format with `ruff format` and check with `ruff check`.
+- Add type annotations to every function and method.
+- Add docstrings and usage examples to public interfaces.
+- Use snake case for modules, functions, and variables; Pascal case for classes; and upper snake case for constants.
+- Keep imports in standard-library, third-party, and project groups.
+- Do not commit debug prints or commented-out blocks.
+
+## Documentation and language
+
+Write all new and updated repository documentation in English. This includes READMEs, protocol manuals, design specifications, skills, generated package instructions, and contributor guidance.
+
+Code identifiers, comments, docstrings, logs, errors, CLI output, help text, and built-in prompts must also use English. Preserve user input, agent output, and externally defined values verbatim. Any necessary non-English test value must have a path-specific allowance with an English explanation.
+
+Use plain, established software terms. In user-facing errors, state what happened before suggesting a corrective action.
+
+## Validation placement
+
+Validate a resource only at its create or update entry point. Keep one validation implementation in the resource's semantic module and reuse it from validation-only endpoints. Read, query, publish, send, and scheduling paths consume data that passed write-time validation; they may check reference existence but must not repeat business-rule validation. Environment-dependent facts produce runtime results or write-time warnings, not duplicate pre-execution checks.
+
+## Git workflow
+
+- Never modify or commit directly on `main`.
+- Use `feat/<description>`, `fix/<description>`, or `doc/<description>` branches.
+- Write Conventional Commit messages that state what changed and why.
+- Commit each logically complete change separately.
+- Update affected documentation in the same branch as the code.
+- Do not commit credentials, tokens, private keys, internal addresses, personal data, large binaries, or unrelated logs.
+
+## Required checks
+
+For ordinary changes, run:
+
+```sh
+uv run python tools/run_python_tests.py
+uv run ruff check .
+uv run ruff format --check .
 ```
 
-构建组织为 **uv workspace**：根 `pyproject.toml` 定义成员（`members`），每个成员拥有各自的 `pyproject.toml` 并独立打包（baton / podium 各自打包为 PyInstaller onedir 目录）。成员的 `pyproject.toml` 只放项目元数据与依赖；ruff / pytest 等工具配置统一放在根 `pyproject.toml`，开发环境用根目录 `uv sync` 一次装全。
+Run `uv run pytest` for final validation, cross-package shared changes, or an explicitly requested full check.
 
-### 2. 基本要求
+For Musical-only changes, run `npm run lint`, `npm run test`, `npm run check`, and `npm run build` from `musical/frontend`. Run `npm run visual` for page milestones after updating approved images, and inspect the page in a browser. Musical requires Node.js 20.19 or later.
 
-- **必须**使用 `pyproject.toml` 管理项目，禁止引入 `setup.py`、`setup.cfg`、`requirements.txt` 等重复的配置文件。
-- 新增依赖一律通过 `uv add <包名>` 写入 `pyproject.toml`，禁止全局 `pip install` 后裸奔。
-- 开发环境必须通过 `uv` 管理：`uv sync` 装依赖，`uv run` 执行命令。禁止直接使用 `python` 或 `python3`。
-- 临时文件（调试日志、测试数据、中间产物等）只能写入 `$HOME/.agents/tmp/`，禁止写入 `/tmp` 或项目其他位置。每次运行必须使用独立子目录，避免并发任务互相影响。
-- 每个功能模块必须有对应的测试，放在 `tests/` 下与源码目录对应的位置。
-- **涉及 Web UI 的变更**：动手前必须先阅读 `designs/web/` 下的文档（`README.md`、`design-tokens.md`、`design-spec.md`、`navigation.md`、`components.md`）。页面结构或控件形态变化，先改 Penpot 画板并导出受影响的定稿图，再实现代码；旧图不适用时不得通过提高像素偏差阈值替代改稿。颜色、字体、圆角、常用间距必须使用 `design-tokens.md` 对应的 CSS 变量；仅设计图明确标出的尺寸或位置可使用数值，并在样式附近说明来源。所有滚动容器按 `design-spec.md` 使用统一滚动组件，禁止出现原生滚动条。
+For Stand changes, run `cd stand && swift test`. When application or DMG assembly changes, also run `stand/scripts/build-app.sh`. Run platform installation and removal scripts when changing an installer.
 
----
+Monitor the remote pipeline after pushing and fix any failure before considering the task complete.
 
-## 二、代码规范
+## Compliance
 
-### 1. Python 语言规范
-
-- 遵循 PEP 8，统一用 `ruff format` 格式化、`ruff check` 做静态检查（配置见 `pyproject.toml`）。
-- 所有函数、方法必须有类型注解（type hints），公共接口必须写 docstring。
-- 命名规范：
-  - 模块 / 包名：全小写下划线（`workflow_engine.py`）
-  - 类名：大驼峰（`TaskOrchestrator`）
-  - 函数 / 变量：小写下划线（`run_workflow`）
-  - 常量：全大写下划线（`MAX_RETRY_COUNT`）
-- import 顺序：标准库 → 第三方库 → 本项目，分组之间空一行（由 `ruff` 的 isort 规则自动保证）。
-- 禁止提交调试代码（`print` 调试语句、注释掉的大段代码）。
-
-### 2. 注释与文档
-
-- 注释和文档用大白话，把"为什么这么写"讲清楚，禁止堆砌黑话和自造缩写。
-- 对外暴露的接口（CLI 命令、API、公开函数）必须有使用示例。
-
-### 3. Git 规范
-
-- **严禁**在 `main` 分支上直接修改代码或提交。任何变更都必须在独立分支上走 MR 合入。分支命名：
-  - 新功能：`feat/<简短描述>`
-  - Bug 修复：`fix/<简短描述>`
-  - 文档更新：`doc/<简短描述>`
-- 提交信息遵循 Conventional Commits：`feat: 新增 workflow 重试机制`，说清楚"改了什么"和"为什么改"。
-- 每完成一个逻辑完整的模块就提交一次，保证随时可以回滚。
-- 禁止提交：敏感信息（密钥、密码、Token、内网地址）、大型二进制文件、无关的调试日志。
-- 代码变更如果影响 `docs/` 或 `README.md`，必须在同一个分支内同步更新文档并提交。
-
-### 4. 校验规范
-
-- **校验必须且只能在写入时做。** 一切校验（格式、语义、业务规则）只允许存在于数据的写入入口（创建 / 更新资源的接口），且只写一份。读取路径、使用路径（发布、发送、查询、调度）一律不得再实现任何校验逻辑，只消费已通过写入校验的数据。
-- 使用路径中依赖运行环境才能确定的行为（例如步骤的 provider 能否确定）不是校验，是执行行为——由执行层按协议定义好的结果处理（成功、失败、错误码），任何一层不得以此为理由在执行前另做拦截。
-- 模板声明和新收到的输出结果是不同资源：声明在模板写入时检查，新输出在接收为产物前检查；读取和调度不重复检查已保存声明。依赖本机 metadata 的 agent 可用性只返回 warning，实际失败由执行结果表达。
-- 同一资源的校验逻辑只允许有一个实现，归属该资源的语义模块；校验接口（如 `POST /api/templates/validate`）与写入接口共享同一实现，不另写一份。
-- 写入时无法判定合法性、依赖运行环境的项，以 warning 提示，不作为 error 拒绝。
-- 使用路径对已写入数据只做「引用存在性」处理（如模板不存在 → 404），不做规则校验。
-
-### 5. 语言与文案规范
-
-- Code identifiers, comments, docstrings, and repository-owned file names must use English. System-generated text must use English. Preserve user input, agent output, and externally defined data verbatim; document narrowly scoped exceptions. Markdown prose may use Chinese; file names and project code examples follow the English rule.
-
-- **非用户输入与 agent 产出的内容一律英文。** 错误文案、日志、CLI 输出、内置提示词模板、帮助文本等系统生成文本全部用英文；用户输入与 agent 输出内容按原样保留，不做翻译。守卫测试 `podium/tests/test_runtime_language.py` 以 AST 扫描 podium / baton / conductor 运行时源码的字符串字面量，出现中日韩字符即测试失败；如确需中文数据字面量，先在守卫中登记白名单并写明理由。
-- 文案禁用自造词与黑话（如「机制失败收场」「词表」「无人值守组合」），用直白英文短句表达。
-- 错误文案结构 = 发生了什么（+ 怎么改）：先陈述事实，能给行动指引就给（如「clear the step's agent field or use a provider that supports agents」）；实现层的原理说明放注释或日志，不进用户可见文案。
-
----
-
-## 三、验证要求
-
-提交前必须根据变更类型执行对应的验证，**不是所有变更都要走全套流程**，按下面四条对号入座：
-
-1. **涉及服务端 / 底层逻辑的功能开发**：必须执行打包，并完成本地安装验证（安装后实际运行确认功能正常）。
-2. **当前任务由运行中的服务托管**：只执行打包即可，本地安装这一步交给用户来执行，不要替用户安装。
-3. **只涉及 musical 前端的变更**：执行 `npm run lint` / `npm run test` / `npm run check` / `npm run build` 确认构建通过（产物生成到 `musical/src/conductor/musical/`，不入库、不提交），无需做全功能打包。页面类里程碑必须先更新 Penpot 定稿图，再运行 `npm run visual` 像素对比；偏差清单只用于已确认的渲染差异，不得代替缺失的定稿图（见 musical/README「视觉对比」一节）。最终验证必须实际打开页面做浏览器视觉走查。
-4. **涉及前端的最终功能验证**：必须做视觉验证（实际打开页面确认显示和交互正常），不能只靠代码检查和单元测试。
-5. **stand（macOS 菜单栏应用）变更**：`cd stand && swift test` 通过；涉及 `.app` 组装 / DMG 打包时实际执行 `stand/scripts/build-app.sh` 确认产物正常；界面与进程行为按 stand/README「遗留项」清单人工走查。
-
-musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求）；仅开发前端、生成产物时需要——构建产物不入版本库，`uv sync` 与 PyInstaller 打包不需要 Node，但 wheel 打包与安装包组装（make-release.sh / build-app.sh）前必须先 `npm run build` 生成产物。
-
-通用要求：
-
-- 局部开发和普通提交使用 `uv run python tools/run_python_tests.py`，由同一个入口按相对 `main` 的改动、未提交改动和未跟踪文件选择相关 Python 测试。Baton 改动会同时运行 Podium 测试；共享配置、工作区依赖、版本规则、打包脚本、共享协议、无法分类的文件或无法确定比较基准时运行全部 Python 测试。
-- 完整测试只在最终功能验证、影响多个包的公共改动或明确要求完整检查时执行（`uv run pytest`），不要求每次编辑后执行。CI 的 `check-python` 使用同一选择入口，并以合并请求的目标分支差异为比较基准。
-- 能跑静态检查就跑：`uv run ruff check .`、`uv run ruff format --check .`。
-- 安装脚本变更需在对应平台实际执行安装与卸载验证，不能只做语法检查。
-- 推送后关注流水线（Pipeline）结果，红了必须处理完才能算任务完成。
-
----
-
-## 四、合规要求
-
-1. **安全红线**：严禁在代码、配置、文档中硬编码任何密钥、密码、Token、内网 IP、Base64 凭证。所有敏感数据必须通过环境变量或 Secret 注入。
-2. **数据脱敏**：任何输出（日志、文档、对话）不得暴露内部网络拓扑或未脱敏的业务数据。
-3. **临时文件**：所有临时文件只能写在 `$HOME/.agents/tmp/` 的独立子目录中，禁止任何临时文件进入版本库。
-4. **授权边界**：只做任务范围内的事。不主动扩大改动范围、不修改任务未指定的文件、不顺手"优化"无关代码。发现任务范围外的问题，先反馈，不擅自处理。
-5. **依赖合规**：引入第三方依赖前确认其开源协议与项目场景兼容，优先选择维护活跃的主流库。
+- Inject sensitive values through environment variables or secret storage.
+- Do not expose internal network details or unsanitized operational data.
+- Keep temporary files outside the repository.
+- Limit changes to the requested task.
+- Confirm license compatibility before adding a third-party dependency.

@@ -1,8 +1,6 @@
-# 校园风 · iPhone 和 iPad 设计稿
-
-共 568 张 PNG，按 Penpot 文件和页面排列。点击画板名可打开原尺寸截图。表中尺寸为 PNG 像素，画板 ID 用于核对同名画板或更新导出图。
-
-| Penpot 文件 | 画板数 |
+# Campus Style · iPhone and iPad Design Draft
+A total of 568 PNGs, arranged according to Penpot files and pages. Click on the artboard name to open a screenshot in its original size. The dimensions in the table are in PNG pixels, and the artboard ID is used to verify artboards with the same name or to update exported images.
+| Penpot File | Number of Artboards |
 | --- | ---: |
 | [Campus · iPhone](#iphone) | 123 |
 | [Campus · iPad Workspace](#ipad-workspace) | 117 |
@@ -11,55 +9,41 @@
 | [Campus · Message Options](#message-options) | 76 |
 | [Campus · In-App Browser](#in-app-browser) | 100 |
 | [Campus · Design System](#design-system) | 86 |
-
-## 使用与验收状态
-
-本索引是 `c_major_ios` 原生 iPhone 与 iPad 的唯一视觉来源。验收一张图时，
-必须同时记录索引分组、PNG 相对路径、画板 ID 和逻辑尺寸；同名文件或复用
-画板 ID 不能单独确定验收对象。验收读取当前分支中的 PNG；提交 `38a6ed84`
-是这些 PNG 的导入记录，只用于确认文件未被替换。旧 Glass 导出批次、移动
-Web 的 M 系列和桌面 Web 的 S 系列均不用于原生客户端验收。
-
-索引中的图分为三类：
-
-- 组件示例用于核对局部样式、尺寸和控件状态，不要求独立导航入口；应在实际使用
-  该组件的页面中验收。
-- 过程帧用于核对一条明确操作分支中的状态变化；每条分支分别准备起始状态，
-  不得把不同页面或不同选项的图连成一条操作顺序。
-- 可独立导航的页面必须从应用正常入口到达，核对整页结构和交互，再通过返回或
-  关闭回到原位置；不能用单独展示的测试视图代替。
-
-| 索引分组 | 组件示例 | 过程帧 | 可独立导航的页面 | 合计 | 2026-11-25 验收状态 |
+## Usage and Acceptance Status
+This index is the only visual source for the native iPhone and iPad of `c_major_ios`. When approving an image, it is necessary to record the index grouping, PNG relative path, artboard ID, and logical size at the same time; files with the same name or reused artboard IDs cannot alone determine the approval object. Approval reads PNGs from the current branch; the submission `38a6ed84` is the import record of these PNGs and is only used to confirm that the files have not been replaced. Old Glass export batches, the M series for mobile web, and the S series for desktop web are not used for native client approval.
+The figures in the index are divided into three categories:
+- Component examples are used to check local styles, sizes, and control states, and do not require an independent navigation entry; they should be verified on the pages where the component is actually used.
+- Process frames are used to check the state changes in a clearly defined operation branch; each branch should have a prepared starting state, and images from different pages or options must not be connected into a single operation sequence.
+- Pages that can be navigated independently must be reached through the normal application entry, checking the full page structure and interactions, and then returning or closing to go back to the original position; standalone test views cannot be used as a substitute.
+| Index Group | Component Example | Process Frame | Independently Navigable Page | Total | Acceptance Status as of 2026-11-25 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| iphone | 8 | 12 | 103 | 123 | 2 项通过，121 项待比较，0 项有差异 |
-| ipad-workspace | 11 | 8 | 98 | 117 | 2 项通过，115 项待比较，0 项有差异 |
-| ipad-input-terminal | 11 | 0 | 26 | 37 | 0 项通过，37 项待比较，0 项有差异 |
-| ipad-settings | 0 | 0 | 29 | 29 | 7 项通过，22 项待比较，0 项有差异 |
-| message-options | 4 | 4 | 68 | 76 | 0 项通过，76 项待比较，0 项有差异 |
-| in-app-browser | 12 | 0 | 88 | 100 | 0 项通过，100 项待比较，0 项有差异 |
-| design-system | 56 | 23 | 7 | 86 | 0 项通过，86 项待比较，0 项有差异 |
-| **合计** | **102** | **47** | **419** | **568** | **11 项通过，557 项待比较，0 项有差异** |
-
-优先复查的三张整页图是 `iphone/03-iphone/connection-test-passed.png`、
-`ipad-workspace/04-ipad/first-connection.png` 和
-`ipad-workspace/04-ipad/split-view-compact-ipad.png`，三张均通过。另有
-Appearance、Templates、Extensions、Storage、7 天 Statistics、30 天 Statistics
-和 About 七张 iPad 设置页，以及 iPhone Open session 通过。其余 557 项仍待保存
-相同状态的产品截图并比较。逐项要求和已有证据在
-`$HOME/.agents/plans/conductor-native-ios-design.md` 第 6 节。
-Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已按本目录定稿
-修正；三行中心间距已调整为 94 pt，Clear 尺寸已调整为 112 × 34 pt，并已
-从正常入口重新截图比较。
-系统状态栏、系统键盘、Home 指示条和系统字体渲染差异应单独记录，不能用来
-忽略应用的字号、字重、行高、安全区域或遮挡问题。
-
+| iphone | 8 | 12 | 103 | 123 | 2 items passed, 121 items pending comparison, 0 items differ |
+| ipad-workspace | 11 | 8 | 98 | 117 | 2 items passed, 115 items pending comparison, 0 items differ |
+| ipad-input-terminal | 11 | 0 | 26 | 37 | 0 items passed, 37 items pending comparison, 0 items differ |
+| ipad-settings | 0 | 0 | 29 | 29 | 7 items passed, 22 items pending comparison, 0 items differ |
+| message-options | 4 | 4 | 68 | 76 | 0 items passed, 76 items pending comparison, 0 items differ |
+| in-app-browser | 12 | 0 | 88 | 100 | 0 items passed, 100 items pending comparison, 0 items differ |
+| design-system | 56 | 23 | 7 | 86 | 0 items passed, 86 items pending comparison, 0 items differ |
+| **Total** | **102** | **47** | **419** | **568** | **11 items passed, 557 items pending comparison, 0 items differ** |
+The three full-page images prioritized for review are 'iPhone/03-iPhone/connection-test-passed.png',
+'ipad-workspace/04-ipad/first-connection.png' and
+'ipad-workspace/04-ipad/split-view-compact-ipad.png', all three passed. There are others
+The remaining comparison set includes the Appearance, Templates, Extensions,
+Storage, 7-day Statistics, 30-day Statistics, and About settings pages on iPad,
+plus the Open Session flow on iPhone. The remaining items require product
+screenshots captured in matching conditions and compared with this index.
+The three Clear, Back to session, and Delete everything local buttons for Storage have been finalized according to this directory
+Correction; The center spacing of three rows has been adjusted to 94 pt, the Clear size has been adjusted to 112 × 34 pt, and it has been adjusted
+Retake the screenshot from the normal entry point for comparison.
+Differences in system status bar, system keyboard, Home indicator, and system font rendering should be recorded separately and not used
+Ignore the font size, word weight, line height, safe zones, or occlusion issues of the app.
 <a id="iphone"></a>
 
 ## Campus · iPhone
 
 ### 00 · Campus / Live session
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Session / Read · 00:02](iphone/00-campus-live-session/session-read-00-02.png) | 402 × 874 | `a24cd98e-8b66-4fc1-8ff1-229040ab5a52` |
 | [Session / Write · 00:06](iphone/00-campus-live-session/session-write-00-06.png) | 402 × 874 | `529ccfea-15f1-40c8-b964-38098c881dd8` |
@@ -76,27 +60,27 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 02 · Components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Composer / iPhone / Campus Night](iphone/02-components/composer-iphone-campus-night.png) | 382 × 78 | `9adac8f5-1fa2-407a-a4af-fd4c5eb8e599` |
-| [Subagent group / iPhone / Campus Night](iphone/02-components/subagent-group-iphone-campus-night.png) | 370 × 210 | `2926a834-da5a-488f-af53-ee3298c3b29b` |
-| [User input / iPhone / Campus Night](iphone/02-components/user-input-iphone-campus-night.png) | 370 × 58 | `38627c1a-c3ae-4d15-a448-13fc5a8a7d2c` |
-| [Session title / iPhone / Campus Night](iphone/02-components/session-title-iphone-campus-night.png) | 402 × 56 | `2513f1bf-46e8-438a-a9aa-e8617227a874` |
-| [Composer / iPhone / Campus](iphone/02-components/composer-iphone-campus.png) | 382 × 78 | `97117811-2f69-4685-a165-89a411acc22c` |
+| [Composer / iPhone / Campus Night] (iphone/02-components/composer-iphone-campus-night.png) | 382 × 78 | `9adac8f5-1fa2-407a-a4af-fd4c5eb8e599` |
+| [Subagent group / iPhone / Campus Night] (iphone/02-components/subagent-group-iphone-campus-night.png) | 370 × 210 | `2926a834-da5a-488f-af53-ee3298c3b29b` |
+| [User input / iPhone / Campus Night] (iphone/02-components/user-input-iphone-campus-night.png) | 370 × 58 | `38627c1a-c3ae-4d15-a448-13fc5a8a7d2c` |
+| [Session title / iPhone / Campus Night] (iphone/02-components/session-title-iphone-campus-night.png) | 402 × 56 | `2513f1bf-46e8-438a-a9aa-e8617227a874` |
+| [Composer / iPhone / Campus] (iphone/02-components/composer-iphone-campus.png) | 382 × 78 | `97117811-2f69-4685-a165-89a411acc22c` |
 | [Subagent group / iPhone / Campus](iphone/02-components/subagent-group-iphone-campus.png) | 370 × 210 | `bd1dd6ef-8128-471f-a26a-7ab0062b3e68` |
 | [User input / iPhone / Campus](iphone/02-components/user-input-iphone-campus.png) | 370 × 58 | `e4cc6ccd-c307-4b41-a919-989dead6dba5` |
 | [Session title / iPhone / Campus](iphone/02-components/session-title-iphone-campus.png) | 402 × 56 | `7ff5ba57-a0fe-44ff-a9d7-0f4adbec08fa` |
 
 ### 03 · iPhone
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Running session / Campus Night](iphone/03-iphone/running-session-campus-night.png) | 402 × 874 | `f957a49b-343e-4a6f-a37a-43d7ee310d96` |
-| [Running session / Campus](iphone/03-iphone/running-session-campus.png) | 402 × 874 | `f4fee6d8-3b2a-43e8-a647-6b5e397e127e` |
-| [Sessions / Opened](iphone/03-iphone/sessions-opened.png) | 402 × 874 | `cf36dac1-ca2c-4fe2-aed1-0d7e7a78b0f2` |
-| [Open session](iphone/03-iphone/open-session.png) | 402 × 874 | `7a88577f-26fd-4ea3-a289-4f5f0a855ec6` |
-| [Connection / Test passed](iphone/03-iphone/connection-test-passed.png) | 402 × 874 | `fc86be61-55d4-45bd-a706-45b474bbed9e` |
-| [Conductor sign-in / Campus](iphone/03-iphone/conductor-sign-in-campus.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7ac21537d4` |
+| [Running session / Campus Night] (iphone/03-iphone/running-session-campus-night.png) | 402 × 874 | `f957a49b-343e-4a6f-a37a-43d7ee310d96` |
+| [Running session / Campus] (iphone/03-iphone/running-session-campus.png) | 402 × 874 | `f4fee6d8-3b2a-43e8-a647-6b5e397e127e` |
+| [Sessions / Opened] (iphone/03-iphone/sessions-opened.png) | 402 × 874 | `cf36dac1-ca2c-4fe2-aed1-0d7e7a78b0f2` |
+| [Open session] (iphone/03-iphone/open-session.png) | 402 × 874 | `7a88577f-26fd-4ea3-a289-4f5f0a855ec6` |
+| [Connection / Test passed] (iphone/03-iphone/connection-test-passed.png) | 402 × 874 | `fc86be61-55d4-45bd-a706-45b474bbed9e` |
+| [Conductor sign-in / Campus] (iphone/03-iphone/conductor-sign-in-campus.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7ac21537d4` |
 | [Conductor sign-in / Campus Night](iphone/03-iphone/conductor-sign-in-campus-night.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7ac22ac8d3` |
 | [Conductor services / Empty / Campus Night](iphone/03-iphone/conductor-services-empty-campus-night.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7aea195c2e` |
 | [Conductor services / Campus Night](iphone/03-iphone/conductor-services-campus-night.png) | 402 × 874 | `370e516b-7936-80c2-8008-fc7adfbbd337` |
@@ -201,7 +185,7 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 00 · Campus / Live session
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Session / Read · 00:02](ipad-workspace/00-campus-live-session/session-read-00-02.png) | 1194 × 834 | `dc29e7f2-ad1d-48be-8295-7944dc56f502` |
 | [Session / Write · 00:06](ipad-workspace/00-campus-live-session/session-write-00-06.png) | 1194 × 834 | `80be3c55-9047-45be-a0e6-7016d1407390` |
@@ -214,13 +198,13 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 02 · Components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Composer / iPad / Campus Night](ipad-workspace/02-components/composer-ipad-campus-night.png) | 716 × 73 | `7ee33305-7426-4a49-aeb4-ab4ab837ba04` |
-| [Queued messages / iPad / Campus Night](ipad-workspace/02-components/queued-messages-ipad-campus-night.png) | 716 × 48 | `df078554-fab1-4671-a6b4-f00cc11a1074` |
-| [Turn summary / iPad / Campus Night](ipad-workspace/02-components/turn-summary-ipad-campus-night.png) | 206 × 92 | `f70bbfdf-d10e-4f89-a23c-7f03e108b968` |
-| [Markdown output / iPad / Campus Night](ipad-workspace/02-components/markdown-output-ipad-campus-night.png) | 689 × 71 | `c759105e-dbc4-48fd-ad75-275c61e1bb54` |
-| [Session toolbar / iPad / Campus Night](ipad-workspace/02-components/session-toolbar-ipad-campus-night.png) | 756 × 62 | `c79feaf0-cbed-4e9f-a9e2-2a6ac2be46ad` |
+| [Composer / iPad / Campus Night] (ipad-workspace/02-components/composer-ipad-campus-night.png) | 716 × 73 | `7ee33305-7426-4a49-aeb4-ab4ab837ba04` |
+| [Queued messages / iPad / Campus Night] (ipad-workspace/02-components/queued-messages-ipad-campus-night.png) | 716 × 48 | `df078554-fab1-4671-a6b4-f00cc11a1074` |
+| [Turn summary / iPad / Campus Night] (ipad-workspace/02-components/turn-summary-ipad-campus-night.png) | 206 × 92 | `f70bbfdf-d10e-4f89-a23c-7f03e108b968` |
+| [Markdown output / iPad / Campus Night] (ipad-workspace/02-components/markdown-output-ipad-campus-night.png) | 689 × 71 | `c759105e-dbc4-48fd-ad75-275c61e1bb54` |
+| [Session toolbar / iPad / Campus Night] (ipad-workspace/02-components/session-toolbar-ipad-campus-night.png) | 756 × 62 | `c79feaf0-cbed-4e9f-a9e2-2a6ac2be46ad` |
 | [Composer / iPad / Campus](ipad-workspace/02-components/composer-ipad-campus.png) | 716 × 73 | `c9b59abe-986e-4f09-a0d2-2e13d6e3a2fb` |
 | [Queued messages / iPad / Campus](ipad-workspace/02-components/queued-messages-ipad-campus.png) | 716 × 70 | `0c26c595-dc59-428e-a66c-c71271bdb812` |
 | [Turn summary / iPad / Campus](ipad-workspace/02-components/turn-summary-ipad-campus.png) | 206 × 92 | `13ce935b-3a1f-49a0-af91-7830a0a6263a` |
@@ -230,7 +214,7 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 04 · iPad
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Running session / Campus Night](ipad-workspace/04-ipad/running-session-campus-night.png) | 1194 × 834 | `6f1c0318-8034-42f6-aba6-2efcf1dfaba8` |
 | [Running session / Campus · Liquid glass](ipad-workspace/04-ipad/running-session-campus-liquid-glass.png) | 1194 × 834 | `e734f802-85fc-807d-8008-fe650c1b9bb0` |
@@ -337,13 +321,13 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 02 · Components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Composer / iPad / Campus Night](ipad-input-terminal/02-components/composer-ipad-campus-night.png) | 716 × 73 | `7ee33305-7426-4a49-aeb4-ab4ab837ba04` |
-| [Queued messages / iPad / Campus Night](ipad-input-terminal/02-components/queued-messages-ipad-campus-night.png) | 716 × 48 | `df078554-fab1-4671-a6b4-f00cc11a1074` |
-| [Turn summary / iPad / Campus Night](ipad-input-terminal/02-components/turn-summary-ipad-campus-night.png) | 206 × 92 | `f70bbfdf-d10e-4f89-a23c-7f03e108b968` |
-| [Markdown output / iPad / Campus Night](ipad-input-terminal/02-components/markdown-output-ipad-campus-night.png) | 689 × 71 | `c759105e-dbc4-48fd-ad75-275c61e1bb54` |
-| [Session toolbar / iPad / Campus Night](ipad-input-terminal/02-components/session-toolbar-ipad-campus-night.png) | 756 × 62 | `c79feaf0-cbed-4e9f-a9e2-2a6ac2be46ad` |
+| [Composer / iPad / Campus Night] (ipad-input-terminal/02-components/composer-ipad-campus-night.png) | 716 × 73 | `7ee33305-7426-4a49-aeb4-ab4ab837ba04` |
+| [Queued messages / iPad / Campus Night] (ipad-input-terminal/02-components/queued-messages-ipad-campus-night.png) | 716 × 48 | `df078554-fab1-4671-a6b4-f00cc11a1074` |
+| [Turn summary / iPad / Campus Night] (ipad-input-terminal/02-components/turn-summary-ipad-campus-night.png) | 206 × 92 | `f70bbfdf-d10e-4f89-a23c-7f03e108b968` |
+| [Markdown output / iPad / Campus Night] (ipad-input-terminal/02-components/markdown-output-ipad-campus-night.png) | 689 × 71 | `c759105e-dbc4-48fd-ad75-275c61e1bb54` |
+| [Session toolbar / iPad / Campus Night] (ipad-input-terminal/02-components/session-toolbar-ipad-campus-night.png) | 756 × 62 | `c79feaf0-cbed-4e9f-a9e2-2a6ac2be46ad` |
 | [Composer / iPad / Campus](ipad-input-terminal/02-components/composer-ipad-campus.png) | 716 × 73 | `c9b59abe-986e-4f09-a0d2-2e13d6e3a2fb` |
 | [Queued messages / iPad / Campus](ipad-input-terminal/02-components/queued-messages-ipad-campus.png) | 716 × 70 | `0c26c595-dc59-428e-a66c-c71271bdb812` |
 | [Turn summary / iPad / Campus](ipad-input-terminal/02-components/turn-summary-ipad-campus.png) | 206 × 92 | `13ce935b-3a1f-49a0-af91-7830a0a6263a` |
@@ -353,13 +337,13 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 04 · iPad
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Server terminal / ANSI output](ipad-input-terminal/04-ipad/server-terminal-ansi-output.png) | 1194 × 834 | `df543dc3-a678-42b6-a2be-e9c79e68631e` |
-| [Queue / Expanded](ipad-input-terminal/04-ipad/queue-expanded.png) | 1194 × 834 | `37defdc6-a0ac-4783-acce-ab8bc9e33f91` |
-| [Queue / Edit in composer](ipad-input-terminal/04-ipad/queue-edit-in-composer.png) | 1194 × 834 | `839eaf7f-9cfe-417d-aeb9-38088dc1b5e4` |
-| [Composer / Three attachments](ipad-input-terminal/04-ipad/composer-three-attachments.png) | 1194 × 834 | `975585d8-ff9c-46de-aadc-786976052a39` |
-| [Composer / Attachment list](ipad-input-terminal/04-ipad/composer-attachment-list.png) | 1194 × 834 | `1c0c4323-6e5b-4cde-a17f-7318c6f9b827` |
+| [Server terminal / ANSI output] (ipad-input-terminal/04-ipad/server-terminal-ansi-output.png) | 1194 × 834 | `df543dc3-a678-42b6-a2be-e9c79e68631e` |
+| [Queue / Expanded] (ipad-input-terminal/04-ipad/queue-expanded.png) | 1194 × 834 | `37defdc6-a0ac-4783-acce-ab8bc9e33f91` |
+| [Queue / Edit in composer] (ipad-input-terminal/04-ipad/queue-edit-in-composer.png) | 1194 × 834 | `839eaf7f-9cfe-417d-aeb9-38088dc1b5e4` |
+| [Composer / Three attachments] (ipad-input-terminal/04-ipad/composer-three-attachments.png) | 1194 × 834 | `975585d8-ff9c-46de-aadc-786976052a39` |
+| [Composer / Attachment list] (ipad-input-terminal/04-ipad/composer-attachment-list.png) | 1194 × 834 | `1c0c4323-6e5b-4cde-a17f-7318c6f9b827` |
 | [Message / Three attachments](ipad-input-terminal/04-ipad/message-three-attachments.png) | 1194 × 834 | `f44784a9-2d92-4677-aeef-29327d432750` |
 | [Message / Attachment list](ipad-input-terminal/04-ipad/message-attachment-list.png) | 1194 × 834 | `f2ce054c-2d2a-4e60-aeb2-e20314eed59a` |
 | [Composer / Two attachments](ipad-input-terminal/04-ipad/composer-two-attachments.png) | 1194 × 834 | `65417eb5-b1c3-4ac9-a304-583f252cc7c9` |
@@ -388,15 +372,15 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 05 · iPad settings
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Appearance](ipad-settings/05-ipad-settings/appearance.png) | 1194 × 834 | `ccc2ecb5-a2ce-4bc0-a754-1c5226db1872` |
-| [Custom skin](ipad-settings/05-ipad-settings/custom-skin.png) | 1194 × 834 | `30014f2e-cc24-4490-a1f3-5368ea1eecd0` |
-| [Servers](ipad-settings/05-ipad-settings/servers.png) | 1194 × 834 | `d39016be-de10-4647-a31e-ffa1ad2c13b0` |
-| [Server connection](ipad-settings/05-ipad-settings/server-connection.png) | 1194 × 834 | `78eece87-1f8e-48a5-a505-226ba71572ef` |
-| [Remove server](ipad-settings/05-ipad-settings/remove-server.png) | 1194 × 834 | `09c4c19b-72c2-4b1f-ad00-254dee8796a9` |
-| [Templates](ipad-settings/05-ipad-settings/templates.png) | 1194 × 834 | `e536b6d6-d094-4a2c-aef1-c6cd420df74a` |
-| [dev-pipeline](ipad-settings/05-ipad-settings/dev-pipeline.png) | 1194 × 834 | `a4e05326-ec60-4478-aec6-20180c66613b` |
+| [Appearance] (ipad-settings/05-ipad-settings/appearance.png) | 1194 × 834 | `ccc2ecb5-a2ce-4bc0-a754-1c5226db1872` |
+| [Custom skin] (ipad-settings/05-ipad-settings/custom-skin.png) | 1194 × 834 | `30014f2e-cc24-4490-a1f3-5368ea1eecd0` |
+| [Servers] (ipad-settings/05-ipad-settings/servers.png) | 1194 × 834 | `d39016be-de10-4647-a31e-ffa1ad2c13b0` |
+| [Server connection] (ipad-settings/05-ipad-settings/server-connection.png) | 1194 × 834 | `78eece87-1f8e-48a5-a505-226ba71572ef` |
+| [Remove server] (ipad-settings/05-ipad-settings/remove-server.png) | 1194 × 834 | `09c4c19b-72c2-4b1f-ad00-254dee8796a9` |
+| [Templates] (ipad-settings/05-ipad-settings/templates.png) | 1194 × 834 | `e536b6d6-d094-4a2c-aef1-c6cd420df74a` |
+| [dev-pipeline] (ipad-settings/05-ipad-settings/dev-pipeline.png) | 1194 × 834 | `a4e05326-ec60-4478-aec6-20180c66613b` |
 | [New template](ipad-settings/05-ipad-settings/new-template.png) | 1194 × 834 | `9521a1b1-f179-4658-a2d8-482168ab3885` |
 | [dev-pipeline](ipad-settings/05-ipad-settings/dev-pipeline-e4ebfdee-7556-4c22-a35e-ff9cb76ccfc9.png) | 1194 × 834 | `e4ebfdee-7556-4c22-a35e-ff9cb76ccfc9` |
 | [dev-pipeline](ipad-settings/05-ipad-settings/dev-pipeline-8ca80cc8-4c58-4508-ac56-b1bf8d9b1d07.png) | 1194 × 834 | `8ca80cc8-4c58-4508-ac56-b1bf8d9b1d07` |
@@ -426,21 +410,19 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 00 · Design guide
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Execution options / Shared component comparison](message-options/00-design-guide/execution-options-shared-component-comparison.png) | 1120 × 770 | `3003401f-4792-45a2-a7ea-d1f0b851b129` |
-
 ### 02 · Components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Execution options / Selector field](message-options/02-components/execution-options-selector-field.png) | 473 × 53 | `74e27228-f44d-48b8-ac44-b4983ab3c026` |
 | [Execution options / Choice menu](message-options/02-components/execution-options-choice-menu.png) | 278 × 126 | `83b636f2-5c7b-4e10-ac9d-1ae464aefc3c` |
 | [Execution options / Auto choose](message-options/02-components/execution-options-auto-choose.png) | 372 × 42 | `78b96813-4f8d-4853-a0b1-6e408f2ed1a2` |
-
 ### 03 · iPhone
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [New session](message-options/03-iphone/new-session.png) | 402 × 874 | `60570356-355f-4355-adb7-99c4831393bd` |
 | [Message options](message-options/03-iphone/message-options.png) | 402 × 874 | `8732b358-1b2f-4b1d-abf3-7bd6739693ca` |
@@ -479,14 +461,14 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 04 · iPad
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [New session](message-options/04-ipad/new-session.png) | 1194 × 834 | `e958e211-4f8d-4811-a7b0-167384aeec93` |
-| [Message options](message-options/04-ipad/message-options.png) | 1194 × 834 | `62f1e546-00e7-4b17-a29c-a5f015db588b` |
-| [New session / claude](message-options/04-ipad/new-session-claude.png) | 1194 × 834 | `14e64e35-25ff-41ba-aa95-3cbb978943ba` |
-| [New session / Provider menu](message-options/04-ipad/new-session-provider-menu.png) | 1194 × 834 | `7861dcfe-4ab1-4128-ab8a-1c8bf95ba0d0` |
-| [Message options / claude](message-options/04-ipad/message-options-claude.png) | 1194 × 834 | `2c4a17bb-a301-4c60-a4d8-d01ce119bd5e` |
-| [Message options / Template menu](message-options/04-ipad/message-options-template-menu.png) | 1194 × 834 | `ab6b1c01-1ba5-4ce6-aa65-460cc808649c` |
+| [New session] (message-options/04-ipad/new-session.png) | 1194 × 834 | `e958e211-4f8d-4811-a7b0-167384aeec93` |
+| [Message options] (message-options/04-ipad/message-options.png) | 1194 × 834 | `62f1e546-00e7-4b17-a29c-a5f015db588b` |
+| [New session / claude] (message-options/04-ipad/new-session-claude.png) | 1194 × 834 | `14e64e35-25ff-41ba-aa95-3cbb978943ba` |
+| [New session / Provider menu] (message-options/04-ipad/new-session-provider-menu.png) | 1194 × 834 | `7861dcfe-4ab1-4128-ab8a-1c8bf95ba0d0` |
+| [Message options / claude] (message-options/04-ipad/message-options-claude.png) | 1194 × 834 | `2c4a17bb-a301-4c60-a4d8-d01ce119bd5e` |
+| [Message options / Template menu] (message-options/04-ipad/message-options-template-menu.png) | 1194 × 834 | `ab6b1c01-1ba5-4ce6-aa65-460cc808649c` |
 | [Message options / Provider menu](message-options/04-ipad/message-options-provider-menu.png) | 1194 × 834 | `1a6cbcaa-3671-4627-ac39-098bbb2c5055` |
 | [New session / Template menu](message-options/04-ipad/new-session-template-menu.png) | 1194 × 834 | `480c5a2d-560b-4597-a9af-0f2bfde9445f` |
 | [New session / Agent menu](message-options/04-ipad/new-session-agent-menu.png) | 1194 × 834 | `945e877b-4263-4c1c-adc5-69e062735b74` |
@@ -518,35 +500,33 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### Keyboard · New session
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [iPhone / New session · first message](message-options/keyboard-new-session/iphone-new-session-first-message.png) | 402 × 874 | `e3dbcee7-78ea-4b22-af9f-335b1bd1dff7` |
 | [iPad / New session · first message](message-options/keyboard-new-session/ipad-new-session-first-message.png) | 1194 × 834 | `17759cad-5e87-4d2e-a3dd-7bc928830395` |
 | [iPhone / New session · upper fields](message-options/keyboard-new-session/iphone-new-session-upper-fields.png) | 402 × 874 | `9aa6f8e0-770a-4ffb-a400-6f26a0dcc07b` |
 | [iPad / New session · model in view](message-options/keyboard-new-session/ipad-new-session-model-in-view.png) | 1194 × 834 | `efc09eca-080d-4f19-aa03-97ea84b69122` |
-
 <a id="in-app-browser"></a>
 
 ## Campus · In-App Browser
 
 ### 01 · Web links and floating pages
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Web links / 应用内网页](in-app-browser/01-web-links-and-floating-pages/web-links.png) | 1420 × 866 | `b4e070f9-cad7-47df-afb4-55dfb521a758` |
-| [Web links / 浮球与网页列表](in-app-browser/01-web-links-and-floating-pages/web-links-fc179460-31ef-4b11-a7ac-05d71673d933.png) | 1420 × 891 | `fc179460-31ef-4b11-a7ac-05d71673d933` |
-| [Web links / 登录与恢复](in-app-browser/01-web-links-and-floating-pages/web-links-4960beb9-0241-4996-ac92-338bc8717afd.png) | 1280 × 882 | `4960beb9-0241-4996-ac92-338bc8717afd` |
-| [Web links / 窗口、焦点与键盘](in-app-browser/01-web-links-and-floating-pages/web-links-11b07f8f-1e59-42cc-a8cd-2afff8380144.png) | 1420 × 903 | `11b07f8f-1e59-42cc-a8cd-2afff8380144` |
-
+| [Web links / In-app web pages] (in-app-browser/01-web-links-and-floating-pages/web-links.png) | 1420 × 866 | `b4e070f9-cad7-47df-afb4-55dfb521a758` |
+| [Web links / Floats and Web Lists] (in-app-browser/01-web-links-and-floating-pages/web-links-fc179460-31ef-4b11-a7ac-05d71673d933.png) | 1420 × 891 | `fc179460-31ef-4b11-a7ac-05d71673d933` |
+| [Web links / Login and Recovery] (in-app-browser/01-web-links-and-floating-pages/web-links-4960beb9-0241-4996-ac92-338bc8717afd.png) | 1280 × 882 | `4960beb9-0241-4996-ac92-338bc8717afd` |
+| [Web links / Windows, Focus, and Keyboard] (in-app-browser/01-web-links-and-floating-pages/web-links-11b07f8f-1e59-42cc-a8cd-2afff8380144.png) | 1420 × 903 | `11b07f8f-1e59-42cc-a8cd-2afff8380144` |
 ### 02 · iPhone
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [iPhone / Message links](in-app-browser/02-iphone/iphone-message-links.png) | 402 × 874 | `8f71171d-c327-408c-a3a2-1ae108f2c37a` |
-| [iPhone / Minimized runbook](in-app-browser/02-iphone/iphone-minimized-runbook.png) | 402 × 874 | `8f36e1b0-e658-4a60-a5ec-ee26ba5fb568` |
-| [iPhone / Minimized at rollback procedure](in-app-browser/02-iphone/iphone-minimized-at-rollback-procedure.png) | 402 × 874 | `265e4a7f-2dee-44d4-a589-a69661edc378` |
-| [iPhone / Minimized pipeline](in-app-browser/02-iphone/iphone-minimized-pipeline.png) | 402 × 874 | `906f6d6f-caae-43c7-a380-0d4eb0f89479` |
-| [iPhone / Minimized sign-in](in-app-browser/02-iphone/iphone-minimized-sign-in.png) | 402 × 874 | `a207601c-fb50-479f-ad54-fe0f3b1bacac` |
+| [iPhone / Message links] (in-app-browser/02-iphone/iphone-message-links.png) | 402 × 874 | `8f71171d-c327-408c-a3a2-1ae108f2c37a` |
+| [iPhone / Minimized runbook] (in-app-browser/02-iphone/iphone-minimized-runbook.png) | 402 × 874 | `8f36e1b0-e658-4a60-a5ec-ee26ba5fb568` |
+| [iPhone / Minimized at rollback procedure] (in-app-browser/02-iphone/iphone-minimized-at-rollback-procedure.png) | 402 × 874 | `265e4a7f-2dee-44d4-a589-a69661edc378` |
+| [iPhone / Minimized pipeline] (in-app-browser/02-iphone/iphone-minimized-pipeline.png) | 402 × 874 | `906f6d6f-caae-43c7-a380-0d4eb0f89479` |
+| [iPhone / Minimized sign-in] (in-app-browser/02-iphone/iphone-minimized-sign-in.png) | 402 × 874 | `a207601c-fb50-479f-ad54-fe0f3b1bacac` |
 | [iPhone / Floating page above keyboard](in-app-browser/02-iphone/iphone-floating-page-above-keyboard.png) | 402 × 874 | `13f6507f-b6b4-4806-a968-db6188cb201d` |
 | [iPhone / First visit · website sign-in](in-app-browser/02-iphone/iphone-first-visit-website-sign-in.png) | 402 × 874 | `95cab8dd-ccd5-4cba-ac34-ac74163bb12a` |
 | [iPhone / Pipeline with sign-in page open](in-app-browser/02-iphone/iphone-pipeline-with-sign-in-page-open.png) | 402 × 874 | `f56344f3-dda6-49f6-aba0-558fa0fce174` |
@@ -583,13 +563,13 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 03 · iPad
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [iPad / Message links](in-app-browser/03-ipad/ipad-message-links.png) | 1194 × 834 | `d9b77c44-7d0e-48d2-af07-39d33f5ceb71` |
-| [iPad / Minimized runbook](in-app-browser/03-ipad/ipad-minimized-runbook.png) | 1194 × 834 | `84d27634-6824-452a-a7f4-10c30c21c265` |
-| [iPad / Minimized at rollback procedure](in-app-browser/03-ipad/ipad-minimized-at-rollback-procedure.png) | 1194 × 834 | `3fdc0687-d553-497a-a99f-99fbba16c1ec` |
-| [iPad / Minimized pipeline](in-app-browser/03-ipad/ipad-minimized-pipeline.png) | 1194 × 834 | `ed1ea076-c5ed-45c2-a5a1-fac3a0b2beab` |
-| [iPad / Minimized sign-in](in-app-browser/03-ipad/ipad-minimized-sign-in.png) | 1194 × 834 | `ff6dc91e-5e35-4dc9-a888-a998275de43c` |
+| [iPad / Message links] (in-app-browser/03-ipad/ipad-message-links.png) | 1194 × 834 | `d9b77c44-7d0e-48d2-af07-39d33f5ceb71` |
+| [iPad / Minimized runbook] (in-app-browser/03-ipad/ipad-minimized-runbook.png) | 1194 × 834 | `84d27634-6824-452a-a7f4-10c30c21c265` |
+| [iPad / Minimized at rollback procedure] (in-app-browser/03-ipad/ipad-minimized-at-rollback-procedure.png) | 1194 × 834 | `3fdc0687-d553-497a-a99f-99fbba16c1ec` |
+| [iPad / Minimized pipeline] (in-app-browser/03-ipad/ipad-minimized-pipeline.png) | 1194 × 834 | `ed1ea076-c5ed-45c2-a5a1-fac3a0b2beab` |
+| [iPad / Minimized sign-in] (in-app-browser/03-ipad/ipad-minimized-sign-in.png) | 1194 × 834 | `ff6dc91e-5e35-4dc9-a888-a998275de43c` |
 | [iPad / Floating page above keyboard](in-app-browser/03-ipad/ipad-floating-page-above-keyboard.png) | 1194 × 834 | `7b624f7b-15fb-4fa3-a203-bc11bbdc89e8` |
 | [iPad / First visit · website sign-in](in-app-browser/03-ipad/ipad-first-visit-website-sign-in.png) | 1194 × 834 | `00f19835-9d5f-4bcb-a903-049b0c002f59` |
 | [iPad / Pipeline with sign-in page open](in-app-browser/03-ipad/ipad-pipeline-with-sign-in-page-open.png) | 1194 × 834 | `e6b4fdb8-e9ca-49bb-a887-5b40fe0c98e4` |
@@ -638,7 +618,7 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 04 · Browser components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Browser / Campus Night / Floating pages · single](in-app-browser/04-browser-components/browser-campus-night-floating-pages-single.png) | 54 × 54 | `ee35b0ed-69f0-43d0-a1f9-dd2141186e3c` |
 | [Browser / Campus Night / Floating pages · multiple](in-app-browser/04-browser-components/browser-campus-night-floating-pages-multiple.png) | 54 × 54 | `fcac958c-bf5f-418f-af48-aac3c83be360` |
@@ -655,7 +635,7 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 00 · Design guide
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
 | [Start here / Native iPhone & iPad](design-system/00-design-guide/start-here-native-iphone-ipad.png) | 1100 × 742 | `30a1d9da-c5fa-4e38-a137-8cca10729d9d` |
 | [Color / Campus Night and Campus](design-system/00-design-guide/color-campus-night-and-campus.png) | 1100 × 742 | `e3e97b58-bb18-48a2-a974-77c4e61a91e4` |
@@ -672,25 +652,25 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 01 · Brand & icons
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [App icon / Campus Night](design-system/01-brand-icons/app-icon-campus-night.png) | 1024 × 1024 | `a7bff140-1eba-4b72-a28e-3a9917d21f82` |
-| [Logo mark / Campus Night](design-system/01-brand-icons/logo-mark-campus-night.png) | 256 × 256 | `4d191976-ecbf-4464-a729-0233e9476eaa` |
-| [Horizontal logo / Campus Night](design-system/01-brand-icons/horizontal-logo-campus-night.png) | 450 × 104 | `1f73b743-c629-4150-a8af-d8ebb4ce13c4` |
-| [App icon / Campus](design-system/01-brand-icons/app-icon-campus.png) | 1024 × 1024 | `3578e0ee-4388-4e9d-a868-e3f057a015d4` |
-| [Logo mark / Campus](design-system/01-brand-icons/logo-mark-campus.png) | 256 × 256 | `17fdfb99-5e1f-4431-a4b7-7eda7820e703` |
-| [Horizontal logo / Campus](design-system/01-brand-icons/horizontal-logo-campus.png) | 450 × 104 | `84c633f6-aaef-40d2-ad4d-224e7c010129` |
+| [App icon / Campus Night] (design-system/01-brand-icons/app-icon-campus-night.png) | 1024 × 1024 | `a7bff140-1eba-4b72-a28e-3a9917d21f82` |
+| [Logo mark / Campus Night] (design-system/01-brand-icons/logo-mark-campus-night.png) | 256 × 256 | `4d191976-ecbf-4464-a729-0233e9476eaa` |
+| [Horizontal logo / Campus Night] (design-system/01-brand-icons/horizontal-logo-campus-night.png) | 450 × 104 | `1f73b743-c629-4150-a8af-d8ebb4ce13c4` |
+| [App icon / Campus] (design-system/01-brand-icons/app-icon-campus.png) | 1024 × 1024 | `3578e0ee-4388-4e9d-a868-e3f057a015d4` |
+| [Logo mark / Campus] (design-system/01-brand-icons/logo-mark-campus.png) | 256 × 256 | `17fdfb99-5e1f-4431-a4b7-7eda7820e703` |
+| [Horizontal logo / Campus] (design-system/01-brand-icons/horizontal-logo-campus.png) | 450 × 104 | `84c633f6-aaef-40d2-ad4d-224e7c010129` |
 | [Identity / optical sizes and symbols](design-system/01-brand-icons/identity-optical-sizes-and-symbols.png) | 1060 × 720 | `4e3332e0-8930-465b-a9a5-e49fb23f942d` |
 
 ### 02 · Components
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG size | Artboard ID |
 | --- | ---: | --- |
-| [Composer / iPhone / Campus Night](design-system/02-components/composer-iphone-campus-night.png) | 382 × 78 | `9adac8f5-1fa2-407a-a4af-fd4c5eb8e599` |
-| [Subagent group / iPhone / Campus Night](design-system/02-components/subagent-group-iphone-campus-night.png) | 370 × 210 | `2926a834-da5a-488f-af53-ee3298c3b29b` |
-| [User input / iPhone / Campus Night](design-system/02-components/user-input-iphone-campus-night.png) | 370 × 58 | `38627c1a-c3ae-4d15-a448-13fc5a8a7d2c` |
-| [Session title / iPhone / Campus Night](design-system/02-components/session-title-iphone-campus-night.png) | 402 × 56 | `2513f1bf-46e8-438a-a9aa-e8617227a874` |
-| [Composer / iPhone / Campus](design-system/02-components/composer-iphone-campus.png) | 382 × 78 | `97117811-2f69-4685-a165-89a411acc22c` |
+| [Composer / iPhone / Campus Night] (design-system/02-components/composer-iphone-campus-night.png) | 382 × 78 | `9adac8f5-1fa2-407a-a4af-fd4c5eb8e599` |
+| [Subagent group / iPhone / Campus Night] (design-system/02-components/subagent-group-iphone-campus-night.png) | 370 × 210 | `2926a834-da5a-488f-af53-ee3298c3b29b` |
+| [User input / iPhone / Campus Night] (design-system/02-components/user-input-iphone-campus-night.png) | 370 × 58 | `38627c1a-c3ae-4d15-a448-13fc5a8a7d2c` |
+| [Session title / iPhone / Campus Night] (design-system/02-components/session-title-iphone-campus-night.png) | 402 × 56 | `2513f1bf-46e8-438a-a9aa-e8617227a874` |
+| [Composer / iPhone / Campus] (design-system/02-components/composer-iphone-campus.png) | 382 × 78 | `97117811-2f69-4685-a165-89a411acc22c` |
 | [Subagent group / iPhone / Campus](design-system/02-components/subagent-group-iphone-campus.png) | 370 × 210 | `bd1dd6ef-8128-471f-a26a-7ab0062b3e68` |
 | [User input / iPhone / Campus](design-system/02-components/user-input-iphone-campus.png) | 370 × 58 | `e4cc6ccd-c307-4b41-a919-989dead6dba5` |
 | [Session title / iPhone / Campus](design-system/02-components/session-title-iphone-campus.png) | 402 × 56 | `7ff5ba57-a0fe-44ff-a9d7-0f4adbec08fa` |
@@ -720,29 +700,29 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 
 ### 06 · Keyboard & focus
 
-| 画板 | PNG 尺寸 | 画板 ID |
+| Artboard | PNG Size | Artboard ID |
 | --- | ---: | --- |
-| [Keyboard / 布局与滚动](design-system/06-keyboard-focus/keyboard.png) | 1280 × 836 | `9768a311-55c8-41a0-a3cd-04082faca0ce` |
-| [iPhone / 键盘收起](design-system/06-keyboard-focus/iphone.png) | 402 × 874 | `ec047a99-ad2e-4a59-aea0-03889a162a90` |
-| [iPad / 键盘收起](design-system/06-keyboard-focus/ipad.png) | 1194 × 834 | `0409bf38-4bbb-4273-a236-1ec77b416669` |
-| [iPhone / 停靠键盘](design-system/06-keyboard-focus/iphone-57e8bb4c-2beb-43f9-a49f-cff4be477629.png) | 402 × 874 | `57e8bb4c-2beb-43f9-a49f-cff4be477629` |
-| [iPad / 停靠键盘](design-system/06-keyboard-focus/ipad-f10abea5-cea8-422f-a103-20a07222e9a1.png) | 1194 × 834 | `f10abea5-cea8-422f-a103-20a07222e9a1` |
-| [iPhone / 多行草稿](design-system/06-keyboard-focus/iphone-9c2c8782-0de2-49dd-a205-07fe21c8257a.png) | 402 × 874 | `9c2c8782-0de2-49dd-a205-07fe21c8257a` |
-| [iPhone / 阅读较早记录](design-system/06-keyboard-focus/iphone-8d262e44-8b52-4bb6-a24f-8343a1888e70.png) | 402 × 874 | `8d262e44-8b52-4bb6-a24f-8343a1888e70` |
-| [iPhone / 斜杠输入](design-system/06-keyboard-focus/iphone-a708b601-59db-4be9-a14a-e4a235164677.png) | 402 × 874 | `a708b601-59db-4be9-a14a-e4a235164677` |
-| [iPhone / 已插入斜杠命令](design-system/06-keyboard-focus/iphone-a6cc4f26-d4f7-47f2-a8aa-b8ebdfc46def.png) | 402 × 874 | `a6cc4f26-d4f7-47f2-a8aa-b8ebdfc46def` |
-| [iPhone / Open session · search](design-system/06-keyboard-focus/iphone-open-session-search.png) | 402 × 874 | `b6bc00e5-2a57-44e3-a113-442596bbbffa` |
-| [iPhone / Answer request · context](design-system/06-keyboard-focus/iphone-answer-request-context.png) | 402 × 874 | `3dc5bac0-abbb-41ce-afe1-3454f2a73703` |
+| [Keyboard / Layout and Scroll](design-system/06-keyboard-focus/keyboard.png) | 1280 × 836 | `9768a311-55c8-41a0-a3cd-04082faca0ce` |
+| [iPhone / Keyboard Dismissed](design-system/06-keyboard-focus/iphone.png) | 402 × 874 | `ec047a99-ad2e-4a59-aea0-03889a162a90` |
+| [iPad / Keyboard Dismissed](design-system/06-keyboard-focus/ipad.png) | 1194 × 834 | `0409bf38-4bbb-4273-a236-1ec77b416669` |
+| [iPhone / Docked Keyboard](design-system/06-keyboard-focus/iphone-57e8bb4c-2beb-43f9-a49f-cff4be477629.png) | 402 × 874 | `57e8bb4c-2beb-43f9-a49f-cff4be477629` |
+| [iPad / Docked Keyboard](design-system/06-keyboard-focus/ipad-f10abea5-cea8-422f-a103-20a07222e9a1.png) | 1194 × 834 | `f10abea5-cea8-422f-a103-20a07222e9a1` |
+| [iPhone / Multi-line Draft](design-system/06-keyboard-focus/iphone-9c2c8782-0de2-49dd-a205-07fe21c8257a.png) | 402 × 874 | `9c2c8782-0de2-49dd-a205-07fe21c8257a` |
+| [iPhone / Read Earlier Records](design-system/06-keyboard-focus/iphone-8d262e44-8b52-4bb6-a24f-8343a1888e70.png) | 402 × 874 | `8d262e44-8b52-4bb6-a24f-8343a1888e70` |
+| [iPhone / Slash Input](design-system/06-keyboard-focus/iphone-a708b601-59db-4be9-a14a-e4a235164677.png) | 402 × 874 | `a708b601-59db-4be9-a14a-e4a235164677` |
+| [iPhone / Inserted Slash Command](design-system/06-keyboard-focus/iphone-a6cc4f26-d4f7-47f2-a8aa-b8ebdfc46def.png) | 402 × 874 | `a6cc4f26-d4f7-47f2-a8aa-b8ebdfc46def` |
+| [iPhone / Open Session · Search](design-system/06-keyboard-focus/iphone-open-session-search.png) | 402 × 874 | `b6bc00e5-2a57-44e3-a113-442596bbbffa` |
+| [iPhone / Answer Request · Context](design-system/06-keyboard-focus/iphone-answer-request-context.png) | 402 × 874 | `3dc5bac0-abbb-41ce-afe1-3454f2a73703` |
 | [iPhone / Terminal · shell input](design-system/06-keyboard-focus/iphone-terminal-shell-input.png) | 402 × 874 | `54fb99f4-c44b-48d9-af35-e97eeae66789` |
-| [iPad / 多行草稿](design-system/06-keyboard-focus/ipad-4da5edb4-bf84-4598-aac4-e7726b322030.png) | 1194 × 834 | `4da5edb4-bf84-4598-aac4-e7726b322030` |
-| [iPad / 浮动键盘](design-system/06-keyboard-focus/ipad-d9d10ef7-22c7-422b-aa44-5d98c7da35a9.png) | 1194 × 834 | `d9d10ef7-22c7-422b-aa44-5d98c7da35a9` |
-| [iPad / 浮动键盘移到输入区](design-system/06-keyboard-focus/ipad-ebcc9bb2-efea-4391-a9da-09094dacd2d1.png) | 1194 × 834 | `ebcc9bb2-efea-4391-a9da-09094dacd2d1` |
-| [iPad / 外接键盘](design-system/06-keyboard-focus/ipad-6eb7f3fe-6bc7-4811-ae4b-d84f079ac0df.png) | 1194 × 834 | `6eb7f3fe-6bc7-4811-ae4b-d84f079ac0df` |
-| [iPad / 斜杠输入](design-system/06-keyboard-focus/ipad-b64ddc16-8f29-4c30-a4eb-3330ff02de25.png) | 1194 × 834 | `b64ddc16-8f29-4c30-a4eb-3330ff02de25` |
-| [iPad / 已插入斜杠命令](design-system/06-keyboard-focus/ipad-efcd7fe6-e54e-472b-a85d-36ea008c6baf.png) | 1194 × 834 | `efcd7fe6-e54e-472b-a85d-36ea008c6baf` |
-| [iPad / Open session · search](design-system/06-keyboard-focus/ipad-open-session-search.png) | 1194 × 834 | `b46cf41d-009a-47b8-aaba-392ae0a0e107` |
-| [iPad / Answer request · context](design-system/06-keyboard-focus/ipad-answer-request-context.png) | 1194 × 834 | `b5e9a207-db8d-4d2c-a418-7a03464d0772` |
-| [iPad / Terminal · shell input](design-system/06-keyboard-focus/ipad-terminal-shell-input.png) | 1194 × 834 | `c29e8c28-1ac5-4e02-af6a-3277168f9045` |
+| [iPad / Multi-line Draft](design-system/06-keyboard-focus/ipad-4da5edb4-bf84-4598-aac4-e7726b322030.png) | 1194 × 834 | `4da5edb4-bf84-4598-aac4-e7726b322030` |
+| [iPad / Floating Keyboard](design-system/06-keyboard-focus/ipad-d9d10ef7-22c7-422b-aa44-5d98c7da35a9.png) | 1194 × 834 | `d9d10ef7-22c7-422b-aa44-5d98c7da35a9` |
+| [iPad / Move Floating Keyboard to Input Area](design-system/06-keyboard-focus/ipad-ebcc9bb2-efea-4391-a9da-09094dacd2d1.png) | 1194 × 834 | `ebcc9bb2-efea-4391-a9da-09094dacd2d1` |
+| [iPad / External Keyboard](design-system/06-keyboard-focus/ipad-6eb7f3fe-6bc7-4811-ae4b-d84f079ac0df.png) | 1194 × 834 | `6eb7f3fe-6bc7-4811-ae4b-d84f079ac0df` |
+| [iPad / Slash input] (design-system/06-keyboard-focus/ipad-b64ddc16-8f29-4c30-a4eb-3330ff02de25.png) | 1194 × 834 | `b64ddc16-8f29-4c30-a4eb-3330ff02de25` |
+| [iPad / Inserted Slash Command] (design-system/06-keyboard-focus/ipad-efcd7fe6-e54e-472b-a85d-36ea008c6baf.png) | 1194 × 834 | `efcd7fe6-e54e-472b-a85d-36ea008c6baf` |
+| [iPad / Open session · search] (design-system/06-keyboard-focus/ipad-open-session-search.png) | 1194 × 834 | `b46cf41d-009a-47b8-aaba-392ae0a0e107` |
+| [iPad / Answer request · context] (design-system/06-keyboard-focus/ipad-answer-request-context.png) | 1194 × 834 | `b5e9a207-db8d-4d2c-a418-7a03464d0772` |
+| [iPad / Terminal · shell input] (design-system/06-keyboard-focus/ipad-terminal-shell-input.png) | 1194 × 834 | `c29e8c28-1ac5-4e02-af6a-3277168f9045` |
 | [iPad / 600 pt window · docked](design-system/06-keyboard-focus/ipad-600-pt-window-docked.png) | 600 × 834 | `eaee257c-c846-44b0-a1ee-3deb4e0d6ebe` |
 | [iPhone / Landscape · limited height](design-system/06-keyboard-focus/iphone-landscape-limited-height.png) | 874 × 402 | `3e7bfd7f-5eeb-44fe-a4bc-87c949682872` |
 | [iPad / Server settings · password](design-system/06-keyboard-focus/ipad-server-settings-password.png) | 1194 × 834 | `9504e62c-7c70-4c7f-a42b-7f4986a0637c` |
@@ -750,11 +730,11 @@ Storage 的三个 Clear、Back to session 和 Delete everything local 按钮已�
 | [Keyboard / iPad · before and after](design-system/06-keyboard-focus/keyboard-ipad-before-and-after.png) | 1450 × 903 | `875d87f8-12f9-47b5-a9db-75e002940c28` |
 | [Keyboard / Forms and actions](design-system/06-keyboard-focus/keyboard-forms-and-actions.png) | 1410 × 904 | `83cd016f-a3dd-4f27-afa3-74c9e37f261a` |
 | [Keyboard / Floating, hardware and narrow windows](design-system/06-keyboard-focus/keyboard-floating-hardware-and-narrow-windows.png) | 1400 × 927 | `22915cc4-f6b0-4a9d-a4b8-0b8c3bca0514` |
-| [iPhone / 收起键盘 · 多行草稿](design-system/06-keyboard-focus/iphone-515a4c70-f90d-40a4-a343-0695319195ce.png) | 402 × 874 | `515a4c70-f90d-40a4-a343-0695319195ce` |
-| [iPhone / 收起键盘 · 未完成的斜杠命令](design-system/06-keyboard-focus/iphone-b16cbf77-1561-4d79-a2da-5db7dcaa454f.png) | 402 × 874 | `b16cbf77-1561-4d79-a2da-5db7dcaa454f` |
-| [iPhone / 收起键盘 · 已插入的命令](design-system/06-keyboard-focus/iphone-4787523e-1cb0-4505-ab90-63b2d6d036a1.png) | 402 × 874 | `4787523e-1cb0-4505-ab90-63b2d6d036a1` |
-| [iPhone / 收起键盘 · 历史阅读位置](design-system/06-keyboard-focus/iphone-dda89b91-1dd8-480e-a7ee-58a19e33f621.png) | 402 × 874 | `dda89b91-1dd8-480e-a7ee-58a19e33f621` |
-| [iPad / 收起键盘 · 多行草稿](design-system/06-keyboard-focus/ipad-da8ed3b3-80aa-483a-af4d-38be4cc6238f.png) | 1194 × 834 | `da8ed3b3-80aa-483a-af4d-38be4cc6238f` |
-| [iPad / 收起键盘 · 未完成的斜杠命令](design-system/06-keyboard-focus/ipad-427d6eff-40e6-4aa2-aec5-b6821d073131.png) | 1194 × 834 | `427d6eff-40e6-4aa2-aec5-b6821d073131` |
-| [iPad / 收起键盘 · 已插入的命令](design-system/06-keyboard-focus/ipad-b1197139-73a3-4471-ade8-f89a149cbf8f.png) | 1194 × 834 | `b1197139-73a3-4471-ade8-f89a149cbf8f` |
-| [Pending requests / Top layout and keyboard](design-system/06-keyboard-focus/pending-requests-top-layout-and-keyboard.png) | 1320 × 884 | `b0cc4d2e-95ac-431e-aff9-a8af6abb3eff` |
+| [iPhone / Hide Keyboard · Multi-line Draft](design-system/06-keyboard-focus/iphone-515a4c70-f90d-40a4-a343-0695319195ce.png) | 402 × 874 | `515a4c70-f90d-40a4-a343-0695319195ce` |
+| [iPhone / Hide Keyboard · Incomplete Slash Command](design-system/06-keyboard-focus/iphone-b16cbf77-1561-4d79-a2da-5db7dcaa454f.png) | 402 × 874 | `b16cbf77-1561-4d79-a2da-5db7dcaa454f` |
+| [iPhone / Hide Keyboard · Inserted Command](design-system/06-keyboard-focus/iphone-4787523e-1cb0-4505-ab90-63b2d6d036a1.png) | 402 × 874 | `4787523e-1cb0-4505-ab90-63b2d6d036a1` |
+| [iPhone / Fold Keyboard · Historical Reading Location] (design-system/06-keyboard-focus/iphone-dda89b91-1dd8-480e-a7ee-58a19e33f621.png) | 402 × 874 | `dda89b91-1dd8-480e-a7ee-58a19e33f621` |
+| [iPad / Fold Keyboard · Multi-line Draft] (design-system/06-keyboard-focus/ipad-da8ed3b3-80aa-483a-af4d-38be4cc6238f.png) | 1194 × 834 | `da8ed3b3-80aa-483a-af4d-38be4cc6238f` |
+| [iPad / Collapse keyboard · Incomplete slash commands] (design-system/06-keyboard-focus/ipad-427d6eff-40e6-4aa2-aec5-b6821d073131.png) | 1194 × 834 | `427d6eff-40e6-4aa2-aec5-b6821d073131` |
+| [iPad / Collapse keyboard · Inserted commands] (design-system/06-keyboard-focus/ipad-b1197139-73a3-4471-ade8-f89a149cbf8f.png) | 1194 × 834 | `b1197139-73a3-4471-ade8-f89a149cbf8f` |
+| [Pending requests / Top layout and keyboard] (design-system/06-keyboard-focus/pending-requests-top-layout-and-keyboard.png) | 1320 × 884 | `b0cc4d2e-95ac-431e-aff9-a8af6abb3eff` |
