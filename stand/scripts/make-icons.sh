@@ -1,17 +1,19 @@
 #!/bin/bash
-# 从 conductor-mark.svg 再生两份图标产物：菜单栏 template 图（MenuBarMark.pdf）
-# 与应用图标（AppIcon.icns）。SVG 是唯一权威源，产物随仓库提交，没有 cairosvg
-# 也能正常构建 .app；改了 SVG 之后才需要跑本脚本。
+# Generate two icon artifacts from conductor-mark.svg: the menu bar template
+# image (MenuBarMark.pdf) and the application icon (AppIcon.icns). The SVG is
+# the source of record. Generated files are committed so the application can be
+# built without cairosvg. Run this script only after changing the SVG.
 #
-# 用法：
-#   stand/scripts/make-icons.sh            # 再生并覆盖提交产物
-#   stand/scripts/make-icons.sh --check    # 再生成到临时目录，与提交产物逐字节比对
+# Usage:
+#   stand/scripts/make-icons.sh            # regenerate and overwrite committed artifacts
+#   stand/scripts/make-icons.sh --check    # regenerate in a temporary directory and compare
 #
-# 依赖：
-#   - cairosvg 用 uv 按需拉取（不进依赖树）：uv run --with cairosvg
-#   - cairosvg 需要系统 cairo 动态库。uv 装的 Python 找库路径时会被环境限制挡住，
-#     脚本里对常见的 homebrew 安装位置（/opt/homebrew、/usr/local）做了兜底加载。
-#   - iconutil 是 macOS 自带，负责 PNG 组包成 icns。
+# Dependencies:
+#   - uv downloads cairosvg when needed without adding it to the project:
+#     uv run --with cairosvg
+#   - cairosvg requires the system cairo library. If the Python environment
+#     cannot find it, this script checks common Homebrew locations.
+#   - macOS provides iconutil, which packages the PNG files into an icns file.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,11 +26,11 @@ CHECK="no"
 [[ "${1:-}" = "--check" ]] && CHECK="yes"
 
 if [[ ! -f "${SVG}" ]]; then
-    echo "错误：找不到权威源 ${SVG}" >&2
+    echo "Error: source SVG not found: ${SVG}" >&2
     exit 1
 fi
 
-# 临时目录按项目规范放 $HOME/.agents/tmp
+# Store temporary files under $HOME/.agents/tmp as required by the project.
 : "${HOME:?HOME must be set}"
 TMP_BASE="${HOME}/.agents/tmp"
 mkdir -p "${TMP_BASE}"
@@ -38,9 +40,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 输出位置：--check 时落到临时目录（后面做比对），否则直接覆盖提交产物。
-# MenuBarMark.pdf 放在 Stand 目标的 Resources 下（SwiftPM 资源必须随目标目录走，
-# 运行时经 Bundle.module 读取）；权威源 SVG 与 AppIcon.icns 放在 stand/Resources/logo/
+# With --check, write outputs to the temporary directory for comparison.
+# Otherwise, overwrite the committed artifacts. MenuBarMark.pdf belongs in the
+# Stand target Resources directory so SwiftPM exposes it through Bundle.module.
+# The source SVG and AppIcon.icns belong in stand/Resources/logo/.
 if [[ "${CHECK}" = "yes" ]]; then
     OUT_PDF="${WORK}/MenuBarMark.pdf"
     OUT_ICONSET="${WORK}/AppIcon.iconset"
@@ -52,19 +55,20 @@ else
 fi
 
 uv run --with cairosvg python - "${SVG}" "${WORK}" "${OUT_PDF}" "${OUT_ICONSET}" <<'PY'
-# 渲染逻辑：两份产物都来自 conductor-mark.svg。
-#   1. MenuBarMark.pdf：纯黑 template 图的矢量导出，根画布单位换成 pt（18pt），
-#      macOS 菜单栏按 18pt 显示。
-#   2. AppIcon.icns：1024 基底 SVG = 暗底圆角矩形（bg-panel #0E140E）+ accent 绿
-#      （#4AFF8A）剪影，剪影内容区约占画布 80%；按 iconset 要求的 10 个尺寸渲染
-#      PNG，剩下的 iconutil 组包。
+# Both outputs are rendered from conductor-mark.svg.
+#   1. MenuBarMark.pdf is a black vector template image with an 18pt root
+#      canvas for the macOS menu bar.
+#   2. AppIcon.icns starts from a 1024px SVG with a dark rounded rectangle
+#      (bg-panel #0E140E) and an accent-green (#4AFF8A) mark occupying about
+#      80% of the canvas. Render the 10 PNG sizes required by iconset, then let
+#      iconutil package them.
 import os
 import sys
 
 svg_path, work, out_pdf, out_iconset = sys.argv[1:5]
 
-# cairosvg 走 cairocffi，uv 装的 Python 默认找不到 homebrew 的 cairo 动态库，
-# 这里对常见安装位置做兜底（先正常导入，失败再补加载）。
+# cairosvg uses cairocffi. Python installed by uv may not find Homebrew's cairo
+# library, so try a normal import first and then check common library paths.
 try:
     import cairosvg
 except OSError:
@@ -90,30 +94,33 @@ except OSError:
 
 svg = open(svg_path, encoding="utf-8").read()
 
-# 内层图形（18 画布与 0.5 居中平移由外层重新给；组的填充/描边属性一并接管，
-# 因为切片会把原组的这些属性留在开标签里）。
-# 结构假设（README 约定「改图形只改这个 SVG」，改的时候必须保持这些结构）：
-#   - 全文件只有一个带 transform 的根 <g>，做的是 translate(0.5 0.5) 居中平移；
-#   - 其余 <g> 只允许作为根 <g> 内部的嵌套组（如透明度 0.12 的两条动线），
-#     其闭合标签必须出现在根的闭合标签之前；
-#   - 切片 = 根 <g> 开标签结束之后、最后一个 </g>（即根的闭合标签）之前的内容。
-# 任何一条不满足都说明 SVG 结构变了，直接断言失败，不猜着切。
-assert svg.count("<g transform") == 1, "conductor-mark.svg 应只有一个 transform 根 <g>"
-assert svg.count('translate(0.5 0.5)') == 1, "根 <g> 的居中平移应只有一处"
+# Extract the inner drawing. The outer SVG supplies the 18-unit canvas and the
+# centered 0.5 translation. It also supplies the group fill and stroke because
+# those attributes remain on the opening tag excluded from this slice.
+# The README requires these structural properties when editing the SVG:
+#   - exactly one root <g> has a transform, translate(0.5 0.5);
+#   - every other <g> is nested inside the root group, and its closing tag
+#     occurs before the root group's closing tag;
+#   - the slice starts after the root group's opening tag and ends before the
+#     final </g>, which closes the root group.
+# Fail directly when the structure changes instead of guessing a new slice.
+assert svg.count("<g transform") == 1, "conductor-mark.svg must contain exactly one transformed root <g>"
+assert svg.count('translate(0.5 0.5)') == 1, "the root <g> must contain exactly one centered translation"
 _open_end = svg.index(">", svg.index("<g transform")) + 1
 _inner_end = svg.rindex("</g>")
-assert _inner_end > _open_end, "根 <g> 缺少闭合标签"
+assert _inner_end > _open_end, "the root <g> is missing its closing tag"
 inner = svg[_open_end:_inner_end]
 GROUP_ATTRS = ' fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"'
 
-# ---- 菜单栏 template PDF：纯黑、根单位 pt ----
+# ---- Menu bar template PDF: black with root units in points ----
 pdf_svg = svg.replace('width="18" height="18"', 'width="18pt" height="18pt"', 1)
 pdf_svg = pdf_svg.replace("currentColor", "#000000")
 cairosvg.svg2pdf(bytestring=pdf_svg.encode(), write_to=out_pdf)
 
-# ---- 应用图标：暗底圆角矩形 + 绿剪影 ----
-# 内容区（不含描边外延）在 17 画布坐标里约 x 5.21~12.56、y 2.11~14.56，
-# 按高 12.45 缩到画布 80%、居中放置。
+# ---- Application icon: green mark on a dark rounded rectangle ----
+# Before stroke extension, the content occupies approximately x 5.21–12.56
+# and y 2.11–14.56 in the 17-unit canvas. Scale its 12.45-unit height to 80%
+# of the output canvas and center it.
 SIZE = 1024
 CONTENT_H = 12.45
 CX, CY = (5.21 + 12.56) / 2, (2.11 + 14.56) / 2
@@ -130,7 +137,7 @@ icon_svg = (
 ).replace("currentColor", "#4AFF8A")
 
 os.makedirs(out_iconset, exist_ok=True)
-# macOS 图标规格：5 档尺寸各 1x / 2x
+# macOS icon specification: five base sizes at 1x and 2x.
 for base in (16, 32, 128, 256, 512):
     for suffix, pixels in (("", base), ("@2x", base * 2)):
         cairosvg.svg2png(
@@ -140,37 +147,38 @@ for base in (16, 32, 128, 256, 512):
             output_height=pixels,
         )
 
-print(f"已生成 {out_pdf} 与 iconset（10 个 PNG）")
+print(f"Generated {out_pdf} and an iconset with 10 PNG files")
 PY
 
-# iconutil 只认 .iconset 目录，输出 icns
+# iconutil accepts an .iconset directory and writes an icns file.
 iconutil -c icns "${OUT_ICONSET}" -o "${OUT_ICNS}"
 
 if [[ "${CHECK}" = "yes" ]]; then
-    echo "==> 比对再生产物与提交产物"
-    # icns 里的 PNG 是确定性的，直接比字节；PDF 里 cairosvg 会嵌入生成时间，
-    # 字节每次不同，改用 sips 渲染成 BMP 后比哈希（渲染结果一致即可）
+    echo "==> Comparing regenerated and committed artifacts"
+    # PNG data in the icns file is deterministic, so compare bytes directly.
+    # cairosvg embeds a generation time in the PDF, so render both PDFs to BMP
+    # with sips and compare hashes instead.
     a="$(shasum -a 256 "${LOGO_DIR}/AppIcon.icns" | awk '{print $1}')"
     b="$(shasum -a 256 "${OUT_ICNS}" | awk '{print $1}')"
     if [[ "${a}" != "${b}" ]]; then
-        echo "不一致：AppIcon.icns" >&2
-        echo "  提交产物：${a}" >&2
-        echo "  再生产物：${b}" >&2
+        echo "Mismatch: AppIcon.icns" >&2
+        echo "  Committed artifact: ${a}" >&2
+        echo "  Regenerated artifact: ${b}" >&2
         exit 1
     fi
-    echo "一致：AppIcon.icns  ${a}"
+    echo "Match: AppIcon.icns  ${a}"
     sips -s format bmp "${STAND_ROOT}/Sources/Stand/Resources/MenuBarMark.pdf" \
         --out "${WORK}/committed.bmp" >/dev/null
     sips -s format bmp "${OUT_PDF}" --out "${WORK}/regenerated.bmp" >/dev/null
     a="$(shasum -a 256 "${WORK}/committed.bmp" | awk '{print $1}')"
     b="$(shasum -a 256 "${WORK}/regenerated.bmp" | awk '{print $1}')"
     if [[ "${a}" != "${b}" ]]; then
-        echo "不一致：MenuBarMark.pdf（渲染结果与提交产物不同）" >&2
+        echo "Mismatch: the rendered MenuBarMark.pdf differs from the committed artifact" >&2
         exit 1
     fi
-    echo "一致：MenuBarMark.pdf（渲染哈希 ${a}）"
-    echo "全部一致：提交产物可由 conductor-mark.svg 再生"
+    echo "Match: MenuBarMark.pdf (rendered hash ${a})"
+    echo "All artifacts match and can be regenerated from conductor-mark.svg"
 else
-    echo "完成：${OUT_PDF}"
-    echo "完成：${OUT_ICNS}"
+    echo "Completed: ${OUT_PDF}"
+    echo "Completed: ${OUT_ICNS}"
 fi
