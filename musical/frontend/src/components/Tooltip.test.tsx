@@ -7,7 +7,7 @@ import { Tooltip } from "./Tooltip";
 
 
 
-describe("documented behavior", () => {
+describe("Tooltip", () => {
   it("hovered delayMs", () => {
     vi.useFakeTimers();
     const { container } = render(

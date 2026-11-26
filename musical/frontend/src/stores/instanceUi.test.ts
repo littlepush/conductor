@@ -26,7 +26,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("documented behavior", () => {
+describe("instanceUiKey", () => {
   it("session instance = serverid/sessionid, empty = blank", () => {
     expect(instanceUiKey("srv_a", "s1")).toBe("srv_a/s1");
     expect(instanceUiKey("srv_a", null)).toBe(BLANK_INSTANCE_KEY);
@@ -101,8 +101,8 @@ describe("save / selectInstanceUi", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("instance UI cleanup", () => {
+  it("removes one instance while preserving the others", () => {
     const { save, clear } = useInstanceUiStore.getState();
     save(KEY_A, { timelineScroll: 300 });
     save(KEY_B, { timelineScroll: 50 });
@@ -127,7 +127,7 @@ describe("documented behavior", () => {
 });
 
 describe("saveScrollThrottled / flushScroll", () => {
-  it("trailing throttle: bay,200ms after write last", () => {
+  it("writes the latest scroll value after a 200ms trailing throttle", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 100);
     expect(useInstanceUiStore.getState().byKey[KEY_A]).toBeUndefined();
@@ -142,7 +142,7 @@ describe("saveScrollThrottled / flushScroll", () => {
     );
   });
 
-  it("handles the documented case", () => {
+  it("keeps the two throttled scroll channels independent", () => {
     vi.useFakeTimers();
     saveScrollThrottled(KEY_A, "timelineScroll", 111);
     saveScrollThrottled(KEY_A, "inspectorScroll", 222);

@@ -16,8 +16,8 @@ const envelope = (providers: MetadataEnvelope["providers"]): MetadataEnvelope =>
   providers,
 });
 
-describe("documented behavior", () => {
-  it("success fog:agent +", () => {
+describe("mapProviderRows", () => {
+  it("maps a successful provider to its agent name, version, and counts", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -52,7 +52,7 @@ describe("documented behavior", () => {
     ]);
   });
 
-  it("inspection batch G17:MODELS column = marsh/ridge (account before model)", () => {
+  it("renders the MODELS column as account before model", () => {
     const rows = mapProviderRows(
       envelope([
         {
@@ -161,8 +161,8 @@ const stats: StatsResponse = {
   ],
 };
 
-describe("documented behavior", () => {
-  it("leaf:token", () => {
+describe("mapStatCards", () => {
+  it("formats token counts and truncates percentage deltas", () => {
     const cards = mapStatCards(stats);
     expect(cards.turns).toEqual({ count: "128", delta: "18" });
     expect(cards.tokens).toEqual({
@@ -178,7 +178,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("mapDailyBars", () => {
   it("height relative window", () => {
     const bars = mapDailyBars(stats.daily_turns);
     expect(bars.map((bar) => bar.heightPct)).toEqual([55, 100, 64]);
@@ -194,7 +194,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("mapShareBars", () => {
   it("(ok / info / warn)", () => {
     const bars = mapShareBars(stats.provider_share);
     expect(bars.map((bar) => bar.colorIndex)).toEqual([0, 1, 2, 0]);
@@ -202,8 +202,8 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("completed use ok snow,failed/error use err remaining dim", () => {
+describe("mapOutcomeSegments", () => {
+  it("maps completed to ok, failures to error, and other outcomes to dim", () => {
     const segments = mapOutcomeSegments([
       { status: "completed", count: 89, pct: 89 },
       { status: "error", count: 3, pct: 3 },
@@ -213,7 +213,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("collectCollectedAt", () => {
   it("provider → collected_at", () => {
     const map = collectCollectedAt([
       { provider: "opencode", ok: true, collected_at: "2026-10-20T16:02:00" },

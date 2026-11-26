@@ -264,7 +264,7 @@ async function main() {
   for (const { key } of INSTANCE_PLAN) {
     await openInstance(key);
   }
-  check("P4-1 8 fog elm river harbor (turn DOM 8 willow violet dune olive )", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
+  check("P4-1 eight instances are mounted with eight turn DOM nodes", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
   await page.screenshot({ path: `${OUT}/p4-w1-eight-instances.png` });
 
 
@@ -278,7 +278,7 @@ async function main() {
   await page.waitForTimeout(300);
   await openInstance("c2");
   await fillVisibleComposer("draft-p4-c2");
-  check("P4-1 before set: mist flint harbor vale interface state cedar leaf stone dawn write", true);
+  check("P4-1 setup writes distinct UI state for each instance", true);
 
 
   const turnsBaseline = new Map(detailFetches);
@@ -290,34 +290,34 @@ async function main() {
   for (const { key } of INSTANCE_PLAN) {
     await openInstance(key);
   }
-  check("P4-1 a1 draft preserve ( fir rain rain lake after )", (await draftOf(sidOf.a1)) === "draft-p4-a1", `draft=${await draftOf(sidOf.a1)}`);
-  check("P4-1 a2 sage mist gold sun preserve (FILES)", (await instanceUiOf(uiKey("a2")))?.inspectorTab === "files");
-  check("P4-1 b1 orchid hill oak pine preserve (instanceUi collapsed=true)", (await instanceUiOf(uiKey("b1")))?.inspectorCollapsed === true);
+  check("P4-1 a1 preserves its draft after switching", (await draftOf(sidOf.a1)) === "draft-p4-a1", `draft=${await draftOf(sidOf.a1)}`);
+  check("P4-1 a2 preserves the FILES tab", (await instanceUiOf(uiKey("a2")))?.inspectorTab === "files");
+  check("P4-1 b1 preserves inspectorCollapsed=true", (await instanceUiOf(uiKey("b1")))?.inspectorCollapsed === true);
   await openInstance("b1");
-  check("P4-1 b1 orchid hill oak pine preserve ( gold pine ash glade )", await panelCollapsed());
+  check("P4-1 b1 restores the collapsed panel layout", await panelCollapsed());
   check("P4-1 c2 draft preserve", (await draftOf(sidOf.c2)) === "draft-p4-c2");
   let refetch = 0;
   for (const [sid, count] of detailFetches) {
     refetch += count - (turnsBaseline.get(sid) || 0);
   }
-  check("P4-1 fog hill hazel iris without full turns reload", refetch === 0, `turns+${refetch}`);
+  check("P4-1 switching instances does not refetch all turns", refetch === 0, `turns+${refetch}`);
 
 
 
 
   await openInstance("e1");
   await page.waitForTimeout(1200);
-  check("P4-2 hill spring rose sun 9 willow violet dune olive: leaf thorn orchid brook 8(turn DOM 8 willow violet dune olive )", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
-  check("P4-2 field teal cloud spring a1 draft preserve (LRU leaf brook bay dune )", (await draftOf(sidOf.a1)) === "draft-p4-a1");
-  check("P4-2 thorn frost fog fern state unaffected (c2 draft )", (await draftOf(sidOf.c2)) === "draft-p4-c2");
-  check("P4-2 thorn frost fog fern state unaffected (a2 tab FILES)", (await instanceUiOf(uiKey("a2")))?.inspectorTab === "files");
-  check("P4-2 number 9 sage meadow sage linden after snow ocean linden brook e1", (await currentHash()).includes(sidOf.e1), await currentHash());
+  check("P4-2 opening a ninth instance leaves eight turn DOM nodes", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
+  check("P4-2 a1 draft survives while another instance is evicted", (await draftOf(sidOf.a1)) === "draft-p4-a1");
+  check("P4-2 unrelated c2 draft state is unchanged", (await draftOf(sidOf.c2)) === "draft-p4-c2");
+  check("P4-2 unrelated a2 FILES tab state is unchanged", (await instanceUiOf(uiKey("a2")))?.inspectorTab === "files");
+  check("P4-2 the route remains on newly opened e1", (await currentHash()).includes(sidOf.e1), await currentHash());
   await page.screenshot({ path: `${OUT}/p4-w2-evict.png` });
 
 
   await page.getByRole("button", { name: "Toggle terminal panel" }).click();
   await page.waitForSelector('[data-server-id="srv_local"] .xterm:visible', { timeout: 30_000 });
-  check("P4-3 open panel: current server (A) dune field thorn olive", true);
+  check("P4-3 opening the panel creates a terminal for current server A", true);
 
   const termStore = () =>
     page.evaluate(() => {
@@ -366,7 +366,7 @@ async function main() {
 
   await runInTerminal(serverIds.a, "echo P4AMARKER_$$", "P4AMARKER_");
   const pidA = await pidFromMarker(serverIds.a, "P4AMARKER_");
-  check("P4-3 A field rain rose stone (pid glade oak ocean sun )", pidA !== null && pidAlive(pidA), `pid=${pidA}`);
+  check("P4-3 A marker process is running", pidA !== null && pidAlive(pidA), `pid=${pidA}`);
 
   await openInstance("b1");
   await page.waitForSelector(`[data-server-id="${serverIds.b}"] .xterm:visible`, { timeout: 30_000 });
@@ -380,12 +380,12 @@ async function main() {
 
   const store3 = await termStore();
   check(
-    "P4-3 heartbeat table = [A, B, C](3 fern mist marsh sun )",
+    "P4-3 the keep-alive table contains A, B, and C",
     JSON.stringify(store3.sessions) === JSON.stringify([serverIds.a, serverIds.b, serverIds.c]),
     JSON.stringify(store3.sessions),
   );
   check(
-    "P4-3 panel blue fir willow ash current server (C)",
+    "P4-3 the panel header follows current server C",
     (await page.locator("[data-layout='terminal-dock']").innerText()).toLowerCase().includes("p4c"),
   );
 
@@ -396,23 +396,23 @@ async function main() {
   await page.waitForSelector(`[data-server-id="${serverIds.d}"] .xterm:visible`, { timeout: 30_000 });
   const storeAfterD = await termStore();
   check(
-    "P4-3 coral pine hill oak D: linden hill moss ash 3( linden gold vale pond B hazel wind harbor shore )",
+    "P4-3 visiting D keeps three entries and evicts least-recently-used B",
     storeAfterD.sessions.length === 3 && !storeAfterD.sessions.includes(serverIds.b),
     JSON.stringify(storeAfterD.sessions),
   );
   const paneBGone = await page.evaluate((id) => document.querySelector(`[data-server-id="${id}"]`) === null, serverIds.b);
   check("P4-3 B terminal instance was removed", paneBGone);
   await page.waitForTimeout(1500);
-  check("P4-3 B of PTY reed wood ridge ocean (ps not found )", pidB !== null && !pidAlive(pidB), `pid=${pidB}`);
-  check("P4-3 A / C of PTY unaffected (pid cloud orchid shore hazel )", pidAlive(pidA) && pidAlive(pidC), `A=${pidA} C=${pidC}`);
+  check("P4-3 B's PTY process is reclaimed", pidB !== null && !pidAlive(pidB), `pid=${pidB}`);
+  check("P4-3 A and C PTY processes remain alive", pidAlive(pidA) && pidAlive(pidC), `A=${pidA} C=${pidC}`);
 
 
   await openInstance("c2");
   await openInstance("a3");
   await openInstance("e1");
-  check("P4-3 wave moss violet fog:A / C of PTY marsh frost grove wave", pidAlive(pidA) && pidAlive(pidC));
+  check("P4-3 switching within the keep-alive table preserves A and C PTYs", pidAlive(pidA) && pidAlive(pidC));
   const storeFinal = await termStore();
-  check("P4-3 ash dune forest cedar 3 item ( marsh gold thorn willow server reuse, moss vale linden ash new create )", storeFinal.sessions.length === 3, JSON.stringify(storeFinal.sessions));
+  check("P4-3 the keep-alive table remains at three entries", storeFinal.sessions.length === 3, JSON.stringify(storeFinal.sessions));
   await page.screenshot({ path: `${OUT}/p4-w3-terminal-combo.png` });
 
 
@@ -460,42 +460,42 @@ async function main() {
   await openInstance("a2");
   await injectFileToolCall(serverIds.a, sidOf.a2, 999001);
   await openDrawerViaFileLink();
-  check("P4-4 cloud grove orchid pond file link: drawer open ( real fs iris ocean moon ridge path )", true);
+  check("P4-4 clicking a file link opens the drawer through the real filesystem path", true);
   await page.screenshot({ path: `${OUT}/p4-w4-drawer.png` });
 
 
   await openInstance("b1");
-  check("P4-4 switch to b1: oak harbor pond field", await drawerOpen());
+  check("P4-4 switching to b1 leaves the drawer open", await drawerOpen());
   await openInstance("c1");
-  check("P4-4 switch to c1: oak harbor pond field", await drawerOpen());
+  check("P4-4 switching to c1 leaves the drawer open", await drawerOpen());
 
 
 
 
   for (const key of ["a3", "b2", "c2", "d1", "e1"]) {
     await openInstance(key);
-    check(`P4-4 switch to ${key}: oak harbor pond field`, await drawerOpen());
+    check(`P4-4 switching to ${key} leaves the drawer open`, await drawerOpen());
   }
-  check("P4-4 before set: reed thorn gold rain a2 of file (a2 hill flint ocean pond )", await drawerOpen());
+  check("P4-4 setup: the drawer still shows a2's file before a2 is evicted", await drawerOpen());
   await openInstance("x1");
   await page.waitForTimeout(1200);
-  check("P4-4 LRU ridge rose marsh wood a2: river birch fir fog close", !(await drawerOpen()));
-  check("P4-4 LRU evict after plum forest snow hill 8", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
+  check("P4-4 evicting owner instance a2 closes the drawer", !(await drawerOpen()));
+  check("P4-4 the instance count remains limited to eight after eviction", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
 
 
   await openInstance("b1");
   await injectFileToolCall(serverIds.b, sidOf.b1, 999002);
   await openDrawerViaFileLink();
-  check("P4-4 b1 river birch fir fog open", await drawerOpen());
+  check("P4-4 the b1 drawer is open", await drawerOpen());
   await page.evaluate((id) => window.__conductor.stores.servers.getState().removeServer(id), serverIds.b);
   await page.waitForTimeout(1200);
-  check("P4-4 delete server B: river birch fir fog close ( brook wind shore sun )", !(await drawerOpen()));
-  check("P4-4 delete server B: current sand sun birch shore b1", !(await currentHash()).includes(sidOf.b1), await currentHash());
+  check("P4-4 deleting server B closes the drawer owned by b1", !(await drawerOpen()));
+  check("P4-4 deleting server B navigates away from b1", !(await currentHash()).includes(sidOf.b1), await currentHash());
   await page.screenshot({ path: `${OUT}/p4-w4b-server-removal-drawer.png` });
 
 
   check(
-    "P4-6 offline before full console without bay linden fern grove ( contain display:none during ResizeObserver/fit)",
+    "P4-6 the console has no unexpected errors before disconnect, including ResizeObserver and fit while hidden",
     consoleErrors.length === 0,
     consoleErrors.join(" | ").slice(0, 300),
   );
@@ -518,21 +518,21 @@ async function main() {
       );
       return root ? root.children.length : -1;
     });
-  check("P4-5 before set:d1 of when sky birch brook spring (1 turn)", (await timelineTurns(dKey)) === 1);
+  check("P4-5 setup: d1 has one stored turn", (await timelineTurns(dKey)) === 1);
 
 
 
   await openInstance("e1");
   await runInTerminal(serverIds.a, "echo P4A2MARKER_$$", "P4A2MARKER_");
   const pidA2 = await pidFromMarker(serverIds.a, "P4A2MARKER_");
-  check("P4-5 before set:A terminal new lake spring cliff moss (pid glade oak ocean sun )", pidA2 !== null && pidAlive(pidA2), `pid=${pidA2}`);
+  check("P4-5 setup: A starts a fresh terminal marker process", pidA2 !== null && pidAlive(pidA2), `pid=${pidA2}`);
 
   await stopPodium("d");
   await invalidateHealth(serverIds.d);
   await page.waitForTimeout(2500);
-  check("P4-5 terminate D after:d1 pine snow linden jade when blue blue blue moon preserve ( pine iris marsh rain,G11)", (await timelineTurns(dKey)) === 1, `turns=${await timelineTurns(dKey)}`);
-  check("P4-5 terminate D after: frost ridge sky marsh c1 of when wave fog dawn rain", (await timelineTurns(c1Key)) === 1);
-  check("P4-5 terminate D after:A terminal PTY unaffected ( terminate D before new thorn elm birch ocean )", pidAlive(pidA2), `A=${pidAlive(pidA2)}`);
+  check("P4-5 stopping D preserves d1 timeline data", (await timelineTurns(dKey)) === 1, `turns=${await timelineTurns(dKey)}`);
+  check("P4-5 stopping D does not affect c1 timeline data", (await timelineTurns(c1Key)) === 1);
+  check("P4-5 stopping D does not affect A's terminal PTY", pidAlive(pidA2), `A=${pidAlive(pidA2)}`);
 
 
 
@@ -540,7 +540,7 @@ async function main() {
 
   const instancesAfterKill = await pageRootChildCount();
   check(
-    "P4-5 terminate D after: fog wood willow dawn (1 empty frost mist rain moss + 6 instance )",
+    "P4-5 stopping D leaves all other instance containers mounted",
     instancesAfterKill === 7,
     `pageRootChildren=${instancesAfterKill}`,
   );
@@ -557,17 +557,17 @@ async function main() {
     const text = visible.map((el) => el.innerText).join("\n");
     return text.split(marker).length - 1;
   }, MARKERS.d1);
-  check("P4-5 restore online:d1 automatic resubscribe and fetch missing data ( when brook violet glade frost )", markerCount >= 1, `markerCount=${markerCount}`);
-  check("P4-5 restore thorn wave field glade: message text without cliff gold brook orchid ( marsh grove marsh rose )", markerCount === 1);
+  check("P4-5 restoring D automatically resubscribes d1 and fetches missing data", markerCount >= 1, `markerCount=${markerCount}`);
+  check("P4-5 restored message text is not duplicated", markerCount === 1);
 
-  check("P4-5 restore online: hazel iris linden fir when rain gold brook wave DOM orchid brook linden reed (turn DOM 6 willow violet dune olive )", (await turnNodeCount()) === 6, `turnNodes=${await turnNodeCount()}`);
+  check("P4-5 restoring D restores timeline DOM for all six instances", (await turnNodeCount()) === 6, `turnNodes=${await turnNodeCount()}`);
   await page.screenshot({ path: `${OUT}/p4-w6-recovered.png` });
 
   await browser.close();
 
   const failed = results.filter((r) => r.startsWith("FAIL")).length;
-  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve\noffline after new forest frost harbor birch ( environment expected, pine bay gold coral failure ):${consoleErrors.length - errorsBeforeOffline} item\n`);
-  console.log(`\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve`);
+  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nwalkthrough assertions: ${results.length - failed}/${results.length} passed\nconsole entries added after disconnect (expected from the environment and not failures): ${consoleErrors.length - errorsBeforeOffline}\n`);
+  console.log(`\nwalkthrough assertions: ${results.length - failed}/${results.length} passed`);
 
 
   for (let i = 0; i < PODIUMS.length; i += 1) {

@@ -36,7 +36,7 @@ beforeEach(() => {
   useServersStore.setState({ servers: [], activeServerId: null });
 });
 
-describe("documented behavior", () => {
+describe("global inspector collapse preference", () => {
   it("default expand: render complete panel", () => {
     const { container } = renderSlot();
     expect(container.querySelector('[data-layout="inspector"]')).not.toBeNull();

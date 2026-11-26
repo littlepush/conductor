@@ -44,7 +44,7 @@ function modelEntry(id: string, name: string): MetadataModelEntry {
 }
 
 describe("modelOptions step level model under option", () => {
-  it("lake:label model model hint", () => {
+  it("uses model labels and hints for model options", () => {
     const metadata = envelopeWith([
       modelEntry("account:plan-a/glm-5.3", "GLM 5.3"),
       modelEntry("account:plan-b/glm-5.3", "GLM 5.3"),
@@ -76,7 +76,7 @@ describe("modelOptions step level model under option", () => {
 });
 
 describe("providerOptions step provider under option (Issue #207, and input)", () => {
-  it("handles the documented case", () => {
+  it("keeps failed provider entries visible but disabled", () => {
     const metadata = envelopeWith([], [], []);
     metadata.providers[0]!.ok = false;
     metadata.providers.push({

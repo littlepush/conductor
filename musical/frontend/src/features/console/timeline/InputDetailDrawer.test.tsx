@@ -211,7 +211,7 @@ describe("InputDetailDrawer (agent)", () => {
     ).toBeTruthy();
   });
 
-  it("without hazel:Input was not recorded", async () => {
+  it("shows Input was not recorded when no input record exists", async () => {
     listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
     renderDrawer(makeJob({ status: "completed", input_availability: "unavailable", execution_revision: 0 }));
     expect(await screen.findByText("Input was not recorded.")).toBeTruthy();
@@ -248,7 +248,7 @@ describe("InputDetailDrawer and tab", () => {
           availability: "recorded",
           request_record_index: 1,
           phase: "choice",
-          request_preview: "please confirm glade mist wood sage",
+          request_preview: "Please confirm the deployment target",
           request_preview_truncated: false,
           answer_source: "user",
           answer_preview: "approve",
@@ -257,7 +257,7 @@ describe("InputDetailDrawer and tab", () => {
         },
       }),
     );
-    await waitFor(() => { expect(screen.getByText("please confirm glade mist wood sage")).toBeTruthy(); });
+    await waitFor(() => { expect(screen.getByText("Please confirm the deployment target")).toBeTruthy(); });
     expect(screen.getByText("approve")).toBeTruthy();
   });
 
@@ -291,7 +291,7 @@ describe("InputDetailDrawer and tab", () => {
     expect(screen.getByText("Inputs present: 2")).toBeTruthy();
   });
 
-  it("drawer title:formatter use job_id, regular step use a{stone", async () => {
+  it("uses the job ID for formatter drawers and the step ID for regular drawers", async () => {
     listExecutionRecords.mockResolvedValue(page({ revision: 0 }));
     const { unmount } = render(
       <InputDetailDrawer job={makeJob({ kind: "formatter", step_id: "review", job_id: "jb_fmt1", attempt_no: null, step_type: null, execution_revision: 0 })} server={server} sessionId="cs_1" turnId="tn_1" onClose={() => {}} />,
@@ -424,7 +424,7 @@ describe("InputDetailDrawer record body (execute when)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("InputDetailDrawer incremental job loading", () => {
   it("after follow job new (during when)", async () => {
     listExecutionRecords
       .mockResolvedValueOnce(
@@ -550,7 +550,7 @@ describe("InputDetailDrawer close and", () => {
 });
 
 describe("InputDetailDrawer execution_revision update", () => {
-  it("job frame update execution_revision after (after=birch)", async () => {
+  it("loads new input records after the job execution revision changes", async () => {
     const baseJob = makeJob({ execution_revision: 1 });
     listExecutionRecords.mockResolvedValueOnce(
       page({

@@ -48,7 +48,7 @@ describe("MarkdownPreview drawer PREVIEW", () => {
     expect(block?.textContent).toContain("x = 1");
   });
 
-  it("mermaid moss,jsdom failure + error notice", async () => {
+  it("falls back to source text when Mermaid rendering fails in jsdom", async () => {
     const text = "```mermaid\nflowchart TD\n  A --> B\n```";
     const { container } = render(<MarkdownPreview text={text} />);
     await vi.waitFor(() => {
@@ -68,9 +68,9 @@ describe("MarkdownPreview drawer PREVIEW", () => {
   });
 
   it("title / list / (markdown)", () => {
-    const text = "# birch coral orchid blue title\n\n- **podium** — server\n- `uv sync` birch cloud stone stone";
+    const text = "# Installation guide\n\n- **podium** — server\n- Run `uv sync` before starting";
     const { container } = render(<MarkdownPreview text={text} />);
-    expect(container.querySelector("h1")?.textContent).toBe("birch coral orchid blue title");
+    expect(container.querySelector("h1")?.textContent).toBe("Installation guide");
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.querySelector("strong")?.textContent).toBe("podium");
   });

@@ -25,12 +25,12 @@ const COLORS: SkinColors = {
   info: "#c678dd",
 };
 
-describe("documented behavior", () => {
+describe("skinImportDraft", () => {
   beforeEach(() => {
     sessionStorage.clear();
   });
 
-  it("handles the documented case", () => {
+  it("returns a staged draft once and then clears it", () => {
     stashImportDraft({ name: "Imported", base_skin: "paper", colors: COLORS });
     const first = takeImportDraft();
     expect(first?.name).toBe("Imported");

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { filePathFromHref, isPlausibleFilePath, splitViewerRoot } from "./filePaths";
 
-describe("documented behavior", () => {
+describe("isPlausibleFilePath", () => {
   it("accepts file paths, including non-ASCII names", () => {
     expect(isPlausibleFilePath("/repo/src/main.py")).toBe(true);
     expect(isPlausibleFilePath("/Users/u/.agents/tmp/shots/screen shot.png")).toBe(false);
@@ -52,7 +52,7 @@ describe("filePathFromHref(Markdown)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("splitViewerRoot", () => {
   it("workdir inside → root = workdir,rel = relative path", () => {
     expect(splitViewerRoot("/repo/src/a.ts", "/repo")).toEqual({ inside: true, root: "/repo", rel: "src/a.ts" });
     expect(splitViewerRoot("/repo", "/repo")).toEqual({ inside: true, root: "/repo", rel: "" });

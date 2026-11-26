@@ -46,16 +46,16 @@ function bandRuns(y0, y1, x0, x1, bg, tol, mergeGap) {
   return merged;
 }
 
-console.log("== S3.1 design PNG dawn harbor leaf ocean ( logic px)==");
-console.log("card1 plum moss sky leaf+blue glade oak coral y118-165:", JSON.stringify(bandRuns(118, 165, 540, 1080, PANEL, 55, 10)));
-console.log("  → cedar orchid olive plum ( rain meadow plum vale and spring hill sage meadow x):570.5 / 677 / 745.5 / 820.5 / 900.5");
-console.log("pine rain moss pine rain maple ridge flint y276-298:", JSON.stringify(bandRuns(276, 298, 540, 1080, PANEL, 55, 10)));
-console.log("  → mist ridge moon linden:570.5 / 640 / 708.5 / 783.5 / 864.5(VERSION jade field mist wind 69.5, wood maple wind dune 37)");
-console.log("card1 right edge baton brook forest marsh linden y125-150:", JSON.stringify(bandRuns(125, 150, 1150, 1412, PANEL, 55, 10)));
-console.log("  → baton ink 1252-1313; cloud shore glade bay ink 1332.5 / 1356.5 / 1382-1393(pitch≈25, leaf flint thorn ash 1392)");
-console.log("pine rain moss pine right edge y288-316:", JSON.stringify(bandRuns(288, 316, 1150, 1412, PANEL, 55, 6)));
-console.log("  → offline ink 1165.5-1312.5; shore vale river forest ( text→orchid vale cliff dune ≈20)");
-console.log("turn dune moon ridge sun1 text with y386-400:", JSON.stringify(bandRuns(386, 400, 260, 1240, INSET, 55, 6)));
-console.log("  → shore ridge maple vale 265.5,chip box 275.5-316.5, title 326.5 start ( bay blue sky rose 10)");
-console.log("cliff wind maple river/url( card2)y205-240:", JSON.stringify(bandRuns(205, 222, 280, 580, PANEL, 55, 8)), JSON.stringify(bandRuns(224, 240, 280, 580, PANEL, 55, 8)));
-console.log("  → name ink 290-337,url ink 290-427( gold gold ridge gold 3)");
+console.log("== S3.1 design PNG geometry anchors (logical px) ==");
+console.log("card 1 metric labels and values, y118-165:", JSON.stringify(bandRuns(118, 165, 540, 1080, PANEL, 55, 10)));
+console.log("  → column anchors shared by labels and values: 570.5 / 677 / 745.5 / 820.5 / 900.5");
+console.log("offline card metric band, y276-298:", JSON.stringify(bandRuns(276, 298, 540, 1080, PANEL, 55, 10)));
+console.log("  → offline-card column anchors: 570.5 / 640 / 708.5 / 783.5 / 864.5 (VERSION width 69.5; group shifted left 37)");
+console.log("card 1 right-edge baton band, y125-150:", JSON.stringify(bandRuns(125, 150, 1150, 1412, PANEL, 55, 10)));
+console.log("  → baton ink 1252-1313; icon ink 1332.5 / 1356.5 / 1382-1393 (pitch≈25; right edge 1392)");
+console.log("offline card right edge, y288-316:", JSON.stringify(bandRuns(288, 316, 1150, 1412, PANEL, 55, 6)));
+console.log("  → offline ink 1165.5-1312.5; same icon positions, with about 20px from text to icons");
+console.log("turn row 1 text band, y386-400:", JSON.stringify(bandRuns(386, 400, 260, 1240, INSET, 55, 6)));
+console.log("  → row edge 265.5, chip box 275.5-316.5, title begins at 326.5 (10px gap)");
+console.log("name and URL on card 2, y205-240:", JSON.stringify(bandRuns(205, 222, 280, 580, PANEL, 55, 8)), JSON.stringify(bandRuns(224, 240, 280, 580, PANEL, 55, 8)));
+console.log("  → name ink 290-337, URL ink 290-427 (3px line gap)");

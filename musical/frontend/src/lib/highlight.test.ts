@@ -6,8 +6,8 @@ import hljs from "highlight.js/lib/core";
 
 import { highlightCode, languageForFile } from "./highlight";
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("languageForFile", () => {
+  it("maps allowlisted extensions to registered languages", () => {
     expect(languageForFile("providers.ts")).toBe("typescript");
     expect(languageForFile("core.py")).toBe("python");
     expect(languageForFile("data.JSON".toLowerCase())).toBe("json");
@@ -29,7 +29,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("highlightCode", () => {
   it("token HTML(keyword/string variable)", () => {
     const html = highlightCode('import { x } from "mod"', "typescript");
     expect(html).toContain("hljs-keyword");
@@ -54,8 +54,8 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("same shore+code only highlight.js, after during cache", () => {
+describe("highlightCode cache", () => {
+  it("runs highlight.js once for the same language and code, then uses the cache", () => {
     const spy = vi.spyOn(hljs, "highlight");
     try {
       const code = "const cacheProbe = 1;";

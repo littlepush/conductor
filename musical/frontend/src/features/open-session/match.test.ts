@@ -11,13 +11,13 @@ const RECENTS: RecentWorkdir[] = [
   { serverId: "srv_local", workdir: "~/work/release", usedAt: "2026-10-24T18:22:00.000Z" },
 ];
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("filterRecents", () => {
+  it("matches case-insensitive substrings", () => {
     expect(filterRecents(RECENTS, "~/proj")).toHaveLength(2);
     expect(filterRecents(RECENTS, "~/PROJ")).toHaveLength(2);
   });
 
-  it("handles the documented case", () => {
+  it("returns a single matching entry", () => {
     const result = filterRecents(RECENTS, "baton");
     expect(result).toHaveLength(1);
     expect(result[0].serverId).toBe("srv_devbox");
@@ -44,7 +44,7 @@ describe("BROWSE fallback", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("completionNote", () => {
   it("server directory description (inspection batch G8)", () => {
     expect(completionNote(2, true)).toBe(
       "candidates = server directories (dirs only) · local recents pinned on top",
@@ -68,7 +68,7 @@ describe("parentDirectoryOf / lastSegmentOf", () => {
     expect(parentDirectoryOf("proj")).toBeNull();
   });
 
-  it("path file leaf:/ho → parent directory /, before ho", () => {
+  it("splits a partial root-level file path into its parent directory and prefix", () => {
     expect(parentDirectoryOf("/ho")).toBe("/");
     expect(lastSegmentOf("/ho")).toBe("ho");
     expect(parentDirectoryOf("/home")).toBe("/");
@@ -84,7 +84,7 @@ describe("parentDirectoryOf / lastSegmentOf", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("joinDirPath", () => {
   it("root directory", () => {
     expect(joinDirPath("/", "home")).toBe("/home");
     expect(joinDirPath("/", "usr")).toBe("/usr");

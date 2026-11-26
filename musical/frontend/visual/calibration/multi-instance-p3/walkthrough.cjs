@@ -131,7 +131,7 @@ async function main() {
 
   const sessionOf = {};
   for (const { key, port, name } of PODIUMS) {
-    sessionOf[key] = await createSession(port, `p3 ${name ?? "LOCAL"} blue hill violet iris session`);
+    sessionOf[key] = await createSession(port, `p3 ${name ?? "LOCAL"} walkthrough session`);
   }
 
   const browser = await chromium.launch();
@@ -241,17 +241,17 @@ async function main() {
 
   await page.getByRole("button", { name: "Toggle terminal panel" }).click();
   await page.waitForSelector('[data-server-id="srv_local"] .xterm:visible', { timeout: 30_000 });
-  check("P3-1 open panel: current server (LOCAL) dune field thorn olive", true);
+  check("P3-1 opening the panel creates a terminal for the current LOCAL server", true);
 
   await runInTerminal("srv_local", "echo P3AMARKER_$$", "P3AMARKER_");
   const pidA = await pidFromMarker("srv_local", "P3AMARKER_");
-  check("P3-1 thorn river wood brook shell pid", pidA !== null && pidAlive(pidA), `pid=${pidA}`);
+  check("P3-1 the marker shell process is running", pidA !== null && pidAlive(pidA), `pid=${pidA}`);
 
   await gotoHash(sessionUrl("b"));
   await page.waitForSelector(`[data-server-id="${serverIds.b}"] .xterm:visible`, { timeout: 30_000 });
-  check("P3-1 switch to B session:B gold pond snow wind ( new PTY)", true);
+  check("P3-1 switching to a B session creates a terminal for B", true);
   check(
-    "P3-1 panel blue fir willow ash current server (B)",
+    "P3-1 the panel header follows the current server B",
     (await page.locator("[data-layout='terminal-dock']").innerText()).toLowerCase().includes("p3b"),
   );
 
@@ -259,7 +259,7 @@ async function main() {
     const pane = document.querySelector(`[data-server-id="${id}"]`);
     return pane !== null && pane.offsetHeight === 0;
   }, "srv_local");
-  check("P3-1 A gold reed meadow rain keep mount hide (display:none)", paneAHidden);
+  check("P3-1 A remains mounted but hidden with display:none", paneAHidden);
   const storeMid = await termStore();
   check(
     "P3-1 heartbeat table = [LOCAL, B]",
@@ -273,15 +273,15 @@ async function main() {
   await gotoHash(sessionUrl("a"));
   await page.waitForSelector('[data-server-id="srv_local"] .xterm:visible', { timeout: 30_000 });
 
-  check("P3-1 switch back A: moon moon sand blue content preserve (P3AMARKER hill moss glade pine )", (await paneText("srv_local")).includes("P3AMARKER_"));
+  check("P3-1 switching back to A preserves its marker output", (await paneText("srv_local")).includes("P3AMARKER_"));
 
   await runInTerminal("srv_local", "echo P3AALIVE_$$", "P3AALIVE_");
   const pidAAgain = await pidFromMarker("srv_local", "P3AALIVE_");
-  check("P3-1 switch back A:PTY blue grove ridge snow (shell pid unchanged )", pidAAgain !== null && pidAAgain === pidA, `${pidA} vs ${pidAAgain}`);
+  check("P3-1 switching back to A preserves its PTY process", pidAAgain !== null && pidAAgain === pidA, `${pidA} vs ${pidAAgain}`);
 
   const boxAfterShow = await visibleScreenBox();
   check(
-    "P3-5 switch back after vale spring coral maple (xterm-screen with ocean dune iris sand )",
+    "P3-5 switching back refits the xterm screen without horizontal overflow",
     boxAfterShow !== null && boxAfterShow.width > 100 && boxAfterShow.height > 50,
     JSON.stringify(boxAfterShow),
   );
@@ -302,15 +302,15 @@ async function main() {
   const storeAfter4 = await termStore();
   const expectOrder = ["srv_local", serverIds.c, serverIds.d];
   check(
-    "P3-2 river glade olive hazel ensure: rose blue coral oak 3( linden gold vale pond B flint olive gold coral )",
+    "P3-2 the keep-alive limit stays at three and evicts least-recently-used B",
     JSON.stringify(storeAfter4.sessions) === JSON.stringify(expectOrder),
     JSON.stringify(storeAfter4.sessions),
   );
   const paneBGone = await page.evaluate((id) => document.querySelector(`[data-server-id="${id}"]`) === null, serverIds.b);
   check("P3-2 B terminal instance was removed", paneBGone);
   await page.waitForTimeout(1500);
-  check("P3-2 B of server olive thorn forest birch (ps not found pid)", pidB !== null && !pidAlive(pidB), `pid=${pidB}`);
-  check("P3-2 grove moss elm fern (A/C/D of pid cloud orchid shore hazel )", pidAlive(pidA) && pidAlive(pidC) && pidAlive(pidD));
+  check("P3-2 B's server PTY process is reclaimed", pidB !== null && !pidAlive(pidB), `pid=${pidB}`);
+  check("P3-2 A, C, and D PTY processes remain alive", pidAlive(pidA) && pidAlive(pidC) && pidAlive(pidD));
   await page.screenshot({ path: `${OUT}/p3-w2-evict.png` });
 
 
@@ -323,7 +323,7 @@ async function main() {
   );
   await page.waitForTimeout(1500);
   check(
-    "P3-3 pond fir fir flint (A/C/D)",
+    "P3-3 keep-alive entries remain A, C, and D",
     !pidAlive(pidA) && !pidAlive(pidC) && !pidAlive(pidD),
     `A=${pidA} C=${pidC} D=${pidD}`,
   );
@@ -332,13 +332,13 @@ async function main() {
   await page.waitForSelector(`[data-server-id="${serverIds.d}"] .xterm:visible`, { timeout: 30_000 });
   const storeReopened = await termStore();
   check(
-    "P3-3 jade orchid maple wave panel: only for current server (D) new fern grove pine field",
+    "P3-3 reopening the panel creates only the current server D terminal",
     JSON.stringify(storeReopened.sessions) === JSON.stringify([serverIds.d]),
     JSON.stringify(storeReopened.sessions),
   );
   await runInTerminal(serverIds.d, "echo P3DREOPEN_$$", "P3DREOPEN_");
   const pidDReopen = await pidFromMarker(serverIds.d, "P3DREOPEN_");
-  check("P3-3 stone ridge shore reed new PTY(pid and disconnect before different )", pidDReopen !== null && pidDReopen !== pidD, `${pidD} -> ${pidDReopen}`);
+  check("P3-3 reopening creates a new PTY with a different process ID", pidDReopen !== null && pidDReopen !== pidD, `${pidD} -> ${pidDReopen}`);
 
 
   await page.reload();
@@ -347,15 +347,15 @@ async function main() {
   await page.locator('textarea[aria-label="Message"]:visible').waitFor();
   await page.waitForTimeout(1000);
   const dockAfterReload = await page.evaluate(() => document.querySelector('[data-layout="terminal-dock"]') !== null);
-  check("P3-4 fir rose lake reed new after panel default collapse ( terminal panel not in DOM)", !dockAfterReload);
+  check("P3-4 the terminal panel is collapsed after reload and absent from the DOM", !dockAfterReload);
   const storeAfterReload = await termStore();
-  check("P3-4 fir rose lake reed new after pond brook pond blue state gold pond hazel blue (open=false)", storeAfterReload.open === false);
+  check("P3-4 reload resets the global panel state to open=false", storeAfterReload.open === false);
   const panelsRow = await page.evaluate(() => {
     const raw = JSON.parse(localStorage.getItem("conductor.panels") || "null");
     return raw?.items?.find((item) => item.serverId === "srv_local") ?? null;
   });
   check(
-    "P3-4 conductor.panels bay hill wind rain terminalOpen( maple leaf willow sage )",
+    "P3-4 conductor.panels no longer stores legacy terminalOpen",
     panelsRow === null || !("terminalOpen" in panelsRow),
     JSON.stringify(panelsRow),
   );
@@ -370,18 +370,18 @@ async function main() {
   await page.waitForTimeout(1200);
   const storeAfterRemoval = await termStore();
   check(
-    "P3-6 delete server: moss frost olive spring server terminal",
+    "P3-6 deleting a server removes its terminal entry",
     !storeAfterRemoval.sessions.includes(serverIds.d),
     JSON.stringify(storeAfterRemoval.sessions),
   );
   const paneDGone = await page.evaluate((id) => document.querySelector(`[data-server-id="${id}"]`) === null, serverIds.d);
-  check("P3-6 delete server: harbor rose moss flint", paneDGone);
+  check("P3-6 deleting a server removes its terminal pane", paneDGone);
   await page.waitForTimeout(1200);
-  check("P3-6 delete server:PTY grove fog olive frost (ps not found pid)", pidDRem !== null && !pidAlive(pidDRem), `pid=${pidDRem}`);
+  check("P3-6 deleting a server reclaims its PTY process", pidDRem !== null && !pidAlive(pidDRem), `pid=${pidDRem}`);
 
   const storeAfterRemoval2 = await termStore();
   check(
-    "P3-6 delete after current server fall back, forest iris olive spring",
+    "P3-6 deleting the active server selects a remaining server",
     storeAfterRemoval2.sessions.includes("srv_local"),
     JSON.stringify(storeAfterRemoval2.sessions),
   );
@@ -394,7 +394,7 @@ async function main() {
     () => window.location.hash.includes("/session/") && window.location.hash.includes("server=srv_local"),
     { timeout: 10_000 },
   );
-  check("P3-7 without cedar frost frost moss:URL teal lake fern pine ?server=srv_local(replace)", true, await currentHash());
+  check("P3-7 a session URL without server is replaced with ?server=srv_local", true, await currentHash());
   await page.waitForFunction(
     () => [...document.querySelectorAll("[data-turn-id]")].some((el) => el.offsetHeight > 0),
     { timeout: 30_000 },
@@ -413,19 +413,19 @@ async function main() {
   await page.getByRole("button", { name: "Collapse panel" }).click();
   await page.waitForSelector('[data-layout="inspector-strip"]');
   const railStatBefore = await railTurnCount();
-  check("P3-7 before set: frost moon orchid cedar session render", railStatBefore !== null, `turns=${railStatBefore}`);
+  check("P3-7 setup renders the requested session", railStatBefore !== null, `turns=${railStatBefore}`);
 
   await page.getByRole("button", { name: /SERVER/ }).click();
   await page.getByRole("button", { name: /^p3b$/ }).click();
   await page.waitForTimeout(800);
   check(
-    "P3-7 chip switch server:URL linden fog river birch ( sand grove leaf sand srv_local)",
+    "P3-7 switching the server chip updates the URL to srv_local",
     (await currentHash()).includes("server=srv_local"),
     await currentHash(),
   );
   const railStatAfter = await railTurnCount();
   check(
-    "P3-7 chip switch server: river orchid oak orchid ( wave hill pine elm during the session )",
+    "P3-7 switching the server chip changes the displayed instance",
     railStatAfter !== null && railStatBefore !== null && railStatAfter === railStatBefore,
     `before=${railStatBefore} after=${railStatAfter}`,
   );
@@ -437,7 +437,7 @@ async function main() {
 
 
   check(
-    "P3-5 full console without bay linden fern grove ( contain display:none during ResizeObserver/fit)",
+    "P3-5 the complete walkthrough has no console errors, including ResizeObserver and fit while hidden",
     consoleErrors.length === 0,
     consoleErrors.join(" | ").slice(0, 300),
   );
@@ -445,8 +445,8 @@ async function main() {
   await browser.close();
 
   const failed = results.filter((r) => r.startsWith("FAIL")).length;
-  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve\n`);
-  console.log(`\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve`);
+  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nwalkthrough assertions: ${results.length - failed}/${results.length} passed\n`);
+  console.log(`\nwalkthrough assertions: ${results.length - failed}/${results.length} passed`);
 
 
 

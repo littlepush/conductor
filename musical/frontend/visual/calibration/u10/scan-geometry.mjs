@@ -89,12 +89,12 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
   const side = dividerRows(png, 4, 524, 80, 140, C.borderSubtle);
   const sess = dividerRows(png, 532, 2288, 80, 140, C.borderSubtle);
   const insp = dividerRows(png, 2292, 2876, 80, 140, C.borderSubtle);
-  console.log("reed river sand iris rows:", side.map(L).join(","));
-  console.log("session maple grove ridge blue rows:", sess.map(L).join(","));
-  console.log("panel fog thorn lake leaf rows:", insp.map(L).join(","));
+  console.log("sidebar header rules:", side.map(L).join(","));
+  console.log("session header rules:", sess.map(L).join(","));
+  console.log("panel tab-row rules:", insp.map(L).join(","));
 
   const logo = inkBBox(png, 0, 500, 0, 94, C.bgPanel);
-  console.log("willow snow teal ash Logo ink:", box(logo));
+  console.log("top-bar logo bounds:", box(logo));
 
   const badgeRows = colorRows(png, 2200, 2700, 0, 94, C.accentSoft, 40);
   if (badgeRows.length) {
@@ -102,7 +102,7 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
   }
 
   const iconInk = inkBBox(png, 2680, 2880, 0, 94, C.bgPanel);
-  console.log("brook meadow pond sky:", box(iconInk));
+  console.log("icon-group bounds:", box(iconInk));
 
   const badgeText = colorRows(png, 2200, 2700, 0, 94, C.accent, 6);
   if (badgeText.length) console.log("badge accent ink rows:", L(badgeText[0].y), "..", L(badgeText[badgeText.length - 1].y));
@@ -113,14 +113,14 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
   const png = load("S2.4-console-draft.png");
   console.log("== S2.4 ==");
   const underline = colorRows(png, 2292, 2600, 170, 200, C.accent, 8);
-  if (underline.length) console.log("TURN tab under moon forest meadow coral rows:", L(underline[0].y), "..", L(underline[underline.length - 1].y), "maxW=", L(Math.max(...underline.map(r => r.count))));
+  if (underline.length) console.log("TURN tab underline rows:", L(underline[0].y), "..", L(underline[underline.length - 1].y), "maxW=", L(Math.max(...underline.map(r => r.count))));
   const tabText = colorRows(png, 2292, 2600, 110, 160, C.textPrimary, 3);
   const tabTextDim = colorRows(png, 2292, 2600, 110, 160, C.textDim, 3);
   if (tabText.length) console.log("tab active ink rows:", L(tabText[0].y), "..", L(tabText[tabText.length - 1].y));
   if (tabTextDim.length) console.log("tab inactive ink rows:", L(tabTextDim[0].y), "..", L(tabTextDim[tabTextDim.length - 1].y));
 
   const chipBox = inkBBox(png, 2292, 2600, 110, 180, C.bgBase);
-  console.log("DRAFT wind maple hill coral:", box(chipBox));
+  console.log("DRAFT status-chip bounds:", box(chipBox));
 }
 
 
@@ -130,9 +130,9 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
   const rail = dividerRows(png, 4, 100, 60, 130, C.borderSubtle);
   const sess = dividerRows(png, 112, 2288, 60, 130, C.borderSubtle);
   const insp = dividerRows(png, 2292, 2876, 60, 130, C.borderSubtle);
-  console.log("sky lake blue bay rows:", rail.map(L).join(","));
-  console.log("session maple grove ridge blue rows:", sess.map(L).join(","));
-  console.log("panel rain cedar field thorn rows:", insp.map(L).join(","));
+  console.log("collapsed-rail header rules:", rail.map(L).join(","));
+  console.log("session header rules:", sess.map(L).join(","));
+  console.log("panel edge rules:", insp.map(L).join(","));
 }
 
 
@@ -140,9 +140,9 @@ const box = (b) => (b ? `x ${L(b.minX)}..${L(b.maxX)}  y ${L(b.minY)}..${L(b.max
   const png = load("S3-settings.png");
   console.log("== S3 ==");
   const logo = inkBBox(png, 0, 800, 0, 100, C.bgPanel);
-  console.log("willow snow teal ash Logo ink:", box(logo));
+  console.log("top-bar logo bounds:", box(logo));
   const xInk = inkBBox(png, 2780, 2880, 0, 100, C.bgPanel);
   console.log("× button ink:", box(xInk));
   const crumb = inkBBox(png, 480, 900, 0, 100, C.bgPanel);
-  console.log("marsh willow reed elm:", box(crumb));
+  console.log("breadcrumb bounds:", box(crumb));
 }

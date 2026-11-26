@@ -190,7 +190,7 @@ async function main() {
   }
 
   await page.waitForTimeout(1000);
-  await measure("empty forest olive reed wood (0 instance )");
+  await measure("empty baseline (0 instances)");
 
   await openInstance("a1");
   await measure("1 instance");
@@ -216,25 +216,25 @@ async function main() {
     const state = window.__conductor.stores.terminalSessions.getState();
     return { open: state.open, sessions: [...state.sessions] };
   });
-  await measure("8 instance + 3 terminal ( sun hazel jade bay )");
+  await measure("8 instances + 3 terminals (final state)");
 
   await browser.close();
 
   const finalRow = rows[rows.length - 1];
   const pass = finalRow.mb <= 150;
   const lines = [];
-  lines.push("forest gold hazel dawn 4 river flint violet linden (JSHeapUsedSize,CDP HeapProfiler.collectGarbage after get 3 times during rose maple spring vale )");
-  lines.push(`ridge rose violet iris:${new Date().toISOString().slice(0, 10)}bay rain pine lake:${process.platform}pond flint frost flintChromium:${browserVersion}`);
+  lines.push("Each state records four JSHeapUsedSize samples after three CDP HeapProfiler.collectGarbage calls.");
+  lines.push(`measurement date: ${new Date().toISOString().slice(0, 10)}; platform: ${process.platform}; Chromium: ${browserVersion}`);
   lines.push("");
-  lines.push("mode | brook sand pond rain ( during rose maple spring vale ) | meadow sand spring ash | 3 jade pond gold cloud (MB)");
+  lines.push("state | median after garbage collection | peak | three-sample average (MB)");
   lines.push("--- | --- | --- | ---");
   for (let i = 0; i < rows.length; i += 1) {
     const delta = i === 0 ? "—" : `+${(rows[i].mb - rows[i - 1].mb).toFixed(1)} MB`;
     lines.push(`${rows[i].label} | ${rows[i].mb.toFixed(1)} MB | ${delta} | ${rows[i].samples.join(" / ")}`);
   }
   lines.push("");
-  lines.push(`harbor blue fog sky:open=${termState.open},sessions=[${termState.sessions.join(", ")}]( expected 3 item )`);
-  lines.push(`approve line ( plan §11 grove flint jade bay 11 item ):8 instance + 3 terminal ≤ 150 MB —— ${pass ? "PASS" : "FAIL"}( mist olive orchid wave ${finalRow.mb.toFixed(1)} MB)`);
+  lines.push(`terminal state: open=${termState.open}, sessions=[${termState.sessions.join(", ")}] (expected 3 entries)`);
+  lines.push(`acceptance limit (plan §11, item 11): 8 instances + 3 terminals ≤ 150 MB — ${pass ? "PASS" : "FAIL"} (measured ${finalRow.mb.toFixed(1)} MB)`);
   fs.writeFileSync(path.join(OUT, "memory-results.txt"), `${lines.join("\n")}\n`);
 
   try {

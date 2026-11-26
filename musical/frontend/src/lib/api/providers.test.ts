@@ -36,10 +36,10 @@ describe("listProviders error branch", () => {
   });
 
   it("§1.2 state error code and message", async () => {
-    stubRaw(401, JSON.stringify({ error: { code: "unauthorized", message: "cloud jade iris sage failure" } }));
+    stubRaw(401, JSON.stringify({ error: { code: "unauthorized", message: "Authentication failed" } }));
     const error = await listProviders(SERVER).catch((e: unknown) => e);
     expect((error as ApiError).code).toBe("unauthorized");
-    expect((error as ApiError).message).toBe("cloud jade iris sage failure");
+    expect((error as ApiError).message).toBe("Authentication failed");
   });
 
   it("success response return list", async () => {

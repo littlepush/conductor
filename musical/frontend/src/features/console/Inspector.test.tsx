@@ -186,7 +186,7 @@ describe("turn (Issue #136)", () => {
         started_at: "2026-11-11T13:33:52Z",
         finished_at: "2026-11-11T13:35:19Z",
         duration_ms: null,
-        prompt_summary: "wood ocean fog oliveloop snow cedar linden oak",
+        prompt_summary: "Review the retry loop and update the tests",
       }),
     );
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [entry], []);
@@ -206,7 +206,7 @@ describe("turn (Issue #136)", () => {
     expect(item.textContent).toContain("01:27");
   });
 
-  it("incomplete hill:duration and (show –)", () => {
+  it("shows the same fixed duration in an expanded incomplete turn", () => {
     seedKilledTurn();
     const { container } = renderAccordion();
     const detail = container.querySelector('[class*="turnDetail"]') as HTMLElement;
@@ -248,7 +248,7 @@ vi.mock("../../stores/fileViewer", async (importOriginal) => {
   };
 });
 
-describe("documented behavior", () => {
+describe("FilesList paths outside the workdir", () => {
   it("directory open;workdir", () => {
     const tool: ToolCall = {
       turn_id: "tn_a",
@@ -302,7 +302,7 @@ describe("documented behavior", () => {
 });
 
 describe("ARTIFACTS (Issue #236)", () => {
-  it("title sun:CSS after", () => {
+  it("keeps long titles inside the available width", () => {
     const longName = "human_review_design.step_response";
     const a = makeEntry(makeTurn({ turn_id: "tn_a", created_at: "2026-11-07T10:00:00" }), [
       makeJob({ job_id: "jb_a", turn_id: "tn_a" }),

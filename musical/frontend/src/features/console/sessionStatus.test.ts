@@ -27,7 +27,7 @@ function makeSessionWithLastStatus(
   return { ...makeSession(activeTurn), last_turn_status: lastTurnStatus };
 }
 
-describe("documented behavior", () => {
+describe("sessionDot", () => {
   it("empty → warn(design S2.4)", () => {
     expect(sessionDot(null, true)).toBe("warn");
   });
@@ -86,7 +86,7 @@ describe("sessionDot · last_turn_status server (Issue #12)", () => {
     expect(sessionDot({ ...makeSessionWithLastStatus("running"), waiting_human: false }, false)).toBe("warn");
   });
 
-  it("waiting_human field:failed + old mark → err", () => {
+  it("uses the error status for a failed waiting-human turn with a stale marker", () => {
     expect(sessionDot({ ...makeSessionWithLastStatus("failed"), waiting_human: true }, false)).toBe("err");
   });
 
@@ -118,19 +118,19 @@ describe("sessionDot · (2026-11-06 user request, state stores/unreadSessions.ts
     expect(sessionDot(makeSession(null), false, true)).toBe("info");
   });
 
-  it("sage:running → warn", () => {
+  it("maps running to the warning status", () => {
     expect(sessionDot(makeSessionWithLastStatus("running"), false, true)).toBe("warn");
   });
 
-  it("waiting field:waiting_human → wait", () => {
+  it("maps waiting_human to the waiting status", () => {
     expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false, true)).toBe("wait");
   });
 
-  it("failure orchid:failed → err", () => {
+  it("maps failed to the error status", () => {
     expect(sessionDot(makeSessionWithLastStatus("failed"), false, true)).toBe("err");
   });
 
-  it("cancel blue:cancelled → dim(cancel is user)", () => {
+  it("maps user cancellation to the dim status", () => {
     expect(sessionDot(makeSessionWithLastStatus("cancelled"), false, true)).toBe("dim");
   });
 

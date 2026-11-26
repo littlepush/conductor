@@ -41,10 +41,10 @@ fs.mkdirSync(OUT, { recursive: true });
         mid: probe ? probe.className.toString().slice(0, 40) : null,
       };
     });
-    check("#33 NEW SESSION with border-bottom moss ocean teal river", m.nsBorderBottom === "1px solid", m.nsBorderBottom);
+    check("#33 NEW SESSION has a solid bottom border", m.nsBorderBottom === "1px solid", m.nsBorderBottom);
     check("#33 .groups without border-top", m.gBorderTop.startsWith("0"), m.gBorderTop);
     check("#33 .groups without margin-top", m.gMarginTop === "0px", m.gMarginTop);
-    check("#33 NEW SESSION and fern ash cloud moss without 1px dawn plum harbor rose", Math.abs(m.gap) <= 1, `gap=${m.gap}`);
+    check("#33 there is no 1px gap between NEW SESSION and the group tree", Math.abs(m.gap) <= 1, `gap=${m.gap}`);
     await page.screenshot({ path: `${OUT}/33-single-line.png`, clip: { x: 0, y: 130, width: 380, height: 120 } });
     await page.close();
   }
@@ -66,8 +66,8 @@ fs.mkdirSync(OUT, { recursive: true });
       };
     });
 
-    check("#34 hover coral pine dune oak accent-soft", m.bg === "rgb(22, 48, 31)", m.bg);
-    check("#34 hover sky shore dune maple inset 2px 0 0 accent", /inset/.test(m.shadow) && /2px/.test(m.shadow) && m.shadow.includes("rgb(74, 255, 138)"), m.shadow);
+    check("#34 hover uses the accent-soft background", m.bg === "rgb(22, 48, 31)", m.bg);
+    check("#34 hover uses a 2px inset accent line", /inset/.test(m.shadow) && /2px/.test(m.shadow) && m.shadow.includes("rgb(74, 255, 138)"), m.shadow);
     check("#34 hover without corner radius", m.radius === "0px", m.radius);
     await page.screenshot({ path: `${OUT}/34-group-head-hover.png`, clip: { x: 0, y: 190, width: 380, height: 60 } });
     await page.close();
@@ -96,8 +96,8 @@ fs.mkdirSync(OUT, { recursive: true });
         overflowY: taCs.overflowY,
       };
     });
-    check("#35 meadow wave sand ocean input ridge dawn wood flint 50", Math.abs(single.rowH - 50) < 1, `rowH=${single.rowH}`);
-    check("#35 meadow wave sand ocean SEND jade dune glade olive during ( deviation≤2px)", Math.abs(single.rowCenter - single.actionsCenter) <= 2, JSON.stringify(single));
+    check("#35 a single-line input row is 50px high", Math.abs(single.rowH - 50) < 1, `rowH=${single.rowH}`);
+    check("#35 SEND is vertically centered in a single-line input within 2px", Math.abs(single.rowCenter - single.actionsCenter) <= 2, JSON.stringify(single));
 
 
     await page.evaluate(() => {
@@ -125,11 +125,11 @@ fs.mkdirSync(OUT, { recursive: true });
       };
     });
 
-    check("#35 input snow pine glade shore 5 dune moon ridge sun (≤110px)", multi.taClientH <= 110, `clientH=${multi.taClientH}`);
-    check("#35 8 dune moon ridge sun content appear scroll", multi.taScrollH > multi.taClientH, `scrollH=${multi.taScrollH}`);
+    check("#35 the input is limited to five lines and 110px", multi.taClientH <= 110, `clientH=${multi.taClientH}`);
+    check("#35 eight lines of content make the input scroll", multi.taScrollH > multi.taClientH, `scrollH=${multi.taScrollH}`);
 
-    check("#35 SEND iris bay dawn cloud input vale spring rain gold (≤2px)", Math.abs(multi.rowBottom - 6 - multi.actionsBottom) <= 2, JSON.stringify(multi));
-    check("#35 SEND ash pine leaf coral (±2px)", Math.abs(multi.actionsRight + 8 - multi.rowRight) <= 2, `right=${multi.actionsRight}/${multi.rowRight}`);
+    check("#35 SEND aligns with the lower edge of the input within 2px", Math.abs(multi.rowBottom - 6 - multi.actionsBottom) <= 2, JSON.stringify(multi));
+    check("#35 SEND is right-aligned within 2px", Math.abs(multi.actionsRight + 8 - multi.rowRight) <= 2, `right=${multi.actionsRight}/${multi.rowRight}`);
     await page.screenshot({ path: `${OUT}/35-multiline-capped.png`, clip: { x: 400, y: 600, width: 640, height: 300 } });
     await page.close();
   }
@@ -163,11 +163,11 @@ fs.mkdirSync(OUT, { recursive: true });
     const before = await measure();
     await page.waitForTimeout(1500);
     const after = await measure();
-    check("#31 xterm fir jade brook moon JetBrains Mono", after.fontFamily.includes("JetBrains Mono"), after.fontFamily.slice(0, 60));
-    check("#31 ash gold iris sky (document.fonts.check)", after.jbReady === true);
-    check("#31 marsh brook fog forest = JetBrains Mono 7.8px( sun rain sun hill 32 willow violet dune olive W)", after.charW && Math.abs(after.charW - 7.8) < 0.2, `charW=${after.charW}`);
-    check("#32 gold gold ridge gold cell = 20px", after.heights.every((h) => Math.abs(h - 20) < 0.6), JSON.stringify(after.heights));
-    check("#32 grove thorn wave pine 11(230 ÷ 20)", after.rowCount === 11, `rows=${after.rowCount}`);
+    check("#31 xterm uses JetBrains Mono", after.fontFamily.includes("JetBrains Mono"), after.fontFamily.slice(0, 60));
+    check("#31 the font is ready according to document.fonts.check", after.jbReady === true);
+    check("#31 a JetBrains Mono character is about 7.8px wide", after.charW && Math.abs(after.charW - 7.8) < 0.2, `charW=${after.charW}`);
+    check("#32 each terminal cell is 20px high", after.heights.every((h) => Math.abs(h - 20) < 0.6), JSON.stringify(after.heights));
+    check("#32 a 230px terminal displays 11 rows", after.rowCount === 11, `rows=${after.rowCount}`);
 
 
 
@@ -202,9 +202,9 @@ fs.mkdirSync(OUT, { recursive: true });
         screenInside: sr.bottom <= contentBottom + 0.5 && sr.right <= contentRight + 0.5,
       };
     });
-    check("#32 marker dune moon ridge sun complete wood dune wood cliff ( river thorn stone dawn )", last.markerVisible === true, JSON.stringify(last));
-    check("#32 plum pine wind dawn xterm content box ( orchid shore oak field )", last.screenInside === true, JSON.stringify(last));
-    check("#32 pine ash moss sun 11 dune moon ridge sun × 20 = 220 ≤ content box 230", last.total === 11 && Math.abs(last.screenH - 220) < 1, JSON.stringify(last));
+    check("#32 the marker row is fully visible without clipping", last.markerVisible === true, JSON.stringify(last));
+    check("#32 the terminal screen stays inside the content box on both axes", last.screenInside === true, JSON.stringify(last));
+    check("#32 11 visible rows at 20px fit inside the 230px content box", last.total === 11 && Math.abs(last.screenH - 220) < 1, JSON.stringify(last));
     await page.screenshot({ path: `${OUT}/31-32-terminal-font-rows.png`, fullPage: false });
     await page.close();
   }

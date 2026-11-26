@@ -98,7 +98,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("documented behavior", () => {
+describe("buildWsUrl", () => {
   it("TOKEN type composition?token=(URL encode)", () => {
     const url = buildWsUrl(
       { baseUrl: "http://127.0.0.1:4099", auth: { type: "token", token: "tk 123&x" } },
@@ -107,7 +107,7 @@ describe("documented behavior", () => {
     expect(url).toBe("ws://127.0.0.1:4099/ws/client?token=tk%20123%26x");
   });
 
-  it("NONE linden;https → wss", () => {
+  it("uses ws for HTTP servers and wss for HTTPS servers without authentication", () => {
     expect(buildWsUrl({ baseUrl: "http://h:1", auth: { type: "none" } }, "/ws/client")).toBe("ws://h:1/ws/client");
     expect(buildWsUrl({ baseUrl: "https://h:1", auth: { type: "none" } }, "/ws/client")).toBe("wss://h:1/ws/client");
   });
@@ -141,7 +141,7 @@ describe("subscribeSession select", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("WebSocket connection behavior", () => {
   it("loads every event page for a long running turn", async () => {
     const eventCursors: number[] = [];
     vi.stubGlobal(
@@ -248,7 +248,7 @@ describe("documented behavior", () => {
 
     ws.receive({ frame: "session_title", session_id: "cs_x", title: "fix login timeout when", source: "generated" });
     ws.receive({ frame: "session_title", session_id: "cs_x", title: "fix login timeout when", source: "generated" });
-    ws.receive({ frame: "session_title", session_id: "cs_other", title: "oak field teal grove session", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_other", title: "Other session", source: "generated" });
     const titles = received.filter((frame) => frame.frame === "session_title");
     expect(titles).toHaveLength(2);
     expect(titles[0]).toEqual({
@@ -766,7 +766,7 @@ describe("(2026-11-03 user panel lose)", () => {
   });
 });
 
-describe("server (api.md §7 session list cloud,2026-11-08)", () => {
+describe("server-level session list synchronization", () => {
   function parseSent(ws: FakeWebSocket): unknown[] {
     return ws.sent.map((data) => JSON.parse(data) as unknown);
   }

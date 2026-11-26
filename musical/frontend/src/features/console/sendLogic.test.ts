@@ -81,7 +81,7 @@ describe("shouldClearDraftEntirely / isBlankDraftVisible(Issue #48 blank draft)"
   });
 });
 
-describe("documented behavior", () => {
+describe("buildTurnParams", () => {
   it("text + attachment → resource_link before, text after", () => {
     const draft = makeDraft({
       text: "  hello  ",
@@ -153,7 +153,7 @@ describe("buildAgentOptions(G5 deduplicate)", () => {
     expect(options).toEqual([{ value: "auto", label: "Auto" }]);
   });
 
-  it("primary sage=auto() when auto", () => {
+  it("uses auto as the primary selection when automatic selection is active", () => {
     const options = buildAgentOptions([makeAgent({ id: "a_1", name: "AUTO" })]);
     expect(options).toEqual([{ value: "a_1", label: "AUTO" }]);
   });
@@ -178,7 +178,7 @@ describe("agentSelectValue(G5 empty state show B)", () => {
     expect(agentSelectValue(entries, null)).toBe("auto");
   });
 
-  it("empty state + bay=auto()→ id", () => {
+  it("resolves an empty state with auto selection to the provider ID", () => {
     expect(agentSelectValue([makeAgent({ id: "a_1", name: "AUTO" })], null)).toBe("a_1");
   });
 
@@ -199,13 +199,13 @@ describe("agentSelectValue(G5 empty state show B)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("ensurePastedFileName", () => {
   it("with file unchanged return", () => {
     const named = new File(["x"], "shot.png", { type: "image/png" });
     expect(ensurePastedFileName(named, 0)).toBe(named);
   });
 
-  it("without MIME pasted-<index>.<maple sun>", () => {
+  it("assigns a generated name and mapped extension when a pasted file has no name", () => {
     const unnamed = new File(["x"], "", { type: "image/png" });
     const renamed = ensurePastedFileName(unnamed, 0);
     expect(renamed.name).toBe("pasted-1.png");
@@ -220,7 +220,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("findOversizedFiles", () => {
   it("50 MiB of file", () => {
     const ok = new File(["x"], "ok.txt");
     Object.defineProperty(ok, "size", { value: 1024 });
@@ -237,7 +237,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("sendButtonState", () => {
   it("without in progress: without input disable, with input SEND", () => {
     expect(sendButtonState(false, false)).toBe("disabled");
     expect(sendButtonState(false, true)).toBe("send");
@@ -249,7 +249,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("inputMaxHeight", () => {
   it("limit = 5 × line-height + above under", () => {
     expect(MAX_INPUT_LINES).toBe(5);
     expect(inputMaxHeight(19.5, 12)).toBe(109.5);
@@ -260,7 +260,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("inputMinHeight", () => {
   it("default = 3 × line-height + above under (2026-11-03 user decision: default)", () => {
     expect(MIN_INPUT_LINES).toBe(3);
     expect(inputMinHeight(19.5, 12)).toBe(70.5);
@@ -271,7 +271,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("selectDisabled(TEMPLATE grove,2026-11-04 user approved design)", () => {
+describe("selectDisabled template selection rules", () => {
   it("TEMPLATE = none():PROVIDER optional, provider", () => {
     const noProvider = makeDraft();
     expect(selectDisabled("provider", noProvider)).toBe(false);
@@ -336,7 +336,7 @@ describe("sanitizeLastSelected(server select with check,api.md §4.7)", () => {
     });
   });
 
-  it("template sand:template clear null, preserve", () => {
+  it("clearing the template preserves the remaining selections", () => {
     const result = sanitizeLastSelected(makeMemory(), [makeProvider()], []);
     expect(result.template).toBeNull();
     expect(result.provider).toBe("opencode");
@@ -344,7 +344,7 @@ describe("sanitizeLastSelected(server select with check,api.md §4.7)", () => {
     expect(result.model).toBe("opencode/k2");
   });
 
-  it("provider sand:provider and null,template preserve", () => {
+  it("clearing the provider resets dependent selections and preserves the template", () => {
     const result = sanitizeLastSelected(
       makeMemory(),
       [makeProvider({ provider: "kimi" })],

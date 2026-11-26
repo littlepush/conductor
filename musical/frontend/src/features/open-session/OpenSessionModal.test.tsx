@@ -165,7 +165,7 @@ describe("S1 OPEN HISTORY entry point", () => {
     expect(screen.getByText(/of 7 sessions/)).not.toBeNull();
   });
 
-  it("and open linden:q server", async () => {
+  it("opens the selected session on its server", async () => {
     useOpenedSessionsStore.setState({
       items: [{ serverId: SERVER.id, sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
     });

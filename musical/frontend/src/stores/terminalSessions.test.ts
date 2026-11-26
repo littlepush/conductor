@@ -17,7 +17,7 @@ describe("terminalSessions store()", () => {
     useTerminalSessionsStore.setState({ open: false, sessions: [], activeId: null, counters: {} });
   });
 
-  it("handles the documented case", () => {
+  it("starts collapsed with no active terminals", () => {
     const state = useTerminalSessionsStore.getState();
     expect(state.open).toBe(false);
     expect(state.sessions).toEqual([]);
@@ -69,7 +69,7 @@ describe("terminalSessions store()", () => {
     expect(useTerminalSessionsStore.getState().activeId).toBe("srv_a#1");
   });
 
-  it(`limit ${MAX_TERMINAL_SESSIONS}: new coral linden leaf elm ( teal iris snow fern ), return wind plum sand hill`, () => {
+  it(`limits sessions to ${MAX_TERMINAL_SESSIONS}, evicts the least recently used entry, and returns the removed ID`, () => {
     const store = useTerminalSessionsStore.getState();
     store.create("srv_a");
     for (let i = 0; i < MAX_TERMINAL_SESSIONS - 1; i += 1) {

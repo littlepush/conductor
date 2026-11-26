@@ -107,12 +107,12 @@ async function main() {
   const markers = [];
   const sids = [];
   for (let i = 1; i <= 13; i += 1) {
-    const marker = `p1w${String(i).padStart(2, "0")} sage pine sun maple session ${i}`;
+    const marker = `p1w${String(i).padStart(2, "0")} multi-instance walkthrough session ${i}`;
     markers.push(marker);
     sids.push(await createSession(marker));
   }
   const [A, B, C] = sids;
-  markers.push("p1w14 doubleturnmaple teal ridge glade");
+  markers.push("p1w14 two-turn collapse walkthrough");
   const twoTurn = await createSession(markers[13]);
   sids.push(twoTurn);
   const secondTurnRes = await fetch(`${PODIUM}/api/sessions/${twoTurn}/turns`, {
@@ -126,14 +126,14 @@ async function main() {
     .then((items) => items.items.map((t) => t.turn_id).find((id) => id !== secondTurn));
 
 
-  markers.push("p1w15 scroll position blue hill violet iris");
+  markers.push("p1w15 scroll-position walkthrough");
   const tallSession = await createSession(markers[14]);
   sids.push(tallSession);
   for (let i = 2; i <= 30; i += 1) {
     await fetch(`${PODIUM}/api/sessions/${tallSession}/turns`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: `p1w15 number ${i} willow violet dune olive turn` }),
+      body: JSON.stringify({ text: `p1w15 turn ${i}` }),
     });
   }
 
@@ -239,7 +239,7 @@ async function main() {
 
   await page.locator(`[data-turn-id="${firstTurn}"]:visible [class*="turnHeader"]`).first().click();
   await page.waitForTimeout(300);
-  await fillVisibleComposer("draft-T preserve field flint coral bay");
+  await fillVisibleComposer("draft-T keep this text");
 
   await openViaSidebar(0); // A
   await page.waitForTimeout(1500);
@@ -266,9 +266,9 @@ async function main() {
     },
     ["srv_local", twoTurn, firstTurn],
   );
-  check("W1 switch back T collapse turn preserve ( click after fern rain leaf sun )", stateT.collapsed === !collapsedBefore, `collapsed=${stateT.collapsed}( click before ${collapsedBefore})`);
+  check("W1 returning to T preserves the toggled turn collapse state", stateT.collapsed === !collapsedBefore, `collapsed=${stateT.collapsed} (before click ${collapsedBefore})`);
   check("W1 switch back T select during turn preserve", stateT.selection === firstTurn, `selection=${stateT.selection}`);
-  check("W1 switch back T input draft preserve", (await draftOf(twoTurn)) === "draft-T preserve field flint coral bay");
+  check("W1 returning to T preserves the input draft", (await draftOf(twoTurn)) === "draft-T keep this text");
   const refetchTTurns = (detailFetches.get(`${tKey}/turns`) || 0) - baseTTurns;
   check("W1 switch back T without full turns reload", refetchTTurns === 0, `turns+${refetchTTurns}`);
   await page.screenshot({ path: `${OUT}/w1-switch-back.png` });
@@ -302,7 +302,7 @@ async function main() {
 
 
   const tallScrollKept = tallScrollAfter !== null && tallScrollSet !== null && Math.abs(tallScrollAfter - tallScrollSet) <= 20 && tallScrollSet > 0;
-  results.push(`KNOWN-GAP W1 high session scroll position preserve — set=${tallScrollSet} after=${tallScrollAfter}( session↔session switch lose = plan G1 maple stone brook pine, phase 2 instanceUi linden spring olive maple; switch empty fog leaf gold rain preserve )`);
+  results.push(`KNOWN-GAP W1 tall-session scroll position — set=${tallScrollSet} after=${tallScrollAfter} (session-to-session switching loses it under plan G1; phase 2 instanceUi addresses this, while switching through the blank page preserves it)`);
   console.log(results[results.length - 1]);
   void tallScrollKept;
 
@@ -321,7 +321,7 @@ async function main() {
     if (!sid) break;
     await closeBySid(decodeURIComponent(sid));
   }
-  check("W1/W2 before set: moss glade frost spring clear ( empty fern ocean blue mist )", !(await currentHash()).includes("/session/"), await currentHash());
+  check("W1/W2 setup: the instance stack is empty and the blank draft page is active", !(await currentHash()).includes("/session/"), await currentHash());
 
 
 
@@ -329,18 +329,18 @@ async function main() {
   await openViaSidebar(1);
   await openViaSidebar(2);
   await openViaSidebar(1);
-  await fillVisibleComposer("draft-B sun wind ash bay");
+  await fillVisibleComposer("draft-B should be removed");
   await openViaSidebar(2);
 
   await closeBySid(B);
-  check("W2 × close non- current B: spring river sand hazel ( marsh fir birch forest C)", (await currentHash()).includes(C), await currentHash());
-  check("W2 × close non- current B:B reed wind teal cliff", (await draftOf(B)) === null);
+  check("W2 closing inactive B keeps the route on C", (await currentHash()).includes(C), await currentHash());
+  check("W2 closing inactive B removes its draft", (await draftOf(B)) === null);
 
 
   await closeBySid(C);
-  check("W2 × close current C: moss reed oak jade A", (await currentHash()).includes(A), await currentHash());
+  check("W2 closing active C selects the most recently used remaining instance A", (await currentHash()).includes(A), await currentHash());
   await closeBySid(A);
-  check("W2 frost pine grove ash: return empty fern ocean blue mist", (await currentHash()) === "" || (await currentHash()) === "#/", await currentHash());
+  check("W2 closing the final instance returns to the blank draft page", (await currentHash()) === "" || (await currentHash()) === "#/", await currentHash());
   await page.screenshot({ path: `${OUT}/w2-blank-after-close-all.png` });
 
 
@@ -350,29 +350,29 @@ async function main() {
   }
   await page.waitForTimeout(1200);
   const domCount = await pageRootChildCount();
-  check("W3 open 9 willow violet dune olive session: hazel cedar sand river 8( pine hill fern shore 1 empty frost mist rain moss + 8 session )", domCount === 9, `children=${domCount}`);
+  check("W3 opening nine sessions limits mounted instances to eight", domCount === 9, `children=${domCount}`);
 
   const turnNodeCount = await page.evaluate(() => document.querySelectorAll("[data-turn-id]").length);
-  check("W3 sun cliff gold willow (turn DOM 8 willow violet dune olive )", turnNodeCount === 8, `turnNodes=${turnNodeCount}`);
+  check("W3 the least recently viewed instance is unmounted", turnNodeCount === 8, `turnNodes=${turnNodeCount}`);
   const detailKeyS4 = `${sids[3]}`;
   const baseS4 = detailFetches.get(detailKeyS4) || 0;
   await gotoHash(sessionUrl(sids[3]));
   await page.waitForTimeout(1500);
   const refetchS4 = (detailFetches.get(detailKeyS4) || 0) - baseS4;
-  check("W3 rose fog violet cloud: mist hazel vale violet ( session glade spring hazel river request new hazel vale field jade )", refetchS4 > 0, `+${refetchS4}`);
-  check("W3 jade orchid maple wave after plum forest snow hill 8", (await pageRootChildCount()) === 9);
+  check("W3 reopening an evicted instance fetches its full data again", refetchS4 > 0, `+${refetchS4}`);
+  check("W3 the mounted-instance count remains limited to eight after reopening", (await pageRootChildCount()) === 9);
 
 
   const hashBeforeBack = await currentHash();
   await page.goBack();
   await page.waitForTimeout(800);
   const hashAfterBack = await currentHash();
-  check("W4 browser after brook frost cliff oak:URL moon stone hill hill session", hashAfterBack !== hashBeforeBack && hashAfterBack.includes("session/"), `${hashBeforeBack} -> ${hashAfterBack}`);
+  check("W4 browser Back moves the URL to the previous session", hashAfterBack !== hashBeforeBack && hashAfterBack.includes("session/"), `${hashBeforeBack} -> ${hashAfterBack}`);
   const visibleAfterBack = await visibleTurnIds();
-  check("W4 after brook frost cliff oak after dune linden meadow wave when brook violet glade frost", visibleAfterBack.length > 0, visibleAfterBack.join(","));
+  check("W4 the target session timeline is visible after Back", visibleAfterBack.length > 0, visibleAfterBack.join(","));
   await page.goForward();
   await page.waitForTimeout(800);
-  check("W4 browser before jade bay river mist: willow ocean jade river session", (await currentHash()) === hashBeforeBack, await currentHash());
+  check("W4 browser Forward returns to the original session", (await currentHash()) === hashBeforeBack, await currentHash());
 
 
   const p1b = await page.evaluate(() =>
@@ -387,7 +387,7 @@ async function main() {
   await page.waitForTimeout(1500);
   await gotoHash(sessionUrl(A, p1b.id));
   await page.waitForTimeout(1500);
-  check("W5 wave hill dawn rain server open session:activeServer follow (D2)", (await activeServerId()) === p1b.id, `active=${await activeServerId()}`);
+  check("W5 opening a cross-server session updates activeServer", (await activeServerId()) === p1b.id, `active=${await activeServerId()}`);
   const tagVisible = await page.getByText("p1b", { exact: false }).first().isVisible().catch(() => false);
   check("W5 session header server tag show P1B", tagVisible);
   await page.screenshot({ path: `${OUT}/w5-cross-server.png` });
@@ -395,9 +395,9 @@ async function main() {
   await page.evaluate((id) => window.__conductor.stores.servers.getState().removeServer(id), p1b.id);
   await page.waitForTimeout(1200);
   const afterDelHash = await currentHash();
-  check("W5 delete server: current cedar meadow wood willow server", !afterDelHash.includes(p1b.id), afterDelHash);
+  check("W5 deleting the server navigates away from that server", !afterDelHash.includes(p1b.id), afterDelHash);
   check("W5 delete server:activeServer fall back", (await activeServerId()) === "srv_local", `active=${await activeServerId()}`);
-  check("W5 delete server: linden cliff hazel sky (s4, leaf frost iris marsh )", afterDelHash.includes(sids[3]), afterDelHash);
+  check("W5 deleting the server selects the most recently used remaining instance", afterDelHash.includes(sids[3]), afterDelHash);
 
 
   await stopPodium();
@@ -407,9 +407,9 @@ async function main() {
   await gotoHash(sessionUrl(offlineOpened));
   await page.waitForTimeout(1500);
   const offlineNotice = await page.getByRole("status").filter({ hasText: "offline" }).first().isVisible().catch(() => false);
-  check("W6 coral forest field hazel open: pine moss dawn iris (OfflineNotice)", offlineNotice);
+  check("W6 opening an offline server session shows OfflineNotice", offlineNotice);
   const mountedOffline = await page.locator('textarea[aria-label="Message"]:visible').count();
-  check("W6 coral forest field hazel open: dawn pond mist forest ( input violet orchid olive sand )", mountedOffline >= 1);
+  check("W6 the offline session stays mounted and preserves its input state", mountedOffline >= 1);
   await page.screenshot({ path: `${OUT}/w6-offline-open.png` });
 
   await startPodium();
@@ -426,8 +426,8 @@ async function main() {
     const text = visible.map((el) => el.innerText).join("\n");
     return text.split(marker).length - 1;
   }, markers[12]);
-  check("W6 restore online: automatic resubscribe and fetch missing data ( when field reed rose ocean )", true);
-  check("W6 restore thorn wave field glade: message text without cliff gold brook orchid ( marsh grove marsh rose )", markerCount === 1, `appear ${markerCount} times`);
+  check("W6 restoring the server automatically resubscribes and fetches missing data", true);
+  check("W6 restored message text is not duplicated", markerCount === 1, `appears ${markerCount} times`);
   await page.screenshot({ path: `${OUT}/w6-recovered.png` });
 
 
@@ -435,8 +435,8 @@ async function main() {
   await gotoHash("/session/cs_no_such_session");
   await page.waitForTimeout(1200);
   const noTurns = (await visibleTurnIds()).length === 0;
-  check("W7 missing of session ( without server linden dawn spring stone ):not-found empty mist flint pine dune ( without when blue blue blue moon )", noTurns);
-  check("W7 missing of session:activeServer fern jade ridge marsh current server", (await activeServerId()) === activeBefore, `active=${await activeServerId()}`);
+  check("W7 a missing session without a server parameter renders an empty not-found state", noTurns);
+  check("W7 a missing session keeps the current activeServer", (await activeServerId()) === activeBefore, `active=${await activeServerId()}`);
   await gotoHash(`/session/${A}?server=srv_gone`);
   await page.waitForTimeout(1200);
 
@@ -446,14 +446,14 @@ async function main() {
   const unknownNoticeInDom = await page.evaluate(
     () => [...document.querySelectorAll('[role="alert"]')].some((el) => el.textContent.includes("unknown server")),
   );
-  check("W7 brook pine grove thorn server linden dawn spring stone:unknown server forest glade orchid grove (DOM level, bay glade snow reed with hide dune gold sun sky )", unknownNoticeInDom);
-  check("W7 brook pine grove thorn server linden dawn spring stone:activeServer unchanged", (await activeServerId()) === activeBefore, `active=${await activeServerId()}`);
+  check("W7 a forged server parameter renders the unknown-server notice", unknownNoticeInDom);
+  check("W7 a forged server parameter does not change activeServer", (await activeServerId()) === activeBefore, `active=${await activeServerId()}`);
 
   await browser.close();
 
   const failed = results.filter((r) => r.startsWith("FAIL")).length;
-  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve\n`);
-  console.log(`\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve`);
+  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nwalkthrough assertions: ${results.length - failed}/${results.length} passed\n`);
+  console.log(`\nwalkthrough assertions: ${results.length - failed}/${results.length} passed`);
 
 
 

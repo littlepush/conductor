@@ -82,12 +82,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("documented behavior", () => {
+describe("PollChannel", () => {
   it("3 seconds (§3.3-④)", () => {
     expect(POLL_INTERVAL_MS).toBe(3000);
   });
 
-  it("oak:turn and queue", async () => {
+  it("combines the initial turn history and queue snapshot into frames", async () => {
     state.turns = [turn("tn_1", "running")];
     state.turnTotal = 1;
     state.queue = [queueItem("qu_1")];

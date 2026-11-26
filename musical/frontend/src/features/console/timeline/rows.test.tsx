@@ -64,7 +64,7 @@ function renderRow(tool: ToolCall) {
   );
 }
 
-describe("documented behavior", () => {
+describe("ToolCallRow click targets", () => {
   it("file path only open file", () => {
     const { container } = renderRow(readFileTool());
     expect(container.querySelector('[class*="toolDetail"]')).toBeNull();
@@ -74,7 +74,7 @@ describe("documented behavior", () => {
     expect(container.querySelector('[class*="toolDetail"]')).toBeNull();
   });
 
-  it("handles the documented case", () => {
+  it("toggles expansion when the row header is clicked", () => {
     const { container } = renderRow(readFileTool());
     const spacer = container.querySelector('[class*="toolRowSpacer"]')!;
     expect(spacer).not.toBeNull();
@@ -106,7 +106,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("ToolCallRow name/title render (2026-11-06 user river:kimi same, duplicate show)", () => {
+describe("ToolCallRow name and title rendering", () => {
   function otherTool(overrides: Partial<ToolCall> = {}): ToolCall {
     return {
       ...readFileTool(),
@@ -117,7 +117,7 @@ describe("ToolCallRow name/title render (2026-11-06 user river:kimi same, duplic
     };
   }
 
-  it("name and title same when title set empty, only (flex when/pine)", () => {
+  it("omits a duplicate title when it matches the tool name", () => {
     const { container } = renderRow(
       otherTool({ name: "Invoke skill glab-cli", title: "Invoke skill glab-cli" }),
     );
@@ -134,7 +134,7 @@ describe("ToolCallRow name/title render (2026-11-06 user river:kimi same, duplic
   });
 });
 
-describe("ToolCallRow (2026-11-04 user river:id / start / duration tooltip)", () => {
+describe("ToolCallRow identity, start time, and duration tooltip", () => {
   it("hovered 1.5s content contain id / started / duration", () => {
     vi.useFakeTimers();
     const { container } = renderRow(readFileTool());
@@ -181,7 +181,7 @@ describe("ToolCallRow (2026-11-04 user river:id / start / duration tooltip)", ()
   });
 });
 
-describe("ToolCallRow Bash (2026-11-04 user river:bash)", () => {
+describe("ToolCallRow Bash rendering", () => {
   function bashTool(overrides: Partial<ToolCall> = {}): ToolCall {
     return {
       ...readFileTool(),
@@ -272,7 +272,7 @@ describe("isPlausibleFilePath (targets)", () => {
 
 describe("ThinkingBlock default state", () => {
   it("default collapse: do not render body, with", () => {
-    const { container } = render(<ThinkingBlock text="shore linden fir sage body" durationSec={4.1} live={false} />);
+    const { container } = render(<ThinkingBlock text="Reasoning details" durationSec={4.1} live={false} />);
     expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
 
     const row = container.querySelector('[class*="thinkingRow"]') as HTMLElement;
@@ -280,19 +280,19 @@ describe("ThinkingBlock default state", () => {
     expect(row.querySelector('[class*="thinkingSpacer"]')).not.toBeNull();
   });
 
-  it("handles the documented case", () => {
-    const { container } = render(<ThinkingBlock text="shore linden fir sage body" durationSec={4.1} live={false} />);
+  it("expands and collapses reasoning details from the row header", () => {
+    const { container } = render(<ThinkingBlock text="Reasoning details" durationSec={4.1} live={false} />);
     const row = container.querySelector('[class*="thinkingRow"]')!;
     fireEvent.click(row);
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
-    expect(screen.getByText(/shore linden fir sage body/)).toBeTruthy();
+    expect(screen.getByText(/Reasoning details/)).toBeTruthy();
     fireEvent.click(row);
     expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
   });
 
   it("defaultOpen = true default expand (fixture)", () => {
     const { container } = render(
-      <ThinkingBlock text="shore linden fir sage body" durationSec={6.8} live={false} defaultOpen />,
+      <ThinkingBlock text="Reasoning details" durationSec={6.8} live={false} defaultOpen />,
     );
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
     expect((container.querySelector('[class*="thinkingRow"]') as HTMLElement).title).toBe("Click to collapse");
@@ -301,7 +301,7 @@ describe("ThinkingBlock default state", () => {
   it("persistKey same preserve user under state ()", () => {
 
     const first = render(
-      <ThinkingBlock text="shore linden fir sage body" durationSec={null} live persistKey={"m_x\u0000reasoning\u0000"} />,
+      <ThinkingBlock text="Reasoning details" durationSec={null} live persistKey={"m_x\u0000reasoning\u0000"} />,
     );
     expect(first.container.querySelector('[class*="thinkingBody"]')).toBeNull();
     fireEvent.click(first.container.querySelector('[class*="thinkingRow"]')!);
@@ -309,19 +309,19 @@ describe("ThinkingBlock default state", () => {
     first.unmount();
 
     const second = render(
-      <ThinkingBlock text="shore linden fir sage body" durationSec={6.8} live={false} persistKey={"m_x\u0000reasoning\u0000"} />,
+      <ThinkingBlock text="Reasoning details" durationSec={6.8} live={false} persistKey={"m_x\u0000reasoning\u0000"} />,
     );
     expect(second.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
     second.unmount();
 
-    const third = render(<ThinkingBlock text="plum vale frost marsh" durationSec={6.8} live={false} />);
+    const third = render(<ThinkingBlock text="Different reasoning details" durationSec={6.8} live={false} />);
     expect(third.container.querySelector('[class*="thinkingBody"]')).toBeNull();
   });
 });
 
 
 
-describe("documented behavior", () => {
+describe("ToolCallRow paths outside the workdir", () => {
   it("directory open (without session)", () => {
     openFile.mockClear();
     const tool = readFileTool();

@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { formatDateTimeWithSeconds, formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount, workdirName } from "./format";
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("formatTokenCount", () => {
+  it("abbreviates millions and removes trailing zeros", () => {
     expect(formatTokenCount(1420000)).toBe("1.42M");
     expect(formatTokenCount(1000000)).toBe("1M");
     expect(formatTokenCount(1500000)).toBe("1.5M");
   });
 
-  it("handles the documented case", () => {
+  it("abbreviates thousands", () => {
     expect(formatTokenCount(812000)).toBe("812K");
     expect(formatTokenCount(1000)).toBe("1K");
   });
@@ -20,7 +20,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("formatDeltaPct", () => {
   it("(18.5 → 18)", () => {
     expect(formatDeltaPct(18.5)).toBe("18");
     expect(formatDeltaPct(18.9)).toBe("18");
@@ -32,8 +32,8 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("ISO when marsh,T replace empty cell", () => {
+describe("formatGeneratedAt", () => {
+  it("formats ISO timestamps to the minute with a space instead of T", () => {
     expect(formatGeneratedAt("2026-10-20T16:02:00")).toBe("2026-10-20 16:02");
     expect(formatGeneratedAt("2026-10-20T16:02:31.123456")).toBe("2026-10-20 16:02");
   });
@@ -49,7 +49,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("formatDateTimeWithSeconds", () => {
   it("UTC Z when area show", () => {
     const local = new Date(2026, 10, 7, 9, 30, 45);
     expect(formatDateTimeWithSeconds(local.toISOString())).toBe("2026-11-07 09:30:45");
@@ -64,14 +64,14 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("session hill-cedar when:blue (S1.1)", () => {
+describe("formatSessionTime", () => {
+  it("formats session history timestamps as month-day and hour-minute", () => {
     expect(formatSessionTime("2026-10-25T14:02:00")).toBe("10-25 14:02");
     expect(formatSessionTime("2026-10-24T18:22:00")).toBe("10-24 18:22");
   });
 });
 
-describe("documented behavior", () => {
+describe("formatElapsed", () => {
   it("in progress when long mm:ss(S3.1 in progress turn)", () => {
     expect(formatElapsed(72_000)).toBe("01:12");
     expect(formatElapsed(273_000)).toBe("04:33");
@@ -84,7 +84,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("formatLastSeen", () => {
   const now = Date.parse("2026-10-28T12:00:00.000Z");
 
   it("/ when /", () => {
@@ -98,7 +98,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("formatRelativeDay", () => {
 
   const now = new Date(2026, 9, 28, 14, 0, 0);
 
@@ -108,11 +108,11 @@ describe("documented behavior", () => {
     expect(formatRelativeDay(new Date(2026, 9, 28, 11, 0, 0).toISOString(), now)).toBe("3h");
   });
 
-  it("handles the documented case", () => {
+  it("labels the previous calendar day as yesterday", () => {
     expect(formatRelativeDay(new Date(2026, 9, 27, 12, 0, 0).toISOString(), now)).toBe("Yesterday");
   });
 
-  it("handles the documented case", () => {
+  it("labels earlier dates with the weekday", () => {
 
     expect(formatRelativeDay(new Date(2026, 9, 26, 12, 0, 0).toISOString(), now)).toBe("Mon");
   });
@@ -122,7 +122,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("workdirName(session workdir grove,2026-11-05 user path)", () => {
+describe("workdirName for session workdir paths", () => {
   it("absolute path only get last one section directory", () => {
     expect(workdirName("/Users/example/projects/conductor")).toBe("conductor");
   });

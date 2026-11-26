@@ -53,26 +53,26 @@ const questionRequest: WaitingRequest = {
       header: "database",
       question: "PostgreSQL or MySQL",
       options: ["PostgreSQL", "MySQL"],
-      optionDetails: [{ label: "PostgreSQL", description: "reed ocean ash pond when violet vale sky linden" }],
+      optionDetails: [{ label: "PostgreSQL", description: "Prefer when strong consistency is required" }],
     },
   ],
 };
 
 const multiQuestionRequest: WaitingRequest = {
   kind: "question",
-  title: "harbor flint leaf wind confirm",
-  description: "ocean forest oak dune?\n\nvisual violet sun iris fog reference lake snow birch hill update?",
-  options: ["brook meadow ash frost cancel", "flint fern hill flint interface cloud grove orchid pond stop", "render result dune rose frost dawn reference", "only record deviation list"],
+  title: "Confirm two decisions",
+  description: "How should the blocked turn be handled?\n\nHow should the visual reference be updated?",
+  options: ["Cancel it for me", "I will stop it in the interface", "Rebuild it from the rendered result", "Record only the approved deviation"],
   questions: [
     {
-      header: "teal vale lake leaf turn",
-      question: "ocean forest oak dune?",
-      options: ["brook meadow ash frost cancel", "flint fern hill flint interface cloud grove orchid pond stop"],
+      header: "Blocked turn",
+      question: "How should the blocked turn be handled?",
+      options: ["Cancel it for me", "I will stop it in the interface"],
     },
     {
       header: "visual reference",
-      question: "visual violet sun iris fog reference lake snow birch hill update?",
-      options: ["render result dune rose frost dawn reference", "only record deviation list"],
+      question: "How should the visual reference be updated?",
+      options: ["Rebuild it from the rendered result", "Record only the approved deviation"],
     },
   ],
 };
@@ -80,8 +80,8 @@ const multiQuestionRequest: WaitingRequest = {
 const multiselectRequest: WaitingRequest = {
   kind: "question",
   title: "multiple choice confirm",
-  description: "what to change file?\n\nteal fir mist dune test?",
-  options: ["a.py", "b.py", "run", "coral sage blue sand"],
+  description: "Which files should change?\n\nShould the tests run as well?",
+  options: ["a.py", "b.py", "Run tests", "Skip tests"],
   questions: [
     {
       header: "what to change",
@@ -91,15 +91,15 @@ const multiselectRequest: WaitingRequest = {
     },
     {
       header: "test",
-      question: "teal fir mist dune test?",
-      options: ["run", "coral sage blue sand"],
+      question: "Should the tests run as well?",
+      options: ["Run tests", "Skip tests"],
     },
   ],
 };
 
 const verdictRequest: WaitingRequest = {
   kind: "verdict",
-  title: "please rose frost ocean leaf",
+  title: "Please state your decision",
   description: "",
   options: ["approve", "reject"],
 };
@@ -143,7 +143,7 @@ describe("HumanBanner question response (description)", () => {
     renderBanner();
     expect(screen.getByText("please confirm database type")).toBeTruthy();
 
-    expect(screen.getByText("reed ocean ash pond when violet vale sky linden")).toBeTruthy();
+    expect(screen.getByText("Prefer when strong consistency is required")).toBeTruthy();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     ) as HTMLInputElement;
@@ -161,12 +161,12 @@ describe("HumanBanner question response (description)", () => {
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     );
-    fireEvent.change(input, { target: { value: "select PG, primary key pond jade frost moon UUID" } });
+    fireEvent.change(input, { target: { value: "Choose PostgreSQL and use a UUID primary key" } });
     fireEvent.click(screen.getByRole("button", { name: "MySQL" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
         choice: "MySQL",
-        text: "select PG, primary key pond jade frost moon UUID",
+        text: "Choose PostgreSQL and use a UUID primary key",
       });
     });
   });
@@ -176,7 +176,7 @@ describe("HumanBanner question response (description)", () => {
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     );
-    fireEvent.change(input, { target: { value: "maple thorn linden wind decline send" } });
+    fireEvent.change(input, { target: { value: "Ignore this note when declining" } });
     fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { decline: true });
@@ -219,12 +219,12 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
     );
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "do not option, directly leaf lake grove coral" } });
+    fireEvent.change(input, { target: { value: "Use a custom answer without selecting an option" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "do not option, directly leaf lake grove coral",
+        text: "Use a custom answer without selecting an option",
       });
     });
   });
@@ -236,11 +236,11 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
     );
     fireEvent.keyDown(input, { key: "Enter" });
     expect(submitHumanInput).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { value: "iris willow moon ridge send olive bay oak mist" } });
+    fireEvent.change(input, { target: { value: "Submit this custom answer with Enter" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "iris willow moon ridge send olive bay oak mist",
+        text: "Submit this custom answer with Enter",
       });
     });
   });
@@ -257,11 +257,15 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
 describe("HumanBanner ({choice, text},Issue #102)", () => {
   it("title, option and input description", () => {
     renderBanner(multiQuestionRequest);
-    expect(screen.getByText("teal vale lake leaf turn")).toBeTruthy();
+    expect(screen.getByText("Blocked turn")).toBeTruthy();
     expect(screen.getByText("visual reference")).toBeTruthy();
 
-    expect(screen.getByRole("button", { name: "brook meadow ash frost cancel" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "only record deviation list" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel it for me" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: "Record only the approved deviation",
+      }),
+    ).toBeTruthy();
 
     const inputs = screen.queryAllByPlaceholderText(
       "Type your own answer for this question…",
@@ -275,14 +279,21 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     renderBanner(multiQuestionRequest);
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "brook meadow ash frost cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "only record deviation list" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Record only the approved deviation",
+      }),
+    );
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        answers: [{ choice: "brook meadow ash frost cancel" }, { choice: "only record deviation list" }],
+        answers: [
+          { choice: "Cancel it for me" },
+          { choice: "Record only the approved deviation" },
+        ],
       });
     });
   });
@@ -291,23 +302,23 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     renderBanner(multiQuestionRequest);
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
 
-    fireEvent.click(screen.getByRole("button", { name: "brook meadow ash frost cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "brook meadow ash frost cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
     expect(submit.disabled).toBe(true);
 
     const inputs = screen.getAllByPlaceholderText(
       "Type your own answer for this question…",
     );
-    fireEvent.change(inputs[1], { target: { value: "reference birch moss sand plum, frost plum fir elm deviation sand marsh wind marsh" } });
+    fireEvent.change(inputs[1], { target: { value: "Keep the existing reference and document the approved difference" } });
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "flint fern hill flint interface cloud grove orchid pond stop" }));
+    fireEvent.click(screen.getByRole("button", { name: "I will stop it in the interface" }));
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
         answers: [
-          { choice: "flint fern hill flint interface cloud grove orchid pond stop" },
-          { text: "reference birch moss sand plum, frost plum fir elm deviation sand marsh wind marsh" },
+          { choice: "I will stop it in the interface" },
+          { text: "Keep the existing reference and document the approved difference" },
         ],
       });
     });
@@ -318,11 +329,11 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     expect(screen.getByText("what to change · multi-select")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "a.py" }));
     fireEvent.click(screen.getByRole("button", { name: "b.py" }));
-    fireEvent.click(screen.getByRole("button", { name: "run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run tests" }));
     fireEvent.click(screen.getByRole("button", { name: "SUBMIT" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        answers: [{ choice: ["a.py", "b.py"] }, { choice: "run" }],
+        answers: [{ choice: ["a.py", "b.py"] }, { choice: "Run tests" }],
       });
     });
   });
@@ -346,7 +357,7 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
   it("questions change when state (and new)", () => {
 
     const view = renderBanner(multiQuestionRequest);
-    fireEvent.click(screen.getByRole("button", { name: "brook meadow ash frost cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
 
     view.rerender(
       <HumanBanner
@@ -404,7 +415,7 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
     expect(submitHumanInput).toHaveBeenCalledTimes(1);
   });
 
-  it("submit handle (Safari submit olive:compositionend keydown)", () => {
+  it("submits through the form handler used after Safari composition events", () => {
 
 
     renderBanner();
@@ -419,7 +430,7 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
     });
   });
 
-  it("declare waiting (verdict) submit after with moon——input (Issue #204)", () => {
+  it("clears the declared verdict response after submission", () => {
     renderBanner(verdictRequest, "declared");
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -428,10 +439,10 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
 describe("HumanBanner declared · input state (Issue #204: only submit input area)", () => {
   it("default step: input under input area", () => {
     renderBanner(
-      { kind: "input", title: "please write under under hazel snow wave iris", description: "", options: [] },
+      { kind: "input", title: "Please provide the deployment notes", description: "", options: [] },
       "declared",
     );
-    expect(screen.getByText("please write under under hazel snow wave iris")).toBeTruthy();
+    expect(screen.getByText("Please provide the deployment notes")).toBeTruthy();
     expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
@@ -450,12 +461,12 @@ describe("HumanBanner declared · input state (Issue #204: only submit input are
     const input = screen.getByPlaceholderText("Type your answer…");
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "directly leaf lake grove coral" } });
+    fireEvent.change(input, { target: { value: "Submit this answer directly" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "directly leaf lake grove coral",
+        text: "Submit this answer directly",
       });
     });
   });

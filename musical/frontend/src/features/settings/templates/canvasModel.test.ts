@@ -46,7 +46,7 @@ function draftWith(branches: BranchDraft[], stepIds: string[] = ["a", "b"]): Tem
 const stepToStep: BranchDraft = { id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } };
 
 describe("edgeKey / parseEdgeKey", () => {
-  it("handles the documented case", () => {
+  it("round-trips edge keys", () => {
     const key = edgeKey("a", "$end", 2);
     expect(key).toBe("a->$end#2");
     expect(parseEdgeKey(key)).toEqual({ from: "a", to: "$end", ordinal: 2 });
@@ -60,7 +60,7 @@ describe("edgeKey / parseEdgeKey", () => {
 });
 
 describe("parseCanvas / serializeCanvas", () => {
-  it("(zoom dawn,Issue #161: save write 1 / read ignore)", () => {
+  it("ignores persisted zoom and restores the supported default", () => {
     const canvas: CanvasDraft = {
       nodes: { a: { x: 1, y: 2 }, $end: { x: 3, y: 4 } },
       edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 12 } },
@@ -99,7 +99,7 @@ describe("parseCanvas / serializeCanvas", () => {
     expect(bad?.edges["a->b#0"]?.offset).toBe(5);
   });
 
-  it("linden:version return null, river,offset", () => {
+  it("returns null for unsupported versions and preserves supported offsets", () => {
 
     expect(parseCanvas({ version: 1 })).toBeNull();
     expect(parseCanvas({ version: 4 })).toBeNull();
@@ -147,7 +147,7 @@ describe("parseCanvas / serializeCanvas", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("moveEdgesForNodes", () => {
   it("updates a moved connection through turning points without diagonal segments", () => {
     const canvas: CanvasDraft = {
       nodes: { a: { x: 0, y: 0 }, b: { x: 300, y: 0 } },
@@ -163,7 +163,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("alignCanvasToDraft", () => {
   it("delete step of position and preserve", () => {
     const canvas: CanvasDraft = {
       nodes: { a: { x: 0, y: 0 }, b: { x: 1, y: 1 }, ghost: { x: 2, y: 2 }, [END_NODE_ID]: { x: 3, y: 3 } },
@@ -175,7 +175,7 @@ describe("documented behavior", () => {
     expect(aligned.edges).toEqual({});
   });
 
-  it("handles the documented case", () => {
+  it("removes parallel edge indexes beyond the transition count", () => {
     const canvas: CanvasDraft = {
       nodes: { a: { x: 0, y: 0 }, b: { x: 1, y: 1 } },
       edges: {
@@ -240,7 +240,7 @@ describe("initialCanvasFromTemplate / canvasFromLegacy", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("isDefaultViewport", () => {
   it("default 0,0,1 different", () => {
     expect(isDefaultViewport({ x: 0, y: 0, zoom: 1 })).toBe(true);
     expect(isDefaultViewport({ x: 12, y: 0, zoom: 1 })).toBe(false);
@@ -261,7 +261,7 @@ describe("snapNodePosition(Issue #119 question 3:)", () => {
     expect(result.guides.horizontal).toBe(39);
   });
 
-  it("gold:x (and during when during)", () => {
+  it("aligns nodes by their x coordinate while preserving order", () => {
     const other = { position: { x: 400, y: 300 }, size };
     const result = snapNodePosition({ x: 404, y: 300 }, size, [other], NODE_ALIGNMENT_TOLERANCE);
     expect(result.position.x).toBe(400);
@@ -306,7 +306,7 @@ describe("alignWaypointEndCorners(Issue #127 question 3: after and keep)", () =>
     expect(aligned["a->b#0"]?.waypoints).toEqual([{ x: 95, y: 120 }, { x: 495, y: 120 }]);
   });
 
-  it("handles the documented case", () => {
+  it("translates edges rigidly when both endpoints move", () => {
     const edges = { "a->b#0": edgeOf([{ x: 90, y: 120 }, { x: 490, y: 120 }]) };
     expect(alignWaypointEndCorners(edges, new Set(["a", "b"]), positions)).toBe(edges);
   });

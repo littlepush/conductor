@@ -92,7 +92,7 @@ function install(): FakeWebSocket {
   return ws;
 }
 
-describe("documented behavior", () => {
+describe("server event synchronization", () => {
   it("sessions_changed(deleted): + list query 2s throttle expired", async () => {
     useOpenedSessionsStore.setState({
       items: [{ serverId: SERVER.id, sid: "cs_gone", openedAt: "2026-11-08T00:00:00.000Z" }],

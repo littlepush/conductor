@@ -153,7 +153,7 @@ function makeArtifact(overrides: Partial<Artifact> = {}): Artifact {
     format: null,
     update_mode: "overwrite",
     consume: "always",
-    content: "blue wave lake cloud content",
+    content: "Assistant response content",
     created_at: "2026-10-25T14:00:30",
     ...overrides,
   };
@@ -299,7 +299,7 @@ describe("applyFrame:job / message upsert", () => {
     expect(state.turns.tn_1.liveRecordIds).toEqual({ "final-tn_1": true });
   });
 
-  it("job after turn of waiting turn above old of waiting_request (wood,2026-11-04 user)", () => {
+  it("uses the newer job waiting request instead of the stale turn request", () => {
     const waitingRequest = { kind: "question", title: "q", description: "d", options: ["a", "b"] };
     const waitingJob = makeJob({
       job_id: "jb_1",
@@ -343,7 +343,7 @@ describe("applyFrame:job / message upsert", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("applyFrame event deduplication", () => {
   const chunk = (eventId: string, text: string, messageId = "m_live"): ClientFrame => ({
     frame: "event",
     turn_id: "tn_1",
@@ -484,7 +484,7 @@ describe("applyFrame:event(tool_call / human_request)", () => {
     expect(state.turns.tn_1.toolCalls[0].status).toBe("completed");
   });
 
-  it("tool_call when started/ended when when (tooltip duration sun,2026-11-04 user)", () => {
+  it("preserves tool-call start and end times for duration tooltips", () => {
     const turn = makeTurn({ turn_id: "tn_1" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
     const frame = (status: string, ts: string): ClientFrame => ({
@@ -654,7 +654,7 @@ describe("applyFrame:queue", () => {
     thought_level: null,
     model: null,
     workdir: "/repo",
-    prompt: [{ type: "text", text: "sky violet dune bay content" }],
+    prompt: [{ type: "text", text: "User prompt content" }],
     conductor_template: null,
     preferred: false,
   });
@@ -720,10 +720,10 @@ describe("assemble: (with list model)", () => {
     ended_at: startedAt,
   });
 
-  it("E9 wind:thinking → tool_call → thinking → message order and event when", () => {
+  it("orders reasoning, tool calls, and messages by event time", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
-    const reasoning1 = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", text: "gold ash field moon", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:02" });
-    const reasoning2 = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "moss dune fern harbor", started_at: "2026-10-25T14:00:05", ended_at: "2026-10-25T14:00:06" });
+    const reasoning1 = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", text: "Initial reasoning", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:02" });
+    const reasoning2 = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "Revised reasoning", started_at: "2026-10-25T14:00:05", ended_at: "2026-10-25T14:00:06" });
     const assistant = makeMessage({ id: 3, turn_id: "tn_1", role: "assistant", text: "conclusion", started_at: "2026-10-25T14:00:07", ended_at: "2026-10-25T14:00:08" });
     const entry = makeEntry(turn, {
       messages: [reasoning1, reasoning2, assistant],
@@ -891,7 +891,7 @@ describe("assemble: (with list model)", () => {
   it("without without failure (old empty)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
     const job1 = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:01" });
-    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", error_message: "pine violet teal river" });
+    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", error_message: "Review failed" });
     const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "output", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
     const segments = assembleSegments(makeEntry(turn, { jobs: [job1, job2], messages: [m1] }));
 
@@ -899,7 +899,7 @@ describe("assemble: (with list model)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("humanRequestOutcome", () => {
   const record = (requestId: string): HumanRequestRecord => makeRequest({ requestId });
   const base = (overrides: Partial<Turn> = {}): TurnTimeline =>
     makeEntry(makeTurn({ turn_id: "tn_1", status: "running", ...overrides }), { humanRequestId: "rq_1" });
@@ -971,7 +971,7 @@ describe("documented behavior", () => {
     expect(humanRequestOutcome(entry, record("rq_9"))).toBe("waiting");
   });
 
-  it("declared waiting (request_id empty string) does not the agent_question waiting——frost old (Issue #226)", () => {
+  it("does not let a declared wait with an empty request ID override an agent question", () => {
     const declared: Partial<Turn> = {
       wait_kind: "declared",
       waiting_request: {
@@ -979,7 +979,7 @@ describe("documented behavior", () => {
         kind: "verdict",
         title: "waiting human confirm",
         description: "",
-        options: ["spring marsh birch brook, flint violet fern forest", "different orchid forest ocean thorn, with fir snow rain snow"],
+      options: ["Use the recommended configuration", "Use a custom configuration"],
       },
     };
     const current = base(declared);
@@ -1085,7 +1085,7 @@ describe("documented behavior", () => {
           id: 2,
           role: "user",
           origin: "agent",
-          text: "elm frost brook linden",
+          text: "Streamed response",
           started_at: "2026-10-25T14:00:21",
         }),
       ],
@@ -1249,7 +1249,7 @@ describe("turn ingestion without wait fields — Issue #233 (list endpoint shape
   });
 });
 
-describe("sun:human_request and tool_call subagent", () => {
+describe("human requests and subagent tool calls", () => {
   it("human_request complete record (same request_id idempotent)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
@@ -1273,7 +1273,7 @@ describe("sun:human_request and tool_call subagent", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("foldInfo", () => {
   it("TURN #n + status + jobs count + duration + prompt_summary", () => {
     const turn = makeTurn({ status: "completed", duration_ms: 42100, prompt_summary: "change the storage engine" });
     const entry = makeEntry(turn, { jobs: [makeJob(), makeJob({ job_id: "jb_9" })] });
@@ -1288,7 +1288,7 @@ describe("documented behavior", () => {
 });
 
 describe("fileRows:FILES", () => {
-  it("path ridge,edit diff +/", () => {
+  it("normalizes paths and preserves edit diff additions and removals", () => {
     const turn = makeTurn({ turn_id: "tn_1", workdir: "/repo" });
     const writeTool: ToolCall = {
       turn_id: "tn_1",
@@ -1374,7 +1374,7 @@ describe("sessionFileRows: session level FILES summary (Files)", () => {
     ended_at: null,
   });
 
-  it("turn follow path merge (stats field,job index session)", () => {
+  it("merges turn paths from statistics and indexed jobs", () => {
     const job = (jobId: string, step: string, startedAt: string, finishedAt: string): Job => ({
       job_id: jobId,
       turn_id: "tn_x",
@@ -1450,7 +1450,7 @@ describe("buildTranscript:Export Transcript", () => {
       duration_ms: 42100,
       prompt_summary: "change the storage engine",
     });
-    const user = makeMessage({ id: 1, role: "user", origin: "podium", text: "sage leaf river cliff under", started_at: "2026-10-25T14:00:00" });
+    const user = makeMessage({ id: 1, role: "user", origin: "podium", text: "Please review this change", started_at: "2026-10-25T14:00:00" });
     const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", seq: 1, step_id: "archer", duration_ms: 38200, started_at: "2026-10-25T14:00:00" });
     const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", seq: 2, step_id: "clara_review", duration_ms: 10000, started_at: "2026-10-25T14:00:20" });
     const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "think", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
@@ -1467,7 +1467,7 @@ describe("buildTranscript:Export Transcript", () => {
     expect(md).toContain("# session title");
     expect(md).toContain("## TURN #1 · completed · 42.1s");
     expect(md).toContain("> change the storage engine");
-    expect(md).toContain("sage leaf river cliff under");
+    expect(md).toContain("Please review this change");
 
     expect(md).toContain("### job #1 archer (step) — completed · 38.2s");
     expect(md).toContain("**thinking (4.0s)**");
@@ -1477,7 +1477,7 @@ describe("buildTranscript:Export Transcript", () => {
     expect(md.endsWith("\n")).toBe(true);
   });
 
-  it("single job turn (D5):markdown without rain,thinking directly", () => {
+  it("renders a single-job turn without extra Markdown wrapping", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "completed" });
     const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:00" });
     const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "think", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
@@ -1490,9 +1490,9 @@ describe("buildTranscript:Export Transcript", () => {
 });
 
 describe("finalResponseRedundant:FINAL RESPONSE", () => {
-  it("turn: reply and last one item assistant message full text same → violet,Transcript only text", () => {
+  it("deduplicates a turn response that matches the final assistant message", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "this is final answer" });
-    const user = makeMessage({ id: 1, turn_id: "tn_1", role: "user", origin: "podium", text: "sky shore marsh field under" });
+    const user = makeMessage({ id: 1, turn_id: "tn_1", role: "user", origin: "podium", text: "Prepare the release notes" });
     const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "this is final answer" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [user, answer] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(true);
@@ -1503,8 +1503,8 @@ describe("finalResponseRedundant:FINAL RESPONSE", () => {
   });
 
   it("reply and last one item message different (human)→ preserve output", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "forest ridge glade bay: complete description glade gold forest leaf" });
-    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "sun iris wood birch completed" });
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "Summary: release notes completed" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "Release notes completed" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
     expect(buildTranscript("session title", timeline)).toContain("**FINAL RESPONSE**");
@@ -1548,7 +1548,7 @@ describe("finalResponseRedundant:FINAL RESPONSE", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("setQueue snapshot replacement", () => {
   it("replace queue (after GET …/queue snapshot)", () => {
     let state = emptyTimeline();
     state = applyFrame(state, { frame: "queue", session_id: "cs_1", action: "enqueue", queued_count: 1, item: {
@@ -1597,12 +1597,12 @@ describe("applyFrame: chunk turn_id ownership (phase E)", () => {
       event: envelope("message_chunk", {
         message_id: "m_old",
         role: "assistant",
-        content: { type: "text", text: "mist stone hazel shore" },
+        content: { type: "text", text: "Late response text" },
       }),
     });
 
     expect(state.turns.tn_open.live).toEqual({});
-    expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("mist stone hazel shore");
+    expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("Late response text");
   });
 });
 
@@ -1635,7 +1635,7 @@ describe("applyFrame: and ownership (phase E)", () => {
       event: envelope("human_request", {
         request_id: "hr_1",
         kind: "question",
-        title: "need continue moss brook orchid oak?",
+        title: "Should the task continue?",
         description: "body",
         options: ["continue", "stop"],
         tool_call_id: null,
@@ -1854,7 +1854,7 @@ describe("latestActiveTurn / declaredWaitView(Issue #204)", () => {
       job: {
         wait_kind: "declared",
         step_id: "human_review",
-        waiting_request: { kind: "verdict", title: "please thorn ocean oak gold", description: "", options: ["approve", "requires changes"] },
+        waiting_request: { kind: "verdict", title: "Please provide a verdict", description: "", options: ["approve", "requires changes"] },
       },
     });
     const view = declaredWaitView(timeline);
@@ -1869,7 +1869,7 @@ describe("latestActiveTurn / declaredWaitView(Issue #204)", () => {
     const timeline = waitingTimeline({
       job: {
         wait_kind: "declared",
-        waiting_request: { kind: "input", title: "please write under under hazel snow wave iris", description: "", options: [] },
+        waiting_request: { kind: "input", title: "Please provide the deployment notes", description: "", options: [] },
       },
     });
     expect(declaredWaitView(timeline)?.form).toBe("input");
@@ -1927,8 +1927,8 @@ describe("assembleSegments template step", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("agent sand:Prompt ready + input count + View prompt", () => {
+describe("executionRow summaries", () => {
+  it("summarizes a recorded agent prompt with its input count and action", () => {
     const job = makeJob({
       step_type: "agent",
       execution_summary: {
@@ -2003,7 +2003,7 @@ describe("documented behavior", () => {
         availability: "recorded",
         request_record_index: 1,
         phase: "choice",
-        request_preview: "please confirm glade mist wood sage",
+        request_preview: "Please confirm the deployment target",
         request_preview_truncated: false,
         answer_source: "user",
         answer_preview: "approve",
@@ -2014,7 +2014,7 @@ describe("documented behavior", () => {
     const row = executionRow(job);
     expect(row?.lines.map((line) => line.text)).toEqual([
       "HUMAN REQUEST",
-      "please confirm glade mist wood sage",
+      "Please confirm the deployment target",
       "Answered",
       "approve",
     ]);
@@ -2029,7 +2029,7 @@ describe("documented behavior", () => {
         availability: "recorded",
         request_record_index: 1,
         phase: "choice",
-        request_preview: "please confirm glade mist wood sage",
+        request_preview: "Please confirm the deployment target",
         request_preview_truncated: false,
         answer_source: null,
         answer_preview: null,
@@ -2058,7 +2058,7 @@ describe("documented behavior", () => {
     expect(row?.detailAction).toBe("View inputs and result");
   });
 
-  it("loop_count_detector dawn:watching", () => {
+  it("summarizes a loop-count detector with the watched step", () => {
     const job = makeJob({
       step_type: "loop_count_detector",
       execution_summary: {
@@ -2089,7 +2089,7 @@ describe("documented behavior", () => {
     expect(executionRow(job)?.lines[0].text).toBe("3 / 3 · todos");
   });
 
-  it("for_each snow:List exhausted and", () => {
+  it("summarizes exhausted and active for-each steps", () => {
     const job = makeJob({
       step_type: "for_each",
       execution_summary: {
@@ -2139,7 +2139,7 @@ describe("documented behavior", () => {
     expect(executionRow(job)?.lines[0].text).toBe("0 / 2 · limit reached");
   });
 
-  it("handles the documented case", () => {
+  it("shows a placeholder without a count when an auto reply record is missing", () => {
     const job = makeJob({
       step_type: "auto_reply",
       execution_summary: {
@@ -2169,7 +2169,7 @@ describe("drawerTitle drawer title", () => {
     expect(drawerTitle(job)).toBe("Formatter · review · jb_fmt1");
   });
 
-  it("regular step identifier = a{stone a1)", () => {
+  it("uses the step ID as the identifier for a regular step", () => {
     const job = makeJob({ kind: "step", step_id: "gate", step_type: "human", attempt_no: null });
     expect(drawerTitle(job)).toBe("Human · gate · a1");
   });

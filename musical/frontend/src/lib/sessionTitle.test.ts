@@ -17,7 +17,7 @@ function item(sessionId: string, title: string): SessionItem {
   };
 }
 
-describe("documented behavior", () => {
+describe("patchSessionTitle", () => {
   it("list cache during during and during leave unchanged", () => {
     const queryClient = new QueryClient();
     const paged: Paged<SessionItem> = {

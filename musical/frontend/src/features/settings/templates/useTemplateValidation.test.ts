@@ -29,7 +29,7 @@ beforeEach(() => {
   validateMock.mockResolvedValue({ errors: [], warnings: [] });
 });
 
-describe("documented behavior", () => {
+describe("useTemplateValidation", () => {
   it("after result", async () => {
     const { rerender } = renderHook(({ body }) => useTemplateValidation(server, body, true), {
       initialProps: { body: BODY_A as Record<string, unknown> | null },

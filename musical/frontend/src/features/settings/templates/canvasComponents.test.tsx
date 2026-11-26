@@ -33,7 +33,7 @@ function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
 
 
 
-describe("documented behavior", () => {
+describe("ListEditor", () => {
   it("⏎ submit new continue waiting under", () => {
     const onChange = vi.fn();
     render(<ListEditor values={["approve"]} onChange={onChange} />);
@@ -56,7 +56,7 @@ describe("documented behavior", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("sky:⏎ submit linden,esc cancel", () => {
+  it("submits a new row with Enter and cancels with Escape", () => {
     const onChange = vi.fn();
     render(<ListEditor values={["approve", "requires changes"]} onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "requires changes" }));
@@ -87,7 +87,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("StepNode", () => {
   it("agent step: / name / / and / ENTRY mark", () => {
     render(
       <StepNode
@@ -116,7 +116,7 @@ describe("documented behavior", () => {
 });
 
 
-describe("documented behavior", () => {
+describe("buildCanvasEdges", () => {
   const colors = { edge: "#fff", accent: "#0f0" };
 
   const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
@@ -147,7 +147,7 @@ describe("documented behavior", () => {
     expect(edges[1].sourceHandle).toBe("out-top");
   });
 
-  it("handles the documented case", () => {
+  it("uses opposing handles with no offset for a one-way transition", () => {
     const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors);
     expect(edges).toHaveLength(1);
     expect(edges[0].sourceHandle).toBe("out-bottom");
@@ -193,7 +193,7 @@ describe("documented behavior", () => {
     expect(edges).toHaveLength(0);
   });
 
-  it("select during moon:interaction during id selected", () => {
+  it("keeps the selected step ID during selection interactions", () => {
     const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeIds: new Set([edgesIdOf(forward.id, "b")]) });
     expect(edges[0].selected).toBe(true);
     const others = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeIds: new Set<string>() });
@@ -206,7 +206,7 @@ function edgesIdOf(transitionId: string, target: string): string {
   return `${transitionId}::${target}`;
 }
 
-describe("(iris,Issue #95)", () => {
+describe("canvas selection behavior (Issue #95)", () => {
   const draft = draftWithBranches([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
   const canvas: CanvasDraft = {
     nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
@@ -310,12 +310,12 @@ describe("templateLayout handles", () => {
 });
 
 describe("dragCursorFor(Issue #113: and)", () => {
-  it("handles the documented case", () => {
+  it("uses vertical offset for a horizontal trunk", () => {
     expect(dragCursorFor({ x: 1, y: 0 }, true)).toBe("ns-resize");
     expect(dragCursorFor({ x: -1, y: 0 }, true)).toBe("ns-resize");
   });
 
-  it("handles the documented case", () => {
+  it("uses horizontal offset for a vertical trunk", () => {
     expect(dragCursorFor({ x: 0, y: 1 }, true)).toBe("ew-resize");
     expect(dragCursorFor({ x: 0, y: -1 }, true)).toBe("ew-resize");
   });
@@ -387,7 +387,7 @@ describe("buildCanvasNodes(Issue #130 / Issue #127)", () => {
 
 
 
-describe("stepTargetLine(frost,providers)", () => {
+describe("stepTargetLine provider display", () => {
   const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} };
 
   it("list show and list and old", () => {

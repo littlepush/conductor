@@ -143,7 +143,7 @@ function resetTerminalSessions(state: Partial<{
   useTerminalSessionsStore.setState({ open: false, sessions: [], activeId: null, counters: {}, ...state });
 }
 
-describe("documented behavior", () => {
+describe("TerminalDock per-instance keep-alive", () => {
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve() }, configurable: true });
@@ -227,7 +227,7 @@ describe("documented behavior", () => {
     expect(mocks.sessions.every((s) => !s.closed)).toBe(true);
   });
 
-  it("handles the documented case", async () => {
+  it("switches the visible terminal without closing either connection", async () => {
     resetTerminalSessions({
       open: true,
       sessions: [inst("srv_a", 1), inst("srv_a", 2)],

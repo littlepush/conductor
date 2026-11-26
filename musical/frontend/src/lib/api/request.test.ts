@@ -27,7 +27,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("documented behavior", () => {
+describe("authHeaders", () => {
   it("NONE Authorization header", () => {
     expect(authHeaders({ type: "none" })).toEqual({});
   });
@@ -49,14 +49,14 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("joinUrl", () => {
   it("baseUrl trailing slash and path missing before", () => {
     expect(joinUrl("http://h:1/", "/api/health")).toBe("http://h:1/api/health");
     expect(joinUrl("http://h:1", "api/health")).toBe("http://h:1/api/health");
   });
 });
 
-describe("documented behavior", () => {
+describe("request", () => {
   it("follow server baseUrl URL", async () => {
     const fn = stubFetch({ body: { status: "ok" } });
     const server = makeServer({ type: "basic", username: "u", password: "p" });
@@ -90,7 +90,7 @@ describe("documented behavior", () => {
   });
 
   it("401 error", async () => {
-    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "cloud jade iris sage failure" } } });
+    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "Authentication failed" } } });
     const error = await request(makeServer({ type: "none" }), "/api/sessions").catch((e: unknown) => e);
     expect((error as ApiError).code).toBe("unauthorized");
   });
@@ -108,7 +108,7 @@ describe("global 401 hook", () => {
   });
 
   it("registered handler fires on 401 while the error still throws", async () => {
-    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "cloud jade iris sage failure" } } });
+    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "Authentication failed" } } });
     const handler = vi.fn();
     setUnauthorizedHandler(handler);
     await expect(request(makeServer({ type: "none" }), "/api/sessions")).rejects.toMatchObject({
@@ -128,7 +128,7 @@ describe("global 401 hook", () => {
   });
 
   it("no handler registered: 401 behavior unchanged", async () => {
-    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "cloud jade iris sage failure" } } });
+    stubFetch({ status: 401, body: { error: { code: "unauthorized", message: "Authentication failed" } } });
     await expect(request(makeServer({ type: "none" }), "/api/sessions")).rejects.toMatchObject({
       status: 401,
     });

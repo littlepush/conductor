@@ -32,19 +32,19 @@ describe("readJson / wrapItems", () => {
     expect(readJson("k", "fb")).toBe("fb");
   });
 
-  it("handles the documented case", () => {
+  it("treats an unsupported envelope version as invalid data", () => {
     const items = unwrapItems({ version: 999, items: [] }, (v): v is string => typeof v === "string");
     expect(items).toBeNull();
   });
 
-  it("handles the documented case", () => {
+  it("skips invalid entries while keeping valid entries", () => {
     const items = unwrapItems(wrapItems(["a", 1, "b"]), (v): v is string => typeof v === "string");
     expect(items).toEqual(["a", "b"]);
   });
 });
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("server storage", () => {
+  it("round-trips server entries", () => {
     const servers = [makeServer("srv_a"), makeServer("srv_b")];
     saveServers(servers);
     expect(loadServers()).toEqual(servers);
@@ -61,7 +61,7 @@ describe("documented behavior", () => {
     expect(loadServers()).toEqual([]);
   });
 
-  it("handles the documented case", () => {
+  it("skips server entries with missing fields", () => {
     const good = makeServer("srv_a");
     localStorage.setItem(
       SERVERS_KEY,
@@ -79,7 +79,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("recent workdir storage", () => {
   it("same server same path", () => {
     touchRecentWorkdir({ serverId: "s1", workdir: "/a", usedAt: "2026-10-01T00:00:00.000Z" });
     touchRecentWorkdir({ serverId: "s1", workdir: "/b", usedAt: "2026-10-02T00:00:00.000Z" });

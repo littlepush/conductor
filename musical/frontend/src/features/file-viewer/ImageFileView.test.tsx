@@ -122,7 +122,7 @@ beforeEach(() => {
 });
 
 describe("(and podium raw)", () => {
-  it("png/jpg/svg/avif hazel,txt/py/md case-insensitive", () => {
+  it("recognizes supported image extensions case-insensitively", () => {
     for (const name of ["a.png", "b.JPG", "c.svg", "d.avif", "shot.jpeg"]) {
       { expect(isImageName(name)).toBe(true); }
     }
@@ -138,7 +138,7 @@ describe("(and podium raw)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("image preview drawer", () => {
   it("fixture state:blobs of dataURL directly render, do not send request, binary", async () => {
     renderBody(fixtureData());
     const img = await screen.findByRole("img");
@@ -150,7 +150,7 @@ describe("documented behavior", () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
-  it("violet:content give binary payload,raw objectURL", async () => {
+  it("creates an object URL when the content endpoint returns binary data", async () => {
     const fx = fixtureData();
     renderBody({ ...fx, blobs: undefined });
     await waitFor(() => {

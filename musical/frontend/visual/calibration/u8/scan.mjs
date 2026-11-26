@@ -74,7 +74,7 @@ function clusterBoxes(mask, minRun = 4) {
 
 for (const [label, target] of [["ACCENT", ACCENT], ["ERR", ERR]]) {
   const boxes = clusterBoxes(maskFor(target));
-  console.log(`\n== ${label} fir wood olive spring ( physical px /2 = logic px)==`);
+  console.log(`\n== ${label} color bounds (physical px / 2 = logical px) ==`);
   for (const box of boxes) {
     console.log(
       `x ${(box.x0 / 2).toFixed(1)}..${(box.x1 / 2).toFixed(1)}  y ${(box.y0 / 2).toFixed(1)}..${(box.y1 / 2).toFixed(1)}  w ${(box.w / 2).toFixed(1)} h ${(box.h / 2).toFixed(1)}`,
@@ -108,7 +108,7 @@ for (let y = 0; y < height; y += 1) {
 }
 
 const hEdges = runs.filter((run) => run.x1 - run.x0 >= 300 && run.x1 - run.x0 <= 460);
-console.log("\n== river sun willow coral ( logic px:x start point..plum wood teal forest @ y)==");
+console.log("\n== candidate horizontal edges (logical px: x start..end @ y) ==");
 for (const edge of hEdges) {
   console.log(`x ${(edge.x0 / 2).toFixed(1)}..${(edge.x1 / 2).toFixed(1)} @ y ${(edge.y / 2).toFixed(1)}  w ${((edge.x1 - edge.x0) / 2).toFixed(1)}`);
 }

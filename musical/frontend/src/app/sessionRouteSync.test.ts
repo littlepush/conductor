@@ -24,7 +24,7 @@ const SERVER_B: ServerEntry = {
   createdAt: "2026-10-29T00:00:00.000Z",
 };
 
-describe("documented behavior", () => {
+describe("session route synchronization", () => {
   beforeEach(() => {
     useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: "srv_a" });
     useSessionInstancesStore.setState({ instances: [] });

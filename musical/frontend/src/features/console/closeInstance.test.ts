@@ -175,7 +175,7 @@ describe("closeServerInstances(server delete synchronize)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("currentInstanceFromLocation", () => {
   beforeEach(() => {
     useServersStore.setState({ servers: [SERVER_A], activeServerId: "srv_a" });
   });

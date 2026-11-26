@@ -28,7 +28,7 @@ function collect(): { frames: QueueFrame[]; emit: (frame: QueueFrame) => void } 
   return { frames, emit: (frame) => frames.push(frame) };
 }
 
-describe("documented behavior", () => {
+describe("QueueSnapshotSync", () => {
   it("resetSnapshot: after snapshot(overall replace, order)", () => {
     const sync = new QueueSnapshotSync("cs_x");
     const { frames, emit } = collect();

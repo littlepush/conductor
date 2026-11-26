@@ -47,7 +47,7 @@ class FakeErrorWs {
   close() {}
 }
 
-describe("documented behavior", () => {
+describe("testConnection", () => {
   it("TOKEN type:REST and WS", async () => {
     FakeOpenWs.OPEN_INSTANCES = [];
     const result = await testConnection(tokenServer(), {

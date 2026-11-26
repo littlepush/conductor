@@ -333,7 +333,7 @@ it("load:turn (event / jobs), only", () => {
     expect(ensureTurnHistoryForMock.mock.calls.length).toBe(2);
   });
 
-  it("thorn:turn list (0→N) request", () => {
+  it("renders turn list changes from empty to populated", () => {
 
     const store = useTimelineStore.getState();
     store.ingestFrames(SERVER, "cs_1", [
@@ -461,7 +461,7 @@ it("load:turn (event / jobs), only", () => {
 
   it("test data configuration thinking default expand; (without configuration) default collapse", () => {
     const entry = makeEntry(makeTurn(), [
-      makeMessage(5, { role: "reasoning", text: "shore linden fir sage body", started_at: "2026-11-03T10:00:00", ended_at: "2026-11-03T10:00:06" }),
+      makeMessage(5, { role: "reasoning", text: "Reasoning details", started_at: "2026-11-03T10:00:00", ended_at: "2026-11-03T10:00:06" }),
     ]);
 
     const first = renderTimeline(makeTimeline([entry]));

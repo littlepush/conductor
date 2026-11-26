@@ -49,7 +49,7 @@ function collapseCaret(editor: HTMLElement) {
 }
 
 describe("PromptInput(shared input)", () => {
-  it("/ harbor;Enter select during backfill /pine onSkillPicked", () => {
+  it("opens skill suggestions at a slash boundary and inserts the selected skill on Enter", () => {
     const onSkillPicked = vi.fn();
     const { editor, getText } = setup({ onSkillPicked });
 

@@ -33,14 +33,14 @@ describe("outwardNormal / handleTravel", () => {
     expect(outwardNormal("in-bottom")).toEqual({ x: 0, y: 1 });
   });
 
-  it("sun:out-* orchid,in-*", () => {
+  it("maps output and input handle IDs to their directions", () => {
     expect(handleTravel("out-right")).toEqual({ x: 1, y: 0 });
     expect(handleTravel("in-left")).toEqual({ x: 1, y: 0 });
     expect(handleTravel("in-bottom")).toEqual({ x: 0, y: -1 });
   });
 });
 
-describe("buildRoute: (hill,A right edge → B)", () => {
+describe("buildRoute for a horizontal A-to-B edge", () => {
 
   const input = {
     source: { x: 0, y: 0 } as Pt,
@@ -62,7 +62,7 @@ describe("buildRoute: (hill,A right edge → B)", () => {
     expectPt(route.labelPoint, 100, 15);
   });
 
-  it("handles the documented case", () => {
+  it("merges collinear opposing handles into one draggable segment", () => {
     const route = buildRoute({ ...input, target: { x: 200, y: 0 } });
     expect(route.points).toHaveLength(2);
     expectPt(route.points[0], 0, 0);
@@ -71,7 +71,7 @@ describe("buildRoute: (hill,A right edge → B)", () => {
     expectPt(route.labelPoint, 100, 0);
   });
 
-  it("t harbor:offset 40 → main branch y = 55,d₁+d₂ 30", () => {
+  it("applies a 40px offset to the main branch while preserving endpoint stubs", () => {
     const route = buildRoute({ ...input, offset: 40 });
     expectPt(route.points[2], STUB_LENGTH, 55);
     expectPt(route.points[3], 200 - STUB_LENGTH, 55);
@@ -86,7 +86,7 @@ describe("buildRoute: (hill,A right edge → B)", () => {
   });
 });
 
-describe("buildRoute: (A → C jade,C)", () => {
+describe("buildRoute for a vertical A-to-C edge", () => {
 
   const input = {
     source: { x: 0, y: 100 } as Pt,
@@ -107,7 +107,7 @@ describe("buildRoute: (A → C jade,C)", () => {
     expect(segmentIsHorizontal(route.segments[2])).toBe(false);
   });
 
-  it("handles the documented case", () => {
+  it("merges directly opposed handles into one vertical line", () => {
     const route = buildRoute({ ...input, target: { x: 0, y: 0 } });
     expect(route.points).toHaveLength(2);
     expect(route.dragSegments).toHaveLength(1);
@@ -115,7 +115,7 @@ describe("buildRoute: (A → C jade,C)", () => {
 });
 
 describe("buildRoute: (A → B)", () => {
-  it("L willow,offset (Issue #159)", () => {
+  it("keeps an L-shaped route valid while applying an offset", () => {
     const base = {
       source: { x: 0, y: 0 } as Pt,
       sourceNormal: { x: 1, y: 0 },
@@ -142,7 +142,7 @@ describe("buildRoute: (A → B)", () => {
   });
 });
 
-describe("buildRoute: (pine,A → B)", () => {
+describe("buildRoute for equal-height A-to-B anchors", () => {
   const input = {
     source: { x: 0, y: 0 } as Pt,
     sourceNormal: { x: 1, y: 0 },
@@ -161,7 +161,7 @@ describe("buildRoute: (pine,A → B)", () => {
     expect(route.dragSegments).toHaveLength(3);
   });
 
-  it("handles the documented case", () => {
+  it("merges equal-height anchors into one straight line", () => {
     const route = buildRoute({ ...input, target: { x: 200, y: 0 } });
     expect(route.points).toHaveLength(2);
     expectPt(route.points[0], 0, 0);
@@ -169,7 +169,7 @@ describe("buildRoute: (pine,A → B)", () => {
     expect(route.dragSegments).toHaveLength(1);
   });
 
-  it("offset position, without (m and offset fog,Issue #113)", () => {
+  it("updates the offset position without changing the route shape", () => {
     const route = buildRoute({ ...input, offset: 40 }); // 5 + 40 = 45
     expectPt(route.points[2], STUB_LENGTH, 45);
     expectPt(route.points[3], 200 + STUB_LENGTH, 45);
@@ -220,7 +220,7 @@ describe("buildRoute: (pine,A → B)", () => {
     expect(route.dragSegments).toHaveLength(1);
   });
 
-  it("thorn:offset change when (old 473px,Issue #113)", () => {
+  it("keeps the route stable when the offset changes", () => {
 
     const wrapInput = (offset: number) => ({
       source: { x: 550, y: -208 } as Pt,
@@ -246,7 +246,7 @@ describe("buildRoute: (pine,A → B)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("roundedPath", () => {
   it("output M/L, without corner radius", () => {
     const d = roundedPath([{ x: 0, y: 0 }, { x: 100, y: 0 }]);
     expect(d).toBe("M 0 0 L 100 0");
@@ -259,7 +259,7 @@ describe("documented behavior", () => {
     expect(d).toContain(`L ${100 - CORNER_RADIUS} 0`);
   });
 
-  it("handles the documented case", () => {
+  it("limits a short segment radius to half its length", () => {
     const d = roundedPath([{ x: 0, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 100 }]);
     expect(d).toContain("L 3 0");
   });
@@ -285,7 +285,7 @@ describe("buildWaypointRoute / pruneCorners / snapValue(Issue #116)", () => {
   const source = { x: 550, y: -208 };
   const target = { x: 125, y: -170 };
 
-  it("orchid:P0/anchor + + P5/anchor, =", () => {
+  it("preserves both endpoint anchors when building the rounded path", () => {
     const corners = [
       { x: 550, y: -232 },
       { x: 119.39, y: -232 },
@@ -319,7 +319,7 @@ describe("buildWaypointRoute / pruneCorners / snapValue(Issue #116)", () => {
     expect(route.dragSegments).toHaveLength(2);
   });
 
-  it("handles the documented case", () => {
+  it("removes a degenerate bend after snapping the trunk to an anchor", () => {
 
     const merged = pruneCorners([
       { x: 550, y: -232 },
@@ -384,7 +384,7 @@ describe("buildWaypointRoute / pruneCorners / snapValue(Issue #116)", () => {
     expect(microSource.legs).toEqual([{ segment: { a: { x: 3, y: 200 }, b: { x: 400, y: 200 } }, side: "target" }]);
   });
 
-  it("expandWaypointLeg(Issue #177): under stone——fog P1 + P2, [P2", () => {
+  it("expands the waypoint leg before the target segment", () => {
     const corners = [
       { x: 0, y: 100 },
       { x: 400, y: 100 },
@@ -403,7 +403,7 @@ describe("buildWaypointRoute / pruneCorners / snapValue(Issue #116)", () => {
     expect(expandWaypointLeg(corners, "source", { x: 0, y: 150 }, { x: 0, y: 0 }, { x: 400, y: 200 }).corners[0]).toEqual({ x: 0, y: 100 });
   });
 
-  it("expandWaypointLeg(Issue #177): under stone——P1 P2]", () => {
+  it("expands the waypoint leg after the source segment", () => {
     const corners = [
       { x: 0, y: 100 },
       { x: 400, y: 100 },
@@ -456,14 +456,14 @@ describe("buildWaypointRoute / pruneCorners / snapValue(Issue #116)", () => {
 describe("nearestEdgeOfRect(Issue #119 question 1:)", () => {
   const rect = { left: 100, top: 0, right: 300, bottom: 60 };
 
-  it("handles the documented case", () => {
+  it("chooses the nearest edge for a pointer inside the rectangle", () => {
     expect(nearestEdgeOfRect(rect, { x: 110, y: 30 })).toBe("left");
     expect(nearestEdgeOfRect(rect, { x: 290, y: 30 })).toBe("right");
     expect(nearestEdgeOfRect(rect, { x: 200, y: 5 })).toBe("top");
     expect(nearestEdgeOfRect(rect, { x: 200, y: 55 })).toBe("bottom");
   });
 
-  it("handles the documented case", () => {
+  it("chooses the nearest boundary for a pointer outside the rectangle", () => {
     expect(nearestEdgeOfRect(rect, { x: 320, y: 30 })).toBe("right");
     expect(nearestEdgeOfRect(rect, { x: 200, y: -20 })).toBe("top");
   });

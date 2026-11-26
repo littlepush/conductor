@@ -7,7 +7,7 @@ import { detectProxyEntry, proxyBaseUrl, proxyServerId } from "./proxyEntry";
 
 const SERVICE_ID = "0f4c9b2e-8a31-4d6f-9a52-1b7c3e5d4a10";
 
-describe("documented behavior", () => {
+describe("detectProxyEntry", () => {
   it("detects /p/{id}/web/ and /p/{id}/web", () => {
     expect(detectProxyEntry(`/p/${SERVICE_ID}/web/`)).toEqual({ serviceId: SERVICE_ID });
     expect(detectProxyEntry(`/p/${SERVICE_ID}/web`)).toEqual({ serviceId: SERVICE_ID });

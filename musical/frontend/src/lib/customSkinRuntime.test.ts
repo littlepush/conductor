@@ -17,7 +17,7 @@ function makeSkin(id: string, bgBase: string): CustomSkin {
   };
 }
 
-describe("documented behavior", () => {
+describe("customSkinRuntime", () => {
   afterEach(() => {
     document.getElementById("conductor-custom-skins")?.remove();
   });

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { showToast, useToastStore } from "./toastStore";
 
-describe("documented behavior", () => {
+describe("showToast", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     useToastStore.setState({ items: [] });

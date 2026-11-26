@@ -32,7 +32,7 @@ vi.stubGlobal(
 
 import { MermaidDiagram } from "./MermaidDiagram";
 
-describe("documented behavior", () => {
+describe("MermaidDiagram render host", () => {
   afterEach(() => {
     renderMock.mockReset();
   });

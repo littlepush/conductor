@@ -9,7 +9,7 @@ function event(seq: number, eventId: string): StoredEvent {
   return { seq, event_id: eventId, turn_id: "tn_x", session_id: "cs_x", event: "message_chunk", ts: "", payload: {} };
 }
 
-describe("documented behavior", () => {
+describe("EventDeduper", () => {
   it("when frame: duplicate event_id discard silently", () => {
     const deduper = new EventDeduper();
     expect(deduper.noteLive("e1")).toBe(true);

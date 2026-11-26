@@ -84,21 +84,21 @@ describe("serialize and rebuild", () => {
   });
 
   it("send clear (external value change) empty open", () => {
-    const { editor, rerender } = setupTyped("/how-to-coding fog moss elm pine completed");
-      rerender(
-        <ComposerInput
-          value=""
-          skillNames={NAMES}
-          placeholder="Type a message…"
-          menuOpen={false}
-          onChange={vi.fn()}
-          onKeyDown={vi.fn()}
-          onSlashToken={vi.fn()}
-          onFocus={vi.fn()}
-          onBlur={vi.fn()}
-          onPickFiles={vi.fn()}
-        />,
-      );
+    const { editor, rerender } = setupTyped("/how-to-coding finish the implementation");
+    rerender(
+      <ComposerInput
+        value=""
+        skillNames={NAMES}
+        placeholder="Type a message…"
+        menuOpen={false}
+        onChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onSlashToken={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+        onPickFiles={vi.fn()}
+      />,
+    );
     expect(editor.textContent).toBe("");
     expect(editor.dataset.empty).toBe("true");
   });
@@ -139,11 +139,11 @@ describe("(Issue #117)", () => {
   });
 });
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("input method composition", () => {
+  it("does not emit changes until composition ends", () => {
     const { editor, onChange } = setup("");
     fireEvent.compositionStart(editor);
-    editor.textContent = "fir wind moon coral";
+    editor.textContent = "refac";
     fireEvent.input(editor, { nativeEvent: { isComposing: true } });
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.compositionEnd(editor);
@@ -153,7 +153,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("keyboard routing", () => {
   it("Enter preventDefault(send route)", () => {
     const onKeyDown = vi.fn((event: { defaultPrevented: boolean; preventDefault: () => void }) => {
       event.preventDefault();
@@ -466,7 +466,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("paste routing", () => {
   it("plain text (during tokenization)", () => {
     const { editor, getText } = setupTyped("");
     const selection = document.getSelection();
@@ -489,7 +489,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("imperative cursor operations", () => {
   it("caretAtTokenBoundary: text start point / empty after true, during false", () => {
     const { editor, ref } = setupTyped("abc def");
     const node = editor.firstChild as Text;
@@ -502,7 +502,7 @@ describe("documented behavior", () => {
     expect(ref.current?.caretAtTokenBoundary()).toBe(true);
   });
 
-  it("empty input () forest——v2 fix", () => {
+  it("treats an element-anchored caret in an empty editor as a token boundary", () => {
 
 
 
@@ -526,7 +526,7 @@ describe("documented behavior", () => {
   });
 
   it("slashTokenQuery: /tokenization inside return null", () => {
-    const { editor, ref } = setupTyped("before meadow willow elm snow /how-to-cod jade lake vale rain");
+    const { editor, ref } = setupTyped("text before /how-to-cod and text after");
     const node = editor.firstChild as Text;
     const selection = document.getSelection();
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how".length);

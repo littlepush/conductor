@@ -24,7 +24,7 @@ describe("draft store", () => {
     expect(draft.workdir).toBe("/repo");
   });
 
-  it("handles the documented case", () => {
+  it("keeps drafts independent between tabs", () => {
     useDraftStore.getState().updateDraft(DRAFT_KEY_BLANK, { text: "A" });
     useDraftStore.getState().updateDraft("cs_x", { text: "B" });
     expect(useDraftStore.getState().getDraft(DRAFT_KEY_BLANK).text).toBe("A");

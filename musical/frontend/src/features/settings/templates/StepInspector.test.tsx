@@ -155,7 +155,7 @@ describe("step submit (Issue #165)", () => {
     expect(onPatchStep).not.toHaveBeenCalled();
   });
 
-  it("and other step duplicate name when during field,blur / Enter submit", () => {
+  it("rejects a duplicate step name on blur or Enter", () => {
     const { onPatchStep, input } = setup();
     fireEvent.change(input, { target: { value: "design" } });
 
@@ -309,8 +309,8 @@ describe("IoTab(v4 built-in item and)", () => {
     render(<IoTab draft={draftWith([step, stepDraft("b")])} step={step} isHuman={false} onPatchStep={onPatchStep} />);
     const input = screen.getByLabelText("output entry format instruction") as HTMLInputElement;
     expect(input.value).toBe("extract every task list item");
-    fireEvent.change(input, { target: { value: "each item only preserve pine ocean rain dune description" } });
-    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("each item only preserve pine ocean rain dune description");
+    fireEvent.change(input, { target: { value: "Keep only the description for each item" } });
+    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("Keep only the description for each item");
     fireEvent.change(input, { target: { value: "   " } });
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
   });
@@ -403,7 +403,7 @@ describe("Type agent dedicated (Issue #176)", () => {
     });
   });
 
-  it("agent step switch to loop detector: also thorn,detector watch/limit", () => {
+  it("clears agent fields and initializes detector settings when switching to a loop detector", () => {
     const onPatchStep = vi.fn();
     pickType(stepDraft("a"), "loop detector", onPatchStep);
     expect(onPatchStep).toHaveBeenCalledWith({
@@ -677,7 +677,7 @@ describe("Providers (list)", () => {
     return (call[0] as { providers: ProviderCandidate[] }).providers as unknown as Array<Record<string, unknown>>;
   }
 
-  it("title, thorn,default mark and delete button", () => {
+  it("shows the title, prompt, default marker, and delete button", () => {
     setup(listStep());
     expect(screen.getByText("Providers · 2")).toBeTruthy();
     expect(document.querySelectorAll("[class*=providerDefault]")).toHaveLength(1);
@@ -763,24 +763,24 @@ describe("human per-option follow-up prompts", () => {
 
   it("disables only the selected value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "approve": "approve pine meadow leaf ash", "reject": "reject pine meadow leaf ash" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "approve": "Explain why this is approved", "reject": "Explain why this is rejected" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "reject" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "approve": "approve pine meadow leaf ash" } });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "approve": "Explain why this is approved" } });
   });
 
   it("updates the prompt belonging to one value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "reject": "please mist bay shore wind" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "reject": "Please explain the rejection" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
     const input = screen.getByLabelText("follow-up prompt for reject") as HTMLInputElement;
-    expect(input.value).toBe("please mist bay shore wind");
-    fireEvent.change(input, { target: { value: "please write under reject pine meadow leaf ash" } });
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "please write under reject pine meadow leaf ash" } });
+    expect(input.value).toBe("Please explain the rejection");
+    fireEvent.change(input, { target: { value: "Please provide details when rejecting" } });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "Please provide details when rejecting" } });
   });
 
   it("without enum text human step (with)", () => {

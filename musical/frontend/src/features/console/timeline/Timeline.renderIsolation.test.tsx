@@ -149,12 +149,12 @@ describe("before memo", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("timeline render isolation", () => {
   it("only change of turn: change turn of Markdown again execute", () => {
 
     const entryA = makeEntry(
       makeTurn({ turn_id: "tn_a", status: "completed" }),
-      [makeMessage(1, "tn_a", "A willow lake sun dune body"), makeMessage(2, "tn_a", "A thorn brook rain wave body")],
+      [makeMessage(1, "tn_a", "A first message body"), makeMessage(2, "tn_a", "A second message body")],
     );
     const entryB = makeEntry(makeTurn({ turn_id: "tn_b", status: "running" }), []);
     entryB.live = {
@@ -162,7 +162,7 @@ describe("documented behavior", () => {
         messageId: "m_live_b",
         role: "assistant",
         subagent: null,
-        text: "B coral snow coral wind body",
+          text: "B streamed message body",
         startedAt: "2026-11-09T10:00:02",
         appliedEventIds: { ev_1: true },
       },
@@ -180,7 +180,7 @@ describe("documented behavior", () => {
           messageId: "m_live_b",
           role: "assistant",
           subagent: null,
-          text: "B coral snow coral wind body teal hazel coral sky",
+          text: "B streamed message body with appended text",
           startedAt: "2026-11-09T10:00:02",
           appliedEventIds: { ev_1: true, ev_2: true },
         },
@@ -208,14 +208,14 @@ describe("documented behavior", () => {
 
 
     const entryB = makeEntry(makeTurn({ turn_id: "tn_b2", status: "running" }), [
-      makeMessage(3, "tn_b2", "B fern wood ridge lake body"),
+      makeMessage(3, "tn_b2", "B replacement message body"),
     ]);
     entryB.live = {
       "m_live_b2/assistant/null": {
         messageId: "m_live_b2",
         role: "assistant",
         subagent: null,
-        text: "B coral snow coral wind body",
+          text: "B streamed message body",
         startedAt: "2026-11-09T10:00:02",
         appliedEventIds: { ev_1: true },
       },
@@ -233,7 +233,7 @@ describe("documented behavior", () => {
           messageId: "m_live_b2",
           role: "assistant",
           subagent: null,
-          text: "B coral snow coral wind body teal hazel coral sky",
+          text: "B streamed message body with appended text",
           startedAt: "2026-11-09T10:00:02",
           appliedEventIds: { ev_1: true, ev_2: true },
         },

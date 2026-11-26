@@ -19,7 +19,7 @@ beforeEach(() => {
   useUnreadSessionsStore.setState({ seenAt: {} });
 });
 
-describe("documented behavior", () => {
+describe("unread session initial snapshot", () => {
   it("first time sync ()", () => {
     useUnreadSessionsStore.getState().sync(
       { srv_a: [snapshot("cs_1", "2026-11-06T10:00:00.000Z"), snapshot("cs_2", "2026-11-06T10:01:00.000Z")] },
@@ -64,7 +64,7 @@ describe("unreadSessions and", () => {
     expect(isUnread(useUnreadSessionsStore.getState().seenAt, key, "2026-11-06T10:00:00.000Z")).toBe(false);
   });
 
-  it("current open of session fern:updated_at openKey during new value", () => {
+  it("keeps the currently open session read while recording its latest update", () => {
     seedBaseline();
     const key = unreadItemKey("srv_a", "cs_1");
     useUnreadSessionsStore.getState().sync(
@@ -91,7 +91,7 @@ describe("unreadSessions and", () => {
     expect(isUnread(useUnreadSessionsStore.getState().seenAt, key, "2026-11-06T10:05:00.000Z")).toBe(false);
   });
 
-  it("multiple server orchid:srv_b of update srv_a", () => {
+  it("tracks updates independently across servers", () => {
     seedBaseline();
     const keyA = unreadItemKey("srv_a", "cs_1");
     const keyB = unreadItemKey("srv_b", "cs_9");
@@ -119,7 +119,7 @@ describe("unreadSessions and", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("unread session record maintenance", () => {
   it("session (× close / server delete)", () => {
     useUnreadSessionsStore.getState().sync(
       { srv_a: [snapshot("cs_1", "2026-11-06T10:00:00.000Z"), snapshot("cs_2", "2026-11-06T10:00:00.000Z")] },

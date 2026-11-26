@@ -12,7 +12,7 @@ function setUrl(fixture: string | null): void {
   window.history.replaceState(null, "", fixture ? `/?fixture=${fixture}` : "/");
 }
 
-describe("documented behavior", () => {
+describe("activeFixture", () => {
   afterEach(() => setUrl(null));
 
   it("URL when return", () => {
@@ -28,7 +28,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("useFixture gating", () => {
   beforeEach(() => setUrl(null));
   afterEach(() => setUrl(null));
 

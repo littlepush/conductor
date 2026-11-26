@@ -16,7 +16,7 @@ import {
 
 const NAMES = new Set(["how-to-coding", "jargon-blocklist"]);
 
-describe("documented behavior", () => {
+describe("scanSkillTokens", () => {
   it("with during tokenization, return name and", () => {
     const text = "/how-to-coding review first /jargon-blocklist discuss later";
     expect(scanSkillTokens(text, NAMES)).toEqual([
@@ -39,7 +39,7 @@ describe("documented behavior", () => {
     expect(scanSkillTokens("", NAMES)).toEqual([]);
   });
 
-  it("handles the documented case", () => {
+  it("is case-sensitive and returns repeated tokens", () => {
     expect(scanSkillTokens("/How-To-Coding x", NAMES)).toEqual([]);
     const twice = scanSkillTokens("/how-to-coding and /how-to-coding", NAMES);
     expect(twice).toHaveLength(2);
@@ -78,7 +78,7 @@ describe("buildSkillItems / filterSkillItems / groupSkillItems", () => {
     },
   ];
 
-  it("PROVIDER all ok provider frost,failed", () => {
+  it("combines skills from all healthy providers and excludes failed providers", () => {
     const items = buildSkillItems(providers, null);
     expect(items.map((item) => item.name)).toEqual([
       "how-to-coding",
@@ -103,7 +103,7 @@ describe("buildSkillItems / filterSkillItems / groupSkillItems", () => {
     expect(filterSkillItems(items, "missing skill")).toEqual([]);
   });
 
-  it("olive:PROVIDER source, provider · source", () => {
+  it("groups by source for one provider and by provider plus source for all providers", () => {
     const items = buildSkillItems(providers, null);
     const all = groupSkillItems(items, null);
     expect(all.map((group) => group.head)).toEqual([
@@ -115,14 +115,14 @@ describe("buildSkillItems / filterSkillItems / groupSkillItems", () => {
     expect(onlyZcode.map((group) => group.head)).toEqual(["user", "plugin"]);
   });
 
-  it("handles the documented case", () => {
+  it("groups adjacent skills with the same source", () => {
     const groups = groupSkillItems(buildSkillItems(providers, "zcode"), "zcode");
     expect(groups[0].items).toHaveLength(2);
   });
 });
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("moveSkillActive", () => {
+  it("wraps at both ends of the list", () => {
     expect(moveSkillActive(0, -1, 3)).toBe(2);
     expect(moveSkillActive(2, 1, 3)).toBe(0);
     expect(moveSkillActive(1, 1, 3)).toBe(2);

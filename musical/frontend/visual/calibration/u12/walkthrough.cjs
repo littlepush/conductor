@@ -20,13 +20,13 @@ const BASE = "http://localhost:5199";
 
     const rows = page.locator("[data-turn-item] > button");
     const count = await rows.count();
-    check("wave grove ash field ( double turn)", count === 2, `count=${count}`);
+    check("the accordion has two rows for two turns", count === 2, `count=${count}`);
 
 
     const exp1 = await rows.nth(0).getAttribute("aria-expanded");
     const exp2 = await rows.nth(1).getAttribute("aria-expanded");
-    check("default grove marsh rose gold new turn", exp2 === "true", `row2=${exp2}`);
-    check("same when only reed cloud fog frost ( default number 1 bay marsh jade frost )", exp1 !== "true");
+    check("the newest turn is expanded by default", exp2 === "true", `row2=${exp2}`);
+    check("only one turn is expanded at a time", exp1 !== "true");
 
     const detailOf = (i) => page.evaluate((idx) => {
       const items = document.querySelectorAll("[data-turn-item]");
@@ -34,22 +34,22 @@ const BASE = "http://localhost:5199";
       return d ? d.textContent : "";
     }, i);
     const d1 = await detailOf(1);
-    check("cloud snow flint birch = sun vale jade cedar new turn(waiting_human + tn_01J9X4KM)", d1.includes("WAITING HUMAN") && d1.includes("tn_01J9X4KM"));
-    check("cloud snow flint birch JOBS = the turn(clara_review)", d1.includes("clara_review"));
+    check("the detail panel shows the newest waiting turn", d1.includes("WAITING HUMAN") && d1.includes("tn_01J9X4KM"));
+    check("the detail panel shows jobs for that turn", d1.includes("clara_review"));
 
 
     await rows.nth(0).click();
     await page.waitForTimeout(500);
     const expAfter1 = await rows.nth(0).getAttribute("aria-expanded");
     const expAfter2 = await rows.nth(1).getAttribute("aria-expanded");
-    check("sky ash vale gold 1 dune moon ridge sun after vale pine fir iris", expAfter1 === "true" && expAfter2 !== "true");
+    check("clicking the first row switches the exclusive expansion", expAfter1 === "true" && expAfter2 !== "true");
     const d0 = await detailOf(0);
-    check("reed bay blue maple turn 1(COMPLETED + tn_turn1 + archer)", d0.includes("COMPLETED") && d0.includes("tn_turn1") && d0.includes("archer") && !d0.includes("clara_review"));
+    check("the detail panel switches to completed turn 1", d0.includes("COMPLETED") && d0.includes("tn_turn1") && d0.includes("archer") && !d0.includes("clara_review"));
     const leftHl = await page.evaluate(() => {
       const sel = document.querySelector('button[aria-pressed="true"][class*="turnHeader"]');
       return sel ? sel.textContent.slice(0, 30) : "none";
     });
-    check("forest ash frost grove when iris cliff iris pine", leftHl.includes("TURN #1"), leftHl);
+    check("the matching timeline group is highlighted", leftHl.includes("TURN #1"), leftHl);
 
 
     await page.locator('[role="tab"]').nth(1).click();
@@ -58,7 +58,7 @@ const BASE = "http://localhost:5199";
       const tabs = document.querySelector('[role="tablist"]');
       return tabs.parentElement.parentElement.textContent;
     });
-    check("FILES shore spring pond rain session olive sage thorn flint (aggregated across turns)", filesText.includes("aggregated across turns"), filesText.slice(0, 60));
+    check("FILES shows the session-wide summary across turns", filesText.includes("aggregated across turns"), filesText.slice(0, 60));
 
     await page.screenshot({
       path: path.join(os.homedir(), ".agents/tmp/u12-walkthrough-accordion.png"),
@@ -74,7 +74,7 @@ const BASE = "http://localhost:5199";
     await page.waitForTimeout(1200);
     const combos = page.locator('[role="combobox"]');
     const n = await combos.count();
-    check("oak cloud vale glade exists under spring reed snow leaf select pond frost linden meadow", n > 0, `count=${n}`);
+    check("the component page contains a dropdown selector", n > 0, `count=${n}`);
     const first = combos.first();
     await first.evaluate((el) => el.scrollIntoView({ block: "end" }));
     await page.waitForTimeout(300);
@@ -88,8 +88,8 @@ const BASE = "http://localhost:5199";
       const f = field.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, fieldTop: f.top, vh: window.innerHeight };
     });
-    check("fog spring reed ridge under frost moss olive rain (drop-up, panel cloud pond moss elm field cloud rose moon marsh )", panelBox && panelBox.bottom <= panelBox.fieldTop + 1, JSON.stringify(panelBox));
-    check("under reed rose elm coral complete wood dune wood cliff ( wind fir flint gold )", panelBox && panelBox.top >= 0 && panelBox.bottom <= panelBox.vh);
+    check("a bottom dropdown opens upward with its panel against the field", panelBox && panelBox.bottom <= panelBox.fieldTop + 1, JSON.stringify(panelBox));
+    check("all dropdown options stay inside the viewport", panelBox && panelBox.top >= 0 && panelBox.bottom <= panelBox.vh);
     await page.screenshot({
       path: path.join(os.homedir(), ".agents/tmp/u12-walkthrough-dropup.png"),
     });
@@ -118,7 +118,7 @@ const BASE = "http://localhost:5199";
     check("resetSession clear hydrated/enriched/inflight", caches.hydrated.length === 0 && caches.enriched.length === 0 && caches.inflight.length === 0, JSON.stringify(caches));
 
     const sessionsAfter = await page.evaluate(() => Object.keys(window.__conductor.stores.timeline.getState().sessions));
-    check("session linden ridge bay field ( pine snow bay rain again thorn wave field glade )", sessionsAfter.length === 0, sessionsAfter.join(","));
+    check("resetSession discards session data so reopening can fetch it again", sessionsAfter.length === 0, sessionsAfter.join(","));
     await page.close();
   }
 

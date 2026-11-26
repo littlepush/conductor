@@ -60,7 +60,7 @@ function renderBody(servers: ServerEntry[]) {
   );
 }
 
-describe("documented behavior", () => {
+describe("WebRootSection", () => {
   it("shows the current directory, startup directory and the note", () => {
     render(<WebRootSection {...baseProps} />);
     expect(screen.getByText("WEB ROOT")).toBeTruthy();

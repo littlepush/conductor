@@ -55,7 +55,7 @@ describe("settings returnPath(close settings)", () => {
     expect(settingsReturnPath()).toBe("/session/s3?server=x");
   });
 
-  it("before path grove:/settingsX", async () => {
+  it("does not treat a /settingsX prefix as the settings route", async () => {
     const { rememberConsoleLocation, settingsReturnPath } = await loadModule();
     rememberConsoleLocation({ pathname: "/settingsX", search: "" });
     expect(settingsReturnPath()).toBe("/settingsX");

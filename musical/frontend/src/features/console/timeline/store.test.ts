@@ -271,7 +271,7 @@ describe("timeline store locateRequests()", () => {
 
 
 
-describe("timeline store enrich(when hill,#107)", () => {
+describe("timeline store enrichment timing", () => {
   function makeJob(overrides: Partial<Job> = {}): Job {
     return {
       job_id: "jb_1",
@@ -660,7 +660,7 @@ describe("timeline store enrich(when hill,#107)", () => {
     expect(artifactCalls()).toBe(2);
   });
 
-  it("handles the documented case", async () => {
+  it("refreshes artifacts when a turn reaches a terminal state", async () => {
     const { artifactCalls } = stubFetchCounting();
     seedRunningTurn();
     const store = useTimelineStore.getState();

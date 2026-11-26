@@ -13,7 +13,7 @@ function stubReader(read: string[] = []) {
   }) satisfies CssVarReader;
 }
 
-describe("documented behavior", () => {
+describe("buildXtermTheme", () => {
   it("variable, without", () => {
     const read: string[] = [];
     const theme = buildXtermTheme(stubReader(read));
@@ -23,7 +23,7 @@ describe("documented behavior", () => {
 
   });
 
-  it("ANSI ocean=--ok, orchid=--err, iris=--info, teal=--warn", () => {
+  it("maps ANSI green, red, blue, and yellow to semantic skin variables", () => {
     const theme = buildXtermTheme((name) => name);
     expect(theme.green).toBe("--ok");
     expect(theme.brightGreen).toBe("--ok");

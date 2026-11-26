@@ -26,7 +26,7 @@ function makeItem(opts: {
   return { entry: { serverId: "srv", sid: opts.sid, openedAt: opts.openedAt }, meta };
 }
 
-describe("documented behavior", () => {
+describe("sidebarSortKey", () => {
   it("with input session new turn when", () => {
     const item = makeItem({ sid: "a", openedAt: "2026-11-06T08:00:00.000Z", lastTurnCreatedAt: "2026-11-06T09:00:00.000Z" });
     expect(sidebarSortKey(item)).toBe("2026-11-06T09:00:00.000Z");
@@ -44,7 +44,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("sortByLastInputDesc", () => {
   it("follow last input when input", () => {
     const items = [
       makeItem({ sid: "old-input", openedAt: "2026-11-05T08:00:00.000Z", lastTurnCreatedAt: "2026-11-05T09:00:00.000Z" }),

@@ -111,7 +111,7 @@ describe("HorizontalScroll scroll", () => {
     expect(thumb.className).not.toContain("hidden");
   });
 
-  it("handles the documented case", () => {
+  it("updates scrollLeft while dragging the thumb", () => {
     const { scroller, thumb } = renderScroll(100, 400);
     Object.defineProperty(scroller, "scrollLeft", { value: 0, configurable: true, writable: true });
     fireEvent.pointerDown(thumb, { clientX: 10, pointerId: 1 });

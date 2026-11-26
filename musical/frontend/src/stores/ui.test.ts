@@ -64,7 +64,7 @@ describe("ui store", () => {
     expect(useUiStore.getState().skin).toBe("phantom");
   });
 
-  it("setCustomSkin write id and thorn,data-skin id", () => {
+  it("setCustomSkin stores the custom skin ID and applies it to data-skin", () => {
     useUiStore.getState().setCustomSkin(CUSTOM_SKIN);
     expect(document.documentElement.dataset.skin).toBe(CUSTOM_SKIN.id);
     expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe(CUSTOM_SKIN.id);

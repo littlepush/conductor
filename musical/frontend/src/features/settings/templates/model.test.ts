@@ -37,7 +37,7 @@ const DEV_PIPELINE_BODY = {
     archer: {
       provider: "opencode",
       agent: "archer",
-      config: "please completed forest fern pond sun",
+      config: "Please implement the requested change",
       outputs: [{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }],
       routing: [{ when: true, to: "clara_review" }],
     },
@@ -45,26 +45,26 @@ const DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "clara",
       extra_inputs: ["plan"],
-      config: "please thorn cedar linden mist",
-      outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes", "frost olive linden rain human confirm"] } }],
+      config: "Please review the implementation",
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes", "needs human review"] } }],
       routing: [
         { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
         { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
-        { when: [{ output: "verdict", op: "match", value: "frost olive linden rain human confirm" }], to: "manual_review" },
+        { when: [{ output: "verdict", op: "match", value: "needs human review" }], to: "manual_review" },
       ],
     },
     cody: {
       provider: "opencode",
       agent: "cody",
       extra_inputs: ["plan"],
-      config: "shore hazel forest iris",
+      config: "Run the automated checks",
       routing: [{ when: true, to: "clara_code_review" }],
     },
     clara_code_review: {
       provider: "opencode",
       agent: "clara",
       config: "review current branch",
-      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["approve", "requires changes", "frost olive linden rain human confirm"] } }],
+      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["approve", "requires changes", "needs human review"] } }],
       routing: [
         { when: [{ output: "code_verdict", op: "match", value: "requires changes" }], to: "cody" },
         { when: [{ output: "code_verdict", op: "match", value: "approve" }], to: "saber" },
@@ -82,17 +82,17 @@ const DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "saber",
       config: "execute final verify",
-      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["approve", "moss vale linden ash approve"] } }],
+      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["approve", "manual approval required"] } }],
       routing: [
         { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
-        { when: [{ output: "final_verdict", op: "match", value: "moss vale linden ash approve" }], to: "manual_review" },
+        { when: [{ output: "final_verdict", op: "match", value: "manual approval required" }], to: "manual_review" },
       ],
     },
     manual_review: {
       provider: "opencode",
       agent: "saber",
       extra_inputs: ["plan"],
-      config: "wood forest coral brook",
+      config: "Prepare the final response",
       routing: [{ when: true, to: "end" }],
     },
   },
@@ -102,7 +102,7 @@ function parseDevPipeline(): TemplateDraft {
   return parseTemplateBody(DEV_PIPELINE_BODY);
 }
 
-describe("documented behavior", () => {
+describe("parseTemplateBody", () => {
   it("preserve for_each of list, route and settings", () => {
     const body = {
       name: "items", entry: "plan", steps: {
@@ -157,7 +157,7 @@ describe("documented behavior", () => {
     expect("transitions" in body).toBe(false);
   });
 
-  it("human step and cloud:to end parse as end", () => {
+  it("parses human and terminal routes to end", () => {
     const draft = parseTemplateBody({
       name: "free-judge",
       entry: "note",
@@ -176,7 +176,7 @@ describe("documented behavior", () => {
     expect(draft.steps[1].routing[0].to).toEqual({ kind: "end" });
   });
 
-  it("when and river:true / otherwise / / in / contains / contains_any", () => {
+  it("parses boolean, otherwise, match, membership, and containment conditions", () => {
     const draft = parseTemplateBody({
       name: "ops",
       entry: "a",
@@ -243,7 +243,7 @@ describe("documented behavior", () => {
     expect("reset" in (steps2.a.routing as Record<string, unknown>[])[0]).toBe(false);
   });
 
-  it("detector cedar:loop=true / loop=false parse as text", () => {
+  it("parses loop-detector boolean results as text conditions", () => {
     const draft = parseTemplateBody({
       name: "loop",
       entry: "review",
@@ -272,7 +272,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("serializeTemplateDraft", () => {
   it("parse → body and original body", () => {
     const draft = parseDevPipeline();
     const body = serializeTemplateDraft(draft);
@@ -286,11 +286,11 @@ describe("documented behavior", () => {
     expect(steps.clara_review.routing).toEqual([
       { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
       { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
-      { when: [{ output: "verdict", op: "match", value: "frost olive linden rain human confirm" }], to: "manual_review" },
+      { when: [{ output: "verdict", op: "match", value: "needs human review" }], to: "manual_review" },
     ]);
     expect(steps.verify.routing).toEqual([
       { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
-      { when: [{ output: "final_verdict", op: "match", value: "moss vale linden ash approve" }], to: "manual_review" },
+      { when: [{ output: "final_verdict", op: "match", value: "manual approval required" }], to: "manual_review" },
     ]);
   });
 
@@ -300,7 +300,7 @@ describe("documented behavior", () => {
       entry: "a",
       steps: {
         a: { config: "work", routing: [{ when: true, to: "end" }] },
-        b: { provider: "opencode", config: "jade sun sky ridge" },
+        b: { provider: "opencode", config: "Review the change" },
       },
     });
     const body = serializeTemplateDraft(draft);
@@ -414,7 +414,7 @@ describe("documented behavior", () => {
     expect("outputs" in steps.loop_check).toBe(false);
   });
 
-  it("step level model: declare when field,null (Issue #79)", () => {
+  it("preserves an explicitly declared null step-level model", () => {
     const body = {
       name: "with-model",
       entry: "a",
@@ -443,7 +443,7 @@ describe("documented behavior", () => {
         a: {
           provider: "p",
           config: "x",
-          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "call API wave sand cedar wind" } }],
+          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "Call the API and summarize the response" } }],
           unknown_step_field: 42,
         },
       },
@@ -454,7 +454,7 @@ describe("documented behavior", () => {
     const steps = roundTripped.steps as Record<string, Record<string, unknown>>;
     expect(steps.a.unknown_step_field).toBe(42);
     const entry = steps.a.outputs as { format: Record<string, unknown> }[];
-    expect(entry[0].format.instruction).toBe("call API wave sand cedar wind");
+    expect(entry[0].format.instruction).toBe("Call the API and summarize the response");
     expect(entry[0].format.max_length).toBe(100);
 
     const target = draft.steps.find((step) => step.id === "a")!;
@@ -467,11 +467,11 @@ describe("documented behavior", () => {
 });
 
 describe("signalEntries / operatorsForSignal()", () => {
-  it("pond;object and built-in step_response", () => {
+  it("preserves object outputs and the built-in step response", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
     expect(signalEntries(clara)).toEqual([
-      { name: "verdict", kind: "enum", enumValues: ["approve", "requires changes", "frost olive linden rain human confirm"] },
+      { name: "verdict", kind: "enum", enumValues: ["approve", "requires changes", "needs human review"] },
     ]);
     const archer = draft.steps.find((step) => step.id === "archer")!;
     expect(signalEntries(archer).map((signal) => signal.name)).toEqual(["plan"]);
@@ -489,7 +489,7 @@ describe("signalEntries / operatorsForSignal()", () => {
     expect(signalEntries(draft.steps[1])).toEqual([{ name: "loop", kind: "boolean", enumValues: null }]);
   });
 
-  it("rose:enum/iris → match/in;list → contains/contains_any", () => {
+  it("offers match operators for enums and containment operators for lists", () => {
     expect(operatorsForSignal("enum")).toEqual(["match", "in"]);
     expect(operatorsForSignal("number")).toEqual(["match", "in"]);
     expect(operatorsForSignal("boolean")).toEqual(["match", "in"]);
@@ -535,7 +535,7 @@ describe("signalEntries / operatorsForSignal()", () => {
 describe("built-in item (step_response)", () => {
   const draft = parseDevPipeline();
 
-  it("and option step lake,detector of loop", () => {
+  it("collects targets from option steps and loop detectors", () => {
     expect(builtinResponseKey("archer")).toBe("archer.step_response");
     const options = builtinArtifactOptions(draft.steps);
     expect(options).toHaveLength(draft.steps.length);
@@ -683,7 +683,7 @@ describe("human per-option follow-up prompts", () => {
       entry: "a",
       steps: { a: { provider: "p", config: "x" } },
     });
-    draft.steps[0].inputPrompts = { "approve": "violet orchid willow rain" };
+    draft.steps[0].inputPrompts = { "approve": "Explain the approval" };
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).a;
     expect(step).not.toHaveProperty("input_prompts");
@@ -700,7 +700,7 @@ describe("firstIssue(server validate result)", () => {
 });
 
 describe("stepTargets / branchEdgeLabel", () => {
-  it("handles the documented case", () => {
+  it("collects targets from a step routing table", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
     expect(stepTargets(clara)).toEqual(["archer", "cody", "manual_review"]);
@@ -729,7 +729,7 @@ describe("stepTargets / branchEdgeLabel", () => {
     expect(branchEdgeLabel({ ...branch({ kind: "true" }), continue: true })).toBe("always ·→");
   });
 
-  it("detector cedar:loop=true / loop=false", () => {
+  it("serializes loop-detector true and false routes", () => {
     expect(
       branchEdgeLabel({ id: "b", when: { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] }, to: { kind: "end" } }),
     ).toBe("loop=true");
@@ -739,7 +739,7 @@ describe("stepTargets / branchEdgeLabel", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("autoLayout", () => {
   it("result consistent;END last", () => {
     const draft = parseDevPipeline();
     const first = autoLayout(draft);
@@ -754,7 +754,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("nextStepName", () => {
   it("get first step_N / human_N / loop_N", () => {
     const draft = newTemplateDraft();
     draft.steps.push({ id: "step_1", type: "agent", provider: "p", config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
@@ -765,7 +765,7 @@ describe("documented behavior", () => {
 });
 
 describe("newStepDraft(detector)", () => {
-  it("detector step with watch/limit without outputs grove;agent step empty", () => {
+  it("serializes detector settings without outputs and omits empty agent fields", () => {
     const detector = newStepDraft("loop_check", "loop_count_detector", undefined);
     expect(detector.detector).toEqual({ watch: "", limit: 3 });
     expect(detector.outputs).toEqual([]);
@@ -820,7 +820,7 @@ describe("on_human_request round trip (Issue #91 default pause)", () => {
     expect(invalid.steps.find((step) => step.id === "a")!.onHumanRequest).toBeUndefined();
   });
 
-  it("serialize: declare when field,undefined (keep)", () => {
+  it("preserves an explicitly declared undefined-compatible field", () => {
     const terminate = newTemplateDraft();
     terminate.name = "t1";
     terminate.entry = "a";
@@ -993,7 +993,7 @@ describe("providers list (parse and serialize)", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("stepTargetLine", () => {
   const base = { id: "a", type: "agent" as const, config: "x", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} };
 
   it("providers list show and ×N", () => {
@@ -1255,7 +1255,7 @@ describe("auto_reply step (Issue #276)", () => {
     });
   });
 
-  it("new mist:max default 1, content empty string;0 write", () => {
+  it("uses one as the default maximum and preserves explicit zero values", () => {
     const step = newStepDraft("reply_1", "auto_reply", undefined);
     expect(step.autoReply).toEqual({ maxReplyCount: 1, content: "" });
     const draft = newTemplateDraft();
@@ -1266,7 +1266,7 @@ describe("auto_reply step (Issue #276)", () => {
     expect(steps.reply_1).toEqual({ type: "auto_reply", max_reply_count: 0, auto_reply_content: "x" });
   });
 
-  it("lake:agent step switch to auto_reply after provider / config / outputs", () => {
+  it("removes provider, config, and outputs when switching an agent step to auto_reply", () => {
     const draft = parseTemplateBody({
       name: "sw",
       entry: "a",

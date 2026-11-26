@@ -126,7 +126,7 @@ function waitingTimeline(
             wait_kind: "declared",
             waiting_request: {
               kind: form.kind,
-              title: "please write under under hazel snow wave iris",
+              title: "Please provide the deployment notes",
               description: "",
               options: form.options,
             },
@@ -208,7 +208,7 @@ describe("empty metadata selection behavior (Issue #114)", () => {
     expect(useDraftStore.getState().drafts[DRAFT_KEY_BLANK]?.template).toBeNull();
   });
 
-  it("without (full empty record) willow,TEMPLATE none", async () => {
+  it("keeps TEMPLATE set to none when no selection is remembered", async () => {
     getLastSelectedMock.mockResolvedValue(NO_MEMORY);
     renderComposer();
     await act(async () => {
@@ -223,7 +223,7 @@ describe("empty metadata selection behavior (Issue #114)", () => {
 describe("declared · input (Issue #204)", () => {
   it("waiting appear: under attachment button hide, input text, button INTERRUPT+SUBMIT", () => {
 
-    useDraftStore.setState({ drafts: { cs_1: queuedDraft("sky violet dune bay during of message", true) } });
+    useDraftStore.setState({ drafts: { cs_1: queuedDraft("message queued while offline", true) } });
     useTimelineStore.setState({
       sessions: { "srv_a/cs_1": waitingTimeline("jb_wait", { kind: "input", options: [] }) },
     });
@@ -247,12 +247,12 @@ describe("declared · input (Issue #204)", () => {
     useTimelineStore.setState({
       sessions: { "srv_a/cs_1": waitingTimeline("jb_wait", { kind: "input", options: [] }) },
     });
-    useDraftStore.setState({ drafts: { cs_1: queuedDraft("sky violet dune bay during of message") } });
+    useDraftStore.setState({ drafts: { cs_1: queuedDraft("message queued while offline") } });
     renderComposer(SESSION, "cs_1");
 
     const editor = document.querySelector("[data-composer-input]") as HTMLElement;
     expect(editor).not.toBeNull();
-    fireEvent.input(editor, { target: { textContent: "under pine stone wood hill test" } });
+    fireEvent.input(editor, { target: { textContent: "updated draft text" } });
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     await waitFor(() => {
       expect(submit.disabled).toBe(false);
@@ -263,12 +263,12 @@ describe("declared · input (Issue #204)", () => {
         expect.objectContaining({ id: "srv_a" }),
         "cs_1",
         "tn_wait",
-        { text: "under pine stone wood hill test" },
+        { text: "updated draft text" },
     );
     });
 
     const draft = useDraftStore.getState().drafts["cs_1"];
-    expect(draft?.text).toBe("sky violet dune bay during of message");
+    expect(draft?.text).toBe("message queued while offline");
   });
 
   it("verdict state (enum step) primary input area keep normal send state", () => {

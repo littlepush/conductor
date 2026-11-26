@@ -45,7 +45,7 @@ for (let x = 0; x <= width; x += 1) {
     start = -1;
   }
 }
-console.log("\ndawn iris pine cedar ( logic px):");
+console.log("\ncolumn segments (logical px):");
 for (const seg of segments) {
   console.log(`x ${(seg.x0 / 2).toFixed(1)} .. ${(seg.x1 / 2).toFixed(1)}  w ${((seg.x1 - seg.x0) / 2).toFixed(1)}`);
 }
@@ -67,7 +67,7 @@ for (let y = 0; y <= height; y += 1) {
     rstart = -1;
   }
 }
-console.log("\nbay moss olive leaf ( logic px, before 40 section ):");
+console.log("\nrow segments (logical px, first 40):");
 for (const row of rows.slice(0, 40)) {
   console.log(`y ${(row.y0 / 2).toFixed(1)} .. ${(row.y1 / 2).toFixed(1)}  h ${((row.y1 - row.y0) / 2).toFixed(1)}`);
 }

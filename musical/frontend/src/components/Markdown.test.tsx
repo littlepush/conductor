@@ -30,17 +30,17 @@ import { Markdown } from "./Markdown";
 
 describe("Markdown message render", () => {
   it("text p, without ()", () => {
-    const { container } = render(<Markdown text="only with fern rose mist wave" />);
+    const { container } = render(<Markdown text="plain text only" />);
     const body = container.firstElementChild!;
     expect(body.children).toHaveLength(1);
     expect(body.children[0].tagName).toBe("P");
-    expect(body.textContent).toBe("only with fern rose mist wave");
+    expect(body.textContent).toBe("plain text only");
   });
 
   it("/ list / GFM", () => {
-    const text = "**sand gold cliff pond**\n\n- cliff teal hazel linden\n- beta\n\n| columnA | columnB |\n| --- | --- |\n| 1 | 2 |";
+    const text = "**Important note**\n\n- first item\n- second item\n\n| columnA | columnB |\n| --- | --- |\n| 1 | 2 |";
     const { container } = render(<Markdown text={text} />);
-    expect(container.querySelector("strong")?.textContent).toBe("sand gold cliff pond");
+    expect(container.querySelector("strong")?.textContent).toBe("Important note");
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.querySelectorAll("table th, table td")).toHaveLength(4);
   });
@@ -69,7 +69,7 @@ describe("Markdown message render", () => {
     expect(block?.textContent).toContain("x = 1");
   });
 
-  it("mermaid moss,jsdom render failure + error notice", async () => {
+  it("falls back to source text when Mermaid rendering fails in jsdom", async () => {
     const text = "```mermaid\nflowchart TD\n  A --> B\n```";
     const { container } = render(<Markdown text={text} />);
 
@@ -82,10 +82,10 @@ describe("Markdown message render", () => {
     expect(container.textContent).toContain("A --> B");
   });
 
-  it("handles the documented case", () => {
+  it("shows the trailing cursor only for streaming output", () => {
     const withCursor = render(<Markdown text="streaming output during" trailingCursor />);
     expect((withCursor.container.firstElementChild as HTMLElement).className).toContain("cursorTrailing");
-    const without = render(<Markdown text="fog moss elm pine completed" />);
+    const without = render(<Markdown text="Task completed" />);
     expect((without.container.firstElementChild as HTMLElement).className).not.toContain("cursorTrailing");
   });
 });
@@ -96,7 +96,7 @@ describe("Markdown file path link", () => {
   it("absolute / ~ / file:// file path (href, 404)", () => {
     const onFileLink = vi.fn();
     const text =
-      "willow fog moon reed:[shot](/Users/me/.agents/tmp/x/a.png),[home](~/.agents/tmp/b.png),[local](file:///Users/me/c.md)";
+      "Local files: [shot](/Users/me/.agents/tmp/x/a.png), [home](~/.agents/tmp/b.png), [local](file:///Users/me/c.md)";
     const { container } = render(<Markdown text={text} onFileLink={onFileLink} />);
 
     const links = container.querySelectorAll("a[class*='fileLink']");

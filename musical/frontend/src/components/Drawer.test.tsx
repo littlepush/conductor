@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Drawer } from "./Drawer";
 
-describe("documented behavior", () => {
+describe("Drawer width resizing", () => {
   it("onWidthDrag provide when", () => {
     const onWidthDrag = vi.fn();
     const onResizeEnd = vi.fn();
@@ -40,7 +40,7 @@ describe("documented behavior", () => {
     expect(onResizeEnd).toHaveBeenCalledTimes(1);
   });
 
-  it("handles the documented case", () => {
+  it("narrows the drawer to its minimum width", () => {
     const onWidthDrag = vi.fn();
     const { container } = render(
       <Drawer open onClose={() => undefined} width={720} onWidthDrag={onWidthDrag} minWidth={480}>

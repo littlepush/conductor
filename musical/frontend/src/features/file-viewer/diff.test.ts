@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { coerceDiffText, parseUnifiedDiff } from "./diff";
 
-describe("documented behavior", () => {
-  it("handles the documented case", () => {
+describe("parseUnifiedDiff", () => {
+  it("classifies header, added, removed, and context lines", () => {
     const lines = parseUnifiedDiff(
       ["@@ -1,3 +1,3 @@", " context", "+added", "-removed", "+++ b/file.ts", "--- a/file.ts", ""].join("\n"),
     );
@@ -32,7 +32,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("coerceDiffText", () => {
   it("zcode JSON get display.structuredPatch[].lines", () => {
     const envelope = JSON.stringify({
       success: true,

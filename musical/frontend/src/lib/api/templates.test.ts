@@ -15,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("documented behavior", () => {
+describe("listTemplates", () => {
   it("reads every page when the caller does not request one page", async () => {
     const pages = [
       { items: Array.from({ length: 200 }, (_, index) => ({ name: `t${index}` })), total: 401 },

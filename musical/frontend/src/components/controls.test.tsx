@@ -9,7 +9,7 @@ import { Tabs } from "./Tabs";
 
 
 
-describe("documented behavior", () => {
+describe("Button", () => {
   it("render variant and text, disable when", () => {
     const onClick = vi.fn();
     const { container } = render(
@@ -24,7 +24,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("Select", () => {
   const options = [
     { value: "a", label: "Alpha" },
     { value: "b", label: "Beta", disabled: true },
@@ -57,7 +57,7 @@ describe("documented behavior", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("inspection batch G17: only dawn,hint", () => {
+  it("renders one heading for adjacent options in the same group and shows hints", () => {
 
 
     const grouped = [

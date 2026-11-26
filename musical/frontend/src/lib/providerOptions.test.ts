@@ -56,7 +56,7 @@ describe("buildProviderOptions provider under", () => {
 });
 
 describe("buildPrimaryAgentOptions agent under", () => {
-  it("only get primary fog:value = id,label = show", () => {
+  it("uses the provider ID as the value and display name as the label", () => {
     const options = buildPrimaryAgentOptions([
       agentEntry(),
       agentEntry({ id: "plan", name: "Plan" }),

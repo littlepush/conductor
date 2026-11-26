@@ -29,7 +29,7 @@ function fullColors(): SkinColors {
   };
 }
 
-describe("documented behavior", () => {
+describe("skinFile", () => {
   afterEach(() => {
     document.querySelectorAll("a[data-skin-file-download]").forEach((el) => el.remove());
   });
@@ -87,7 +87,7 @@ describe("documented behavior", () => {
     expect(result.file.colors.accent).toBe("orange");
   });
 
-  it("handles the documented case", () => {
+  it("ignores unknown top-level keys for forward compatibility", () => {
     const file = { ...serializeSkinFile({ name: "x", base_skin: null, colors: fullColors() }), futureField: true };
     const result = parseSkinFile(JSON.stringify(file));
     expect(result.kind).toBe("ok");

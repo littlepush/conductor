@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 
 describe("MsgUser attachment ()", () => {
-  it("isImageAttachment:png/jpg/webp hazel,txt/pdf pond;attachmentName get last one section", () => {
+  it("detects image attachments and extracts the final path segment as the name", () => {
     expect(isImageAttachment("file:///up/sessions/cs_1/shot.png")).toBe(true);
     expect(isImageAttachment("file:///up/sessions/cs_1/IMG.JPG")).toBe(true);
     expect(isImageAttachment("file:///up/sessions/cs_1/notes.txt")).toBe(false);

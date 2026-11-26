@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Chip } from "./Chip";
 
 
-describe("documented behavior", () => {
+describe("Chip removal control", () => {
   it("selected onRemove when render ×; click only trigger onRemove", () => {
     const onRemove = vi.fn();
     const onClick = vi.fn();

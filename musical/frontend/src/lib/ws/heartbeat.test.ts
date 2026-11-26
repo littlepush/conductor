@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PING_INTERVAL_MS, WsHeartbeat } from "./heartbeat";
 
-describe("documented behavior", () => {
+describe("WsHeartbeat", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });

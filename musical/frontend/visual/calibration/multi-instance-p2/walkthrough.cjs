@@ -102,20 +102,20 @@ async function main() {
 
   const markers = [];
   const sids = [];
-  const names = ["p2w01 Ameadow sky cloud fir", "p2w02 Bwave oak oak stone", "p2w03 LRU04", "p2w04 LRU05", "p2w05 LRU06", "p2w06 LRU07", "p2w07 LRU08", "p2w08 LRU09", "p2w09 initial collapsed stateX", "p2w10 initial collapsed stateY"];
+  const names = ["p2w01 session A", "p2w02 session B", "p2w03 LRU04", "p2w04 LRU05", "p2w05 LRU06", "p2w06 LRU07", "p2w07 LRU08", "p2w08 LRU09", "p2w09 initially collapsed X", "p2w10 initially collapsed Y"];
   for (const name of names) {
     markers.push(name);
     sids.push(await createSession(name));
   }
   const [A, B, , , , , , , X, Y] = sids;
-  markers.unshift("p2w00 scroll cliff dawn snow ocean session");
+  markers.unshift("p2w00 scroll-position session");
   const TALL = await createSession(markers[0]);
   sids.unshift(TALL);
   for (let i = 2; i <= 30; i += 1) {
     await fetch(`${PODIUM}/api/sessions/${TALL}/turns`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: `p2w00 number ${i} willow violet dune olive turn` }),
+      body: JSON.stringify({ text: `p2w00 turn ${i}` }),
     });
   }
 
@@ -221,21 +221,21 @@ async function main() {
   await openSession(TALL);
   await page.waitForTimeout(400);
   const restoredScroll = await timelineScrollTop();
-  check("P2-1 thorn cloud dune orchid session: scroll position rose plum grove lake restore (G1 iris hill leaf oak )", restoredScroll !== null && Math.abs(restoredScroll - 400) <= 2, `restored=${restoredScroll}`);
+  check("P2-1 the tall session restores its saved scroll position", restoredScroll !== null && Math.abs(restoredScroll - 400) <= 2, `restored=${restoredScroll}`);
   await page.screenshot({ path: `${OUT}/p2-w1-scroll-restored.png` });
 
 
   await setInspectorScroll(150);
   await page.waitForTimeout(700);
   const storedInsScroll = (await instanceUiOf(keyOf(TALL)))?.inspectorScroll ?? null;
-  check("P2-2 willow harbor wind elm scroll throttle write instanceUi(≈150)", storedInsScroll !== null && Math.abs(storedInsScroll - 150) <= 2, `stored=${storedInsScroll}`);
+  check("P2-2 throttled scrolling stores about 150px in instanceUi", storedInsScroll !== null && Math.abs(storedInsScroll - 150) <= 2, `stored=${storedInsScroll}`);
 
   await openSession(B);
   await page.waitForTimeout(800);
   await openSession(TALL);
   await page.waitForTimeout(400);
   const restoredInsScroll = await inspectorScrollTop();
-  check("P2-2 switch back: willow harbor wind elm scroll position forest hazel spring brook", restoredInsScroll !== null && Math.abs(restoredInsScroll - 150) <= 2, `restored=${restoredInsScroll}`);
+  check("P2-2 switching back restores the per-instance scroll position", restoredInsScroll !== null && Math.abs(restoredInsScroll - 150) <= 2, `restored=${restoredInsScroll}`);
 
 
   await page.getByRole("tab", { name: "FILES" }).click();
@@ -245,27 +245,27 @@ async function main() {
   await openSession(B);
   await page.waitForTimeout(800);
   const bTabFiles = await page.getByRole("tab", { name: "FILES" }).getAttribute("aria-selected");
-  check("P2-2 B linden sage lake linden ( orchid reed pine sage → default TURN, flint rose sage olive TALL of FILES)", bTabFiles === "false", `aria-selected=${bTabFiles}`);
+  check("P2-2 B keeps its default TURN tab instead of inheriting TALL's FILES tab", bTabFiles === "false", `aria-selected=${bTabFiles}`);
   await openSession(TALL);
   await page.waitForTimeout(400);
   const tallTabFiles = await page.getByRole("tab", { name: "FILES" }).getAttribute("aria-selected");
-  check("P2-2 switch back TALL:FILES gold glade gold moss", tallTabFiles === "true", `aria-selected=${tallTabFiles}`);
+  check("P2-2 switching back to TALL restores the FILES tab", tallTabFiles === "true", `aria-selected=${tallTabFiles}`);
 
 
   await page.getByRole("button", { name: "Collapse panel" }).click();
   await page.waitForTimeout(300);
-  check("P2-3 TALL collapse: vale reed leaf gold + write instanceUi", await panelCollapsed(), `collapsed=${await panelCollapsed()}`);
-  check("P2-3 ocean birch meadow linden server hill wave shore olive", (await instanceUiOf(keyOf(TALL)))?.inspectorCollapsed === true);
+  check("P2-3 collapsing TALL updates the layout and instanceUi", await panelCollapsed(), `collapsed=${await panelCollapsed()}`);
+  check("P2-3 the collapsed state is stored under the server and session key", (await instanceUiOf(keyOf(TALL)))?.inspectorCollapsed === true);
   await page.screenshot({ path: `${OUT}/p2-w3-collapsed.png` });
   await openSession(B);
   await page.waitForTimeout(800);
-  check("P2-3 B lake sky vale forest: fir pine fog field settings teal iris teal mist → expand ( flint rose sage olive TALL olive dawn frost meadow )", !(await panelCollapsed()));
+  check("P2-3 B uses its own default expanded panel state", !(await panelCollapsed()));
   await openSession(TALL);
   await page.waitForTimeout(400);
-  check("P2-3 switch back TALL: leaf orchid coral fern ( blue cliff hill spring )", await panelCollapsed());
+  check("P2-3 switching back to TALL restores the collapsed panel", await panelCollapsed());
   await page.getByRole("button", { name: "Expand panel" }).click();
   await page.waitForTimeout(300);
-  check("P2-3 flint frost river ridge", (await instanceUiOf(keyOf(TALL)))?.inspectorCollapsed === false && !(await panelCollapsed()));
+  check("P2-3 expanding TALL updates both the store and layout", (await instanceUiOf(keyOf(TALL)))?.inspectorCollapsed === false && !(await panelCollapsed()));
 
 
   await openSession(A);
@@ -286,10 +286,10 @@ async function main() {
     const el = document.activeElement;
     return el && el.tagName === "TEXTAREA" ? { start: el.selectionStart, text: el.value } : null;
   });
-  check("P2-4 before set:A input stone dune iris sky with cliff fern jade coral, dawn thorn sage cedar during section", aSelection !== null && aSelection.start === 6, JSON.stringify(aSelection));
+  check("P2-4 setup: A contains text with a selection at offset 6", aSelection !== null && aSelection.start === 6, JSON.stringify(aSelection));
   await openSession(B);
   await page.waitForTimeout(800);
-  await fillVisibleComposer("b marsh harbor ridge vale");
+  await fillVisibleComposer("draft text for B");
   await openSession(A);
   await page.waitForFunction(() => {
     const el = document.activeElement;
@@ -299,9 +299,9 @@ async function main() {
     const el = document.activeElement;
     return { start: el.selectionStart, text: el.value };
   });
-  check("P2-4 switch back A: river marsh elm leaf input leaf river ocean elm", true);
+  check("P2-4 switching back to A restores its input text", true);
   check("P2-4 switch back A: text preserve", aAfter.text === "hello conductor world", `text=${aAfter.text}`);
-  check("P2-4 switch back A: wind birch gold coral position preserve", aAfter.start === 6, `selectionStart=${aAfter.start}`);
+  check("P2-4 switching back to A preserves the selection position", aAfter.start === 6, `selectionStart=${aAfter.start}`);
 
 
 
@@ -312,10 +312,10 @@ async function main() {
   await page.waitForTimeout(1500);
   const evictedKey = keyOf(TALL);
   const keptKey = keyOf(A);
-  check("P2-5 open 9 willow violet dune olive session: hazel cedar sand river 8(turn DOM 8 willow violet dune olive )", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
-  check("P2-5 LRU evict TALL:instanceUi birch bay olive cloud", (await instanceUiOf(evictedKey)) === null);
-  check("P2-5 shore snow coral sky instanceUi preserve (A)", (await instanceUiOf(keptKey)) !== null);
-  check("P2-5 number 9 sage meadow sage linden after willow vale meadow field new open vale snow pond orchid ( reed cloud elm jade )", (await currentHash()).includes(sids[8]), await currentHash());
+  check("P2-5 opening nine sessions limits the turn DOM to eight instances", (await turnNodeCount()) === 8, `turnNodes=${await turnNodeCount()}`);
+  check("P2-5 LRU eviction removes TALL's instanceUi state", (await instanceUiOf(evictedKey)) === null);
+  check("P2-5 a retained instance keeps its instanceUi state", (await instanceUiOf(keptKey)) !== null);
+  check("P2-5 opening the ninth session leaves its route active", (await currentHash()).includes(sids[8]), await currentHash());
 
 
 
@@ -329,8 +329,8 @@ async function main() {
     await page.waitForTimeout(600);
   };
   await closeBySid(A);
-  check("P2-6 × close A:instanceUi birch bay olive cloud", (await instanceUiOf(keptKey)) === null);
-  check("P2-6 × close current A: fir cloud blue jade (D1)", (await currentHash()).includes(sids[8]), await currentHash());
+  check("P2-6 closing A removes its instanceUi state", (await instanceUiOf(keptKey)) === null);
+  check("P2-6 closing inactive A keeps the current route", (await currentHash()).includes(sids[8]), await currentHash());
 
 
 
@@ -353,14 +353,14 @@ async function main() {
   });
   await openSession(X);
   await page.waitForTimeout(1200);
-  check("P2-7 old fern sky jade orchid: new instance X initial collapsed state = server violet sage cloud wave ( collapse )", await panelCollapsed());
+  check("P2-7 a new instance X inherits the server's initial collapsed state", await panelCollapsed());
   await page.screenshot({ path: `${OUT}/p2-w7-legacy-collapsed.png` });
   await page.getByRole("button", { name: "Expand panel" }).click();
   await page.waitForTimeout(300);
-  check("P2-7 X expand only cliff spring wave flint (instanceUi collapsed=false)", (await instanceUiOf(keyOf(X)))?.inspectorCollapsed === false && !(await panelCollapsed()));
+  check("P2-7 expanding X only changes X's instanceUi state", (await instanceUiOf(keyOf(X)))?.inspectorCollapsed === false && !(await panelCollapsed()));
   await openSession(Y);
   await page.waitForTimeout(1000);
-  check("P2-7 new instance Y unaffected: hazel hill ocean flint old sun willow wave forest ( collapse )", await panelCollapsed());
+  check("P2-7 new instance Y remains at the server's initial collapsed state", await panelCollapsed());
 
 
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -368,7 +368,7 @@ async function main() {
   const written = await page.evaluate(() => JSON.parse(localStorage.getItem("conductor.panels")));
   const row = written?.items?.find((item) => item.serverId === "srv_local");
   check(
-    "P2-7 jade teal frost jade preserve inspectorCollapsed( moss brook snow bay ), vale oak moon iris terminalOpen",
+    "P2-7 legacy migration preserves inspectorCollapsed and drops obsolete terminalOpen",
     row !== undefined && row.inspectorCollapsed === true && row.sidebarCollapsed === true && !("terminalOpen" in row),
     JSON.stringify(row),
   );
@@ -376,8 +376,8 @@ async function main() {
   await browser.close();
 
   const failed = results.filter((r) => r.startsWith("FAIL")).length;
-  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve\n`);
-  console.log(`\nblue hill violet iris assertion:${results.length - failed}/${results.length} approve`);
+  fs.writeFileSync(path.join(OUT, "walkthrough-results.txt"), `${results.join("\n")}\n\nwalkthrough assertions: ${results.length - failed}/${results.length} passed\n`);
+  console.log(`\nwalkthrough assertions: ${results.length - failed}/${results.length} passed`);
 
 
 

@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.mocked(onConnectionState).mockClear();
 });
 
-describe("documented behavior", () => {
+describe("useServerStatus aggregation", () => {
   it("success + without → online(and)", async () => {
     vi.mocked(fetchHealth).mockResolvedValue(HEALTH);
     const { result } = renderHook(() => useServerStatus([SERVER], null), { wrapper });

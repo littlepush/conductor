@@ -244,7 +244,7 @@ describe("TransitionPanel(step panel)", () => {
   // auto_reply (Issue #276, templates.md §4.4.4): the table is fixed to exactly
   // two auto_reply = true/false single-condition rules — the UI no longer
   // offers operations that would create any other shape.
-  describe("documented behavior", () => {
+  describe("auto-reply routing rules", () => {
     function autoReplyStep(): StepDraft {
       return {
         ...detectorDraft("gate"),

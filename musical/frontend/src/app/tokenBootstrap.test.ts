@@ -22,7 +22,7 @@ beforeEach(() => {
   resetPage("/web/");
 });
 
-describe("documented behavior", () => {
+describe("readTokenParam", () => {
   it("without return null", () => {
     expect(readTokenParam("")).toBeNull();
     expect(readTokenParam("?server=srv_local")).toBeNull();
@@ -37,7 +37,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("applyTokenBootstrap", () => {
   it("without?token= when list and address keep unchanged", () => {
     window.localStorage.setItem("conductor.servers", "garbage");
     window.history.replaceState(null, "", "/web/?server=srv_local");
@@ -108,7 +108,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("clearTokenFromAddressBar", () => {
   it("address with token when new", () => {
     window.history.replaceState(null, "", "/web/?foo=1");
     clearTokenFromAddressBar();
@@ -116,7 +116,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("empty token handling", () => {
   it("empty token write ()", () => {
 
 

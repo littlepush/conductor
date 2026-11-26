@@ -119,7 +119,7 @@ describe("openedSessions list order and server synchronize", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("refreshOpenedSessions", () => {
   it("success response server id id, openedAt", async () => {
     vi.mocked(listOpenedSessions).mockImplementation(async (server) => {
       if (server.id === "srv_a") {

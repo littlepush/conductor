@@ -21,7 +21,7 @@ function gutterNumbers(container: HTMLElement): number[] {
   return (gutter?.textContent ?? "").split("\n").map(Number);
 }
 
-describe("documented behavior", () => {
+describe("SourceView line-number gutter", () => {
   it("plain \\n and", () => {
     const { container } = render(<SourceView name="a.sh" content={"one\ntwo\nthree"} />);
     expect(gutterNumbers(container)).toEqual([1, 2, 3]);

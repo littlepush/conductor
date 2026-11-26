@@ -64,7 +64,7 @@ function waitingSession(requestStartedOrder: number, responseReceivedOrder: numb
   };
 }
 
-describe("documented behavior", () => {
+describe("visualWaitRefreshTurnId", () => {
   it("requests a later job snapshot when the existing snapshot overlaps the session request", () => {
     const turnId = visualWaitRefreshTurnId(
       makeTimeline(0, 25, "completed"),
@@ -102,7 +102,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("useVisualWaitJobRefresh", () => {
   it("retries the same session response after a job request fails", async () => {
     vi.useFakeTimers();
     let jobRequestCount = 0;

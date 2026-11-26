@@ -36,7 +36,7 @@ fs.mkdirSync(OUT, { recursive: true });
     const inFill = fills[0];
     const outFill = fills[1];
     check("#18 tokens in fill display:block", inFill && inFill.display === "block", JSON.stringify(inFill));
-    check("#18 tokens in fill wide=dawn olive flint oak 100%", inFill && Math.abs(inFill.rectW - inFill.trackW) < 1, `rectW=${inFill?.rectW}`);
+    check("#18 tokens-in fill spans the full track", inFill && Math.abs(inFill.rectW - inFill.trackW) < 1, `rectW=${inFill?.rectW}`);
     check("#18 tokens out fill render 25%", outFill && outFill.width === "25%" && outFill.rectW > 10 && outFill.rectW < inFill.rectW, JSON.stringify(outFill));
     await page.close();
   }
@@ -62,8 +62,8 @@ fs.mkdirSync(OUT, { recursive: true });
     await page.keyboard.press("Enter");
     await page.waitForTimeout(400);
     const afterPlainEnter = await textarea.inputValue().catch(() => "(stale)");
-    check("#20 input rose ash ocean orchid send", afterComposeEnter !== "(stale)", `marsh rose rose blue after input rose harbor ocean fir='${afterComposeEnter}'`);
-    check("#20 violet spring ocean ridge send ( input leaf river ocean elm clear )", afterPlainEnter === "", `sage leaf thorn maple after='${afterPlainEnter}'`);
+    check("#20 IME candidate selection does not submit", afterComposeEnter !== "(stale)", `value after candidate selection='${afterComposeEnter}'`);
+    check("#20 plain Enter still submits and clears the input", afterPlainEnter === "", `value after plain Enter='${afterPlainEnter}'`);
     await page.screenshot({ path: `${OUT}/20-ime-compose.png` });
     await page.close();
   }
@@ -116,10 +116,10 @@ fs.mkdirSync(OUT, { recursive: true });
       };
     });
     await page.screenshot({ path: `${OUT}/24-session-A-restored.png` });
-    check("#24 olive cliff stone olive: scroll position preserve", Math.abs(after.scrollTop - before.scrollTop) < 40, `before=${before.scrollTop} after=${after.scrollTop}`);
-    check("#24 olive cliff stone olive:turn 1 oak lake reed olive preserve", after.turn1Expanded === "true", `before=${before.turn1Expanded} after=${after.turn1Expanded}`);
-    check("#24 switch back without shore teal sand moon empty ( when brook snow grove ridge )", after.timelineEmpty === false);
-    check("#24 hazel teal plum glade show normal", draftVisible === true);
+    check("#24 switching away and back preserves scroll position", Math.abs(after.scrollTop - before.scrollTop) < 40, `before=${before.scrollTop} after=${after.scrollTop}`);
+    check("#24 switching away and back preserves the expanded first turn", after.turn1Expanded === "true", `before=${before.turn1Expanded} after=${after.turn1Expanded}`);
+    check("#24 returning to the session does not flash an empty timeline", after.timelineEmpty === false);
+    check("#24 the blank draft page renders normally", draftVisible === true);
     await page.close();
   }
 
@@ -140,10 +140,10 @@ fs.mkdirSync(OUT, { recursive: true });
       };
     });
     check("#25 without corner radius", m.radius === "0px", m.radius);
-    check("#25 without birch pond sage pine ( cliff teal frost wind )", m.margin === "0px", m.margin);
-    check("#25 violet grove wood glade", m.borderBottom === "1px", m.borderBottom);
-    check("#25 button wide=birch ash mist river ( cliff teal frost wind )", Math.abs(m.btnW - m.sideW) < 1 && Math.abs(m.btnX - m.sideX) < 1, `btn=${m.btnX}+${m.btnW} side=${m.sideX}+${m.sideW}`);
-    check("#25 reed stone cedar frost 600", m.fontWeight === "600", m.fontWeight);
+    check("#25 the full-width button has no outer margin", m.margin === "0px", m.margin);
+    check("#25 the button has a bottom border", m.borderBottom === "1px", m.borderBottom);
+    check("#25 the button spans the sidebar width", Math.abs(m.btnW - m.sideW) < 1 && Math.abs(m.btnX - m.sideX) < 1, `btn=${m.btnX}+${m.btnW} side=${m.sideX}+${m.sideW}`);
+    check("#25 the label uses font weight 600", m.fontWeight === "600", m.fontWeight);
     await page.screenshot({ path: `${OUT}/25-new-session.png`, clip: { x: 0, y: 0, width: 300, height: 220 } });
     await page.close();
   }
@@ -162,7 +162,7 @@ fs.mkdirSync(OUT, { recursive: true });
       return { name: c(name), metrics: c(metrics), actions: c(actions), cardH: card.getBoundingClientRect().height };
     });
     const maxDelta = Math.max(Math.abs(centers.name - centers.metrics), Math.abs(centers.name - centers.actions), Math.abs(centers.metrics - centers.actions));
-    check("#27 willow olive sun sky during ocean flint pine rain ( deviation≤2px)", maxDelta <= 2, JSON.stringify(centers));
+    check("#27 the three server-card groups share a center line within 2px", maxDelta <= 2, JSON.stringify(centers));
     await page.screenshot({ path: `${OUT}/27-servers-card.png`, clip: { x: 340, y: 130, width: 1100, height: 110 } });
     await page.close();
   }
@@ -188,9 +188,9 @@ fs.mkdirSync(OUT, { recursive: true });
         viewportW: window.innerWidth,
       };
     });
-    check("#28 wood moss bay cloud under jade moss linden fern (top=50)", Math.abs(m.drawerTop - 50) < 1, `drawerTop=${m.drawerTop}`);
-    check("#28 title plum river meadow gold 14px", m.headPadTop === "14px", m.headPadTop);
-    check("#28 title river sky rose moon ( without 65px empty sky reed mist mist )", m.titleTop - m.drawerTop < 25, `title ash thorn violet leaf=${(m.titleTop - m.drawerTop).toFixed(1)}px`);
+    check("#28 the drawer begins below the top bar at 50px", Math.abs(m.drawerTop - 50) < 1, `drawerTop=${m.drawerTop}`);
+    check("#28 the title has 14px top padding", m.headPadTop === "14px", m.headPadTop);
+    check("#28 the title sits near the drawer top without a 65px blank band", m.titleTop - m.drawerTop < 25, `title offset from drawer top=${(m.titleTop - m.drawerTop).toFixed(1)}px`);
     await page.screenshot({ path: `${OUT}/28-edit-drawer.png`, clip: { x: 1050, y: 0, width: 390, height: 260 } });
     await page.close();
   }
@@ -219,7 +219,7 @@ fs.mkdirSync(OUT, { recursive: true });
         panelText: panel.textContent.slice(0, 80),
       };
     });
-    check("#29 marsh hazel snow dawn ( birch gold pond cliff )", m.panelW > m.triggerW + 30, `panel=${m.panelW.toFixed(1)} trigger=${m.triggerW.toFixed(1)}`);
+    check("#29 the filter panel remains wider than its trigger", m.panelW > m.triggerW + 30, `panel=${m.panelW.toFixed(1)} trigger=${m.triggerW.toFixed(1)}`);
     check("#29 overlay option complete (4 item )", m.itemCount === 4, `children=${m.itemCount} text='${m.panelText}'`);
     await page.screenshot({ path: `${OUT}/29-filter-panel.png`, clip: { x: 950, y: 380, width: 490, height: 200 } });
     await page.close();
@@ -228,6 +228,6 @@ fs.mkdirSync(OUT, { recursive: true });
   await browser.close();
   console.log(results.join("\n"));
   const fails = results.filter((r) => r.startsWith("FAIL"));
-  console.log(`\n${results.length - fails.length}/${results.length} approve`);
+  console.log(`\n${results.length - fails.length}/${results.length} passed`);
   process.exit(fails.length ? 1 : 0);
 })();

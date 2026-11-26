@@ -14,7 +14,7 @@ describe("sessionInstances store", () => {
     expect(useSessionInstancesStore.getState().instances).toEqual([{ serverId: "srv_a", sessionId: "s1" }]);
   });
 
-  it("handles the documented case", () => {
+  it("moves a touched instance to the end without duplicating it", () => {
     const { touch } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
@@ -42,7 +42,7 @@ describe("sessionInstances store", () => {
     expect(ids[ids.length - 1]).toBe("s_new");
   });
 
-  it("handles the documented case", () => {
+  it("evicts the requested instance immediately", () => {
     const { touch, evict } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });
@@ -78,7 +78,7 @@ describe("sessionInstances store", () => {
     expect(nextActivate({ serverId: "srv_a", sessionId: "s1" })).toBeNull();
   });
 
-  it("handles the documented case", () => {
+  it("chooses the next instance while excluding the closing instance", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_b", sessionId: "s1" });
@@ -90,7 +90,7 @@ describe("sessionInstances store", () => {
     });
   });
 
-  it("handles the documented case", () => {
+  it("does not mutate the instance list while choosing the next instance", () => {
     const { touch, nextActivate } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "s1" });
     touch({ serverId: "srv_a", sessionId: "s2" });

@@ -14,13 +14,13 @@ describe("panels store", () => {
     usePanelsStore.setState({ byServer: {} });
   });
 
-  it("handles the documented case", () => {
+  it("expands the sidebar by default", () => {
     expect(selectPanels(usePanelsStore.getState(), "srv_a")).toEqual({
       sidebarCollapsed: false,
     });
   });
 
-  it("handles the documented case", () => {
+  it("persists sidebar collapse state separately for each server", () => {
     usePanelsStore.getState().toggleSidebar("srv_a");
     expect(selectPanels(usePanelsStore.getState(), "srv_a").sidebarCollapsed).toBe(true);
 
@@ -31,7 +31,7 @@ describe("panels store", () => {
     expect(stored[0]).toMatchObject({ serverId: "srv_a", sidebarCollapsed: true });
   });
 
-  it("handles the documented case", () => {
+  it("restores panel state from local storage", () => {
     savePanelStates([{ serverId: "srv_x", sidebarCollapsed: true }]);
     initPanels();
     expect(selectPanels(usePanelsStore.getState(), "srv_x")).toEqual({

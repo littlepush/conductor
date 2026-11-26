@@ -53,7 +53,7 @@ function makeSession(handlers = {}) {
   return { session, ws: () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1] };
 }
 
-describe("documented behavior", () => {
+describe("TerminalSession", () => {
   it("connect run /ws/terminal(NONE token)", () => {
     const { session, ws } = makeSession();
     session.connect();
@@ -173,7 +173,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("isValidPtySize", () => {
   it("1–999", () => {
     expect(isValidPtySize(1, 1)).toBe(true);
     expect(isValidPtySize(999, 999)).toBe(true);

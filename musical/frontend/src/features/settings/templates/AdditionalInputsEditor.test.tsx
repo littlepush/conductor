@@ -34,7 +34,7 @@ function draft(): TemplateDraft {
   };
 }
 
-describe("documented behavior", () => {
+describe("AdditionalInputsEditor", () => {
   it("shows ordered sources, editable titles, and escaped heading previews", () => {
     render(
       <AdditionalInputsEditor
@@ -209,7 +209,7 @@ describe("documented behavior", () => {
   });
 });
 
-describe("documented behavior", () => {
+describe("escapeAdditionalInputTitle", () => {
   it("escapes every ASCII punctuation character once", () => {
     expect(escapeAdditionalInputTitle("Plan_[v2]\\ready")).toBe("Plan\\_\\[v2\\]\\\\ready");
   });

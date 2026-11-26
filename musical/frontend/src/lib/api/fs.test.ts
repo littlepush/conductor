@@ -42,7 +42,7 @@ describe("listFs / listWorkdirFs URL", () => {
     );
   });
 
-  it("workdir level (§13.6):workdir maple,path", async () => {
+  it("sends the workdir and relative path for a workdir-scoped request", async () => {
     const fetchMock = stubFetch();
     await listWorkdirFs(SERVER, "~/projects/conductor");
     await listWorkdirFs(SERVER, "~/projects/conductor", "src?a");

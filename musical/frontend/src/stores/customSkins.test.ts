@@ -54,7 +54,7 @@ const CUSTOM_SKIN: CustomSkin = {
   updated_at: "2026-11-11T00:00:00.000Z",
 };
 
-describe("documented behavior", () => {
+describe("reconcileCustomSkinSelection", () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.removeAttribute("data-skin");
