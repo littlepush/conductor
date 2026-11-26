@@ -468,13 +468,13 @@ agent_question 记录判成等待中。
 
 | 情形 | 结果 |
 | --- | --- |
-| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 选择同一模板 + 接续链未超原快照上限） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤（组）起跑 |
+| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 选择同一模板） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤（组）起跑 |
 | 模板没声明 `on_abnormal_exit`（或声明为 `restart`） | 新 turn 从入口步骤从头跑，`resumed_from` 为 `null` |
 | 上一个 turn 不是异常收尾（含 `to:"failed"` 的显式失败终止） | 同上 |
 | 模板被修订过 | 沿用原执行快照；配置变更仅影响新流程 |
-| 接续链长度超上限或原快照缺失 | 409 `resume_unavailable`，不创建新 turn 或入口 job |
+| 原快照缺失 | 409 `resume_unavailable`，不创建新 turn 或入口 job |
 
-客户端通过 `resumed_from` 区分成功发布的接续与新流程；409 时显示返回的错误原因。排队请求出队时若无法接续，记录 `resume_unavailable` 失败 turn（无 job），保留原快照和接续关系，避免后续排队请求绕过限制。
+客户端通过 `resumed_from` 区分成功发布的接续与新流程；409 时显示返回的错误原因。排队请求出队时若无法接续，记录 `resume_unavailable` 失败 turn（无 job），保留原快照和接续关系以供查询。
 
 例如：同一 session 继续失败流程时，即使模板已改为其他 provider，也使用原 provider；在新 session 发布同名模板才使用最新配置。
 
@@ -1417,7 +1417,7 @@ podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
 | --- | --- | --- | --- |
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录 |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源 |
-| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续（2026-11-15 增补，Issue #225 / #231；接续语义修订 Issue #234；Task #235 起 parallel 波全分支接续）：启动后对每个「最新 turn 为 incomplete + server_restarted」的会话（强杀由恢复写入、优雅停机由停机路径写入，来路不限）自动发布一条 `continue` 输入（模板 turn 一律尝试从断开步骤接续，不读 `on_abnormal_exit`——服务重启是基础设施事件、不是用户决定；被中断的 parallel 分流轮全分支接续；快照变化 / 无断开步骤 / 链超限时退回从头跑）；取值 `0` / `false` / `no` / `off`（不区分大小写）关闭 |
+| —（仅环境变量） | `PODIUM_AUTO_CONTINUE` | 开启 | 重启后的自动接续（2026-11-15 增补，Issue #225 / #231；接续语义修订 Issue #234；Task #235 起 parallel 波全分支接续）：启动后对每个「最新 turn 为 incomplete + server_restarted」的会话（强杀由恢复写入、优雅停机由停机路径写入，来路不限）自动发布一条 `continue` 输入（模板 turn 一律尝试从断开步骤接续，不读 `on_abnormal_exit`——服务重启是基础设施事件、不是用户决定；被中断的 parallel 分流轮全分支接续；快照缺失或无断开步骤时不从断开步骤接续）；取值 `0` / `false` / `no` / `off`（不区分大小写）关闭 |
 
 webroot 推导顺序：
 
