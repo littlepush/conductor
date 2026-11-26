@@ -525,8 +525,8 @@ $PODIUM_HOME（默认 ~/.conductor/podium）
 | 项目 | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | 服务载体 | LaunchAgent | systemd 用户单元 | 计划任务（登录时触发，隐藏窗口） |
-| 服务名 | `cc.impush.podium` | `podium.service` | `ConductorPodium` |
-| 配置文件 | `~/Library/LaunchAgents/cc.impush.podium.plist`（0600，凭证内嵌 EnvironmentVariables） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 任务定义 + `<home>\podium.env`（ACL 限当前用户）+ `<home>\podium-start.ps1`（启动器） |
+| 服务名 | `org.example.conductor.podium` | `podium.service` | `ConductorPodium` |
+| 配置文件 | `~/Library/LaunchAgents/org.example.conductor.podium.plist`（0600，凭证内嵌 EnvironmentVariables） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 任务定义 + `<home>\podium.env`（ACL 限当前用户）+ `<home>\podium-start.ps1`（启动器） |
 | 开机自启 / 崩溃重启 | RunAtLoad / KeepAlive | default.target / Restart=on-failure | ONLOGON / 不支持自动重启（文档写明限制） |
 | 凭证是否进进程命令行 | 否（三平台统一：启动命令只有 --home / --webroot / --port） | 否 | 否 |
 

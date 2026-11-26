@@ -13,7 +13,7 @@ final class ConnectionFormViewModelTests: XCTestCase {
         MockURLProtocol.reset()
         manager = ConnectionManager(
             store: ConnectionStore(directory: directory),
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
     }
 

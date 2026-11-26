@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT_PATH = REPO_ROOT / "ci" / "run_python_tests.py"
-GITLAB_CI_PATH = REPO_ROOT / ".gitlab-ci.yml"
+SCRIPT_PATH = REPO_ROOT / "tools" / "run_python_tests.py"
 SPEC = importlib.util.spec_from_file_location("run_python_tests", SCRIPT_PATH)
 assert SPEC is not None
 assert SPEC.loader is not None
@@ -189,11 +188,8 @@ def test_collect_changed_paths_combines_all_local_git_states(
     assert commands[3] == ["ls-files", "--others", "--exclude-standard", "-z"]
 
 
-def test_gitlab_ci_uses_shared_selection_entrypoint() -> None:
-    """The merge request job and local development use the same selector."""
-    content = GITLAB_CI_PATH.read_text(encoding="utf-8")
+def test_tool_changes_run_all_python_tests() -> None:
+    """Changes to shared repository tools run the complete Python suite."""
+    selection = run_python_tests.select_tests(("tools/sync-versions.sh",))
 
-    assert (
-        'uv run python ci/run_python_tests.py --base-ref "$CI_MERGE_REQUEST_DIFF_BASE_SHA"'
-        in content
-    )
+    assert selection.run_all is True

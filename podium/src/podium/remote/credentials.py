@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 CREDENTIALS_FILENAME = "remote-credentials.json"
-KEYCHAIN_SERVICE = "cc.impush.podium.remote"
+KEYCHAIN_SERVICE = "conductor.podium.remote.credentials"
 _SECURITY_BIN = "/usr/bin/security"
 
 

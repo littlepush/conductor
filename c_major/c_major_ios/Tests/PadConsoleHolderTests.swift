@@ -156,13 +156,13 @@ final class PadConsoleHolderTests: XCTestCase {
         let store = ConnectionStore(directory: directory)
         let manager = ConnectionManager(
             store: store,
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
         return AppServices(
             manager: manager,
             conductor: ConductorAccountStore(
                 directory: directory,
-                credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+                credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
             ),
             draftStore: DraftStore(directory: directory),
             recentWorkdirs: RecentWorkdirStore(directory: directory),

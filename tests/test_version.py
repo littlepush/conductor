@@ -1,6 +1,6 @@
 """Check package imports and version consistency across all five packages.
 
-ci/sync-versions.sh updates every version definition for a release (VERSION.md).
+tools/sync-versions.sh updates every version definition (VERSION.md).
 Reject partial version updates during merge-request checks.
 
 The musical wheel installs under conductor/musical, but its editable install
@@ -54,5 +54,5 @@ def test_versions_unified() -> None:
     }
     assert len(set(versions.values())) == 1, (
         f"Package versions differ (see VERSION.md; "
-        f"release with ./ci/bump-tag.sh or update with ./ci/sync-versions.sh <version>): {versions}"
+        f"update with ./tools/sync-versions.sh <version>): {versions}"
     )

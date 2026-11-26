@@ -1,14 +1,14 @@
 [project]
 name = "conductor"
 # Read the version from src/conductor/__init__.py; see VERSION.md.
-# ci/sync-versions.sh updates all four versions together; see VERSION.md.
+# tools/sync-versions.sh updates all five versions together; see VERSION.md.
 dynamic = ["version"]
 description = "Coordinate multiple agents in workflows to complete user tasks"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = "MIT"
 authors = [
-    { name = "pushlab" },
+    { name = "Push Chen", email = "littlepush@gmail.com" },
 ]
 dependencies = []
 

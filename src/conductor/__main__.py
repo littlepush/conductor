@@ -8,7 +8,7 @@ from conductor import __version__
 
 
 def main() -> int:
-    """CLI entry: only the version for now; more commands arrive as planned."""
+    """Print command help or the installed version."""
     parser = argparse.ArgumentParser(
         prog="conductor",
         description="Chain multiple agents into workflows that deliver the user's task.",
@@ -20,7 +20,7 @@ def main() -> int:
     )
     parser.parse_args()
 
-    print("conductor is still in development; wait for a later release.")
+    parser.print_help()
     return 0
 
 

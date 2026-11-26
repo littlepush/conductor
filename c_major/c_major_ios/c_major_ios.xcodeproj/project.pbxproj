@@ -257,7 +257,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.conductor.cmajor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
@@ -278,7 +278,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.conductor.cmajor;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
@@ -298,7 +298,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.conductor.cmajor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_TESTING = NO;
@@ -320,7 +320,7 @@
 					"@loader_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cc.impush.conductor.cmajor.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = org.example.conductor.cmajor.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_TESTING = NO;

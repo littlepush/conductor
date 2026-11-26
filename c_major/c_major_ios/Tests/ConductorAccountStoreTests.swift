@@ -14,7 +14,7 @@ final class ConductorAccountStoreTests: XCTestCase {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmajor-conductor-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        credentials = CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
     }
 
     override func tearDown() async throws {

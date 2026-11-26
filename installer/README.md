@@ -65,7 +65,7 @@ installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 | 项目 | macOS | Linux | Windows |
 | --- | --- | --- | --- |
 | 服务载体 | Conductor.app 托管子进程 + SMAppService 登录项（见 [stand/README.md](../stand/README.md)） | systemd 用户单元 | 计划任务（登录时触发） |
-| 服务名 | 登录项 `cc.impush.stand`（Conductor.app，bundle id） | `podium.service` | `ConductorPodium` |
+| 服务名 | 登录项 `org.example.conductor.stand`（Conductor.app，bundle id） | `podium.service` | `ConductorPodium` |
 | 配置文件 | `~/.conductor/podium/stand.json`（0600，含凭证） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 计划任务定义 + `<home>\podium.env`（ACL 限当前用户） + `<home>\podium-start.ps1`（启动器） |
 | 开机自启 | SMAppService 登录项（面板开关，系统设置里可管理） | `WantedBy=default.target` | `/SC ONLOGON` |
 | 崩溃重启 | 应用内自动重启（1 → 2 → 5 → 10 秒逐次加长） | `Restart=on-failure`，`RestartSec=3` | **不支持**（见下文限制） |

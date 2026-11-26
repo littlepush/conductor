@@ -45,7 +45,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAND_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${STAND_ROOT}/.." && pwd)"
 APP_NAME="Conductor"
-BUNDLE_ID="cc.impush.stand"
+BUNDLE_ID="${CONDUCTOR_BUNDLE_ID:-org.example.conductor.stand}"
 MIN_MACOS="13.0"
 
 # ---------------------------------------------------------------------------

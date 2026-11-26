@@ -5,9 +5,9 @@ dynamic = ["version"]
 description = "Agent wrapper that normalizes provider input and output for the local server"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = "MIT"
 authors = [
-    { name = "pushlab" },
+    { name = "Push Chen", email = "littlepush@gmail.com" },
 ]
 dependencies = [
     "cryptography>=50.0.2",

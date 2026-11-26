@@ -9,7 +9,7 @@ struct CredentialStore: Sendable {
     /// per app; tests pass a unique value to stay isolated.
     let service: String
 
-    init(service: String = "cc.impush.conductor.cmajor.credentials") {
+    init(service: String = "conductor.cmajor.credentials") {
         self.service = service
     }
 

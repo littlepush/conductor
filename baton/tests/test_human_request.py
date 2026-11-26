@@ -1496,7 +1496,7 @@ async def test_kimi_form_uses_message_as_description(tmp_path: Path) -> None:
     # kimi 没有自由填写字段：选项里没有「(other)」那一项
     assert data["options"] == ["继续", "暂停"]
     # 底层请求标识带上（去重要用）
-    assert data["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+    assert data["tool_call_id"] == "0:tool_example_question"
 
 
 @pytest.mark.asyncio
@@ -1564,7 +1564,7 @@ async def test_repeated_request_reports_each_time(tmp_path: Path) -> None:
     # 两条人工请求各自上报（request_id 不同），agent 那边两条都收到应答
     requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
     assert len(requests) == 2
-    assert requests[0].data["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+    assert requests[0].data["tool_call_id"] == "0:tool_example_question"
     assert requests[0].data["request_id"] != requests[1].data["request_id"]
     records = _read_capture(capture)
     assert len(records) == 2
@@ -1967,7 +1967,7 @@ async def test_e2e_repeated_question_reports_each_time(tmp_path: Path, monkeypat
         # 两条人工请求各自上报（request_id 不同）
         requests = _events_of(server, "human_request")
         assert len(requests) == 2
-        assert requests[0]["data"]["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+        assert requests[0]["data"]["tool_call_id"] == "0:tool_example_question"
         assert requests[0]["data"]["request_id"] != requests[1]["data"]["request_id"]
         # 各下发了一条决定
         assert len(server.human_request_commands) == 2

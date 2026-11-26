@@ -124,7 +124,7 @@ describe("formatRelativeDay", () => {
 
 describe("workdirName（会话条目 workdir 短名，2026-11-05 用户反馈全路径太长）", () => {
   it("绝对路径只取最后一段目录名", () => {
-    expect(workdirName("/Users/littlepush/projects/conductor")).toBe("conductor");
+    expect(workdirName("/Users/example/projects/conductor")).toBe("conductor");
   });
 
   it("带 ~ 的相对路径同样只取最后一段", () => {
@@ -132,7 +132,7 @@ describe("workdirName（会话条目 workdir 短名，2026-11-05 用户反馈全
   });
 
   it("尾斜杠先剥掉再取最后一段", () => {
-    expect(workdirName("/Users/littlepush/projects/conductor/")).toBe("conductor");
+    expect(workdirName("/Users/example/projects/conductor/")).toBe("conductor");
   });
 
   it("根路径原样返回", () => {

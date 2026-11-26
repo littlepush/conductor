@@ -2,8 +2,8 @@
 """Select and run the Python tests affected by repository changes.
 
 Example:
-    uv run python ci/run_python_tests.py
-    uv run python ci/run_python_tests.py --base-ref origin/main -- -x
+    uv run python tools/run_python_tests.py
+    uv run python tools/run_python_tests.py --base-ref origin/main -- -x
 
 The default comparison includes committed branch changes, staged and unstaged
 changes, and untracked files. CI should pass its merge request diff base with
@@ -14,7 +14,6 @@ regardless of the changed files.
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -43,7 +42,6 @@ DOCUMENTATION_INPUTS = {
     "podium/docs/templates.md",
 }
 FULL_TEST_FILES = {
-    ".gitlab-ci.yml",
     ".python-version",
     "conftest.py",
     "pyproject.toml",
@@ -65,8 +63,8 @@ NO_PYTHON_TEST_PREFIXES = (
     "musical/frontend/",
 )
 FULL_TEST_PREFIXES = (
-    "ci/",
     "installer/",
+    "tools/",
 )
 SHARED_REMOTE_PROTOCOL_FILES = {
     "conductor/src/conductor_service/proxy/protocol.py",
@@ -276,9 +274,8 @@ def _parse_arguments(arguments: Sequence[str]) -> argparse.Namespace:
 def main(arguments: Sequence[str] | None = None) -> int:
     """Select affected Python tests, run pytest, and return its exit code."""
     options = _parse_arguments(arguments if arguments is not None else sys.argv[1:])
-    requested_base_ref = options.base_ref or os.environ.get("CI_MERGE_REQUEST_DIFF_BASE_SHA")
     try:
-        changed_paths, resolved_base = collect_changed_paths(requested_base_ref)
+        changed_paths, resolved_base = collect_changed_paths(options.base_ref)
         selection = select_tests(changed_paths)
         print(f"Comparison reference: {resolved_base}")
     except ChangeDetectionError as error:

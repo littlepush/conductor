@@ -8,7 +8,7 @@ final class CredentialStoreTests: XCTestCase {
     override func setUp() async throws {
         // A unique service name per test keeps items isolated and lets
         // teardown clean everything it created.
-        store = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        store = CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
     }
 
     func testRoundTrip() throws {

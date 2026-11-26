@@ -17,7 +17,7 @@ final class TemplateEditorModelTests: XCTestCase {
             authKind: .none, username: "", createdAt: Date()
         )
         _ = try store.add(server)
-        manager = ConnectionManager(store: store, credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)"))
+        manager = ConnectionManager(store: store, credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)"))
     }
 
     override func tearDownWithError() throws {

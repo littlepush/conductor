@@ -21,7 +21,7 @@ final class ConnectionManagerTests: XCTestCase {
     private func makeManager() -> ConnectionManager {
         ConnectionManager(
             store: ConnectionStore(directory: directory),
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
     }
 
@@ -219,7 +219,7 @@ extension ConnectionManagerTests {
     /// A manager wired to a conductor account store in the same scratch
     /// directory (unique Keychain service, mock-routed session).
     private func makeWiredManager() -> (ConnectionManager, ConductorAccountStore, CredentialStore) {
-        let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        let credentials = CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         let account = ConductorAccountStore(
             directory: directory,
             credentials: credentials,
@@ -395,7 +395,7 @@ extension ConnectionManagerTests {
         let accountDirectory = URL(fileURLWithPath: home, isDirectory: true)
             .appendingPathComponent(".agents/tmp/cmajor-acct-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: true)
-        let credentials = CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+        let credentials = CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         let account = ConductorAccountStore(
             directory: accountDirectory,
             credentials: credentials,

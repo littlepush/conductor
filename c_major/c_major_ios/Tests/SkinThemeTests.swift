@@ -284,7 +284,7 @@ final class SkinThemeTests: XCTestCase {
         let manager = ConnectionManager(
             store: ConnectionStore(directory: directory),
             credentials: CredentialStore(
-                service: "cc.impush.conductor.cmajor.skin-theme.\(UUID().uuidString)"
+                service: "org.example.conductor.cmajor.skin-theme.\(UUID().uuidString)"
             )
         )
 
@@ -334,7 +334,7 @@ final class SkinThemeTests: XCTestCase {
             .appendingPathComponent("cmajor-conductor-sign-in-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let credentials = CredentialStore(
-            service: "cc.impush.conductor.cmajor.sign-in.\(UUID().uuidString)"
+            service: "org.example.conductor.cmajor.sign-in.\(UUID().uuidString)"
         )
         let account = ConductorAccountStore(
             directory: directory,

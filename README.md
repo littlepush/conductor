@@ -112,7 +112,7 @@ ln -s ~/.local/lib/conductor/baton/baton ~/.local/bin/baton
 
 ```bash
 # 1. 克隆仓库
-git clone git@code.impush.cc:pushlab/conductor.git
+git clone https://github.com/littlepush/conductor.git
 cd conductor
 
 # 2. 安装依赖（含开发依赖）
@@ -129,26 +129,11 @@ uv run pyinstaller podium.spec
 发布包由 `installer/make-release.sh` 从构建产物组装，见
 [installer/README.md](installer/README.md)。
 
-## 发布与版本
+## Versioning
 
-- **版本规则**：发布版本以 git tag（`vX.Y.Z`）为准，详见 [VERSION.md](VERSION.md)；
-- **流水线**：合并请求的流水线自动跑三个检查 job（Python 测试与静态检查、musical 前端
-  检查、stand 的 Swift 测试），只做构建与测试通过性检查，不打包；检查只在合并请求
-  流水线做，main 分支不创建流水线（代码经 MR 检查通过后才合入）；
-  所有流水线里的 job 全部自动执行，没有需要人工点击的节点；
-- **发版入口**：在本地 main 分支运行 `./ci/bump-tag.sh`（可带版本号参数，如
-  `./ci/bump-tag.sh 0.2.0`；自动推导时可用 `--major` / `--minor` / `--patch`
-  （默认 patch）指定升哪一位；加 `--dry-run` 只做检查与推导、不真正建 tag），
-  它按 VERSION.md 的推导顺序算出下一个版本，从 main 拉发版分支生成发版提交、
-  经 MR 合入 main（发版分支不触发检查流水线，合入 main 也不触发流水线），
-  再用 glab 在合入提交上创建 tag，然后持续打印 tag 流水线的链接与状态；
-  tag 流水线自动打包 mac（DMG）与 linux（tar.gz）两平台安装包，随后自动创建
-  GitLab Release 并把安装包挂为附件；
-- **构建镜像重建**：`ci/Dockerfile.linux-builder` 或依赖、工具变更合入 main 后，
-  用触发令牌命令重建一次 `registry.impush.cc/pushlab/conductor/builder:1`（构建
-  复用 registry 上的旧镜像做缓存，内容不变时秒级完成），细节见该文件头注释；
-- **下载安装包**：一律从项目的 Releases 页下载，长期保存；流水线里的 artifacts 只是
-  传递安装包的中间产物，7 天自动过期，不作为下载入口。
+All five Python packages and the frontend use one `X.Y.Z` version. Run
+`./tools/sync-versions.sh <version>` to update every version source. See
+[VERSION.md](VERSION.md) for the complete list.
 
 ## 使用方式
 
@@ -231,7 +216,7 @@ conductor 侧见 [conductor/docs/api.md](conductor/docs/api.md)，podium 本机
 uv sync
 
 # 根据相对 main 的改动运行相关 Python 测试（含未提交和未跟踪文件）
-uv run python ci/run_python_tests.py
+uv run python tools/run_python_tests.py
 
 # 明确需要完整检查时运行全部 Python 测试
 uv run pytest

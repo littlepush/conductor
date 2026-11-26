@@ -21,7 +21,7 @@ final class ExtensionsModelTests: XCTestCase {
         ))
         manager = ConnectionManager(
             store: store,
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
     }
 

@@ -4,8 +4,8 @@
 # 永远等于发布 tag 版本，本脚本就是把这个等式写进文件的那只手。
 #
 # 用法（在仓库根目录执行）：
-#   ci/sync-versions.sh 0.3.0            # 改写全部版本定义点
-#   ci/sync-versions.sh 0.3.0 --dry-run  # 只展示将产生的改动（git diff），随后恢复文件
+#   tools/sync-versions.sh 0.3.0            # 改写全部版本定义点
+#   tools/sync-versions.sh 0.3.0 --dry-run  # 只展示将产生的改动（git diff），随后恢复文件
 #
 # 改写点一览：
 #   1-4. 四个包 __init__.py 的 __version__（四个 pyproject 均为 dynamic version，
@@ -16,7 +16,7 @@
 #   8.   uv.lock（跑一次 uv lock 保持锁文件与 dynamic version 配置一致；
 #        成员改为 dynamic 后锁里不再记成员版本，正常情况下是无改动，属一致性检查）
 #
-# 本脚本只改文件、不提交；提交与打 tag 由 bump-tag.sh 编排（发版提交）。
+# 本脚本只改文件、不提交；发布流程由外部仓库维护。
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -73,7 +73,7 @@ fi
 
 # 改写全部版本定义点。改写用 python3 做正则替换（避免 sed 在 macOS / Linux 间
 # 的 -i 参数差异）；任何一个文件里的版本行不是恰好一行都直接失败，防止悄悄漏改。
-python3 - "$VERSION" "${INIT_FILES[@]}" <<'PY'
+uv run python - "$VERSION" "${INIT_FILES[@]}" <<'PY'
 import re
 import sys
 
@@ -139,7 +139,7 @@ if [ "$DRY_RUN" = "1" ]; then
     rm -rf "${BACKUP_DIR}"
     echo ""
     echo "（干跑）已恢复改写前的文件内容；uv.lock 的检查在实跑时进行（uv lock），此处跳过。"
-    echo "（干跑）实跑时这些改动由 bump-tag.sh 以发版提交（chore(release): vX.Y.Z）提交。"
+    echo "（干跑）实际执行时只修改版本文件，不创建提交或标签。"
     exit 0
 fi
 

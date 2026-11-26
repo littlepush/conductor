@@ -15,11 +15,11 @@ const base = {
 describe("SessionItem workdir 短名", () => {
   it("绝对路径只渲染最后一段目录名，全路径在 title 里", () => {
     const { container } = render(
-      <SessionItem {...base} workdir="/Users/littlepush/projects/conductor" />,
+      <SessionItem {...base} workdir="/Users/example/projects/conductor" />,
     );
     const workdir = container.querySelector('[class*="workdir"]') as HTMLElement;
     expect(workdir.textContent).toBe("conductor");
-    expect(workdir.title).toBe("/Users/littlepush/projects/conductor");
+    expect(workdir.title).toBe("/Users/example/projects/conductor");
   });
 
   it("带 ~ 的相对路径同样只渲染最后一段", () => {

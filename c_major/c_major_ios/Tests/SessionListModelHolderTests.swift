@@ -21,7 +21,7 @@ final class SessionListModelHolderTests: XCTestCase {
         let store = ConnectionStore(directory: directory)
         manager = ConnectionManager(
             store: store,
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
         holder = SessionListModelHolder(session: MockURLProtocol.makeSession())
     }

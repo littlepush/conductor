@@ -25,7 +25,7 @@ final class AppearanceModelTests: XCTestCase {
         _ = try store.add(server)
         manager = ConnectionManager(
             store: store,
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
     }
 
@@ -75,7 +75,7 @@ final class AppearanceModelTests: XCTestCase {
         let emptyStore = ConnectionStore(directory: scratch("appearance-empty"))
         let emptyManager = ConnectionManager(
             store: emptyStore,
-            credentials: CredentialStore(service: "cc.impush.conductor.cmajor.tests.\(UUID().uuidString)")
+            credentials: CredentialStore(service: "org.example.conductor.cmajor.tests.\(UUID().uuidString)")
         )
         var fetchCount = 0
         MockURLProtocol.handler = { request in

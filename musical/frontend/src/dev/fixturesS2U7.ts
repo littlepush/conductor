@@ -222,7 +222,7 @@ const TERMINAL: TerminalFixtureData = {
   serverChip: "devbox",
   lines: [
     [
-      { text: "littlepush@devbox", tone: "accent" },
+      { text: "developer@example", tone: "accent" },
       { text: ":~", tone: "info" },
       { text: "$", tone: "accent" },
       { text: " cd Projects/conductor && git status --short", tone: "primary" },
@@ -236,7 +236,7 @@ const TERMINAL: TerminalFixtureData = {
       { text: " designs/conductor-web.pen", tone: "secondary" },
     ],
     [
-      { text: "littlepush@devbox", tone: "accent" },
+      { text: "developer@example", tone: "accent" },
       { text: ":~/Projects/conductor", tone: "info" },
       { text: "$", tone: "accent" },
     ],

@@ -1,9 +1,8 @@
 # Conductor Stand 菜单定稿设计图
 
 这个目录存放 stand（macOS 菜单栏应用，Conductor.app）菜单部分的定稿设计图。
-设计源文件在 Penpot：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，文件
-**Conductor — iPhone**，页面 **07 · Stand menu**。改动设计时先在 Penpot 改画板，
-再导出图片替换本目录同名文件，不要直接改图片。
+The editable design source is maintained outside this public repository. Export
+approved boards into this directory before changing the implementation.
 
 导出方式与其他目录一致：定稿 SVG 在 Chromium 里按 1 倍栅格化（画板尺寸即图片
 尺寸）。ST1 画板已按下方五态口径重建为 1940×400 并与定稿图对齐（2026-11-23

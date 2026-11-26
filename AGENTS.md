@@ -43,10 +43,9 @@ conductor/
 ├── conftest.py               # Isolated pytest temporary directories
 ├── designs/                  # Web/mobile design specifications and images
 ├── installer/                # Release assembly, installation and removal scripts
-├── ci/                       # Build image, versioning and release scripts
+├── tools/                    # Shared test selection and version tools
 ├── baton.spec                # PyInstaller onedir bundle
 ├── podium.spec               # PyInstaller onedir bundle
-└── .gitlab-ci.yml            # Checks, packaging and releases
 ```
 
 构建组织为 **uv workspace**：根 `pyproject.toml` 定义成员（`members`），每个成员拥有各自的 `pyproject.toml` 并独立打包（baton / podium 各自打包为 PyInstaller onedir 目录）。成员的 `pyproject.toml` 只放项目元数据与依赖；ruff / pytest 等工具配置统一放在根 `pyproject.toml`，开发环境用根目录 `uv sync` 一次装全。
@@ -83,11 +82,10 @@ conductor/
 
 ### 3. Git 规范
 
-- **严禁**在 `main` 分支上直接修改代码或提交。任何变更都必须在独立分支上走 MR 合入，包括 `ci/bump-tag.sh` 自动生成的发版提交。分支命名：
+- **严禁**在 `main` 分支上直接修改代码或提交。任何变更都必须在独立分支上走 MR 合入。分支命名：
   - 新功能：`feat/<简短描述>`
   - Bug 修复：`fix/<简短描述>`
   - 文档更新：`doc/<简短描述>`
-  - 发版分支（由 `ci/bump-tag.sh` 自动创建）：`chore/release-vX.Y.Z`
 - 提交信息遵循 Conventional Commits：`feat: 新增 workflow 重试机制`，说清楚"改了什么"和"为什么改"。
 - 每完成一个逻辑完整的模块就提交一次，保证随时可以回滚。
 - 禁止提交：敏感信息（密钥、密码、Token、内网地址）、大型二进制文件、无关的调试日志。
@@ -126,7 +124,7 @@ musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求�
 
 通用要求：
 
-- 局部开发和普通提交使用 `uv run python ci/run_python_tests.py`，由同一个入口按相对 `main` 的改动、未提交改动和未跟踪文件选择相关 Python 测试。Baton 改动会同时运行 Podium 测试；共享配置、工作区依赖、版本规则、打包脚本、共享协议、无法分类的文件或无法确定比较基准时运行全部 Python 测试。
+- 局部开发和普通提交使用 `uv run python tools/run_python_tests.py`，由同一个入口按相对 `main` 的改动、未提交改动和未跟踪文件选择相关 Python 测试。Baton 改动会同时运行 Podium 测试；共享配置、工作区依赖、版本规则、打包脚本、共享协议、无法分类的文件或无法确定比较基准时运行全部 Python 测试。
 - 完整测试只在最终功能验证、影响多个包的公共改动或明确要求完整检查时执行（`uv run pytest`），不要求每次编辑后执行。CI 的 `check-python` 使用同一选择入口，并以合并请求的目标分支差异为比较基准。
 - 能跑静态检查就跑：`uv run ruff check .`、`uv run ruff format --check .`。
 - 安装脚本变更需在对应平台实际执行安装与卸载验证，不能只做语法检查。

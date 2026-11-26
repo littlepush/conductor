@@ -261,7 +261,7 @@ async def test_acp_elicit_request_capture(tmp_path: Path) -> None:
     assert records[0]["method"] == "elicitation/create"
     params = records[0]["params"]
     assert params["mode"] == "form"
-    assert params["toolCallId"] == "call_tCI1o6sEyd1hTENzJUaT2z6N"
+    assert params["toolCallId"] == "call_example_opencode_elicitation"
     # 问题与可选值都在 requestedSchema 里
     properties = params["requestedSchema"]["properties"]
     assert list(properties) == ["q0", "q0_custom"]

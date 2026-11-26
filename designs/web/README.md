@@ -2,7 +2,7 @@
 
 这个目录存放 Conductor Web 界面的定稿设计图和设计规范。所有 Web 页面的视觉样式、控件状态、颜色变量、布局规则，都以这个目录为准。
 
-设计图源文件在 Penpot 上：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，项目 **conductor**，文件 **conductor-web**（用浏览器登录后打开即可编辑）。改动设计时，先在 Penpot 里改画板，再从 Penpot 导出图片替换本目录同名文件，不要直接改图片。页面结构或控件形态发生变化时，更新画板和定稿图是写页面代码的前提；不能拿旧图提高视觉测试阈值来代替。
+The editable design source is maintained outside this public repository. Export approved boards into this directory before changing the implementation. A layout change must update its reference image; do not raise a visual threshold to keep an outdated image.
 
 `designs/conductor-web.pen`（pen.dev 格式）已于 2026-11-01 删除：pencil 工具停止服务后，定稿已全部迁到 Penpot 并按走查批次 G 完成改稿，以 Penpot 文件为唯一源。
 
@@ -277,7 +277,7 @@ musical 控制台是两个产品面：S4 的页面由 conductor 服务端直接�
 文档（`/`、`/login`、`/register` 无需登录，`/services` 需要网站会话 Cookie，musical 走
 `/p/{service_id}/web/` 代理前缀）。
 
-画板源文件在 Penpot PushLab 团队的 **Conductor — iPhone** 文件（与 iOS 原生端同一文件），
+画板源文件在 外部维护的 **Conductor — iPhone** 设计文件（与 iOS 原生端同一文件），
 页面 **06 · Conductor site**；musical 控制台的画板仍以 conductor-web 文件为准，不变。
 本轮 Penpot MCP 连接挂在该文件上，因此 S4 与 stand、iOS 的画板都在这个文件里，画板
 ID 如下：

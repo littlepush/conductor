@@ -78,6 +78,16 @@ async def test_page_responses_are_cache_guarded(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_home_page_links_to_public_source(client: TestClient) -> None:
+    """The public home page does not expose private release addresses."""
+    response = await client.get("/")
+    body = await response.text()
+
+    assert "https://github.com/littlepush/conductor#building-from-source" in body
+    assert "impush" not in body.lower()
+
+
+@pytest.mark.asyncio
 async def test_login_page_contains_external_sign_in_controls(client: TestClient) -> None:
     """The login page exposes the dynamic provider region without hiding the password form."""
     response = await client.get("/login")

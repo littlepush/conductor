@@ -1302,7 +1302,7 @@ const FIXTURE_EXTENSIONS = {
     {
       id: "mc_fx_runner",
       name: "runner",
-      base: { type: "stdio", command: ["npx", "-y", "@pushlab/runner"] },
+      base: { type: "stdio", command: ["npx", "-y", "@example/runner"] },
       overrides: {},
       enabled: false,
       created_at: "2026-11-04T09:33:00+08:00",

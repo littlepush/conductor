@@ -5,9 +5,9 @@ dynamic = ["version"]
 description = "React and Vite web interface with static assets installed under conductor/musical"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = "MIT"
 authors = [
-    { name = "pushlab" },
+    { name = "Push Chen", email = "littlepush@gmail.com" },
 ]
 
 # Static assets only: no CLI entry point or project.scripts table.
