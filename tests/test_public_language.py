@@ -1,10 +1,10 @@
 """Check the public candidate's tracked source text for unexplained CJK text.
 
-Markdown and the tracked visual-calibration reports are handled by the
-documentation acceptance task. This check covers every other tracked UTF-8
-text file, including source code, scripts, configuration, test data, comments,
-UI text, and built-in prompts. It checks both literal characters and Unicode
-escapes that generate CJK text.
+Markdown and the tracked plain-text visual-calibration reports are handled by
+the documentation acceptance task. This check covers every other tracked
+UTF-8 text file, including source code, scripts, configuration, test data,
+comments, UI text, and built-in prompts. It checks both literal characters and
+Unicode escapes that generate CJK text.
 """
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ CJK_CODEPOINT_RANGES = (
 )
 
 DOCUMENT_SUFFIXES = {".md"}
-DOCUMENT_PREFIXES = {"musical/frontend/visual/calibration/"}
+CALIBRATION_REPORT_PREFIX = "musical/frontend/visual/calibration/"
 
-UNICODE_ESCAPE_PATTERN = re.compile(
-    r"(?<!\\)\\(?:u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})|U[0-9A-Fa-f]{8})"
+UNICODE_ESCAPE_RUN_PATTERN = re.compile(
+    r"(?<!\\)(?:\\\\)*(?P<escape>\\(?:u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})|U[0-9A-Fa-f]{8}))"
 )
 
 
@@ -171,12 +171,18 @@ def _tracked_paths() -> tuple[str, ...]:
     return tuple(item.decode(errors="surrogateescape") for item in output.split(b"\0") if item)
 
 
+def _is_document_path(relative_path: str) -> bool:
+    """Return whether a tracked text file belongs to the documentation task."""
+    suffix = Path(relative_path).suffix.lower()
+    if suffix in DOCUMENT_SUFFIXES:
+        return True
+    return relative_path.startswith(CALIBRATION_REPORT_PREFIX) and suffix == ".txt"
+
+
 def _source_text(relative_path: str) -> str | None:
     """Read a tracked source file, or return None for documents and binary files."""
     path = REPOSITORY_ROOT / relative_path
-    if path.suffix.lower() in DOCUMENT_SUFFIXES:
-        return None
-    if any(relative_path.startswith(prefix) for prefix in DOCUMENT_PREFIXES):
+    if _is_document_path(relative_path):
         return None
     content = path.read_bytes()
     if b"\0" in content:
@@ -204,6 +210,16 @@ def _sample(text: str) -> str:
     return text.strip().replace("\n", r"\n")[:120]
 
 
+def _cjk_unicode_escapes(text: str) -> list[tuple[int, str]]:
+    """Return offsets and active Unicode escapes that generate CJK characters."""
+    hits: list[tuple[int, str]] = []
+    for match in UNICODE_ESCAPE_RUN_PATTERN.finditer(text):
+        escape = match.group("escape")
+        if _contains_cjk(_decode_unicode_escape(escape)):
+            hits.append((match.start("escape"), escape))
+    return hits
+
+
 def test_cjk_detector_covers_registered_ranges() -> None:
     """Every registered range boundary must be detected."""
     for lower, upper in CJK_CODEPOINT_RANGES:
@@ -214,6 +230,33 @@ def test_cjk_detector_covers_registered_ranges() -> None:
 def test_cjk_detector_accepts_other_text() -> None:
     """Latin text, symbols, and emoji must not be rejected."""
     assert not _contains_cjk("English café → ✓ ☃")
+
+
+def test_only_document_reports_are_excluded_from_calibration_scan() -> None:
+    """Calibration scripts and data are source inputs, while reports are documents."""
+    prefix = CALIBRATION_REPORT_PREFIX
+    assert _is_document_path(f"{prefix}batch-a/README.md")
+    assert _is_document_path(f"{prefix}batch-a/visual-run-final.txt")
+    assert not _is_document_path(f"{prefix}batch-a/walkthrough.cjs")
+    assert not _is_document_path(f"{prefix}batch-a/manifest.json")
+
+
+def test_unicode_escape_scan_uses_backslash_parity() -> None:
+    """An odd backslash count activates the final Unicode escape; an even count does not."""
+    suffix = "u4e2d"
+    assert _cjk_unicode_escapes("\\" + suffix) == [(0, "\\" + suffix)]
+    assert _cjk_unicode_escapes("\\" * 2 + suffix) == []
+    assert _cjk_unicode_escapes("\\" * 3 + suffix) == [(2, "\\" + suffix)]
+    assert _cjk_unicode_escapes("\\" * 4 + suffix) == []
+
+
+def test_unicode_escape_scan_supports_braced_and_long_forms() -> None:
+    """JavaScript braced escapes and eight-digit escapes use the same parity rule."""
+    braced = "\\" + "u{4e2d}"
+    long_form = "\\" + "U00004e2d"
+    assert _cjk_unicode_escapes(braced) == [(0, braced)]
+    assert _cjk_unicode_escapes(long_form) == [(0, long_form)]
+    assert _cjk_unicode_escapes("\\" + "u00a9") == []
 
 
 def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
@@ -250,14 +293,11 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
             continue
 
         allowed_escapes = ALLOWED_NON_PYTHON_ESCAPES.get(relative_path, {})
-        for match in UNICODE_ESCAPE_PATTERN.finditer(text):
-            escape = match.group(0)
-            if not _contains_cjk(_decode_unicode_escape(escape)):
-                continue
+        for offset, escape in _cjk_unicode_escapes(text):
             if escape in allowed_escapes:
                 used_escape_allowances.add((relative_path, escape))
                 continue
-            line_number = text.count("\n", 0, match.start()) + 1
+            line_number = text.count("\n", 0, offset) + 1
             offenders.append(
                 f"{relative_path}:{line_number}: Unicode escape generates CJK text: {escape}"
             )
