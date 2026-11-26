@@ -69,11 +69,11 @@ describe("(TURN #13 order regression)", () => {
       nodes.slice(0, 5).map((n) => `${n.type}@[${n.sortTime}] ${n.type === "thinking" ? "dur=null?" + (n.durationSec === null) : ""}`),
     );
     console.log(
-      "user 节点:",
+      "user nodes:",
       nodes.filter((n) => n.type === "user_input").map((n) => n.sortTime),
     );
     console.log(
-      "全部 thinking 的 sortTime 前 6:",
+      "first 6 thinking sort times:",
       nodes.filter((n) => n.type === "thinking").map((n) => n.sortTime).slice(0, 6),
     );
     expect(nodes[0]?.type).toBe("user_input");

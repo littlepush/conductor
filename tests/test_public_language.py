@@ -811,19 +811,6 @@ ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS: dict[str, tuple[AllowedText, ...]] = {
             ),
         )
     ),
-    "musical/frontend/src/features/console/timeline/turn13-repro.test.ts": tuple(
-        AllowedText(_decode_escapes(value), reason)
-        for value, reason in (
-            (
-                r"\"user \u8282\u70b9:\"",
-                "Preserved user input, agent output, or external test data.",
-            ),
-            (
-                r"\"\u5168\u90e8 thinking \u7684 sortTime \u524d 6:\"",
-                "Preserved user input, agent output, or external test data.",
-            ),
-        )
-    ),
     "musical/frontend/src/features/file-viewer/PreviewView.test.tsx": tuple(
         AllowedText(_decode_escapes(value), reason)
         for value, reason in (
