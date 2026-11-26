@@ -36,7 +36,7 @@ describe("closeInstance(× close tab)", () => {
     touch({ serverId: "srv_a", sessionId: "cs_1" });
     touch({ serverId: "srv_a", sessionId: "cs_2" });
     touch({ serverId: "srv_a", sessionId: "cs_3" });
-    useDraftStore.getState().updateDraft("cs_3", { text: "draft" });
+    useDraftStore.getState().updateDraft("cs_3", { text: "草稿" });
     const navigate = fakeNavigate();
 
     closeInstance({ serverId: "srv_a", sessionId: "cs_3" }, { serverId: "srv_a", sessionId: "cs_3" }, navigate);
@@ -63,7 +63,7 @@ describe("closeInstance(× close tab)", () => {
     const { touch } = useSessionInstancesStore.getState();
     touch({ serverId: "srv_a", sessionId: "cs_1" });
     touch({ serverId: "srv_a", sessionId: "cs_2" });
-    useDraftStore.getState().updateDraft("cs_1", { text: "draft" });
+    useDraftStore.getState().updateDraft("cs_1", { text: "草稿" });
     const navigate = fakeNavigate();
 
     closeInstance(

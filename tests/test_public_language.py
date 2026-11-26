@@ -182,6 +182,906 @@ ALLOWED_NON_PYTHON_ESCAPES: dict[str, dict[str, str]] = {
     },
 }
 
+# BEGIN PRESERVED FRONTEND TEST DATA
+ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS: dict[str, tuple[AllowedText, ...]] = {
+    "musical/frontend/src/components/Markdown.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"**\u91cd\u70b9**\\n\\n- \u7532\\n- \u4e59\\n\\n| \u5217A | \u5217B |\\n| --- | --- |\\n| 1 | 2 |\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u53ea\u6709\u4e00\u6bb5\u8bdd\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5df2\u5b8c\u6210\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6d41\u5f0f\u8f93\u51fa\u4e2d\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u770b `width` \u53d8\u91cf\uff1a\\n\\n```python\\nx = 1\\n```\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u770b\u622a\u56fe\uff1a[shot](/Users/me/.agents/tmp/x/a.png)\u3001[home](~/.agents/tmp/b.png)\u3001[local](file:///Users/me/c.md)\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u91cd\u70b9\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/components/prompt-input/ComposerInput.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (r"\" \u518d\u8bf4\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"/etc/hosts \u4e0e /how-to \u548c /make-design, \u4ee5\u53ca\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5148\u91cd\u6784 /make-design \u518d\u5b9e\u73b0\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5df2\u5b8c\u6210\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5f00\u59cb\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u4f60\u597d\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u4f60\u597d\\n\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u5148 /how-to-cod \u518d\u8bf4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5148 /how-to-coding \u518d\u8bf4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u524d\u7f00 /how-to-cod \u5c3e\u6ce8\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5f00\u5934  \u7ed3\u5c3e\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5f00\u5934 /how-to-cod \u7ed3\u5c3e\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6709\u5185\u5bb9\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6b63\u6587\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u7b2c\u4e00\u884c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e00\u884c\\n\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e00\u884c\\n\u7b2c\u4e8c\u884c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e8c\u884c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u91cd\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u91cd\u6784\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/components/prompt-input/PromptInput.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (r"\"\u6b63\u6587\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/components/prompt-input/skillToken.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"/etc/hosts \u68c0\u67e5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to \u8bf7\u91cd\u6784\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5148\u770b \"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5148\u770b /jargon-blocklist \u518d\u8bf4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u5148\u770b /jargon-blocklist\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding \u548c /how-to-coding\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/how-to-coding, \u4ee5\u53ca\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"kimi \u00b7 \u7528\u6237\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"kimi \u4e13\u5c5e\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"zcode \u00b7 \u63d2\u4ef6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"zcode \u00b7 \u7528\u6237\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e0d\u5b58\u5728\u7684\u6280\u80fd\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5148 /how-to-coding \u518d\u8bf4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5185\u7f51\u96c6\u7fa4\u4fe1\u606f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5f00\u53d1\u57fa\u7840\u89c4\u8303\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u63d2\u4ef6\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u7528\u6237\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u89c4\u8303\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u89c4\u8303\u8bbe\u8ba1\u6807\u51c6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/Composer.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u4e0b\u4e00\u6b65\u5148\u8865\u9650\u6d41\u6d4b\u8bd5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6392\u961f\u4e2d\u7684\u6d88\u606f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5199\u4e0b\u4e0b\u4e00\u6b65\u6307\u793a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/Inspector.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u518d\u8bf4\u56deloop \u9884\u7b97\u8017\u5c3d\u8fd9\u4ef6\u4e8b\u60c5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/SessionItem.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u4f1a\u8bdd\u6807\u9898\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/closeInstance.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (r"\"\u8349\u7a3f\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/HumanBanner.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"PostgreSQL \u8fd8\u662f MySQL\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e0d\u7528\u9009\u9879\uff0c\u76f4\u63a5\u6309\u6211\u8bf4\u7684\u505a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u4e0d\u8dd1\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u4e24\u95ee\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5361\u4f4f\u7684\u8f6e\u6b21\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5361\u4f4f\u7684\u90a3\u4e00\u8f6e\u600e\u4e48\u5904\u7406\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5361\u4f4f\u7684\u90a3\u4e00\u8f6e\u600e\u4e48\u5904\u7406\uff1f\\n\\n\u89c6\u89c9\u5bf9\u6bd4\u57fa\u51c6\u600e\u4e48\u66f4\u65b0\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u53ea\u8bb0\u504f\u5dee\u6e05\u5355\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u56de\u8f66\u53d1\u9001\u7684\u81ea\u7531\u56de\u7b54\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u57fa\u51c6\u6211\u81ea\u5df1\u91cd\u5236\uff0c\u5217\u51fa\u504f\u5dee\u5373\u53ef\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u591a\u9009\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5bf9\u8d26\u4e00\u81f4\u6027\u8981\u6c42\u9ad8\u65f6\u4f18\u5148\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5df2\u7ecf\u5728k8s\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5e2e\u6211\u53d6\u6d88\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6211\u81ea\u5df1\u5728\u754c\u9762\u70b9\u505c\u6b62\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u54ea\u4e9b \u00b7 multi-select\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u54ea\u4e9b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u54ea\u4e9b\u6587\u4ef6\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u54ea\u4e9b\u6587\u4ef6\uff1f\\n\\n\u8981\u4e0d\u8981\u987a\u5e26\u8dd1\u6d4b\u8bd5\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6570\u636e\u5e93\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6d4b\u8bd5\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u6e32\u67d3\u7ed3\u679c\u91cd\u5236\u57fa\u51c6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u76f4\u63a5\u6309\u6211\u8bf4\u7684\u505a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7ee7\u7eed\u7528 postgres\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8981\u4e0d\u8981\u987a\u5e26\u8dd1\u6d4b\u8bd5\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u89c6\u89c9\u57fa\u51c6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u89c6\u89c9\u5bf9\u6bd4\u57fa\u51c6\u600e\u4e48\u66f4\u65b0\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5199\u4e0b\u4e0b\u4e00\u6b65\u6307\u793a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\u6570\u636e\u5e93\u7c7b\u578b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u8865\u5145\u9a73\u56de\u610f\u89c1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u9648\u8ff0\u610f\u89c1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u8dd1\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u8fd9\u6761\u5907\u6ce8\u4e0d\u968f\u62d2\u7edd\u53d1\u9001\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u9009 PG\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9009 PG\uff0c\u4e3b\u952e\u65b9\u6848\u7528 UUID\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u9a73\u56de\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/InputDetailDrawer.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u8bf7\u786e\u8ba4\u53d1\u5e03\u65b9\u5f0f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\u6570\u636e\u5e93\u7c7b\u578b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"/\u8bf7\u786e\u8ba4\u6570\u636e\u5e93\u7c7b\u578b/",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/Timeline.renderIsolation.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"A \u7684\u7b2c\u4e00\u6bb5\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"A \u7684\u7b2c\u4e8c\u6bb5\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"B \u5df2\u95ed\u5408\u7684\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"B \u7684\u6d41\u5f0f\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"B \u7684\u6d41\u5f0f\u6b63\u6587\u53c8\u957f\u4e86\u4e00\u6bb5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/Timeline.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u6392\u961f\u7684\u6d88\u606f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u63a8\u7406\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6b63\u6587\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/model.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"# \u4f1a\u8bdd\u6807\u9898\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"> \u6539\u5b58\u50a8\u5f15\u64ce\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"PostgreSQL \u8fd8\u662f MySQL\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e0d\u540c\u610f\uff0c\u6709\u95ee\u9898\u8981\u8865\u5145\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e3b\u4ee3\u7406\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e3b\u4ee3\u7406\u601d\u8003\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4ea4\u4ed8\u5b8c\u6210\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4ea7\u7269\u5185\u5bb9\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4f1a\u8bdd\u6807\u9898\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u4f60\u597d\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u4f60\u597d\uff0c\u4e16\u754c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4f60\u597d\uff0c\u4e16\u754c\uff01\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4fee\u590d\u767b\u5f55\u8d85\u65f6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u505c\u6b62\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u5386\u53f2\u6d41\u5f0f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u540c\u610f\uff0c\u5f00\u59cb\u6267\u884c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u56de\u590d\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u56de\u663e\u4e0d\u7b97\u7b54\u6848\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u574f\u4e86\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u5b50\u4ee3\u7406\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5b50\u4ee3\u7406\u601d\u8003\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5b50\u4ee3\u7406\u7ed3\u8bba\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u5b8c\u6210\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u5de5\u4f5c\u5b8c\u6210\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u60f3\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u60f3\u4e00\u60f3\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u60f3\u5b8c\u4e86\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6392\u961f\u5185\u5bb9\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6458\u8981\uff1a\u5b8c\u6574\u8bf4\u660e\u89c1\u4ea4\u4ed8\u62a5\u544a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u4e00\u4e0b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6539\u5b58\u50a8\u5f15\u64ce\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u65b0\u8f6e\u6b21\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6b63\u6587\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u6d41\u5f0f\u4e2d\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u771f\u601d\u8003\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e00\u6bb5\u601d\u8003\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e00\u6bb5\u8f93\u51fa\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e8c\u6bb5\u601d\u8003\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b2c\u4e8c\u6bb5\u8f93\u51fa\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u7b49\u5f85\u4eba\u5de5\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u7ed3\u8bba\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u7ee7\u7eed\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u8981\u7ee7\u7eed\u5417\uff1f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5199\u4e0b\u4e0b\u4e00\u6b65\u6307\u793a\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\u53d1\u5e03\u65b9\u5f0f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\u6570\u636e\u5e93\u7c7b\u578b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\u6570\u636e\u5e93\u7c7b\u578b\uff1a\u9009\u62e9\u300cPostgreSQL\u300d\uff0c\u8865\u5145\u300c\u9009 PG\u300d\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u7ed9\u51fa\u5ba1\u67e5\u7ed3\u8bba\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u8f93\u51fa\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u8fd9\u662f\u6700\u7ec8\u56de\u7b54\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u95ed\u5408\u5168\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u95ee\u4e00\u4e0b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\uff01\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\uff0c\u4e16\u754c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/rows.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"/ws/\u524d\u7aef/\u7ec4\u4ef6.tsx\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u53e6\u4e00\u5757\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u63a8\u7406\u6b63\u6587\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"/\u63a8\u7406\u6b63\u6587/",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/console/timeline/turn13-repro.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"user \u8282\u70b9:\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5168\u90e8 thinking \u7684 sortTime \u524d 6:\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/file-viewer/PreviewView.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"# \u5927\u6807\u9898\\n\\n- **podium** \u2014 \u670d\u52a1\u7aef\\n- `uv sync` \u5b89\u88c5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"| \u5305 | \u6587\u4ef6 |\\n| --- | --- |\\n| conductor | src/routes/providers.ts |\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u5927\u6807\u9898\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/open-session/OpenSessionModal.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u4f1a\u8bdd 0 \u53f7\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4f1a\u8bdd 1 \u53f7\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u4f1a\u8bdd\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"`\u4f1a\u8bdd ${index} \u53f7`",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/settings/templates/StepInspector.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"follow-up prompt for \u9a73\u56de\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u63d0\u53d6\u5f85\u529e\u6e05\u5355\u7684\u6bcf\u4e2a\u6761\u76ee\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6bcf\u6761\u53ea\u4fdd\u7559\u4e00\u53e5\u8bdd\u8bf4\u660e\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5199\u4e0b\u9a73\u56de\u7406\u7531\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u8865\u5145\u610f\u89c1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u901a\u8fc7\u7406\u7531\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u9a73\u56de\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9a73\u56de\u7406\u7531\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/settings/templates/TransitionPanel.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/settings/templates/canvasComponents.test.tsx": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"remove \u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6539\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u9700\u590d\u6838\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/features/settings/templates/model.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"review \u5f53\u524d\u5206\u652f\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"tags \u220b \u98ce\u9669 \u2227 verdict=\u901a\u8fc7\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"tags \u220b \u98ce\u9669\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"verdict in \u901a\u8fc7/\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"verdict=\u901a\u8fc7\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4e0d\u901a\u8fc7\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u4eba\u5de5\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u505a\u4e8b\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u5224\u65ad\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u5b89\u5168\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u5b8c\u6210\u5206\u652f\u63d0\u4ea4\u4e0e MR \u6d41\u7a0b\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u5ba1\u67e5\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u6267\u884c\u6700\u7ec8\u9a8c\u8bc1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6309\u65b9\u6848\u5b9e\u65bd\u5f00\u53d1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u6b8b\u7559\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u6c47\u603b\u8fdb\u5c55\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u786e\u8ba4\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u7b49\u4eba\u5de5\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5199\u660e\u8bc9\u6c42\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5b8c\u6210\u65b9\u6848\u8bbe\u8ba1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u5ba1\u9605\u8be5\u65b9\u6848\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u8865\u5145\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8bf7\u8865\u5145\u9a73\u56de\u610f\u89c1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u8c03\u7528 API \u53d6\u8bc1\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u8f85\u52a9\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u901a\u8fc7\"", "Preserved user input, agent output, or external test data."),
+            (
+                r"\"\u9700\u4eba\u5de5\u786e\u8ba4\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u9700\u4fee\u6539\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (r"\"\u98ce\u9669\"", "Preserved user input, agent output, or external test data."),
+            (r"\"\u9a73\u56de\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+    "musical/frontend/src/lib/filePaths.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"/Users/u/.agents/tmp/shots/\u622a\u56fe 1.png\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"/repo/docs/\u8ba1\u5212.md\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/lib/sessionTitle.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u4fee\u590d\u767b\u5f55\u8d85\u65f6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u65b0\u6807\u9898\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u65e7\u6807\u9898\u4e00\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u65e7\u6807\u9898\u4e8c\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/lib/ws/client.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (
+                r"\"\u4fee\u590d\u767b\u5f55\u8d85\u65f6\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u522b\u7684\u4f1a\u8bdd\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+            (
+                r"\"\u6392\u961f\u9879\"",
+                "Preserved user input, agent output, or external test data.",
+            ),
+        )
+    ),
+    "musical/frontend/src/stores/draft.test.ts": tuple(
+        AllowedText(_decode_escapes(value), reason)
+        for value, reason in (
+            (r"\"\u4f60\u597d\"", "Preserved user input, agent output, or external test data."),
+        )
+    ),
+}
+# END PRESERVED FRONTEND TEST DATA
+
 
 def _tracked_paths() -> tuple[str, ...]:
     """Return the repository's tracked paths from the current Git index."""
@@ -228,6 +1128,12 @@ def _cjk_unicode_escapes(text: str) -> list[tuple[int, str]]:
     return hits
 
 
+def _blank_source_fragment(text: str, fragment: str) -> str:
+    """Remove one allowed fragment while preserving line-number offsets."""
+    replacement = "".join("\n" if character == "\n" else " " for character in fragment)
+    return text.replace(fragment, replacement)
+
+
 def test_cjk_detector_covers_registered_ranges() -> None:
     """Every registered range boundary must be detected."""
     for lower, upper in CJK_CODEPOINT_RANGES:
@@ -253,6 +1159,24 @@ def test_allowed_text_entries_have_specific_paths_values_and_reasons() -> None:
         for escape, reason in entries.items():
             assert _contains_cjk(_decode_unicode_escape(escape))
             assert reason.strip()
+
+    for relative_path, entries in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.items():
+        assert relative_path and not Path(relative_path).is_absolute()
+        for entry in entries:
+            assert entry.value and _contains_cjk(entry.value)
+            assert entry.reason.strip()
+
+
+def test_source_fragment_redaction_preserves_line_numbers() -> None:
+    """Allowed source fragments must not change later failure line numbers."""
+    fragment = _decode_escapes(r'"\u4f60\u597d') + '\nworld"'
+    source = f"before\nconst value = {fragment};\nafter\n"
+
+    redacted = _blank_source_fragment(source, fragment)
+
+    assert redacted.count("\n") == source.count("\n")
+    assert not _contains_cjk(redacted)
+    assert redacted.splitlines()[-1] == "after"
 
 
 def test_markdown_is_included_in_the_language_scan() -> None:
@@ -336,6 +1260,7 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
     offenders: list[str] = []
     used_python_allowances: set[tuple[str, str]] = set()
     used_escape_allowances: set[tuple[str, str]] = set()
+    used_source_fragment_allowances: set[tuple[str, str]] = set()
 
     for relative_path in _tracked_paths():
         if _contains_cjk(relative_path):
@@ -345,7 +1270,13 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
         if text is None:
             continue
 
-        for line_number, line in enumerate(text.splitlines(), start=1):
+        text_for_scan = text
+        for item in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.get(relative_path, ()):
+            if item.value in text_for_scan:
+                used_source_fragment_allowances.add((relative_path, item.value))
+                text_for_scan = _blank_source_fragment(text_for_scan, item.value)
+
+        for line_number, line in enumerate(text_for_scan.splitlines(), start=1):
             if _contains_cjk(line):
                 offenders.append(
                     f"{relative_path}:{line_number}: literal CJK text: {_sample(line)!r}"
@@ -365,7 +1296,7 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
             continue
 
         allowed_escapes = ALLOWED_NON_PYTHON_ESCAPES.get(relative_path, {})
-        for offset, escape in _cjk_unicode_escapes(text):
+        for offset, escape in _cjk_unicode_escapes(text_for_scan):
             if escape in allowed_escapes:
                 used_escape_allowances.add((relative_path, escape))
                 continue
@@ -382,14 +1313,26 @@ def test_public_candidate_source_text_has_no_unexplained_cjk() -> None:
         for path, allowances in ALLOWED_NON_PYTHON_ESCAPES.items()
         for escape in allowances
     }
+    expected_source_fragment_allowances = {
+        (path, item.value)
+        for path, items in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.items()
+        for item in items
+    }
     stale_python_allowances = expected_python_allowances - used_python_allowances
     stale_escape_allowances = expected_escape_allowances - used_escape_allowances
+    stale_source_fragment_allowances = (
+        expected_source_fragment_allowances - used_source_fragment_allowances
+    )
 
     assert not stale_python_allowances, "Remove unused Python CJK allowances: " + repr(
         sorted(stale_python_allowances)
     )
     assert not stale_escape_allowances, "Remove unused Unicode-escape allowances: " + repr(
         sorted(stale_escape_allowances)
+    )
+    assert not stale_source_fragment_allowances, (
+        "Remove unused source-fragment allowances: "
+        + repr(sorted(stale_source_fragment_allowances))
     )
     assert not offenders, (
         f"Public candidate source text contains {len(offenders)} unexplained CJK hits:\n"

@@ -30,17 +30,17 @@ import { Markdown } from "./Markdown";
 
 describe("Markdown message render", () => {
   it("text p, without ()", () => {
-    const { container } = render(<Markdown text="plain text only" />);
+    const { container } = render(<Markdown text="只有一段话" />);
     const body = container.firstElementChild!;
     expect(body.children).toHaveLength(1);
     expect(body.children[0].tagName).toBe("P");
-    expect(body.textContent).toBe("plain text only");
+    expect(body.textContent).toBe("只有一段话");
   });
 
   it("/ list / GFM", () => {
-    const text = "**Important note**\n\n- first item\n- second item\n\n| columnA | columnB |\n| --- | --- |\n| 1 | 2 |";
+    const text = "**重点**\n\n- 甲\n- 乙\n\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |";
     const { container } = render(<Markdown text={text} />);
-    expect(container.querySelector("strong")?.textContent).toBe("Important note");
+    expect(container.querySelector("strong")?.textContent).toBe("重点");
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.querySelectorAll("table th, table td")).toHaveLength(4);
   });
@@ -58,7 +58,7 @@ describe("Markdown message render", () => {
   });
 
   it("highlight.js(token class)", () => {
-    const text = "view `width` variable:\n\n```python\nx = 1\n```";
+    const text = "看 `width` 变量：\n\n```python\nx = 1\n```";
     const { container } = render(<Markdown text={text} />);
 
     expect(container.querySelector('[class*="inlineCode"]')?.textContent).toBe("width");
@@ -83,9 +83,9 @@ describe("Markdown message render", () => {
   });
 
   it("shows the trailing cursor only for streaming output", () => {
-    const withCursor = render(<Markdown text="streaming output during" trailingCursor />);
+    const withCursor = render(<Markdown text="流式输出中" trailingCursor />);
     expect((withCursor.container.firstElementChild as HTMLElement).className).toContain("cursorTrailing");
-    const without = render(<Markdown text="Task completed" />);
+    const without = render(<Markdown text="已完成" />);
     expect((without.container.firstElementChild as HTMLElement).className).not.toContain("cursorTrailing");
   });
 });
@@ -96,7 +96,7 @@ describe("Markdown file path link", () => {
   it("absolute / ~ / file:// file path (href, 404)", () => {
     const onFileLink = vi.fn();
     const text =
-      "Local files: [shot](/Users/me/.agents/tmp/x/a.png), [home](~/.agents/tmp/b.png), [local](file:///Users/me/c.md)";
+      "看截图：[shot](/Users/me/.agents/tmp/x/a.png)、[home](~/.agents/tmp/b.png)、[local](file:///Users/me/c.md)";
     const { container } = render(<Markdown text={text} onFileLink={onFileLink} />);
 
     const links = container.querySelectorAll("a[class*='fileLink']");

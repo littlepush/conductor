@@ -186,7 +186,7 @@ describe("turn (Issue #136)", () => {
         started_at: "2026-11-11T13:33:52Z",
         finished_at: "2026-11-11T13:35:19Z",
         duration_ms: null,
-        prompt_summary: "Review the retry loop and update the tests",
+        prompt_summary: "再说回loop 预算耗尽这件事情",
       }),
     );
     useTimelineStore.getState().seedSession("srv_local", "cs_1", [entry], []);

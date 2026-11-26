@@ -102,7 +102,7 @@ function makeMessage(id: number, overrides: Partial<MessageItem> = {}): MessageI
     subagent: null,
     origin: "agent",
     content: [],
-    text: "body",
+    text: "正文",
     synthetic_message_id: false,
     started_at: "2026-11-03T10:00:00",
     ended_at: "2026-11-03T10:00:01",
@@ -461,7 +461,7 @@ it("load:turn (event / jobs), only", () => {
 
   it("test data configuration thinking default expand; (without configuration) default collapse", () => {
     const entry = makeEntry(makeTurn(), [
-      makeMessage(5, { role: "reasoning", text: "Reasoning details", started_at: "2026-11-03T10:00:00", ended_at: "2026-11-03T10:00:06" }),
+      makeMessage(5, { role: "reasoning", text: "推理正文", started_at: "2026-11-03T10:00:00", ended_at: "2026-11-03T10:00:06" }),
     ]);
 
     const first = renderTimeline(makeTimeline([entry]));
@@ -487,7 +487,7 @@ it("load:turn (event / jobs), only", () => {
           thought_level: null,
           model: null,
           workdir: "/repo",
-          prompt: [{ type: "text", text: "queued message" }],
+          prompt: [{ type: "text", text: "排队的消息" }],
           conductor_template: null,
           preferred: false,
         },

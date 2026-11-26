@@ -126,7 +126,7 @@ function waitingTimeline(
             wait_kind: "declared",
             waiting_request: {
               kind: form.kind,
-              title: "Please provide the deployment notes",
+              title: "请写下下一步指示",
               description: "",
               options: form.options,
             },
@@ -223,7 +223,7 @@ describe("empty metadata selection behavior (Issue #114)", () => {
 describe("declared · input (Issue #204)", () => {
   it("waiting appear: under attachment button hide, input text, button INTERRUPT+SUBMIT", () => {
 
-    useDraftStore.setState({ drafts: { cs_1: queuedDraft("message queued while offline", true) } });
+    useDraftStore.setState({ drafts: { cs_1: queuedDraft("排队中的消息", true) } });
     useTimelineStore.setState({
       sessions: { "srv_a/cs_1": waitingTimeline("jb_wait", { kind: "input", options: [] }) },
     });
@@ -247,12 +247,12 @@ describe("declared · input (Issue #204)", () => {
     useTimelineStore.setState({
       sessions: { "srv_a/cs_1": waitingTimeline("jb_wait", { kind: "input", options: [] }) },
     });
-    useDraftStore.setState({ drafts: { cs_1: queuedDraft("message queued while offline") } });
+    useDraftStore.setState({ drafts: { cs_1: queuedDraft("排队中的消息") } });
     renderComposer(SESSION, "cs_1");
 
     const editor = document.querySelector("[data-composer-input]") as HTMLElement;
     expect(editor).not.toBeNull();
-    fireEvent.input(editor, { target: { textContent: "updated draft text" } });
+    fireEvent.input(editor, { target: { textContent: "下一步先补限流测试" } });
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     await waitFor(() => {
       expect(submit.disabled).toBe(false);
@@ -263,12 +263,12 @@ describe("declared · input (Issue #204)", () => {
         expect.objectContaining({ id: "srv_a" }),
         "cs_1",
         "tn_wait",
-        { text: "updated draft text" },
+        { text: "下一步先补限流测试" },
     );
     });
 
     const draft = useDraftStore.getState().drafts["cs_1"];
-    expect(draft?.text).toBe("message queued while offline");
+    expect(draft?.text).toBe("排队中的消息");
   });
 
   it("verdict state (enum step) primary input area keep normal send state", () => {
@@ -276,7 +276,7 @@ describe("declared · input (Issue #204)", () => {
       sessions: {
         "srv_a/cs_1": waitingTimeline("jb_wait", {
           kind: "verdict",
-          options: ["approve", "requires changes"],
+          options: ["通过", "需修改"],
         }),
       },
     });

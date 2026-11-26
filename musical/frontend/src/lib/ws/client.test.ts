@@ -246,15 +246,15 @@ describe("WebSocket connection behavior", () => {
     const ws = FakeWebSocket.instances[0];
     ws.doOpen();
 
-    ws.receive({ frame: "session_title", session_id: "cs_x", title: "fix login timeout when", source: "generated" });
-    ws.receive({ frame: "session_title", session_id: "cs_x", title: "fix login timeout when", source: "generated" });
-    ws.receive({ frame: "session_title", session_id: "cs_other", title: "Other session", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_x", title: "修复登录超时", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_x", title: "修复登录超时", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_other", title: "别的会话", source: "generated" });
     const titles = received.filter((frame) => frame.frame === "session_title");
     expect(titles).toHaveLength(2);
     expect(titles[0]).toEqual({
       frame: "session_title",
       session_id: "cs_x",
-      title: "fix login timeout when",
+      title: "修复登录超时",
       source: "generated",
     });
     channel.close();
@@ -465,7 +465,7 @@ describe("(2026-11-03 user panel lose)", () => {
                       thought_level: null,
                       model: null,
                       workdir: "/repo",
-                      prompt: [{ type: "text", text: "queued item" }],
+                      prompt: [{ type: "text", text: "排队项" }],
                       conductor_template: null,
                       preferred: false,
                     },
@@ -522,7 +522,7 @@ describe("(2026-11-03 user panel lose)", () => {
                   thought_level: null,
                   model: null,
                   workdir: "/repo",
-                  prompt: [{ type: "text", text: "queued item" }],
+                  prompt: [{ type: "text", text: "排队项" }],
                   conductor_template: null,
                   preferred: false,
                 },

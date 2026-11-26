@@ -77,7 +77,7 @@ beforeEach(() => {
   useOpenSessionStore.setState({ open: true, tab: "blank" });
   useOpenedSessionsStore.setState({ items: [] });
 
-  const allSessions = Array.from({ length: 7 }, (_, index) => sessionItem(`cs_${index}`, `session ${index} number`));
+  const allSessions = Array.from({ length: 7 }, (_, index) => sessionItem(`cs_${index}`, `会话 ${index} 号`));
   vi.mocked(listSessions).mockImplementation(async (_server, paging) => {
     const query = (paging?.q ?? "").toLowerCase();
     const filtered = query
@@ -160,8 +160,8 @@ describe("S1 OPEN HISTORY entry point", () => {
     await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 6 }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
 
-    expect(screen.queryByText("session 0 number")).toBeNull();
-    expect(screen.getByText("session 1 number")).not.toBeNull();
+    expect(screen.queryByText("会话 0 号")).toBeNull();
+    expect(screen.getByText("会话 1 号")).not.toBeNull();
     expect(screen.getByText(/of 7 sessions/)).not.toBeNull();
   });
 
@@ -171,10 +171,10 @@ describe("S1 OPEN HISTORY entry point", () => {
     });
     renderModal();
     await waitFor(() => expect(listSessions).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText("Search sessions"), { target: { value: "session" } });
-    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 6, q: "session" }));
+    fireEvent.change(screen.getByLabelText("Search sessions"), { target: { value: "会话" } });
+    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 6, q: "会话" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
-    expect(screen.queryByText("session 0 number")).toBeNull();
+    expect(screen.queryByText("会话 0 号")).toBeNull();
   });
 
   it("other server open server list", async () => {
@@ -184,7 +184,7 @@ describe("S1 OPEN HISTORY entry point", () => {
     renderModal();
     await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 5 }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
-    expect(screen.getByText("session 0 number")).not.toBeNull();
+    expect(screen.getByText("会话 0 号")).not.toBeNull();
   });
 
   it("all session open → empty state description all sessions are open", async () => {

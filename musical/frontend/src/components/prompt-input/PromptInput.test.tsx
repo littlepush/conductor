@@ -86,26 +86,26 @@ describe("PromptInput(shared input)", () => {
 
   it("open when Enter(without ⇧) run onEnter not provided onEnter keep default line break", () => {
     const onEnter = vi.fn();
-    const { editor, getText } = setup({ value: "body", onEnter });
+    const { editor, getText } = setup({ value: "正文", onEnter });
     fireEvent.keyDown(editor, { key: "Enter" });
     expect(onEnter).toHaveBeenCalledTimes(1);
-    expect(getText()).toBe("body");
+    expect(getText()).toBe("正文");
 
-    const plain = setup({ value: "body" });
+    const plain = setup({ value: "正文" });
     fireEvent.keyDown(plain.editor, { key: "Enter" });
 
-    expect(plain.getText()).toBe("body");
+    expect(plain.getText()).toBe("正文");
   });
 
   it("not provided onPickFiles when file text unaffected (Instruction without)", () => {
-    const { editor, getText } = setup({ value: "body" });
+    const { editor, getText } = setup({ value: "正文" });
     const file = new File(["x"], "shot.png", { type: "image/png" });
     expect(() =>
       fireEvent.paste(editor, {
         clipboardData: { getData: () => "", files: [file] },
       }),
     ).not.toThrow();
-    expect(getText()).toBe("body");
+    expect(getText()).toBe("正文");
   });
 });
 

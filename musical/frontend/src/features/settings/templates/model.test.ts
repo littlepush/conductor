@@ -37,7 +37,7 @@ const DEV_PIPELINE_BODY = {
     archer: {
       provider: "opencode",
       agent: "archer",
-      config: "Please implement the requested change",
+      config: "请完成方案设计",
       outputs: [{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }],
       routing: [{ when: true, to: "clara_review" }],
     },
@@ -45,54 +45,54 @@ const DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "clara",
       extra_inputs: ["plan"],
-      config: "Please review the implementation",
-      outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes", "needs human review"] } }],
+      config: "请审阅该方案",
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
       routing: [
-        { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
-        { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
-        { when: [{ output: "verdict", op: "match", value: "needs human review" }], to: "manual_review" },
+        { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
+        { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
+        { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
       ],
     },
     cody: {
       provider: "opencode",
       agent: "cody",
       extra_inputs: ["plan"],
-      config: "Run the automated checks",
+      config: "按方案实施开发",
       routing: [{ when: true, to: "clara_code_review" }],
     },
     clara_code_review: {
       provider: "opencode",
       agent: "clara",
-      config: "review current branch",
-      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["approve", "requires changes", "needs human review"] } }],
+      config: "review 当前分支",
+      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
       routing: [
-        { when: [{ output: "code_verdict", op: "match", value: "requires changes" }], to: "cody" },
-        { when: [{ output: "code_verdict", op: "match", value: "approve" }], to: "saber" },
+        { when: [{ output: "code_verdict", op: "match", value: "需修改" }], to: "cody" },
+        { when: [{ output: "code_verdict", op: "match", value: "通过" }], to: "saber" },
         { when: "otherwise", to: "manual_review" },
       ],
     },
     saber: {
       provider: "opencode",
       agent: "saber",
-      config: "completed branch submit and MR flow",
+      config: "完成分支提交与 MR 流程",
       outputs: [{ name: "delivery_report", format: { type: "string" } }],
       routing: [{ when: true, to: "verify" }],
     },
     verify: {
       provider: "opencode",
       agent: "saber",
-      config: "execute final verify",
-      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["approve", "manual approval required"] } }],
+      config: "执行最终验证",
+      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["通过", "不通过"] } }],
       routing: [
-        { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
-        { when: [{ output: "final_verdict", op: "match", value: "manual approval required" }], to: "manual_review" },
+        { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
+        { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
       ],
     },
     manual_review: {
       provider: "opencode",
       agent: "saber",
       extra_inputs: ["plan"],
-      config: "Prepare the final response",
+      config: "汇总进展",
       routing: [{ when: true, to: "end" }],
     },
   },
@@ -142,7 +142,7 @@ describe("parseTemplateBody", () => {
     expect(claraReview?.routing).toHaveLength(3);
     expect(claraReview?.routing[0].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "verdict", op: "match", value: "requires changes", values: [] }],
+      atoms: [{ output: "verdict", op: "match", value: "需修改", values: [] }],
     });
     expect(claraReview?.routing[0].to).toEqual({ kind: "steps", ids: ["archer"] });
     expect(draft.finalResponse).toEqual({ kind: "artifact", key: "plan" });
@@ -162,12 +162,12 @@ describe("parseTemplateBody", () => {
       name: "free-judge",
       entry: "note",
       steps: {
-        note: { type: "human", config: "please state the request", routing: [{ when: true, to: "judge" }] },
+        note: { type: "human", config: "请写明诉求", routing: [{ when: true, to: "judge" }] },
         judge: {
           provider: "opencode",
-          config: "determine",
-          outputs: [{ name: "verdict", format: { type: "enum", values: ["approve", "requires changes"] } }],
-          routing: [{ when: [{ output: "verdict", op: "match", value: "approve" }], to: "end" }],
+          config: "判断",
+          outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改"] } }],
+          routing: [{ when: [{ output: "verdict", op: "match", value: "通过" }], to: "end" }],
         },
       },
     });
@@ -185,13 +185,13 @@ describe("parseTemplateBody", () => {
           provider: "p",
           config: "x",
           outputs: [
-            { name: "v", format: { type: "enum", values: ["approve", "requires changes"] } },
+            { name: "v", format: { type: "enum", values: ["通过", "需修改"] } },
             { name: "tags", format: { type: "list", items: { type: "string" } } },
           ],
           routing: [
-            { when: [{ output: "v", op: "in", values: ["approve", "requires changes"] }], to: "end", continue: true },
-            { when: [{ output: "tags", op: "contains", value: "risk" }, { output: "v", op: "match", value: "approve" }], to: "b" },
-            { when: [{ output: "tags", op: "contains_any", values: ["risk", "safe"] }], to: "end" },
+            { when: [{ output: "v", op: "in", values: ["通过", "需修改"] }], to: "end", continue: true },
+            { when: [{ output: "tags", op: "contains", value: "风险" }, { output: "v", op: "match", value: "通过" }], to: "b" },
+            { when: [{ output: "tags", op: "contains_any", values: ["风险", "安全"] }], to: "end" },
             { when: "otherwise", to: "end" },
           ],
         },
@@ -201,19 +201,19 @@ describe("parseTemplateBody", () => {
     const routing = draft.steps[0].routing;
     expect(routing[0].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "v", op: "in", value: "", values: ["approve", "requires changes"] }],
+      atoms: [{ output: "v", op: "in", value: "", values: ["通过", "需修改"] }],
     });
     expect(routing[0].continue).toBe(true);
     expect(routing[1].when).toEqual({
       kind: "conditions",
       atoms: [
-        { output: "tags", op: "contains", value: "risk", values: [] },
-        { output: "v", op: "match", value: "approve", values: [] },
+        { output: "tags", op: "contains", value: "风险", values: [] },
+        { output: "v", op: "match", value: "通过", values: [] },
       ],
     });
     expect(routing[2].when).toEqual({
       kind: "conditions",
-      atoms: [{ output: "tags", op: "contains_any", value: "", values: ["risk", "safe"] }],
+      atoms: [{ output: "tags", op: "contains_any", value: "", values: ["风险", "安全"] }],
     });
     expect(routing[3].when).toEqual({ kind: "otherwise" });
     expect(draft.steps[1].routing[0].when).toEqual({ kind: "true" });
@@ -248,7 +248,7 @@ describe("parseTemplateBody", () => {
       name: "loop",
       entry: "review",
       steps: {
-        review: { provider: "p", config: "review" },
+        review: { provider: "p", config: "审查" },
         loop_check: {
           type: "loop_count_detector",
           watch: "review",
@@ -258,7 +258,7 @@ describe("parseTemplateBody", () => {
             { when: [{ output: "loop", op: "match", value: true }], to: "human_confirm" },
           ],
         },
-        human_confirm: { type: "human", config: "confirm" },
+        human_confirm: { type: "human", config: "确认" },
       },
     });
     const check = draft.steps.find((step) => step.id === "loop_check")!;
@@ -284,13 +284,13 @@ describe("serializeTemplateDraft", () => {
     expect(steps.archer.routing).toEqual([{ when: true, to: "clara_review" }]);
     expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }]);
     expect(steps.clara_review.routing).toEqual([
-      { when: [{ output: "verdict", op: "match", value: "requires changes" }], to: "archer" },
-      { when: [{ output: "verdict", op: "match", value: "approve" }], to: "cody" },
-      { when: [{ output: "verdict", op: "match", value: "needs human review" }], to: "manual_review" },
+      { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
+      { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
+      { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
     ]);
     expect(steps.verify.routing).toEqual([
-      { when: [{ output: "final_verdict", op: "match", value: "approve" }], to: "end" },
-      { when: [{ output: "final_verdict", op: "match", value: "manual approval required" }], to: "manual_review" },
+      { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
+      { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
     ]);
   });
 
@@ -299,8 +299,8 @@ describe("serializeTemplateDraft", () => {
       name: "bare",
       entry: "a",
       steps: {
-        a: { config: "work", routing: [{ when: true, to: "end" }] },
-        b: { provider: "opencode", config: "Review the change" },
+        a: { config: "做事", routing: [{ when: true, to: "end" }] },
+        b: { provider: "opencode", config: "辅助" },
       },
     });
     const body = serializeTemplateDraft(draft);
@@ -401,7 +401,7 @@ describe("serializeTemplateDraft", () => {
     const draft = newTemplateDraft();
     draft.name = "loop";
     draft.entry = "review";
-    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "review", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
+    draft.steps.push({ id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], extraInputTitles: {}, routing: [], outputs: [], extra: {} });
     const check = newStepDraft("loop_check", "loop_count_detector", undefined);
     check.detector = { watch: "review", limit: 3 };
     draft.steps.push(check);
@@ -421,7 +421,7 @@ describe("serializeTemplateDraft", () => {
       steps: {
         a: { provider: "p", config: "x", model: "acme/big" },
         b: { provider: "p", config: "y" },
-        h: { type: "human", config: "wait human" },
+        h: { type: "human", config: "等人工" },
       },
     };
     const draft = parseTemplateBody(body);
@@ -443,7 +443,7 @@ describe("serializeTemplateDraft", () => {
         a: {
           provider: "p",
           config: "x",
-          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "Call the API and summarize the response" } }],
+          outputs: [{ name: "out", format: { type: "string", max_length: 100, instruction: "调用 API 取证" } }],
           unknown_step_field: 42,
         },
       },
@@ -454,7 +454,7 @@ describe("serializeTemplateDraft", () => {
     const steps = roundTripped.steps as Record<string, Record<string, unknown>>;
     expect(steps.a.unknown_step_field).toBe(42);
     const entry = steps.a.outputs as { format: Record<string, unknown> }[];
-    expect(entry[0].format.instruction).toBe("Call the API and summarize the response");
+    expect(entry[0].format.instruction).toBe("调用 API 取证");
     expect(entry[0].format.max_length).toBe(100);
 
     const target = draft.steps.find((step) => step.id === "a")!;
@@ -471,7 +471,7 @@ describe("signalEntries / operatorsForSignal()", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
     expect(signalEntries(clara)).toEqual([
-      { name: "verdict", kind: "enum", enumValues: ["approve", "requires changes", "needs human review"] },
+      { name: "verdict", kind: "enum", enumValues: ["通过", "需修改", "需人工确认"] },
     ]);
     const archer = draft.steps.find((step) => step.id === "archer")!;
     expect(signalEntries(archer).map((signal) => signal.name)).toEqual(["plan"]);
@@ -482,7 +482,7 @@ describe("signalEntries / operatorsForSignal()", () => {
       name: "loop",
       entry: "review",
       steps: {
-        review: { provider: "p", config: "review" },
+        review: { provider: "p", config: "审查" },
         loop_check: { type: "loop_count_detector", watch: "review", limit: 3 },
       },
     });
@@ -547,8 +547,8 @@ describe("built-in item (step_response)", () => {
       name: "free-judge",
       entry: "note",
       steps: {
-        note: { type: "human", config: "please state the request" },
-        judge: { provider: "opencode", config: "determine" },
+        note: { type: "human", config: "请写明诉求" },
+        judge: { provider: "opencode", config: "判断" },
       },
     });
     expect(builtinArtifactOptions(humanDraft.steps)).toEqual([
@@ -568,17 +568,17 @@ describe("human default value", () => {
       steps: {
         gate: {
           type: "human",
-          config: "please confirm",
+          config: "请确认",
           timeout_seconds: 30,
-          default_value: "approve",
-          outputs: [{ name: "decision", format: { type: "enum", values: ["approve", "reject"] } }],
+          default_value: "通过",
+          outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
         },
       },
     });
-    expect(draft.steps[0].defaultValue).toBe("approve");
+    expect(draft.steps[0].defaultValue).toBe("通过");
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).gate;
-    expect(step.default_value).toBe("approve");
+    expect(step.default_value).toBe("通过");
     expect(step.timeout_seconds).toBe(30);
   });
 });
@@ -590,9 +590,9 @@ describe("human per-option follow-up prompts", () => {
     steps: {
       confirm: {
         type: "human",
-        config: "please confirm",
-        input_prompts: { "reject": "please additional reject feedback" },
-        outputs: [{ name: "decision", format: { type: "enum", values: ["approve", "reject"] } }],
+        config: "请确认",
+        input_prompts: { "驳回": "请补充驳回意见" },
+        outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
       },
     },
   };
@@ -610,8 +610,8 @@ describe("human per-option follow-up prompts", () => {
   }
 
   it("migrates a renamed follow-up choice and removes legacy fields on edit", () => {
-    const step = editChoices(["approve", "Revise"], {
-      input_prompts: undefined, input_values: ["reject"], input_config: "Explain",
+    const step = editChoices(["通过", "Revise"], {
+      input_prompts: undefined, input_values: ["驳回"], input_config: "Explain",
     });
     expect(step.input_prompts).toEqual({ Revise: "Explain" });
     expect(step).not.toHaveProperty("input_values");
@@ -619,23 +619,23 @@ describe("human per-option follow-up prompts", () => {
   });
 
   it("removes a deleted choice without transferring its prompt to the next row", () => {
-    expect(editChoices(["reject"], { input_prompts: { "approve": "Explain" } })).not.toHaveProperty("input_prompts");
+    expect(editChoices(["驳回"], { input_prompts: { "通过": "Explain" } })).not.toHaveProperty("input_prompts");
     expect(editChoices([])).not.toHaveProperty("input_prompts");
   });
 
   it("keeps prompts attached to their values when reordered or inserted", () => {
-    expect(editChoices(["reject", "approve"]).input_prompts).toEqual({ "reject": "please additional reject feedback" });
-    expect(editChoices(["New", "approve", "reject"]).input_prompts).toEqual({ "reject": "please additional reject feedback" });
+    expect(editChoices(["驳回", "通过"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
+    expect(editChoices(["New", "通过", "驳回"]).input_prompts).toEqual({ "驳回": "请补充驳回意见" });
   });
 
   it("drops stale prompt keys when the enum is explicitly edited", () => {
-    expect(editChoices(["approve", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
+    expect(editChoices(["通过", "Revise"], { input_prompts: { Missing: "Old", Revise: "Explain" } }).input_prompts)
       .toEqual({ Revise: "Explain" });
   });
 
   it("renames or clears a referenced default with the enum edit", () => {
-    expect(editChoices(["Approve", "reject"], { default_value: "approve" }).default_value).toBe("Approve");
-    expect(editChoices(["reject"], { default_value: "approve" })).not.toHaveProperty("default_value");
+    expect(editChoices(["Approve", "驳回"], { default_value: "通过" }).default_value).toBe("Approve");
+    expect(editChoices(["驳回"], { default_value: "通过" })).not.toHaveProperty("default_value");
   });
 
   it("clears hidden old selections when a visible follow-up prompt is edited", () => {
@@ -644,10 +644,10 @@ describe("human per-option follow-up prompts", () => {
       steps: { confirm: { ...twoPhaseBody.steps.confirm, input_values: ["Missing"], input_config: "Explain", input_prompts: undefined } },
     });
     draft.steps[0] = patchStepDraft(draft.steps[0], {
-      inputPrompts: { ...draft.steps[0].inputPrompts, "reject": "New prompt" },
+      inputPrompts: { ...draft.steps[0].inputPrompts, "驳回": "New prompt" },
     });
     const step = (serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_prompts).toEqual({ "reject": "New prompt" });
+    expect(step.input_prompts).toEqual({ "驳回": "New prompt" });
     expect(step).not.toHaveProperty("input_values");
     expect(step).not.toHaveProperty("input_config");
   });
@@ -658,15 +658,15 @@ describe("human per-option follow-up prompts", () => {
     draft.steps[0] = patchStepDraft(step, {
       outputs: [...step.outputs, { name: "extra", format: { type: "enum", values: ["Other"] }, updateMode: "overwrite" }],
     });
-    expect(draft.steps[0].inputPrompts).toEqual({ "reject": "please additional reject feedback" });
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
   });
 
   it("reads and saves input_prompts", () => {
     const draft = parseTemplateBody(twoPhaseBody);
-    expect(draft.steps[0].inputPrompts).toEqual({ "reject": "please additional reject feedback" });
+    expect(draft.steps[0].inputPrompts).toEqual({ "驳回": "请补充驳回意见" });
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).confirm;
-    expect(step.input_prompts).toEqual({ "reject": "please additional reject feedback" });
+    expect(step.input_prompts).toEqual({ "驳回": "请补充驳回意见" });
   });
 
   it("omits an empty prompt map", () => {
@@ -683,7 +683,7 @@ describe("human per-option follow-up prompts", () => {
       entry: "a",
       steps: { a: { provider: "p", config: "x" } },
     });
-    draft.steps[0].inputPrompts = { "approve": "Explain the approval" };
+    draft.steps[0].inputPrompts = { "通过": "残留" };
     const body = serializeTemplateDraft(draft);
     const step = (body.steps as Record<string, Record<string, unknown>>).a;
     expect(step).not.toHaveProperty("input_prompts");
@@ -710,9 +710,9 @@ describe("stepTargets / branchEdgeLabel", () => {
 
   it("∧ connection,true show always,otherwise unchanged", () => {
     const branch = (when: BranchDraft["when"]): BranchDraft => ({ id: "b", when, to: { kind: "end" } });
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "match", value: "approve", values: [] }] }))).toBe("verdict=approve");
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "in", value: "", values: ["approve", "requires changes"] }] }))).toBe("verdict in approve/requires changes");
-    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "tags", op: "contains", value: "risk", values: [] }] }))).toBe("tags ∋ risk");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "match", value: "通过", values: [] }] }))).toBe("verdict=通过");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "in", value: "", values: ["通过", "需修改"] }] }))).toBe("verdict in 通过/需修改");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "tags", op: "contains", value: "风险", values: [] }] }))).toBe("tags ∋ 风险");
     expect(branchEdgeLabel(branch({ kind: "true" }))).toBe("always");
     expect(branchEdgeLabel(branch({ kind: "otherwise" }))).toBe("otherwise");
     expect(
@@ -720,12 +720,12 @@ describe("stepTargets / branchEdgeLabel", () => {
         branch({
           kind: "conditions",
           atoms: [
-            { output: "tags", op: "contains", value: "risk", values: [] },
-            { output: "verdict", op: "match", value: "approve", values: [] },
+            { output: "tags", op: "contains", value: "风险", values: [] },
+            { output: "verdict", op: "match", value: "通过", values: [] },
           ],
         }),
       ),
-    ).toBe("tags ∋ risk ∧ verdict=approve");
+    ).toBe("tags ∋ 风险 ∧ verdict=通过");
     expect(branchEdgeLabel({ ...branch({ kind: "true" }), continue: true })).toBe("always ·→");
   });
 
@@ -1021,7 +1021,7 @@ describe("stepTargetLine", () => {
 
   it("marks a human step that has follow-up prompts", () => {
     expect(
-      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "reject": "please additional" } }),
+      stepTargetLine({ ...base, type: "human" as const, provider: undefined, inputPrompts: { "驳回": "请补充" } }),
     ).toBe("type: human · choice+input");
 
     expect(
@@ -1227,7 +1227,7 @@ describe("auto_reply step (Issue #276)", () => {
           { when: [{ output: "auto_reply", op: "match", value: false }], to: "human_gate" },
         ],
       },
-      human_gate: { type: "human", config: "human confirm" },
+      human_gate: { type: "human", config: "人工确认" },
     },
   };
 

@@ -30,7 +30,7 @@ import { MarkdownPreview } from "./FileViewerDrawer";
 
 describe("MarkdownPreview drawer PREVIEW", () => {
   it("GFM table (2026-11-06 fix regression:)", () => {
-    const text = "| package | file |\n| --- | --- |\n| conductor | src/routes/providers.ts |";
+    const text = "| 包 | 文件 |\n| --- | --- |\n| conductor | src/routes/providers.ts |";
     const { container } = render(<MarkdownPreview text={text} />);
     expect(container.querySelector("table")).not.toBeNull();
     expect(container.querySelectorAll("th, td")).toHaveLength(4);
@@ -68,9 +68,9 @@ describe("MarkdownPreview drawer PREVIEW", () => {
   });
 
   it("title / list / (markdown)", () => {
-    const text = "# Installation guide\n\n- **podium** — server\n- Run `uv sync` before starting";
+    const text = "# 大标题\n\n- **podium** — 服务端\n- `uv sync` 安装";
     const { container } = render(<MarkdownPreview text={text} />);
-    expect(container.querySelector("h1")?.textContent).toBe("Installation guide");
+    expect(container.querySelector("h1")?.textContent).toBe("大标题");
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.querySelector("strong")?.textContent).toBe("podium");
   });

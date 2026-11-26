@@ -248,17 +248,17 @@ describe("InputDetailDrawer and tab", () => {
           availability: "recorded",
           request_record_index: 1,
           phase: "choice",
-          request_preview: "Please confirm the deployment target",
+          request_preview: "请确认发布方式",
           request_preview_truncated: false,
           answer_source: "user",
-          answer_preview: "approve",
+          answer_preview: "通过",
           answer_preview_truncated: false,
           outcome: "answered",
         },
       }),
     );
-    await waitFor(() => { expect(screen.getByText("Please confirm the deployment target")).toBeTruthy(); });
-    expect(screen.getByText("approve")).toBeTruthy();
+    await waitFor(() => { expect(screen.getByText("请确认发布方式")).toBeTruthy(); });
+    expect(screen.getByText("通过")).toBeTruthy();
   });
 
   it("loop_count_detector: result", async () => {
@@ -353,7 +353,7 @@ describe("InputDetailDrawer record body (execute when)", () => {
             created_at: "2026-11-14T10:00:00",
             payload: {
               phase: "choice",
-              title: "please confirm database type",
+              title: "请确认数据库类型",
               options: ["PostgreSQL", "MySQL"],
               inputs: [
                 { name: "db_type", present: false, prompt_title: "Database type" },
@@ -365,7 +365,7 @@ describe("InputDetailDrawer record body (execute when)", () => {
       }),
     );
     renderDrawer(makeJob({ step_type: "human" }));
-    await waitFor(() => { expect(screen.getByText(/please confirm database type/)).toBeTruthy(); });
+    await waitFor(() => { expect(screen.getByText(/请确认数据库类型/)).toBeTruthy(); });
     expect(screen.getByText(/options: PostgreSQL \/ MySQL/)).toBeTruthy();
     expect(screen.getByText(/input · Database type · source: db_type · missing/)).toBeTruthy();
     expect(screen.getByText(/input · migration_plan · present/)).toBeTruthy();

@@ -288,7 +288,7 @@ describe("IoTab(v4 built-in item and)", () => {
   it("Via (v4 delete)", () => {
     render(
       <IoTab
-        draft={draftWith([stepDraft("a", [{ name: "verdict", format: { type: "enum", values: ["approve"] }, updateMode: "overwrite" }]), stepDraft("b")])}
+        draft={draftWith([stepDraft("a", [{ name: "verdict", format: { type: "enum", values: ["通过"] }, updateMode: "overwrite" }]), stepDraft("b")])}
         step={stepDraft("a")}
         isHuman={false}
         onPatchStep={() => undefined}
@@ -304,13 +304,13 @@ describe("IoTab(v4 built-in item and)", () => {
   it("Instruction input with value, input and clear update format", () => {
     const onPatchStep = vi.fn();
     const step = stepDraft("a", [
-      { name: "todos", format: { type: "list", items: { type: "string" }, instruction: "extract every task list item" }, updateMode: "overwrite" },
+      { name: "todos", format: { type: "list", items: { type: "string" }, instruction: "提取待办清单的每个条目" }, updateMode: "overwrite" },
     ]);
     render(<IoTab draft={draftWith([step, stepDraft("b")])} step={step} isHuman={false} onPatchStep={onPatchStep} />);
     const input = screen.getByLabelText("output entry format instruction") as HTMLInputElement;
-    expect(input.value).toBe("extract every task list item");
-    fireEvent.change(input, { target: { value: "Keep only the description for each item" } });
-    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("Keep only the description for each item");
+    expect(input.value).toBe("提取待办清单的每个条目");
+    fireEvent.change(input, { target: { value: "每条只保留一句话说明" } });
+    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("每条只保留一句话说明");
     fireEvent.change(input, { target: { value: "   " } });
     expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
   });
@@ -337,7 +337,7 @@ describe("IoTab(v4 built-in item and)", () => {
   });
 
   it("human step Instruction", () => {
-    const human = humanDraft("h", [{ name: "verdict", format: { type: "enum", values: ["approve"] }, updateMode: "overwrite" }]);
+    const human = humanDraft("h", [{ name: "verdict", format: { type: "enum", values: ["通过"] }, updateMode: "overwrite" }]);
     render(<IoTab draft={draftWith([human, stepDraft("b")])} step={human} isHuman onPatchStep={() => undefined} />);
     expect(screen.queryByText("Instruction")).toBeNull();
     expect(screen.queryByLabelText("output entry format instruction")).toBeNull();
@@ -741,7 +741,7 @@ describe("Providers (list)", () => {
 describe("human per-option follow-up prompts", () => {
   const enumOutput: OutputEntry = {
     name: "decision",
-    format: { type: "enum", values: ["approve", "reject"] },
+    format: { type: "enum", values: ["通过", "驳回"] },
     updateMode: "overwrite",
   };
 
@@ -757,30 +757,30 @@ describe("human per-option follow-up prompts", () => {
       />,
     );
     expect(screen.getByText("Follow-up prompts")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "reject" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "" } });
+    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "" } });
   });
 
   it("disables only the selected value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "approve": "Explain why this is approved", "reject": "Explain why this is rejected" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "通过": "通过理由", "驳回": "驳回理由" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "reject" }));
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "approve": "Explain why this is approved" } });
+    fireEvent.click(screen.getByRole("button", { name: "驳回" }));
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "通过": "通过理由" } });
   });
 
   it("updates the prompt belonging to one value", () => {
     const onPatchStep = vi.fn();
-    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "reject": "Please explain the rejection" } };
+    const step = { ...humanDraft("gate", [enumOutput]), inputPrompts: { "驳回": "请补充意见" } };
     render(
       <BasicTab draft={draftWith([step])} step={step} isHuman metadata={null} onPatchStep={onPatchStep} />,
     );
-    const input = screen.getByLabelText("follow-up prompt for reject") as HTMLInputElement;
-    expect(input.value).toBe("Please explain the rejection");
-    fireEvent.change(input, { target: { value: "Please provide details when rejecting" } });
-    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "reject": "Please provide details when rejecting" } });
+    const input = screen.getByLabelText("follow-up prompt for 驳回") as HTMLInputElement;
+    expect(input.value).toBe("请补充意见");
+    fireEvent.change(input, { target: { value: "请写下驳回理由" } });
+    expect(onPatchStep).toHaveBeenCalledWith({ inputPrompts: { "驳回": "请写下驳回理由" } });
   });
 
   it("without enum text human step (with)", () => {

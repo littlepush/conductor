@@ -7,7 +7,7 @@ import { SessionItem } from "./SessionItem";
 
 const base = {
   dot: "ok" as const,
-  title: "session title",
+  title: "会话标题",
   provider: "kimi",
   updatedAt: "2026-11-05T10:00:00.000Z",
 };

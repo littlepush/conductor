@@ -18,7 +18,7 @@ function stepDraft(id: string): StepDraft {
     extraInputTitles: {},
     routing: [],
     outputs: [
-      { name: "v", format: { type: "enum", values: ["approve", "requires changes"] }, updateMode: "overwrite" },
+      { name: "v", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" },
       { name: "tags", format: { type: "list", items: { type: "string" } }, updateMode: "overwrite" },
     ],
     extra: {},
@@ -46,7 +46,7 @@ function detectorDraft(id: string): StepDraft {
 function branchDraft(id = "t1"): BranchDraft {
   return {
     id,
-    when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "approve", values: [] }] },
+    when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] },
     to: { kind: "steps", ids: ["b"] },
   };
 }
@@ -97,8 +97,8 @@ describe("TransitionPanel(step panel)", () => {
 
   it("= (if / else if / else), title", () => {
     renderPanel([
-      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "requires changes", values: [] }] } },
-      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "approve", values: [] }] } },
+      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },
+      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] } },
       { ...branchDraft("t3"), when: { kind: "otherwise" } },
     ]);
     expect(screen.getByText("Transition")).toBeTruthy();
@@ -212,7 +212,7 @@ describe("TransitionPanel(step panel)", () => {
     expect(firstCall[1].when).toEqual({
       kind: "conditions",
 
-      atoms: [{ output: "v", op: "in", value: "approve", values: ["approve"] }],
+      atoms: [{ output: "v", op: "in", value: "通过", values: ["通过"] }],
     });
 
     onPatchBranch.mockClear();
@@ -295,8 +295,8 @@ describe("TransitionPanel(step panel)", () => {
 
   it("keeps transition conditions editable when no fallback branch exists", () => {
     renderPanel([
-      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "approve", values: [] }] } },
-      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "requires changes", values: [] }] } },
+      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] } },
+      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },
       { ...branchDraft("t3"), when: { kind: "otherwise" } },
     ]);
     expect(screen.getByText("Target b has multiple rules without continue; only the first is reachable (order is priority)")).toBeTruthy();

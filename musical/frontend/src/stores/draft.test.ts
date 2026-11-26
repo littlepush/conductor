@@ -17,10 +17,10 @@ describe("draft store", () => {
   });
 
   it("update only new updatedAt", () => {
-    useDraftStore.getState().updateDraft(DRAFT_KEY_BLANK, { text: "hello" });
+    useDraftStore.getState().updateDraft(DRAFT_KEY_BLANK, { text: "你好" });
     useDraftStore.getState().updateDraft(DRAFT_KEY_BLANK, { workdir: "/repo" });
     const draft = useDraftStore.getState().getDraft(DRAFT_KEY_BLANK);
-    expect(draft.text).toBe("hello");
+    expect(draft.text).toBe("你好");
     expect(draft.workdir).toBe("/repo");
   });
 

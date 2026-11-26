@@ -36,48 +36,48 @@ function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
 describe("ListEditor", () => {
   it("⏎ submit new continue waiting under", () => {
     const onChange = vi.fn();
-    render(<ListEditor values={["approve"]} onChange={onChange} />);
+    render(<ListEditor values={["通过"]} onChange={onChange} />);
     fireEvent.click(screen.getByText("type + ⏎ to add…"));
     const input = screen.getByPlaceholderText("type + ⏎ to add…");
-    fireEvent.change(input, { target: { value: "requires changes" } });
+    fireEvent.change(input, { target: { value: "需修改" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onChange).toHaveBeenCalledWith(["approve", "requires changes"]);
+    expect(onChange).toHaveBeenCalledWith(["通过", "需修改"]);
 
     expect(screen.getByPlaceholderText("type + ⏎ to add…")).toBeTruthy();
   });
 
   it("duplicate name submit was decline: do not trigger onChange", () => {
     const onChange = vi.fn();
-    render(<ListEditor values={["approve"]} onChange={onChange} />);
+    render(<ListEditor values={["通过"]} onChange={onChange} />);
     fireEvent.click(screen.getByText("type + ⏎ to add…"));
     const input = screen.getByPlaceholderText("type + ⏎ to add…");
-    fireEvent.change(input, { target: { value: "approve" } });
+    fireEvent.change(input, { target: { value: "通过" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it("submits a new row with Enter and cancels with Escape", () => {
     const onChange = vi.fn();
-    render(<ListEditor values={["approve", "requires changes"]} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "requires changes" }));
-    const input = screen.getByDisplayValue("requires changes");
-    fireEvent.change(input, { target: { value: "needs review" } });
+    render(<ListEditor values={["通过", "需修改"]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "需修改" }));
+    const input = screen.getByDisplayValue("需修改");
+    fireEvent.change(input, { target: { value: "需复核" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(onChange).toHaveBeenCalledWith(["approve", "needs review"]);
+    expect(onChange).toHaveBeenCalledWith(["通过", "需复核"]);
 
     onChange.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "approve" }));
-    const input2 = screen.getByDisplayValue("approve");
-    fireEvent.change(input2, { target: { value: "change" } });
+    fireEvent.click(screen.getByRole("button", { name: "通过" }));
+    const input2 = screen.getByDisplayValue("通过");
+    fireEvent.change(input2, { target: { value: "改" } });
     fireEvent.keyDown(input2, { key: "Escape" });
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it("click × delete (without confirm)", () => {
     const onChange = vi.fn();
-    render(<ListEditor values={["approve", "requires changes"]} onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "remove requires changes" }));
-    expect(onChange).toHaveBeenCalledWith(["approve"]);
+    render(<ListEditor values={["通过", "需修改"]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "remove 需修改" }));
+    expect(onChange).toHaveBeenCalledWith(["通过"]);
   });
 
   it("reorderValues: after and before", () => {

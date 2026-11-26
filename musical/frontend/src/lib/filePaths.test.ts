@@ -9,8 +9,8 @@ import { filePathFromHref, isPlausibleFilePath, splitViewerRoot } from "./filePa
 describe("isPlausibleFilePath", () => {
   it("accepts file paths, including non-ASCII names", () => {
     expect(isPlausibleFilePath("/repo/src/main.py")).toBe(true);
-    expect(isPlausibleFilePath("/Users/u/.agents/tmp/shots/screen shot.png")).toBe(false);
-    expect(isPlausibleFilePath("/repo/docs/naïve.md")).toBe(true);
+    expect(isPlausibleFilePath("/Users/u/.agents/tmp/shots/截图 1.png")).toBe(false);
+    expect(isPlausibleFilePath("/repo/docs/计划.md")).toBe(true);
   });
 
   it("URL / glob / shell / basename old filter", () => {

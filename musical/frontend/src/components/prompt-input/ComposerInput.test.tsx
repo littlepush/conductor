@@ -60,16 +60,16 @@ function setupTyped(initialValue: string, onKeyDown = vi.fn()) {
 
 describe("serialize and rebuild", () => {
   it("external value during tokenization when", () => {
-    const { editor } = setup("/how-to-coding refactor first /make-design implement next");
+    const { editor } = setup("/how-to-coding 先重构 /make-design 再实现");
     const chips = editor.querySelectorAll("[data-skill]");
     expect(chips).toHaveLength(2);
-    expect(serializeComposerText(editor)).toBe("/how-to-coding refactor first /make-design implement next");
+    expect(serializeComposerText(editor)).toBe("/how-to-coding 先重构 /make-design 再实现");
   });
 
   it("during tokenization (path / partially implemented /) keep plain text", () => {
-    const { editor } = setup("/etc/hosts and /how-to and /make-design, and");
+    const { editor } = setup("/etc/hosts 与 /how-to 和 /make-design, 以及");
     expect(editor.querySelectorAll("[data-skill]")).toHaveLength(0);
-    expect(editor.textContent).toBe("/etc/hosts and /how-to and /make-design, and");
+    expect(editor.textContent).toBe("/etc/hosts 与 /how-to 和 /make-design, 以及");
   });
 
   it("external value and when ()", () => {
@@ -84,7 +84,7 @@ describe("serialize and rebuild", () => {
   });
 
   it("send clear (external value change) empty open", () => {
-    const { editor, rerender } = setupTyped("/how-to-coding finish the implementation");
+    const { editor, rerender } = setupTyped("/how-to-coding 已完成");
     rerender(
       <ComposerInput
         value=""
@@ -143,13 +143,13 @@ describe("input method composition", () => {
   it("does not emit changes until composition ends", () => {
     const { editor, onChange } = setup("");
     fireEvent.compositionStart(editor);
-    editor.textContent = "refac";
+    editor.textContent = "重";
     fireEvent.input(editor, { nativeEvent: { isComposing: true } });
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.compositionEnd(editor);
-    editor.textContent = "refactor";
+    editor.textContent = "重构";
     fireEvent.input(editor);
-    expect(onChange).toHaveBeenLastCalledWith("refactor");
+    expect(onChange).toHaveBeenLastCalledWith("重构");
   });
 });
 
@@ -158,19 +158,19 @@ describe("keyboard routing", () => {
     const onKeyDown = vi.fn((event: { defaultPrevented: boolean; preventDefault: () => void }) => {
       event.preventDefault();
     });
-    const { editor } = setupTyped("with content", onKeyDown);
+    const { editor } = setupTyped("有内容", onKeyDown);
     fireEvent.keyDown(editor, { key: "Enter", shiftKey: false });
     expect(onKeyDown).toHaveBeenCalled();
-    expect(editor.textContent).toBe("with content");
+    expect(editor.textContent).toBe("有内容");
   });
 
   it("⇧Enter text node (pre-wrap render, \\n)", () => {
-    const { editor, getText } = setupTyped("first line");
+    const { editor, getText } = setupTyped("第一行");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
     fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
-    expect(getText()).toBe("first line\n");
+    expect(getText()).toBe("第一行\n");
   });
 
   it("⇧⏎ execCommand insertLineBreak, serialize preserve line break (Issue #103/#117)", () => {
@@ -207,12 +207,12 @@ describe("keyboard routing", () => {
       return true;
     };
     try {
-      const { editor, getText } = setupTyped("hello");
+      const { editor, getText } = setupTyped("你好");
       const node = editor.firstChild as Text;
       document.getSelection()?.collapse(node, node.data.length);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
       expect(calls).toEqual([["insertLineBreak", undefined, undefined]]);
-      expect(getText()).toBe("hello\n");
+      expect(getText()).toBe("你好\n");
     } finally {
       if (original === undefined) {
         delete doc.execCommand;
@@ -249,15 +249,15 @@ describe("keyboard routing", () => {
       return true;
     };
     try {
-      const { editor, getText } = setupTyped("hello");
+      const { editor, getText } = setupTyped("你好");
       const node = editor.firstChild as Text;
       document.getSelection()?.collapse(node, node.data.length);
       fireEvent.compositionStart(editor);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
-      expect(getText()).toBe("hello");
+      expect(getText()).toBe("你好");
       fireEvent.compositionEnd(editor);
       expect(calls).toEqual([["insertLineBreak", undefined, undefined]]);
-      expect(getText()).toBe("hello\n");
+      expect(getText()).toBe("你好\n");
     } finally {
       if (original === undefined) {
         delete doc.execCommand;
@@ -292,18 +292,18 @@ describe("keyboard routing", () => {
       return true;
     };
     try {
-      const { editor, getText } = setupTyped("first line");
+      const { editor, getText } = setupTyped("第一行");
       const node = editor.firstChild as Text;
       document.getSelection()?.collapse(node, node.data.length);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
-      expect(getText()).toBe("first line\n");
+      expect(getText()).toBe("第一行\n");
 
       const newlineNode = Array.from(editor.childNodes).find(
         (n) => n.nodeType === Node.TEXT_NODE && n.textContent === "\n",
       ) as Text;
-      editor.insertBefore(document.createTextNode("second line"), newlineNode.nextSibling);
+      editor.insertBefore(document.createTextNode("第二行"), newlineNode.nextSibling);
       fireEvent.input(editor);
-      expect(getText()).toBe("first line\nsecond line");
+      expect(getText()).toBe("第一行\n第二行");
     } finally {
       if (original === undefined) {
         delete doc.execCommand;
@@ -324,12 +324,12 @@ describe("keyboard routing", () => {
       return frames.length;
     });
     try {
-      const { editor, getText } = setupTyped("hello");
+      const { editor, getText } = setupTyped("你好");
       const selection = document.getSelection();
       const textNode = editor.firstChild as Text;
       selection?.collapse(textNode, textNode.data.length);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
-      expect(getText()).toBe("hello\n");
+      expect(getText()).toBe("你好\n");
 
       selection?.collapse(textNode, textNode.data.length);
 
@@ -341,7 +341,7 @@ describe("keyboard routing", () => {
       );
       expect(newlineIndex).toBeGreaterThan(-1);
       expect(after?.anchorOffset).toBe(newlineIndex + 1);
-      expect(getText()).toBe("hello\n");
+      expect(getText()).toBe("你好\n");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -354,12 +354,12 @@ describe("keyboard routing", () => {
       return frames.length;
     });
     try {
-      const { editor, getText } = setupTyped("hello");
+      const { editor, getText } = setupTyped("你好");
       const selection = document.getSelection();
       const textNode = editor.firstChild as Text;
       selection?.collapse(textNode, textNode.data.length);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
-      expect(getText()).toBe("hello\n");
+      expect(getText()).toBe("你好\n");
 
       editor.textContent = "";
       expect(() => frames.forEach((cb) => cb(performance.now()))).not.toThrow();
@@ -370,29 +370,29 @@ describe("keyboard routing", () => {
   });
 
   it("⇧⏎ after (Issue #74)", () => {
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
 
     fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
-    expect(getText()).toBe("hello");
+    expect(getText()).toBe("你好");
 
     fireEvent.compositionEnd(editor);
-    expect(getText()).toBe("hello\n");
+    expect(getText()).toBe("你好\n");
   });
 
   it("regular compositionEnd (without composition phase ⇧⏎ mark when)", () => {
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     fireEvent.compositionEnd(editor);
-    expect(getText()).toBe("hello");
+    expect(getText()).toBe("你好");
   });
 
   it("composition phase ⇧⏎ of keydown report key=Process(macOS Chrome state) when also (Issue #103)", () => {
 
 
 
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
@@ -403,16 +403,16 @@ describe("keyboard routing", () => {
       shiftKey: true,
       isComposing: true,
     });
-    expect(getText()).toBe("hello");
+    expect(getText()).toBe("你好");
     fireEvent.compositionEnd(editor);
-    expect(getText()).toBe("hello\n");
+    expect(getText()).toBe("你好\n");
   });
 
   it("during isComposing=false(Safari during) state (Issue #103)", () => {
 
 
 
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
@@ -422,9 +422,9 @@ describe("keyboard routing", () => {
       shiftKey: true,
       isComposing: false,
     });
-    expect(getText()).toBe("hello");
+    expect(getText()).toBe("你好");
     fireEvent.compositionEnd(editor);
-    expect(getText()).toBe("hello\n");
+    expect(getText()).toBe("你好\n");
   });
 
   it("after ⇧⏎(keyCode 229) compositionend (Issue #103)", () => {
@@ -434,7 +434,7 @@ describe("keyboard routing", () => {
 
 
 
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
@@ -447,13 +447,13 @@ describe("keyboard routing", () => {
       isComposing: false,
       keyCode: 229,
     });
-    expect(getText()).toBe("hello\n");
+    expect(getText()).toBe("你好\n");
   });
 
   it("composition phase ⇧⏎ after compositionend lose, new when (Issue #103)", () => {
 
 
-    const { editor, getText } = setupTyped("hello");
+    const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
     selection?.collapse(node, node.data.length);
@@ -462,7 +462,7 @@ describe("keyboard routing", () => {
 
     fireEvent.compositionStart(editor);
     fireEvent.compositionEnd(editor);
-    expect(getText()).toBe("hello");
+    expect(getText()).toBe("你好");
   });
 });
 
@@ -472,20 +472,20 @@ describe("paste routing", () => {
     const selection = document.getSelection();
     selection?.collapse(editor, 0);
     fireEvent.paste(editor, {
-      clipboardData: { getData: () => "/how-to-coding start", files: [] },
+      clipboardData: { getData: () => "/how-to-coding 开始", files: [] },
     });
     expect(editor.querySelectorAll("[data-skill]")).toHaveLength(1);
-    expect(getText()).toBe("/how-to-coding start");
+    expect(getText()).toBe("/how-to-coding 开始");
   });
 
   it("file (and 📎), text", () => {
-    const { editor, onPickFiles, getText } = setupTyped("body");
+    const { editor, onPickFiles, getText } = setupTyped("正文");
     const file = new File(["x"], "shot.png", { type: "image/png" });
     fireEvent.paste(editor, {
       clipboardData: { getData: () => "", files: [file] },
     });
     expect(onPickFiles).toHaveBeenCalledWith([file]);
-    expect(getText()).toBe("body");
+    expect(getText()).toBe("正文");
   });
 });
 
@@ -526,7 +526,7 @@ describe("imperative cursor operations", () => {
   });
 
   it("slashTokenQuery: /tokenization inside return null", () => {
-    const { editor, ref } = setupTyped("text before /how-to-cod and text after");
+    const { editor, ref } = setupTyped("前缀 /how-to-cod 尾注");
     const node = editor.firstChild as Text;
     const selection = document.getSelection();
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how".length);
@@ -536,20 +536,20 @@ describe("imperative cursor operations", () => {
   });
 
   it("replaceTokenWithSkill: replace + empty cell", () => {
-    const { editor, ref, getText } = setupTyped("first /how-to-cod discuss later");
+    const { editor, ref, getText } = setupTyped("先 /how-to-cod 再说");
     const node = editor.firstChild as Text;
     const selection = document.getSelection();
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
     ref.current?.replaceTokenWithSkill("how-to-coding");
     expect(editor.querySelectorAll("[data-skill]")).toHaveLength(1);
-    expect(getText()).toBe("first /how-to-coding discuss later");
+    expect(getText()).toBe("先 /how-to-coding 再说");
   });
 
   it("replaceTokenWithSkill: replace after text node, (Issue #104)", () => {
 
 
 
-    const { editor, ref, getText } = setupTyped("first /how-to-cod discuss later");
+    const { editor, ref, getText } = setupTyped("先 /how-to-cod 再说");
     const node = editor.firstChild as Text;
     const selection = document.getSelection();
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
@@ -558,19 +558,19 @@ describe("imperative cursor operations", () => {
 
     const after = chip.nextSibling;
     expect(after instanceof Text).toBe(true);
-    expect((after as Text).textContent).toBe(" discuss later");
+    expect((after as Text).textContent).toBe(" 再说");
 
     expect(selection?.anchorNode).toBe(after);
     expect(selection?.anchorOffset).toBe(1);
-    expect(getText()).toBe("first /how-to-coding discuss later");
+    expect(getText()).toBe("先 /how-to-coding 再说");
   });
 
   it("deleteSlashToken: only delete current confirm remaining text preserve", () => {
-    const { editor, ref, getText } = setupTyped("start /how-to-cod end");
+    const { editor, ref, getText } = setupTyped("开头 /how-to-cod 结尾");
     const node = editor.firstChild as Text;
     const selection = document.getSelection();
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
     ref.current?.deleteSlashToken();
-    expect(getText()).toBe("start  end");
+    expect(getText()).toBe("开头  结尾");
   });
 });

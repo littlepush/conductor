@@ -154,7 +154,7 @@ describe("timeline render isolation", () => {
 
     const entryA = makeEntry(
       makeTurn({ turn_id: "tn_a", status: "completed" }),
-      [makeMessage(1, "tn_a", "A first message body"), makeMessage(2, "tn_a", "A second message body")],
+      [makeMessage(1, "tn_a", "A 的第一段正文"), makeMessage(2, "tn_a", "A 的第二段正文")],
     );
     const entryB = makeEntry(makeTurn({ turn_id: "tn_b", status: "running" }), []);
     entryB.live = {
@@ -162,7 +162,7 @@ describe("timeline render isolation", () => {
         messageId: "m_live_b",
         role: "assistant",
         subagent: null,
-          text: "B streamed message body",
+          text: "B 的流式正文",
         startedAt: "2026-11-09T10:00:02",
         appliedEventIds: { ev_1: true },
       },
@@ -180,7 +180,7 @@ describe("timeline render isolation", () => {
           messageId: "m_live_b",
           role: "assistant",
           subagent: null,
-          text: "B streamed message body with appended text",
+          text: "B 的流式正文又长了一段",
           startedAt: "2026-11-09T10:00:02",
           appliedEventIds: { ev_1: true, ev_2: true },
         },
@@ -208,14 +208,14 @@ describe("timeline render isolation", () => {
 
 
     const entryB = makeEntry(makeTurn({ turn_id: "tn_b2", status: "running" }), [
-      makeMessage(3, "tn_b2", "B replacement message body"),
+      makeMessage(3, "tn_b2", "B 已闭合的正文"),
     ]);
     entryB.live = {
       "m_live_b2/assistant/null": {
         messageId: "m_live_b2",
         role: "assistant",
         subagent: null,
-          text: "B streamed message body",
+          text: "B 的流式正文",
         startedAt: "2026-11-09T10:00:02",
         appliedEventIds: { ev_1: true },
       },
@@ -233,7 +233,7 @@ describe("timeline render isolation", () => {
           messageId: "m_live_b2",
           role: "assistant",
           subagent: null,
-          text: "B streamed message body with appended text",
+          text: "B 的流式正文又长了一段",
           startedAt: "2026-11-09T10:00:02",
           appliedEventIds: { ev_1: true, ev_2: true },
         },

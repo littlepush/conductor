@@ -44,64 +44,64 @@ const server: ServerEntry = {
 
 const questionRequest: WaitingRequest = {
   kind: "question",
-  title: "please confirm database type",
-  description: "PostgreSQL or MySQL",
+  title: "请确认数据库类型",
+  description: "PostgreSQL 还是 MySQL",
   options: ["PostgreSQL", "MySQL"],
 
   questions: [
     {
-      header: "database",
-      question: "PostgreSQL or MySQL",
+      header: "数据库",
+      question: "PostgreSQL 还是 MySQL",
       options: ["PostgreSQL", "MySQL"],
-      optionDetails: [{ label: "PostgreSQL", description: "Prefer when strong consistency is required" }],
+      optionDetails: [{ label: "PostgreSQL", description: "对账一致性要求高时优先" }],
     },
   ],
 };
 
 const multiQuestionRequest: WaitingRequest = {
   kind: "question",
-  title: "Confirm two decisions",
-  description: "How should the blocked turn be handled?\n\nHow should the visual reference be updated?",
-  options: ["Cancel it for me", "I will stop it in the interface", "Rebuild it from the rendered result", "Record only the approved deviation"],
+  title: "两问确认",
+  description: "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
+  options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
   questions: [
     {
-      header: "Blocked turn",
-      question: "How should the blocked turn be handled?",
-      options: ["Cancel it for me", "I will stop it in the interface"],
+      header: "卡住的轮次",
+      question: "卡住的那一轮怎么处理？",
+      options: ["帮我取消", "我自己在界面点停止"],
     },
     {
-      header: "visual reference",
-      question: "How should the visual reference be updated?",
-      options: ["Rebuild it from the rendered result", "Record only the approved deviation"],
+      header: "视觉基准",
+      question: "视觉对比基准怎么更新？",
+      options: ["渲染结果重制基准", "只记偏差清单"],
     },
   ],
 };
 
 const multiselectRequest: WaitingRequest = {
   kind: "question",
-  title: "multiple choice confirm",
-  description: "Which files should change?\n\nShould the tests run as well?",
-  options: ["a.py", "b.py", "Run tests", "Skip tests"],
+  title: "多选确认",
+  description: "改哪些文件？\n\n要不要顺带跑测试？",
+  options: ["a.py", "b.py", "跑", "不跑"],
   questions: [
     {
-      header: "what to change",
-      question: "what to change file?",
+      header: "改哪些",
+      question: "改哪些文件？",
       options: ["a.py", "b.py"],
       multiSelect: true,
     },
     {
-      header: "test",
-      question: "Should the tests run as well?",
-      options: ["Run tests", "Skip tests"],
+      header: "测试",
+      question: "要不要顺带跑测试？",
+      options: ["跑", "不跑"],
     },
   ],
 };
 
 const verdictRequest: WaitingRequest = {
   kind: "verdict",
-  title: "Please state your decision",
+  title: "请陈述意见",
   description: "",
-  options: ["approve", "reject"],
+  options: ["通过", "驳回"],
 };
 
 function renderBanner(
@@ -141,9 +141,9 @@ it("shows a non-interactive wait target while request details load", () => {
 describe("HumanBanner question response (description)", () => {
   it("render option (contain description)+ input empty input option only submit {choice}", async () => {
     renderBanner();
-    expect(screen.getByText("please confirm database type")).toBeTruthy();
+    expect(screen.getByText("请确认数据库类型")).toBeTruthy();
 
-    expect(screen.getByText("Prefer when strong consistency is required")).toBeTruthy();
+    expect(screen.getByText("对账一致性要求高时优先")).toBeTruthy();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     ) as HTMLInputElement;
@@ -161,12 +161,12 @@ describe("HumanBanner question response (description)", () => {
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     );
-    fireEvent.change(input, { target: { value: "Choose PostgreSQL and use a UUID primary key" } });
+    fireEvent.change(input, { target: { value: "选 PG，主键方案用 UUID" } });
     fireEvent.click(screen.getByRole("button", { name: "MySQL" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
         choice: "MySQL",
-        text: "Choose PostgreSQL and use a UUID primary key",
+        text: "选 PG，主键方案用 UUID",
       });
     });
   });
@@ -176,7 +176,7 @@ describe("HumanBanner question response (description)", () => {
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     );
-    fireEvent.change(input, { target: { value: "Ignore this note when declining" } });
+    fireEvent.change(input, { target: { value: "这条备注不随拒绝发送" } });
     fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { decline: true });
@@ -202,10 +202,10 @@ describe("HumanBanner question response (description)", () => {
     renderBanner(verdictRequest, "declared");
 
     expect(screen.queryByPlaceholderText("Type the instruction…")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "通过" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        verdict: "approve",
+        verdict: "通过",
       });
     });
   });
@@ -219,12 +219,12 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
     );
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "Use a custom answer without selecting an option" } });
+    fireEvent.change(input, { target: { value: "不用选项，直接按我说的做" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "Use a custom answer without selecting an option",
+        text: "不用选项，直接按我说的做",
       });
     });
   });
@@ -236,11 +236,11 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
     );
     fireEvent.keyDown(input, { key: "Enter" });
     expect(submitHumanInput).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { value: "Submit this custom answer with Enter" } });
+    fireEvent.change(input, { target: { value: "回车发送的自由回答" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "Submit this custom answer with Enter",
+        text: "回车发送的自由回答",
       });
     });
   });
@@ -257,13 +257,13 @@ describe("HumanBanner free-form answer (option directly send,Issue #69)", () => 
 describe("HumanBanner ({choice, text},Issue #102)", () => {
   it("title, option and input description", () => {
     renderBanner(multiQuestionRequest);
-    expect(screen.getByText("Blocked turn")).toBeTruthy();
-    expect(screen.getByText("visual reference")).toBeTruthy();
+    expect(screen.getByText("卡住的轮次")).toBeTruthy();
+    expect(screen.getByText("视觉基准")).toBeTruthy();
 
-    expect(screen.getByRole("button", { name: "Cancel it for me" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "帮我取消" })).toBeTruthy();
     expect(
       screen.getByRole("button", {
-        name: "Record only the approved deviation",
+        name: "只记偏差清单",
       }),
     ).toBeTruthy();
 
@@ -279,11 +279,11 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     renderBanner(multiQuestionRequest);
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
     expect(submit.disabled).toBe(true);
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Record only the approved deviation",
+        name: "只记偏差清单",
       }),
     );
     expect(submit.disabled).toBe(false);
@@ -291,8 +291,8 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
         answers: [
-          { choice: "Cancel it for me" },
-          { choice: "Record only the approved deviation" },
+          { choice: "帮我取消" },
+          { choice: "只记偏差清单" },
         ],
       });
     });
@@ -302,23 +302,23 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     renderBanner(multiQuestionRequest);
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
     expect(submit.disabled).toBe(true);
 
     const inputs = screen.getAllByPlaceholderText(
       "Type your own answer for this question…",
     );
-    fireEvent.change(inputs[1], { target: { value: "Keep the existing reference and document the approved difference" } });
+    fireEvent.change(inputs[1], { target: { value: "基准我自己重制，列出偏差即可" } });
     expect(submit.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "I will stop it in the interface" }));
+    fireEvent.click(screen.getByRole("button", { name: "我自己在界面点停止" }));
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
         answers: [
-          { choice: "I will stop it in the interface" },
-          { text: "Keep the existing reference and document the approved difference" },
+          { choice: "我自己在界面点停止" },
+          { text: "基准我自己重制，列出偏差即可" },
         ],
       });
     });
@@ -326,14 +326,14 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
 
   it("submits all choices for a multi-select request", async () => {
     renderBanner(multiselectRequest);
-    expect(screen.getByText("what to change · multi-select")).toBeTruthy();
+    expect(screen.getByText("改哪些 · multi-select")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "a.py" }));
     fireEvent.click(screen.getByRole("button", { name: "b.py" }));
-    fireEvent.click(screen.getByRole("button", { name: "Run tests" }));
+    fireEvent.click(screen.getByRole("button", { name: "跑" }));
     fireEvent.click(screen.getByRole("button", { name: "SUBMIT" }));
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        answers: [{ choice: ["a.py", "b.py"] }, { choice: "Run tests" }],
+        answers: [{ choice: ["a.py", "b.py"] }, { choice: "跑" }],
       });
     });
   });
@@ -357,7 +357,7 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
   it("questions change when state (and new)", () => {
 
     const view = renderBanner(multiQuestionRequest);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel it for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
 
     view.rerender(
       <HumanBanner
@@ -375,7 +375,7 @@ describe("HumanBanner ({choice, text},Issue #102)", () => {
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
 
     expect(submit.disabled).toBe(true);
-    expect(screen.getByText("what to change · multi-select")).toBeTruthy();
+    expect(screen.getByText("改哪些 · multi-select")).toBeTruthy();
   });
 });
 
@@ -386,7 +386,7 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
       "Type a custom answer, or pick an option…",
     );
     fireEvent.compositionStart(input);
-    fireEvent.change(input, { target: { value: "continue use postgres" } });
+    fireEvent.change(input, { target: { value: "继续用 postgres" } });
 
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(submitHumanInput).not.toHaveBeenCalled();
@@ -394,7 +394,7 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
     fireEvent.compositionEnd(input);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-      text: "continue use postgres",
+      text: "继续用 postgres",
     });
   });
 
@@ -407,7 +407,7 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
       "Type a custom answer, or pick an option…",
     );
     fireEvent.compositionStart(input);
-    fireEvent.change(input, { target: { value: "already ink8s" } });
+    fireEvent.change(input, { target: { value: "已经在k8s" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: false });
     expect(submitHumanInput).not.toHaveBeenCalled();
     fireEvent.compositionEnd(input);
@@ -422,11 +422,11 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     );
-    fireEvent.change(input, { target: { value: "select PG" } });
+    fireEvent.change(input, { target: { value: "选 PG" } });
     fireEvent.compositionEnd(input);
     fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: false });
     expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-      text: "select PG",
+      text: "选 PG",
     });
   });
 
@@ -439,10 +439,10 @@ describe("HumanBanner submit of IME (Issue #108)", () => {
 describe("HumanBanner declared · input state (Issue #204: only submit input area)", () => {
   it("default step: input under input area", () => {
     renderBanner(
-      { kind: "input", title: "Please provide the deployment notes", description: "", options: [] },
+      { kind: "input", title: "请写下下一步指示", description: "", options: [] },
       "declared",
     );
-    expect(screen.getByText("Please provide the deployment notes")).toBeTruthy();
+    expect(screen.getByText("请写下下一步指示")).toBeTruthy();
     expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
@@ -461,12 +461,12 @@ describe("HumanBanner declared · input state (Issue #204: only submit input are
     const input = screen.getByPlaceholderText("Type your answer…");
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
-    fireEvent.change(input, { target: { value: "Submit this answer directly" } });
+    fireEvent.change(input, { target: { value: "直接按我说的做" } });
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        text: "Submit this answer directly",
+        text: "直接按我说的做",
       });
     });
   });
@@ -479,19 +479,19 @@ describe("HumanBanner waiting (Issue #219)", () => {
     renderBanner(
       {
         kind: "input",
-        title: "please additional reject feedback",
+        title: "请补充驳回意见",
         description: "",
         options: [],
         phase: "input",
-        inputs: [{ name: "verdict", content: "reject", prompt_title: "Review decision" }],
+        inputs: [{ name: "verdict", content: "驳回", prompt_title: "Review decision" }],
       },
       "declared",
     );
     expect(screen.getByText("wait_kind=declared · phase=input")).toBeTruthy();
-    expect(screen.getByText("please additional reject feedback")).toBeTruthy();
+    expect(screen.getByText("请补充驳回意见")).toBeTruthy();
     expect(screen.getByText("Review decision")).toBeTruthy();
     expect(screen.queryByText("verdict")).toBeNull();
-    expect(screen.getByText("reject")).toBeTruthy();
+    expect(screen.getByText("驳回")).toBeTruthy();
 
     expect(screen.getByText("Submit your reply in the input area below")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();

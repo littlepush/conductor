@@ -265,14 +265,14 @@ describe("isPlausibleFilePath (targets)", () => {
 
     expect(isPlausibleFilePath("/ws/src/a/b.ts")).toBe(true);
     expect(isPlausibleFilePath("musical/frontend/rows.test.tsx")).toBe(true);
-    expect(isPlausibleFilePath("/ws/frontend/naïve.tsx")).toBe(true);
+    expect(isPlausibleFilePath("/ws/前端/组件.tsx")).toBe(true);
     expect(isPlausibleFilePath("out.json")).toBe(true);
   });
 });
 
 describe("ThinkingBlock default state", () => {
   it("default collapse: do not render body, with", () => {
-    const { container } = render(<ThinkingBlock text="Reasoning details" durationSec={4.1} live={false} />);
+    const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);
     expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
 
     const row = container.querySelector('[class*="thinkingRow"]') as HTMLElement;
@@ -281,18 +281,18 @@ describe("ThinkingBlock default state", () => {
   });
 
   it("expands and collapses reasoning details from the row header", () => {
-    const { container } = render(<ThinkingBlock text="Reasoning details" durationSec={4.1} live={false} />);
+    const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);
     const row = container.querySelector('[class*="thinkingRow"]')!;
     fireEvent.click(row);
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
-    expect(screen.getByText(/Reasoning details/)).toBeTruthy();
+    expect(screen.getByText(/推理正文/)).toBeTruthy();
     fireEvent.click(row);
     expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
   });
 
   it("defaultOpen = true default expand (fixture)", () => {
     const { container } = render(
-      <ThinkingBlock text="Reasoning details" durationSec={6.8} live={false} defaultOpen />,
+      <ThinkingBlock text="推理正文" durationSec={6.8} live={false} defaultOpen />,
     );
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
     expect((container.querySelector('[class*="thinkingRow"]') as HTMLElement).title).toBe("Click to collapse");
@@ -301,7 +301,7 @@ describe("ThinkingBlock default state", () => {
   it("persistKey same preserve user under state ()", () => {
 
     const first = render(
-      <ThinkingBlock text="Reasoning details" durationSec={null} live persistKey={"m_x\u0000reasoning\u0000"} />,
+      <ThinkingBlock text="推理正文" durationSec={null} live persistKey={"m_x\u0000reasoning\u0000"} />,
     );
     expect(first.container.querySelector('[class*="thinkingBody"]')).toBeNull();
     fireEvent.click(first.container.querySelector('[class*="thinkingRow"]')!);
@@ -309,12 +309,12 @@ describe("ThinkingBlock default state", () => {
     first.unmount();
 
     const second = render(
-      <ThinkingBlock text="Reasoning details" durationSec={6.8} live={false} persistKey={"m_x\u0000reasoning\u0000"} />,
+      <ThinkingBlock text="推理正文" durationSec={6.8} live={false} persistKey={"m_x\u0000reasoning\u0000"} />,
     );
     expect(second.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
     second.unmount();
 
-    const third = render(<ThinkingBlock text="Different reasoning details" durationSec={6.8} live={false} />);
+    const third = render(<ThinkingBlock text="另一块" durationSec={6.8} live={false} />);
     expect(third.container.querySelector('[class*="thinkingBody"]')).toBeNull();
   });
 });

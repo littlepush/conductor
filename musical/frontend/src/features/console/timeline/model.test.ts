@@ -153,7 +153,7 @@ function makeArtifact(overrides: Partial<Artifact> = {}): Artifact {
     format: null,
     update_mode: "overwrite",
     consume: "always",
-    content: "Assistant response content",
+    content: "产物内容",
     created_at: "2026-10-25T14:00:30",
     ...overrides,
   };
@@ -163,8 +163,8 @@ function makeRequest(overrides: Partial<HumanRequestRecord> = {}): HumanRequestR
   return {
     requestId: `rq_${seq}`,
     kind: "question",
-    title: "please confirm database type",
-    description: "PostgreSQL or MySQL?",
+    title: "请确认数据库类型",
+    description: "PostgreSQL 还是 MySQL？",
     options: ["PostgreSQL", "MySQL"],
     ts: "2026-10-25T14:00:20",
     subagent: null,
@@ -224,7 +224,7 @@ describe("applyFrame:session_title", () => {
     const next = applyFrame(state, {
       frame: "session_title",
       session_id: "cs_1",
-      title: "fix login timeout when",
+      title: "修复登录超时",
       source: "generated",
     });
     expect(next).toBe(state);
@@ -254,11 +254,11 @@ describe("applyFrame:job / message upsert", () => {
       event: envelope("message_chunk", {
         message_id: "m_live",
         role: "reasoning",
-        content: { type: "text", text: "want" },
+        content: { type: "text", text: "想" },
       }),
     });
-    expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)].text).toBe("want");
-    const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "reasoning", text: "finished reasoning" });
+    expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)].text).toBe("想");
+    const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "reasoning", text: "想完了" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
     expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)]).toBeUndefined();
     expect(state.turns.tn_1.messages.map((m) => m.id)).toEqual([7]);
@@ -363,15 +363,15 @@ describe("applyFrame event deduplication", () => {
   };
 
   it("same (message id + event id) text", () => {    let state = seedOpenTurn();
-    state = applyFrame(state, chunk("ev_1", "hello"));
-    state = applyFrame(state, chunk("ev_2", ", world"));
-    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("hello, world");
+    state = applyFrame(state, chunk("ev_1", "你好"));
+    state = applyFrame(state, chunk("ev_2", "，世界"));
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界");
 
-    state = applyFrame(state, chunk("ev_1", "hello"));
-    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("hello, world");
+    state = applyFrame(state, chunk("ev_1", "你好"));
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界");
 
-    state = applyFrame(state, chunk("ev_3", "!"));
-    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("hello, world!");
+    state = applyFrame(state, chunk("ev_3", "！"));
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界！");
     expect(state.turns.tn_1.visualChunks).toHaveLength(3);
     expect(state.turns.tn_1.visualChunks?.[2].jobId).toBe("jb_visual");
   });
@@ -452,13 +452,13 @@ describe("applyFrame event deduplication", () => {
 
   it("message complete after live delete (with)", () => {
     let state = seedOpenTurn();
-    state = applyFrame(state, chunk("ev_1", "want"));
-    const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "assistant", text: "finished reasoning" });
+    state = applyFrame(state, chunk("ev_1", "想"));
+    const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "assistant", text: "想完了" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
     expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)]).toBeUndefined();
 
-    state = applyFrame(state, chunk("ev_1", "new turn"));
-    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("new turn");
+    state = applyFrame(state, chunk("ev_1", "新轮次"));
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("新轮次");
   });
 });
 
@@ -654,7 +654,7 @@ describe("applyFrame:queue", () => {
     thought_level: null,
     model: null,
     workdir: "/repo",
-    prompt: [{ type: "text", text: "User prompt content" }],
+    prompt: [{ type: "text", text: "排队内容" }],
     conductor_template: null,
     preferred: false,
   });
@@ -722,9 +722,9 @@ describe("assemble: (with list model)", () => {
 
   it("orders reasoning, tool calls, and messages by event time", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
-    const reasoning1 = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", text: "Initial reasoning", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:02" });
-    const reasoning2 = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "Revised reasoning", started_at: "2026-10-25T14:00:05", ended_at: "2026-10-25T14:00:06" });
-    const assistant = makeMessage({ id: 3, turn_id: "tn_1", role: "assistant", text: "conclusion", started_at: "2026-10-25T14:00:07", ended_at: "2026-10-25T14:00:08" });
+    const reasoning1 = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", text: "第一段思考", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:02" });
+    const reasoning2 = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "第二段思考", started_at: "2026-10-25T14:00:05", ended_at: "2026-10-25T14:00:06" });
+    const assistant = makeMessage({ id: 3, turn_id: "tn_1", role: "assistant", text: "结论", started_at: "2026-10-25T14:00:07", ended_at: "2026-10-25T14:00:08" });
     const entry = makeEntry(turn, {
       messages: [reasoning1, reasoning2, assistant],
       toolCalls: [tool("tc_1", "2026-10-25T14:00:03")],
@@ -757,9 +757,9 @@ describe("assemble: (with list model)", () => {
     state = applyFrame(state, {
       frame: "event",
       turn_id: "tn_1",
-      event: envelope("message_chunk", { message_id: "m_x", role: "assistant", content: { type: "text", text: "streaming during" } }),
+      event: envelope("message_chunk", { message_id: "m_x", role: "assistant", content: { type: "text", text: "流式中" } }),
     });
-    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_x", role: "assistant", text: "complete text" });
+    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_x", role: "assistant", text: "闭合全文" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
     const nodes = assemble(state.turns.tn_1).filter((node) => node.type === "message" || node.type === "thinking");
     expect(nodes).toHaveLength(1);
@@ -771,7 +771,7 @@ describe("assemble: (with list model)", () => {
     state = applyFrame(state, {
       frame: "event",
       turn_id: "tn_1",
-      event: envelope("message_chunk", { message_id: "m_live", role: "reasoning", content: { type: "text", text: "want" } }),
+      event: envelope("message_chunk", { message_id: "m_live", role: "reasoning", content: { type: "text", text: "想" } }),
     });
     const liveNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
     expect(liveNodes).toHaveLength(1);
@@ -780,7 +780,7 @@ describe("assemble: (with list model)", () => {
     }
     expect(liveNodes[0].messageId).toBe("m_live");
 
-    const closed = makeMessage({ id: 7, turn_id: "tn_1", message_id: "m_live", role: "reasoning", text: "finished reasoning" });
+    const closed = makeMessage({ id: 7, turn_id: "tn_1", message_id: "m_live", role: "reasoning", text: "想完了" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
     const closedNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
     expect(closedNodes).toHaveLength(1);
@@ -803,13 +803,13 @@ describe("assemble: (with list model)", () => {
     state = applyFrame(state, {
       frame: "event",
       turn_id: "tn_1",
-      event: envelope("message_chunk", { message_id: "m_think", role: "reasoning", content: { type: "text", text: "reasoning" } }),
+      event: envelope("message_chunk", { message_id: "m_think", role: "reasoning", content: { type: "text", text: "真思考" } }),
     });
     const liveNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
     expect(liveNodes).toHaveLength(1);
 
     const closedEmpty = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_empty", role: "reasoning", text: "   " });
-    const closedReal = makeMessage({ id: 2, turn_id: "tn_1", message_id: "m_think", role: "reasoning", text: "reasoning" });
+    const closedReal = makeMessage({ id: 2, turn_id: "tn_1", message_id: "m_think", role: "reasoning", text: "真思考" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closedEmpty });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closedReal });
     const closedNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
@@ -817,7 +817,7 @@ describe("assemble: (with list model)", () => {
     if (closedNodes[0]?.type !== "thinking") {
       throw new Error("expected thinking node");
     }
-    expect(closedNodes[0].text).toBe("reasoning");
+    expect(closedNodes[0].text).toBe("真思考");
   });
 
   it("G2 same messageId double role different subagent", () => {
@@ -829,9 +829,9 @@ describe("assemble: (with list model)", () => {
         turn_id: "tn_1",
         event: { ...envelope("message_chunk", { message_id: messageId, role, content: { type: "text", text } }), subagent },
       });
-    state = chunk("m_x", "assistant", null, "primary agent");
-    state = chunk("m_x", "reasoning", null, "primary agent reasoning");
-    state = chunk("m_x", "assistant", "explorer", "child agent");
+    state = chunk("m_x", "assistant", null, "主代理");
+    state = chunk("m_x", "reasoning", null, "主代理思考");
+    state = chunk("m_x", "assistant", "explorer", "子代理");
     expect(Object.keys(state.turns.tn_1.live)).toHaveLength(3);
 
     const nodes = assemble(state.turns.tn_1);
@@ -846,8 +846,8 @@ describe("assemble: (with list model)", () => {
 
   it("G1 child agent ownership: child agent of tool_call / complete message keep when (decision D6)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
-    const subReasoning = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", subagent: "explorer", text: "child agent reasoning", started_at: "2026-10-25T14:00:06", ended_at: "2026-10-25T14:00:07" });
-    const subAssistant = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", subagent: "explorer", text: "child agent conclusion", started_at: "2026-10-25T14:00:08", ended_at: "2026-10-25T14:00:09" });
+    const subReasoning = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", subagent: "explorer", text: "子代理思考", started_at: "2026-10-25T14:00:06", ended_at: "2026-10-25T14:00:07" });
+    const subAssistant = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", subagent: "explorer", text: "子代理结论", started_at: "2026-10-25T14:00:08", ended_at: "2026-10-25T14:00:09" });
     const entry = makeEntry(turn, {
       messages: [subReasoning, subAssistant],
       toolCalls: [tool("tc_1", "2026-10-25T14:00:05", "explorer"), tool("tc_2", "2026-10-25T14:00:10")],
@@ -868,8 +868,8 @@ describe("assemble: (with list model)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
     const job1 = makeJob({ job_id: "jb_1", turn_id: "tn_1", step_id: "archer", started_at: "2026-10-25T14:00:01", finished_at: "2026-10-25T14:00:30" });
     const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", finished_at: "2026-10-25T14:01:00" });
-    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "first section output", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
-    const m2 = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "second section output", started_at: "2026-10-25T14:00:40", ended_at: "2026-10-25T14:00:41" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "第一段输出", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
+    const m2 = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "第二段输出", started_at: "2026-10-25T14:00:40", ended_at: "2026-10-25T14:00:41" });
     const segments = assembleSegments(makeEntry(turn, { jobs: [job1, job2], messages: [m1, m2] }));
     expect(segments).toHaveLength(2);
     expect(segments[0].header?.job.job_id).toBe("jb_1");
@@ -881,7 +881,7 @@ describe("assemble: (with list model)", () => {
   it("E11 single job state: directly turn (decision D5)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
     const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:01" });
-    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "output", started_at: "2026-10-25T14:00:02", ended_at: "2026-10-25T14:00:03" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "输出", started_at: "2026-10-25T14:00:02", ended_at: "2026-10-25T14:00:03" });
     const segments = assembleSegments(makeEntry(turn, { jobs: [job], messages: [m1] }));
     expect(segments).toHaveLength(1);
     expect(segments[0].header).toBeNull();
@@ -891,8 +891,8 @@ describe("assemble: (with list model)", () => {
   it("without without failure (old empty)", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
     const job1 = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:01" });
-    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", error_message: "Review failed" });
-    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "output", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
+    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", error_message: "坏了" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "输出", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
     const segments = assembleSegments(makeEntry(turn, { jobs: [job1, job2], messages: [m1] }));
 
     expect(segments.map((segment) => segment.header?.job.job_id ?? null)).toEqual(["jb_1", "jb_2"]);
@@ -908,8 +908,8 @@ describe("humanRequestOutcome", () => {
     wait_kind: "agent_question",
     waiting_request: {
       kind: "question",
-      title: "please confirm database type",
-      description: "PostgreSQL or MySQL?",
+      title: "请确认数据库类型",
+      description: "PostgreSQL 还是 MySQL？",
       options: ["PostgreSQL", "MySQL"],
     },
   };
@@ -977,9 +977,9 @@ describe("humanRequestOutcome", () => {
       waiting_request: {
         request_id: "",
         kind: "verdict",
-        title: "waiting human confirm",
+        title: "等待人工确认",
         description: "",
-      options: ["Use the recommended configuration", "Use a custom configuration"],
+      options: ["同意，开始执行", "不同意，有问题要补充"],
       },
     };
     const current = base(declared);
@@ -1003,7 +1003,7 @@ describe("humanRequestOutcome", () => {
       makeTurn({ turn_id: "tn_1", status: "incomplete", error_code: "server_restarted" }),
       {
         humanRequestId: "rq_1",
-        messages: [makeMessage({ turn_id: "tn_1", message_id: "m_after", id: 9, role: "user", origin: "human", job_id: "jb_x", text: "continue", started_at: "2026-10-25T14:01:00" })],
+        messages: [makeMessage({ turn_id: "tn_1", message_id: "m_after", id: 9, role: "user", origin: "human", job_id: "jb_x", text: "继续", started_at: "2026-10-25T14:01:00" })],
       },
     );
     expect(humanRequestOutcome(withActivity, record("rq_1"))).toBe("answered");
@@ -1078,14 +1078,14 @@ describe("humanRequestOutcome", () => {
           origin: "human",
           job_id: "jb_x",
           request_id: "rq_1",
-          text: 'Please confirm the database choice: select "PostgreSQL" or "Use the existing PostgreSQL instance".',
+          text: "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
           started_at: "2026-10-25T14:00:40",
         }),
         makeMessage({
           id: 2,
           role: "user",
           origin: "agent",
-          text: "Streamed response",
+          text: "回显不算答案",
           started_at: "2026-10-25T14:00:21",
         }),
       ],
@@ -1098,7 +1098,7 @@ describe("humanRequestOutcome", () => {
       (node) => node.type === "human_request" && node.request.requestId === "rq_2",
     ) as Extract<TimelineNode, { type: "human_request" }>;
     expect(row1.answers).toEqual([
-      'Please confirm the database choice: select "PostgreSQL" or "Use the existing PostgreSQL instance".',
+      "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
     ]);
     expect(row2.answers).toEqual([]);
   });
@@ -1275,14 +1275,14 @@ describe("human requests and subagent tool calls", () => {
 
 describe("foldInfo", () => {
   it("TURN #n + status + jobs count + duration + prompt_summary", () => {
-    const turn = makeTurn({ status: "completed", duration_ms: 42100, prompt_summary: "change the storage engine" });
+    const turn = makeTurn({ status: "completed", duration_ms: 42100, prompt_summary: "改存储引擎" });
     const entry = makeEntry(turn, { jobs: [makeJob(), makeJob({ job_id: "jb_9" })] });
     expect(foldInfo(entry, 1)).toEqual({
       index: 1,
       status: "completed",
       jobCount: 2,
       durationText: "42.1s",
-      promptSummary: "change the storage engine",
+      promptSummary: "改存储引擎",
     });
   });
 });
@@ -1446,14 +1446,14 @@ describe("buildTranscript:Export Transcript", () => {
     const turn = makeTurn({
       turn_id: "tn_1",
       status: "completed",
-      response: "delivery completed",
+      response: "交付完成",
       duration_ms: 42100,
-      prompt_summary: "change the storage engine",
+      prompt_summary: "改存储引擎",
     });
-    const user = makeMessage({ id: 1, role: "user", origin: "podium", text: "Please review this change", started_at: "2026-10-25T14:00:00" });
+    const user = makeMessage({ id: 1, role: "user", origin: "podium", text: "改一下", started_at: "2026-10-25T14:00:00" });
     const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", seq: 1, step_id: "archer", duration_ms: 38200, started_at: "2026-10-25T14:00:00" });
     const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", seq: 2, step_id: "clara_review", duration_ms: 10000, started_at: "2026-10-25T14:00:20" });
-    const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "think", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
+    const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "想一想", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
     const entry = makeEntry(turn, {
       jobs: [job, job2],
       messages: [user, reasoning],
@@ -1463,26 +1463,26 @@ describe("buildTranscript:Export Transcript", () => {
     });
     let timeline = seedTurn(emptyTimeline(), entry);
     timeline = setJobs(timeline, "tn_1", [job, job2]);
-    const md = buildTranscript("session title", timeline);
-    expect(md).toContain("# session title");
+    const md = buildTranscript("会话标题", timeline);
+    expect(md).toContain("# 会话标题");
     expect(md).toContain("## TURN #1 · completed · 42.1s");
-    expect(md).toContain("> change the storage engine");
-    expect(md).toContain("Please review this change");
+    expect(md).toContain("> 改存储引擎");
+    expect(md).toContain("改一下");
 
     expect(md).toContain("### job #1 archer (step) — completed · 38.2s");
     expect(md).toContain("**thinking (4.0s)**");
     expect(md).toContain("**VERDICT**: ok ⇒ done");
     expect(md).toContain("**FINAL RESPONSE**");
-    expect(md).toContain("delivery completed");
+    expect(md).toContain("交付完成");
     expect(md.endsWith("\n")).toBe(true);
   });
 
   it("renders a single-job turn without extra Markdown wrapping", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "completed" });
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "完成" });
     const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:00" });
-    const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "think", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
+    const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "想一想", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [job], messages: [reasoning] }));
-    const md = buildTranscript("session title", timeline);
+    const md = buildTranscript("会话标题", timeline);
     expect(md).not.toContain("### job");
     expect(md).toContain("**thinking (4.0s)**");
     expect(md).toContain("**FINAL RESPONSE**");
@@ -1491,23 +1491,23 @@ describe("buildTranscript:Export Transcript", () => {
 
 describe("finalResponseRedundant:FINAL RESPONSE", () => {
   it("deduplicates a turn response that matches the final assistant message", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "this is final answer" });
-    const user = makeMessage({ id: 1, turn_id: "tn_1", role: "user", origin: "podium", text: "Prepare the release notes" });
-    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "this is final answer" });
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "这是最终回答" });
+    const user = makeMessage({ id: 1, turn_id: "tn_1", role: "user", origin: "podium", text: "问一下" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [user, answer] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(true);
-    const md = buildTranscript("session title", timeline);
+    const md = buildTranscript("会话标题", timeline);
     expect(md).not.toContain("**FINAL RESPONSE**");
 
-    expect(md.split("this is final answer").length - 1).toBe(1);
+    expect(md.split("这是最终回答").length - 1).toBe(1);
   });
 
   it("reply and last one item message different (human)→ preserve output", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "Summary: release notes completed" });
-    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "Release notes completed" });
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "摘要：完整说明见交付报告" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "工作完成" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
-    expect(buildTranscript("session title", timeline)).toContain("**FINAL RESPONSE**");
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
   });
 
   it("template turn: reply and last one item assistant message full text same, without formatted (#107)", () => {
@@ -1517,25 +1517,25 @@ describe("finalResponseRedundant:FINAL RESPONSE", () => {
     const turn = makeTurn({
       turn_id: "tn_1",
       status: "completed",
-      response: "this is final answer",
+      response: "这是最终回答",
       template_name: "Archetector",
       steps_total: 3,
     });
-    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "this is final answer" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer], artifacts: [] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
-    expect(buildTranscript("session title", timeline)).toContain("**FINAL RESPONSE**");
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
   });
 
   it("text same exists formatted → ()", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "this is final answer" });
-    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "this is final answer" });
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "这是最终回答" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
     const timeline = seedTurn(
       emptyTimeline(),
       makeEntry(turn, { messages: [answer], artifacts: [makeArtifact({ formatted: true })] }),
     );
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
-    expect(buildTranscript("session title", timeline)).toContain("**FINAL RESPONSE**");
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
   });
 
   it("non- completed terminal state / empty / with assistant message →", () => {
@@ -1543,7 +1543,7 @@ describe("finalResponseRedundant:FINAL RESPONSE", () => {
     expect(finalResponseRedundant(makeEntry(running))).toBe(false);
     const failed = makeTurn({ turn_id: "tn_f", status: "failed", response: null });
     expect(finalResponseRedundant(makeEntry(failed))).toBe(false);
-    const noAssistant = makeTurn({ turn_id: "tn_n", status: "completed", response: "reply" });
+    const noAssistant = makeTurn({ turn_id: "tn_n", status: "completed", response: "回复" });
     expect(finalResponseRedundant(makeEntry(noAssistant))).toBe(false);
   });
 });
@@ -1597,12 +1597,12 @@ describe("applyFrame: chunk turn_id ownership (phase E)", () => {
       event: envelope("message_chunk", {
         message_id: "m_old",
         role: "assistant",
-        content: { type: "text", text: "Late response text" },
+        content: { type: "text", text: "历史流式" },
       }),
     });
 
     expect(state.turns.tn_open.live).toEqual({});
-    expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("Late response text");
+    expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("历史流式");
   });
 });
 
@@ -1610,7 +1610,7 @@ describe("applyFrame: and ownership (phase E)", () => {
   it("complete message when, chunk live item", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
-    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_1", role: "reasoning", text: "complete text" });
+    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_1", role: "reasoning", text: "闭合全文" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
     state = applyFrame(state, {
       frame: "event",
@@ -1618,7 +1618,7 @@ describe("applyFrame: and ownership (phase E)", () => {
       event: envelope("message_chunk", {
         message_id: "m_1",
         role: "reasoning",
-        content: { type: "text", text: "complete text" },
+        content: { type: "text", text: "闭合全文" },
       }),
     });
     expect(state.turns.tn_1.live).toEqual({});
@@ -1635,9 +1635,9 @@ describe("applyFrame: and ownership (phase E)", () => {
       event: envelope("human_request", {
         request_id: "hr_1",
         kind: "question",
-        title: "Should the task continue?",
-        description: "body",
-        options: ["continue", "stop"],
+        title: "要继续吗？",
+        description: "正文",
+        options: ["继续", "停止"],
         tool_call_id: null,
       }),
     });
@@ -1854,7 +1854,7 @@ describe("latestActiveTurn / declaredWaitView(Issue #204)", () => {
       job: {
         wait_kind: "declared",
         step_id: "human_review",
-        waiting_request: { kind: "verdict", title: "Please provide a verdict", description: "", options: ["approve", "requires changes"] },
+        waiting_request: { kind: "verdict", title: "请给出审查结论", description: "", options: ["通过", "需修改"] },
       },
     });
     const view = declaredWaitView(timeline);
@@ -1869,7 +1869,7 @@ describe("latestActiveTurn / declaredWaitView(Issue #204)", () => {
     const timeline = waitingTimeline({
       job: {
         wait_kind: "declared",
-        waiting_request: { kind: "input", title: "Please provide the deployment notes", description: "", options: [] },
+        waiting_request: { kind: "input", title: "请写下下一步指示", description: "", options: [] },
       },
     });
     expect(declaredWaitView(timeline)?.form).toBe("input");
@@ -2003,10 +2003,10 @@ describe("executionRow summaries", () => {
         availability: "recorded",
         request_record_index: 1,
         phase: "choice",
-        request_preview: "Please confirm the deployment target",
+        request_preview: "请确认发布方式",
         request_preview_truncated: false,
         answer_source: "user",
-        answer_preview: "approve",
+        answer_preview: "通过",
         answer_preview_truncated: false,
         outcome: "answered",
       },
@@ -2014,9 +2014,9 @@ describe("executionRow summaries", () => {
     const row = executionRow(job);
     expect(row?.lines.map((line) => line.text)).toEqual([
       "HUMAN REQUEST",
-      "Please confirm the deployment target",
+      "请确认发布方式",
       "Answered",
-      "approve",
+      "通过",
     ]);
   });
 
@@ -2029,7 +2029,7 @@ describe("executionRow summaries", () => {
         availability: "recorded",
         request_record_index: 1,
         phase: "choice",
-        request_preview: "Please confirm the deployment target",
+        request_preview: "请确认发布方式",
         request_preview_truncated: false,
         answer_source: null,
         answer_preview: null,
