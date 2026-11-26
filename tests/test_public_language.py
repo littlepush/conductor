@@ -1380,9 +1380,8 @@ def test_current_documentation_does_not_reference_removed_reports() -> None:
         visual_suffix = removed_path.partition("visual/calibration/")[2]
         if visual_suffix:
             references.add(f"visual/calibration/{visual_suffix}")
-            visual_parent = f"visual/calibration/{Path(visual_suffix).parent.as_posix()}/"
-            if not any(path.startswith(removed_parent) for path in tracked_paths):
-                references.add(visual_parent)
+            visual_parent = f"visual/calibration/{Path(visual_suffix).parent.as_posix()}"
+            references.add(visual_parent)
 
         for current_path, text in current_text.items():
             for reference in references:

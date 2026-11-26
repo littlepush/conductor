@@ -24,8 +24,8 @@ this table preserves the measurement and reason that justify each value.
 | `S3.7` | budget 1%; deviation 5%; bbox 8 px | The 1440 × 1100 approved image requires the same 1440 × 1100 capture viewport. The existing limits continue to check chart rendering and content bounds. |
 | `S3.6` | budget 1%; bbox 6 px | Chromium and the approved image differ by 6 px at the lower edge of the hero logo. |
 | `S3.8` | budget 1%; deviation 3.5%; bbox 190 px | Measured 3.108% after the Extensions board update. The remaining vertical-spacing difference moves the lower bound by 174 px. |
-| `S3.9` | budget 1%; bbox 2 px | The approved image includes the registered submit color, API error text, and current breadcrumb icon. No exception is required. |
-| `S3.9.1` | budget 1%; bbox 2 px | The four-state approved image uses the same current controls and text as `S3.9`. No exception is required. |
+| `S3.9` | budget 1%; bbox 2 px | The previous reference measured 1.107% because its submit color, API error text, and breadcrumb icon differed from the implementation. The current approved image includes all three corrections, so no exception is required. |
+| `S3.9.1` | budget 1%; bbox 2 px | The previous four-state reference measured 3.366% with the same differences as `S3.9`. The current approved image uses the current controls and text, so no exception is required. |
 | `S1` | budget 1%; deviation 2.7%; bbox 60 px | Measured 2.493% after CREATE moved into the workdir row. The old footer moves the lower bound by about 51 px. |
 | `S1.1` | budget 1%; deviation 4.4%; bbox 60 px | Measured 4.115% after removing the workdir row, limiting the list, and adding delete buttons; the old footer explains the geometry difference. |
 | `S1.2` | budget 1%; deviation 2.8%; bbox 60 px | Measured 1.213%; the old reference footer explains the lower-bound difference. |
