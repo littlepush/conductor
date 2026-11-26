@@ -52,11 +52,11 @@ export const TARGETS = [
     kind: "page",
     hash: "/settings/statistics",
     fixture: "storage",
+    viewport: { width: 1440, height: 1100 },
     benchmark: "designs/web/screens/S3.7-settings-statistics.png",
     budget: 0.01,
-    // Measured 4.548% after the four-provider, five-token-type chart update;
-    // 8px covers the measured content-bound difference. Evidence:
-    // visual/calibration/README.md.
+    // The reference records the current four-provider, five-token-type chart
+    // at its full 1440 x 1100 design height. Existing limits remain unchanged.
     deviation: 0.05,
     bboxTolerance: 8,
   },
@@ -86,27 +86,15 @@ export const TARGETS = [
     bboxTolerance: 190,
   },
   // ---------- S3.9 Debug (work item #271: temporary Web UI static directory) ----------
-  // S3.9 / S3.9.1 stay in the matrix at the standard 1% page budget with
-  // no deviation lines: the boards still differ from the implementation in
-  // three non-font ways (SUBMITTING SAVE fill uses board colors that are
-  // not registered variables; SAVE FAILED placeholder text vs the real API
-  // error the design doc mandates; breadcrumb icon pending a human
-  // decision), and deviation lists may only contain confirmed
-  // font-rendering noise. These two targets therefore fail visual
-  // comparison until the Penpot boards are redrawn and re-exported — the
-  // check runs and the failure is recorded. The targets must not be
-  // removed to make the suite pass (new pages are always checked), and
-  // non-font differences must not be frozen into deviation lines.
-  // Measured reference values (1.107% / 3.366%) and the unblock sequence:
-  // visual/calibration/README.md.
+  // The references include the registered submit color, the API error text,
+  // and the current breadcrumb icon. Both targets keep the standard 1% page
+  // limit with no deviation allowance.
   {
     name: "S3.9",
     kind: "page",
     hash: "/settings/debug",
     fixture: "s3-9",
     benchmark: "designs/web/screens/S3.9-settings-debug.png",
-    // Pass line: diff ratio <= 1% (page rule). Known to exceed it until the
-    // board is redrawn — see the section comment above.
     budget: 0.01,
   },
   {
@@ -117,8 +105,6 @@ export const TARGETS = [
     hash: "/_dev/page/s3-9",
     fixture: "s3-9-1",
     benchmark: "designs/web/screens/S3.9.1-debug-states.png",
-    // Pass line: diff ratio <= 1% (page rule). Known to exceed it until the
-    // board is redrawn — see the section comment above.
     budget: 0.01,
   },
   {
