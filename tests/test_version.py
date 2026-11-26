@@ -12,6 +12,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 import baton
 import conductor
 import conductor_service
@@ -69,16 +71,26 @@ def test_sync_versions_uses_english_project_text() -> None:
     assert _CJK_TEXT.search(content) is None
 
 
-def test_sync_versions_rejects_missing_and_invalid_versions() -> None:
+@pytest.mark.parametrize(
+    ("arguments", "received"),
+    [
+        ((), "<empty>"),
+        (("1.2",), "1.2"),
+    ],
+)
+def test_sync_versions_rejects_missing_and_invalid_versions(
+    arguments: tuple[str, ...], received: str
+) -> None:
     """Invalid version input must fail with an English message."""
-    for arguments in ((), ("1.2",)):
-        result = subprocess.run(
-            ["bash", str(_SYNC_VERSIONS), *arguments],
-            capture_output=True,
-            check=False,
-            text=True,
-        )
+    result = subprocess.run(
+        ["bash", str(_SYNC_VERSIONS), *arguments],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
 
-        assert result.returncode == 1
-        assert "Version must use X.Y.Z format" in result.stderr
-        assert _CJK_TEXT.search(result.stderr) is None
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Version must use X.Y.Z format" in result.stderr
+    assert f"received {received}." in result.stderr
+    assert _CJK_TEXT.search(result.stderr) is None

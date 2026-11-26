@@ -64,29 +64,44 @@ DMG_OUTPUT=""
 APP_ONLY="no"
 
 usage() {
-    echo "Usage: build-app.sh [--podium-dir <dir>] [--baton-dir <dir>] [--musical-dir <dir>] [--app-only] [--output <dmg-path>] [--version <version>]" >&2
-    echo "CONDUCTOR_SIGN_MODE controls signing (auto / developer-id / ad-hoc; default: auto). See sign-notarize.sh --help." >&2
+    echo "Usage: build-app.sh [--podium-dir <dir>] [--baton-dir <dir>] [--musical-dir <dir>] [--app-only] [--output <dmg-path>] [--version <version>]"
+    echo "CONDUCTOR_SIGN_MODE controls signing (auto / developer-id / ad-hoc; default: auto). See sign-notarize.sh --help."
+}
+
+require_option_value() {
+    local option="$1"
+    local value="${2:-}"
+    if [[ -z "$value" || "$value" == --* ]]; then
+        echo "Error: ${option} requires a value." >&2
+        usage >&2
+        exit 1
+    fi
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --podium-dir)
+            require_option_value "$@"
             PODIUM_DIR="$2"; shift 2 ;;
         --baton-dir)
+            require_option_value "$@"
             BATON_DIR="$2"; shift 2 ;;
         --musical-dir)
+            require_option_value "$@"
             MUSICAL_DIR="$2"; shift 2 ;;
         --app-only)
             APP_ONLY="yes"; shift ;;
         --output)
+            require_option_value "$@"
             DMG_OUTPUT="$2"; shift 2 ;;
         --version)
+            require_option_value "$@"
             VERSION="$2"; shift 2 ;;
         -h|--help)
             usage; exit 0 ;;
         *)
             echo "Error: unknown argument: $1" >&2
-            usage
+            usage >&2
             exit 1 ;;
     esac
 done
@@ -104,6 +119,10 @@ read_root_version() {
 ROOT_INIT="${REPO_ROOT}/src/conductor/__init__.py"
 VERSION="${VERSION:-$(read_root_version "${ROOT_INIT}")}"
 [ -n "${VERSION}" ] || { echo "Error: could not read __version__ from ${ROOT_INIT}." >&2; exit 1; }
+if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Error: version must use X.Y.Z format, for example 0.3.0; received ${VERSION}." >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Build tool checks (Node is not required when reusing a musical build)
