@@ -1315,8 +1315,16 @@ def test_markdown_is_included_in_the_language_scan() -> None:
     assert _source_text("README.md") is not None
 
 
-def test_documentation_inventory_covers_the_baseline_once() -> None:
-    """Every baseline Markdown document must have one disposition row."""
+def _documentation_inventory_rows(section: str) -> dict[str, str]:
+    """Return one documentation-inventory table as path-to-description rows."""
+    matches = re.findall(r"^\| `([^`]+[.]md)` \| (.+) \|$", section, re.MULTILINE)
+    rows = dict(matches)
+    assert len(matches) == len(rows)
+    return rows
+
+
+def test_documentation_inventory_matches_baseline_and_current_tree() -> None:
+    """The inventory must describe every baseline and later Markdown document."""
     output = subprocess.check_output(
         ["git", "ls-tree", "-r", "--name-only", DOCUMENTATION_BASELINE],
         cwd=REPOSITORY_ROOT,
@@ -1325,11 +1333,26 @@ def test_documentation_inventory_covers_the_baseline_once() -> None:
     baseline_documents = sorted(
         path for path in output.splitlines() if path.lower().endswith(".md")
     )
+    current_documents = {path for path in _tracked_paths() if path.lower().endswith(".md")}
     inventory = DOCUMENTATION_INVENTORY.read_text(encoding="utf-8")
+    baseline_section, additions_section = inventory.split(
+        "## Documents added after the baseline", maxsplit=1
+    )
+    baseline_rows = _documentation_inventory_rows(baseline_section)
+    addition_rows = _documentation_inventory_rows(additions_section)
 
     assert len(baseline_documents) == 64
+    assert set(baseline_rows) == set(baseline_documents)
+    assert set(addition_rows) == current_documents - set(baseline_documents)
+
     for relative_path in baseline_documents:
-        assert inventory.count(f"| `{relative_path}` |") == 1, relative_path
+        treatment = baseline_rows[relative_path]
+        if relative_path in current_documents:
+            assert treatment == (f"Retained at `{relative_path}` and rewritten in formal English.")
+        else:
+            assert treatment.startswith("Removed from the current tree;")
+
+    assert all(purpose.strip() for purpose in addition_rows.values())
 
 
 def test_visual_calibration_documents_every_manifest_target_once() -> None:
