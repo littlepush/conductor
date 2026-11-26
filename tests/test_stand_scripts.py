@@ -10,6 +10,7 @@ import pytest
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _BUILD_APP = _REPOSITORY_ROOT / "stand" / "scripts" / "build-app.sh"
+_CHECK_RELEASE_PATHS = _REPOSITORY_ROOT / "stand" / "scripts" / "check-release-paths.sh"
 _SIGN_NOTARIZE = _REPOSITORY_ROOT / "stand" / "scripts" / "sign-notarize.sh"
 _CJK_TEXT = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
@@ -73,6 +74,107 @@ def test_build_app_rejects_unknown_argument() -> None:
     assert result.stdout == ""
     assert "Error: unknown argument: --unknown" in result.stderr
     assert "Usage: build-app.sh" in result.stderr
+    _assert_english(result.stderr)
+
+
+def test_release_path_check_accepts_files_without_private_prefixes(tmp_path: Path) -> None:
+    """A reviewed third-party path may pass through an explicit allowlist."""
+    release_dir = tmp_path / "Conductor.app"
+    release_dir.mkdir()
+    (release_dir / "metadata.json").write_text(
+        '{"source": "/Users/public-builder/work/dependency"}',
+        encoding="utf-8",
+    )
+    allowlist = tmp_path / "allowlist.txt"
+    allowlist.write_text(
+        r"^[.]/metadata[.]json[[:space:]]+/Users/public-builder/work/dependency$" + "\n",
+        encoding="utf-8",
+    )
+
+    result = _run_script(
+        _CHECK_RELEASE_PATHS,
+        str(release_dir),
+        str(allowlist),
+        "/Users/private-builder",
+        "/workspace/conductor",
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == "Release path check passed.\n"
+    assert result.stderr == ""
+
+
+def test_release_path_check_rejects_private_prefix_in_binary_file(tmp_path: Path) -> None:
+    """The release check must inspect binary files without printing the prefix."""
+    release_dir = tmp_path / "Conductor.app" / "Contents" / "MacOS"
+    release_dir.mkdir(parents=True)
+    private_prefix = "/Users/private-builder/projects/conductor"
+    (release_dir / "Conductor").write_bytes(
+        b"binary-prefix\x00" + private_prefix.encode() + b"/stand/object.o\x00"
+    )
+    allowlist = tmp_path / "allowlist.txt"
+    allowlist.write_text(".*\n", encoding="utf-8")
+
+    result = _run_script(
+        _CHECK_RELEASE_PATHS,
+        str(tmp_path / "Conductor.app"),
+        str(allowlist),
+        private_prefix,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Error: release files contain a private or unreviewed build path:" in result.stderr
+    assert "./Contents/MacOS/Conductor" in result.stderr
+    assert private_prefix not in result.stderr
+    _assert_english(result.stderr)
+
+
+def test_release_path_check_rejects_path_missing_from_allowlist(tmp_path: Path) -> None:
+    """A user-directory path without a reviewed rule must stop the build."""
+    release_dir = tmp_path / "Conductor.app"
+    release_dir.mkdir()
+    (release_dir / "metadata.json").write_text(
+        '{"source": "/Users/unreviewed-builder/work/dependency"}',
+        encoding="utf-8",
+    )
+    allowlist = tmp_path / "allowlist.txt"
+    allowlist.write_text("# No allowed paths.\n", encoding="utf-8")
+
+    result = _run_script(
+        _CHECK_RELEASE_PATHS,
+        str(release_dir),
+        str(allowlist),
+        "/Users/private-builder",
+    )
+
+    assert result.returncode == 1
+    assert "./metadata.json" in result.stderr
+    assert "/Users/unreviewed-builder" not in result.stderr
+
+
+def test_release_path_check_rejects_invalid_allowlist_rule(tmp_path: Path) -> None:
+    """A broken allowlist expression must fail instead of reporting success."""
+    release_dir = tmp_path / "Conductor.app"
+    release_dir.mkdir()
+    (release_dir / "metadata.json").write_text(
+        '{"source": "/Users/public-builder/work/dependency"}',
+        encoding="utf-8",
+    )
+    allowlist = tmp_path / "allowlist.txt"
+    allowlist.write_text("[\n", encoding="utf-8")
+
+    result = _run_script(
+        _CHECK_RELEASE_PATHS,
+        str(release_dir),
+        str(allowlist),
+        "/Users/private-builder",
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "Error: could not evaluate the release path allowlist." in result.stderr
+    assert "Release path check passed." not in result.stderr
     _assert_english(result.stderr)
 
 

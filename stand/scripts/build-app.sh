@@ -244,6 +244,10 @@ rm -rf "${APP_DIR}"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
 cp "${BINARY}" "${APP_DIR}/Contents/MacOS/${APP_NAME}"
+# Release builds contain absolute object-file paths in their debug data. Remove
+# that data before signing so the distributed executable does not disclose the
+# build user's home directory or repository location.
+xcrun strip -S "${APP_DIR}/Contents/MacOS/${APP_NAME}"
 
 # SwiftPM resource bundle: Bundle.module loads the MenuBarMark.pdf vector image.
 # MenuBarMark.loadMark() raises fatalError when the asset is absent, so this
@@ -314,6 +318,14 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+# Check every assembled file, including native binaries, before signing. HOME
+# covers the common checkout location; REPO_ROOT also covers checkouts outside
+# the build user's home directory. The checker reports only relative file paths
+# and never prints the private prefix.
+"${SCRIPT_DIR}/check-release-paths.sh" \
+    "${APP_DIR}" "${STAND_ROOT}/release-path-allowlist.txt" \
+    "${HOME:?HOME must be set}" "${REPO_ROOT}"
 
 # mode resolves the effective signing mode. In auto mode it reports a reason
 # to stderr and returns ad-hoc when credentials are missing. developer-id fails

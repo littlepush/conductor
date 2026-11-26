@@ -32,9 +32,13 @@ stand/scripts/build-app.sh
 ```
 
 The script assembles `Conductor.app` with the Stand executable and the required
-Podium and Baton resources. It supports a local development build without a
-private signing identity. Run `stand/scripts/make-icons.sh --check` to verify
-that committed icon assets match their source.
+Podium and Baton resources. Before signing, it removes Swift debug data and
+rejects an application bundle that still contains the build user's home path or
+the repository path. Other readable user-directory paths must match a reviewed
+rule in `release-path-allowlist.txt`; unmatched paths and inspection errors stop
+the build. It supports a local development build without a private signing
+identity. Run `stand/scripts/make-icons.sh --check` to verify that committed icon
+assets match their source.
 
 See [docs/architecture.md](docs/architecture.md) for bundle layout, process
 management, and state-machine details.

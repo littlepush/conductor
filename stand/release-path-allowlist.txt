@@ -1,0 +1,8 @@
+# Each rule matches "relative-file<TAB>extracted-path".
+# These CycloneDX files come from the published cryptography wheel. They record
+# the upstream wheel builder's path and do not contain this project's build path.
+^[.]/Contents/Resources/(baton|podium)/_internal/cryptography-[0-9][0-9.]*[.]dist-info/sboms/cryptography-rust[.]cyclonedx[.]json[[:space:]]+/Users/runner/work/cryptography/cryptography/wheelhouse/[.][^/]+/cryptography-[0-9][0-9.]*/src/rust.*$
+# The wheel's native Rust module records Cargo registry sources and its upstream
+# OpenSSL artifact directory. Both prefixes belong to the same public wheel.
+^[.]/Contents/Resources/(baton|podium)/_internal/cryptography/hazmat/bindings/_rust[.]abi3[.]so[[:space:]]+/Users/runner/[.]cargo/registry/src/.*$
+^[.]/Contents/Resources/(baton|podium)/_internal/cryptography/hazmat/bindings/_rust[.]abi3[.]so[[:space:]]+/Users/runner/work/infra/infra/artifact/lib/ossl-modules.*$
