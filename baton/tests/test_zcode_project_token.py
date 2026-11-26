@@ -103,16 +103,32 @@ class FakeHttp:
                     "data": {
                         "organizations": [
                             {
+                                "organizationId": "org-other",
+                                "organizationName": "Other Organization",
+                                "projects": [
+                                    {
+                                        "projectId": "proj-other-org",
+                                        "projectName": "Other Project",
+                                        "projectType": "CODING_PLAN",
+                                    }
+                                ],
+                            },
+                            {
                                 "organizationId": self.organization_id,
                                 "organizationName": "\u9ed8\u8ba4\u673a\u6784",
                                 "projects": [
                                     {
+                                        "projectId": "proj-other",
+                                        "projectName": "Other Project",
+                                        "projectType": "CODING_PLAN",
+                                    },
+                                    {
                                         "projectId": self.project_id,
                                         "projectName": "\u9ed8\u8ba4\u9879\u76ee",
                                         "projectType": "CODING_PLAN",
-                                    }
+                                    },
                                 ],
-                            }
+                            },
                         ]
                     }
                 }
@@ -161,6 +177,12 @@ def test_mint_happy_path_and_cache_hit(tmp_path: Path, monkeypatch: pytest.Monke
     assert pt.mint_project_token(home, "bigmodel") == "proj-token"
     assert http.customer_info_calls == 1
     assert http.access_token_calls == 1
+    api_key_url = "https://api.test/api/biz/v1/organization/org-1/projects/proj-1/api_keys"
+    assert http.requests == [
+        ("GET", "https://api.test/api/biz/customer/getCustomerInfo"),
+        ("GET", api_key_url),
+        ("POST", f"{api_key_url}/key-1/access_tokens"),
+    ]
 
 
 def test_mint_refreshes_after_expiry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
