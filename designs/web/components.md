@@ -177,7 +177,7 @@ The DEBUG page (`#/settings/debug`, desktop only) does not add new components, a
 - **Success Toast**: Global Toast (same specification as the `copied` toast for successful copy), message: `Web root updated. Reload the page to use it.`;
 - **Read-only Directory Row** (Current / Startup directory): Field label, mono data value, truncated with ellipsis if too long, full path shown on hover title.
 Four states (SAVED / CANDIDATES / SUBMITTING / SAVE FAILED) see screens/S3.9.1-debug-states.png;
-Deviation and actual measurement records `musical/frontend/visual/calibration/s39-debug/README.md`.
+The [current calibration table](../../musical/frontend/visual/calibration/README.md#current-target-allowances) records the S3.9 and S3.9.1 measurements and remaining differences.
 ## Terminal Panel Component (S2.7)
 ### C / Terminal Status Bar — Full Width × 40
 Terminal Disconnection / Status Bar After Exit (Redesign finalized on 2026-11-07 for disconnection, Issue #68; finalized diagram pending Penpot feedback for S2.7 disconnection state, temporarily follow this entry specification): Stick a full-width bar to the bottom of the terminal area (left / right / bottom all 0), `bg-elevated` background, top border 1px `border-strong`, padding 8px 12px, mono 11px `text-secondary`. Content in three sections: status dot (6px), attribution text with disconnection time (HH:MM:SS), and `new session` button on the right (height 24, `accent-soft` background, `border-strong` outline, corner radius `radius-ctl`).

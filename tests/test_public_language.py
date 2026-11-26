@@ -1355,6 +1355,40 @@ def test_documentation_inventory_matches_baseline_and_current_tree() -> None:
     assert all(purpose.strip() for purpose in addition_rows.values())
 
 
+def test_current_documentation_does_not_reference_removed_reports() -> None:
+    """Current Markdown must not direct readers to removed baseline reports."""
+    tracked_paths = set(_tracked_paths())
+    current_documents = {path for path in tracked_paths if path.lower().endswith(".md")}
+    inventory = DOCUMENTATION_INVENTORY.read_text(encoding="utf-8")
+    baseline_section = inventory.split("## Documents added after the baseline", maxsplit=1)[0]
+    baseline_rows = _documentation_inventory_rows(baseline_section)
+    removed_documents = {
+        path
+        for path, treatment in baseline_rows.items()
+        if treatment.startswith("Removed from the current tree;")
+    }
+    current_text = {
+        path: (REPOSITORY_ROOT / path).read_text(encoding="utf-8")
+        for path in current_documents - {"docs/documentation-inventory.md"}
+    }
+
+    for removed_path in removed_documents:
+        removed_parent = f"{Path(removed_path).parent.as_posix()}/"
+        references = {removed_path}
+        if not any(path.startswith(removed_parent) for path in tracked_paths):
+            references.add(removed_parent)
+        visual_suffix = removed_path.partition("visual/calibration/")[2]
+        if visual_suffix:
+            references.add(f"visual/calibration/{visual_suffix}")
+            visual_parent = f"visual/calibration/{Path(visual_suffix).parent.as_posix()}/"
+            if not any(path.startswith(removed_parent) for path in tracked_paths):
+                references.add(visual_parent)
+
+        for current_path, text in current_text.items():
+            for reference in references:
+                assert reference not in text, f"{current_path}: {reference}"
+
+
 def test_visual_calibration_documents_every_manifest_target_once() -> None:
     """Every visual target must retain one current calibration record."""
     manifest = VISUAL_MANIFEST.read_text(encoding="utf-8")
