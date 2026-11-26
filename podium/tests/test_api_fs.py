@@ -817,7 +817,7 @@ async def test_workdir_raw_serves_image_bytes(podium_config, workdir) -> None:
 async def test_download_original_bytes(podium_config: Config, workdir: Path, scope: str) -> None:
     """Download bytes without preview limits or encoding changes in both scopes."""
     samples = {
-        "archive space \u4e2d.zip": b"PK\x03\x04\x00" + bytes(range(256)) * 10000,
+        "archive space snowman-☃.zip": b"PK\x03\x04\x00" + bytes(range(256)) * 10000,
         "empty.txt": b"",
         "large.txt": b"a" * (TWO_MIB + 13),
         "latin.txt": b"caf\xe9\r\n",
@@ -905,11 +905,11 @@ async def test_native_download_grant(
 ) -> None:
     """Only an authenticated request can authorize one credential-free file GET."""
     data = bytes(range(256)) * 12000
-    (workdir / "archive space \u4e2d.zip").write_bytes(data)
+    (workdir / "archive space snowman-☃.zip").write_bytes(data)
     async with running_podium(authed_config(podium_config)) as pod:
         sid = await make_fs_session(pod, workdir)
         route = f"/api/sessions/{sid}/fs/download" if scope == "session" else "/api/fs/download"
-        params = {"workdir": str(workdir), "path": "archive space \u4e2d.zip"}
+        params = {"workdir": str(workdir), "path": "archive space snowman-☃.zip"}
         headers = (
             basic_header(USER, PASSWORD)
             if auth == "basic"
