@@ -37,6 +37,7 @@ STRINGS_FILE="${SCAN_DIR}/strings"
 RECORDS_FILE="${SCAN_DIR}/records"
 PATTERNS_FILE="${SCAN_DIR}/patterns"
 DENIED_FILE="${SCAN_DIR}/denied"
+TAB=$(printf '\t')
 : > "$RECORDS_FILE"
 : > "$DENIED_FILE"
 
@@ -50,6 +51,17 @@ fi
 if ! awk 'NF && $0 !~ /^[[:space:]]*#/ { print }' "$ALLOWLIST_FILE" > "$PATTERNS_FILE"; then
     echo "Error: could not read the release path allowlist." >&2
     exit 1
+fi
+if [ -s "$PATTERNS_FILE" ]; then
+    if printf '\n' | grep -E -q -f "$PATTERNS_FILE"; then
+        :
+    else
+        grep_status=$?
+        if [ "$grep_status" -ne 1 ]; then
+            echo "Error: could not evaluate the release path allowlist." >&2
+            exit 1
+        fi
+    fi
 fi
 
 while IFS= read -r release_file; do
@@ -102,7 +114,8 @@ while IFS= read -r record; do
             fi
         fi
     fi
-    printf '%s\n' "${record%%	*}" >> "$DENIED_FILE"
+    record_file=${record%%"${TAB}"*}
+    printf '%s\n' "$record_file" >> "$DENIED_FILE"
 done < "$RECORDS_FILE"
 
 if [ -s "$DENIED_FILE" ]; then

@@ -134,7 +134,7 @@ def test_release_path_check_rejects_path_missing_from_allowlist(tmp_path: Path) 
     """A user-directory path without a reviewed rule must stop the build."""
     release_dir = tmp_path / "Conductor.app"
     release_dir.mkdir()
-    (release_dir / "metadata.json").write_text(
+    (release_dir / "artifact.txt").write_text(
         '{"source": "/Users/unreviewed-builder/work/dependency"}',
         encoding="utf-8",
     )
@@ -149,18 +149,16 @@ def test_release_path_check_rejects_path_missing_from_allowlist(tmp_path: Path) 
     )
 
     assert result.returncode == 1
-    assert "./metadata.json" in result.stderr
-    assert "/Users/unreviewed-builder" not in result.stderr
+    assert result.stderr == (
+        "Error: release files contain a private or unreviewed build path:\n./artifact.txt\n"
+    )
 
 
 def test_release_path_check_rejects_invalid_allowlist_rule(tmp_path: Path) -> None:
-    """A broken allowlist expression must fail instead of reporting success."""
+    """A broken allowlist expression must fail even when no path is extracted."""
     release_dir = tmp_path / "Conductor.app"
     release_dir.mkdir()
-    (release_dir / "metadata.json").write_text(
-        '{"source": "/Users/public-builder/work/dependency"}',
-        encoding="utf-8",
-    )
+    (release_dir / "metadata.json").write_text('{"source": "public"}', encoding="utf-8")
     allowlist = tmp_path / "allowlist.txt"
     allowlist.write_text("[\n", encoding="utf-8")
 
