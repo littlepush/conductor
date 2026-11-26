@@ -40,6 +40,7 @@ CJK_CODEPOINT_RANGES = (
 UNICODE_ESCAPE_RUN_PATTERN = re.compile(
     r"(?<!\\)(?:\\\\)*(?P<escape>\\(?:u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})|U[0-9A-Fa-f]{8}))"
 )
+PRESERVED_FRONTEND_TEST_DATA_REASON = "Preserved user input, agent output, or external test data."
 
 
 def _contains_cjk(text: str) -> bool:
@@ -1152,6 +1153,27 @@ def test_allowed_text_entries_have_specific_paths_values_and_reasons() -> None:
         for entry in entries:
             assert entry.value and _contains_cjk(entry.value)
             assert entry.reason.strip()
+
+
+def test_allowed_text_values_are_unique_within_each_path() -> None:
+    """One path cannot register the same exact value more than once."""
+    for relative_path, entries in ALLOWED_PYTHON_TEXT.items():
+        values = [entry.value for entry in entries]
+        assert len(values) == len(set(values)), relative_path
+
+    for relative_path, entries in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.items():
+        values = [entry.value for entry in entries]
+        assert len(values) == len(set(values)), relative_path
+
+
+def test_generic_preserved_data_reason_is_limited_to_frontend_tests() -> None:
+    """The broad preserved-data reason cannot allow text in runtime sources."""
+    for relative_path, entries in ALLOWED_NON_PYTHON_SOURCE_FRAGMENTS.items():
+        for entry in entries:
+            if entry.reason != PRESERVED_FRONTEND_TEST_DATA_REASON:
+                continue
+            assert relative_path.startswith("musical/frontend/src/")
+            assert ".test." in Path(relative_path).name
 
 
 def test_source_fragment_redaction_preserves_line_numbers() -> None:
